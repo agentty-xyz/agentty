@@ -116,7 +116,9 @@ async fn execute(
     }
     let cleanup = client.shutdown().await;
     let activity = consumer.await.unwrap_or_default();
-    let result = turn::finish_attempt(turn::UsageOwner::turn(context), &activity, result, async {
+    let task_model = history.context.context.assignment.agent.model();
+    let owner = turn::UsageOwner::turn(context, task_model.as_str());
+    let result = turn::finish_attempt(owner, &activity, result, async {
         turn::verify_attempt(base_branch.as_ref(), &base_branch_scope, cleanup).await?;
 
         check_cancellation(&cancellation)

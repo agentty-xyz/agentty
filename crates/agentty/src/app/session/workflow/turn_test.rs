@@ -451,7 +451,8 @@ fn live_transcript_source_replays_the_shared_transcript() {
 
 #[tokio::test]
 /// Verifies a failed main-checkout status check fails a turn whose backend
-/// succeeded and stores the result's usage, which no later step stores.
+/// succeeded and stores the result's usage and harness report, which no
+/// later step stores.
 async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
     // Arrange
     let (mut context, _) = persisted_turn_test_context().await;
@@ -468,19 +469,26 @@ async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
     let turn_result = TurnResult {
         assistant_message: AgentResponse::plain("done"),
         context_reset: false,
-        harness_report: None,
+        harness_report: Some("result-report".to_string()),
         provider_conversation_id: None,
         usage: test_support::token_usage("model", 2_000, 300),
     };
 
     // Act
-    let result = add_main_checkout_warning(&context, Some(&snapshot), Ok(turn_result)).await;
+    let result =
+        add_main_checkout_warning(&context, "model", Some(&snapshot), Ok(turn_result)).await;
     let rows = context
         .db
         .usage()
         .load_session_usage("worker")
         .await
         .expect("session usage");
+    let reports = context
+        .db
+        .usage()
+        .load_harness_turn_reports("worker")
+        .await
+        .expect("session reports");
 
     // Assert
     let error = result.expect_err("post-turn status failure");
@@ -493,6 +501,7 @@ async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
         .map(|row| (row.purpose.as_str(), row.input_tokens, row.output_tokens))
         .collect::<Vec<_>>();
     assert_eq!(stored, [("turn", 2_000, 300)]);
+    assert_eq!(reports, ["result-report"]);
 }
 
 #[tokio::test]
@@ -501,11 +510,15 @@ async fn main_checkout_status_failure_after_the_turn_fails_the_turn() {
 /// while it ran when the backend failed, or its result's usage when a check
 /// such as base-branch verification or cancellation failed after the
 /// backend succeeded. A turn that passes leaves its usage to its caller.
-async fn finished_attempts_store_the_usage_of_turns_that_fail() {
+///
+/// A task or graph turn stores its harness report the same way, exactly
+/// once: the one its backend sent as an event only when the backend failed,
+/// and its result's only when a check failed. A rebase assist records none.
+async fn finished_attempts_store_the_usage_and_report_of_turns_that_fail() {
     let completed = || TurnResult {
         assistant_message: AgentResponse::plain("done"),
         context_reset: false,
-        harness_report: None,
+        harness_report: Some("result-report".to_string()),
         provider_conversation_id: None,
         usage: test_support::token_usage("model", 2_000, 300),
     };
@@ -518,13 +531,23 @@ async fn finished_attempts_store_the_usage_of_turns_that_fail() {
             Ok(()),
             UsagePurpose::Turn,
             vec![("turn", 1_000, 100)],
+            vec!["event-report"],
         ),
         (
             "failed check",
             Ok(completed()),
             Err(SessionError::StoppedByUser("stopped".into())),
+            UsagePurpose::Turn,
+            vec![("turn", 2_000, 300)],
+            vec!["result-report"],
+        ),
+        (
+            "failed rebase check",
+            Ok(completed()),
+            Err(SessionError::StoppedByUser("stopped".into())),
             UsagePurpose::Rebase,
             vec![("rebase", 2_000, 300)],
+            Vec::new(),
         ),
         (
             "passed",
@@ -532,18 +555,22 @@ async fn finished_attempts_store_the_usage_of_turns_that_fail() {
             Ok(()),
             UsagePurpose::Turn,
             Vec::new(),
+            Vec::new(),
         ),
     ];
 
-    for (name, backend_result, check_result, purpose, expected) in cases {
-        // Arrange
+    for (name, backend_result, check_result, purpose, expected, expected_reports) in cases {
+        // Arrange: every activity holds a report, as only a failed backend's
+        // would.
         let (context, _) = persisted_turn_test_context().await;
         let mut activity = TurnActivity::default();
         activity.observe_usage(test_support::token_usage("model", 1_000, 100));
+        activity.observe_harness_report("event-report".to_string());
         let owner = UsageOwner {
             app_event_tx: &context.app_event_tx,
             db: &context.db,
             purpose,
+            report_model: matches!(purpose, UsagePurpose::Turn).then_some("model"),
             session_id: &context.session_id,
         };
 
@@ -555,6 +582,12 @@ async fn finished_attempts_store_the_usage_of_turns_that_fail() {
             .load_session_usage("worker")
             .await
             .expect("session usage");
+        let reports = context
+            .db
+            .usage()
+            .load_harness_turn_reports("worker")
+            .await
+            .expect("session reports");
 
         // Assert
         assert_eq!(result.is_ok(), expected.is_empty(), "{name}: {result:?}");
@@ -563,6 +596,7 @@ async fn finished_attempts_store_the_usage_of_turns_that_fail() {
             .map(|row| (row.purpose.as_str(), row.input_tokens, row.output_tokens))
             .collect::<Vec<_>>();
         assert_eq!(stored, expected, "{name}");
+        assert_eq!(reports, expected_reports, "{name}");
     }
 }
 

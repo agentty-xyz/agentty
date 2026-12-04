@@ -100,8 +100,8 @@ pub trait UsageRepository: Send + Sync {
 
     /// Loads the content-free reports of a session's in-process harness
     /// turns as recorded JSON, oldest first: completed turns and the failed
-    /// or stopped ones recorded with [`Self::record_harness_turn_report`].
-    /// Other agents record none.
+    /// ones recorded with [`Self::record_harness_turn_report`]. Other agents
+    /// record none.
     async fn load_harness_turn_reports(&self, session_id: &str) -> Result<Vec<String>, DbError>;
 
     /// Records the content-free `report` of an in-process harness turn of

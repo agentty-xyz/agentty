@@ -18,7 +18,7 @@ use super::super::activity::TurnActivity;
 use super::super::worker::TurnMetadata;
 use super::{
     AutoCommitEffects, PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy,
-    persist_failed_turn_report, persist_failed_turn_usage, prepare_review_comment_resolutions,
+    persist_failed_turn_usage, persist_unstored_report, prepare_review_comment_resolutions,
     run_auto_commit, start_published_branch_auto_push, truncate_turn_error_notice,
     validate_review_comment_outcomes,
 };
@@ -766,19 +766,17 @@ async fn failed_turn_usage_the_store_refuses_is_logged() {
 /// Verifies the harness report of a turn that did not complete is stored
 /// for its session, a turn without one stores nothing, and a report the
 /// store refuses, here for a session it does not hold, is only logged.
-async fn a_failed_turn_stores_the_harness_report_its_backend_sent() {
+async fn a_failed_turn_stores_the_harness_report_it_has() {
     // Arrange
     let db = AppRepositories::in_memory().await.expect("db");
     insert_review_session(&db, "session-id").await;
     let report = r#"{"model_requests":[{"purpose":"Turn"}]}"#;
-    let mut failed = TurnActivity::default();
-    failed.observe_harness_report(report.to_string());
     enable_tracing_log_fallback();
 
     // Act
-    persist_failed_turn_report(&db, &"session-id".into(), "model", &TurnActivity::default()).await;
-    persist_failed_turn_report(&db, &"session-id".into(), "model", &failed).await;
-    persist_failed_turn_report(&db, &"missing".into(), "model", &failed).await;
+    persist_unstored_report(&db, &"session-id".into(), "model", None).await;
+    persist_unstored_report(&db, &"session-id".into(), "model", Some(report)).await;
+    persist_unstored_report(&db, &"missing".into(), "model", Some(report)).await;
 
     // Assert
     let stored = db

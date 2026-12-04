@@ -333,11 +333,14 @@ pub(super) async fn apply_turn_result(
     let automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
     let branch_effects = super::turn::branch_effects_of(&turn_metadata, branch_effects);
     let session_model = turn_metadata.session_agent.model();
-    persist_failed_turn_report(
+    // Only a backend that failed sent its report as an event; a result
+    // carries its own, which is stored with it.
+    let failed_report = turn_result.as_ref().err().and(activity.harness_report());
+    persist_unstored_report(
         &context.db,
         &context.session_id,
         session_model.as_str(),
-        activity,
+        failed_report,
     )
     .await;
     let result = apply_turn_outcome(
@@ -422,17 +425,19 @@ pub(super) async fn persist_failed_turn_usage(
     persist_unstored_usage(db, session_id, UsagePurpose::Turn, usage).await;
 }
 
-/// Stores the harness report the backend of a turn sent because the turn
-/// failed or was stopped, under the session `model`, so the requests of such
-/// a turn are recorded like a completed turn's; any other turn's `activity`
-/// holds none. A store failure is logged, as the turn already failed.
-async fn persist_failed_turn_report(
+/// Stores the harness `report` of a turn that failed without storing its
+/// result, under `model`, so its requests are recorded like a completed
+/// turn's: the report its backend sent as an event when the backend failed,
+/// or its result's when a later check failed. Each turn has at most one of
+/// the two, and a turn without a report stores nothing. A store failure is
+/// logged, as the turn already failed.
+pub(super) async fn persist_unstored_report(
     db: &AppRepositories,
     session_id: &SessionId,
     model: &str,
-    activity: &super::activity::TurnActivity,
+    report: Option<&str>,
 ) {
-    let Some(report) = activity.harness_report() else {
+    let Some(report) = report else {
         return;
     };
     if let Err(error) = db

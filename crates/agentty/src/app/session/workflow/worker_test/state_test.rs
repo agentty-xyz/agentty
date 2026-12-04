@@ -722,8 +722,8 @@ async fn test_run_channel_turn_saves_the_summary_before_a_failed_turn_notice() {
 #[tokio::test]
 /// Verifies a stopped or failed turn stores the latest cumulative usage its
 /// backend reported, such as a request cut off at its output-token limit,
-/// since no turn result carries it.
-async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
+/// and the harness report it sent, once, since no turn result carries them.
+async fn test_run_channel_turn_stores_the_usage_and_report_a_failed_turn_sent() {
     for stopped in [true, false] {
         // Arrange
         let mut channel = MockAgentChannel::new();
@@ -740,6 +740,9 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
                             .send(TurnEvent::UsageUpdated(usage))
                             .expect("turn event");
                     }
+                    events
+                        .send(TurnEvent::HarnessReport("failed-report".to_string()))
+                        .expect("turn event");
 
                     Err(if stopped {
                         AgentError::InterruptedByUser("stopped".to_string())
@@ -766,6 +769,11 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
             .load_session_usage(context.session_id.as_str())
             .await
             .expect("session usage");
+        let reports = db
+            .usage()
+            .load_harness_turn_reports(context.session_id.as_str())
+            .await
+            .expect("session reports");
 
         // Assert
         assert!(result.is_err(), "{result:?}");
@@ -774,6 +782,7 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
             .map(|row| (row.model.as_str(), row.input_tokens, row.output_tokens))
             .collect::<Vec<_>>();
         assert_eq!(stored, [("model", 2_000, 4_196)], "{stopped}");
+        assert_eq!(reports, ["failed-report"], "{stopped}");
     }
 }
 

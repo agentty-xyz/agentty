@@ -244,9 +244,11 @@ requests, Codex `thread/tokenUsage/updated` notifications, and Claude Code assis
 messages), the runtime sends `TurnEvent::UsageUpdated` with the turn's cumulative usage;
 the final `TurnResult.usage` supersedes it. Post-turn handling persists the final usage
 per model under the session-turn purpose and records the latest context fill on the
-session. A native harness turn that failed or was stopped returns no result, so it sends
-its report as `TurnEvent::HarnessReport`, which the session turn stores as it stores a
-completed turn's `TurnResult.harness_report`. An agent whose usage totals run across a
+session. A native harness turn that failed returns no result, so it sends its report as
+`TurnEvent::HarnessReport`, which a session, task, or graph turn stores as it stores a
+completed turn's `TurnResult.harness_report`; a turn whose backend succeeded and that
+failed a later check stores its result's. A turn stopped while it ran is dropped before
+its run settles, so its report is not stored. An agent whose usage totals run across a
 resumed session, such as Claude Code, also returns an opaque checkpoint with the folder
 it ran in. Chat turns, task turns, and utility runs share the session's worktree, whose
 most recent conversation the next resumed turn continues, so the session keeps one

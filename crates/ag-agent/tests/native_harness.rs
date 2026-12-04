@@ -272,6 +272,12 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
         serde_json::from_str(first.harness_report.as_deref().expect("harness report"))
             .expect("report JSON");
     assert_eq!(report["model_requests"].as_array().map(Vec::len), Some(1));
+    // The result carries a completed turn's report, so no event repeats it.
+    assert!(
+        !first_events
+            .iter()
+            .any(|event| matches!(event, TurnEvent::HarnessReport(_)))
+    );
     let bootstrap_key = instruction_bootstrap_key(Some("session-a")).expect("bootstrap key");
     assert!(
         first
@@ -409,15 +415,16 @@ async fn session_turn_whose_question_options_stay_unusable_fails_after_its_corre
     let bodies = request_bodies(&server).await;
     assert_eq!(bodies.len(), 3);
     assert!(bodies[2].contains("/questions/0/options/1"));
-    // No result carries the failed turn's report, so an event does.
-    let report = events
+    // No result carries the failed turn's report, so one event does.
+    let reports = events
         .iter()
-        .find_map(|event| match event {
+        .filter_map(|event| match event {
             TurnEvent::HarnessReport(report) => Some(report.as_str()),
             _ => None,
         })
-        .expect("the failed turn should send its report");
-    let report: Value = serde_json::from_str(report).expect("report is JSON");
+        .collect::<Vec<_>>();
+    assert_eq!(reports.len(), 1, "{events:?}");
+    let report: Value = serde_json::from_str(reports[0]).expect("report is JSON");
     assert_eq!(report["model_requests"].as_array().map(Vec::len), Some(3));
 }
 

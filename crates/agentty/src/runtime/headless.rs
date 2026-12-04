@@ -208,8 +208,8 @@ pub struct HeadlessReport {
     /// backend.
     pub repaired_tool_calls: Vec<Value>,
     /// Model requests of the session's harness turns, in order, including
-    /// those of a turn that failed or was stopped; empty on an agent CLI
-    /// backend.
+    /// those of a turn that failed but not of one stopped while it ran;
+    /// empty on an agent CLI backend.
     pub requests: Vec<RequestSummary>,
     /// Session identifier, which the terminal opens.
     pub session_id: String,

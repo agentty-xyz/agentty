@@ -289,7 +289,7 @@ pub(super) async fn run_channel_turn(
     }
 
     let (turn_result, branch_effects) = workspace
-        .verify_after_turn(context, &activity, turn_result)
+        .verify_after_turn(context, &turn_metadata, &activity, turn_result)
         .await;
     let finalizer = post_turn::TurnFinalizerContext::from_worker(context);
     let result = Span::child("postprocess")
@@ -332,11 +332,13 @@ impl PreparedTurnWorkspace {
     ///
     /// A turn that fails here stores its usage, as only a successful turn
     /// stores its result's usage later: what its backend reported while it
-    /// ran in `activity` when the backend failed, or the result's usage when
-    /// the main-checkout check failed after the backend succeeded.
+    /// ran in `activity` when the backend failed, or the result's usage and
+    /// harness report, under the model of `turn_metadata`, when the
+    /// main-checkout check failed after the backend succeeded.
     async fn verify_after_turn(
         &self,
         context: &SessionWorkerContext,
+        turn_metadata: &TurnMetadata,
         activity: &super::activity::TurnActivity,
         turn_result: Result<TurnResult, AgentError>,
     ) -> (Result<TurnResult, AgentError>, post_turn::BranchEffects) {
@@ -347,8 +349,14 @@ impl PreparedTurnWorkspace {
             &turn_result,
         )
         .await;
-        let turn_result =
-            add_main_checkout_warning(context, self.snapshot.as_ref(), turn_result).await;
+        let session_model = turn_metadata.session_agent.model();
+        let turn_result = add_main_checkout_warning(
+            context,
+            session_model.as_str(),
+            self.snapshot.as_ref(),
+            turn_result,
+        )
+        .await;
         let branch_effects =
             withhold_branch_effects_on_moved_base(context, self.base_branch.as_ref(), &turn_result)
                 .await;
@@ -863,19 +871,34 @@ pub(super) struct UsageOwner<'a> {
     pub(super) db: &'a AppRepositories,
     /// Work the turn's usage is recorded under.
     pub(super) purpose: UsagePurpose,
+    /// Model a failed turn's harness report is recorded under, or `None`
+    /// for work whose completed turns record no report, such as a rebase
+    /// assist.
+    pub(super) report_model: Option<&'a str>,
     /// Session the turn belongs to.
     pub(super) session_id: &'a SessionId,
 }
 
 impl<'a> UsageOwner<'a> {
-    /// Returns the owner of a task or graph turn of `context`'s session.
-    pub(super) fn turn(context: &'a SessionWorkerContext) -> Self {
+    /// Returns the owner of a task or graph turn of `context`'s session
+    /// that runs `model`.
+    pub(super) fn turn(context: &'a SessionWorkerContext, model: &'a str) -> Self {
         Self {
             app_event_tx: &context.app_event_tx,
             db: &context.db,
             purpose: UsagePurpose::Turn,
+            report_model: Some(model),
             session_id: &context.session_id,
         }
+    }
+
+    /// Stores the harness `report` of a turn that failed, when the owner
+    /// records reports and the turn has one.
+    async fn persist_unstored_report(&self, report: Option<&str>) {
+        let Some(model) = self.report_model else {
+            return;
+        };
+        post_turn::persist_unstored_report(self.db, self.session_id, model, report).await;
     }
 }
 
@@ -884,10 +907,10 @@ impl<'a> UsageOwner<'a> {
 /// verification and cancellation, which can still fail a turn whose backend
 /// succeeded.
 ///
-/// Only a turn that passes stores its result's usage later, so a failed
-/// turn stores its usage here: what its backend reported while it ran when
-/// the backend failed, which no result carries, or the result's usage when
-/// a check failed.
+/// Only a turn that passes stores its result's usage and harness report
+/// later, so a failed turn stores them here: what its backend reported while
+/// it ran when the backend failed, which no result carries, or the result's
+/// when a check failed.
 ///
 /// # Errors
 /// Returns the backend's error as a session error, or the first failed
@@ -901,10 +924,16 @@ pub(super) async fn finish_attempt(
     if let (Err(_), Some(usage)) = (&result, activity.usage()) {
         post_turn::persist_unstored_usage(owner.db, owner.session_id, owner.purpose, usage).await;
     }
+    // Only a backend that failed sent its report as an event.
+    let failed_report = result.as_ref().err().and(activity.harness_report());
+    owner.persist_unstored_report(failed_report).await;
     activity.clear_live(owner.app_event_tx, owner.session_id);
     let result = result.map_err(session_error_from_agent_error)?;
     if let Err(error) = checks.await {
         post_turn::persist_unstored_usage(owner.db, owner.session_id, owner.purpose, &result.usage)
+            .await;
+        owner
+            .persist_unstored_report(result.harness_report.as_deref())
             .await;
 
         return Err(error);
@@ -1219,10 +1248,11 @@ fn set_child_pid(child_pid: &Mutex<Option<u32>>, pid: Option<u32>) {
 ///
 /// When no main checkout was captured (bare shared repository), the provider
 /// result passes through unchanged because there is no main checkout to guard.
-/// When the status check fails, the turn fails and stores its result's usage,
-/// which no later step stores.
+/// When the status check fails, the turn fails and stores its result's usage
+/// and, under `model`, its harness report, which no later step stores.
 async fn add_main_checkout_warning(
     context: &SessionWorkerContext,
+    model: &str,
     main_checkout_snapshot: Option<&MainCheckoutSnapshot>,
     turn_result: Result<TurnResult, AgentError>,
 ) -> Result<TurnResult, AgentError> {
@@ -1243,6 +1273,13 @@ async fn add_main_checkout_warning(
                 &context.session_id,
                 UsagePurpose::Turn,
                 &result.usage,
+            )
+            .await;
+            post_turn::persist_unstored_report(
+                &context.db,
+                &context.session_id,
+                model,
+                result.harness_report.as_deref(),
             )
             .await;
 

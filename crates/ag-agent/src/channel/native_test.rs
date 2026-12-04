@@ -1,11 +1,49 @@
-//! Native channel unit tests for replayed-history input aging and bootstrap
-//! marker encoding.
+//! Native channel unit tests for replayed-history input aging, bootstrap
+//! marker encoding, and the report of a turn that returns no response.
 
-use ag_harness::TurnRecord;
+use ag_contracts::TurnEvent;
+use ag_harness::{RunOutput, TurnRecord, TurnReport};
+use ag_protocol::ProtocolRequestProfile;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
-use super::{BootstrapMarker, LoadedHistory, input_digest};
+use super::{BootstrapMarker, LoadedHistory, finished_response, input_digest};
 use crate::agent::instruction_bootstrap_key;
+
+#[test]
+fn only_a_turn_whose_output_is_no_response_sends_its_report_as_an_event() {
+    // Arrange
+    let report: TurnReport = serde_json::from_value(json!({
+        "duration": {"secs": 0, "nanos": 0},
+        "model_requests": [],
+        "tool_calls": []
+    }))
+    .expect("turn report");
+    let (answered_tx, mut answered_rx) = mpsc::unbounded_channel();
+    let (unparsed_tx, mut unparsed_rx) = mpsc::unbounded_channel();
+
+    // Act
+    let answered = finished_response(
+        &answered_tx,
+        &report,
+        Ok(RunOutput::Json(json!({"answer": "Done.", "questions": []}))),
+        ProtocolRequestProfile::SessionTurn,
+    );
+    let unparsed = finished_response(
+        &unparsed_tx,
+        &report,
+        Ok(RunOutput::Json(json!(["not a response"]))),
+        ProtocolRequestProfile::SessionTurn,
+    );
+
+    // Assert: the completed turn's result carries its report instead.
+    assert!(answered.is_ok());
+    assert!(answered_rx.try_recv().is_err());
+    assert!(unparsed.is_err());
+    let sent = serde_json::to_string(&report).expect("report serializes");
+    assert_eq!(unparsed_rx.try_recv(), Ok(TurnEvent::HarnessReport(sent)));
+    assert!(unparsed_rx.try_recv().is_err());
+}
 
 /// Builds a completed transcript turn at `turn` with `input` blocks.
 fn transcript_turn(turn: u64, input: &Value) -> TurnRecord {

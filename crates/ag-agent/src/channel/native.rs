@@ -27,7 +27,7 @@ use ag_harness::{
     RunError, RunEventKind, RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord,
     TurnReport, Unsettled,
 };
-use ag_protocol::ProtocolRequestProfile;
+use ag_protocol::{AgentResponse, ProtocolRequestProfile};
 use ag_session::AgentKind;
 use ag_telemetry::{Context, FutureExt as _};
 use futures_core::Stream as _;
@@ -210,11 +210,8 @@ async fn run_session_turn(
     if offers_bash && outcome.result.is_ok() && outcome.report.sandbox_warning().is_none() {
         let _ = events.send(TurnEvent::Notice(TurnNotice::SandboxAvailable));
     }
-    let output = finished_output(&events, &outcome.report, outcome.result)?;
-    if matches!(output, RunOutput::Incomplete(_)) {
-        let _ = events.send(TurnEvent::Notice(TurnNotice::OutputIncomplete));
-    }
-    let mut assistant_message = parse_output(&output, profile)?;
+    let mut assistant_message =
+        finished_response(&events, &outcome.report, outcome.result, profile)?;
     // The user approves commands that leave the sandbox by answering these.
     if let Some(approvals) = &escape_approvals {
         approvals.prepend_questions(&mut assistant_message.questions);
@@ -356,23 +353,35 @@ async fn forward_output(
     meter.finish()
 }
 
-/// Returns the output of a turn that ended with `result`. A turn that did
-/// not complete first sends its `report` as [`TurnEvent::HarnessReport`],
-/// since no turn result carries its requests.
+/// Returns the response of a turn whose run ended with `result`, telling the
+/// host when its output was cut off. A turn that returns no response, because
+/// its run failed or was cancelled or its output is not a `profile` response,
+/// first sends its `report` as [`TurnEvent::HarnessReport`], since no turn
+/// result carries its requests; a turn that returns one never sends it.
 ///
 /// # Errors
-/// Returns the classified error of a turn that failed or was cancelled.
-fn finished_output(
+/// Returns the classified error of the run, or why its output is not a
+/// response.
+fn finished_response(
     events: &mpsc::UnboundedSender<TurnEvent>,
     report: &TurnReport,
     result: Result<RunOutput, RunError>,
-) -> Result<RunOutput, NativeTurnError> {
-    result.map_err(|error| {
+    profile: ProtocolRequestProfile,
+) -> Result<AgentResponse, NativeTurnError> {
+    let response = result
+        .map_err(NativeTurnError::from_run)
+        .and_then(|output| {
+            if matches!(output, RunOutput::Incomplete(_)) {
+                let _ = events.send(TurnEvent::Notice(TurnNotice::OutputIncomplete));
+            }
+
+            parse_output(&output, profile).map_err(NativeTurnError::from)
+        });
+
+    response.inspect_err(|_| {
         // A closed event channel has no host left to keep the report.
         let _ = serde_json::to_string(report)
             .map(|report| events.send(TurnEvent::HarnessReport(report)).is_ok());
-
-        NativeTurnError::from_run(error)
     })
 }
 
