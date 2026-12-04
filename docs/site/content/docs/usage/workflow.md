@@ -1381,6 +1381,12 @@ command. Shell installs of `v0.19.5` or earlier used an older installer: rerun t
 installer once to enable automatic updates. See
 [Installation](@/docs/getting-started/installation.md) for update commands.
 
+A failed automatic update is retried after an hour, then after twice as long for each
+further failure in a row, up to one day, so a build that keeps failing does not rerun
+every hour. A newer release or a successful update ends the wait, and restarting Agentty
+tries again at startup. [`agentty self update`](#usage-self-update) always tries at
+once.
+
 ```bash
 agentty --no-update
 ```

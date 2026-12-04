@@ -451,7 +451,7 @@ work; it does not submit an empty reply.
 | Work                                | Trigger                                               |
 | ----------------------------------- | ----------------------------------------------------- |
 | Project status and forge refresh    | Startup, project switch, periodic refresh             |
-| Agentty update                      | Startup and hourly                                    |
+| Agentty update                      | Startup and hourly, failures back off up to a day     |
 | Agent CLI discovery and update      | Startup                                               |
 | Harness model listing               | Session picker or `ag-harness` `/model`               |
 | `ChatGPT` plan sign-in              | Composer sign-in popup                                |
