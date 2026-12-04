@@ -1341,12 +1341,19 @@ const UNCOMMITTED_CHANGE_CASES: &[ContractCase] = &[
                     .apply_commit_uncommitted(repository.local.clone(), old_base, "1".repeat(40))
                     .await;
                 let status = repository.observe_git(&["status", "--porcelain"]);
+                let failure = match applied {
+                    Err(GitError::CommandFailed { command, stderr }) => {
+                        let context = stderr.split(':').next().unwrap_or_default();
 
-                format!("{} status={status:?}", render_outcome(applied))
+                        format!("{}: {context}", command.starts_with("git read-tree -m -u"))
+                    }
+                    other => format!("{other:?}"),
+                };
+
+                format!("{failure} status={status:?}")
             })
         },
-        expected: "Err(git merge-tree: Failed to apply 1111111111111111111111111111111111111111) \
-                   status=\"\"",
+        expected: "true: Failed to apply 1111111111111111111111111111111111111111 status=\"\"",
     },
     ContractCase {
         operation: "reset_to_commit",

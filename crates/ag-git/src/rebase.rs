@@ -237,8 +237,9 @@ pub(crate) async fn rebase_onto_start(
 /// changes conflict with it.
 ///
 /// The three-way merge has `from_base` as its base, the checked-out commit as
-/// one side and `commit` as the other, as for `git merge-tree`, so every
-/// commit between `from_base` and `commit` is applied at once. A file that
+/// one side and `commit` as the other, as for `git read-tree -m`, so every
+/// commit between `from_base` and `commit` is applied at once. It merges file
+/// by file, finding no renames, and runs on any Git version. A file that
 /// conflicts holds Git's conflict markers in its worktree content; a file
 /// that merges cleanly holds the merged content. Nothing is staged, so
 /// the index is the checked-out commit's and the new files are untracked.
@@ -254,8 +255,7 @@ pub(crate) async fn rebase_onto_start(
 /// # Errors
 /// Returns a [`GitError`] before any change for a commit that is no full
 /// object ID and a worktree that is not clean, and when Git cannot merge, such
-/// as for a commit the repository does not have or a Git that lacks
-/// `merge-tree --merge-base`.
+/// as for a commit the repository does not have.
 pub(crate) async fn apply_commit_uncommitted(
     repo_path: PathBuf,
     from_base: String,
@@ -272,32 +272,30 @@ pub(crate) async fn apply_commit_uncommitted(
 
     spawn_blocking_in_context(move || {
         refuse_embedded_gitlink_repositories(&repo_path)?;
-        let merge_base = format!("--merge-base={from_base}");
-        let output = run_git_command_output_sync(
+        run_git_command_sync(
             &repo_path,
             &[
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "-z",
-                merge_base.as_str(),
+                "read-tree",
+                "-m",
+                "-u",
+                "--aggressive",
+                from_base.as_str(),
                 "HEAD",
                 commit.as_str(),
             ],
+            &format!("Failed to apply {commit}"),
         )?;
-        if !matches!(output.status.code(), Some(0 | 1)) {
-            let detail = command_output_detail(&output.stdout, &output.stderr);
-
-            return Err(GitError::CommandFailed {
-                command: "git merge-tree".to_string(),
-                stderr: format!("Failed to apply {commit}: {detail}."),
-            });
-        }
-        let (tree, conflicted) = merge_tree_result(&output.stdout)?;
-        run_git_command_sync(
+        // Exit status 1 only says that a file conflicts, which the unmerged
+        // paths below report; a merge that could not run leaves them
+        // unmerged too.
+        run_git_command_output_sync(
             &repo_path,
-            &["read-tree", "--reset", "-u", tree.as_str()],
-            "Failed to write the applied changes",
+            &["merge-index", "-o", "git-merge-one-file", "-a"],
+        )?;
+        let conflicted = run_git_command_sync(
+            &repo_path,
+            &["diff", "--name-only", "--diff-filter=U", "-z"],
+            "Failed to list the conflicting files",
         )?;
         run_git_command_sync(
             &repo_path,
@@ -305,25 +303,13 @@ pub(crate) async fn apply_commit_uncommitted(
             "Failed to leave the applied changes uncommitted",
         )?;
 
-        Ok(conflicted)
+        Ok(conflicted
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(ToString::to_string)
+            .collect())
     })
     .await?
-}
-
-/// Reads the tree and the conflicted paths from the output of
-/// `git merge-tree --write-tree --name-only -z`: the tree's ID, then each
-/// conflicted path, each ended by a NUL, and an empty entry before the
-/// messages.
-fn merge_tree_result(stdout: &[u8]) -> Result<(String, Vec<String>), GitError> {
-    let mut entries = stdout.split(|byte| *byte == 0);
-    let tree = String::from_utf8_lossy(entries.next().unwrap_or_default()).into_owned();
-    check_object_id(&tree)?;
-    let conflicted = entries
-        .take_while(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect();
-
-    Ok((tree, conflicted))
 }
 
 /// Moves the checked-out branch to `commit` and discards everything in the

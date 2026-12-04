@@ -232,7 +232,7 @@ pub trait GitClient: Send + Sync {
     /// # Errors
     /// Returns an error, before any change, for a commit that is no full
     /// object ID and a worktree that is not clean, and when Git cannot merge,
-    /// such as for a commit the repository lacks or a Git older than 2.40.
+    /// such as for a commit the repository lacks.
     fn apply_commit_uncommitted(
         &self,
         repo_path: PathBuf,
