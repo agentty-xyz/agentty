@@ -2483,48 +2483,7 @@ SET fetch_url = excluded.fetch_url,
         )
         .execute(&mut *transaction)
         .await?;
-        sqlx::query!(
-            r"
-UPDATE session
-SET remote_confirmed_at = ?
-WHERE project_id = ?
-  AND id != ?
-  AND remote_confirmed_at IS NULL
-  AND remote_fetch_url = ?
-  AND remote_push_urls = ?
-",
-            confirmed_at,
-            project_id,
-            id,
-            shown.fetch_url,
-            push_urls
-        )
-        .execute(&mut *transaction)
-        .await?;
-        // A session that published nothing has nothing tied to the addresses
-        // it holds. The conditions are those of `published_work`.
-        sqlx::query!(
-            r"
-UPDATE session
-SET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?
-WHERE project_id = ?
-  AND id != ?
-  AND remote_fetch_url IS NOT NULL
-  AND (remote_fetch_url != ? OR remote_push_urls != ?)
-  AND published_upstream_ref IS NULL
-  AND NOT EXISTS (SELECT 1 FROM session_review_request WHERE session_id = session.id)
-  AND NOT EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = session.id)
-",
-            shown.fetch_url,
-            push_urls,
-            confirmed_at,
-            project_id,
-            id,
-            shown.fetch_url,
-            push_urls
-        )
-        .execute(&mut *transaction)
-        .await?;
+        spread_project_remote(&mut transaction, (project_id, id), shown, confirmed_at).await?;
         transaction.commit().await?;
 
         Ok(true)
@@ -3260,8 +3219,67 @@ impl SessionJoinRow {
 
 /// Joins the push addresses of `remote` into the one-per-line form the store
 /// keeps them in.
-fn join_push_urls(remote: &SessionRemote) -> String {
+pub(crate) fn join_push_urls(remote: &SessionRemote) -> String {
     remote.push_urls.join("\n")
+}
+
+/// Carries the project's newly confirmed remote `shown` to the sessions of
+/// the project `project_id` other than `except_session_id`, at
+/// `confirmed_at`: those that hold the same addresses unconfirmed are
+/// confirmed, and those that hold any other addresses and have published
+/// nothing take `shown`; a session that published keeps its own. An empty
+/// `except_session_id` excludes none.
+pub(crate) async fn spread_project_remote(
+    connection: &mut SqliteConnection,
+    (project_id, except_session_id): (i64, &str),
+    shown: &SessionRemote,
+    confirmed_at: i64,
+) -> Result<(), DbError> {
+    let push_urls = join_push_urls(shown);
+    sqlx::query!(
+        r"
+UPDATE session
+SET remote_confirmed_at = ?
+WHERE project_id = ?
+  AND id != ?
+  AND remote_confirmed_at IS NULL
+  AND remote_fetch_url = ?
+  AND remote_push_urls = ?
+",
+        confirmed_at,
+        project_id,
+        except_session_id,
+        shown.fetch_url,
+        push_urls
+    )
+    .execute(&mut *connection)
+    .await?;
+    // A session that published nothing has nothing tied to the addresses it
+    // holds. The conditions are those of `published_work`.
+    sqlx::query!(
+        r"
+UPDATE session
+SET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?
+WHERE project_id = ?
+  AND id != ?
+  AND remote_fetch_url IS NOT NULL
+  AND (remote_fetch_url != ? OR remote_push_urls != ?)
+  AND published_upstream_ref IS NULL
+  AND NOT EXISTS (SELECT 1 FROM session_review_request WHERE session_id = session.id)
+  AND NOT EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = session.id)
+",
+        shown.fetch_url,
+        push_urls,
+        confirmed_at,
+        project_id,
+        except_session_id,
+        shown.fetch_url,
+        push_urls
+    )
+    .execute(&mut *connection)
+    .await?;
+
+    Ok(())
 }
 
 /// Splits push addresses kept one per line into the addresses.

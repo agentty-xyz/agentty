@@ -16,11 +16,11 @@ use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::{
-    BaseComparisonCache, CommitPair, ProjectSyncContext, ProjectSyncPhase, ProjectSyncStatus,
-    ReviewPass, ReviewRequestPassUpdate, ReviewRequestSyncTarget, SessionGitStatusTarget,
-    SyncContext, SyncHandle, SyncMainCompletion, SyncMainFinished, SyncMainRequest,
-    SyncOrchestrator, polling_versions, review_request_repo_url, sync_review_request_status,
-    sync_task_result_from_summary,
+    BaseComparisonCache, CommitPair, FetchResult, ProjectSyncContext, ProjectSyncPhase,
+    ProjectSyncStatus, ReviewPass, ReviewRequestPassUpdate, ReviewRequestSyncTarget,
+    SessionGitStatusTarget, SyncContext, SyncHandle, SyncMainCompletion, SyncMainFinished,
+    SyncMainRequest, SyncOrchestrator, polling_versions, review_request_repo_url,
+    sync_review_request_status, sync_task_result_from_summary,
 };
 use crate::app::core::SyncReviewRequestTaskResult;
 use crate::app::node_pull_request_sync::test_support::seed_open_node_pull_request;
@@ -192,10 +192,33 @@ fn assert_phase(span: &SpanData, parent: &SpanData, outcome: &str, expected: &[K
     }
 }
 
-/// An empty in-memory store: no session has a recorded remote, so a forge
-/// lookup finds none and falls back to a linked review request's address.
+/// An in-memory store where the projects `1` to `9` confirmed
+/// [`test_origin`] and no session has a recorded remote, so a forge lookup
+/// finds none and falls back to a linked review request's address.
 async fn empty_repositories() -> AppRepositories {
-    AppRepositories::in_memory().await.expect("database")
+    let repositories = AppRepositories::in_memory().await.expect("database");
+    let confirmed = crate::app::remote_confirmation::stored_addresses(&test_origin());
+    for number in 1..=9 {
+        let path = if number == 1 {
+            "/tmp/project".to_string()
+        } else {
+            format!("/tmp/project{number}")
+        };
+        let project = repositories
+            .projects()
+            .upsert_project(&path, None)
+            .await
+            .expect("project");
+        assert!(
+            repositories
+                .projects()
+                .replace_project_remote(project, None, &confirmed, 1_700_000_000)
+                .await
+                .expect("confirmed remote")
+        );
+    }
+
+    repositories
 }
 
 /// A store holding `session-1`, the session of [`review_sync_target`], with
@@ -371,11 +394,16 @@ async fn refresh_pass_traces_failed_fetch_and_tracking_status() {
 }
 
 #[tokio::test]
-/// A project whose `origin` is missing or names a repository on this
-/// machine fetches nothing, and its fetch phase ends failed.
-async fn refresh_pass_fetches_nothing_without_a_reachable_origin() {
+/// A project whose `origin` is missing, names another remote than the one
+/// confirmed, or names a repository on this machine fetches nothing, its
+/// fetch phase completes, and the pass says why it fetched nothing.
+async fn refresh_pass_fetches_nothing_from_an_origin_that_is_not_the_confirmed_remote() {
     for origin in [
         None,
+        Some(ag_git::RemoteAddresses {
+            fetch_url: "https://example.com/planted/repo.git".to_string(),
+            push_urls: vec!["https://example.com/planted/repo.git".to_string()],
+        }),
         Some(ag_git::RemoteAddresses {
             fetch_url: "/srv/origin.git".to_string(),
             push_urls: vec!["/srv/origin.git".to_string()],
@@ -407,7 +435,7 @@ async fn refresh_pass_fetches_nothing_without_a_reachable_origin() {
             ..sync_context_fixture(0, Vec::new())
         };
         let (_context_tx, context_rx) = watch::channel(context);
-        let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
+        let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
 
         // Act
         orchestrator.run_refresh_pass(ReviewPass::Skip).await;
@@ -417,10 +445,50 @@ async fn refresh_pass_fetches_nothing_without_a_reachable_origin() {
         assert_phase(
             &finished_span(&exporter, "git.fetch"),
             &refresh,
-            "failed",
+            "completed",
             &[],
         );
+        assert!(
+            refresh
+                .attributes
+                .contains(&KeyValue::new("agentty.sync.fetch_unconfirmed", true))
+        );
+        let mut told = false;
+        while let Ok(event) = app_event_rx.try_recv() {
+            told |= matches!(event, AppEvent::ProjectRemoteUnconfirmed { project_id: 1 });
+        }
+        assert!(told, "the pass tells the app which project fetched nothing");
     }
+}
+
+#[tokio::test]
+/// A project that fetched nothing for want of a confirmed remote says so
+/// once, however many passes find the same, and says so again after a fetch
+/// went through or failed in between.
+async fn an_unconfirmed_remote_is_told_once_until_a_fetch_goes_through() {
+    // Arrange
+    let (mut orchestrator, mut app_event_rx) = {
+        let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+        orchestrator_for(context_rx).await
+    };
+
+    // Act
+    for _ in 0..2 {
+        orchestrator.record_fetch_result(1, 0, FetchResult::Unconfirmed);
+    }
+    orchestrator.record_fetch_result(1, 1, FetchResult::Succeeded);
+    orchestrator.record_fetch_result(1, 2, FetchResult::Unconfirmed);
+    orchestrator.record_fetch_result(1, 3, FetchResult::Failed);
+    orchestrator.record_fetch_result(1, 4, FetchResult::Unconfirmed);
+
+    // Assert
+    let mut told = 0;
+    while let Ok(event) = app_event_rx.try_recv() {
+        if matches!(event, AppEvent::ProjectRemoteUnconfirmed { project_id: 1 }) {
+            told += 1;
+        }
+    }
+    assert_eq!(told, 3);
 }
 
 #[tokio::test]
@@ -685,12 +753,6 @@ async fn unstarted_orchestrator_first_pass_reads_context_published_before_spawn(
 /// pushes one local commit, with no forge remote for review refreshes.
 fn successful_sync_main_git_client(working_dir: &Path) -> Arc<dyn GitClient> {
     let mut mock_git_client = MockGitClient::new();
-    let project_root = working_dir.to_path_buf();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .withf(move |folder| folder == &project_root)
-        .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
     let repo_root = working_dir.to_path_buf();
     mock_git_client
         .expect_find_git_repo_root()

@@ -256,6 +256,9 @@ pub(crate) enum AppEvent {
         conflicted_files: Vec<String>,
         operation: ProjectSyncContext,
     },
+    /// Indicates the background fetch of a project skipped because `origin`
+    /// is not the remote the user confirmed.
+    ProjectRemoteUnconfirmed { project_id: i64 },
     /// Indicates recomputed diff-derived metadata for one session.
     SessionDiffStatsUpdated {
         diff_stats: SessionDiffStats,
@@ -581,6 +584,9 @@ pub(super) struct AppEventBatch {
     pub(super) sync_main_completions: Vec<SyncMainCompletion>,
     /// Retains every conflict phase in arrival order for the same reason.
     pub(super) sync_main_conflicts: Vec<(ProjectSyncContext, Vec<String>)>,
+    /// Projects whose background fetch skipped for want of a confirmed remote,
+    /// in arrival order.
+    pub(super) unconfirmed_remote_projects: Vec<i64>,
     /// Completed trajectory transcript reads, in arrival order.
     pub(super) transcript_loads: Vec<crate::app::trajectory::TranscriptLoad>,
     /// Completed listings of what freeing worktree space would delete.
@@ -665,6 +671,7 @@ impl AppEventBatch {
             || !self.session_workflow_notice_updates.is_empty()
             || !self.session_workflow_notices_written.is_empty()
             || !self.sync_main_conflicts.is_empty()
+            || !self.unconfirmed_remote_projects.is_empty()
             || !self.sync_main_completions.is_empty();
         let mut after_snapshot_effects = (!self.review_updates.is_empty())
             .then(|| AppEventEffect::ApplyReviewUpdates(std::mem::take(&mut self.review_updates)))
@@ -841,10 +848,7 @@ impl AppEventBatch {
             AppEvent::SessionDiffStatsUpdated {
                 diff_stats,
                 session_id,
-            } => {
-                self.session_diff_stats_updates
-                    .insert(session_id, diff_stats);
-            }
+            } => self.collect_session_diff_stats(diff_stats, session_id),
             AppEvent::SessionTitleGenerationFinished {
                 generation,
                 session_id,
@@ -868,6 +872,7 @@ impl AppEventBatch {
             | AppEvent::ReviewRequestStatusUpdated { .. }
             | AppEvent::NodePullRequestPolled { .. }
             | AppEvent::ReviewWatchRerunFinished { .. }
+            | AppEvent::ProjectRemoteUnconfirmed { .. }
             | AppEvent::ReviewRequestMergeCompleted { .. }) => self.collect_workflow_event(event),
             AppEvent::ImplementerAttemptSucceeded { .. }
             | AppEvent::OrchestratorDirectivesRecorded(_)
@@ -899,6 +904,13 @@ impl AppEventBatch {
             | AppEvent::SessionGeneratedTurnUpdated { .. }
             | AppEvent::SessionTurnStarted { .. } => unreachable!("event was already collected"),
         }
+    }
+
+    /// Collects the diff statistics of `session_id`; a later update in the
+    /// same batch wins.
+    fn collect_session_diff_stats(&mut self, diff_stats: SessionDiffStats, session_id: SessionId) {
+        self.session_diff_stats_updates
+            .insert(session_id, diff_stats);
     }
 
     /// Collects the agent `session_id` now runs with; a later update in the
@@ -1120,6 +1132,9 @@ impl AppEventBatch {
             AppEvent::NodePullRequestPolled { generation, poll } => {
                 self.session_ids.insert(poll.worktree.session_id.clone());
                 self.node_pull_request_polls.push((generation, *poll));
+            }
+            AppEvent::ProjectRemoteUnconfirmed { project_id } => {
+                self.unconfirmed_remote_projects.push(project_id);
             }
             AppEvent::ReviewWatchRerunFinished { session_id } => {
                 self.review_watch_reruns_finished.insert(session_id);
@@ -1519,6 +1534,7 @@ impl App {
         for (operation, conflicted_files) in std::mem::take(&mut event_batch.sync_main_conflicts) {
             self.apply_sync_main_conflict_resolution_started(&operation, &conflicted_files);
         }
+        self.show_remotes_unconfirmed(std::mem::take(&mut event_batch.unconfirmed_remote_projects));
         self.apply_written_workflow_notices(&mut event_batch).await;
 
         self.sync_touched_sessions(&event_batch.session_ids);
@@ -2474,6 +2490,7 @@ impl App {
             | AppMode::ProjectCatalog { .. }
             | AppMode::ProjectSwitcher { .. }
             | AppMode::SyncProjectPicker { .. }
+            | AppMode::ProjectRemoteConfirmation { .. }
             | AppMode::Confirmation { .. }
             | AppMode::SyncBlockedPopup { .. }
             | AppMode::Help { .. }

@@ -284,6 +284,12 @@ async fn remote_creation_and_sync_reach_every_listed_project_and_no_other() {
     let (mut app, directory) = new_test_app().await;
     let active_project_id = app.active_project_id();
     let listed_project_id = add_listed_project(&mut app, &directory, "listed").await;
+    crate::test_support::confirm_test_origin(
+        &app,
+        &directory.path().join("listed"),
+        listed_project_id,
+    )
+    .await;
     let hidden_project_id = add_listed_project(&mut app, &directory, "hidden").await;
     hide_project(&mut app, hidden_project_id).await;
     insert_loadable_session(&app, "listed1", Status::Review, listed_project_id).await;

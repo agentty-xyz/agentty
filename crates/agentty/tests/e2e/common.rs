@@ -608,6 +608,37 @@ pub(crate) async fn seed_active_project_setting(
     Ok(())
 }
 
+/// Makes `address` the remote the user confirmed for the project whose
+/// checkout is `project_dir`, registering the project when the app has not.
+///
+/// # Errors
+///
+/// Returns an error if the project path, database, project upsert, or the
+/// confirmed remote cannot be written.
+pub(crate) async fn seed_confirmed_project_remote(
+    env: &BuilderEnv,
+    project_dir: &Path,
+    address: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let canonical_dir = project_dir.canonicalize()?;
+    let database = open_database(env).await?;
+    let project_id = database
+        .projects()
+        .upsert_project(&canonical_dir.to_string_lossy(), Some("main".to_string()))
+        .await?;
+    sqlx::query(
+        "INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at) VALUES (?, \
+         ?, ?, 1700000000)",
+    )
+    .bind(project_id)
+    .bind(address)
+    .bind(address)
+    .execute(database.pool())
+    .await?;
+
+    Ok(())
+}
+
 /// Starts the semantic proof and VHS replay on the Projects dashboard.
 ///
 /// Pre-registering the project avoids first-launch defaults changing when

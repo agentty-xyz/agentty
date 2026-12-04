@@ -6,7 +6,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::handle;
 use crate::domain::session::SessionId;
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
-use crate::presentation::remote_confirmation::{RemoteConfirmation, RemoteConfirmedAction};
+use crate::presentation::remote_confirmation::{
+    RemoteConfirmation, RemoteConfirmedAction, RemotePrompt,
+};
 use crate::runtime::EventResult;
 use crate::test_support;
 
@@ -107,4 +109,65 @@ async fn a_key_outside_the_prompt_leaves_the_mode_unchanged() {
     // Assert
     assert!(matches!(result, EventResult::Continue));
     assert!(matches!(app.mode, AppMode::List));
+}
+
+/// The prompt over the active project of `app` with `shown` recorded,
+/// holding back a sync of its branch.
+fn project_mode(project_id: i64) -> AppMode {
+    let prompt = RemotePrompt::for_project((
+        Some(RemoteAddresses {
+            fetch_url: SHOWN_URL.to_string(),
+            push_urls: vec![SHOWN_URL.to_string()],
+        }),
+        None,
+    ));
+    prompt.mark_shown(true);
+
+    AppMode::ProjectRemoteConfirmation {
+        project_id,
+        prompt: Box::new(prompt),
+    }
+}
+
+#[tokio::test]
+async fn the_project_prompt_stays_on_an_unrelated_key_and_closes_on_cancel() {
+    // Arrange
+    let (mut app, _directory) = test_support::new_test_app().await;
+    let project_id = app.active_project_id();
+    app.mode = project_mode(project_id);
+
+    // Act
+    handle(&mut app, key(KeyCode::Char('x'))).await;
+    let staying = matches!(app.mode, AppMode::ProjectRemoteConfirmation { .. });
+    handle(&mut app, key(KeyCode::Esc)).await;
+
+    // Assert
+    assert!(staying);
+    assert!(matches!(app.mode, AppMode::List));
+}
+
+#[tokio::test]
+async fn confirming_the_project_prompt_confirms_the_address_for_the_project() {
+    // Arrange
+    let (mut app, _directory) = test_support::new_git_test_app().await;
+    let project_id = app.active_project_id();
+    app.mode = project_mode(project_id);
+
+    // Act
+    handle(&mut app, key(KeyCode::Char('y'))).await;
+
+    // Assert
+    assert!(!matches!(
+        app.mode,
+        AppMode::ProjectRemoteConfirmation { .. }
+    ));
+    assert!(
+        app.services
+            .db()
+            .projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("read")
+            .is_some_and(|row| row.remote.fetch_url == SHOWN_URL)
+    );
 }

@@ -187,6 +187,7 @@ pub(super) fn visible_review_session_id(mode: &AppMode) -> Option<&str> {
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
         | AppMode::SyncProjectPicker { .. }
+        | AppMode::ProjectRemoteConfirmation { .. }
         | AppMode::Confirmation { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Help { .. } => None,

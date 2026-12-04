@@ -176,8 +176,8 @@ State-specific differences:
 
 ## Remote Confirmation
 
-Publishing, syncing on a fetched base, and merging a pull request ask first when the
-session's remote is not confirmed; see
+Publishing, syncing on a fetched base, merging a pull request, and syncing the project's
+branch with `s` ask first when the remote is not confirmed; see
 [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
 
 | Key                            | Action                                               |

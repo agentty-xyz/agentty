@@ -1530,12 +1530,17 @@ impl SessionManager {
     /// updating the default branch fails (`git pull --rebase`, assisted
     /// conflict resolution, or `git push`).
     ///
+    /// The sync pulls from the fetch address and pushes to the push addresses
+    /// of `checkout.1`, the remote the user confirmed for the project, and
+    /// reads no address from the checkout's configuration, which an agent can
+    /// write.
+    ///
     /// The checkout's commit hooks run through `session_commands` inside a
     /// sandbox scoped to the checkout, because conflict assistance writes
     /// the resolutions they read.
     pub(crate) async fn sync_main_for_project(
         default_branch: Option<String>,
-        working_dir: PathBuf,
+        checkout: (PathBuf, ag_git::RemoteAddresses),
         event_context: Option<SyncMainEventContext>,
         git_client: Arc<dyn GitClient>,
         session_model: AgentModel,
@@ -1555,7 +1560,7 @@ impl SessionManager {
 
         Self::sync_main_for_project_with_assist_client(
             default_branch,
-            working_dir,
+            checkout,
             event_context,
             fs_client,
             (git_client, commit_hooks),
@@ -1575,7 +1580,7 @@ impl SessionManager {
     /// assisted attempts.
     async fn sync_main_for_project_with_assist_client(
         default_branch: Option<String>,
-        working_dir: PathBuf,
+        (working_dir, remote): (PathBuf, ag_git::RemoteAddresses),
         event_context: Option<SyncMainEventContext>,
         fs_client: Arc<dyn FsClient>,
         git: (Arc<dyn GitClient>, Arc<dyn git::CommitHookRunner>),
@@ -1610,10 +1615,6 @@ impl SessionManager {
             .await
             .unwrap_or_default();
 
-        let remote =
-            crate::app::node_pull_request::project_remote(git_client.as_ref(), working_dir.clone())
-                .await
-                .map_err(|error| SyncSessionStartError::Other(error.to_string()))?;
         let pull_result = git_client
             .pull_rebase(working_dir.clone(), remote.fetch_url)
             .await

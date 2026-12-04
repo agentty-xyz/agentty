@@ -74,7 +74,7 @@ pub(crate) async fn remote_question(
         && shown == project
     {
         sessions
-            .confirm_session_remote(session_id, &stored(shown), confirmed_at)
+            .confirm_session_remote(session_id, &stored_addresses(shown), confirmed_at)
             .await?;
 
         return Ok(None);
@@ -109,13 +109,17 @@ pub(crate) async fn confirm_remote(
     let done = match (choice, &question.shown, &question.project) {
         (RemoteChoice::UseShown, Some(shown), _) => {
             sessions
-                .confirm_project_remote(session_id, &stored(shown), confirmed_at)
+                .confirm_project_remote(session_id, &stored_addresses(shown), confirmed_at)
                 .await?
         }
         (RemoteChoice::KeepProject, shown, Some(project)) if question.can_keep_project => {
-            let shown = shown.as_ref().map(stored);
+            let shown = shown.as_ref().map(stored_addresses);
             sessions
-                .adopt_project_remote(session_id, (shown.as_ref(), &stored(project)), confirmed_at)
+                .adopt_project_remote(
+                    session_id,
+                    (shown.as_ref(), &stored_addresses(project)),
+                    confirmed_at,
+                )
                 .await?
         }
         _ => false,
@@ -124,15 +128,21 @@ pub(crate) async fn confirm_remote(
         return Ok(());
     }
 
-    Err(SessionError::Workflow(
+    Err(changed_while_open())
+}
+
+/// The refusal for a confirmation whose addresses changed since the prompt
+/// showed them.
+pub(crate) fn changed_while_open() -> SessionError {
+    SessionError::Workflow(
         "The remote changed while the question was open; nothing was confirmed. Start the action \
          again to see its addresses."
             .to_string(),
-    ))
+    )
 }
 
 /// `remote` as the store keeps it.
-fn stored(remote: &RemoteAddresses) -> SessionRemote {
+pub(crate) fn stored_addresses(remote: &RemoteAddresses) -> SessionRemote {
     SessionRemote {
         fetch_url: remote.fetch_url.clone(),
         push_urls: remote.push_urls.clone(),
@@ -321,7 +331,7 @@ impl App {
     }
 
     /// The Unix time the user's confirmation is stamped with.
-    fn remote_confirmation_time(&self) -> i64 {
+    pub(in crate::app) fn remote_confirmation_time(&self) -> i64 {
         unix_timestamp_from_system_time(self.services.clock().now_system_time())
     }
 }

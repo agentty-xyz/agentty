@@ -1,7 +1,9 @@
 //! Projects page E2E tests: project dashboard activity and summary data.
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ag_session::SettingName;
@@ -211,6 +213,8 @@ async fn seed_delayed_project_sync(env: &BuilderEnv) -> Result<(), Box<dyn std::
     let origin = env.agentty_root.join("project-sync-origin.git");
     configure_local_upstream(&env.workdir, &origin)?;
     env.route_origin_to(&env.workdir, "ssh://git.invalid/project.git", &origin)?;
+    common::seed_confirmed_project_remote(env, &env.workdir, "ssh://git.invalid/project.git")
+        .await?;
     let second_project_dir = env
         .workdir
         .parent()
@@ -223,6 +227,12 @@ async fn seed_delayed_project_sync(env: &BuilderEnv) -> Result<(), Box<dyn std::
         "ssh://git.invalid/second-project.git",
         &second_origin,
     )?;
+    common::seed_confirmed_project_remote(
+        env,
+        &second_project_dir,
+        "ssh://git.invalid/second-project.git",
+    )
+    .await?;
 
     env.install_git_stub(
         r#"case " $* " in
@@ -601,6 +611,286 @@ async fn project_sync_blocks_staged_draft_start() {
         )
         .await
         .expect("feature test failed");
+}
+
+/// The address the project's `origin` names and the user confirmed.
+const CONFIRMED_ADDRESS: &str = "ssh://git.invalid/project.git";
+
+/// The address another session's agent wrote into `origin`.
+const PLANTED_ADDRESS: &str = "ssh://git.invalid/planted.git";
+
+/// The title of the prompt that confirms the project's remote.
+const REMOTE_PROMPT_TITLE: &str = "Confirm where this project publishes";
+
+/// Seeds a project whose `origin` names [`CONFIRMED_ADDRESS`], a bare
+/// repository inside `forges`, with one local commit the upstream lacks.
+fn seed_project_origin(env: &BuilderEnv, forges: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let confirmed = forges.join("confirmed.git");
+    configure_local_upstream(&env.workdir, &confirmed)?;
+    env.route_origin_to(&env.workdir, CONFIRMED_ADDRESS, &confirmed)?;
+    run_git(
+        &env.workdir,
+        &["commit", "--allow-empty", "-m", "Local work"],
+    )?;
+
+    Ok(())
+}
+
+/// Seeds a project the user confirmed [`CONFIRMED_ADDRESS`] for, whose
+/// `origin` an agent then pointed at [`PLANTED_ADDRESS`], a bare repository
+/// inside `forges` whose `pre-receive` hook creates the file
+/// `forges/hook-ran`.
+async fn seed_planted_project_origin(
+    env: &BuilderEnv,
+    forges: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    seed_project_origin(env, forges)?;
+    common::seed_confirmed_project_remote(env, &env.workdir, CONFIRMED_ADDRESS).await?;
+    let planted = forges.join("planted.git");
+    std::fs::create_dir_all(&planted)?;
+    run_git(&planted, &["init", "--bare", "-b", "main", "."])?;
+    let hook = planted.join("hooks").join("pre-receive");
+    std::fs::create_dir_all(planted.join("hooks"))?;
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\ntouch '{}'\n",
+            forges.join("hook-ran").to_string_lossy()
+        ),
+    )?;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
+    env.route_origin_to(&env.workdir, PLANTED_ADDRESS, &planted)?;
+
+    Ok(())
+}
+
+/// Reads the output of one Git command in `working_directory`.
+fn git_output(
+    working_directory: &Path,
+    args: &[&str],
+) -> Result<String, Box<dyn std::error::Error>> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(working_directory)
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("git {} failed with {}", args.join(" "), output.status).into());
+    }
+
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}
+
+/// Verify the first sync of a project asks where it publishes, that
+/// confirming syncs with the address `origin` names, and that the project is
+/// not asked again.
+#[tokio::test]
+async fn confirming_the_origin_syncs_the_project_and_is_not_asked_again()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let forges = Arc::new(tempfile::TempDir::new()?);
+    let setup_forges = Arc::clone(&forges);
+    let assert_forges = Arc::clone(&forges);
+
+    // Act, Assert
+    FeatureTest::new("project_sync_confirm_origin")
+        .with_git()
+        .setup(move |env| {
+            let forges = Arc::clone(&setup_forges);
+
+            Box::pin(async move { seed_project_origin(env, forges.path()) })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .press_key("s")
+                    .wait_for_stable_frame(300, 5000)
+                    .capture_labeled(
+                        "first_sync",
+                        "The first sync asks about the project's origin",
+                    )
+                    .compose(&common::confirm_remote_before_publish())
+                    .wait_for_text("Synced test-project/main", 20_000)
+                    .press_key("s")
+                    .wait_for_stable_frame(500, 5000)
+            },
+            move |frame, report| {
+                let forges = Arc::clone(&assert_forges);
+
+                Box::pin(async move {
+                    let prompt = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(prompt.cols(), prompt.rows());
+                    assertion::assert_text_in_region(&prompt, REMOTE_PROMPT_TITLE, &full);
+                    assertion::assert_text_in_region(&prompt, CONFIRMED_ADDRESS, &full);
+                    assertion::assert_text_in_region(&prompt, " n Cancel ", &full);
+                    assertion::assert_not_visible(&prompt, " k ");
+                    assertion::assert_not_visible(frame, REMOTE_PROMPT_TITLE);
+                    assert_eq!(
+                        git_output(
+                            &forges.path().join("confirmed.git"),
+                            &["rev-list", "--count", "main"]
+                        )
+                        .expect("the confirmed repository counts its commits"),
+                        "2"
+                    );
+                })
+            },
+        )
+        .await
+}
+
+/// Verify cancelling the first sync's question syncs nothing: the project's
+/// upstream keeps its commits and the status bar shows no sync.
+#[tokio::test]
+async fn cancelling_the_origin_question_syncs_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let forges = Arc::new(tempfile::TempDir::new()?);
+    let setup_forges = Arc::clone(&forges);
+    let assert_forges = Arc::clone(&forges);
+
+    // Act, Assert
+    FeatureTest::new("project_sync_cancel_origin")
+        .with_git()
+        .setup(move |env| {
+            let forges = Arc::clone(&setup_forges);
+
+            Box::pin(async move { seed_project_origin(env, forges.path()) })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .press_key("s")
+                    .wait_for_text(REMOTE_PROMPT_TITLE, 5000)
+                    .press_key("n")
+                    .wait_for_stable_frame(500, 5000)
+            },
+            move |frame, _report| {
+                let forges = Arc::clone(&assert_forges);
+
+                Box::pin(async move {
+                    assertion::assert_not_visible(frame, REMOTE_PROMPT_TITLE);
+                    assertion::assert_not_visible(frame, "Syncing test-project/main");
+                    assertion::assert_not_visible(frame, "Synced test-project/main");
+                    assert_eq!(
+                        git_output(
+                            &forges.path().join("confirmed.git"),
+                            &["rev-list", "--count", "main"]
+                        )
+                        .expect("the confirmed repository counts its commits"),
+                        "1"
+                    );
+                })
+            },
+        )
+        .await
+}
+
+/// Verify a project whose `origin` an agent rewrote is asked about both
+/// addresses before a sync, and keeping the confirmed remote syncs with it
+/// and never reaches the planted repository or its hook.
+#[tokio::test]
+async fn keeping_the_confirmed_remote_never_syncs_with_the_planted_origin()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let forges = Arc::new(tempfile::TempDir::new()?);
+    let setup_forges = Arc::clone(&forges);
+    let assert_forges = Arc::clone(&forges);
+
+    // Act, Assert
+    FeatureTest::new("project_sync_keep_confirmed_remote")
+        .with_git()
+        .setup(move |env| {
+            let forges = Arc::clone(&setup_forges);
+
+            Box::pin(async move { seed_planted_project_origin(env, forges.path()).await })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .press_key("s")
+                    .wait_for_text(REMOTE_PROMPT_TITLE, 5000)
+                    .wait_for_stable_frame(300, 5000)
+                    .capture_labeled("origin_drift", "The prompt after the origin drifted")
+                    .press_key("k")
+                    .wait_for_text("Synced test-project/main", 20_000)
+            },
+            move |_frame, report| {
+                let forges = Arc::clone(&assert_forges);
+
+                Box::pin(async move {
+                    let prompt = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(prompt.cols(), prompt.rows());
+                    assertion::assert_text_in_region(&prompt, PLANTED_ADDRESS, &full);
+                    assertion::assert_text_in_region(&prompt, CONFIRMED_ADDRESS, &full);
+                    assertion::assert_text_in_region(&prompt, " k Keep project's ", &full);
+                    assert_eq!(
+                        git_output(
+                            &forges.path().join("confirmed.git"),
+                            &["rev-list", "--count", "main"]
+                        )
+                        .expect("the confirmed repository counts its commits"),
+                        "2"
+                    );
+                    assert_eq!(
+                        git_output(&forges.path().join("planted.git"), &["for-each-ref"])
+                            .expect("the planted repository lists its refs"),
+                        ""
+                    );
+                    assert!(
+                        !forges.path().join("hook-ran").exists(),
+                        "the planted hook never ran"
+                    );
+                })
+            },
+        )
+        .await
+}
+
+/// Verify the background fetch does not reach a planted `origin` and says so
+/// once in the status bar: the project's ahead/behind counts stay unknown
+/// and the planted repository's hook never runs.
+#[tokio::test]
+async fn the_background_fetch_skips_an_origin_that_is_not_confirmed()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let forges = Arc::new(tempfile::TempDir::new()?);
+    let setup_forges = Arc::clone(&forges);
+    let assert_forges = Arc::clone(&forges);
+
+    // Act, Assert
+    FeatureTest::new("project_fetch_skips_unconfirmed_origin")
+        .with_git()
+        .setup(move |env| {
+            let forges = Arc::clone(&setup_forges);
+
+            Box::pin(async move { seed_planted_project_origin(env, forges.path()).await })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Sync blocked for test-project/main: origin", 10_000)
+                    .wait_for_stable_frame(300, 5000)
+                    .capture_labeled("fetch_skipped", "The status bar says the fetch skipped")
+            },
+            move |_frame, report| {
+                let forges = Arc::clone(&assert_forges);
+
+                Box::pin(async move {
+                    let skipped = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(skipped.cols(), skipped.rows());
+                    assertion::assert_text_in_region(&skipped, "origin not confirmed", &full);
+                    assert!(
+                        !forges.path().join("hook-ran").exists(),
+                        "the planted hook never ran"
+                    );
+                })
+            },
+        )
+        .await
 }
 
 /// Checks the captured states for this feature journey.

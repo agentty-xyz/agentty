@@ -1056,7 +1056,7 @@ async fn run_cycle_advances_the_remote_revision_once_for_a_reported_change() {
 /// follows the key.
 async fn run_cycle_advances_the_remote_revision_once_for_a_change_made_by_a_key() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     let mut sync_main_runner = crate::app::test_support::MockSyncMainRunner::new();
     sync_main_runner
         .expect_start_sync_main()

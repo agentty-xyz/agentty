@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)\nVALUES (?, ?, ?, ?)\nON CONFLICT (project_id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2140d14cb8f52589b6ff1aeeb1d5487ab0372df5848b7af95684ce02685e9cbe"
+}
