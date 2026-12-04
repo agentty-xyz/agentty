@@ -112,8 +112,6 @@ fn replays_unplaced_text_and_calls_after_the_recorded_blocks() {
     // Arrange
     let record = json!([
         {"type": "thinking", "thinking": "", "signature": "sig"},
-        {"type": "tool_use", "id": "toolu_gone"},
-        {"type": "tool_use", "id": "toolu_1"},
         {"type": "tool_use", "id": "toolu_1"}
     ])
     .to_string();
@@ -135,6 +133,71 @@ fn replays_unplaced_text_and_calls_after_the_recorded_blocks() {
                 "name": "read",
                 "input": {"malformed_arguments": "not json"}
             }),
+        ]
+    );
+}
+
+#[test]
+fn replays_calls_the_caller_renamed_where_their_markers_stand() {
+    // Arrange
+    let first_thinking = json!({"type": "thinking", "thinking": "a", "signature": "one"});
+    let second_thinking = json!({"type": "thinking", "thinking": "b", "signature": "two"});
+    let third_thinking = json!({"type": "thinking", "thinking": "c", "signature": "three"});
+    let record = json!([
+        first_thinking,
+        {"type": "tool_use", "id": "read:0"},
+        second_thinking,
+        {"type": "tool_use", "id": "read:1"},
+        third_thinking,
+        {"type": "tool_use", "id": "read:2"},
+        {"type": "text"}
+    ])
+    .to_string();
+    let calls = [
+        call("read:0-2", "{}"),
+        call("read:1", "{}"),
+        call("read:2-2", "{}"),
+    ];
+
+    // Act
+    let blocks = replayed_turn(Some(&record), Some("Done."), &calls);
+
+    // Assert
+    assert_eq!(
+        blocks,
+        [
+            first_thinking,
+            json!({"type": "tool_use", "id": "read:0-2", "name": "read", "input": {}}),
+            second_thinking,
+            json!({"type": "tool_use", "id": "read:1", "name": "read", "input": {}}),
+            third_thinking,
+            json!({"type": "tool_use", "id": "read:2-2", "name": "read", "input": {}}),
+            json!({"type": "text", "text": "Done."}),
+        ]
+    );
+}
+
+#[test]
+fn leaves_the_place_of_a_missing_call_to_no_call_another_marker_names() {
+    // Arrange
+    let thinking = json!({"type": "thinking", "thinking": "a", "signature": "one"});
+    let record = json!([
+        {"type": "tool_use", "id": "toolu_gone"},
+        thinking,
+        {"type": "tool_use", "id": "toolu_1"}
+    ])
+    .to_string();
+    let calls = [call("toolu_1", "{}")];
+
+    // Act
+    let blocks = replayed_turn(Some(&record), None, &calls);
+
+    // Assert
+    assert_eq!(
+        blocks,
+        [
+            thinking,
+            json!({"type": "tool_use", "id": "toolu_1", "name": "read", "input": {}}),
         ]
     );
 }

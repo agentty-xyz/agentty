@@ -1059,6 +1059,10 @@ WHERE id = ?
         Ok(CompactionSource { checkpoint, turns })
     }
 
+    /// Reads the identifiers out of every stored tool-call payload of the
+    /// session, once for each turn that calls a tool, so the cost grows with
+    /// the session. An identifier column written when a call is inserted
+    /// would make this an index read.
     async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
         // Identifiers are read out of the stored payloads, so a payload or
         // turn that no longer decodes cannot fail the turn that asks.
