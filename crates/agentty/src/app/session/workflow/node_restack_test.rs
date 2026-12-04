@@ -9,18 +9,18 @@ use std::sync::Arc;
 
 use ag_git::{GitClient, RealGitClient};
 use ag_session::{
-    EnvId, GraphNodeStatus, NodePullRequestState, RestackBase, RestackCause, RestackFacts,
-    RestackPlan, TaskWorktreeId, TranscriptNotice, restack_conflict_key, restack_conflict_wording,
-    restack_stuck_wording,
+    EnvId, GraphNodeStatus, NodePullRequestState, RESTACK_CONFLICT_KEY_PREFIX, RestackBase,
+    RestackCause, RestackFacts, RestackPlan, TaskWorktreeId, TranscriptNotice,
+    restack_conflict_key, restack_conflict_wording, restack_stuck_wording, retargeted_key,
 };
 use ag_store::{NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger, TaskWorktreeRestack};
 
 use super::super::node_publish::tests::{
-    MOVE_WORKTREES, drafting_forge, drafting_forge_with_checks, find, graph_of, move_tables,
-    publishing, ready_worktree, standalone, use_graph, writer,
+    Links, MOVE_WORKTREES, drafting_forge, drafting_forge_with_checks, drafting_forge_with_heads,
+    find, graph_of, move_tables, publishing, ready_worktree, standalone, use_graph, writer,
 };
 use super::super::task_worktree::tests::{Fixture, SESSION, git_in, worktree};
-use super::{bottom_up, with_conflict_key};
+use super::{bottom_up, with_latest_key};
 use crate::app::SessionManager;
 
 #[tokio::test]
@@ -331,28 +331,19 @@ async fn nothing_is_read_before_the_user_allows_publishing() {
 }
 
 #[tokio::test]
-async fn a_branch_whose_base_merged_or_whose_own_pull_request_closed_stays() {
-    // Arrange: in one chain `api`'s pull request merged; in the other
-    // `ui`'s closed, and `api` pushed again.
-    let (merged, merged_api, merged_ui) = chain("ui.txt").await;
-    finish(&merged, &merged_api, NodePullRequestState::Merged).await;
-    let (closed, closed_api, closed_ui) = chain("ui.txt").await;
-    amend_api(&closed, &closed_api, "api.txt").await;
-    finish(&closed, &closed_ui, NodePullRequestState::Closed).await;
+async fn a_branch_whose_own_pull_request_closed_stays() {
+    // Arrange: `ui`'s pull request closed, and `api` pushed again.
+    let (fixture, api, ui) = chain("ui.txt").await;
+    amend_api(&fixture, &api, "api.txt").await;
+    finish(&fixture, &ui, NodePullRequestState::Closed).await;
+    let before = fixture.row(&ui).await;
 
-    for (case, fixture, ui) in [
-        ("merged", &merged, &merged_ui),
-        ("closed", &closed, &closed_ui),
-    ] {
-        let before = fixture.row(ui).await;
+    // Act
+    let moved = restack(&fixture).await;
 
-        // Act
-        let moved = restack(fixture).await;
-
-        // Assert
-        assert!(!moved, "{case}");
-        assert_eq!(fixture.row(ui).await, before, "{case}");
-    }
+    // Assert
+    assert!(!moved);
+    assert_eq!(fixture.row(&ui).await, before);
 }
 
 /// What a restack candidate loses before the restack runs.
@@ -475,6 +466,7 @@ async fn a_worktree_another_holds_or_that_changed_since_the_plan_is_left_alone()
     git.expect_rebase_onto_start().never();
     fixture.services.set_git_client(Arc::new(git));
     let plan = RestackPlan {
+        below: Some(api.clone()),
         cause: RestackCause::BaseAmended,
         from_base: fixture.row(&ui).await.base_commit.expect("base commit"),
         onto_commit: new_api.clone(),
@@ -822,7 +814,11 @@ fn a_conflict_key_replaces_an_earlier_conflict_and_keeps_other_keys() {
     };
 
     // Act
-    let next = with_conflict_key(&ledger, &"b".repeat(40));
+    let next = with_latest_key(
+        &ledger,
+        RESTACK_CONFLICT_KEY_PREFIX,
+        &restack_conflict_key(&"b".repeat(40)),
+    );
 
     // Assert
     assert_eq!(
@@ -864,6 +860,657 @@ async fn a_conflict_a_full_ledger_has_no_room_for_is_still_said() {
         [notice(&restack_conflict_wording("ui", &api.branch(), 1))]
     );
     assert_eq!(ledger(&fixture, &ui).await, full);
+}
+
+#[tokio::test]
+async fn the_top_moves_onto_the_branch_its_base_merged_into_and_its_pull_request_follows() {
+    // Arrange: `api` merged into `main`, its worktree is gone, and the forge
+    // still has `ui`'s pull request on `api`'s branch.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    let tip = merge_api(&fixture, &api).await;
+    free(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    let moved = restack(&fixture).await;
+    let restacked = fixture.written_notices();
+    let moved_again = restack(&fixture).await;
+    find(&fixture).await;
+
+    // Assert
+    let row = fixture.row(&ui).await;
+    assert!(moved);
+    assert!(!moved_again);
+    assert_eq!(
+        (row.base_commit, row.base_ref, row.restack),
+        (Some(tip.clone()), Some("main".to_string()), None)
+    );
+    assert_eq!(forge.moves(), [("#2".to_string(), "main".to_string())]);
+    assert_eq!(forge.links(), Vec::<ag_forge::LinkStackInput>::new());
+    assert_eq!(
+        restacked,
+        [notice(
+            "Rebased node \"ui\" onto main after draft #1 merged"
+        )]
+    );
+    assert_eq!(
+        ledger(&fixture, &ui).await.handled_keys,
+        [retargeted_key(&tip)]
+    );
+    assert_eq!(parent_of(&fixture, &ui), tip);
+    let record = latest(&fixture, &ui).await;
+    assert_eq!(
+        (
+            record.generation,
+            record.state,
+            record.problem,
+            record.base_branch,
+            record.base_worktree,
+        ),
+        (
+            1,
+            NodePullRequestState::Open,
+            None,
+            "main".to_string(),
+            None
+        )
+    );
+    assert_eq!(record.pushed_commit, Some(head_of(&fixture, &ui)));
+    assert_eq!(remote_head(&fixture, &ui), Some(head_of(&fixture, &ui)));
+    assert_eq!(
+        fixture.written_notices(),
+        [notice("Pushed node \"ui\" again to draft #2")]
+    );
+    let displayed = fixture
+        .services
+        .db()
+        .node_pull_requests()
+        .list_node_pull_request_display_ids(&ui)
+        .await
+        .expect("display ids");
+    assert_eq!(displayed, [(1, "#2".to_string())]);
+}
+
+#[tokio::test]
+async fn a_pull_request_the_forge_already_moved_is_not_moved_again() {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    let tip = merge_api(&fixture, &api).await;
+    let forge = Forge::new(
+        "main".into(),
+        Ok(ag_forge::ReviewRequestState::Open),
+        Ok(()),
+    );
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(moved);
+    assert_eq!(forge.moves(), Vec::<(String, String)>::new());
+    assert_eq!(
+        ledger(&fixture, &ui).await.handled_keys,
+        [retargeted_key(&tip)]
+    );
+    assert_eq!(latest(&fixture, &ui).await.problem, None);
+}
+
+#[tokio::test]
+async fn a_move_the_forge_refuses_is_said_once_tried_again_and_keeps_the_base_shown() {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    let forge = Forge::new(
+        api.branch(),
+        Ok(ag_forge::ReviewRequestState::Open),
+        Err(()),
+    );
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    let moved = restack(&fixture).await;
+    let first = fixture.written_notices();
+    restack(&fixture).await;
+    find(&fixture).await;
+
+    // Assert
+    assert!(moved);
+    let wording = ag_session::NodePullRequestNotice {
+        display_id: "#2",
+        forge: ag_session::ForgeKind::GitHub,
+        is_draft: true,
+        node: "ui",
+    }
+    .retarget_failed("main");
+    assert_eq!(
+        first,
+        [
+            notice("Rebased node \"ui\" onto main after draft #1 merged"),
+            notice(&wording)
+        ]
+    );
+    assert_eq!(forge.moves().len(), 2);
+    assert_eq!(
+        ledger(&fixture, &ui).await.handled_keys,
+        Vec::<String>::new()
+    );
+    let record = latest(&fixture, &ui).await;
+    assert_eq!(record.generation, 1);
+    assert_eq!(
+        (record.base_branch, record.base_worktree),
+        (api.branch(), Some(api.clone()))
+    );
+    assert_eq!(remote_head(&fixture, &ui), Some(head_of(&fixture, &ui)));
+}
+
+#[tokio::test]
+async fn a_pull_request_that_cannot_be_read_is_said_and_tried_again() {
+    // Act and Assert
+    assert_unmoved_after_read(Err(())).await;
+}
+
+#[tokio::test]
+async fn a_pull_request_that_finished_is_left_alone() {
+    // Act and Assert
+    assert_unmoved_after_read(Ok(ag_forge::ReviewRequestState::Closed)).await;
+}
+
+/// Restacks a branch whose base merged while the forge answers its pull
+/// request's read with `read`, and checks nothing was moved or kept, and a
+/// problem was stored for a read that failed only.
+async fn assert_unmoved_after_read(read: Result<ag_forge::ReviewRequestState, ()>) {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), read, Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    restack(&fixture).await;
+
+    // Assert
+    let problem = latest(&fixture, &ui).await.problem;
+    assert_eq!(forge.moves(), Vec::<(String, String)>::new());
+    assert_eq!(problem.is_some(), read.is_err());
+    assert_eq!(
+        ledger(&fixture, &ui).await.handled_keys,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn a_full_ledger_still_moves_the_pull_request_and_tries_the_read_again() {
+    // Arrange: `ui`'s ledger holds as many other keys as it may.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    let records = fixture.services.db().node_pull_requests();
+    let empty = ledger(&fixture, &ui).await;
+    let full = NodeFollowUpLedger {
+        handled_keys: (0..NODE_FOLLOW_UP_KEYS_MAX)
+            .map(|key| format!("check:{key}"))
+            .collect(),
+        ..empty.clone()
+    };
+    assert!(
+        records
+            .record_node_follow_up(&ui, 1, &empty, &full)
+            .await
+            .expect("ledger write")
+    );
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    restack(&fixture).await;
+    restack(&fixture).await;
+
+    // Assert
+    assert_eq!(forge.moves().len(), 1);
+    assert_eq!(ledger(&fixture, &ui).await, full);
+}
+
+#[tokio::test]
+async fn a_pull_request_that_moves_leaves_the_stack_it_was_in_for_one_on_its_new_base() {
+    // Arrange: `top` is built on `ui`, which is built on `api`, and all three
+    // were linked into one stack.
+    let (mut fixture, api, ui, top) = long_chain().await;
+    merge_api(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(moved);
+    assert_eq!(
+        forge.links(),
+        [ag_forge::LinkStackInput {
+            base_branch: "main".into(),
+            display_ids: vec!["#2".into(), "#3".into()],
+        }]
+    );
+    for id in [&ui, &top] {
+        assert_eq!(latest(&fixture, id).await.stack_number, Some(1));
+    }
+}
+
+#[tokio::test]
+async fn a_branch_that_left_a_merged_base_is_not_moved_again_as_the_trunk_advances() {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    restack(&fixture).await;
+    let moved_to = head_of(&fixture, &ui);
+    advance_main(&fixture, "later.txt");
+    let mut git = real_git(&["fetch_branch_tip", "remote_branch_head"]);
+    git.expect_fetch_branch_tip().never();
+    git.expect_remote_branch_head().never();
+    fixture.services.set_git_client(Arc::new(git));
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert_eq!(head_of(&fixture, &ui), moved_to);
+}
+
+#[tokio::test]
+async fn a_branch_that_left_a_merged_base_follows_its_trunk_again_when_the_forge_reports_a_conflict()
+ {
+    // Arrange: `ui` moved onto `main`, which then moved on in another file.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+    restack(&fixture).await;
+    find(&fixture).await;
+    let tip = advance_main(&fixture, "later.txt");
+    let pushed = head_of(&fixture, &ui);
+    fixture
+        .services
+        .set_review_request_client(Arc::new(checks_forge(Ok(Some(pushed)))));
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(moved);
+    assert_eq!(fixture.row(&ui).await.base_commit, Some(tip.clone()));
+    assert_eq!(parent_of(&fixture, &ui), tip);
+}
+
+#[tokio::test]
+async fn a_branch_follows_the_node_its_base_merged_into_when_that_one_merges_too() {
+    // Arrange: `ui`'s pull request merged into `api`'s branch, which `top`
+    // moved onto, and `api`'s pull request then merged into `main`.
+    let (mut fixture, api, ui, top) = long_chain().await;
+    finish(&fixture, &ui, NodePullRequestState::Merged).await;
+    let forge = Forge::new(ui.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+    let first = restack(&fixture).await;
+    // The branch's push is recorded without the network.
+    let pushed = head_of(&fixture, &top);
+    sqlx::query("UPDATE node_pull_request SET pushed_commit = ? WHERE worktree_id = ?")
+        .bind(&pushed)
+        .bind(&top.worktree_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("push recorded");
+    let on_api = fixture.row(&top).await.base_ref;
+    let parent_on_api = parent_of(&fixture, &top);
+    fixture.written_notices();
+    let api_head = head_of(&fixture, &api);
+    finish(&fixture, &api, NodePullRequestState::Merged).await;
+    let tip = advance_main(&fixture, "later.txt");
+
+    // Act
+    let second = restack(&fixture).await;
+
+    // Assert
+    assert!(first);
+    assert_eq!(on_api, Some(api.branch()));
+    assert_eq!(parent_on_api, api_head);
+    assert!(second);
+    let row = fixture.row(&top).await;
+    assert_eq!(
+        (row.base_commit, row.base_ref),
+        (Some(tip.clone()), Some("main".to_string()))
+    );
+    assert_eq!(parent_of(&fixture, &top), tip);
+    assert_eq!(
+        fixture.written_notices(),
+        [notice(
+            "Rebased node \"top\" onto main after draft #1 merged"
+        ),]
+    );
+}
+
+#[tokio::test]
+async fn a_dirty_branch_on_a_merged_base_waits() {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    std::fs::write(fixture.folder(&ui).join("ui.txt"), "edited\n").expect("edit");
+    let before = head_of(&fixture, &ui);
+    let mut git = real_git(&["rebase_onto_start", "fetch_branch_tip"]);
+    git.expect_rebase_onto_start().never();
+    git.expect_fetch_branch_tip().never();
+    fixture.services.set_git_client(Arc::new(git));
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert_eq!(head_of(&fixture, &ui), before);
+}
+
+#[tokio::test]
+async fn a_move_with_no_merged_base_to_name_says_nothing() {
+    // Arrange: plans whose base has no node, or no record.
+    let (fixture, api, ui) = chain("ui.txt").await;
+    let plan = |below| RestackPlan {
+        below,
+        cause: RestackCause::BaseMerged,
+        from_base: "a".repeat(40),
+        onto_commit: "b".repeat(40),
+        onto_ref: "main".into(),
+        worktree: ui.clone(),
+    };
+
+    // Act
+    for below in [None, Some(worktree("gone"))] {
+        SessionManager::say_rebased_after_merge(&fixture.services, &plan(below), "ui")
+            .await
+            .expect("said");
+    }
+    let said = fixture.written_notices();
+
+    // Assert
+    assert_eq!(said, Vec::<String>::new());
+    assert!(fixture.row(&api).await.restack.is_none());
+}
+
+#[tokio::test]
+async fn a_move_refused_for_a_record_without_a_forge_is_not_said() {
+    // Arrange
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    sqlx::query("UPDATE node_pull_request SET forge_kind = NULL WHERE worktree_id = ?")
+        .bind(&ui.worktree_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("forge cleared");
+    let forge = Forge::new(
+        api.branch(),
+        Ok(ag_forge::ReviewRequestState::Open),
+        Err(()),
+    );
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    restack(&fixture).await;
+
+    // Assert
+    assert_eq!(forge.moves().len(), 1);
+    assert_eq!(
+        fixture.written_notices(),
+        [notice(
+            "Rebased node \"ui\" onto main after draft #1 merged"
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_conflicting_move_onto_the_branch_a_base_merged_into_stays_and_says_so_once() {
+    // Arrange: `main` took a change to the file `ui` changed.
+    let (mut fixture, api, ui) = chain("shared.txt").await;
+    let old_ui = head_of(&fixture, &ui);
+    let tip = merge_api(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+
+    // Act
+    let moved = restack(&fixture).await;
+    let notices = fixture.written_notices();
+    let mut git = real_git(&["rebase_onto_start", "fetch_branch_tip"]);
+    git.expect_rebase_onto_start().never();
+    git.expect_fetch_branch_tip().never();
+    fixture.services.set_git_client(Arc::new(git));
+    let moved_again = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert!(!moved_again);
+    assert_eq!(head_of(&fixture, &ui), old_ui);
+    assert_eq!(
+        notices,
+        [notice(&restack_conflict_wording("ui", "main", 1))]
+    );
+    assert_eq!(forge.moves(), Vec::<(String, String)>::new());
+    assert_eq!(
+        ledger(&fixture, &ui).await.handled_keys,
+        [restack_conflict_key(&tip)]
+    );
+}
+
+#[tokio::test]
+async fn a_branch_pushed_but_without_a_pull_request_opens_it_on_the_branch_its_base_merged_into() {
+    // Arrange: `ui` is pushed, but the lookup of its pull request fails, so
+    // it has none open; then `api` merges.
+    let mut fixture = publishing(Some(true)).await;
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(vec![worktree("ui").branch()])));
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![standalone("api", &[]), standalone("ui", &["api"])]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = ready_worktree(&fixture, "api", "main").await;
+    write_commit(&fixture, &api, "shared.txt", "api\n", "Add the api");
+    let ui = ready_worktree(&fixture, "ui", &api.branch()).await;
+    write_commit(&fixture, &ui, "ui.txt", "ui\n", "Add the ui");
+    find(&fixture).await;
+    find(&fixture).await;
+    assert_eq!(
+        latest(&fixture, &ui).await.state,
+        NodePullRequestState::Pushed
+    );
+    merge_api(&fixture, &api).await;
+    fixture
+        .services
+        .set_review_request_client(Arc::new(drafting_forge(Vec::new())));
+    fixture.written_notices();
+
+    // Act
+    let moved = restack(&fixture).await;
+    find(&fixture).await;
+
+    // Assert
+    assert!(moved);
+    let record = latest(&fixture, &ui).await;
+    assert_eq!(
+        (
+            record.state,
+            record.base_branch,
+            record.base_worktree,
+            record.generation
+        ),
+        (NodePullRequestState::Open, "main".to_string(), None, 1)
+    );
+    assert_eq!(record.pushed_commit, Some(head_of(&fixture, &ui)));
+}
+
+#[tokio::test]
+async fn a_ledger_that_cannot_be_read_leaves_the_pull_request_where_it_is() {
+    // Arrange: `ui` already left its merged base, and the ledgers' column is
+    // gone.
+    let (mut fixture, api, ui) = chain("ui.txt").await;
+    merge_api(&fixture, &api).await;
+    let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
+    fixture.services.set_review_request_client(forge.client());
+    restack(&fixture).await;
+    sqlx::query("ALTER TABLE node_pull_request RENAME COLUMN handled_keys TO moved_keys")
+        .execute(&fixture.pool)
+        .await
+        .expect("column moved");
+
+    // Act
+    let moved = restack(&fixture).await;
+
+    // Assert
+    assert!(!moved);
+    assert_eq!(forge.moves().len(), 1);
+    assert_eq!(latest(&fixture, &ui).await.generation, 1);
+}
+
+/// A publishing fixture like [`chain`] with a third node, `top`, built on
+/// `ui` and pushed with its draft `#3` open, all three linked into stack 1.
+async fn long_chain() -> (Fixture, TaskWorktreeId, TaskWorktreeId, TaskWorktreeId) {
+    let mut fixture = publishing(Some(true)).await;
+    use_graph(
+        &mut fixture,
+        &graph_of(vec![
+            standalone("api", &[]),
+            standalone("ui", &["api"]),
+            standalone("top", &["ui"]),
+        ]),
+        GraphNodeStatus::Succeeded,
+    );
+    let api = ready_worktree(&fixture, "api", "main").await;
+    write_commit(&fixture, &api, "shared.txt", "api\n", "Add the api");
+    let ui = ready_worktree(&fixture, "ui", &api.branch()).await;
+    write_commit(&fixture, &ui, "ui.txt", "ui\n", "Add the ui");
+    let top = ready_worktree(&fixture, "top", &ui.branch()).await;
+    write_commit(&fixture, &top, "top.txt", "top\n", "Add the top");
+    for _ in 0..3 {
+        find(&fixture).await;
+    }
+    for id in [&api, &ui, &top] {
+        let record = latest(&fixture, id).await;
+        assert_eq!(record.state, NodePullRequestState::Open);
+    }
+    SessionManager::link_node_stacks(&fixture.services, SESSION).await;
+    fixture.written_notices();
+
+    (fixture, api, ui, top)
+}
+
+/// The pull request of `api` merges, as a squash merge does: `main` on
+/// `origin` takes its change as one commit, and its record is merged.
+/// Returns the new tip of `main`.
+async fn merge_api(fixture: &Fixture, api: &TaskWorktreeId) -> String {
+    let tip = advance_main(fixture, "shared.txt");
+    finish(fixture, api, NodePullRequestState::Merged).await;
+
+    tip
+}
+
+/// Frees the worktree `id`: its folder and its row are gone.
+async fn free(fixture: &Fixture, id: &TaskWorktreeId) {
+    let folder = fixture.folder(id);
+    fixture.git(&[
+        "worktree",
+        "remove",
+        "--force",
+        folder.to_str().expect("UTF-8 folder"),
+    ]);
+    sqlx::query("DELETE FROM task_worktree WHERE id = ?")
+        .bind(&id.worktree_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("row removed");
+}
+
+/// A forge for [`ag_forge::MockReviewRequestClient`] tests of moving pull
+/// requests, which keeps what it was asked to move and to link.
+struct Forge {
+    links: Links,
+    moves: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    client: Arc<ag_forge::MockReviewRequestClient>,
+}
+
+impl Forge {
+    /// A forge that shows every pull request in `read`'s state on
+    /// `target` until a move succeeds, then on `main`, and answers a move
+    /// with `moved`.
+    fn new(
+        target: String,
+        read: Result<ag_forge::ReviewRequestState, ()>,
+        moved: Result<(), ()>,
+    ) -> Self {
+        let links = Links::default();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let is_moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shown = is_moved.clone();
+        let mut forge = drafting_forge_with_heads(
+            Vec::new(),
+            || Ok(ag_forge::ReviewRequestAttention::default()),
+            move || {
+                let branch = if shown.load(std::sync::atomic::Ordering::SeqCst) {
+                    "main".to_string()
+                } else {
+                    target.clone()
+                };
+
+                read.map(|state| (state, branch)).map_err(|()| {
+                    ag_forge::ReviewRequestError::OperationFailed {
+                        forge_kind: ag_session::ForgeKind::GitHub,
+                        message: "unavailable".into(),
+                    }
+                })
+            },
+            links.clone(),
+        );
+        let asked = sent.clone();
+        forge
+            .expect_retarget_review_request()
+            .returning(move |_, display_id, target_branch| {
+                asked
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((display_id, target_branch));
+                is_moved.store(moved.is_ok(), std::sync::atomic::Ordering::SeqCst);
+                let answer = moved.map_err(|()| ag_forge::ReviewRequestError::OperationFailed {
+                    forge_kind: ag_session::ForgeKind::GitHub,
+                    message: "refused".into(),
+                });
+
+                Box::pin(async move { answer })
+            });
+
+        Self {
+            client: Arc::new(forge),
+            links,
+            moves: sent,
+        }
+    }
+
+    /// The forge as the services' client.
+    fn client(&self) -> Arc<ag_forge::MockReviewRequestClient> {
+        self.client.clone()
+    }
+
+    /// The pull requests it was asked to move, as display id and branch.
+    fn moves(&self) -> Vec<(String, String)> {
+        self.moves
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The stacks it was asked to link.
+    fn links(&self) -> Vec<ag_forge::LinkStackInput> {
+        self.links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// A publishing fixture with settled nodes `api` on `main` and `ui` on

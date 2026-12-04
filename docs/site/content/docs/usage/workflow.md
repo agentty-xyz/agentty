@@ -867,6 +867,19 @@ two nodes build on the same node, the second one's says
 details say the merge request targets the branch it builds on, and the chat says
 nothing. Checks may not run on a pull request whose base is not your base branch.
 
+<a id="usage-node-pull-request-merged-base"></a> When the pull request below a node's
+merges, Agentty moves the node's branch onto the branch it merged into, as it does for a
+branch whose base was pushed again, and says so, such as
+`Rebased node "ui" onto main after draft #12 merged`. It then changes the base of the
+node's own pull request to that branch, unless the forge already did, pushes the rebased
+branch to the same pull request, and links the pull requests above it into a stack
+again; the pull request keeps its number and its text, and its row shows the base the
+forge shows. When the forge refuses to change the base, the row and the chat say so, the
+pull request keeps its old base, and Agentty tries again the next time it publishes the
+session's branches. A branch that conflicts with the branch it moves onto stays where it
+is, with one line saying so. The merged node's worktree is removed once the merge proves
+nothing in it is missing.
+
 Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
 the chat asks for never close a pull request or merge request, change its record, or
 delete or push a branch on the remote; they remove only what is on your machine. Each

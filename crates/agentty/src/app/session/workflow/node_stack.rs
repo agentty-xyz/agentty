@@ -30,6 +30,30 @@ impl SessionManager {
     /// member into a GitHub stack, once the session may publish to GitHub.
     /// A step that fails is logged and tried again by a later run.
     pub(crate) async fn link_node_stacks(services: &AppServices, session_id: &str) {
+        Self::link_chains(services, session_id, None).await;
+    }
+
+    /// Links the chain of `session_id`'s node pull requests that starts with
+    /// the worktree `moved`, whose pull request is now on `base_branch`, again
+    /// as the forge needs it when the pull request below it merged, in place
+    /// of the stack the chain was in. Best effort: a link that is not made
+    /// leaves the pull requests on the bases they have.
+    pub(crate) async fn relink_node_stack(
+        services: &AppServices,
+        session_id: &str,
+        moved: (&TaskWorktreeId, &str),
+    ) {
+        Self::link_chains(services, session_id, Some(moved)).await;
+    }
+
+    /// Links the chains [`Self::link_node_stacks`] links, and links the chain
+    /// that starts with the worktree of `moved` whether or not it gained a
+    /// member, on the branch `moved` names.
+    async fn link_chains(
+        services: &AppServices,
+        session_id: &str,
+        moved: Option<(&TaskWorktreeId, &str)>,
+    ) {
         let chains = match Self::node_stack_chains(services, session_id).await {
             Ok(chains) => chains,
             Err(error) => {
@@ -41,8 +65,17 @@ impl SessionManager {
         let Some((remote, records, chains)) = chains else {
             return;
         };
-        for chain in chains {
-            if let Err(error) = link_node_stack(services, &remote, &records, &chain).await {
+        for mut chain in chains {
+            let moved_base = moved.filter(|(worktree, _)| {
+                chain
+                    .first()
+                    .is_some_and(|first| first.worktree == **worktree)
+            });
+            if let (Some((_, base_branch)), Some(first)) = (moved_base, chain.first_mut()) {
+                first.base_branch = base_branch.to_string();
+            }
+            let link = link_node_stack(services, &remote, &records, &chain, moved_base.is_some());
+            if let Err(error) = link.await {
                 warn!(session_id, %error, "Linking node pull requests into a stack failed");
             }
         }
@@ -130,9 +163,9 @@ fn graph_chains(graph: &ExecutionGraph, records: &[NodePullRequest]) -> Vec<Vec<
 }
 
 /// Links `chain`, bottom to top, when one of its members gained it: has
-/// neither a stack number nor the link key. A stack number the forge
-/// answers, or one a member already holds, is stored on each member; a link
-/// without one, or one the forge did not make, is kept in each member's
+/// neither a stack number nor the link key, or when `is_forced`. A stack number
+/// the forge answers, or one a member already holds, is stored on each member;
+/// a link without one, or one the forge did not make, is kept in each member's
 /// ledger so the same chain is not offered again, and the second is said in
 /// the chat once per session and kind of reason among `session_records`.
 async fn link_node_stack(
@@ -140,15 +173,16 @@ async fn link_node_stack(
     remote: &ForgeRemote,
     session_records: &[NodePullRequest],
     chain: &[NodePullRequest],
+    is_forced: bool,
 ) -> Result<(), SessionError> {
     let mut ledgers = Vec::with_capacity(chain.len());
     for record in chain {
         ledgers.push(ledger_of(services, record).await?);
     }
-    let gained = chain
-        .iter()
-        .zip(&ledgers)
-        .any(|(record, ledger)| record.stack_number.is_none() && !holds(ledger, STACK_LINK_KEY));
+    let gained = is_forced
+        || chain.iter().zip(&ledgers).any(|(record, ledger)| {
+            record.stack_number.is_none() && !holds(ledger, STACK_LINK_KEY)
+        });
     let (Some(bottom), true) = (chain.first(), gained) else {
         return Ok(());
     };

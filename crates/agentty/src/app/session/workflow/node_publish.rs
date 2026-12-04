@@ -11,7 +11,7 @@ use ag_forge::ForgeRemote;
 use ag_session::{
     EnvId, NodePublishBase, NodePublishCheck, NodePublishConsent, NodePublishConsented,
     NodePublishProblem, NodePublishReadiness, NodePublishWait, NodePublishWorktree,
-    NodeRemoteRefusal, TaskWorktreeBase, TaskWorktreeId,
+    NodePullRequestState, NodeRemoteRefusal, TaskWorktreeBase, TaskWorktreeId,
 };
 
 use super::node_push::ReadyWorktree;
@@ -249,8 +249,8 @@ impl SessionManager {
         let base = graph
             .task_worktree_base(&row.id)
             .map_err(|error| SessionError::Workflow(format!("{error:?}")))?;
-        let base_facts =
-            Self::node_base_facts(services, (&base, &row.id), folder.clone(), base_commit).await?;
+        let (base_facts, stacked_on) =
+            Self::node_base_facts(services, (&base, row), folder.clone(), base_commit).await?;
         if let NodePublishReadiness::Wait(wait) = checked.base(base_facts) {
             return Ok(Some(NodePublishStatus::Wait(wait)));
         }
@@ -282,6 +282,7 @@ impl SessionManager {
             url,
             common_dir,
             identity: read.identity.cloned(),
+            stacked_on,
         };
 
         Self::push_node_worktree(services, &ready).await.map(Some)
@@ -403,20 +404,21 @@ impl SessionManager {
         .await
     }
 
-    /// Reads what the pull request of `worktree`, on `base`, starts from.
+    /// Reads what the pull request of `row`, on `base`, starts from, and the
+    /// node worktree its branch is stacked on now.
     async fn node_base_facts(
         services: &AppServices,
-        (base, worktree): (&TaskWorktreeBase, &TaskWorktreeId),
+        (base, row): (&TaskWorktreeBase, &TaskWorktreeRow),
         folder: PathBuf,
         base_commit: &str,
-    ) -> Result<NodePublishBase, SessionError> {
+    ) -> Result<(NodePublishBase, Option<TaskWorktreeId>), SessionError> {
         match base {
-            TaskWorktreeBase::BaseBranch => Ok(NodePublishBase::Trunk),
+            TaskWorktreeBase::BaseBranch => Ok((NodePublishBase::Trunk, None)),
             TaskWorktreeBase::SessionBranch => {
                 let published = services
                     .db()
                     .sessions()
-                    .load_session_published_commit(worktree.session_id.as_str())
+                    .load_session_published_commit(row.id.session_id.as_str())
                     .await?;
                 // Decided from the commit the host recorded pushing, walked
                 // through objects it hashed itself, never from Git's own
@@ -432,10 +434,13 @@ impl SessionManager {
                     None => false,
                 };
 
-                Ok(NodePublishBase::SessionBranch {
-                    published: published.is_some(),
-                    holds_base,
-                })
+                Ok((
+                    NodePublishBase::SessionBranch {
+                        published: published.is_some(),
+                        holds_base,
+                    },
+                    None,
+                ))
             }
             TaskWorktreeBase::TaskWorktree(dependency) => {
                 let record = services
@@ -443,13 +448,25 @@ impl SessionManager {
                     .node_pull_requests()
                     .load_node_pull_request(dependency)
                     .await?;
+                // A worktree whose base merged and which was moved onto the
+                // branch it merged into is built on a branch of the
+                // repository, stacked on what the merged one was stacked on.
+                if let Some(merged) = record.as_ref().filter(|record| {
+                    record.state == NodePullRequestState::Merged
+                        && row.base_ref.as_deref() != Some(dependency.branch().as_str())
+                }) {
+                    return Ok((NodePublishBase::Trunk, merged.base_worktree.clone()));
+                }
 
-                Ok(NodePublishBase::Dependency {
-                    on_pushed_commit: record
-                        .as_ref()
-                        .is_some_and(|record| record.pushed_commit.as_deref() == Some(base_commit)),
-                    state: record.map(|record| record.state),
-                })
+                Ok((
+                    NodePublishBase::Dependency {
+                        on_pushed_commit: record.as_ref().is_some_and(|record| {
+                            record.pushed_commit.as_deref() == Some(base_commit)
+                        }),
+                        state: record.map(|record| record.state),
+                    },
+                    Some(dependency.clone()),
+                ))
             }
         }
     }

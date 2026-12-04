@@ -310,6 +310,34 @@ pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
     + Send
     + 'static,
 ) -> ag_forge::MockReviewRequestClient {
+    drafting_forge_with_heads(
+        unreachable,
+        checks,
+        || Ok((ag_forge::ReviewRequestState::Open, "main".into())),
+        Arc::default(),
+    )
+}
+
+/// The stack links a forge was asked for, in order.
+pub(in crate::app::session::workflow) type Links =
+    Arc<std::sync::Mutex<Vec<ag_forge::LinkStackInput>>>;
+
+/// What a read of one pull request's head answers: its state and the branch
+/// it targets.
+pub(in crate::app::session::workflow) type HeadAnswer =
+    Result<(ag_forge::ReviewRequestState, String), ag_forge::ReviewRequestError>;
+
+/// [`drafting_forge_with_checks`] whose reads of a pull request's head
+/// answer `heads`, and which keeps the stack links it is asked for in
+/// `links`.
+pub(in crate::app::session::workflow) fn drafting_forge_with_heads(
+    unreachable: Vec<String>,
+    checks: impl Fn() -> Result<ag_forge::ReviewRequestAttention, ag_forge::ReviewRequestError>
+    + Send
+    + 'static,
+    heads: impl Fn() -> HeadAnswer + Send + 'static,
+    links: Links,
+) -> ag_forge::MockReviewRequestClient {
     let mut forge = github_forge();
     forge
         .expect_fetch_review_request_checks()
@@ -342,20 +370,25 @@ pub(in crate::app::session::workflow) fn drafting_forge_with_checks(
         });
     forge
         .expect_review_request_head()
-        .returning(|remote, display_id| {
-            let head = ag_forge::ReviewRequestHead {
+        .returning(move |remote, display_id| {
+            let head = heads().map(|(state, target_branch)| ag_forge::ReviewRequestHead {
                 head_commit: "a".repeat(40),
                 is_draft: true,
-                state: ag_forge::ReviewRequestState::Open,
-                target_branch: "main".into(),
+                state,
+                target_branch,
                 title: "Add the api".into(),
                 web_url: remote.review_request_url(&display_id).expect("an identity"),
                 display_id,
-            };
+            });
 
-            Box::pin(async move { Ok(head) })
+            Box::pin(async move { head })
         });
-    forge.expect_link_stack().returning(|_, _| {
+    forge.expect_link_stack().returning(move |_, input| {
+        links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(input);
+
         Box::pin(async {
             Ok(ag_forge::StackLinkOutcome::Linked {
                 stack_number: Some(1),

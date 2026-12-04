@@ -1,8 +1,11 @@
 //! Rebasing node branches whose base moved, after each publishing run of a
 //! session: a branch built on another node's branch that pushed a new
-//! commit, or one whose pull request the forge reports conflicting with the
-//! base branch, moves onto its new base, and the next run pushes it under
-//! the lease of the commit pushed before, keeping its pull request.
+//! commit or whose pull request merged, or one whose pull request the forge
+//! reports conflicting with the base branch, moves onto its new base, and
+//! the next run pushes it under the lease of the commit pushed before,
+//! keeping its pull request. A branch whose base merged moves onto the tip of
+//! the branch that pull request merged into, and its pull request is then
+//! moved onto that branch too, unless the forge already did.
 //!
 //! [`ag_session::plan_restacks`] decides which branches move and
 //! [`ag_session::recover_restack`] how a stored restack ends. Each restack
@@ -16,13 +19,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use ag_forge::ForgeRemote;
+use ag_forge::{ForgeRemote, ReviewRequestState};
 use ag_session::{
-    EnvId, ExecutionGraph, ExecutionGraphProgress, NodePullRequest, NodePullRequestState,
-    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
-    RestackPlan, RestackRecovery, RestackRecoveryFacts, TaskWorktreeBase, TaskWorktreeId,
-    plan_restacks, recover_restack, restack_conflict_key, restack_conflict_wording,
-    restack_stuck_wording,
+    EnvId, ExecutionGraph, ExecutionGraphProgress, NodePullRequest, NodePullRequestNotice,
+    NodePullRequestState, RESTACK_CONFLICT_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase,
+    RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts,
+    TaskWorktreeBase, TaskWorktreeId, plan_restacks, recover_restack, restack_conflict_key,
+    restack_conflict_wording, restack_stuck_wording, retargeted_key,
 };
 use ag_store::{
     NODE_FOLLOW_UP_KEYS_MAX, NODE_PUBLISH_PROBLEM_MAX_CHARS, NodeFollowUpLedger,
@@ -38,13 +41,15 @@ use crate::infra::db::{TaskWorktreeOwner, TaskWorktreeRow, TaskWorktreeState};
 
 impl SessionManager {
     /// Ends the restacks of `session_id` a crash interrupted, then rebases
-    /// each settled node branch whose base moved, and returns whether a
-    /// branch moved, which a publishing run then pushes. A step that fails
-    /// is logged and leaves its worktree for the next run.
+    /// each settled node branch whose base moved, moves the pull requests of
+    /// branches that left a merged base onto their new base, and returns
+    /// whether a branch moved, which a publishing run then pushes. A step
+    /// that fails is logged and leaves its worktree for the next run.
     pub(crate) async fn restack_node_worktrees(services: &AppServices, session_id: &str) -> bool {
         let mut moved = Self::recover_node_restacks(services, session_id).await;
-        let plans = match Self::plan_node_restacks(services, session_id).await {
-            Ok(plans) => plans,
+        let (stage, plans) = match Self::plan_node_restacks(services, session_id).await {
+            Ok(Some(planned)) => planned,
+            Ok(None) => return moved,
             Err(error) => {
                 warn!(session_id, %error, "Planning the restacks of node branches failed");
 
@@ -57,6 +62,7 @@ impl SessionManager {
                 Err(error) => warn!(session_id, %error, "Restacking a node branch failed"),
             }
         }
+        Self::retarget_node_pull_requests(services, &stage).await;
 
         moved
     }
@@ -94,28 +100,32 @@ impl SessionManager {
     }
 
     /// Plans the restacks of `session_id`'s node branches, once the session
-    /// may publish: only branches built on a node that pushed a new commit,
-    /// or with an open pull request the forge reports conflicting with its
-    /// base branch, whose last try onto the same commit did not conflict.
+    /// may publish, with the stage they were read on, or `None` while it may
+    /// not: only branches built on a node that pushed a new commit or whose
+    /// pull request merged, or with an open pull request the forge reports
+    /// conflicting with its base branch, whose last try onto the same commit
+    /// did not conflict.
     async fn plan_node_restacks(
         services: &AppServices,
         session_id: &str,
-    ) -> Result<Vec<RestackPlan>, SessionError> {
+    ) -> Result<Option<(RestackStage, Vec<RestackPlan>)>, SessionError> {
         let Ok((_, repo_url, remote, _)) =
             Self::session_publish_stage(services, session_id).await?
         else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
-        let stage = RestackStage {
-            common_dir: Self::session_common_dir(services, session_id).await?,
-            remote,
-            repo_url,
-        };
+        let common_dir = Self::session_common_dir(services, session_id).await?;
         let rows = services
             .db()
             .task_worktrees()
             .list_task_worktrees(session_id)
             .await?;
+        let stage = RestackStage {
+            common_dir,
+            remote,
+            repo_url,
+            worktrees: rows.iter().map(|row| row.id.clone()).collect(),
+        };
         let mut graphs = HashMap::new();
         let mut read = Vec::new();
         for row in rows
@@ -141,25 +151,21 @@ impl SessionManager {
             }
         }
 
-        Ok(plans)
+        Ok(Some((stage, plans)))
     }
 
-    /// Whether `plan` is one this host takes: a move onto an amended or
-    /// conflicting base of a branch whose pull request `record` is pushed
-    /// or open, and not onto a commit the last try conflicted with.
+    /// Whether `plan` is one this host takes: a move of a branch whose pull
+    /// request `record` is pushed or open, and not onto a commit the last try
+    /// conflicted with.
     async fn is_restack_to_try(
         services: &AppServices,
         plan: &RestackPlan,
         record: &NodePullRequest,
     ) -> Result<bool, SessionError> {
-        let is_taken = matches!(
-            plan.cause,
-            RestackCause::BaseAmended | RestackCause::TrunkConflict
-        ) && matches!(
+        if !matches!(
             record.state,
             NodePullRequestState::Pushed | NodePullRequestState::Open
-        );
-        if !is_taken {
+        ) {
             return Ok(false);
         }
         let ledger = services
@@ -211,28 +217,24 @@ impl SessionManager {
             .await?;
         let is_dirty = !git_client.is_worktree_clean(folder.clone()).await?;
         let branch = row.base_ref.clone().unwrap_or_default();
+        // A pull request is read for a base's tip only while its branch is
+        // settled at the commit pushed last.
+        let candidate = record.as_ref().filter(|record| {
+            is_settled && !is_dirty && record.pushed_commit.as_deref() == Some(local_head.as_str())
+        });
         let base = match base {
-            TaskWorktreeBase::TaskWorktree(below) => RestackBase::Node(below),
+            TaskWorktreeBase::TaskWorktree(below) => {
+                Self::base_of_node(
+                    services,
+                    stage,
+                    (&row.id, &folder, branch.clone()),
+                    below,
+                    candidate,
+                )
+                .await?
+            }
             TaskWorktreeBase::BaseBranch => {
-                let candidate = record.as_ref().filter(|record| {
-                    is_settled
-                        && !is_dirty
-                        && record.state == NodePullRequestState::Open
-                        && record.pushed_commit.as_deref() == Some(local_head.as_str())
-                });
-                let remote_tip = match candidate {
-                    Some(record) => {
-                        Self::conflicting_tip(services, stage, (&row.id, &folder, &branch), record)
-                            .await?
-                    }
-                    None => None,
-                };
-
-                RestackBase::Branch {
-                    has_conflict: remote_tip.is_some(),
-                    branch,
-                    remote_tip,
-                }
+                Self::base_of_branch(services, stage, (&row.id, &folder, branch), candidate).await?
             }
             TaskWorktreeBase::SessionBranch => RestackBase::Branch {
                 branch,
@@ -264,12 +266,96 @@ impl SessionManager {
         Ok(Some((facts, record)))
     }
 
-    /// Returns the remote tip of `branch`, read from the session's address,
+    /// Reads the base of a branch built on the node `below`: that node, or,
+    /// once its pull request merged, the branch it merged into, whose
+    /// remote tip is read only for a pull request that is pushed or open
+    /// at the commit pushed last (`candidate`). A branch that moved onto
+    /// that branch since is built on it: on the node that branch belongs to
+    /// when that node merged in turn, which moves it once more, and
+    /// otherwise on a repository branch, which no restack of the merged
+    /// node moves again.
+    async fn base_of_node(
+        services: &AppServices,
+        stage: &RestackStage,
+        (id, folder, branch): (&TaskWorktreeId, &Path, String),
+        below: TaskWorktreeId,
+        candidate: Option<&NodePullRequest>,
+    ) -> Result<RestackBase, SessionError> {
+        let records = services.db().node_pull_requests();
+        let merged = records
+            .load_node_pull_request(&below)
+            .await?
+            .filter(|below_record| below_record.state == NodePullRequestState::Merged);
+        let Some(mut merged) = merged else {
+            return Ok(RestackBase::Node(below));
+        };
+        let mut merged_node = below;
+        // Each node the branch was moved off, walking down to the one whose
+        // branch it is built on now.
+        while branch != merged_node.branch() {
+            let next = match merged.base_worktree.clone() {
+                Some(next) if next.branch() == branch => records
+                    .load_node_pull_request(&next)
+                    .await?
+                    .filter(|record| record.state == NodePullRequestState::Merged)
+                    .map(|record| (next, record)),
+                _ => None,
+            };
+            let Some((next, record)) = next else {
+                return Self::base_of_branch(services, stage, (id, folder, branch), candidate)
+                    .await;
+            };
+            (merged_node, merged) = (next, record);
+        }
+        let remote_tip = match candidate.filter(|record| {
+            matches!(
+                record.state,
+                NodePullRequestState::Pushed | NodePullRequestState::Open
+            )
+        }) {
+            Some(record) => {
+                Self::base_tip(services, stage, (id, folder, &merged.base_branch), record).await?
+            }
+            None => None,
+        };
+
+        Ok(RestackBase::MergedNode {
+            below: merged_node,
+            merge: RestackMerge {
+                branch: merged.base_branch,
+                remote_tip,
+            },
+        })
+    }
+
+    /// Reads the base of a branch built on the repository branch `branch`:
+    /// the remote tip is read only while the forge reports that its open
+    /// pull request, at the commit pushed last (`candidate`), conflicts.
+    async fn base_of_branch(
+        services: &AppServices,
+        stage: &RestackStage,
+        (id, folder, branch): (&TaskWorktreeId, &Path, String),
+        candidate: Option<&NodePullRequest>,
+    ) -> Result<RestackBase, SessionError> {
+        let remote_tip = match candidate.filter(|record| record.state == NodePullRequestState::Open)
+        {
+            Some(record) => {
+                Self::conflicting_tip(services, stage, (id, folder, &branch), record).await?
+            }
+            None => None,
+        };
+
+        Ok(RestackBase::Branch {
+            has_conflict: remote_tip.is_some(),
+            branch,
+            remote_tip,
+        })
+    }
+
+    /// Returns the remote tip of `branch`, as [`Self::base_tip`] reads it,
     /// when the forge reports that `record`'s open pull request, at the
-    /// commit pushed last, conflicts with it; `None` otherwise. The tip is
-    /// fetched unless `id`'s follow-up ledger shows a rebase onto it already
-    /// stopped for conflicts. A forge read that fails is logged and reports
-    /// no conflict.
+    /// commit pushed last, conflicts with it; `None` otherwise. A forge read
+    /// that fails is logged and reports no conflict.
     async fn conflicting_tip(
         services: &AppServices,
         stage: &RestackStage,
@@ -301,6 +387,21 @@ impl SessionManager {
         if !has_conflict {
             return Ok(None);
         }
+
+        Self::base_tip(services, stage, (id, folder, branch), record).await
+    }
+
+    /// Returns the remote tip of `branch`, read from the session's address,
+    /// as the worktree `folder` of `id` reaches that address, or `None` when
+    /// it reaches another or the remote lacks the branch. The tip is fetched
+    /// unless `record`'s follow-up ledger shows a rebase onto it already
+    /// stopped for conflicts.
+    async fn base_tip(
+        services: &AppServices,
+        stage: &RestackStage,
+        (id, folder, branch): (&TaskWorktreeId, &Path, &str),
+        record: &NodePullRequest,
+    ) -> Result<Option<String>, SessionError> {
         let git_client = services.git_client();
         let url = git_client
             .remote_url(folder.to_path_buf(), NODE_PUBLISH_REMOTE.to_string())
@@ -377,8 +478,148 @@ impl SessionManager {
         {
             Self::record_restack_conflict(services, plan, &node_id, files).await?;
         }
+        let is_finished = recovery == Some(RestackRecovery::Finish);
+        if is_finished && plan.cause == RestackCause::BaseMerged {
+            Self::say_rebased_after_merge(services, plan, &node_id).await?;
+        }
 
-        Ok(recovery == Some(RestackRecovery::Finish))
+        Ok(is_finished)
+    }
+
+    /// Says in the chat that the branch `plan` moved was rebased onto the
+    /// branch its base's pull request merged into.
+    async fn say_rebased_after_merge(
+        services: &AppServices,
+        plan: &RestackPlan,
+        node_id: &str,
+    ) -> Result<(), SessionError> {
+        if let Some(below) = &plan.below
+            && let Some(merged) = services
+                .db()
+                .node_pull_requests()
+                .load_node_pull_request(below)
+                .await?
+            && let Some(notice) = NodePullRequestNotice::of_record(&merged)
+        {
+            let detail = notice.rebased_after_merge(node_id, &plan.onto_ref);
+            write_node_notice(services, &plan.worktree, &detail);
+        }
+
+        Ok(())
+    }
+
+    /// Moves the open pull request of each ready node worktree that left a
+    /// merged base to the branch it is built on now, once per base commit:
+    /// the forge's target is read, and changed only when it is another
+    /// branch, since the forge may have moved it already. A move the forge
+    /// refuses, or a read that fails, is a problem on the record and is tried
+    /// again by a later run. Once the pull request is on its new base, the
+    /// stack it was in is linked again. A worktree whose step fails is
+    /// logged and left for the next run.
+    async fn retarget_node_pull_requests(services: &AppServices, stage: &RestackStage) {
+        for id in &stage.worktrees {
+            if let Err(error) = Self::retarget_node_pull_request(services, stage, id).await {
+                warn!(%error, "Moving a node pull request onto its new base failed");
+            }
+        }
+    }
+
+    /// Moves the pull request of the worktree `id` as
+    /// [`Self::retarget_node_pull_requests`] does.
+    async fn retarget_node_pull_request(
+        services: &AppServices,
+        stage: &RestackStage,
+        id: &TaskWorktreeId,
+    ) -> Result<(), SessionError> {
+        let row = services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(id)
+            .await?;
+        let Some((row, owner, base_ref, base_commit)) = row
+            .as_ref()
+            .filter(|row| row.state == TaskWorktreeState::Ready && row.restack.is_none())
+            .and_then(|row| {
+                Some((
+                    row,
+                    row.owner.as_ref()?,
+                    row.base_ref.as_ref()?,
+                    row.base_commit.as_ref()?,
+                ))
+            })
+        else {
+            return Ok(());
+        };
+        let records = services.db().node_pull_requests();
+        let Some(record) = records
+            .load_node_pull_request(&row.id)
+            .await?
+            .filter(|record| record.state == NodePullRequestState::Open)
+        else {
+            return Ok(());
+        };
+        let Some((graph, _)) = read_graph(services, owner).await? else {
+            return Ok(());
+        };
+        let Ok(TaskWorktreeBase::TaskWorktree(below)) = graph.task_worktree_base(&row.id) else {
+            return Ok(());
+        };
+        let is_moved_off_merged_base = *base_ref != below.branch()
+            && records
+                .load_node_pull_request(&below)
+                .await?
+                .is_some_and(|below| below.state == NodePullRequestState::Merged);
+        let key = retargeted_key(base_commit);
+        let ledger = records
+            .load_node_follow_up(&row.id, record.generation)
+            .await?
+            .unwrap_or_default();
+        if !is_moved_off_merged_base || ledger.handled_keys.contains(&key) {
+            return Ok(());
+        }
+
+        let forge =
+            stage
+                .remote
+                .clone()
+                .with_command_working_directory(Self::task_worktree_folder(
+                    services.base_path(),
+                    &row.id,
+                ));
+        let display_id = record.display_id.clone().unwrap_or_default();
+        let client = services.review_request_client();
+        let moved = match client
+            .review_request_head(forge.clone(), display_id.clone())
+            .await
+        {
+            Ok(head) if head.state != ReviewRequestState::Open => return Ok(()),
+            Ok(head) if head.target_branch == *base_ref => Ok(()),
+            Ok(_) => {
+                client
+                    .retarget_review_request(forge, display_id, base_ref.clone())
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = moved {
+            let error_detail = error.detail_message();
+            warn!(error = error_detail, "Moving a node's pull request failed");
+            if let Some(notice) = NodePullRequestNotice::of_record(&record) {
+                report_restack(services, &row.id, &notice.retarget_failed(base_ref)).await?;
+            }
+
+            return Ok(());
+        }
+        if let Some(next) = with_latest_key(&ledger, RETARGETED_KEY_PREFIX, &key) {
+            let _stored = records
+                .record_node_follow_up(&row.id, record.generation, &ledger, &next)
+                .await?;
+        } else {
+            warn!("A node's follow-up ledger is full; its new base is not kept");
+        }
+        Self::relink_node_stack(services, row.id.session_id.as_str(), (&row.id, base_ref)).await;
+
+        Ok(())
     }
 
     /// Reads `plan`'s worktree again under its gate and, while it is still
@@ -512,7 +753,11 @@ impl SessionManager {
         {
             // A full ledger, or one another write moved first, leaves this
             // conflict to be tried again, which only repeats the rebase.
-            if let Some(next) = with_conflict_key(&ledger, &plan.onto_commit) {
+            if let Some(next) = with_latest_key(
+                &ledger,
+                RESTACK_CONFLICT_KEY_PREFIX,
+                &restack_conflict_key(&plan.onto_commit),
+            ) {
                 let _stored = records
                     .record_node_follow_up(&plan.worktree, record.generation, &ledger, &next)
                     .await?;
@@ -537,6 +782,8 @@ struct RestackStage {
     common_dir: PathBuf,
     remote: ForgeRemote,
     repo_url: String,
+    /// The session's worktrees when planning began.
+    worktrees: Vec<TaskWorktreeId>,
 }
 
 /// A graph's revision with its progress, as read for one worktree.
@@ -625,18 +872,20 @@ async fn report_restack(
     Ok(())
 }
 
-/// `ledger` with the key of a conflict onto `onto_commit` in place of any
-/// earlier conflict's, since only the latest base can be tried again; none
-/// when the other keys leave no room, as the ledger keeps every key it
-/// holds.
-fn with_conflict_key(ledger: &NodeFollowUpLedger, onto_commit: &str) -> Option<NodeFollowUpLedger> {
+/// `ledger` with `key`, which starts with `prefix`, in place of any earlier
+/// key that does, since only the latest base is kept; none when the other
+/// keys leave no room, as the ledger keeps every key it holds.
+fn with_latest_key(
+    ledger: &NodeFollowUpLedger,
+    prefix: &str,
+    key: &str,
+) -> Option<NodeFollowUpLedger> {
     let mut next = ledger.clone();
-    next.handled_keys
-        .retain(|key| !key.starts_with(RESTACK_CONFLICT_KEY_PREFIX));
+    next.handled_keys.retain(|held| !held.starts_with(prefix));
     if next.handled_keys.len() >= NODE_FOLLOW_UP_KEYS_MAX {
         return None;
     }
-    next.handled_keys.push(restack_conflict_key(onto_commit));
+    next.handled_keys.push(key.to_string());
 
     Some(next)
 }
@@ -649,7 +898,7 @@ fn bottom_up(facts: impl Iterator<Item = RestackFacts>) -> Vec<RestackFacts> {
         .iter()
         .filter_map(|facts| match &facts.base {
             RestackBase::Node(below) => Some((facts.worktree.clone(), below.clone())),
-            RestackBase::Branch { .. } => None,
+            RestackBase::Branch { .. } | RestackBase::MergedNode { .. } => None,
         })
         .collect::<HashMap<_, _>>();
     let depth = |worktree: &TaskWorktreeId| {

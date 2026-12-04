@@ -32,7 +32,7 @@ use crate::common::{self, BuilderEnv, FeatureTest};
 const GRAPH: &str = "fix-graph";
 
 /// The GitHub address the project's `origin` names.
-const FORGE_ADDRESS: &str = "git@github.com:acme/repo.git";
+pub(super) const FORGE_ADDRESS: &str = "git@github.com:acme/repo.git";
 
 /// The fake forge of one scenario, in a directory of its own: a bare
 /// repository whose node branch draft `#12` carries.
@@ -119,7 +119,7 @@ fn node_folder(env: &BuilderEnv) -> PathBuf {
 /// What a scenario seeds beyond the red draft of
 /// [`seed_failing_node_draft`].
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Seed {
+pub(super) enum Seed {
     /// Nothing more: the fixer is still to come.
     Red,
     /// The fixer's commit, already pushed to the draft.
@@ -196,7 +196,7 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Fixe
 /// repository and, unless `seed` leaves it out, `origin`'s GitHub address
 /// as the session's remote, as the host does when it makes the session's
 /// worktree.
-async fn record_session_publishing(database: &Database, seed: Seed) -> E2eResult {
+pub(super) async fn record_session_publishing(database: &Database, seed: Seed) -> E2eResult {
     if seed != Seed::UnrecordedOriginOnThisMachine {
         database
             .sessions()
