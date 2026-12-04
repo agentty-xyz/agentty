@@ -17,11 +17,9 @@ use serde_json::{Value, json};
 
 use super::test_support::read_request;
 use super::{HttpTransport, RetryClock};
-use crate::anthropic::AnthropicBackend;
-use crate::chat_completion::ChatCompletionBackend;
 use crate::model::{self, GeneratedResponse, ModelError};
+use crate::provider::{self, Observers};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
-use crate::responses::ResponsesBackend;
 use crate::retry::RetryPolicy;
 
 /// Unit of the fixture clock, whose reading `n` of a request, counted from
@@ -133,93 +131,78 @@ fn serve(replies: Vec<Reply>) -> (String, JoinHandle<std::io::Result<()>>) {
     (address, server)
 }
 
-/// Returns a whole streamed response answering `Ada` in `wire`'s events.
-fn answer(wire: WireProtocol) -> Reply {
+/// Returns the events of `wire` that announce a response, and those that
+/// end it.
+fn envelope(wire: WireProtocol) -> (Vec<Value>, Vec<Value>) {
     match wire {
-        WireProtocol::AnthropicMessages => Reply::stream(
-            &[
+        WireProtocol::AnthropicMessages => (
+            vec![
                 json!({"type": "message_start", "message": {
                     "id": "msg_1", "type": "message", "role": "assistant", "model": "model",
                     "content": [], "stop_reason": null,
                     "usage": {"input_tokens": 1, "output_tokens": 1}
                 }}),
-                json!({"type": "content_block_start", "index": 0,
-                    "content_block": {"type": "text", "text": ""}}),
-                json!({"type": "content_block_delta", "index": 0,
-                    "delta": {"type": "text_delta", "text": "Ada"}}),
-                json!({"type": "content_block_stop", "index": 0}),
+                json!({"type": "ping"}),
+            ],
+            vec![
                 json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
                     "usage": {"output_tokens": 2}}),
                 json!({"type": "message_stop"}),
             ],
-            false,
         ),
-        WireProtocol::ChatCompletions => Reply::stream(
-            &[
-                json!({"id": "chat_1", "model": "model",
-                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}),
-                json!({"choices": [{"index": 0, "delta": {"content": "Ada"}}]}),
-                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
-            ],
-            true,
+        WireProtocol::ChatCompletions => (
+            vec![json!({"id": "chat_1", "model": "model",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]})],
+            vec![json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})],
         ),
-        WireProtocol::Responses => Reply::stream(
-            &[
-                json!({"type": "response.created",
-                    "response": {"id": "resp_1", "status": "in_progress"}}),
-                json!({"type": "response.output_item.done", "item": {
-                    "type": "message", "id": "msg_1", "role": "assistant",
-                    "status": "completed",
-                    "content": [{"type": "output_text", "text": "Ada", "annotations": []}]
-                }}),
-                json!({"type": "response.completed", "response": {
-                    "id": "resp_1", "model": "model", "output": [], "status": "completed"
-                }}),
-            ],
-            false,
-        ),
-    }
-}
-
-/// Returns a whole streamed response in `wire`'s events that announces and
-/// ends a response without any output.
-fn empty_answer(wire: WireProtocol) -> Reply {
-    match wire {
-        WireProtocol::AnthropicMessages => Reply::stream(
-            &[
-                json!({"type": "message_start", "message": {
-                    "id": "msg_1", "type": "message", "role": "assistant", "model": "model",
-                    "content": [], "stop_reason": null,
-                    "usage": {"input_tokens": 1, "output_tokens": 0}
-                }}),
-                json!({"type": "ping"}),
-                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
-                    "usage": {"output_tokens": 0}}),
-                json!({"type": "message_stop"}),
-            ],
-            false,
-        ),
-        WireProtocol::ChatCompletions => Reply::stream(
-            &[
-                json!({"id": "chat_1", "model": "model",
-                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}),
-                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
-            ],
-            true,
-        ),
-        WireProtocol::Responses => Reply::stream(
-            &[
+        WireProtocol::Responses => (
+            vec![
                 json!({"type": "response.created",
                     "response": {"id": "resp_1", "status": "in_progress"}}),
                 json!({"type": "response.in_progress",
                     "response": {"id": "resp_1", "status": "in_progress"}}),
-                json!({"type": "response.completed", "response": {
-                    "id": "resp_1", "model": "model", "output": [], "status": "completed"
-                }}),
             ],
-            false,
+            vec![json!({"type": "response.completed", "response": {
+                "id": "resp_1", "model": "model", "output": [], "status": "completed"
+            }})],
         ),
     }
+}
+
+/// Returns the events of `wire` that carry the text `Ada`.
+fn output(wire: WireProtocol) -> Vec<Value> {
+    match wire {
+        WireProtocol::AnthropicMessages => vec![
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Ada"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+        ],
+        WireProtocol::ChatCompletions => {
+            vec![json!({"choices": [{"index": 0, "delta": {"content": "Ada"}}]})]
+        }
+        WireProtocol::Responses => vec![json!({"type": "response.output_item.done", "item": {
+            "type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "Ada", "annotations": []}]
+        }})],
+    }
+}
+
+/// Returns a streamed response in `wire`'s events that announces a
+/// response, carries `output`, and ends with `ending`, or else with the
+/// events that end a whole response.
+fn streamed(wire: WireProtocol, output: Vec<Value>, ending: Option<Value>) -> Reply {
+    let (mut events, end) = envelope(wire);
+    events.extend(output);
+    events.extend(ending.map_or(end, |ending| vec![ending]));
+
+    Reply::stream(&events, wire == WireProtocol::ChatCompletions)
+}
+
+/// Returns a whole streamed response answering `Ada` in `wire`'s events.
+fn answer(wire: WireProtocol) -> Reply {
+    streamed(wire, output(wire), None)
 }
 
 /// Sends a text request over `wire` to the server at `address`, retried
@@ -237,25 +220,9 @@ async fn generate(
         vec![model::ModelMessage::User("Name someone".to_string())],
         Vec::new(),
     );
-    let (model, headers) = ("model".to_string(), HeaderMap::new());
+    let sent = ("model".to_string(), HeaderMap::new());
 
-    match wire {
-        WireProtocol::AnthropicMessages => {
-            AnthropicBackend::new(&spec, model, headers, transport(), None, None)
-                .generate(&request)
-                .await
-        }
-        WireProtocol::ChatCompletions => {
-            ChatCompletionBackend::new(&spec, model, headers, transport(), None, None)
-                .generate(&request)
-                .await
-        }
-        WireProtocol::Responses => {
-            ResponsesBackend::new(&spec, model, headers, transport(), None, None)
-                .generate(&request)
-                .await
-        }
-    }
+    provider::generate(&spec, sent, transport(), Observers::default(), &request).await
 }
 
 /// Returns the delivery `metadata` records.
@@ -331,7 +298,7 @@ async fn a_stream_without_output_reports_no_first_output() {
         WireProtocol::Responses,
     ] {
         // Arrange
-        let (address, server) = serve(vec![empty_answer(wire)]);
+        let (address, server) = serve(vec![streamed(wire, Vec::new(), None)]);
 
         // Act
         let generated = generate(wire, &address, RetryPolicy::default()).await;
@@ -352,21 +319,11 @@ async fn a_response_discarded_after_its_output_started_leaves_the_measure_to_the
     // Arrange: a stream its provider fails after a content block started,
     // then a whole answer.
     let wire = WireProtocol::AnthropicMessages;
-    let overloaded = Reply::stream(
-        &[
-            json!({"type": "message_start", "message": {
-                "id": "msg_0", "type": "message", "role": "assistant", "model": "model",
-                "content": [], "stop_reason": null,
-                "usage": {"input_tokens": 1, "output_tokens": 1}
-            }}),
-            json!({"type": "content_block_start", "index": 0,
-                "content_block": {"type": "text", "text": ""}}),
-            json!({"type": "content_block_delta", "index": 0,
-                "delta": {"type": "text_delta", "text": "Ad"}}),
-            json!({"type": "error",
-                "error": {"type": "overloaded_error", "message": "Overloaded"}}),
-        ],
-        false,
+    let overloaded = streamed(
+        wire,
+        output(wire),
+        Some(json!({"type": "error",
+            "error": {"type": "overloaded_error", "message": "Overloaded"}})),
     );
     let (address, server) = serve(vec![overloaded, answer(wire)]);
 

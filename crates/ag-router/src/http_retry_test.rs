@@ -984,7 +984,7 @@ async fn stops_reading_a_silent_stream_soon_after_its_provider_reported_a_failur
     );
 
     // Act
-    let generated = backend.generate(&request).await;
+    let generated = backend.generate(&request, &mut RetryCount::default()).await;
     drop(release);
 
     // Assert

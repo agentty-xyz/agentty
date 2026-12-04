@@ -140,21 +140,9 @@ impl<'spec> AnthropicBackend<'spec> {
     }
 
     /// Generates raw structured output, or plain text for a request without
-    /// a response format, from one response, whose metadata records how its
-    /// request was delivered: see [`model::CompletionMetadata::attempts`].
-    pub(crate) async fn generate(
-        &self,
-        request: &model::ModelRequest,
-    ) -> Result<GeneratedResponse, model::ModelError> {
-        let mut retries = RetryCount::default();
-        let generated = self.generate_counted(request, &mut retries).await;
-
-        retries.delivered(generated)
-    }
-
-    /// Generates as [`Self::generate`] does, counting the request's
+    /// a response format, from one response, counting the request's
     /// attempts in `retries`.
-    async fn generate_counted(
+    pub(crate) async fn generate(
         &self,
         request: &model::ModelRequest,
         retries: &mut RetryCount,

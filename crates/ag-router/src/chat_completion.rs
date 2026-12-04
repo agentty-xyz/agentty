@@ -111,21 +111,8 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// forces it, so a text answer is read too. A request without tools is
     /// constrained by the `json_schema` response format instead.
     ///
-    /// The metadata of the response records how its request was delivered:
-    /// see [`model::CompletionMetadata::attempts`].
+    /// The request's attempts are counted in `retries`.
     pub(crate) async fn generate(
-        &self,
-        request: &model::ModelRequest,
-    ) -> Result<GeneratedResponse, model::ModelError> {
-        let mut retries = RetryCount::default();
-        let generated = self.generate_counted(request, &mut retries).await;
-
-        retries.delivered(generated)
-    }
-
-    /// Generates as [`Self::generate`] does, counting the request's
-    /// attempts in `retries`.
-    async fn generate_counted(
         &self,
         request: &model::ModelRequest,
         retries: &mut RetryCount,

@@ -81,22 +81,9 @@ impl<'spec> ResponsesBackend<'spec> {
     }
 
     /// Generates raw structured output, or plain text for a request without
-    /// a response format, from one streamed response, whose metadata
-    /// records how its request was delivered: see
-    /// [`model::CompletionMetadata::attempts`].
+    /// a response format, from one streamed response, counting the
+    /// request's attempts in `retries`.
     pub(crate) async fn generate(
-        &self,
-        request: &model::ModelRequest,
-    ) -> Result<GeneratedResponse, model::ModelError> {
-        let mut retries = RetryCount::default();
-        let generated = self.generate_counted(request, &mut retries).await;
-
-        retries.delivered(generated)
-    }
-
-    /// Generates as [`Self::generate`] does, counting the request's
-    /// attempts in `retries`.
-    async fn generate_counted(
         &self,
         request: &model::ModelRequest,
         retries: &mut RetryCount,
