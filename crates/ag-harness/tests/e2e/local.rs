@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use ag_harness::provider::ModelProvider;
+use ag_harness::provider::{LocalServerKind, ModelProvider};
 use ag_harness::turn::ToolActivity;
 use ag_harness::{Harness, ToolSet};
 
@@ -17,15 +17,32 @@ use crate::features::{Provider, Report, answer, answer_schema, notes_repository,
 use crate::{DynError, greeting};
 
 /// Environment variable naming the model the local server serves.
-pub(crate) const MODEL_ENV: &str = "OPENAI_COMPATIBLE_MODEL";
+const MODEL_ENV: &str = "OPENAI_COMPATIBLE_MODEL";
 /// Model the checks run on unless [`MODEL_ENV`] names another: a small Ollama
 /// model that supports tool calls.
-pub(crate) const DEFAULT_MODEL: &str = "qwen3:4b";
+const DEFAULT_MODEL: &str = "qwen3:4b";
+/// Environment variable naming the server's OpenAI-compatible base URL.
+const BASE_URL_ENV: &str = "OPENAI_COMPATIBLE_BASE_URL";
+/// The one case that sends no tools, so it also runs on a model without
+/// tool support.
+const PLAIN_ANSWER_CASE: &str = "local_plain_answer";
 
 /// Feature cases the local entry sits out, each with the printed reason: their
 /// assertions need a strong model, a large or enforced context window, or
 /// image input, none of which a small local model promises.
-const EXCLUDED_CASES: [(&str, &str); 7] = [
+const EXCLUDED_CASES: [(&str, &str); 10] = [
+    (
+        "model_switch",
+        "it requires a code recalled across three turns and two model switches",
+    ),
+    (
+        "bash_native",
+        "it requires exactly one verbatim command per step, which a small model does not run",
+    ),
+    (
+        "bash_unsandboxed",
+        "it requires exactly one verbatim command per step, which a small model does not run",
+    ),
     (
         "context_budget",
         "its budget of two turns is sized to hosted token counts and needs exact recall",
@@ -54,8 +71,9 @@ const EXCLUDED_CASES: [(&str, &str); 7] = [
 ];
 
 /// Returns why the local entry does not run `case`, or `None` when it runs:
-/// the case is excluded, no server answers the probe, or the server does not
-/// serve the model or reports that the model cannot call tools.
+/// the case is excluded, no server answers the probe, an Ollama address
+/// lacks its `/v1` path, or the server does not serve the model or reports
+/// that the model cannot call the tools the case sends.
 ///
 /// # Errors
 /// Returns an error for a server address that is not valid Unicode.
@@ -70,7 +88,19 @@ pub(crate) async fn skip_reason(case: &str) -> Result<Option<String>, DynError> 
         Ok(inventory) => inventory,
         Err(error) => return Ok(Some(format!("no local server answered the probe: {error}"))),
     };
-    let model = Provider::Local.model();
+    // The probe finds Ollama's native API at the server root, where its
+    // Chat Completions path is missing.
+    let base_url = std::env::var(BASE_URL_ENV).unwrap_or_default();
+    let base_url = base_url.trim().trim_end_matches('/');
+    if inventory.kind == LocalServerKind::Ollama
+        && !base_url.is_empty()
+        && !base_url.ends_with("/v1")
+    {
+        return Ok(Some(format!(
+            "{BASE_URL_ENV} must end in /v1 for Ollama, as in {base_url}/v1"
+        )));
+    }
+    let model = model();
     let tagged = format!("{model}:latest");
     let Some(listed) = inventory
         .models
@@ -78,15 +108,25 @@ pub(crate) async fn skip_reason(case: &str) -> Result<Option<String>, DynError> 
         .find(|listed| listed.id == model || listed.id == tagged)
     else {
         return Ok(Some(format!(
-            "{} does not serve {model}: pull it or name a served model in {MODEL_ENV}",
+            "{} does not serve {model}: name a served model in {MODEL_ENV}",
             inventory.kind.display_name()
         )));
     };
-    if listed.supports_tools == Some(false) {
+    if case != PLAIN_ANSWER_CASE && listed.supports_tools == Some(false) {
         return Ok(Some(format!("{model} does not support tool calls")));
     }
 
     Ok(None)
+}
+
+/// Returns the model the checks run on: [`MODEL_ENV`], or [`DEFAULT_MODEL`]
+/// when it is unset or blank.
+pub(crate) fn model() -> String {
+    std::env::var(MODEL_ENV)
+        .ok()
+        .map(|model| model.trim().to_string())
+        .filter(|model| !model.is_empty())
+        .unwrap_or_else(|| DEFAULT_MODEL.to_string())
 }
 
 /// Runs `case` once per round on the local model when `AG_LIVE_PROVIDERS`
@@ -162,7 +202,7 @@ async fn tool_round_trip() -> Result<String, DynError> {
 #[ignore = "requires a local OpenAI-compatible server"]
 async fn test_local_plain_answer() -> Result<(), DynError> {
     // Arrange, Act, and Assert
-    run_case("local_plain_answer", plain_answer).await
+    run_case(PLAIN_ANSWER_CASE, plain_answer).await
 }
 
 #[tokio::test]

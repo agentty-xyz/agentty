@@ -107,9 +107,7 @@ impl Provider {
                 std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| CLAUDE_HAIKU_5_5.into())
             }
             Self::OpenAi => std::env::var("OPENAI_MODEL").unwrap_or_else(|_| GPT_6_LUNA.into()),
-            Self::Local => {
-                std::env::var(local::MODEL_ENV).unwrap_or_else(|_| local::DEFAULT_MODEL.into())
-            }
+            Self::Local => local::model(),
         }
     }
 

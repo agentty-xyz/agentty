@@ -155,11 +155,15 @@ The `local` entry runs the loop checks on a local OpenAI-compatible server, such
 Ollama, so they need no key and no paid call. It runs only when `AG_LIVE_PROVIDERS`
 names `local`; otherwise it sends nothing. `OPENAI_COMPATIBLE_BASE_URL` defaults to
 Ollama's `http://127.0.0.1:11434/v1`, and `OPENAI_COMPATIBLE_MODEL` to `qwen3:4b`, a
-small model that supports tool calls (`ollama pull qwen3:4b`).
+small model that supports tool calls (`ollama pull qwen3:4b`); a blank value counts as
+unset. The base URL must end in the OpenAI-compatible version path: Ollama also answers
+the probe at its root, such as `http://127.0.0.1:11434`, but serves no chat requests
+there, so that form is skipped with a reason naming the `/v1` form.
 
 Each case first lists the server's models. When no server answers, it does not serve the
 model, or it reports that the model cannot call tools, the case prints a
-`LIVE ... provider=local result=skipped` line with the reason and passes.
+`LIVE ... provider=local result=skipped` line with the reason and passes. The plain
+answer sends no tools, so it also runs on a model without tool support.
 
 `local::test_local_plain_answer` requests one validated structured answer, and
 `local::test_local_tool_round_trip` requires a `read` call whose result reaches the
@@ -171,11 +175,13 @@ cargo test --locked -p ag-harness --test e2e local:: -- --test-threads=1 --ignor
 ```
 
 These feature checks also run on `local`, since they assert what the loop does:
-`test_malformed_tool_arguments`, `test_repeated_tool_calls`, `test_bash_native_sandbox`,
-`test_bash_unsandboxed_executor`, and `test_model_switch_roundtrip` when another
-provider is named beside it. The rest print a skipped line, because they check more than
-a small local model promises:
+`test_malformed_tool_arguments` and `test_repeated_tool_calls`. The rest print a skipped
+line, because they check more than a small local model promises:
 
+- `test_model_switch_roundtrip`: a code must be recalled across three turns and two
+  model switches.
+- `test_bash_native_sandbox` and `test_bash_unsandboxed_executor`: every step needs
+  exactly one verbatim command, and `qwen3:4b` ran none in six rounds.
 - `test_context_budget_projection`: its two-turn budget is sized to hosted token counts
   and needs exact recall.
 - `test_compaction_checkpoint`: the model's summary must keep every fact.
@@ -192,8 +198,14 @@ AG_LIVE_PROVIDERS=local AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features:: -- --test-threads=1 --ignored --nocapture
 ```
 
-A failure here can be the model's: some models list tool support and still answer in
-prose instead of calling a tool.
+A failure here can be the model's, so read the `detail` before blaming the loop. A model
+that lists tool support may still answer without calling a tool, with a guessed code
+word or with no content at all: `qwen3:4b` did so in about a third of
+`test_local_tool_round_trip` rounds, and `deepseek-r1:32b` in all of them. The cases
+that inject the first tool call, `test_malformed_tool_arguments` and the injected half
+of `test_repeated_tool_calls`, passed every round on `qwen3:4b`. Set
+`AG_HARNESS_EXCHANGE_DIR` to an absolute directory outside the worktree to record the
+requests and responses of a failing round.
 
 Run all live-provider checks together only when every provider credential is configured:
 
