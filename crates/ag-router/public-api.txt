@@ -743,6 +743,7 @@ pub fn ag_router::Router::validate_input(&self, &str, &ag_router::TurnInput) -> 
 pub fn ag_router::Router::validate_schema(&self, &str, &ag_router::OutputSchema) -> core::result::Result<(), ag_router::ModelError>
 pub fn ag_router::Router::with_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ag_router::Router::with_override(self, ag_router::ProviderSpec) -> Self
+pub fn ag_router::Router::with_reported_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>, impl core::ops::function::Fn(&str) + core::marker::Send + core::marker::Sync + 'static) -> Self
 #[non_exhaustive] pub struct ag_router::RunningModel
 pub ag_router::RunningModel::context_window: u64
 pub ag_router::RunningModel::is_loaded: bool

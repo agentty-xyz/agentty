@@ -37,6 +37,9 @@ pub enum TranscriptNotice {
     CommitWarning,
     /// Follow-on session creation failure.
     ContinueError,
+    /// A diagnostic the user asked for, such as a recording of provider
+    /// exchanges, that is off.
+    DiagnosticsWarning,
     /// Generic prompt submission failure.
     Error,
     /// Session fork creation failure.
@@ -112,6 +115,7 @@ impl TranscriptNotice {
             Self::Context => "[Context]",
             Self::ContextWarning => "[Context Warning]",
             Self::ContinueError => "[Continue Error]",
+            Self::DiagnosticsWarning => "[Diagnostics Warning]",
             Self::Error => "[Error]",
             Self::ForkError => "[Fork Error]",
             Self::FollowUpTaskError => "[Follow-Up Task Error]",

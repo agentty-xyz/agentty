@@ -274,6 +274,7 @@ impl<'spec> AnthropicBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload.clone(),
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let sent = match self.create(&request, output_tool, &mut discarded).await {
             Err(error)
@@ -285,6 +286,7 @@ impl<'spec> AnthropicBackend<'spec> {
                     self.policy.endpoint(ENDPOINT_PATH),
                     payload,
                 )
+                .with_route(ENDPOINT_PATH)
                 .with_retry(self.policy.retry, self.observer.clone());
 
                 self.create(&dropping, output_tool, &mut discarded).await

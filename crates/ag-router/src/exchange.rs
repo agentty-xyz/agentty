@@ -1,36 +1,49 @@
 //! Opt-in recording of provider exchanges to a directory, for diagnosis:
 //! each request as sent and its response as received, numbered in order,
 //! without the secrets its headers and endpoint carry.
+//!
+//! Requests only queue what is recorded; one writer thread per recorder
+//! does every file operation, in a directory of its own that only the user
+//! can access.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write as _};
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::SystemTime;
 
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
-use crate::provider_spec;
+/// Records a recorder queues before its writer must have written one. A
+/// request and each chunk of a response are one record each, so this bounds
+/// the memory a slow disk can hold back.
+const QUEUE_CAPACITY: usize = 1_024;
 
 /// Text written in place of a withheld header value.
 const REDACTED: &str = "<redacted>";
 
-/// Request headers whose value is withheld even when it is not marked
-/// sensitive.
-const SECRET_HEADERS: [&str; 6] = [
-    "api-key",
-    "authorization",
-    "cookie",
-    "proxy-authorization",
-    "set-cookie",
-    "x-api-key",
+/// Request headers whose value is written: protocol constants and the
+/// cache-affinity key the request body carries too. Every other request
+/// header is written with its value withheld.
+const REQUEST_HEADERS: [&str; 6] = [
+    "accept",
+    "anthropic-beta",
+    "anthropic-version",
+    "content-type",
+    "session-id",
+    "user-agent",
 ];
 
 /// Response headers recorded by name; every header not listed here and not
-/// matching [`RESPONSE_HEADER_MARKERS`] is withheld.
+/// matching [`RESPONSE_HEADER_MARKERS`] is left out.
 const RESPONSE_HEADERS: [&str; 7] = [
     "cf-ray",
     "content-type",
@@ -47,125 +60,168 @@ const RESPONSE_HEADERS: [&str; 7] = [
 const RESPONSE_HEADER_MARKERS: [&str; 3] = ["ratelimit", "request-id", "requestid"];
 
 /// Recorders of this process by directory, so every router recording into
-/// one directory numbers its exchanges in one sequence.
+/// one directory shares one writer and one numbering.
 static RECORDERS: LazyLock<Mutex<HashMap<PathBuf, Arc<ExchangeRecorder>>>> =
     LazyLock::new(Mutex::default);
 
-/// Reports a recording failure.
-type Reporter = Box<dyn Fn(&str) + Send + Sync>;
+/// Reports why a recording ended.
+pub(crate) type Reporter = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Writer of the exchanges recorded into one directory.
+/// Queue of the exchanges recorded into one directory.
 ///
-/// The first failure to write is reported once and ends the recording, so a
-/// directory that cannot be written costs each later request nothing.
+/// The first failure, to write or to keep up, is reported once and ends the
+/// recording, so a directory that cannot be written costs each later
+/// request nothing. Dropping the recorder waits for its writer to finish
+/// what is queued.
 pub(crate) struct ExchangeRecorder {
-    directory: PathBuf,
-    has_failed: AtomicBool,
     /// Number of the next exchange.
     next: AtomicU64,
-    report: Reporter,
+    /// Records awaiting the writer; `None` only while dropping.
+    queue: Option<SyncSender<Record>>,
+    recording: Arc<Recording>,
+    writer: Option<JoinHandle<()>>,
 }
 
 impl ExchangeRecorder {
-    /// Returns this process's recorder into `directory`, which reports a
-    /// failure on standard error.
-    pub(crate) fn shared(directory: PathBuf) -> Arc<Self> {
+    /// Returns this process's recorder into `directory`, creating it with
+    /// `report` and a run directory named by the current time and the
+    /// process id when the process has none yet.
+    pub(crate) fn shared(directory: PathBuf, report: Reporter) -> Arc<Self> {
         let mut recorders = RECORDERS.lock().unwrap_or_else(PoisonError::into_inner);
-        let recorder = recorders
-            .entry(directory.clone())
-            .or_insert_with(|| Arc::new(Self::new(directory, Box::new(report_to_stderr))));
+        let recorder = recorders.entry(directory.clone()).or_insert_with(|| {
+            let started = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let run = format!("{started}-{}", std::process::id());
+
+            Arc::new(Self::new(directory, &run, report))
+        });
 
         Arc::clone(recorder)
     }
 
-    /// Creates a recorder into `directory` that reports a failure to
-    /// `report`, numbering its exchanges after those the directory holds.
-    pub(crate) fn new(directory: PathBuf, report: Reporter) -> Self {
-        let recorded = fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let (number, _) = name.to_str()?.split_once('-')?;
-
-                number.parse::<u64>().ok()
-            })
-            .max()
-            .unwrap_or(0);
-
-        Self {
+    /// Creates a recorder whose writer thread writes into the new
+    /// directory `run` of `directory` and that reports its end to `report`.
+    pub(crate) fn new(directory: PathBuf, run: &str, report: Reporter) -> Self {
+        let (queue, records) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let recording = Arc::new(Recording {
             directory,
             has_failed: AtomicBool::new(false),
-            next: AtomicU64::new(recorded + 1),
             report,
+        });
+        let writer = Writer {
+            bodies: HashMap::new(),
+            directory: recording.directory.join(run),
+            is_prepared: false,
+            recording: Arc::clone(&recording),
+        };
+        // The queue closes only after the writer reported why it stopped.
+        let writer = thread::spawn(move || writer.run(&records));
+
+        Self::queueing(queue, recording, Some(writer))
+    }
+
+    /// Creates a recorder that queues its records to `queue`, which
+    /// `writer` drains.
+    fn queueing(
+        queue: SyncSender<Record>,
+        recording: Arc<Recording>,
+        writer: Option<JoinHandle<()>>,
+    ) -> Self {
+        Self {
+            next: AtomicU64::new(1),
+            queue: Some(queue),
+            recording,
+            writer,
         }
     }
 
-    /// Starts the next exchange by writing its request: the `endpoint`
-    /// without credentials or query, the `headers` without secret values,
-    /// and the `payload` as it is sent. Returns `None` once recording
-    /// failed.
+    /// Starts the next exchange by queueing its request: the origin of
+    /// `endpoint`, the `route` the router appended to the provider's base
+    /// URL, the `headers` with only known-safe values, and the `payload` as
+    /// it is sent. Returns `None` once the recording ended.
     pub(crate) fn begin(
         self: &Arc<Self>,
         endpoint: &str,
+        route: Option<&str>,
         headers: &HeaderMap,
         payload: &Value,
     ) -> Option<Exchange> {
-        self.attempt(|| {
-            fs::create_dir_all(&self.directory)?;
-            let exchange = Exchange {
-                body: None,
-                number: self.next.fetch_add(1, Ordering::Relaxed),
-                recorder: Arc::clone(self),
-            };
-            let head = json!({
-                "endpoint": provider_spec::redacted_base_url(endpoint),
+        if self.recording.has_failed.load(Ordering::Relaxed) {
+            return None;
+        }
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        self.queue(|| Record::Request {
+            body: serde_json::to_vec(payload).unwrap_or_default(),
+            head: json!({
                 "headers": recorded_headers(headers, |name, value| {
                     Some(request_header(name, value))
                 }),
-            });
-            let mut head_file = exchange.create("request-head.json")?;
-            serde_json::to_writer_pretty(&mut head_file, &head)?;
-            head_file.flush()?;
-            let mut payload_file = exchange.create("request.json")?;
-            serde_json::to_writer(&mut payload_file, payload)?;
-            payload_file.flush()?;
+                "origin": origin(endpoint),
+                "route": route,
+            }),
+            number,
+        });
 
-            Ok(exchange)
+        Some(Exchange {
+            number,
+            recorder: Arc::clone(self),
         })
     }
 
-    /// Runs `write` unless recording failed, and returns what it wrote; its
-    /// failure is reported if it is the first and ends the recording.
-    fn attempt<Written>(&self, write: impl FnOnce() -> io::Result<Written>) -> Option<Written> {
-        if self.has_failed.load(Ordering::Relaxed) {
-            return None;
+    /// Queues the record `record` returns, unless the recording ended. A
+    /// full queue ends the recording instead of holding the request back.
+    fn queue(&self, record: impl FnOnce() -> Record) {
+        if self.recording.has_failed.load(Ordering::Relaxed) {
+            return;
         }
-
-        match write() {
-            Ok(written) => Some(written),
-            Err(error) => {
-                // Only the failure that ends the recording is reported, even
-                // when another request fails to write at the same moment.
-                let is_first = !self.has_failed.swap(true, Ordering::Relaxed);
-                let message = format!(
-                    "Recording provider exchanges to `{}` stopped: {error}",
-                    self.directory.display()
-                );
-                is_first.then(|| (self.report)(&message));
-
-                None
-            }
+        let is_queued = self
+            .queue
+            .as_ref()
+            .is_some_and(|queue| queue.try_send(record()).is_ok());
+        if !is_queued {
+            self.recording
+                .fail(&"writing fell behind the requests being recorded");
         }
+    }
+}
+
+impl Drop for ExchangeRecorder {
+    fn drop(&mut self) {
+        // Closing the queue lets the writer finish once it wrote the rest.
+        drop(self.queue.take());
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+/// What a recorder and its writer share: where the recording goes and
+/// whether it ended.
+struct Recording {
+    /// Directory the recording was asked into, which holds the writer's own.
+    directory: PathBuf,
+    has_failed: AtomicBool,
+    report: Reporter,
+}
+
+impl Recording {
+    /// Ends the recording for `reason`, reporting it unless the recording
+    /// had ended already.
+    fn fail(&self, reason: &dyn Display) {
+        let is_first = !self.has_failed.swap(true, Ordering::Relaxed);
+        let message = format!(
+            "Recording provider exchanges to `{}` stopped: {reason}",
+            self.directory.display()
+        );
+        is_first.then(|| (self.report)(&message));
     }
 }
 
 /// One recorded exchange: a request and the response to it, or the failure
 /// that left it without one.
 pub(crate) struct Exchange {
-    /// File the response body is appended to as it is read.
-    body: Option<File>,
     number: u64,
     recorder: Arc<ExchangeRecorder>,
 }
@@ -173,56 +229,189 @@ pub(crate) struct Exchange {
 impl Exchange {
     /// Records `error` as the failure that left the request unanswered.
     pub(crate) fn fail(&self, error: &dyn Display) {
-        self.recorder
-            .attempt(|| self.write_response_head(&json!({"error": error.to_string()})));
+        self.recorder.queue(|| Record::Failure {
+            error: error.to_string(),
+            number: self.number,
+        });
     }
 
     /// Records the `status` and the diagnostic `headers` of the response,
     /// and opens the file its body is appended to.
-    pub(crate) fn respond(&mut self, status: u16, headers: &HeaderMap) {
-        self.body = self.recorder.attempt(|| {
-            let head = json!({
+    pub(crate) fn respond(&self, status: u16, headers: &HeaderMap) {
+        self.recorder.queue(|| Record::Response {
+            extension: body_extension(headers),
+            head: json!({
                 "headers": recorded_headers(headers, response_header),
                 "status": status,
-            });
-            self.write_response_head(&head)?;
-            let name = format!("response.{}", body_extension(headers));
-
-            File::create(self.path(&name))
+            }),
+            number: self.number,
         });
     }
 
     /// Appends `chunk` to the recorded response body.
-    pub(crate) fn append(&mut self, chunk: &[u8]) {
-        self.body = self.body.take().and_then(|mut body| {
-            self.recorder
-                .attempt(|| body.write_all(chunk).map(|()| body))
+    pub(crate) fn append(&self, chunk: &[u8]) {
+        self.recorder.queue(|| Record::Chunk {
+            bytes: chunk.to_vec(),
+            number: self.number,
         });
     }
+}
 
-    fn write_response_head(&self, head: &Value) -> io::Result<()> {
-        let mut file = self.create("response-head.json")?;
-        serde_json::to_writer_pretty(&mut file, head)?;
+impl Drop for Exchange {
+    fn drop(&mut self) {
+        self.recorder.queue(|| Record::End {
+            number: self.number,
+        });
+    }
+}
 
-        file.flush()
+/// One step of an exchange, queued for the writer.
+enum Record {
+    /// The request of a new exchange.
+    Request {
+        body: Vec<u8>,
+        head: Value,
+        number: u64,
+    },
+    /// The failure that left a request unanswered.
+    Failure { error: String, number: u64 },
+    /// The status and headers of a response, whose body follows in chunks.
+    Response {
+        extension: &'static str,
+        head: Value,
+        number: u64,
+    },
+    /// The next bytes of a response body.
+    Chunk { bytes: Vec<u8>, number: u64 },
+    /// The end of an exchange, whose response body is closed.
+    End { number: u64 },
+}
+
+/// Writer of one recorder's records, run on its own thread.
+struct Writer {
+    /// Open response bodies by exchange number.
+    bodies: HashMap<u64, File>,
+    /// Directory of this recorder's files.
+    directory: PathBuf,
+    is_prepared: bool,
+    recording: Arc<Recording>,
+}
+
+impl Writer {
+    /// Writes `records` until their queue closes or one cannot be written,
+    /// which ends the recording: what is queued after it is dropped with
+    /// the queue, and the open response bodies are closed.
+    fn run(mut self, records: &Receiver<Record>) {
+        let failure = records.iter().find_map(|record| self.write(record).err());
+        if let Some(error) = failure {
+            self.recording.fail(&error);
+        }
     }
 
-    /// Creates this exchange's file ending in `suffix`.
-    fn create(&self, suffix: &str) -> io::Result<BufWriter<File>> {
-        File::create(self.path(suffix)).map(BufWriter::new)
+    fn write(&mut self, record: Record) -> io::Result<()> {
+        match record {
+            Record::Request { body, head, number } => {
+                self.prepare()?;
+                self.write_json(number, "request-head.json", &head)?;
+
+                self.create(number, "request.json")?.write_all(&body)
+            }
+            Record::Failure { error, number } => {
+                self.write_json(number, "response-head.json", &json!({"error": error}))
+            }
+            Record::Response {
+                extension,
+                head,
+                number,
+            } => {
+                self.write_json(number, "response-head.json", &head)?;
+                let body = self.create(number, &format!("response.{extension}"))?;
+                self.bodies.insert(number, body);
+
+                Ok(())
+            }
+            Record::Chunk { bytes, number } => self
+                .bodies
+                .get_mut(&number)
+                .map_or(Ok(()), |body| body.write_all(&bytes)),
+            Record::End { number } => {
+                self.bodies.remove(&number);
+
+                Ok(())
+            }
+        }
     }
 
-    /// Returns the path of this exchange's file ending in `suffix`.
-    fn path(&self, suffix: &str) -> PathBuf {
-        self.recorder
-            .directory
-            .join(format!("{:04}-{suffix}", self.number))
+    /// Creates, before the first file, the directory the recording was
+    /// asked into, unless it exists, and this writer's own directory in it,
+    /// which must be new. Both are created for the user alone, and a
+    /// directory other users can access is refused.
+    fn prepare(&mut self) -> io::Result<()> {
+        if self.is_prepared {
+            return Ok(());
+        }
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.recursive(true).create(&self.recording.directory)?;
+        ensure_private(&self.recording.directory)?;
+        builder.recursive(false).create(&self.directory)?;
+        self.is_prepared = true;
+
+        Ok(())
+    }
+
+    fn write_json(&self, number: u64, suffix: &str, value: &Value) -> io::Result<()> {
+        let text = serde_json::to_vec_pretty(value)?;
+
+        self.create(number, suffix)?.write_all(&text)
+    }
+
+    /// Creates the file of exchange `number` ending in `suffix` for the
+    /// user alone. A name that exists already, as a file or as a link, is
+    /// never opened.
+    fn create(&self, number: u64, suffix: &str) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+
+        options.open(self.directory.join(format!("{number:04}-{suffix}")))
     }
 }
 
 /// Writes `message` to standard error.
-fn report_to_stderr(message: &str) {
+pub(crate) fn report_to_stderr(message: &str) {
     let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
+/// Refuses a `directory` that users other than its owner can access.
+#[cfg(unix)]
+fn ensure_private(directory: &Path) -> io::Result<()> {
+    if fs::metadata(directory)?.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "other users can access the directory; remove their access or name a directory that \
+             does not exist yet",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Accepts every `directory` where permissions are not Unix modes.
+#[cfg(not(unix))]
+fn ensure_private(_directory: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Returns the scheme, host, and port of `endpoint`, without its
+/// credentials, path, or query, any of which may carry a key.
+fn origin(endpoint: &str) -> String {
+    url::Url::parse(endpoint).map_or_else(
+        |_| "<invalid>".to_string(),
+        |url| url.origin().ascii_serialization(),
+    )
 }
 
 /// Returns `headers` as a JSON object of the values `recorded` returns,
@@ -244,19 +433,18 @@ fn recorded_headers(
         .collect()
 }
 
-/// Returns the recorded value of a request header: a placeholder for a
-/// value marked sensitive, as every authentication and extra header of a
-/// specification is, and for the [`SECRET_HEADERS`].
+/// Returns the recorded value of a request header: its value for the
+/// [`REQUEST_HEADERS`], and a placeholder for every other.
 fn request_header(name: &HeaderName, value: &HeaderValue) -> String {
-    if value.is_sensitive() || SECRET_HEADERS.contains(&name.as_str()) {
-        return REDACTED.to_string();
+    if REQUEST_HEADERS.contains(&name.as_str()) {
+        return header_text(value);
     }
 
-    header_text(value)
+    REDACTED.to_string()
 }
 
 /// Returns the value of a response header that helps a diagnosis, or `None`
-/// for any other, which is withheld.
+/// for any other, which is left out.
 fn response_header(name: &HeaderName, value: &HeaderValue) -> Option<String> {
     let name = name.as_str();
     let is_recorded = RESPONSE_HEADERS.contains(&name)

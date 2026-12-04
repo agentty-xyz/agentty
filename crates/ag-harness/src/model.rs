@@ -449,17 +449,41 @@ impl ModelClient {
     /// numbered in order, a retried attempt apart. A client records nothing
     /// unless this is called.
     ///
-    /// Authentication, extra header values, cookies, and the endpoint's
-    /// query are withheld, but **bodies are written as they are**: the
-    /// directory holds the prompts, the repository content they carry, and
-    /// the model's output, so treat it as confidential. Recording never
-    /// fails a request; a directory that cannot be written is reported once
-    /// on standard error. See `ag_router::Router::with_exchange_recording`
-    /// for the files.
+    /// The files go to a new directory inside `directory`, named by the
+    /// time and the process id, that only the user can access; an existing
+    /// `directory` other users can access is refused. Request header values
+    /// other than a few protocol constants, and the endpoint's credentials,
+    /// base path, and query are withheld, but **bodies are written as they
+    /// are**: the directory holds the prompts, the repository content they
+    /// carry, and the model's output, so treat it as confidential and name
+    /// one that nothing the model runs can write. Recording never fails or
+    /// blocks a request; a recording that cannot be written or kept up with
+    /// ends, which is reported once on standard error. See
+    /// `ag_router::Router::with_exchange_recording` for the files.
     #[must_use]
     pub fn with_exchange_recording(mut self, directory: impl Into<PathBuf>) -> Self {
         let directory = directory.into();
         self.router = self.router.with_exchange_recording(&directory);
+        self.exchange_directory = Some(directory);
+
+        self
+    }
+
+    /// Records as [`Self::with_exchange_recording`] does, telling `report`
+    /// instead of standard error why the recording ended, at most once and
+    /// possibly from another thread, for a host that owns the terminal. A
+    /// process has one recording per `directory`: when one was asked for
+    /// earlier, it keeps reporting where it did.
+    #[must_use]
+    pub fn with_reported_exchange_recording(
+        mut self,
+        directory: impl Into<PathBuf>,
+        report: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        let directory = directory.into();
+        self.router = self
+            .router
+            .with_reported_exchange_recording(&directory, report);
         self.exchange_directory = Some(directory);
 
         self

@@ -7,6 +7,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_router::{
@@ -97,11 +98,11 @@ async fn mount(server: &MockServer, stream: &str, times: u64) {
         .await;
 }
 
-/// Returns a router of one `wire` specification for `server` whose
-/// authentication, extra header, and query carry secrets.
+/// Returns a router of one `wire` specification for `server` whose base
+/// path, authentication, extra header, and query carry secrets.
 fn router(wire: WireProtocol, server: &MockServer) -> Router {
     Router::new([
-        ProviderSpec::new("custom", wire, format!("{}/v1", server.uri()))
+        ProviderSpec::new("custom", wire, format!("{}/path-secret/v1", server.uri()))
             .with_auth(Auth::Bearer("bearer-secret".to_string()))
             .with_header("x-gateway-key", "header-secret")
             .with_query("key", "query-secret")
@@ -122,10 +123,43 @@ async fn ask(router: &Router) -> Result<String, Box<dyn Error>> {
     }
 }
 
-/// Returns the text of every file in `directory` by name.
-fn recorded(directory: &Path) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+/// Returns a temporary directory only the user can access, as a recording
+/// requires of a directory that exists.
+fn scratch() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+
+    builder.tempdir()
+}
+
+/// Waits until `done` holds, for as long as a writer thread may take.
+async fn wait_until(mut done: impl FnMut() -> bool) {
+    for _ in 0..1_000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Returns the text of every file by name in the one directory the process
+/// recorded into inside `directory`, once the file `last` holds `content`:
+/// a writer thread writes the files after the request returned.
+async fn recorded(
+    directory: &Path,
+    last: &str,
+    content: &str,
+) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+    let run = |directory: &Path| Some(fs::read_dir(directory).ok()?.next()?.ok()?.path());
+    wait_until(|| {
+        run(directory)
+            .and_then(|run| fs::read_to_string(run.join(last)).ok())
+            .is_some_and(|text| text == content)
+    })
+    .await;
     let mut files = BTreeMap::new();
-    for entry in fs::read_dir(directory)? {
+    for entry in fs::read_dir(run(directory).ok_or("nothing was recorded")?)? {
         let entry = entry?;
         files.insert(
             entry.file_name().to_string_lossy().into_owned(),
@@ -147,7 +181,7 @@ async fn records_a_streamed_exchange_of_every_protocol_without_secrets()
         }
         let server = MockServer::start().await;
         mount(&server, &stream, 1).await;
-        let directory = tempfile::tempdir()?;
+        let directory = scratch()?;
         let router = router(wire, &server).with_exchange_recording(directory.path());
 
         // Act
@@ -155,7 +189,7 @@ async fn records_a_streamed_exchange_of_every_protocol_without_secrets()
 
         // Assert
         assert_eq!(answer, "Ada", "{wire:?}");
-        let files = recorded(directory.path())?;
+        let files = recorded(directory.path(), "0001-response.sse", &stream).await?;
         assert_eq!(
             files.keys().map(String::as_str).collect::<Vec<_>>(),
             [
@@ -173,6 +207,13 @@ async fn records_a_streamed_exchange_of_every_protocol_without_secrets()
         let request_head = serde_json::from_str::<Value>(&files["0001-request-head.json"])?;
         assert_eq!(request_head["headers"]["authorization"], "<redacted>");
         assert_eq!(request_head["headers"]["x-gateway-key"], "<redacted>");
+        assert_eq!(request_head["origin"], server.uri());
+        assert!(
+            ["responses", "chat/completions", "messages"]
+                .map(Some)
+                .contains(&request_head["route"].as_str()),
+            "{wire:?}"
+        );
         let response_head = serde_json::from_str::<Value>(&files["0001-response-head.json"])?;
         assert_eq!(response_head["status"], 200);
         assert_eq!(response_head["headers"]["x-request-id"], "req_1");
@@ -195,7 +236,7 @@ async fn records_a_stream_sent_again_as_a_separate_exchange() -> Result<(), Box<
         let server = MockServer::start().await;
         mount(&server, &sse(&preamble), 1).await;
         mount(&server, &stream, 1).await;
-        let directory = tempfile::tempdir()?;
+        let directory = scratch()?;
         let router = router(wire, &server).with_exchange_recording(directory.path());
 
         // Act
@@ -203,7 +244,7 @@ async fn records_a_stream_sent_again_as_a_separate_exchange() -> Result<(), Box<
 
         // Assert
         assert_eq!(answer, "Ada", "{wire:?}");
-        let files = recorded(directory.path())?;
+        let files = recorded(directory.path(), "0002-response.sse", &stream).await?;
         assert_eq!(files.len(), 8, "{wire:?} {files:?}");
         assert_eq!(files["0001-response.sse"], sse(&preamble), "{wire:?}");
         assert_eq!(files["0002-response.sse"], stream, "{wire:?}");
@@ -219,7 +260,7 @@ async fn numbers_the_exchanges_of_every_router_recording_into_one_directory()
     let [(wire, _, whole), ..] = protocols();
     let server = MockServer::start().await;
     mount(&server, &sse(&whole), 2).await;
-    let directory = tempfile::tempdir()?;
+    let directory = scratch()?;
     let first = router(wire, &server).with_exchange_recording(directory.path());
     let second = router(wire, &server).with_exchange_recording(directory.path());
 
@@ -228,9 +269,42 @@ async fn numbers_the_exchanges_of_every_router_recording_into_one_directory()
     ask(&second).await?;
 
     // Assert
-    let files = recorded(directory.path())?;
+    let files = recorded(directory.path(), "0002-response.sse", &sse(&whole)).await?;
     assert_eq!(files.len(), 8, "{files:?}");
-    assert!(files.contains_key("0002-response.sse"), "{files:?}");
+    assert_eq!(fs::read_dir(directory.path())?.count(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn tells_a_host_reporter_once_why_the_recording_ended() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let [(wire, _, whole), ..] = protocols();
+    let server = MockServer::start().await;
+    mount(&server, &sse(&whole), 2).await;
+    let scratch = scratch()?;
+    let occupied = scratch.path().join("occupied");
+    fs::write(&occupied, "a file, not a directory")?;
+    let reports = Arc::new(Mutex::new(Vec::new()));
+    let reported = Arc::clone(&reports);
+    let router =
+        router(wire, &server).with_reported_exchange_recording(&occupied, move |message| {
+            if let Ok(mut reports) = reported.lock() {
+                reports.push(message.to_string());
+            }
+        });
+
+    // Act
+    let first = ask(&router).await?;
+    wait_until(|| reports.lock().is_ok_and(|reports| !reports.is_empty())).await;
+    let second = ask(&router).await?;
+
+    // Assert
+    assert_eq!((first.as_str(), second.as_str()), ("Ada", "Ada"));
+    let reports = reports.lock().map_err(|_| "poisoned")?;
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("stopped"), "{reports:?}");
+    assert_eq!(fs::read_to_string(&occupied)?, "a file, not a directory");
 
     Ok(())
 }
@@ -241,7 +315,7 @@ async fn writes_nothing_unless_recording_is_asked_for() -> Result<(), Box<dyn Er
     let [(wire, _, whole), ..] = protocols();
     let server = MockServer::start().await;
     mount(&server, &sse(&whole), 2).await;
-    let scratch = tempfile::tempdir()?;
+    let scratch = scratch()?;
     let directory = scratch.path().join("exchanges");
     let recording = router(wire, &server).with_exchange_recording(&directory);
     let plain = router(wire, &server);

@@ -767,6 +767,16 @@ async fn client_recording_to(
         })
 }
 
+/// Waits until `done` holds, for as long as a writer thread may take.
+async fn wait_until(mut done: impl FnMut() -> bool) {
+    for _ in 0..1_000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 /// Returns a request for a name as structured output.
 fn name_request() -> ModelRequest {
     let schema = OutputSchema::new(json!({
@@ -805,8 +815,19 @@ async fn exchange_directory_records_each_provider_exchange_without_the_key() {
         .expect("second request should succeed");
 
     // Assert
+    // A writer thread writes the files after each request returned, into
+    // one directory of its own.
+    let run = || Some(std::fs::read_dir(&directory).ok()?.next()?.ok()?.path());
+    wait_until(|| {
+        run().is_some_and(|run| {
+            std::fs::read_to_string(run.join("0002-response.json"))
+                .is_ok_and(|text| text.contains("Ada"))
+        })
+    })
+    .await;
+    let run = run().expect("a run directory should be recorded");
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(&directory).expect("recording directory should exist") {
+    for entry in std::fs::read_dir(&run).expect("run directory should read") {
         let entry = entry.expect("directory entry should read");
         let text = std::fs::read_to_string(entry.path()).expect("recorded file should be text");
         assert!(!text.contains("claude-secret"), "{text}");
@@ -816,9 +837,41 @@ async fn exchange_directory_records_each_provider_exchange_without_the_key() {
     assert_eq!(names.len(), 8, "{names:?}");
     assert_eq!(names[1], "0001-request.json");
     assert_eq!(names[7], "0002-response.json");
-    let request = std::fs::read_to_string(directory.join("0001-request.json"))
-        .expect("request should be recorded");
+    let request =
+        std::fs::read_to_string(run.join("0001-request.json")).expect("request should be recorded");
     assert!(request.contains("Name the first programmer"), "{request}");
+}
+
+#[tokio::test]
+async fn reported_exchange_recording_tells_the_host_why_it_ended() {
+    // Arrange
+    let server = MockServer::start().await;
+    let scratch = tempfile::tempdir().expect("temporary directory");
+    let occupied = scratch.path().join("occupied");
+    std::fs::write(&occupied, "a file, not a directory").expect("file should write");
+    let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reported = std::sync::Arc::clone(&reports);
+    let client = client_recording_to(&server, Err(env::VarError::NotPresent))
+        .await
+        .expect("the environment should configure a client")
+        .with_reported_exchange_recording(&occupied, move |message| {
+            reported
+                .lock()
+                .expect("reports lock")
+                .push(message.to_string());
+        });
+
+    // Act
+    client
+        .complete(name_request())
+        .await
+        .expect("request should succeed");
+    wait_until(|| !reports.lock().expect("reports lock").is_empty()).await;
+
+    // Assert
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("stopped"), "{reports:?}");
 }
 
 #[tokio::test]

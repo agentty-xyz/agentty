@@ -37,7 +37,8 @@ use crate::agent::native::{
     ActivityBridge, HarnessContext, ModelSelection, NativeHarnessConfig, NativePrompt,
     NativeTurnError, RunOptions, RunProjector, SESSION_SANDBOX, SandboxEscapeApprovals, UsageMeter,
     charge_run, cleanup_failure, failure, output_schema, parse_output, reject_attachments,
-    repository, running_model, system_prompt, with_stored_api_keys,
+    repository, running_model, system_prompt, take_exchange_recording_notices,
+    with_stored_api_keys,
 };
 use crate::agent::{
     InstructionDeliveryMode, execution_policy, instruction_bootstrap_key,
@@ -133,7 +134,8 @@ async fn run_session_turn(
 ) -> Result<TurnResult, NativeTurnError> {
     execution_policy::validate(AgentKind::Harness, &req.execution_policy)
         .map_err(|error| error.to_string())?;
-    let environment = config.environment();
+    let environment = config.environment_in(&req.folder).await;
+    report_exchange_recording(&events);
     let selection = ModelSelection::resolve(&req.model, &environment)?;
     let environment = with_stored_api_keys(environment).await;
     let (compacts, summary_model) = compaction(&req.context_compaction, &selection, &environment);
@@ -309,7 +311,8 @@ fn compaction(
 /// rows, its compaction attempts and what it reports about the sandbox as
 /// [`TurnEvent::Notice`] events, and the turn's usage after each completed
 /// model request as [`TurnEvent::UsageUpdated`], until the run's stream
-/// ends. Returns the usage of every request.
+/// ends, and then the notice of a recording of provider exchanges that
+/// ended. Returns the usage of every request.
 ///
 /// The harness reports a model request it sends again only before it waits,
 /// as progress such as `Rate limited · retrying in 23s`. Once that wait is
@@ -349,6 +352,8 @@ async fn forward_output(
             let _ = events.send(turn_event);
         }
     }
+    // A recording that ended while the run's requests were sent.
+    report_exchange_recording(events);
 
     meter.finish()
 }
@@ -384,6 +389,15 @@ fn finished_response(
         let _ = serde_json::to_string(report)
             .map(|report| events.send(TurnEvent::HarnessReport(report)).is_ok());
     })
+}
+
+/// Sends the notices that provider exchanges are not recorded, which this
+/// process has not shown yet: a refused directory, or a recording that
+/// ended since the last turn looked.
+fn report_exchange_recording(events: &mpsc::UnboundedSender<TurnEvent>) {
+    for notice in take_exchange_recording_notices() {
+        let _ = events.send(TurnEvent::Notice(notice));
+    }
 }
 
 /// One session's started run, shared by its turn and a concurrent shutdown.

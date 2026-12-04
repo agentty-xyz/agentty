@@ -1759,6 +1759,7 @@ pub fn ag_harness::model::ModelClient::openai_compatible(ag_harness::provider::O
 pub fn ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::with_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
+pub fn ag_harness::model::ModelClient::with_reported_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>, impl core::ops::function::Fn(&str) + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::StructuredOutputMode) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool

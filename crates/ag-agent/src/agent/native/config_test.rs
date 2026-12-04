@@ -2000,6 +2000,26 @@ fn bash_environment_drops_credentials() {
 }
 
 #[test]
+/// Withholds the directory provider exchanges are recorded to, which holds
+/// prompts and is written outside the sandbox.
+fn bash_environment_drops_the_exchange_recording_directory() {
+    // Arrange
+    let environment = environment(&[
+        ("AG_HARNESS_EXCHANGE_DIR", "/var/exchanges"),
+        ("AG_HARNESS_OTHER", "kept"),
+    ]);
+
+    // Act
+    let granted = bash_environment(&environment)
+        .into_iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(granted, ["AG_HARNESS_OTHER"]);
+}
+
+#[test]
 /// Withholds the OpenTelemetry exporter's header variables from commands,
 /// whatever their case, and keeps the exporter's other settings.
 fn bash_environment_drops_otlp_exporter_headers() {

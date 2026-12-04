@@ -131,6 +131,7 @@ impl<'spec> ResponsesBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload,
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let response = self.create(&request_body).await.map_err(|error| {
             error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)

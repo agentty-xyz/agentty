@@ -1141,7 +1141,7 @@ fn validate_base_url(base_url: &str) -> Result<(), ModelError> {
 
 /// Returns `base_url` without credentials, query, or fragment, which may
 /// carry keys, or `<invalid>` when it does not parse.
-pub(crate) fn redacted_base_url(base_url: &str) -> String {
+fn redacted_base_url(base_url: &str) -> String {
     let Ok(mut url) = url::Url::parse(base_url) else {
         return "<invalid>".to_string();
     };

@@ -23,6 +23,7 @@ use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
 
 use super::cargo_cache::TrustedCargoCache;
 use super::config::{agentty_home, chatgpt_auth_file};
+use super::exchange_recording;
 
 /// How session turns run `bash`: inside the native sandbox, and without it,
 /// with a warning the session shows, on a host where it cannot run.
@@ -231,9 +232,10 @@ impl CommandSandbox {
 
     /// Describes commands that write `temporary_directory` and cannot read
     /// `data_root`, other than that directory, the `ChatGPT` sign-in
-    /// `environment` names, or Agentty's stored API keys, application
-    /// database and pasted images, which hold every provider key, every
-    /// session's transcript and the remote-control identity.
+    /// `environment` names, the directory it asks provider exchanges to be
+    /// recorded to, or Agentty's stored API keys, application database and
+    /// pasted images, which hold every provider key, every session's
+    /// transcript and the remote-control identity.
     pub(crate) fn new(
         data_root: &Path,
         temporary_directory: PathBuf,
@@ -244,6 +246,7 @@ impl CommandSandbox {
             .flat_map(|home| AGENTTY_PRIVATE_DIRECTORIES.map(|directory| home.join(directory)));
         let hidden = std::iter::once(data_root.to_path_buf())
             .chain(chatgpt_auth_file(environment))
+            .chain(exchange_recording::directory(environment))
             .chain(agentty_files)
             .filter_map(|path| std::path::absolute(path).ok())
             .collect();

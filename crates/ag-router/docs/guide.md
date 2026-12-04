@@ -132,23 +132,36 @@ events are not retried.
 ## Recording exchanges
 
 `Router::with_exchange_recording(directory)` writes every HTTP exchange with a provider
-to `directory`, for diagnosing what was sent and what came back; a router records
-nothing without it. Each attempt of a request, so each retry and each stream sent again,
-is one exchange of four files named by its number, such as `0001-request-head.json`
-(endpoint and request headers), `0001-request.json` (the body as sent),
+for diagnosing what was sent and what came back; a router records nothing without it.
+The files go to a new directory inside `directory`, named by the process's start time
+and id, so processes sharing `directory` never share a file name, and the routers of one
+process share that directory and its numbering. Each attempt of a request, so each retry
+and each stream sent again, is one exchange of four files named by its number, such as
+`0001-request-head.json` (the provider's `origin`, the `route` the router appended to
+the base URL, and request headers), `0001-request.json` (the body as sent),
 `0001-response-head.json` (status and headers, or the `error` of a request left
 unanswered), and `0001-response.sse`, `.json`, or `.txt` (the body as far as it was
-read, appended while it arrives). Routers of one process recording into one directory
-share its numbering, which continues after the exchanges the directory already holds.
+read, appended while it arrives).
 
-Secrets stay off disk: the endpoint is written without credentials or query, every
-authentication and extra header value of the specification and every cookie is written
-as `<redacted>`, and of the response headers only the content type, date, request
-identifiers, and rate-limit and retry headers are written. Bodies are written as they
-are, so the directory holds the prompts, the content they carry, and the model's output:
-treat it as confidential. The `ChatGPT` sign-in and token refresh are not recorded.
-Recording never fails a request; the first failure to write is reported once on standard
-error and ends the recording for the process.
+Secrets stay off disk. Of the endpoint only the scheme, host, and port are written, so
+never its credentials, base path, or query. Request header values are written as
+`<redacted>` unless the header is `accept`, `content-type`, `user-agent`,
+`anthropic-version`, `anthropic-beta`, or `session-id`, and of the response headers only
+the content type, date, request identifiers, and rate-limit and retry headers are
+written. Bodies are written as they are, so the directory holds the prompts, the content
+they carry, and the model's output: name one that nothing the model runs can write. The
+`ChatGPT` sign-in and token refresh are not recorded.
+
+On Unix the directories are created with mode `0700` and the files with `0600`, and a
+`directory` that exists and that other users can access is refused instead of changed.
+Every file is created anew without following a link, so a name that exists ends the
+recording.
+
+Recording never fails or blocks a request: a writer thread takes the records from a
+bounded queue. A file that cannot be written, or a full queue, ends the recording for
+the process, which is reported once: on standard error, or to the function
+`Router::with_reported_exchange_recording` takes, for a host that owns the terminal. A
+process that exits right after a response may leave its last records unwritten.
 
 ## OpenAI-compatible servers
 

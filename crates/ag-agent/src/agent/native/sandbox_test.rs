@@ -487,6 +487,30 @@ async fn prepare_hides_the_cargo_cache() {
     assert_eq!(sandbox.cargo, CargoCacheSource::Project(cache));
 }
 
+#[test]
+/// Hides the directory provider exchanges are recorded to, which holds
+/// prompts, from the commands of a session that records them.
+fn new_hides_the_exchange_recording_directory() {
+    // Arrange
+    let data_root = tempfile::tempdir().expect("data root");
+    let temporary = data_root.path().join("session-1").join("tmp");
+    let recording = BTreeMap::from([(
+        "AG_HARNESS_EXCHANGE_DIR".to_string(),
+        "/var/exchanges".to_string(),
+    )]);
+
+    // Act
+    let sandbox = CommandSandbox::new(data_root.path(), temporary.clone(), &recording);
+    let plain = CommandSandbox::new(data_root.path(), temporary, &BTreeMap::new());
+
+    // Assert
+    assert!(sandbox.hidden.contains(&PathBuf::from("/var/exchanges")));
+    assert_eq!(plain.hidden, [data_root.path()]);
+    sandbox
+        .grant(base_policy())
+        .expect("the hidden directory is granted");
+}
+
 /// A data root and a fake host home for preparing shared sandboxes.
 struct SharedFixture {
     _root: tempfile::TempDir,

@@ -74,7 +74,7 @@ Leave both unset to run every case on every configured harness provider. Other s
 - `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
 - `AGENTTY_BENCHMARK_OTLP_ENDPOINT` exports each run's traces through `--otlp-endpoint`.
 - `AGENTTY_BENCHMARK_EXCHANGES=1` records each harness run's provider requests and
-  responses in a `.exchanges` directory beside its log, through
+  responses under a `.exchanges` directory beside its log, through
   [`AG_HARNESS_EXCHANGE_DIR`](../../../../docs/site/content/docs/usage/headless-runs.md#provider-exchanges);
   the files hold the prompts and the cloned repository's content.
 - `AGENTTY_BENCHMARK_KEEP=1` keeps each scratch directory and records it as `scratch`;

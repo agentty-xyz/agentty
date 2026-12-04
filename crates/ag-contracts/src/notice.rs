@@ -47,4 +47,11 @@ pub enum TurnNotice {
     /// the turn asked it to continue, so the turn's answer is the partial
     /// one it got to.
     OutputIncomplete,
+    /// The user asked for the provider exchanges to be recorded, and they
+    /// are not: the directory was refused, or the recording ended because
+    /// it could not be written. Reported once per process.
+    ExchangeRecordingOff {
+        /// Why nothing more is recorded, written for the user.
+        reason: String,
+    },
 }

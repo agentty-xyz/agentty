@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::anthropic::AnthropicBackend;
 use crate::chat_completion::ChatCompletionBackend;
-use crate::exchange::ExchangeRecorder;
+use crate::exchange::{self, ExchangeRecorder};
 use crate::http::HttpTransport;
 use crate::model::{
     Completion, GeneratedResponse, GenerationOptions, ModelError, ModelErrorType, ModelRequest,
@@ -77,12 +77,15 @@ impl Router {
     /// provider to `directory`, for diagnosis; a router records nothing
     /// unless this is called.
     ///
-    /// Each attempt of a request, so each retry too, is one exchange of
-    /// four files named by its number, counted across every router of the
-    /// process recording into `directory` and continuing after the
-    /// exchanges the directory already holds:
+    /// Every router of a process recording into `directory` writes to one
+    /// new directory inside it, named by the time recording was first asked
+    /// for and the process id, such as `1796371501-4242`, so processes
+    /// sharing `directory` never share files. Each attempt of a request, so
+    /// each retry too, is one exchange of four files named by its number:
     ///
-    /// - `0001-request-head.json`: the endpoint and the request headers.
+    /// - `0001-request-head.json`: the `origin` of the endpoint (scheme, host,
+    ///   and port), the `route` the router appended to the provider's base URL,
+    ///   and the request headers.
     /// - `0001-request.json`: the request body as sent.
     /// - `0001-response-head.json`: the status and the response headers that
     ///   identify the request or report a rate limit or a retry, or the `error`
@@ -91,20 +94,44 @@ impl Router {
     ///   it was read, appended while it arrives: the raw events of a streamed
     ///   response.
     ///
-    /// Secrets are withheld: the endpoint is written without credentials or
-    /// query, every authentication and extra header of a specification and
-    /// every cookie header is written as `<redacted>`, and response headers
-    /// other than those named above are left out. **Bodies are written as
-    /// they are**, so the directory holds the prompts, whatever content they
-    /// carry, and the model's output; treat it as confidential.
+    /// Secrets are withheld: the endpoint's credentials, base path, and
+    /// query are not written; request header values are written as
+    /// `<redacted>` except those of `accept`, `anthropic-beta`,
+    /// `anthropic-version`, `content-type`, `session-id`, and `user-agent`;
+    /// and response headers other than those named above are left out.
+    /// **Bodies are written as they are**, so the directory holds the
+    /// prompts, whatever content they carry, and the model's output; treat
+    /// it as confidential.
     ///
-    /// Recording never fails a request: the first failure to write is
-    /// reported once on standard error and ends the recording for the
-    /// process. A relative `directory` is resolved against the working
-    /// directory, and is created when the first exchange is written.
+    /// On Unix, directories are created with mode `0700` and files with
+    /// `0600`; an existing `directory` that its group or other users can
+    /// access is refused. No file that exists is opened, and no link is
+    /// followed. Name a `directory` that nothing the model runs can write.
+    ///
+    /// A request only queues what is recorded, and one thread writes it. So
+    /// recording never fails or blocks a request: the first failure, to
+    /// write or to keep up with the requests, is reported once on standard
+    /// error and ends the recording for the process, and a process that
+    /// exits right after a response may leave the end of it unwritten. A
+    /// relative `directory` is resolved against the working directory.
     #[must_use]
-    pub fn with_exchange_recording(mut self, directory: impl Into<PathBuf>) -> Self {
-        let recorder = ExchangeRecorder::shared(directory.into());
+    pub fn with_exchange_recording(self, directory: impl Into<PathBuf>) -> Self {
+        self.with_reported_exchange_recording(directory, exchange::report_to_stderr)
+    }
+
+    /// Returns this router recording as [`Self::with_exchange_recording`]
+    /// does, telling `report` instead of standard error why the recording
+    /// ended, at most once and possibly from another thread.
+    ///
+    /// A process has one recording per `directory`: when one was asked for
+    /// earlier, it keeps reporting where it did.
+    #[must_use]
+    pub fn with_reported_exchange_recording(
+        mut self,
+        directory: impl Into<PathBuf>,
+        report: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        let recorder = ExchangeRecorder::shared(directory.into(), Arc::new(report));
         self.streaming = Arc::new(self.streaming.recording(recorder));
 
         self

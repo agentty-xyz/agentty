@@ -1,12 +1,16 @@
 //! Exchange recording tests: the files of unstreamed, streamed, retried,
-//! and unanswered exchanges, withheld secrets, numbering after earlier
-//! recordings, and a failure to write that is reported once.
+//! and unanswered exchanges, what is withheld from them, who may access
+//! them, names that exist already, and a recording that ends because it
+//! cannot be written or kept up with.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::TcpListener;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -14,27 +18,43 @@ use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::ExchangeRecorder;
+use super::{ExchangeRecorder, Recording, Reporter, report_to_stderr};
 use crate::http::{HttpTransport, ProviderRequest, RetryCount, TransportError};
 use crate::retry::RetryPolicy;
+
+/// Name of the directory a test recorder writes into.
+const RUN: &str = "run";
 
 /// Messages a recorder reported.
 type Reports = Arc<Mutex<Vec<String>>>;
 
-/// Returns a transport recording into `directory`, and what its recorder
-/// reports.
-fn recording_transport(directory: &Path) -> (HttpTransport, Reports) {
+/// Returns a temporary directory only the user can access, as a recording
+/// requires of a directory that exists.
+fn scratch() -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o700));
+
+    builder.tempdir().expect("temporary directory")
+}
+
+/// Returns a reporter and the messages it is told.
+fn reporter() -> (Reporter, Reports) {
     let reports = Reports::default();
-    let reported = Arc::clone(&reports);
-    let recorder = ExchangeRecorder::new(
-        directory.to_path_buf(),
-        Box::new(move |message| {
-            reported
-                .lock()
-                .expect("reports lock")
-                .push(message.to_string());
-        }),
-    );
+    let sink = Arc::clone(&reports);
+    let reporter: Reporter = Arc::new(move |message| {
+        sink.lock().expect("reports lock").push(message.to_string());
+    });
+
+    (reporter, reports)
+}
+
+/// Returns a transport recording into the directory `run` of `directory`,
+/// and what its recorder reports. Dropping the transport waits until the
+/// recording is written.
+fn recording_into(directory: &Path, run: &str) -> (HttpTransport, Reports) {
+    let (reporter, reports) = reporter();
+    let recorder = ExchangeRecorder::new(directory.to_path_buf(), run, reporter);
     let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::new(recorder));
 
     (transport, reports)
@@ -45,21 +65,22 @@ fn recording_transport(directory: &Path) -> (HttpTransport, Reports) {
 fn secret_request(origin: &str) -> ProviderRequest {
     let mut authorization = HeaderValue::from_static("Bearer bearer-secret");
     authorization.set_sensitive(true);
-    let mut gateway_key = HeaderValue::from_static("gateway-secret");
-    gateway_key.set_sensitive(true);
     let mut headers = HeaderMap::new();
     headers.insert("authorization", authorization);
-    headers.insert("x-gateway-key", gateway_key);
     headers.insert("cookie", HeaderValue::from_static("session=cookie-secret"));
+    // A header the router does not know, which nothing marks sensitive.
+    headers.insert("x-custom-trace", HeaderValue::from_static("trace-secret"));
+    headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
     headers.append("anthropic-beta", HeaderValue::from_static("first"));
     headers.append("anthropic-beta", HeaderValue::from_static("second"));
     let endpoint = origin.replacen("http://", "http://user:url-secret@", 1);
 
     ProviderRequest::new(
         headers,
-        format!("{endpoint}/v1/messages?key=query-secret"),
+        format!("{endpoint}/path-secret/v1/messages?key=query-secret"),
         json!({"model": "model", "messages": [{"role": "user", "content": "Hello"}]}),
     )
+    .with_route("messages")
     .with_retry(
         RetryPolicy::default().with_base_delay(Duration::from_millis(1)),
         None,
@@ -78,6 +99,22 @@ async fn exchange(
     }
 
     Ok(body)
+}
+
+/// Starts a server answering every request with `answer`.
+async fn server(answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+
+    server
+}
+
+/// Returns a JSON answer.
+fn answer() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({"answer": "Ada"}))
 }
 
 /// Returns the text of every file in `directory` by name.
@@ -105,33 +142,40 @@ fn assert_no_secret(files: &BTreeMap<String, String>) {
     }
 }
 
+/// Returns the permission bits of `path`.
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path)
+        .expect("path should exist")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
 #[tokio::test]
 async fn records_an_unstreamed_exchange_without_secrets() {
     // Arrange
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("request-id", "req_1")
-                .insert_header("x-ratelimit-remaining-requests", "41")
-                .insert_header("set-cookie", "session=response-secret")
-                .insert_header("x-account", "account-secret")
-                .set_body_json(json!({"answer": "Ada"})),
-        )
-        .mount(&server)
-        .await;
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let directory = directory.path().join("exchanges");
-    let (transport, reports) = recording_transport(&directory);
+    let server = server(
+        ResponseTemplate::new(200)
+            .insert_header("request-id", "req_1")
+            .insert_header("x-ratelimit-remaining-requests", "41")
+            .insert_header("set-cookie", "session=response-secret")
+            .insert_header("x-account", "account-secret")
+            .set_body_json(json!({"answer": "Ada"})),
+    )
+    .await;
+    let scratch = scratch();
+    let (transport, reports) = recording_into(scratch.path(), RUN);
     let request = secret_request(&server.uri());
 
     // Act
     let body = exchange(&transport, &request)
         .await
         .expect("request should succeed");
+    drop(transport);
 
     // Assert
-    let files = recorded(&directory);
+    let files = recorded(&scratch.path().join(RUN));
     assert_eq!(
         files.keys().map(String::as_str).collect::<Vec<_>>(),
         [
@@ -144,13 +188,15 @@ async fn records_an_unstreamed_exchange_without_secrets() {
     assert_eq!(
         recorded_json(&files, "0001-request-head.json"),
         json!({
-            "endpoint": format!("{}/v1/messages", server.uri()),
             "headers": {
                 "anthropic-beta": "first, second",
+                "anthropic-version": "2023-06-01",
                 "authorization": "<redacted>",
                 "cookie": "<redacted>",
-                "x-gateway-key": "<redacted>",
+                "x-custom-trace": "<redacted>",
             },
+            "origin": server.uri(),
+            "route": "messages",
         })
     );
     assert_eq!(
@@ -173,21 +219,18 @@ async fn records_the_raw_events_of_a_streamed_response() {
     // Arrange
     let events =
         "event: delta\ndata: {\"text\":\"Ad\"}\n\ndata: {\"text\":\"a\"}\n\ndata: [DONE]\n\n";
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(events, "text/event-stream"))
-        .mount(&server)
-        .await;
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (transport, _reports) = recording_transport(directory.path());
+    let server = server(ResponseTemplate::new(200).set_body_raw(events, "text/event-stream")).await;
+    let scratch = scratch();
+    let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
     let body = exchange(&transport, &secret_request(&server.uri()))
         .await
         .expect("request should succeed");
+    drop(transport);
 
     // Assert
-    let files = recorded(directory.path());
+    let files = recorded(&scratch.path().join(RUN));
     assert_eq!(body, events.as_bytes());
     assert_eq!(files["0001-response.sse"], events);
     assert_no_secret(&files);
@@ -207,19 +250,20 @@ async fn numbers_each_attempt_of_a_retried_request() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"answer": "Ada"})))
+        .respond_with(answer())
         .mount(&server)
         .await;
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (transport, _reports) = recording_transport(directory.path());
+    let scratch = scratch();
+    let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
     exchange(&transport, &secret_request(&server.uri()))
         .await
         .expect("the retried request should succeed");
+    drop(transport);
 
     // Assert
-    let files = recorded(directory.path());
+    let files = recorded(&scratch.path().join(RUN));
     assert_eq!(files.len(), 8, "{files:?}");
     let refused = recorded_json(&files, "0001-response-head.json");
     assert_eq!(refused["status"], 503);
@@ -239,15 +283,16 @@ async fn records_the_failure_of_an_unanswered_request() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
     let address = listener.local_addr().expect("listener address");
     drop(listener);
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (transport, _reports) = recording_transport(directory.path());
+    let scratch = scratch();
+    let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
     let result = exchange(&transport, &secret_request(&format!("http://{address}"))).await;
+    drop(transport);
 
     // Assert
     result.expect_err("a refused connection must fail");
-    let files = recorded(directory.path());
+    let files = recorded(&scratch.path().join(RUN));
     let head = recorded_json(&files, "0001-response-head.json");
     assert!(head["error"].is_string(), "{head}");
     assert!(!files.contains_key("0001-response.json"), "{files:?}");
@@ -257,47 +302,209 @@ async fn records_the_failure_of_an_unanswered_request() {
 }
 
 #[tokio::test]
-async fn continues_the_numbering_of_an_earlier_recording() {
+async fn names_no_origin_or_route_it_does_not_know() {
     // Arrange
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(&server)
-        .await;
-    let directory = tempfile::tempdir().expect("temporary directory");
-    for name in ["0007-request.json", "notes.txt", "draft-0009.json"] {
-        fs::write(directory.path().join(name), "{}").expect("earlier file should write");
-    }
-    let (transport, _reports) = recording_transport(directory.path());
+    let scratch = scratch();
+    let (transport, _reports) = recording_into(scratch.path(), RUN);
+    let request = ProviderRequest::new(
+        HeaderMap::new(),
+        "path-secret, not a URL".to_string(),
+        json!({}),
+    )
+    .with_retry(
+        RetryPolicy::default().with_base_delay(Duration::from_millis(1)),
+        None,
+    );
+
+    // Act
+    let result = exchange(&transport, &request).await;
+    drop(transport);
+
+    // Assert
+    result.expect_err("an invalid endpoint must fail");
+    let files = recorded(&scratch.path().join(RUN));
+    assert_eq!(
+        recorded_json(&files, "0001-request-head.json"),
+        json!({"headers": {}, "origin": "<invalid>", "route": null})
+    );
+    assert_no_secret(&files);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn creates_directories_and_files_for_the_user_alone() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let directory = scratch.path().join("nested").join("exchanges");
+    let (transport, _reports) = recording_into(&directory, RUN);
 
     // Act
     exchange(&transport, &secret_request(&server.uri()))
         .await
         .expect("request should succeed");
+    drop(transport);
 
     // Assert
-    let files = recorded(directory.path());
-    assert!(files.contains_key("0008-response.json"), "{files:?}");
-    assert!(!files.contains_key("0001-request.json"), "{files:?}");
+    assert_eq!(mode(&scratch.path().join("nested")), 0o700);
+    assert_eq!(mode(&directory), 0o700);
+    assert_eq!(mode(&directory.join(RUN)), 0o700);
+    let files = recorded(&directory.join(RUN));
+    assert_eq!(files.len(), 4, "{files:?}");
+    for name in files.keys() {
+        assert_eq!(mode(&directory.join(RUN).join(name)), 0o600, "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refuses_a_directory_other_users_can_access() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o750))
+        .expect("permissions should change");
+    let (transport, reports) = recording_into(scratch.path(), RUN);
+
+    // Act
+    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    drop(transport);
+
+    // Assert
+    assert_eq!(
+        body.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("other users"), "{reports:?}");
+    assert!(!scratch.path().join(RUN).exists());
+    assert_eq!(mode(scratch.path()), 0o750);
+}
+
+#[tokio::test]
+async fn recorders_of_one_directory_write_apart() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let (first, first_reports) = recording_into(scratch.path(), "100-1");
+    let (second, second_reports) = recording_into(scratch.path(), "100-2");
+    let request = secret_request(&server.uri());
+
+    // Act
+    exchange(&first, &request)
+        .await
+        .expect("first request should succeed");
+    exchange(&second, &request)
+        .await
+        .expect("second request should succeed");
+    drop((first, second));
+
+    // Assert
+    for run in ["100-1", "100-2"] {
+        let files = recorded(&scratch.path().join(run));
+        assert_eq!(files.len(), 4, "{run}: {files:?}");
+        assert!(files.contains_key("0001-response.json"), "{run}: {files:?}");
+    }
+    assert!(first_reports.lock().expect("reports lock").is_empty());
+    assert!(second_reports.lock().expect("reports lock").is_empty());
+}
+
+#[tokio::test]
+async fn refuses_a_run_directory_that_exists() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    fs::create_dir(scratch.path().join(RUN)).expect("earlier directory should be created");
+    fs::write(
+        scratch.path().join(RUN).join("0001-request.json"),
+        "earlier",
+    )
+    .expect("earlier file should write");
+    let (transport, reports) = recording_into(scratch.path(), RUN);
+
+    // Act
+    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    drop(transport);
+
+    // Assert
+    assert_eq!(
+        body.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    assert_eq!(reports.lock().expect("reports lock").len(), 1);
+    let files = recorded(&scratch.path().join(RUN));
+    assert_eq!(
+        files.into_iter().collect::<Vec<_>>(),
+        [("0001-request.json".to_string(), "earlier".to_string())]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn never_follows_a_link_planted_at_the_next_file_name() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let directory = scratch.path().join("exchanges");
+    let target = scratch.path().join("target");
+    fs::write(&target, "untouched").expect("target should write");
+    let (transport, reports) = recording_into(&directory, RUN);
+    let request = secret_request(&server.uri());
+    exchange(&transport, &request)
+        .await
+        .expect("first request should succeed");
+    // The writer runs on its own thread; wait for the first exchange.
+    while !directory.join(RUN).join("0001-response.json").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    std::os::unix::fs::symlink(&target, directory.join(RUN).join("0002-request-head.json"))
+        .expect("link should be planted");
+
+    // Act
+    let first = exchange(&transport, &request).await;
+    let second = exchange(&transport, &request).await;
+    drop(transport);
+
+    // Assert
+    assert_eq!(
+        first.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    assert_eq!(
+        second.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("target should read"),
+        "untouched"
+    );
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(!directory.join(RUN).join("0002-request.json").exists());
+    assert!(!directory.join(RUN).join("0003-request.json").exists());
 }
 
 #[tokio::test]
 async fn reports_a_failure_to_write_once_and_keeps_answering() {
     // Arrange
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"answer": "Ada"})))
-        .mount(&server)
-        .await;
-    let scratch = tempfile::tempdir().expect("temporary directory");
+    let server = server(answer()).await;
+    let scratch = scratch();
     let occupied = scratch.path().join("occupied");
     fs::write(&occupied, "a file, not a directory").expect("file should write");
-    let (transport, reports) = recording_transport(&occupied);
+    let (reporter, reports) = reporter();
+    let standard_error = move |message: &str| {
+        report_to_stderr(message);
+        reporter(message);
+    };
+    let recorder = ExchangeRecorder::new(occupied.clone(), RUN, Arc::new(standard_error));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::new(recorder));
     let request = secret_request(&server.uri());
 
     // Act
     let first = exchange(&transport, &request).await;
     let second = exchange(&transport, &request).await;
+    drop(transport);
 
     // Assert
     assert_eq!(first.expect("first request"), br#"{"answer":"Ada"}"#);
@@ -315,51 +522,50 @@ async fn reports_a_failure_to_write_once_and_keeps_answering() {
 }
 
 #[tokio::test]
-async fn stops_recording_a_response_once_writing_failed() {
+async fn ends_the_recording_when_writing_falls_behind_without_failing_the_request() {
     // Arrange
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"answer": "Ada"})))
-        .mount(&server)
-        .await;
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (transport, reports) = recording_transport(directory.path());
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let (reporter, reports) = reporter();
+    // A queue of one record that nothing drains: the request fills it.
+    let (queue, records) = mpsc::sync_channel(1);
+    let recording = Arc::new(Recording {
+        directory: scratch.path().to_path_buf(),
+        has_failed: AtomicBool::new(false),
+        report: reporter,
+    });
+    let recorder = ExchangeRecorder::queueing(queue, recording, None);
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::new(recorder));
     let request = secret_request(&server.uri());
-    // A directory where the response head belongs fails that write only.
-    fs::create_dir(directory.path().join("0001-response-head.json"))
-        .expect("blocking directory should be created");
 
     // Act
-    let body = exchange(&transport, &request).await;
+    let first = exchange(&transport, &request).await;
+    let second = exchange(&transport, &request).await;
+    drop(transport);
 
     // Assert
-    assert_eq!(
-        body.expect("request should succeed"),
-        br#"{"answer":"Ada"}"#
-    );
-    assert_eq!(reports.lock().expect("reports lock").len(), 1);
-    assert!(!directory.path().join("0001-response.json").exists());
-    assert!(directory.path().join("0001-request.json").exists());
+    assert_eq!(first.expect("first request"), br#"{"answer":"Ada"}"#);
+    assert_eq!(second.expect("second request"), br#"{"answer":"Ada"}"#);
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("fell behind"), "{reports:?}");
+    assert_eq!(records.try_iter().count(), 1);
+    assert_eq!(fs::read_dir(scratch.path()).expect("directory").count(), 0);
 }
 
-#[tokio::test]
-async fn shares_one_recorder_for_a_directory_and_reports_on_standard_error() {
+#[test]
+fn shares_one_recorder_for_a_directory() {
     // Arrange
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(&server)
-        .await;
-    let scratch = tempfile::tempdir().expect("temporary directory");
-    let occupied = scratch.path().join("occupied");
-    fs::write(&occupied, "").expect("file should write");
-    let recorder = ExchangeRecorder::shared(occupied.clone());
-    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
+    let scratch = scratch();
+    let (first_reporter, _first_reports) = reporter();
+    let (second_reporter, _second_reports) = reporter();
 
     // Act
-    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    let first = ExchangeRecorder::shared(scratch.path().to_path_buf(), first_reporter);
+    let second = ExchangeRecorder::shared(scratch.path().to_path_buf(), second_reporter);
+    let other = ExchangeRecorder::shared(scratch.path().join("other"), Arc::new(report_to_stderr));
 
     // Assert
-    assert_eq!(body.expect("request should succeed"), b"{}");
-    assert!(Arc::ptr_eq(&recorder, &ExchangeRecorder::shared(occupied)));
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(!Arc::ptr_eq(&first, &other));
 }

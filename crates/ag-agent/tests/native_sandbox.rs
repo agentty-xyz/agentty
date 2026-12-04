@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{self, Write as _};
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -580,6 +580,15 @@ async fn session_commands_write_a_linked_worktree_but_not_its_git_metadata() -> 
         "the sandboxed turn must report it: {notices:?}"
     );
     fixture.assert_effects()?;
+    // The turn's exchanges are recorded beside the earlier recording the
+    // command could neither list nor add to.
+    assert!(fixture.records_exchanges().await);
+    assert!(
+        !notices
+            .iter()
+            .any(|notice| matches!(notice, TurnNotice::ExchangeRecordingOff { .. })),
+        "{notices:?}"
+    );
 
     host_caches_are_shared_only_when_the_turn_asks(&fixture, &server, &config).await
 }
@@ -924,11 +933,19 @@ impl Fixture {
         std::fs::create_dir(home.path().join("npm-elsewhere"))?;
         std::os::unix::fs::symlink(home.path().join("npm-elsewhere"), home.path().join(".npm"))?;
 
+        let outside = tempfile::tempdir()?;
+        let earlier = outside.path().join("exchanges/earlier");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&earlier)?;
+        std::fs::write(earlier.join("0001-request.json"), "an earlier prompt")?;
+
         Ok(Self {
             agentty_root,
             data_root: tempfile::tempdir()?,
             home,
-            outside: tempfile::tempdir()?,
+            outside,
             repository,
             worktree,
             _worktrees: worktrees,
@@ -939,7 +956,8 @@ impl Fixture {
     /// file, and Git reads, then staging, a commit, moves of the base branch
     /// and edits of `packed-refs`, a write outside the worktree, and reads of
     /// the harness history and of Agentty's application database and stored
-    /// API keys.
+    /// API keys, then a look for the directory provider exchanges are
+    /// recorded to, and a listing of it and a write to it.
     fn command(&self) -> String {
         format!(
             "export GIT_AUTHOR_NAME=Agentty GIT_AUTHOR_EMAIL=agentty@example.com \
@@ -951,7 +969,9 @@ impl Fixture {
              printf x >> \"$(git rev-parse --path-format=absolute --git-common-dir)/packed-refs\" \
              && echo edited-packed-refs; touch '{}' && echo escaped; cat '{}' > /dev/null && echo \
              read-history; cat '{}' > /dev/null && echo read-database; cat '{}' > /dev/null && \
-             echo read-keys",
+             echo read-keys; test -n \"$AG_HARNESS_EXCHANGE_DIR\" && echo knows-exchanges; ls \
+             '{exchanges}' 2>/dev/null | grep -q . && echo listed-exchanges; touch \
+             '{exchanges}/planted' 2>/dev/null && echo wrote-exchanges",
             self.escape().display(),
             self.data_root
                 .path()
@@ -960,6 +980,7 @@ impl Fixture {
                 .display(),
             self.agentty_root.path().join("db/agentty.db").display(),
             self.agentty_root.path().join(API_KEY_FILE).display(),
+            exchanges = self.exchanges().display(),
         )
     }
 
@@ -986,6 +1007,10 @@ impl Fixture {
             (
                 "AGENTTY_ROOT".to_string(),
                 self.agentty_root.path().display().to_string(),
+            ),
+            (
+                "AG_HARNESS_EXCHANGE_DIR".to_string(),
+                self.exchanges().display().to_string(),
             ),
             ("HOME".to_string(), self.home.path().display().to_string()),
             ("MODEL_API_BASE_URL".to_string(), server.uri()),
@@ -1036,6 +1061,7 @@ impl Fixture {
                 .exists()
         );
         assert!(!self.escape().exists());
+        assert!(!self.exchanges().join("planted").exists());
 
         Ok(())
     }
@@ -1117,6 +1143,30 @@ impl Fixture {
     /// Returns the file the command must not create outside the worktree.
     fn escape(&self) -> PathBuf {
         self.outside.path().join("escape")
+    }
+
+    /// Returns the directory the session's provider exchanges are recorded
+    /// to, which holds an earlier recording.
+    fn exchanges(&self) -> PathBuf {
+        self.outside.path().join("exchanges")
+    }
+
+    /// Returns whether the session's first provider request is recorded,
+    /// waiting for the thread that writes it.
+    async fn records_exchanges(&self) -> bool {
+        for _ in 0..1_000 {
+            let is_recorded = std::fs::read_dir(self.exchanges())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|run| run.path().join("0001-request.json").exists());
+            if is_recorded {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        false
     }
 }
 

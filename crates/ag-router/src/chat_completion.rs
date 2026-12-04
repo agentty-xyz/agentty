@@ -173,6 +173,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload,
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let mut discarded = Vec::new();
         let created = self

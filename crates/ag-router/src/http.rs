@@ -105,6 +105,9 @@ pub(crate) struct ProviderRequest {
     observer: Option<Arc<dyn RetryObserver>>,
     payload: Value,
     retry: RetryPolicy,
+    /// Path the router appended to the provider's base URL, which a
+    /// recording names in place of the whole endpoint.
+    route: Option<&'static str>,
 }
 
 impl ProviderRequest {
@@ -117,7 +120,17 @@ impl ProviderRequest {
             observer: None,
             payload,
             retry: RetryPolicy::default(),
+            route: None,
         }
+    }
+
+    /// Names `route` as the path the router appended to the provider's base
+    /// URL to form the endpoint.
+    #[must_use]
+    pub(crate) fn with_route(mut self, route: &'static str) -> Self {
+        self.route = Some(route);
+
+        self
     }
 
     /// Retries this request under `retry`, reporting each retry to
@@ -229,7 +242,12 @@ impl HttpTransport {
         let policy = &request.retry;
         loop {
             let exchange = self.recorder.as_ref().and_then(|recorder| {
-                recorder.begin(request.endpoint(), request.headers(), request.payload())
+                recorder.begin(
+                    request.endpoint(),
+                    request.route,
+                    request.headers(),
+                    request.payload(),
+                )
             });
             let response = self
                 .client
@@ -417,8 +435,8 @@ pub(crate) struct ProviderResponse {
 
 impl ProviderResponse {
     /// Wraps `response`, recording its status and headers to `exchange`.
-    fn new(response: reqwest::Response, mut exchange: Option<Exchange>) -> Self {
-        if let Some(exchange) = &mut exchange {
+    fn new(response: reqwest::Response, exchange: Option<Exchange>) -> Self {
+        if let Some(exchange) = &exchange {
             exchange.respond(response.status().as_u16(), response.headers());
         }
 
@@ -433,7 +451,7 @@ impl ProviderResponse {
         &mut self,
     ) -> Result<Option<impl Deref<Target = [u8]> + use<>>, reqwest::Error> {
         let chunk = self.response.chunk().await?;
-        if let (Some(exchange), Some(chunk)) = (&mut self.exchange, &chunk) {
+        if let (Some(exchange), Some(chunk)) = (&self.exchange, &chunk) {
             exchange.append(chunk);
         }
 
