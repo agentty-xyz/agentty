@@ -22,7 +22,7 @@ use ag_harness::store::MemoryStore;
 use ag_harness::turn::ModelRequestPurpose;
 use ag_harness::{
     Cost, ErrorKind, Harness, HarnessBuilder, OutputMode, OutputSchema, RunError, RunEventKind,
-    RunLimits, RunRequest, Session, ToolSet, TurnInput, TurnRange, TurnReport,
+    RunLimits, RunRequest, Session, ToolSet, TurnInput, TurnRange, TurnRecord, TurnReport,
 };
 use futures_core::Stream;
 use serde_json::{Value, json};
@@ -30,7 +30,8 @@ use serde_json::{Value, json};
 use crate::DynError;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::features::{
-    Provider, Report, answer, answer_schema, fact_turn, filler, notes_repository, rounds,
+    Provider, Report, answer, answer_schema, fact_turn, filler, inconclusive, notes_repository,
+    rounds,
 };
 
 /// Model requests one turn may send, so a misbehaving model cannot loop up
@@ -105,6 +106,17 @@ impl Provider {
             Self::Kimi | Self::Muse | Self::Qwen | Self::Local => {
                 unreachable!("not a hosted provider")
             }
+        }
+    }
+
+    /// Effort of a session whose case needs reasoning to replay: `lighter`,
+    /// or high for `OpenAI`. GPT-6.1 Sol returns no reasoning for these
+    /// short tasks at low or medium effort, which leaves nothing to replay;
+    /// at high effort it reasons in some turns.
+    fn replay_effort(self, lighter: ReasoningEffort) -> ReasoningEffort {
+        match self {
+            Self::OpenAi => ReasoningEffort::High,
+            Self::Anthropic | Self::Kimi | Self::Muse | Self::Qwen | Self::Local => lighter,
         }
     }
 
@@ -285,7 +297,9 @@ async fn test_structured_output() -> Result<(), DynError> {
 /// A tool loop with reasoning enabled records the provider's reasoning
 /// (signed thinking for Claude, encrypted reasoning for `OpenAI`), and later
 /// turns replay it verbatim; a provider that rejects the replayed blocks
-/// fails the follow-up turns.
+/// fails the follow-up turns. A round in which the provider returned no
+/// reasoning before the last turn is inconclusive: its answers are still
+/// checked, but nothing was replayed.
 async fn reasoning_replay(provider: Provider) -> Result<String, DynError> {
     let (_workspace, repository) = notes_repository().await?;
     let harness = provider
@@ -293,7 +307,7 @@ async fn reasoning_replay(provider: Provider) -> Result<String, DynError> {
         .store(Arc::new(MemoryStore::new()))
         .repository(repository)
         .tools(ToolSet::empty().with_read())
-        .model_reasoning_effort(ReasoningEffort::Medium)
+        .model_reasoning_effort(provider.replay_effort(ReasoningEffort::Medium))
         .build()?;
     let session = harness
         .session("reasoning", answer_schema()?)
@@ -306,51 +320,75 @@ async fn reasoning_replay(provider: Provider) -> Result<String, DynError> {
          product.",
     )
     .await?;
-    let (second, _) = send(
+    let (second, second_report) = send(
         &session,
         "Set answer to the product you computed in the previous turn, digits only.",
     )
     .await?;
-    let (third, _) = send(
+    let (third, third_report) = send(
         &session,
         "Set answer to the code word from the first turn, unchanged.",
     )
     .await?;
     let transcript = session.transcript(TurnRange::All).await?;
-    // Claude's thinking stays readable in the transcript. Encrypted `OpenAI`
-    // reasoning without a summary shows no transcript item, so for it the
-    // reported reasoning tokens show only that the model reasoned; the
-    // follow-up turns below then check that its replay was accepted.
-    let reasoning = transcript.first().map_or(0, |turn| {
-        turn.items
-            .iter()
-            .filter(|item| matches!(item, Item::Reasoning { .. }))
-            .count()
-    });
-    let reasoning_tokens = transcript
-        .first()
-        .and_then(|turn| turn.usage)
-        .map_or(0, |usage| usage.reasoning);
+    let cleared: usize = [&first_report, &second_report, &third_report]
+        .iter()
+        .flat_map(|report| report.model_requests())
+        .map(|request| request.context().cleared_reasoning())
+        .sum();
     let summary = format!(
-        "turn1_requests={} turn1_reasoning_items={reasoning} \
-         turn1_reasoning_tokens={reasoning_tokens} answers=[{}|{}|{}]",
+        "turn1_requests={} reasoning_items/tokens_per_turn={:?} cleared_reasoning={cleared} \
+         answers=[{}|{}|{}]",
         first_report.model_requests().len(),
+        transcript.iter().map(reasoning).collect::<Vec<_>>(),
         answer(&first),
         answer(&second),
         answer(&third)
     );
-    let reasoned = reasoning > 0 || (provider == Provider::OpenAi && reasoning_tokens > 0);
-    if !reasoned {
-        return Err(format!("the first turn recorded no reasoning: {summary}").into());
-    }
     if !answer(&first).contains("406")
         || !answer(&second).contains("406")
         || !answer(&third).contains("lantern-58")
     {
         return Err(format!("replayed turns lost the first turn's work: {summary}").into());
     }
+    if cleared > 0 {
+        return Err(format!("reasoning was cleared instead of replayed: {summary}").into());
+    }
+    // Only the first two turns are followed by a request that replays them.
+    // A model may answer all of this without reasoning, which is its choice
+    // and leaves nothing to replay.
+    if !transcript
+        .iter()
+        .take(2)
+        .any(|turn| reasoned(provider, turn))
+    {
+        return Ok(inconclusive(&format!(
+            "the provider returned no reasoning to replay: {summary}"
+        )));
+    }
 
     Ok(summary)
+}
+
+/// Reasoning items and reported reasoning tokens of one stored turn.
+fn reasoning(turn: &TurnRecord) -> (usize, u64) {
+    let items = turn
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Reasoning { .. }))
+        .count();
+
+    (items, turn.usage.map_or(0, |usage| usage.reasoning))
+}
+
+/// Whether the provider returned reasoning in `turn`. Claude's thinking
+/// stays readable in the transcript. Encrypted `OpenAI` reasoning without a
+/// summary shows no transcript item, so for it the reported reasoning tokens
+/// show that the model reasoned.
+fn reasoned(provider: Provider, turn: &TurnRecord) -> bool {
+    let (items, tokens) = reasoning(turn);
+
+    items > 0 || (provider == Provider::OpenAi && tokens > 0)
 }
 
 #[tokio::test]
@@ -474,7 +512,10 @@ async fn test_prompt_cache_hit() -> Result<(), DynError> {
 
 /// Facts stored by a reasoning session under a budget that holds only a few
 /// turns; Claude binds each signed thinking block to the history before it.
-const TRIM_FACTS: [(&str, &str); 10] = [
+/// A session whose model never reasons has the lightest turns and evicts
+/// first at the ninth, so the list leaves room for the turns that must
+/// follow an eviction that late.
+const TRIM_FACTS: [(&str, &str); 14] = [
     ("alpha", "maroon-11"),
     ("bravo", "olive-23"),
     ("charlie", "indigo-35"),
@@ -485,13 +526,24 @@ const TRIM_FACTS: [(&str, &str); 10] = [
     ("hotel", "ochre-85"),
     ("india", "teal-97"),
     ("juliet", "coral-13"),
+    ("kilo", "umber-29"),
+    ("lima", "azure-31"),
+    ("mike", "russet-43"),
+    ("november", "jade-67"),
 ];
 
+/// Fact turns that must follow the first eviction before the recall.
+const TURNS_AFTER_EVICTION: usize = 2;
+
 /// A small budget evicts the oldest turns of a reasoning session, which
-/// changes the history ahead of replayed thinking. Two more fact turns and
-/// a recall follow the first eviction, and each must succeed: Claude models
-/// that bind thinking to its history must not reject the trimmed request
-/// (the harness drops the invalidated blocks).
+/// changes the history ahead of replayed thinking. Fact turns are sent until
+/// [`TURNS_AFTER_EVICTION`] of them and a recall have followed the first
+/// eviction, and each must succeed: Claude models that bind thinking to its
+/// history must not reject the trimmed request (the harness drops the
+/// invalidated blocks). A round passes only when some eviction left a turn
+/// with reasoning in the history it trimmed; a model that did not reason in
+/// any such turn leaves the round inconclusive, after the same checks of the
+/// trimmed history.
 async fn history_trimming(provider: Provider) -> Result<String, DynError> {
     let budget =
         ContextBudget::new(NonZeroU64::new(4_000).ok_or("budget")?).with_reserved_output(1_000)?;
@@ -499,12 +551,12 @@ async fn history_trimming(provider: Provider) -> Result<String, DynError> {
         .harness(&provider.model())?
         .store(Arc::new(MemoryStore::new()))
         .context_budget(budget)
-        .model_reasoning_effort(ReasoningEffort::Low)
+        .model_reasoning_effort(provider.replay_effort(ReasoningEffort::Low))
         .build()?;
     let session = harness.session("trim", answer_schema()?).create().await?;
     let mut evicted = Vec::new();
     let mut latest = TRIM_FACTS[0];
-    let mut after_eviction = None;
+    let mut first_eviction = None;
     for (index, fact) in TRIM_FACTS.iter().enumerate() {
         let (_, report) = send(
             &session,
@@ -514,13 +566,11 @@ async fn history_trimming(provider: Provider) -> Result<String, DynError> {
         .map_err(|error| format!("turn {} failed: {error} (evicted {evicted:?})", index + 1))?;
         evicted.push(report.history().evicted_turns());
         latest = *fact;
-        if after_eviction.is_none() && evicted[index] > 0 {
-            after_eviction = Some(0);
-        } else if let Some(turns) = after_eviction.as_mut() {
-            *turns += 1;
-            if *turns == 2 {
-                break;
-            }
+        if first_eviction.is_none() && evicted[index] > 0 {
+            first_eviction = Some(index);
+        }
+        if first_eviction.is_some_and(|first| index == first + TURNS_AFTER_EVICTION) {
+            break;
         }
     }
     let (name, value) = latest;
@@ -530,16 +580,46 @@ async fn history_trimming(provider: Provider) -> Result<String, DynError> {
     )
     .await
     .map_err(|error| format!("recall failed: {error} (evicted {evicted:?})"))?;
+    let recall_evicted = recall_report.history().evicted_turns();
+    let transcript = session.transcript(TurnRange::All).await?;
+    let reasoning_turns = transcript
+        .iter()
+        .map(|turn| reasoned(provider, turn))
+        .collect::<Vec<_>>();
+    // Each count is of turns newly dropped from the front of the history, so
+    // their running sum is the first turn a request still replayed.
+    let mut dropped = 0;
+    let mut trimmed_ahead_of_reasoning = false;
+    for (index, count) in evicted.iter().chain([&recall_evicted]).enumerate() {
+        dropped += count;
+        trimmed_ahead_of_reasoning |= *count > 0
+            && reasoning_turns
+                .get(dropped..index)
+                .is_some_and(|kept| kept.contains(&true));
+    }
     let summary = format!(
-        "evicted_per_turn={evicted:?} recall_evicted={} answer={}",
-        recall_report.history().evicted_turns(),
+        "evicted_per_turn={evicted:?} recall_evicted={recall_evicted} reasoning_turns={:?} \
+         answer={}",
+        reasoning_turns
+            .iter()
+            .enumerate()
+            .filter_map(|(index, reasoned)| reasoned.then_some(index + 1))
+            .collect::<Vec<_>>(),
         answer(&recall)
     );
-    if after_eviction != Some(2) {
+    let Some(first_eviction) = first_eviction else {
+        return Err(format!("the budget evicted no turn: {summary}").into());
+    };
+    if evicted.len() <= first_eviction + TURNS_AFTER_EVICTION {
         return Err(format!("too few turns followed the first eviction: {summary}").into());
     }
     if !answer(&recall).contains(value) {
         return Err(format!("the latest fact was lost: {summary}").into());
+    }
+    if !trimmed_ahead_of_reasoning {
+        return Ok(inconclusive(&format!(
+            "no eviction left a turn with reasoning in the history: {summary}"
+        )));
     }
 
     Ok(summary)
