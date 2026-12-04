@@ -5,7 +5,9 @@
 //!
 //! It makes live model calls, so it never runs in CI; see `README.md`.
 
+mod answer;
 mod case;
+mod clone;
 mod provider;
 
 use std::env;
@@ -19,15 +21,9 @@ use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
+use crate::clone::{BASE_BRANCH, DynError, UNPROTECTED_REVISION_VARIABLE, clone_repository, git};
 use crate::provider::Provider;
 
-type DynError = Box<dyn std::error::Error + Send + Sync>;
-
-/// Branch of the scratch clone that sessions start from.
-const BASE_BRANCH: &str = "benchmark";
-/// Remote-tracking ref of the scratch clone that this repository's checks
-/// resolve their comparison base from.
-const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 /// Settings that pick the agent and model of work besides the session's own
 /// turns, such as the focused review, titles, and commit messages; each run
 /// sets them to its model so every model call goes to the provider under
@@ -88,6 +84,9 @@ async fn main() -> Result<(), DynError> {
 
 /// What the benchmark runs, read from the environment.
 struct Config {
+    /// Whether a revision from before the expected answers were hidden may
+    /// run, although its clone spells them out.
+    allow_unprotected: bool,
     cases: Vec<&'static Case>,
     /// Whether scratch directories stay for the terminal UI to open.
     keep: bool,
@@ -173,6 +172,7 @@ impl Config {
         )?;
 
         Ok(Self {
+            allow_unprotected: env::var_os(UNPROTECTED_REVISION_VARIABLE).is_some(),
             cases,
             keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
@@ -205,7 +205,20 @@ async fn run_case(
         .tempdir()?;
     let project = scratch.path().canonicalize()?.join("project");
     let agentty_root = scratch.path().join("root");
-    clone_repository(&config.source, &config.revision, &project)?;
+    let mut clone = clone_repository(
+        &config.source,
+        &config.revision,
+        &project,
+        config.allow_unprotected,
+    )?;
+    if !clone.protected {
+        writeln!(
+            io::stderr().lock(),
+            "WARN revision {} predates the hidden expected answers: the session can read them in \
+             its clone, and they are scored against today's",
+            config.revision
+        )?;
+    }
     let agent = provider.agent().to_string();
     let model = provider.model();
     seed_settings(&agentty_root, &project, &agent, &model).await?;
@@ -246,6 +259,7 @@ async fn run_case(
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let detail = match &summary {
         Some(summary) => (case.score)(&RunOutcome {
+            answer: clone.answers.remove(case.name),
             exit_code: status.code(),
             summary: summary.clone(),
             worktree: session_worktree(&project),
@@ -264,6 +278,8 @@ async fn run_case(
         json!({
             "agent": agent,
             "case": case.name,
+            "clone_protected": clone.protected,
+            "clone_revision": clone.revision,
             "detail": detail,
             "exit_code": status.code(),
             "log": log_path,
@@ -283,30 +299,6 @@ async fn run_case(
     }
 
     Ok(Value::Object(record))
-}
-
-/// Clones `revision` of `source` into `project` as one shallow commit on
-/// [`BASE_BRANCH`], without the source's hooks or local configuration.
-///
-/// [`ORIGIN_MAIN_REF`] names the same commit, because this repository's
-/// checks compare a session's work with `origin/main`. The clone has no
-/// `origin` remote, so a session can neither fetch from nor push to the
-/// source checkout.
-fn clone_repository(source: &Path, revision: &str, project: &Path) -> Result<(), DynError> {
-    fs::create_dir_all(project)?;
-    let source_url = format!("file://{}", source.display());
-    for arguments in [
-        &["init", "-q", "-b", BASE_BRANCH][..],
-        &["fetch", "-q", "--depth", "1", &source_url, revision],
-        &["reset", "-q", "--hard", "FETCH_HEAD"],
-        &["update-ref", ORIGIN_MAIN_REF, "HEAD"],
-        &["config", "user.name", "Agentty Benchmark"],
-        &["config", "user.email", "benchmark@agentty.invalid"],
-    ] {
-        git(project, arguments)?;
-    }
-
-    Ok(())
 }
 
 /// Registers `project` in a new database under `agentty_root` with every
@@ -350,23 +342,4 @@ fn session_worktree(project: &Path) -> Option<PathBuf> {
         .filter_map(|line| line.strip_prefix("worktree "))
         .map(PathBuf::from)
         .find(|worktree| worktree != project)
-}
-
-/// Runs `git` with `arguments` in `directory` and returns its trimmed
-/// output.
-fn git(directory: &Path, arguments: &[&str]) -> Result<String, DynError> {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
