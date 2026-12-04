@@ -1052,7 +1052,7 @@ impl EventReader for ChunkStream {
         }
         let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
             .map_err(TransportError::InvalidResponse)?;
-        if let Some(error) = chunk.error {
+        if let Some(error) = chunk.error.and_then(ChunkError::reported) {
             self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
@@ -1074,7 +1074,7 @@ impl EventReader for ChunkStream {
         if self.usage.is_none() {
             self.usage = choice.usage;
         }
-        if let Some(error) = choice.error {
+        if let Some(error) = choice.error.and_then(ChunkError::reported) {
             self.failure.get_or_insert(error);
         }
         if choice.finish_reason.is_some() {
@@ -1321,8 +1321,12 @@ impl ChatCompletionResponse {
         } = self;
         let usage = usage.map(|usage| usage.into_usage(reported_cost));
         let mut choice = choices.into_iter().next();
-        let reported = choice.as_mut().and_then(|choice| choice.error.take());
-        if let Some(error) = reported.or(error) {
+        let on_choice = choice.as_mut().and_then(|choice| choice.error.take());
+        let reported = [on_choice, error]
+            .into_iter()
+            .flatten()
+            .find_map(ChunkError::reported);
+        if let Some(error) = reported {
             return Err(error.into_transport_error(overflow_markers, usage));
         }
         let metadata = |finish_reason: String| {
@@ -1386,6 +1390,15 @@ struct ChunkError {
 }
 
 impl ChunkError {
+    /// Returns this failure when it says anything: an `error` that carries
+    /// no code, type, or message, such as an empty object some servers send
+    /// with every response, reports none, wherever it is read.
+    fn reported(self) -> Option<Self> {
+        let coded = matches!(self.code, Value::String(_) | Value::Number(_));
+
+        (coded || self.kind.is_some() || self.message.is_some()).then_some(self)
+    }
+
     /// Returns this failure with the `usage` reported for its response and
     /// the HTTP status its code, or without a code its type, stands for
     /// when that names a transient failure, so it is retried and classified

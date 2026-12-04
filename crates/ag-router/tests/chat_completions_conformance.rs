@@ -1214,6 +1214,58 @@ async fn classifies_an_error_reported_on_a_choice_or_beside_the_choices()
 }
 
 #[tokio::test]
+async fn reads_a_finished_response_whose_error_field_reports_nothing() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let nothing = [
+        Value::Null,
+        json!("none"),
+        json!({}),
+        json!({"code": null, "type": null, "message": null}),
+    ];
+
+    let answer = "{\"name\":\"Ada\"}";
+
+    for error in nothing {
+        let message = json!({"role": "assistant", "content": answer});
+        let on_choice = json!({"choices": [{"index": 0, "finish_reason": "stop",
+            "error": error, "message": message}]});
+        let on_body = json!({"error": error, "choices": [{"index": 0,
+            "finish_reason": "stop", "message": message}]});
+        let finished = json!({"index": 0, "delta": {"content": answer},
+            "finish_reason": "stop"});
+        let mut failed_choice = finished.clone();
+        failed_choice["error"] = error.clone();
+        let servers = [
+            server(200, &on_choice.to_string()).await,
+            server(200, &on_body.to_string()).await,
+            stream_server(&[json!({"choices": [failed_choice]})]).await,
+            stream_server(&[json!({"error": error, "choices": [finished]})]).await,
+        ];
+
+        for server in servers {
+            let request = conformance::golden_request(
+                "custom/llama3.3",
+                false,
+                conformance::options(None, false, None),
+            )?;
+
+            // Act
+            let completion = Router::new([custom(&server)]).execute(request).await;
+
+            // Assert
+            assert!(
+                matches!(&completion, Ok(Completion::Output { value, .. })
+                    if *value == json!({"name": "Ada"})),
+                "{error}: {completion:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn resends_an_unstreamed_response_that_finishes_for_an_unreported_error()
 -> Result<(), Box<dyn Error>> {
     // Arrange
