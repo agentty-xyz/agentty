@@ -156,6 +156,30 @@ fn token_totals_name_cached_reasoning_and_unreported_counts() {
 }
 
 #[test]
+fn reasoning_totals_are_exact_only_when_every_model_call_reported_them() {
+    // Arrange
+    let reasoned = |reasoning: u64, reasoning_unreported_requests: u32| {
+        let mut usage = Usage::default();
+        usage.input = 9;
+        usage.output = 8;
+        usage.reasoning = reasoning;
+        usage.reasoning_unreported_requests = reasoning_unreported_requests;
+
+        usage
+    };
+
+    // Act
+    let exact = format_summed_tokens(&reasoned(5, 0));
+    let lower_bound = format_summed_tokens(&reasoned(5, 1));
+    let none = format_summed_tokens(&reasoned(0, 2));
+
+    // Assert
+    assert_eq!(exact, "tokens 9 in, 8 out, 5 reasoning");
+    assert_eq!(lower_bound, "tokens 9 in, 8 out, at least 5 reasoning");
+    assert_eq!(none, "tokens 9 in, 8 out");
+}
+
+#[test]
 fn session_usage_names_unpriced_and_unknown_turns() {
     // Arrange
     let mut totals = UsageTotals::default();

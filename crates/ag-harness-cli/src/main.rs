@@ -1398,14 +1398,21 @@ fn format_request_usage(usage: &ag_harness::model::CompletionUsage) -> String {
 }
 
 /// Formats summed tokens, such as `tokens 9 in, 3 out, 4 cached`, naming
-/// the model calls whose provider reported no counts.
+/// the model calls whose provider reported no counts. Reasoning tokens read
+/// `at least 5 reasoning` when some model call reported no reasoning count,
+/// since the sum then covers only the calls that did.
 fn format_summed_tokens(usage: &Usage) -> String {
     let mut text = format!("tokens {} in, {} out", usage.input, usage.output);
     if usage.cache_read > 0 {
         let _ = write!(text, ", {} cached", usage.cache_read);
     }
     if usage.reasoning > 0 {
-        let _ = write!(text, ", {} reasoning", usage.reasoning);
+        let bound = if usage.reasoning_unreported_requests > 0 {
+            "at least "
+        } else {
+            ""
+        };
+        let _ = write!(text, ", {bound}{} reasoning", usage.reasoning);
     }
     if usage.unreported_requests > 0 {
         let _ = write!(
