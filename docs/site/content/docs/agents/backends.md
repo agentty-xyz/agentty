@@ -517,8 +517,11 @@ a key or sign-in is never chosen as the default.
   prompt leaves, so a runaway response stops in minutes. `chatgpt/` plan models accept
   no cap, so their responses run uncapped. When a response hits its cap, the harness
   keeps what the model wrote and asks it to finish in smaller pieces, at most twice in a
-  row. A tool call cut short never runs; the model is told to resend it smaller. If the
-  third response is still cut off, the turn ends with the partial answer under an
+  row. A tool call cut short never runs; the model is told to resend it smaller. A
+  gateway such as OpenRouter may report a response cut off inside a tool call as an
+  ordinary tool call; it is recognized as cut off when the provider's own finish reason
+  reports the output limit or, without such a reason, the response used its whole cap.
+  If the third response is still cut off, the turn ends with the partial answer under an
   `[Incomplete Answer]` notice instead of failing. Commit messages, titles, and other
   background prompts have no notice to show, so they fail instead.
 - A clarification question is checked before it is shown: its text must be nonempty and
