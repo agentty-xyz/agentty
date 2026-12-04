@@ -37,6 +37,11 @@ use crate::presentation::graph_chat::{
 /// Error for a graph read naming a graph of another session.
 const FOREIGN_GRAPH: &str = "Graph does not belong to this session";
 
+/// What [`App::orchestrator_state`] reads of a session's orchestrator: the
+/// provider calls it allotted and its pool while it is on, and whether it is
+/// on, or `None` when the session never orchestrated.
+type OrchestratorState = (Option<(u64, u64)>, Option<bool>);
+
 impl App {
     /// Summarizes the proposal [`Self::summarized_proposal`] selects and,
     /// once it is approved, its graph's live progress, as the terminal's
@@ -188,6 +193,8 @@ impl App {
             .sessions
             .session_for_id(&request.session_id)
             .map_or_default(Session::effective_reasoning_level);
+        let orchestrator =
+            Self::orchestrator_state(self.services.db(), request.session_id.as_str()).await;
         let records = self
             .session_node_pull_requests(request.session_id.as_str())
             .await;
@@ -201,12 +208,19 @@ impl App {
             .flatten()
             .map(|(record, line)| (record.node_id.as_str(), line))
             .collect::<BTreeMap<_, _>>();
-        let graph = snapshot
-            .graphs
-            .get(snapshot.selected_graph)
-            .map(|graph| api_graph(graph, &snapshot, &pull_requests, reasoning_level));
+        let graph = snapshot.graphs.get(snapshot.selected_graph).map(|graph| {
+            api_graph(
+                graph,
+                &snapshot,
+                &pull_requests,
+                reasoning_level,
+                orchestrator,
+            )
+        });
         let open_pull_requests = open_pull_requests(&records, &lines);
-        let resources = self.api_graph_resources(request.session_id.as_str()).await;
+        let resources = self
+            .api_graph_resources(request.session_id.as_str(), orchestrator)
+            .await;
 
         Ok(SessionGraphs {
             graph,
@@ -229,10 +243,12 @@ impl App {
     /// What the session's graphs spend and may do, as the terminal inspector's
     /// header shows it. A figure that cannot be read shows nothing, since the
     /// header only informs.
-    async fn api_graph_resources(&self, session_id: &str) -> SessionGraphResources {
+    async fn api_graph_resources(
+        &self,
+        session_id: &str,
+        (calls, is_orchestrating): OrchestratorState,
+    ) -> SessionGraphResources {
         let usage = SessionManager::task_worktree_usage(&self.services, session_id).await;
-        let (calls, is_orchestrating) =
-            Self::orchestrator_state(self.services.db(), session_id).await;
         let decision = self
             .services
             .db()
@@ -285,6 +301,12 @@ impl App {
                 Some(budget_id),
                 GraphViewAction::extend_budget(additional_calls),
             ),
+            SessionGraphAction::ExtendPool { additional_calls } => (
+                None,
+                None,
+                None,
+                GraphViewAction::extend_pool(additional_calls),
+            ),
             SessionGraphAction::Reply { message, node_id } => {
                 (Some(node_id), None, None, GraphViewAction::reply(&message))
             }
@@ -295,6 +317,15 @@ impl App {
                 None,
                 Ok(GraphViewAction::Continue(GraphNodeContinuation::Retry)),
             ),
+            SessionGraphAction::SetOrchestrator { is_enabled } => (
+                None,
+                None,
+                None,
+                Ok(GraphViewAction::SetOrchestrator(is_enabled)),
+            ),
+            SessionGraphAction::Withdraw { node_id } => {
+                (Some(node_id), None, None, Ok(GraphViewAction::Withdraw))
+            }
         };
         let snapshot = self
             .load_graph_snapshot(
@@ -315,20 +346,23 @@ impl App {
             .filter(|graph| graph.id == graph_id)
             .ok_or(FOREIGN_GRAPH)?;
         let progress = snapshot.progress.as_ref();
-        if graph_snapshot_token(graph, progress) != token {
+        // The pool and the orchestrator belong to the session, which the
+        // graph does not carry, so they are read as the terminal's header
+        // reads them.
+        let orchestrator = Self::orchestrator_state(self.services.db(), session_id.as_str()).await;
+        if snapshot_token(graph, progress, orchestrator) != token {
             return Err(GRAPH_CHANGED.into());
         }
         let action = action?;
-        let output = match output_id {
-            Some(output_id) => Some(
+        let output = output_id
+            .map(|output_id| {
                 snapshot
                     .outputs
                     .iter()
                     .find(|output| output.result.reference.id == output_id)
-                    .ok_or(ACTION_UNAVAILABLE)?,
-            ),
-            None => None,
-        };
+                    .ok_or(ACTION_UNAVAILABLE)
+            })
+            .transpose()?;
         let target = api_target(graph, snapshot.selected_node, output, progress);
         // An unknown node selects the first one, which the action must not
         // reach instead.
@@ -342,25 +376,73 @@ impl App {
         }
         // An extension adds calls to the budget it names, which the
         // terminal offers with a node that waits for it selected.
-        let target = match budget_id {
-            Some(budget_id) => target
+        let target = budget_id.map_or(Ok(target), |budget_id| {
+            target
                 .with_exhausted_budget(&budget_id)
-                .ok_or(ACTION_UNAVAILABLE)?,
-            None => target,
-        };
+                .ok_or(ACTION_UNAVAILABLE)
+        })?;
+        refuse_unoffered_session_action(&action, target, orchestrator)?;
 
         action.mutation(target)
     }
 }
 
-/// What the graph of `target` takes as a whole, and the spent budget an
-/// extension adds calls to while it takes one.
-fn graph_actions(target: GraphActionTarget<'_>) -> (Vec<SessionGraphActionKind>, Option<String>) {
+/// Refuses a pool extension or an orchestrator switch the terminal's header
+/// would not offer, given the session's `orchestrator` state.
+fn refuse_unoffered_session_action(
+    action: &GraphViewAction,
+    target: GraphActionTarget<'_>,
+    (calls, is_orchestrating): OrchestratorState,
+) -> Result<(), String> {
+    let is_offered = match action {
+        GraphViewAction::ExtendPool(_) => target.can_extend_pool(calls.is_some()),
+        GraphViewAction::SetOrchestrator(_) => is_orchestrating.is_some(),
+        _ => true,
+    };
+
+    if is_offered {
+        Ok(())
+    } else {
+        Err(ACTION_UNAVAILABLE.into())
+    }
+}
+
+/// The token of `graph`, which also covers the session's call pool limit and
+/// orchestrator switch, which `orchestrator` carries.
+fn snapshot_token(
+    graph: &ExecutionGraph,
+    progress: Option<&ExecutionGraphProgress>,
+    (calls, is_orchestrating): OrchestratorState,
+) -> String {
+    graph_snapshot_token(
+        graph,
+        progress,
+        (calls.map(|(_, limit)| limit), is_orchestrating),
+    )
+}
+
+/// What the graph of `target` takes as a whole, given what its session's
+/// orchestrator is, and the spent budget an extension adds calls to while it
+/// takes one. The pool is judged at `pool_target`, the node an extension
+/// that names none selects.
+fn graph_actions(
+    target: GraphActionTarget<'_>,
+    pool_target: GraphActionTarget<'_>,
+    (calls, is_orchestrating): OrchestratorState,
+) -> (Vec<SessionGraphActionKind>, Option<String>) {
     let can_extend_budget = target.can_extend_budget();
     let actions = offered_actions([
         (SessionGraphActionKind::Cancel, target.can_cancel()),
         (SessionGraphActionKind::ExtendBudget, can_extend_budget),
+        (
+            SessionGraphActionKind::ExtendPool,
+            pool_target.can_extend_pool(calls.is_some()),
+        ),
         (SessionGraphActionKind::Resume, target.can_resume()),
+        (
+            SessionGraphActionKind::SetOrchestrator,
+            is_orchestrating.is_some(),
+        ),
     ]);
     let exhausted_budget = target
         .exhausted_budget()
@@ -375,6 +457,7 @@ fn node_actions(target: GraphActionTarget<'_>) -> Vec<SessionGraphActionKind> {
     offered_actions([
         (SessionGraphActionKind::Reply, target.can_continue()),
         (SessionGraphActionKind::Retry, target.can_retry()),
+        (SessionGraphActionKind::Withdraw, target.can_withdraw()),
     ])
 }
 
@@ -443,12 +526,14 @@ fn open_pull_requests(
 
 /// The selected `graph` of `snapshot` with what the inspector shows about
 /// each node; task-conversation nodes run with the session's
-/// `reasoning_level`.
+/// `reasoning_level`, and the session's `orchestrator` decides which of its
+/// actions the graph takes.
 fn api_graph(
     graph: &ExecutionGraph,
     snapshot: &GraphSnapshot,
     pull_requests: &BTreeMap<&str, &NodePullRequestLine>,
     reasoning_level: ReasoningLevel,
+    orchestrator: OrchestratorState,
 ) -> SessionGraph {
     let progress = snapshot.progress.as_ref();
     let awaited = progress.map_or_default(|progress| {
@@ -475,8 +560,19 @@ fn api_graph(
                 .checked_sub(1)
                 .map(|previous| graph.nodes[previous].id.as_str());
 
+            let target = api_target(graph, index, None, progress);
+            let actions = node_actions(target);
+            // What a withdrawal takes is listed only where it is offered.
+            let withdraws = if actions.contains(&SessionGraphActionKind::Withdraw) {
+                target
+                    .withdrawal_preview()
+                    .map_or_default(|preview| preview.taken())
+            } else {
+                Vec::new()
+            };
+
             SessionGraphNode {
-                actions: node_actions(api_target(graph, index, None, progress)),
+                actions,
                 awaits_approval,
                 blocked: state.map_or_default(blocked_reason_labels),
                 hint: (live_status == GraphNodeStatus::AwaitingAnswers)
@@ -499,14 +595,19 @@ fn api_graph(
                     })
                     .collect(),
                 status_label: status.label().to_string(),
+                withdraws,
             }
         })
         .collect();
     let is_focused_review = is_focused_review_graph(graph);
     // Which graph actions apply does not depend on the selected node, but
     // the spent budget does, as the terminal's inspector shows it.
-    let (actions, exhausted_budget) =
-        graph_actions(api_target(graph, snapshot.selected_node, None, progress));
+    let (actions, exhausted_budget) = graph_actions(
+        api_target(graph, snapshot.selected_node, None, progress),
+        // A pool extension names no node, so admission selects the first.
+        api_target(graph, 0, None, progress),
+        orchestrator,
+    );
 
     SessionGraph {
         actions,
@@ -533,7 +634,7 @@ fn api_graph(
             })
             .collect(),
         revision: graph.revision,
-        snapshot: graph_snapshot_token(graph, progress),
+        snapshot: snapshot_token(graph, progress, orchestrator),
         status: progress.map(|progress| progress.status),
         status_label: progress
             .map_or(UNAVAILABLE_STATUS_LABEL, |progress| {

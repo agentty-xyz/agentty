@@ -166,9 +166,11 @@ pub struct SessionGraphProposal {
 pub struct SessionGraph {
     /// Actions the graph takes as a whole now, among
     /// [`SessionGraphActionKind::Cancel`],
-    /// [`SessionGraphActionKind::ExtendBudget`], and
-    /// [`SessionGraphActionKind::Resume`], as the host's inspector offers
-    /// them.
+    /// [`SessionGraphActionKind::ExtendBudget`],
+    /// [`SessionGraphActionKind::ExtendPool`],
+    /// [`SessionGraphActionKind::Resume`], and
+    /// [`SessionGraphActionKind::SetOrchestrator`], as the host's inspector
+    /// offers them.
     pub actions: Vec<SessionGraphActionKind>,
     /// The spent budget [`SessionGraphActionKind::ExtendBudget`] adds
     /// provider calls to, while `actions` offers it: the selected node's,
@@ -206,8 +208,9 @@ pub struct SessionGraph {
 /// One node of a [`SessionGraph`] with what a frontend shows about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionGraphNode {
-    /// Actions the node takes now, among [`SessionGraphActionKind::Reply`]
-    /// and [`SessionGraphActionKind::Retry`], as the host's inspector offers
+    /// Actions the node takes now, among [`SessionGraphActionKind::Reply`],
+    /// [`SessionGraphActionKind::Retry`], and
+    /// [`SessionGraphActionKind::Withdraw`], as the host's inspector offers
     /// them with the node selected.
     pub actions: Vec<SessionGraphActionKind>,
     /// Whether a dependent waits for the user to accept this node's output.
@@ -233,6 +236,12 @@ pub struct SessionGraphNode {
     pub requirements: Vec<SessionGraphRequirement>,
     /// The node's status as the host shows it.
     pub status_label: String,
+    /// The other nodes withdrawing this one takes, children first and then
+    /// the nodes that could no longer run, as the host's confirmation lists
+    /// them; empty unless `actions` offers
+    /// [`SessionGraphActionKind::Withdraw`]. Withdrawing is permanent and may
+    /// end the graph even when the list is empty.
+    pub withdraws: Vec<String>,
 }
 
 /// One dependency of a [`SessionGraphNode`].
@@ -272,12 +281,33 @@ pub enum SessionGraphActionKind {
     Cancel,
     /// Add provider calls to the graph's spent budget.
     ExtendBudget,
+    /// Add provider calls to the session's pool, which its orchestrator
+    /// allots from.
+    ExtendPool,
     /// Send guidance that revises a settled node's output.
     Reply,
     /// Restart dispatch of a paused graph.
     Resume,
     /// Run a failed or cancelled node again.
     Retry,
+    /// Switch the session's orchestrator on or off.
+    SetOrchestrator,
+    /// Withdraw a node that never started, with the nodes that could then
+    /// no longer run.
+    Withdraw,
+}
+
+impl SessionGraphActionKind {
+    /// Whether the action is one a host offers through
+    /// [`crate::SessionOperation::GraphNodeActions`]: withdrawing a node,
+    /// adding calls to the session's pool, and switching its orchestrator.
+    #[must_use]
+    pub const fn is_node_action(self) -> bool {
+        matches!(
+            self,
+            Self::ExtendPool | Self::SetOrchestrator | Self::Withdraw
+        )
+    }
 }
 
 /// One inspector action on a session's graph, bound to the snapshot it was
@@ -323,11 +353,29 @@ pub enum SessionGraphAction {
         /// Node to revise.
         node_id: String,
     },
+    /// Adds provider calls to the pool of the session that owns the graph.
+    ExtendPool {
+        /// Calls to add, from one to
+        /// [`crate::ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS`].
+        additional_calls: usize,
+    },
     /// Restarts dispatch of a paused graph.
     Resume,
     /// Runs `node_id` again after it failed or was cancelled.
     Retry {
         /// Node to run again.
+        node_id: String,
+    },
+    /// Switches the orchestrator of the session that owns the graph on or
+    /// off; the session must have orchestrated before.
+    SetOrchestrator {
+        /// Whether the orchestrator is to be on.
+        is_enabled: bool,
+    },
+    /// Withdraws `node_id`, which never started, with the nodes that could
+    /// then no longer run.
+    Withdraw {
+        /// Node to withdraw.
         node_id: String,
     },
 }

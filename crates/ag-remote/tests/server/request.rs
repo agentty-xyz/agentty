@@ -357,6 +357,7 @@ async fn graph_actions_offered_in_the_graphs_response_reach_the_host_bound_to_it
             action: RemoteGraphAction::Accept,
             additional_calls: None,
             budget_id: None,
+            enabled: None,
             graph_id: "graph".to_string(),
             message: None,
             node_id: Some("inspect".to_string()),
@@ -433,6 +434,183 @@ async fn graph_actions_offered_in_the_graphs_response_reach_the_host_bound_to_it
             "list".to_string(),
             "list".to_string(),
             "list".to_string(),
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn node_actions_offered_in_the_graphs_response_reach_the_host_bound_to_its_snapshot()
+-> TestResult {
+    // Arrange
+    let server = TestServer::start_with(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_node_actions(),
+    )
+    .await?;
+    let (mut client, _device_id) = server.pair("Phone").await?;
+    let act = |session_id: &str,
+               snapshot: &str,
+               action,
+               fields: (Option<&str>, Option<usize>, Option<bool>)| {
+        RemoteRequest::ActOnSessionGraph(RemoteGraphActionRequest {
+            action,
+            additional_calls: fields.1,
+            budget_id: None,
+            enabled: fields.2,
+            graph_id: "graph".to_string(),
+            message: None,
+            node_id: fields.0.map(str::to_string),
+            output_id: None,
+            session_id: session_id.into(),
+            snapshot: snapshot.to_string(),
+        })
+    };
+
+    // Act
+    let shown = call(
+        &mut client,
+        1,
+        RemoteRequest::GetSessionGraphs {
+            graph_id: None,
+            known: None,
+            node_id: None,
+            session_id: "session-2".into(),
+        },
+    )
+    .await?;
+    let withdrawn = call(
+        &mut client,
+        2,
+        act(
+            "session-2",
+            "5eed",
+            RemoteGraphAction::Withdraw,
+            (Some("fix"), None, None),
+        ),
+    )
+    .await?;
+    let extended = call(
+        &mut client,
+        3,
+        act(
+            "session-2",
+            "5eed",
+            RemoteGraphAction::ExtendPool,
+            (None, Some(25), None),
+        ),
+    )
+    .await?;
+    let switched = call(
+        &mut client,
+        4,
+        act(
+            "session-2",
+            "5eed",
+            RemoteGraphAction::SetOrchestrator,
+            (None, None, Some(false)),
+        ),
+    )
+    .await?;
+
+    // Assert
+    let RemoteResult::Ok(RemoteResponse::Graphs {
+        graph: Some(graph), ..
+    }) = shown
+    else {
+        return Err(format!("expected graphs, got {shown:?}").into());
+    };
+    assert_eq!(
+        graph.actions,
+        [
+            RemoteGraphAction::Cancel,
+            RemoteGraphAction::ExtendPool,
+            RemoteGraphAction::SetOrchestrator
+        ]
+    );
+    assert_eq!(graph.nodes[1].actions, [RemoteGraphAction::Withdraw]);
+    assert_eq!(graph.nodes[1].withdraws, ["ship"]);
+    assert_eq!(withdrawn, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(extended, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(switched, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(
+        server.backend.calls(),
+        [
+            "list",
+            "graphs:session-2:-:-",
+            "list",
+            "graph_action:session-2:graph:5eed:Withdraw { node_id: \"fix\" }",
+            "list",
+            "graph_action:session-2:graph:5eed:ExtendPool { additional_calls: 25 }",
+            "list",
+            "graph_action:session-2:graph:5eed:SetOrchestrator { is_enabled: false }",
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn node_actions_for_a_stale_snapshot_or_an_unlisted_session_change_nothing() -> TestResult {
+    // Arrange
+    let server = TestServer::start_with(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_node_actions(),
+    )
+    .await?;
+    let (mut client, _device_id) = server.pair("Phone").await?;
+    let act = |session_id: &str, snapshot: &str, action, additional_calls| {
+        RemoteRequest::ActOnSessionGraph(RemoteGraphActionRequest {
+            action,
+            additional_calls,
+            budget_id: None,
+            enabled: None,
+            graph_id: "graph".to_string(),
+            message: None,
+            node_id: Some("fix".to_string()),
+            output_id: None,
+            session_id: session_id.into(),
+            snapshot: snapshot.to_string(),
+        })
+    };
+
+    // Act
+    let stale = call(
+        &mut client,
+        1,
+        act("session-2", "old", RemoteGraphAction::Withdraw, None),
+    )
+    .await?;
+    let unlisted = call(
+        &mut client,
+        2,
+        act(
+            "other-project-session",
+            "5eed",
+            RemoteGraphAction::ExtendPool,
+            Some(25),
+        ),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(
+        stale,
+        RemoteResult::Error(
+            "Graph changed; refresh the view and inspect it before acting again.".to_string()
+        )
+    );
+    assert_eq!(
+        unlisted,
+        RemoteResult::Error("Session not found".to_string())
+    );
+    assert_eq!(
+        server.backend.calls(),
+        [
+            "list",
+            "graph_action:session-2:graph:old:Withdraw { node_id: \"fix\" }",
+            "list",
         ]
     );
 

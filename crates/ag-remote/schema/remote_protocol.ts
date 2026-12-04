@@ -77,7 +77,8 @@ export type RemoteCapability =
   | "graph_proposal"
   | "images"
   | "projects"
-  | "session_document";
+  | "session_document"
+  | "graph_node_actions";
 
 /** One file a session's diff changes. */
 export type RemoteDiffFile = {
@@ -134,8 +135,9 @@ export type RemoteFocusedReviewState =
 export type RemoteGraph = {
   /**
    * What `act_on_session_graph` can do to the graph as a whole now:
-   * `cancel`, `extend_budget`, or `resume`, as the terminal's inspector
-   * offers them. Absent when it can do none.
+   * `cancel`, `extend_budget`, `resume`, and, with the
+   * `graph_node_actions` capability, `extend_pool` and `set_orchestrator`,
+   * as the terminal's inspector offers them. Absent when it can do none.
    */
   actions?: RemoteGraphAction[];
   /**
@@ -182,12 +184,27 @@ export type RemoteGraphAction =
   | "cancel"
   /** Add provider calls to the graph's spent budget. */
   | "extend_budget"
+  /**
+   * Add provider calls to the session's pool, which its orchestrator
+   * allots from. Offered with the `graph_node_actions` capability.
+   */
+  | "extend_pool"
   /** Send guidance that revises a settled node's output. */
   | "reply"
   /** Restart a paused graph. */
   | "resume"
   /** Run a failed or cancelled node again. */
-  | "retry";
+  | "retry"
+  /**
+   * Switch the session's orchestrator on or off. Offered with the
+   * `graph_node_actions` capability.
+   */
+  | "set_orchestrator"
+  /**
+   * Withdraw a node that never started, with the nodes that could then
+   * no longer run. Offered with the `graph_node_actions` capability.
+   */
+  | "withdraw";
 
 /** One execution graph action, sent as an `act_on_session_graph` request. */
 export type RemoteGraphActionRequest = {
@@ -197,8 +214,9 @@ export type RemoteGraphActionRequest = {
    */
   action: RemoteGraphAction;
   /**
-   * Provider calls `extend_budget` adds, from one to the graph's
-   * `budget.max_additional_calls`.
+   * Provider calls `extend_budget` and `extend_pool` add, each from one
+   * to the 1000 that the graph's `budget.max_additional_calls` names for
+   * `extend_budget`.
    */
   additional_calls?: number | null;
   /**
@@ -206,6 +224,11 @@ export type RemoteGraphActionRequest = {
    * `budget.id` in the `graphs` response the action was chosen from.
    */
   budget_id?: string | null;
+  /**
+   * Whether `set_orchestrator` switches the session's orchestrator on
+   * (`true`) or off.
+   */
+  enabled?: boolean | null;
   /** Graph to act on, as the `graphs` response names it. */
   graph_id: string;
   /** Guidance `reply` sends; it must not be blank. */
@@ -274,9 +297,10 @@ export type RemoteGraphEnvironment =
 /** One node of a graph. */
 export type RemoteGraphNode = {
   /**
-   * What `act_on_session_graph` can do to the node now: `reply` or
-   * `retry`, as the terminal's inspector offers them with the node
-   * selected. Absent when it can do neither.
+   * What `act_on_session_graph` can do to the node now: `reply`, `retry`,
+   * and, with the `graph_node_actions` capability, `withdraw`, as the
+   * terminal's inspector offers them with the node selected. Absent when
+   * it can do none.
    */
   actions?: RemoteGraphAction[];
   /** Name of the agent definition the node runs. */
@@ -336,6 +360,15 @@ export type RemoteGraphNode = {
    * Its `status` then reads `cancelled`.
    */
   withdrawn?: boolean;
+  /**
+   * The other nodes that `withdraw` takes with this one, children first
+   * and then the nodes that could no longer run, as the terminal's
+   * confirmation lists them. Present only while `actions` offers
+   * `withdraw`, and absent from older servers. Withdrawing is permanent and
+   * may end the graph even when this list is empty, so a client asks before
+   * it sends `withdraw`.
+   */
+  withdraws?: string[];
 };
 
 /** Live state of a graph node. */

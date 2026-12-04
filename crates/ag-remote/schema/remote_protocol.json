@@ -170,6 +170,10 @@
         {
           "type": "string",
           "const": "session_document"
+        },
+        {
+          "type": "string",
+          "const": "graph_node_actions"
         }
       ]
     },
@@ -293,7 +297,7 @@
           "items": {
             "$ref": "#/$defs/RemoteGraphAction"
           },
-          "description": "What `act_on_session_graph` can do to the graph as a whole now:\n`cancel`, `extend_budget`, or `resume`, as the terminal's inspector\noffers them. Absent when it can do none."
+          "description": "What `act_on_session_graph` can do to the graph as a whole now:\n`cancel`, `extend_budget`, `resume`, and, with the\n`graph_node_actions` capability, `extend_pool` and `set_orchestrator`,\nas the terminal's inspector offers them. Absent when it can do none."
         },
         "budget": {
           "description": "The spent budget `extend_budget` adds provider calls to, present\nwhile `actions` offers it: the selected node's, or else the first\none a pending node waits for, as the terminal's inspector shows it.",
@@ -380,6 +384,11 @@
         },
         {
           "type": "string",
+          "const": "extend_pool",
+          "description": "Add provider calls to the session's pool, which its orchestrator\nallots from. Offered with the `graph_node_actions` capability."
+        },
+        {
+          "type": "string",
           "const": "reply",
           "description": "Send guidance that revises a settled node's output."
         },
@@ -392,6 +401,16 @@
           "type": "string",
           "const": "retry",
           "description": "Run a failed or cancelled node again."
+        },
+        {
+          "type": "string",
+          "const": "set_orchestrator",
+          "description": "Switch the session's orchestrator on or off. Offered with the\n`graph_node_actions` capability."
+        },
+        {
+          "type": "string",
+          "const": "withdraw",
+          "description": "Withdraw a node that never started, with the nodes that could then\nno longer run. Offered with the `graph_node_actions` capability."
         }
       ],
       "description": "An action of the terminal's graph inspector."
@@ -410,7 +429,7 @@
           ],
           "format": "uint",
           "minimum": 0,
-          "description": "Provider calls `extend_budget` adds, from one to the graph's\n`budget.max_additional_calls`."
+          "description": "Provider calls `extend_budget` and `extend_pool` add, each from one\nto the 1000 that the graph's `budget.max_additional_calls` names for\n`extend_budget`."
         },
         "budget_id": {
           "type": [
@@ -418,6 +437,13 @@
             "null"
           ],
           "description": "The spent budget `extend_budget` adds provider calls to: the graph's\n`budget.id` in the `graphs` response the action was chosen from."
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether `set_orchestrator` switches the session's orchestrator on\n(`true`) or off."
         },
         "graph_id": {
           "type": "string",
@@ -576,7 +602,7 @@
           "items": {
             "$ref": "#/$defs/RemoteGraphAction"
           },
-          "description": "What `act_on_session_graph` can do to the node now: `reply` or\n`retry`, as the terminal's inspector offers them with the node\nselected. Absent when it can do neither."
+          "description": "What `act_on_session_graph` can do to the node now: `reply`, `retry`,\nand, with the `graph_node_actions` capability, `withdraw`, as the\nterminal's inspector offers them with the node selected. Absent when\nit can do none."
         },
         "agent": {
           "type": "string",
@@ -668,6 +694,13 @@
         "withdrawn": {
           "type": "boolean",
           "description": "Whether the node was withdrawn before it started, so it never runs.\nIts `status` then reads `cancelled`."
+        },
+        "withdraws": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The other nodes that `withdraw` takes with this one, children first\nand then the nodes that could no longer run, as the terminal's\nconfirmation lists them. Present only while `actions` offers\n`withdraw`, and absent from older servers. Withdrawing is permanent and\nmay end the graph even when this list is empty, so a client asks before\nit sends `withdraw`."
         }
       },
       "required": [

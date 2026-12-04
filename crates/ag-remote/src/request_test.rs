@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use ag_relay::RelayLimits;
 use ag_session::{
-    SessionDiffFile, SessionDiffFileStatus, SessionDocument, SessionFileEntry, SessionOperation,
+    SessionDiffFile, SessionDiffFileStatus, SessionDocument, SessionFileEntry,
+    SessionGraphActionKind, SessionGraphResources, SessionGraphs, SessionOperation,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -357,6 +358,7 @@ fn graph_action(session_id: &str, action: RemoteGraphAction) -> RemoteRequest {
         action,
         additional_calls: None,
         budget_id: None,
+        enabled: None,
         graph_id: "graph".to_string(),
         message: None,
         node_id: Some("fix".to_string()),
@@ -381,6 +383,7 @@ async fn graph_actions_reach_only_listed_sessions_of_hosts_that_serve_them() {
             action: RemoteGraphAction::ExtendBudget,
             additional_calls: Some(5),
             budget_id: budget_id.map(str::to_string),
+            enabled: None,
             graph_id: "graph".to_string(),
             message: None,
             node_id: None,
@@ -435,6 +438,293 @@ async fn graph_actions_reach_only_listed_sessions_of_hosts_that_serve_them() {
         ]
     );
     assert_eq!(reading_only.backend.calls(), Vec::<String>::new());
+}
+
+/// `action` on graph `graph` in `session_id`, bound to `snapshot`, with the
+/// fields only some actions need.
+fn node_action(
+    session_id: &str,
+    snapshot: &str,
+    action: RemoteGraphAction,
+    node_id: Option<&str>,
+    additional_calls: Option<usize>,
+    enabled: Option<bool>,
+) -> RemoteRequest {
+    RemoteRequest::ActOnSessionGraph(RemoteGraphActionRequest {
+        action,
+        additional_calls,
+        budget_id: None,
+        enabled,
+        graph_id: "graph".to_string(),
+        message: None,
+        node_id: node_id.map(str::to_string),
+        output_id: None,
+        session_id: session_id.into(),
+        snapshot: snapshot.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn served_node_actions_reach_the_host_bound_to_their_snapshot() {
+    // Arrange
+    let serving = StateFixture::supporting(
+        MemoryDeviceStore::default(),
+        &[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ],
+    );
+    let withdraw = |session_id: &str, snapshot: &str, node_id: Option<&str>| {
+        node_action(
+            session_id,
+            snapshot,
+            RemoteGraphAction::Withdraw,
+            node_id,
+            None,
+            None,
+        )
+    };
+    let extend_pool = |additional_calls: Option<usize>| {
+        node_action(
+            "session-1",
+            "5eed",
+            RemoteGraphAction::ExtendPool,
+            None,
+            additional_calls,
+            None,
+        )
+    };
+    let set_orchestrator = |enabled: Option<bool>| {
+        node_action(
+            "session-1",
+            "5eed",
+            RemoteGraphAction::SetOrchestrator,
+            None,
+            None,
+            enabled,
+        )
+    };
+
+    // Act
+    let withdrawn = reply_result(&serving.state, withdraw("session-1", "5eed", Some("fix"))).await;
+    let extended = reply_result(&serving.state, extend_pool(Some(25))).await;
+    let switched_off = reply_result(&serving.state, set_orchestrator(Some(false))).await;
+    let switched_on = reply_result(&serving.state, set_orchestrator(Some(true))).await;
+
+    // Assert
+    assert_eq!(withdrawn, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(extended, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(switched_off, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(switched_on, RemoteResult::Ok(RemoteResponse::Accepted));
+    assert_eq!(
+        serving.backend.calls(),
+        [
+            "list",
+            "graph_action:session-1:graph:5eed:Withdraw { node_id: \"fix\" }",
+            "list",
+            "graph_action:session-1:graph:5eed:ExtendPool { additional_calls: 25 }",
+            "list",
+            "graph_action:session-1:graph:5eed:SetOrchestrator { is_enabled: false }",
+            "list",
+            "graph_action:session-1:graph:5eed:SetOrchestrator { is_enabled: true }",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn node_actions_for_unlisted_sessions_unnamed_fields_and_hosts_without_them_never_reach_the_host()
+ {
+    // Arrange
+    let serving = StateFixture::supporting(
+        MemoryDeviceStore::default(),
+        &[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ],
+    );
+    let acting_only = StateFixture::supporting(
+        MemoryDeviceStore::default(),
+        &[SessionOperation::GraphActions],
+    );
+    let act = |session_id: &str, action, node_id, calls, enabled| {
+        node_action(session_id, "5eed", action, node_id, calls, enabled)
+    };
+
+    // Act
+    let unlisted = reply_result(
+        &serving.state,
+        act(
+            "other-project",
+            RemoteGraphAction::Withdraw,
+            Some("fix"),
+            None,
+            None,
+        ),
+    )
+    .await;
+    let unnamed_node = reply_result(
+        &serving.state,
+        act("session-1", RemoteGraphAction::Withdraw, None, None, None),
+    )
+    .await;
+    let unnamed_calls = reply_result(
+        &serving.state,
+        act("session-1", RemoteGraphAction::ExtendPool, None, None, None),
+    )
+    .await;
+    let unnamed_switch = reply_result(
+        &serving.state,
+        act(
+            "session-1",
+            RemoteGraphAction::SetOrchestrator,
+            None,
+            None,
+            None,
+        ),
+    )
+    .await;
+    let unsupported = [
+        act(
+            "session-1",
+            RemoteGraphAction::Withdraw,
+            Some("fix"),
+            None,
+            None,
+        ),
+        act(
+            "session-1",
+            RemoteGraphAction::ExtendPool,
+            None,
+            Some(25),
+            None,
+        ),
+        act(
+            "session-1",
+            RemoteGraphAction::SetOrchestrator,
+            None,
+            None,
+            Some(true),
+        ),
+    ];
+    let mut refused = Vec::new();
+    for request in unsupported {
+        refused.push(reply_result(&acting_only.state, request).await);
+    }
+
+    // Assert
+    assert_eq!(
+        unlisted,
+        RemoteResult::Error("Session not found".to_string())
+    );
+    assert_eq!(
+        unnamed_node,
+        RemoteResult::Error("Graph action needs `node_id`".to_string())
+    );
+    assert_eq!(
+        unnamed_calls,
+        RemoteResult::Error("Graph action needs `additional_calls`".to_string())
+    );
+    assert_eq!(
+        unnamed_switch,
+        RemoteResult::Error("Graph action needs `enabled`".to_string())
+    );
+    assert_eq!(
+        refused,
+        vec![RemoteResult::Error("Unsupported request".to_string()); 3]
+    );
+    assert_eq!(serving.backend.calls(), ["list", "list", "list", "list"]);
+    assert_eq!(acting_only.backend.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn graph_reads_offer_node_actions_only_when_the_host_serves_them_to_remote_control() {
+    // Arrange
+    let graphs = ag_session::test_support::session_graphs_with_node_actions("session-1");
+    let serving = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_graphs(graphs.clone()).and_supporting(&[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ]),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+    let withholding = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_graphs(graphs.clone())
+            .and_supporting(&[SessionOperation::GraphActions]),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+    let without_graph = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_graphs(SessionGraphs {
+            graph: None,
+            graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
+            proposal: None,
+            resources: SessionGraphResources::default(),
+        }),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+    let read = RemoteRequest::GetSessionGraphs {
+        graph_id: None,
+        known: None,
+        node_id: None,
+        session_id: "session-1".into(),
+    };
+    let mut kept = graphs.clone();
+    if let Some(graph) = &mut kept.graph {
+        graph.actions = vec![SessionGraphActionKind::Cancel];
+        for node in &mut graph.nodes {
+            node.actions.clear();
+            node.withdraws.clear();
+        }
+    }
+
+    // Act
+    let offered = reply_result(&serving.state, read.clone()).await;
+    let withheld = reply_result(&withholding.state, read.clone()).await;
+    let empty = reply_result(&without_graph.state, read).await;
+
+    // Assert
+    assert_eq!(
+        offered,
+        RemoteResult::Ok(RemoteResponse::from_graphs(graphs))
+    );
+    assert_eq!(
+        withheld,
+        RemoteResult::Ok(RemoteResponse::from_graphs(kept))
+    );
+    assert!(matches!(
+        empty,
+        RemoteResult::Ok(RemoteResponse::Graphs { graph: None, .. })
+    ));
+}
+
+#[test]
+fn node_actions_are_offered_only_by_a_host_that_also_serves_graph_actions() {
+    // Arrange
+    let node_actions_only = StateFixture::supporting(
+        MemoryDeviceStore::default(),
+        &[SessionOperation::GraphNodeActions],
+    );
+    let both = StateFixture::supporting(
+        MemoryDeviceStore::default(),
+        &[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ],
+    );
+
+    // Act
+    let offered_alone = capabilities(node_actions_only.state.sessions());
+    let offered_with_actions = capabilities(both.state.sessions());
+
+    // Assert
+    assert_eq!(offered_alone, Vec::<String>::new());
+    assert_eq!(
+        offered_with_actions,
+        ["graph_actions", "graph_node_actions"]
+    );
 }
 
 /// Asks for a graph proposal for `message` in `session_id`.

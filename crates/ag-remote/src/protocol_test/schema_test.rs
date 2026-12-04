@@ -284,6 +284,7 @@ fn requests_with_every_field() -> Vec<RemoteRequest> {
             action: RemoteGraphAction::ExtendBudget,
             additional_calls: Some(4),
             budget_id: Some("graph".to_string()),
+            enabled: Some(true),
             graph_id: "graph".to_string(),
             message: Some("tighten the tests".to_string()),
             node_id: Some("node".to_string()),
@@ -385,6 +386,7 @@ fn requests_without_optional_fields() -> Vec<RemoteRequest> {
             action: RemoteGraphAction::Cancel,
             additional_calls: None,
             budget_id: None,
+            enabled: None,
             graph_id: "graph".to_string(),
             message: None,
             node_id: None,
@@ -577,6 +579,9 @@ fn session_responses() -> Vec<RemoteResponse> {
         graphs.clone().unchanged_since(Some(&version)),
         graphs,
         RemoteResponse::from_graphs(ag_session::test_support::bare_session_graphs("session-1")),
+        RemoteResponse::from_graphs(ag_session::test_support::session_graphs_with_node_actions(
+            "session-1",
+        )),
         RemoteResponse::from_graphs(SessionGraphs {
             graph: None,
             graphs: Vec::new(),
@@ -960,9 +965,12 @@ fn unknown_requests_and_actions_parse_but_stay_out_of_the_schema() {
             "accept",
             "cancel",
             "extend_budget",
+            "extend_pool",
             "reply",
             "resume",
-            "retry"
+            "retry",
+            "set_orchestrator",
+            "withdraw"
         ]
     );
 }

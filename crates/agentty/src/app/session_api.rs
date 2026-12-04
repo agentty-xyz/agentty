@@ -81,6 +81,7 @@ impl SessionBackend for SessionRuntimeHandle {
                 | SessionOperation::SyncProject
                 | SessionOperation::Graphs
                 | SessionOperation::GraphActions
+                | SessionOperation::GraphNodeActions
                 | SessionOperation::GenerateGraphProposal
                 | SessionOperation::MessageImages
                 | SessionOperation::SessionDocument
