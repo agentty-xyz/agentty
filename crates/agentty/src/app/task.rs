@@ -17,7 +17,7 @@ use askama::Template;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 use tracing::warn;
 
 use crate::app::error::AppError;
@@ -49,6 +49,9 @@ const REVIEW_DEADLINE: Duration = Duration::from_mins(30);
 /// Interval between background checks for a newer Agentty release.
 const VERSION_CHECK_INTERVAL: Duration = Duration::from_hours(1);
 
+/// Longest wait between automatic update attempts after repeated failures.
+const MAX_UPDATE_RETRY_DELAY: Duration = Duration::from_hours(24);
+
 /// Test-only environment override for the version-check interval in
 /// milliseconds.
 const VERSION_CHECK_INTERVAL_MS_ENV_VAR: &str = "AGENTTY_TEST_VERSION_CHECK_INTERVAL_MS";
@@ -78,6 +81,77 @@ pub(crate) trait VersionTaskRunner: Send + Sync {
     /// original installer and reports what happened. An `npx` run installs
     /// nothing and reports [`version::UpdateOutcome::AlwaysLatest`].
     async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError>;
+}
+
+/// Spacing of automatic update attempts that keep failing.
+///
+/// The first retry waits one version-check interval. Every further consecutive
+/// failure doubles the wait, counted from the start of the failed attempt, up
+/// to [`MAX_UPDATE_RETRY_DELAY`], so an installer that keeps failing, such as a
+/// long `cargo install` build, is not rerun every hour. A completed update or a
+/// newer release resets the wait. The state lives in the running process: each
+/// launch tries once at startup, and only the unattended periodic retries back
+/// off.
+#[derive(Debug)]
+struct UpdateBackoff {
+    /// Wait after the first failure.
+    base_delay: Duration,
+    /// Failures since the last completed update or version change.
+    consecutive_failures: u32,
+    /// Earliest instant the next automatic attempt may start.
+    retry_not_before: Option<Instant>,
+    /// Version the recorded failures belong to.
+    failed_version: Option<String>,
+}
+
+impl UpdateBackoff {
+    /// Creates a backoff whose first retry waits `base_delay`.
+    fn new(base_delay: Duration) -> Self {
+        Self {
+            base_delay,
+            consecutive_failures: 0,
+            retry_not_before: None,
+            failed_version: None,
+        }
+    }
+
+    /// Returns whether an automatic update to `version` may start at `now`.
+    ///
+    /// A version other than the one that failed clears the recorded failures.
+    fn may_attempt(&mut self, version: &str, now: Instant) -> bool {
+        if self.failed_version.as_deref() != Some(version) {
+            self.reset();
+        }
+
+        self.retry_not_before
+            .is_none_or(|retry_not_before| now >= retry_not_before)
+    }
+
+    /// Records an attempt that started at `now` and schedules the next one
+    /// after a failure.
+    fn record_attempt(&mut self, version: &str, completed: bool, now: Instant) {
+        if completed {
+            self.reset();
+
+            return;
+        }
+
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let doublings = (self.consecutive_failures - 1).min(u32::BITS - 1);
+        let delay = self
+            .base_delay
+            .saturating_mul(1 << doublings)
+            .min(MAX_UPDATE_RETRY_DELAY);
+        self.retry_not_before = Some(now + delay);
+        self.failed_version = Some(version.to_string());
+    }
+
+    /// Forgets recorded failures.
+    fn reset(&mut self) {
+        self.consecutive_failures = 0;
+        self.retry_not_before = None;
+        self.failed_version = None;
+    }
 }
 
 /// Production version task runner backed by registry and installer
@@ -502,7 +576,11 @@ impl TaskService {
 
     /// Spawns an immediate and then hourly background check for newer
     /// `agentty` versions on npmjs, optionally followed by an automatic
-    /// update through the original global package manager or shell installer.
+    /// update through the original installer.
+    ///
+    /// A failed update is retried after one interval, then after twice as
+    /// long for each further consecutive failure, up to one day (see
+    /// [`UpdateBackoff`]); a newer release is attempted at once.
     ///
     /// The task emits [`AppEvent::VersionAvailabilityUpdated`] with
     /// `Some("vX.Y.Z")` only when a newer version is detected. When
@@ -551,11 +629,12 @@ impl TaskService {
         let app_event_tx = app_event_tx.clone();
         spawn::spawn_detached(async move {
             let mut completed_update_version = None;
+            let mut update_backoff = UpdateBackoff::new(check_interval);
             let mut tick = tokio::time::interval(check_interval);
             tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             loop {
-                tick.tick().await;
+                let tick_instant = tick.tick().await;
 
                 let latest_version_tag = version_task_runner.latest_version_tag().await;
 
@@ -576,14 +655,19 @@ impl TaskService {
                 if let Some(newer_version) = newer_version
                     && auto_update
                     && completed_update_version.as_deref() != Some(newer_version.as_str())
-                    && Self::run_background_update(
+                    && update_backoff.may_attempt(&newer_version, tick_instant)
+                {
+                    let update_completed = Self::run_background_update(
                         &app_event_tx,
                         &newer_version,
                         version_task_runner.as_ref(),
                     )
-                    .await
-                {
-                    completed_update_version = Some(newer_version);
+                    .await;
+                    update_backoff.record_attempt(&newer_version, update_completed, tick_instant);
+
+                    if update_completed {
+                        completed_update_version = Some(newer_version);
+                    }
                 }
             }
         })
