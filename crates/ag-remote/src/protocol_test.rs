@@ -3,8 +3,8 @@ use ag_session::{
     HostProjectStatus, HostProjectSync, HostProjectSyncPhase, HostSessionMode, ReasoningLevel,
     ResponseStyle, ReviewRequest, ReviewRequestMerge, ReviewRequestMergeOutcome,
     ReviewRequestState, ReviewRequestSummary, SessionDiffFile, SessionDiffFileStatus,
-    SessionFileEntry, SessionFocusedReview, SessionId, SessionListEntry, SessionListStats,
-    SessionStatus, SessionSummary, SpeedMode,
+    SessionDocument, SessionFileEntry, SessionFocusedReview, SessionId, SessionListEntry,
+    SessionListStats, SessionStatus, SessionSummary, SpeedMode,
 };
 use serde_json::json;
 
@@ -1264,6 +1264,57 @@ fn long_session_file_lists_stop_within_the_encoded_budget() {
     assert!(truncated);
     assert!(!files.is_empty() && files.len() < entries.len());
     assert!(encoded.len() <= MAX_FILE_RESPONSE_BYTES);
+}
+
+#[test]
+fn session_document_frames_carry_the_body_and_version_and_flag_a_cut() {
+    // Arrange
+    let request = json!({"method": "get_session_document", "session_id": "s"});
+    let document = SessionDocument {
+        body: "## Note 1 from the user\n\nUse `cargo test`.".to_string(),
+        entries: Vec::new(),
+        version: 1,
+    };
+    let long = SessionDocument {
+        body: format!("{}\n", "\u{1}".repeat(99)).repeat(MAX_FILE_RESPONSE_BYTES / 100),
+        entries: Vec::new(),
+        version: 2,
+    };
+
+    // Act
+    let request: RemoteRequest = serde_json::from_value(request).expect("request should parse");
+    let whole = RemoteResponse::from_session_document(&document);
+    let empty = RemoteResponse::from_session_document(&SessionDocument::default());
+    let cut = RemoteResponse::from_session_document(&long);
+
+    // Assert
+    assert_eq!(
+        request,
+        RemoteRequest::GetSessionDocument {
+            session_id: "s".into(),
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&whole).expect("document should encode"),
+        json!({"kind": "session_document", "body": "## Note 1 from the user\n\nUse `cargo test`.",
+            "version": 1})
+    );
+    assert_eq!(
+        serde_json::to_value(&empty).expect("empty document should encode"),
+        json!({"kind": "session_document", "body": "", "version": 0})
+    );
+    // Each line is 596 bytes once encoded: ninety-nine control characters
+    // escaped to six bytes each, and its escaped newline.
+    assert_eq!(
+        cut,
+        RemoteResponse::SessionDocument {
+            body: format!("{}\n", "\u{1}".repeat(99)).repeat(MAX_FILE_RESPONSE_BYTES / 596),
+            truncated: true,
+            version: 2,
+        }
+    );
+    let encoded = serde_json::to_string(&cut).expect("long document should encode");
+    assert!(encoded.len() <= MAX_FILE_RESPONSE_BYTES + 100);
 }
 
 /// The project a host reports while `phase` is its latest sync.

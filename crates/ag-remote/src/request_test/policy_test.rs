@@ -151,6 +151,14 @@ cases! {
         },
         unlisted: Some(not_found()),
     },
+    RemoteRequest::GetSessionDocument { .. } => Case {
+        order: Order::Read,
+        requires: &[SessionOperation::SessionDocument],
+        sample: RemoteRequest::GetSessionDocument {
+            session_id: UNLISTED.into(),
+        },
+        unlisted: Some(not_found()),
+    },
     RemoteRequest::GetSessionGraphs { .. } => Case {
         order: Order::Read,
         requires: &[SessionOperation::Graphs],

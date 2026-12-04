@@ -1,16 +1,18 @@
 use std::sync::Arc;
 
 use ag_relay::RelayLimits;
-use ag_session::{SessionDiffFile, SessionDiffFileStatus, SessionFileEntry, SessionOperation};
+use ag_session::{
+    SessionDiffFile, SessionDiffFileStatus, SessionDocument, SessionFileEntry, SessionOperation,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use super::{capabilities, execute};
 use crate::connection::{MessageOutcome, handle_incoming};
 use crate::protocol::{
-    ClientFrame, RemoteDiffFile, RemoteDiffFileStatus, RemoteFileEntry, RemoteGraphAction,
-    RemoteGraphActionRequest, RemoteGraphResources, RemoteImage, RemoteModeModel,
-    RemoteModelOption, RemoteProject, RemoteProjectSync, RemoteProjectSyncPhase,
+    ClientFrame, MAX_FILE_RESPONSE_BYTES, RemoteDiffFile, RemoteDiffFileStatus, RemoteFileEntry,
+    RemoteGraphAction, RemoteGraphActionRequest, RemoteGraphResources, RemoteImage,
+    RemoteModeModel, RemoteModelOption, RemoteProject, RemoteProjectSync, RemoteProjectSyncPhase,
     RemoteQuestionAnswer, RemoteRequest, RemoteResponse, RemoteResult,
     RemoteReviewRequestMergeOutcome, RemoteSession, RemoteSessionMode, RemoteSessionSummary,
 };
@@ -679,6 +681,110 @@ async fn session_files_of_a_session_the_host_no_longer_loads_are_not_found() {
 
     // Assert
     assert_eq!(result, RemoteResult::Error("Session not found".to_string()));
+}
+
+/// Builds a notes document request for `session_id`.
+fn document_request(session_id: &str) -> RemoteRequest {
+    RemoteRequest::GetSessionDocument {
+        session_id: session_id.into(),
+    }
+}
+
+#[tokio::test]
+async fn session_document_reads_the_notes_of_listed_sessions_only() {
+    // Arrange
+    let serving = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_document(SessionDocument {
+            body: "## Note 1 from the user\n\nUse `cargo test`.".to_string(),
+            entries: Vec::new(),
+            version: 1,
+        }),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+    let not_serving = StateFixture::with_devices(MemoryDeviceStore::default());
+
+    // Act
+    let listed = reply_result(&serving.state, document_request("session-1")).await;
+    let unlisted = reply_result(&serving.state, document_request("other-project")).await;
+    let unsupported = reply_result(&not_serving.state, document_request("session-1")).await;
+    let offered = capabilities(serving.state.sessions());
+
+    // Assert
+    assert_eq!(
+        listed,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: "## Note 1 from the user\n\nUse `cargo test`.".to_string(),
+            truncated: false,
+            version: 1,
+        })
+    );
+    assert_eq!(
+        unlisted,
+        RemoteResult::Error("Session not found".to_string())
+    );
+    assert_eq!(
+        unsupported,
+        RemoteResult::Error("Unsupported request".to_string())
+    );
+    assert_eq!(offered, ["session_document"]);
+    assert_eq!(
+        serving.backend.calls(),
+        ["list", "document:session-1", "list"]
+    );
+    assert_eq!(not_serving.backend.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn session_document_without_notes_reads_as_the_empty_document() {
+    // Arrange
+    let fixture = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_document(SessionDocument::default()),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+
+    // Act
+    let result = reply_result(&fixture.state, document_request("session-1")).await;
+
+    // Assert
+    assert_eq!(
+        result,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: String::new(),
+            truncated: false,
+            version: 0,
+        })
+    );
+}
+
+#[tokio::test]
+async fn session_document_is_cut_to_the_response_budget_and_says_so() {
+    // Arrange
+    let line = format!("{}\n", "x".repeat(1023));
+    let fixture = StateFixture::new(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_document(SessionDocument {
+            body: line.repeat(MAX_FILE_RESPONSE_BYTES / 1024 + 4),
+            entries: Vec::new(),
+            version: 7,
+        }),
+        Arc::new(ReplayEntropy::new(vec![0])),
+    );
+
+    // Act
+    let result = reply_result(&fixture.state, document_request("session-1")).await;
+
+    // Assert
+    // Each line is 1025 bytes once encoded: its newline is escaped.
+    assert_eq!(
+        result,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: line.repeat(MAX_FILE_RESPONSE_BYTES / 1025),
+            truncated: true,
+            version: 7,
+        })
+    );
 }
 
 #[tokio::test]
