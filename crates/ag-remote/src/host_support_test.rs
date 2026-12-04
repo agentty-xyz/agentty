@@ -844,6 +844,7 @@ fn session(session_id: &SessionId, queued_messages: Vec<String>, is_answered: bo
             }],
             done: 1,
             label: "Blocked".to_string(),
+            open_node_pull_requests: 1,
             phase: SessionGraphProposalPhase::Approved,
             status: Some(ExecutionGraphStatus::Blocked),
             total: 2,

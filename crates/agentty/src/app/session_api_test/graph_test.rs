@@ -8,8 +8,9 @@ use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, ProtocolRequestPr
 use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphNodeStatus,
     GraphProposalApproval, GraphProposalState, GraphProposalVersionOutcome, GraphWorkspaceAccess,
-    QuestionItem, SessionError, SessionGraphProposalPhase, SessionGraphRequirement, SessionGraphs,
-    SessionGraphsRequest, SessionId, StartExecutionGraphRequest,
+    QuestionItem, SessionError, SessionGraphProposalPhase, SessionGraphRequirement,
+    SessionGraphResources, SessionGraphs, SessionGraphsRequest, SessionId,
+    StartExecutionGraphRequest, TASK_WORKTREE_LIMIT,
 };
 use ag_store::{DbError, MockGraphProposalRepository, MockGraphRepository, StoredGraphResult};
 
@@ -22,6 +23,8 @@ use crate::test_support::new_test_app;
 
 #[path = "graph_action_test.rs"]
 mod action;
+#[path = "graph_carry_test.rs"]
+mod carried;
 
 /// Reads the graphs of `sess` through the session API with this selection.
 async fn request_graphs(
@@ -154,7 +157,12 @@ async fn runtime_backend_reports_no_graph_for_a_session_without_proposals() {
         SessionGraphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: SessionGraphResources {
+                worktrees_limit: TASK_WORKTREE_LIMIT,
+                ..SessionGraphResources::default()
+            },
         }
     );
 }

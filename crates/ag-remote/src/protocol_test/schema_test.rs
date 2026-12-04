@@ -575,7 +575,9 @@ fn session_responses() -> Vec<RemoteResponse> {
         RemoteResponse::from_graphs(SessionGraphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: ag_session::SessionGraphResources::default(),
         }),
         RemoteResponse::Session {
             session: Some(Box::new(full_session())),

@@ -71,9 +71,10 @@ pub use execution_graph::{
     GraphResolvedInput, GraphResult, GraphResultRef, GraphResultState, GraphWithdrawalLink,
     GraphWithdrawalStep, GraphWorkspaceAccess, ResumeExecutionGraphRequest, SessionGraph,
     SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphApproval,
-    SessionGraphEntry, SessionGraphNode, SessionGraphOutput, SessionGraphProposal,
-    SessionGraphProposalPhase, SessionGraphRequirement, SessionGraphSummary, SessionGraphs,
-    SessionGraphsRequest, WithdrawGraphNodeRequest,
+    SessionGraphCalls, SessionGraphEntry, SessionGraphNode, SessionGraphOutput,
+    SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement,
+    SessionGraphResources, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
+    WithdrawGraphNodeRequest,
 };
 pub use forge_text::{
     FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_commit_message,

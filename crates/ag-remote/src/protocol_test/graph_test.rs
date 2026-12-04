@@ -55,6 +55,7 @@ fn session_conversion_carries_the_graph_summary() {
         }],
         done: 1,
         label: "Running".to_string(),
+        open_node_pull_requests: 0,
         phase: SessionGraphProposalPhase::Approved,
         status: Some(ExecutionGraphStatus::Running),
         total: 3,
@@ -112,6 +113,7 @@ fn session_graph_summaries_omit_what_a_pending_proposal_lacks() {
         awaiting_approval: Vec::new(),
         done: 0,
         label: "Generating preview...".to_string(),
+        open_node_pull_requests: 0,
         phase: SessionGraphProposalPhase::Generating,
         status: None,
         total: 0,
@@ -609,7 +611,9 @@ fn graph_frames_from_an_older_or_empty_host_parse_without_details() {
     let empty = RemoteResponse::from_graphs(SessionGraphs {
         graph: None,
         graphs: Vec::new(),
+        open_pull_requests: Vec::new(),
         proposal: None,
+        resources: ag_session::SessionGraphResources::default(),
     });
 
     // Assert
