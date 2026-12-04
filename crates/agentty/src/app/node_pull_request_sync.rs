@@ -431,7 +431,7 @@ async fn poll(
     target: &NodePullRequestTarget,
 ) -> Result<NodePullRequestReading, ReviewRequestError> {
     let client = context.review_request_client.as_ref();
-    let remote = forge_remote(client, target)?;
+    let remote = forge_remote(client, target.forge_kind, &target.web_url)?;
     let head = client
         .review_request_head(remote.clone(), target.display_id.clone())
         .await?;
@@ -478,16 +478,20 @@ async fn poll(
     Ok(reading)
 }
 
-/// The forge remote of `target`, read from the address the host composed
-/// for it, so a poll needs neither its worktree nor its folder's remote.
-fn forge_remote(
+/// The forge remote of the pull request of `forge_kind` the host stored at
+/// `web_url`, read from the address the host composed for it, so a read
+/// needs neither its worktree nor its folder's remote.
+pub(crate) fn forge_remote(
     client: &dyn ReviewRequestClient,
-    target: &NodePullRequestTarget,
+    forge_kind: ForgeKind,
+    web_url: &str,
 ) -> Result<ForgeRemote, ReviewRequestError> {
-    let repository_url = repository_url_of_review_request(target.forge_kind, &target.web_url)
-        .ok_or_else(|| ReviewRequestError::OperationFailed {
-            forge_kind: target.forge_kind,
-            message: "The stored address names no review request".to_string(),
+    let repository_url =
+        repository_url_of_review_request(forge_kind, web_url).ok_or_else(|| {
+            ReviewRequestError::OperationFailed {
+                forge_kind,
+                message: "The stored address names no review request".to_string(),
+            }
         })?;
 
     client.detect_remote(repository_url)

@@ -102,10 +102,16 @@ claim either precedes the removal or finds the worktree being removed.
 | `OwnerCanceled` | The user confirmed canceling its owner or graph, in this run         | Yes               | No            |
 | `OwnerStopped`  | Its owner ended any other way                                        | No                | No            |
 | `SessionEnded`  | The session merged, was archived, or was canceled without confirming | No                | No            |
+| `Integrated`    | Its node pull request merged at the commit its branch points at      | No                | Merged only   |
 | `Discarded`     | The user pressed `d`                                                 | When typed        | When typed    |
 
 - The cancel confirmation is kept in memory only, so after a restart a canceled owner's
   worktree keeps its changes.
+- `Integrated { merged_head }` carries the commit the forge showed at the head of the
+  merged pull request. Removal under the cleanup lane applies it only while the branch
+  points at `merged_head`, the checkout is on the branch, and the folder is clean; the
+  branch is then deleted at that same commit. See
+  [Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree).
 - A stopped owner's worktree also stays while an unstarted node still works in it or
   starts from its branch.
 - Removal deletes a real folder without following links in it, and deletes the branch

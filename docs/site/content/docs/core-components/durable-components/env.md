@@ -61,4 +61,6 @@ as writers; see
 
 Deleting or canceling a session settles its task worktrees as
 [Task Worktree](@/docs/core-components/durable-components/task-worktree.md#removal)
-describes: only deletion and a cancel the terminal confirmed remove every one.
+describes: only deletion and a cancel the terminal confirmed remove every one. A node's
+task worktree also goes, with its branch, once its pull request merged at the commit the
+branch points at and the folder is clean; any other state keeps it.

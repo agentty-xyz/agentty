@@ -84,7 +84,13 @@ impl NodePullRequestLine {
             text.push_str(&wording);
         }
         if let Some(problem) = &record.problem {
-            text.push_str(" · problem: ");
+            // A merged record has nothing left to publish; what it holds is
+            // why the host kept the node's worktree.
+            text.push_str(if record.state == NodePullRequestState::Merged {
+                " · worktree kept: "
+            } else {
+                " · problem: "
+            });
             text.push_str(&one_line(problem));
         }
 

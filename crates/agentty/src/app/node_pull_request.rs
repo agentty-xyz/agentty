@@ -206,6 +206,18 @@ impl AppServices {
             self.check_node_publishing(graph.session_id.as_str());
         }
     }
+
+    /// Frees the worktrees of `session_id` whose pull requests merged, in a
+    /// tracked background task, after a poll recorded a merge: each goes
+    /// only when its merge proves nothing in it is missing from the forge,
+    /// as [`SessionManager::reconcile_task_worktrees`] decides.
+    pub(super) fn free_merged_node_worktrees(&self, session_id: &SessionId) {
+        let services = self.clone();
+        let session_id = session_id.to_string();
+        self.track_cleanup_task(spawn::spawn_detached(async move {
+            SessionManager::reconcile_task_worktrees(&services, &session_id, false).await;
+        }));
+    }
 }
 
 /// Returns the common Git directory the host recorded for the repository

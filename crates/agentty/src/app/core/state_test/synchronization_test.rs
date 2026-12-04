@@ -2260,6 +2260,9 @@ async fn node_pull_request_polls_are_stored_for_the_current_generation_only() {
         None,
     ))
     .await;
+    // The merge started the session's reconcile, which has no worktree to
+    // free here.
+    app.services.wait_for_cleanup_tasks(None).await;
     let merged = load(&app).await;
 
     // Assert

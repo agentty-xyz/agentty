@@ -177,6 +177,26 @@ fn a_stuck_publish_says_its_problem_in_every_state() {
 }
 
 #[test]
+fn a_merged_record_says_why_its_worktree_was_kept() {
+    // Arrange
+    let mut merged = record(
+        NodePullRequestState::Merged,
+        Some(("#12", ForgeKind::GitHub)),
+        false,
+    );
+    merged.problem = Some("its folder holds changes not committed".into());
+
+    // Act
+    let line = NodePullRequestLine::of(&merged, NodeStackPlace::Alone);
+
+    // Assert
+    assert_eq!(
+        line.text,
+        "PR #12 merged · worktree kept: its folder holds changes not committed"
+    );
+}
+
+#[test]
 fn stored_text_never_adds_a_row_to_a_view() {
     // Arrange
     let mut stored = record(
