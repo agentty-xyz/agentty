@@ -338,9 +338,18 @@ async fn test_apply_turn_result_persists_harness_turn_report_and_usage() {
 #[tokio::test]
 /// A Harness turn answered from its record returns no report: its answer
 /// joins the transcript only when the earlier execution did not add it, and
-/// no report is stored a second time.
+/// no report is stored a second time. An equal answer to an earlier prompt,
+/// and the reportless answer of any other backend, never count as added.
 async fn test_apply_turn_result_adds_a_recorded_harness_answer_only_once() {
-    for (answer, expected_answers) in [("Done.", 1), ("Done again.", 2)] {
+    let harness = AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13);
+    let other_backend = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
+    for (session_agent, later_prompt, answer, expected_answers) in [
+        (harness, None, "Done.", 1),
+        (harness, None, "Done again.", 2),
+        (harness, Some(SessionMessageKind::UserPrompt), "Done.", 2),
+        (harness, Some(SessionMessageKind::AgentPrompt), "Done.", 2),
+        (other_backend, None, "Done.", 2),
+    ] {
         // Arrange
         let base_dir = tempdir().expect("failed to create temp dir");
         let (db, pool) = AppRepositories::in_memory_with_pool()
@@ -352,12 +361,17 @@ async fn test_apply_turn_result_adds_a_recorded_harness_answer_only_once() {
             .expect_is_worktree_clean()
             .times(1)
             .returning(|_| Box::pin(async { Ok(true) }));
-        let session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13);
         let transcript = empty_transcript();
         transcript
             .lock()
             .expect("transcript")
             .append_message(SessionMessageKind::AssistantAnswer, "Done.");
+        if let Some(kind) = later_prompt {
+            transcript
+                .lock()
+                .expect("transcript")
+                .append_message(kind, "Next task");
+        }
         let context = SessionWorkerContext {
             app_event_tx: mpsc::unbounded_channel().0,
             available_agent_kinds: Arc::from(AgentKind::ALL),

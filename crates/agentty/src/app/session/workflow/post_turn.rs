@@ -592,21 +592,34 @@ async fn append_turn_summary(context: &PostTurnContext, activity: &super::activi
     }
 }
 
-/// Returns whether the newest assistant answer `transcript` holds is
-/// `message`, whatever spacing either ends with.
+/// Returns whether `transcript` already answers its newest prompt with
+/// `message`, whatever spacing either ends with: its newest assistant answer
+/// is `message` and no prompt follows it.
 ///
 /// A Harness turn sent again under its host request ID is answered from the
 /// harness's record, and returns no report, as the turn's report was stored
 /// when it ran. When the earlier execution failed only after it appended
-/// the answer, the transcript already ends its answers with it.
+/// the answer, the transcript already holds it after the turn's prompt, which
+/// is stored before the turn and not again when its operation is claimed
+/// anew. An equal answer before that prompt belongs to an earlier turn.
 fn is_latest_answer(transcript: &Mutex<SessionTranscript>, message: &str) -> bool {
     transcript.lock().is_ok_and(|transcript| {
         transcript
             .messages()
             .iter()
             .rev()
-            .find(|stored| stored.kind == SessionMessageKind::AssistantAnswer)
-            .is_some_and(|stored| stored.content.trim() == message.trim())
+            .find(|stored| {
+                matches!(
+                    stored.kind,
+                    SessionMessageKind::AssistantAnswer
+                        | SessionMessageKind::UserPrompt
+                        | SessionMessageKind::AgentPrompt
+                )
+            })
+            .is_some_and(|stored| {
+                stored.kind == SessionMessageKind::AssistantAnswer
+                    && stored.content.trim() == message.trim()
+            })
     })
 }
 
