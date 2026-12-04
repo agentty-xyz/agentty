@@ -187,8 +187,9 @@ struct RunArgs {
     )]
     agent: AgentKind,
     /// How to answer clarification questions: `first` picks each
-    /// question's first option, but declines a question that asks to
-    /// approve a command; `fail` stops at the first question.
+    /// question's first option, but declines the question that asks to
+    /// run a command outside the sandbox; `fail` stops at the first
+    /// question.
     #[arg(long, value_enum, value_name = "POLICY", default_value = "fail")]
     answer_questions: QuestionPolicy,
     /// Reasoning effort of the session's turns.

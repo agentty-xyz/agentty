@@ -1,6 +1,7 @@
 //! Outcome classification, settling, question answers, and summary
 //! extraction of headless runs.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -703,9 +704,11 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
     };
 
     // Act
-    let answers = automatic_answers(QuestionPolicy::First, &answerable).expect("answers");
-    let refused = automatic_answers(QuestionPolicy::Fail, &answerable);
-    let unanswerable = automatic_answers(QuestionPolicy::First, &open);
+    let mut declined = BTreeSet::new();
+    let answers =
+        automatic_answers(QuestionPolicy::First, &answerable, &mut declined).expect("answers");
+    let refused = automatic_answers(QuestionPolicy::Fail, &answerable, &mut declined);
+    let unanswerable = automatic_answers(QuestionPolicy::First, &open, &mut declined);
 
     // Assert
     assert_eq!(answers.len(), 1);
@@ -713,6 +716,7 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
     assert_eq!(answers[0].question, "Which?");
     assert_eq!(refused, None);
     assert_eq!(unanswerable, None);
+    assert_eq!(declined, BTreeSet::new());
 }
 
 /// Returns the question that asks to approve running `command` outside
@@ -733,7 +737,8 @@ fn an_approval_question_is_answered_with_its_declining_option() {
     };
 
     // Act
-    let answers = automatic_answers(QuestionPolicy::First, &asking).expect("answers");
+    let answers =
+        automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new()).expect("answers");
 
     // Assert
     assert!(SandboxEscapeScope::from_answer(&question.options[0]).is_some());
@@ -759,11 +764,54 @@ fn an_approval_question_without_a_declining_option_stays_unanswered() {
     };
 
     // Act
-    let answers = automatic_answers(QuestionPolicy::First, &asking);
+    let answers = automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new());
 
     // Assert
     assert_eq!(question.options.len(), 2);
     assert_eq!(answers, None);
+}
+
+#[test]
+fn a_declined_command_asked_again_stays_unanswered_while_another_is_declined() {
+    // Arrange
+    let asking = |questions: Vec<QuestionItem>| Session {
+        questions,
+        ..session(SessionStatus::Question, &[])
+    };
+    let first_round = asking(vec![
+        approval_question("cargo fetch"),
+        approval_question("cargo fetch"),
+    ]);
+    let other_command = asking(vec![approval_question("npm install")]);
+    let repeated = asking(vec![
+        QuestionItem::with_options("Which?", vec!["Option A".to_string()]),
+        SandboxEscapeRequest::new("cargo fetch", "It still needs the network.")
+            .expect("request")
+            .question(),
+    ]);
+    let mut declined = BTreeSet::new();
+
+    // Act
+    let first = automatic_answers(QuestionPolicy::First, &first_round, &mut declined);
+    let other = automatic_answers(QuestionPolicy::First, &other_command, &mut declined);
+    let again = automatic_answers(QuestionPolicy::First, &repeated, &mut declined);
+
+    // Assert
+    let first = first.expect("first round");
+    assert_eq!(first.len(), 2);
+    assert!(
+        first
+            .iter()
+            .all(|answer| answer.answer == "Keep it in the sandbox")
+    );
+    let other = other.expect("another command");
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].answer, "Keep it in the sandbox");
+    assert_eq!(again, None);
+    assert_eq!(
+        declined,
+        BTreeSet::from(["cargo fetch".to_string(), "npm install".to_string()])
+    );
 }
 
 #[test]
@@ -786,7 +834,8 @@ fn mixed_questions_take_first_options_except_for_approvals() {
     };
 
     // Act
-    let answers = automatic_answers(QuestionPolicy::First, &asking).expect("answers");
+    let answers =
+        automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new()).expect("answers");
 
     // Assert
     let chosen: Vec<&str> = answers
