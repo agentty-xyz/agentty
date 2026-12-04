@@ -19,26 +19,42 @@ prerequisites and backend authentication; this skill covers contributor tooling 
    rustup component add clippy rustfmt llvm-tools-preview
    ```
 
-1. Install `uv` using its
-   [official installation guide](https://docs.astral.sh/uv/getting-started/installation/),
-   then the check runner and Rust test tools:
+1. Install [mise](https://mise.jdx.dev/getting-started.html) and
+   [activate it in your shell](https://mise.jdx.dev/getting-started.html#activate-mise),
+   then install every other contributor tool from the root `mise.toml`:
 
    ```sh
-   uv tool install prek
+   mise install
    prek install -f
-   cargo install cargo-llvm-cov
-   cargo install cargo-nextest --locked
    ```
 
-   Use `cargo-nextest` 0.9.115 or newer, enforced by `.config/nextest.toml`, so the
-   local profile inherits CI's resource limits and timeouts. `prek install -f` installs
-   the fast `pre-commit` checks; CI runs the full validation gates.
+   `mise install` is the one supported way to get `prek`, `uv`, Bun, `ast-grep`,
+   `cargo-nextest`, `cargo-llvm-cov`, `cargo-audit`, `cargo-machete`,
+   `cargo-semver-checks`, `cargo-public-api`, Zola, and `sccache`. It installs only the
+   versions and checksums `mise.lock` records for Linux and macOS on x64 and arm64. Run
+   it after the Rust step: `cargo-public-api` publishes no binary, so mise builds it
+   with the toolchain's Cargo, and the lock holds no checksum for it. Do not install
+   these tools by another route; a second copy on `PATH` shadows the pinned one. The
+   `ast-grep` hook still installs its own copy; the mise one serves manual runs.
 
-1. Install Bun, the repository's JavaScript runtime for hooks and scripts, at the
-   version `.github/actions/setup-rust-prek/action.yml` pins, using its
-   [official installation guide](https://bun.com/docs/installation).
+   `prek install -f` installs the fast `pre-commit` checks; CI runs the full validation
+   gates. `.config/nextest.toml` requires `cargo-nextest` 0.9.115 or newer, so the local
+   profile inherits CI's resource limits and timeouts.
 
 1. Launch the application from the workspace with `cargo run -p agentty --bin agentty`.
+
+## Changing a Tool Version
+
+Edit the version in `mise.toml`, then run `mise lock` to record its checksums for every
+platform, and commit both files; `mise lock --check` reports a `mise.lock` that no
+longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the platforms
+`mise.lock` covers. Exact pins skip mise's seven-day release age rule, so confirm that a
+new release is at least a week old. CI still installs its own copies of these tools, so
+change the matching pin in `.github/actions/setup-rust-prek/action.yml`,
+`.github/workflows/`, or `.pre-commit-config.yaml` in the same change. If mise reports
+that it is older than `min_version`, run `mise self-update` or upgrade it with your
+package manager. Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage
+it.
 
 ## Tooling for Specific Hooks
 
@@ -48,13 +64,11 @@ prerequisites and backend authentication; this skill covers contributor tooling 
   provisions in `.github/actions/setup-native-sandbox/action.yml`. Consult
   `.github/actions/setup-rust-prek/action.yml` when reproducing CI tooling.
 
-- **Published-crate checks:** the `cargo-semver-checks` hook needs `cargo-semver-checks`
-  at the version `.github/actions/setup-rust-prek/action.yml` pins, for example
-  `cargo install cargo-semver-checks --version <pinned version> --locked`; a newer
-  nightly can require a newer release to read its rustdoc JSON.
+- **Published-crate checks:** the `cargo-semver-checks` hook needs the `mise.toml` pin;
+  a newer nightly can require a newer release to read its rustdoc JSON.
 
-- **Public API snapshots:** the `public-api` hook needs `cargo-public-api` at the
-  version `.github/actions/setup-rust-prek/action.yml` pins, installed the same way.
+- **Public API snapshots:** the `public-api` hook needs the `cargo-public-api` pin in
+  `mise.toml`, which moves together with the nightly the same way.
 
 - **`ag-release` tests:** its npm package tests install and run the package with Node.js
   18 or newer and `npm`, which GitHub-hosted runners provide.
@@ -64,8 +78,8 @@ prerequisites and backend authentication; this skill covers contributor tooling 
   on the runner's Node.js 24, also inside E2E jobs. This is a repository tooling
   requirement, not an application runtime dependency.
 
-- **Website:** install Zola before running the `zola-check` hook or previewing
-  `docs/site/`:
+- **Website:** the `zola-check` hook and the preview of `docs/site/` use the Zola that
+  `mise install` provides:
 
   ```sh
   zola --root docs/site serve
@@ -81,7 +95,7 @@ prerequisites and backend authentication; this skill covers contributor tooling 
   browser: Google Chrome or Chromium in its usual install path, a headless shell that
   Playwright installed, or any of them named by `CHROME_PATH`. Changes to the gallery
   check itself run `design-gallery-check-test` on Bun. GitHub-hosted runners provide
-  Chrome, the workflow installs Zola, and the setup action installs Bun.
+  Chrome, and the workflows install Zola and Bun. Locally, `mise install` provides both.
 
 - **Feature recording:** intentional recording also needs a running Podman environment;
   follow `skills/refresh-feature-recordings/references/recording.md` for the canonical
@@ -89,14 +103,9 @@ prerequisites and backend authentication; this skill covers contributor tooling 
 
 ## Build Cache and Parallelism
 
-Install `sccache` 0.20.1 or newer to share compiled crates across worktrees:
-
-```sh
-cargo install sccache --locked
-```
-
-The Cargo wrapper, `.cargo/rustc-wrapper.sh`, uses `sccache` when its server is
-available and otherwise invokes the compiler directly. It also retries directly when
+`mise install` provides `sccache` 0.20.1 or newer, which shares compiled crates across
+worktrees. The Cargo wrapper, `.cargo/rustc-wrapper.sh`, uses `sccache` when its server
+is available and otherwise invokes the compiler directly. It also retries directly when
 `sccache` returns status `254`, such as when its server retains a deleted temporary
 directory, and preserves other exit statuses. Keep the wrapper enabled for routine and
 agent sessions; set `RUSTC_WRAPPER=` only to diagnose the cache itself.
