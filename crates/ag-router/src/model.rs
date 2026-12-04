@@ -451,6 +451,14 @@ impl CompletionMetadata {
         self.usage.as_deref()
     }
 
+    /// Returns this metadata finished for `finish_reason` instead.
+    #[must_use]
+    pub(crate) fn with_finish_reason(mut self, finish_reason: &str) -> Self {
+        self.finish_reason = finish_reason.to_string();
+
+        self
+    }
+
     /// Records how the request reached its response.
     pub(crate) fn set_delivery(&mut self, delivery: Delivery) {
         self.delivery = Some(Box::new(delivery));

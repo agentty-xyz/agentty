@@ -14,6 +14,9 @@ mod calibration;
 mod cancellation;
 #[path = "harness_test/fault_test.rs"]
 mod fault;
+#[cfg(feature = "providers-compat")]
+#[path = "harness_test/gateway_cut_off_test.rs"]
+mod gateway_cut_off;
 #[path = "harness_test/handler_test.rs"]
 mod handler;
 #[path = "harness_test/history_test.rs"]
