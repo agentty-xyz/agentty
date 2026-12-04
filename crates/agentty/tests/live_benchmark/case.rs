@@ -6,10 +6,13 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::answer;
+use crate::answer::Answer;
 
 /// One finished run a case scores.
 pub(crate) struct RunOutcome {
+    /// Expected answer of the case at the cloned revision, when it scores
+    /// one.
+    pub(crate) answer: Option<Answer>,
     /// Exit code of `agentty run`.
     pub(crate) exit_code: Option<i32>,
     /// The run's JSON summary.
@@ -63,9 +66,10 @@ fn score_code_search(run: &RunOutcome) -> Result<(), String> {
     expect_outcome(run, 0, "review")?;
     expect_unchanged(run)?;
     let answer = run.summary["answer"].as_str().unwrap_or_default();
-    let expected = answer::load()?
-        .and_then(|mut answers| answers.remove("code_search"))
-        .ok_or("this checkout has no expected answer for `code_search`")?;
+    let expected = run
+        .answer
+        .as_ref()
+        .ok_or("the cloned revision has no expected answer for `code_search`")?;
     for expected in expected.distinctive.iter().chain(&expected.common) {
         if !answer.contains(expected.as_str()) {
             return Err(format!("the answer does not name `{expected}`"));

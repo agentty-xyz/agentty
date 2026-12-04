@@ -15,7 +15,7 @@ use tempfile::tempdir;
 
 use crate::clone::{
     BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, UNPROTECTED_REVISION_VARIABLE,
-    clone_repository, git, git_in_environment,
+    USER_EMAIL, clone_repository, git, git_in_environment,
 };
 
 /// Date of the fixture repository's commits.
@@ -62,6 +62,15 @@ fn scratch_clone_holds_no_hidden_file_in_its_checkout_or_history() -> Result<(),
     assert!(git(&project, &["show", &format!("HEAD:{hidden_path}")]).is_err());
     assert!(clone.protected);
     assert_eq!(
+        clone
+            .answers
+            .get("fixture")
+            .map(|answer| answer.distinctive.join(",")),
+        Some(HIDDEN_TEXT.to_string())
+    );
+    assert!(is_scratch_clone(&project)?);
+    assert!(!is_scratch_clone(&source)?);
+    assert_eq!(
         git(&project, &["show", "-s", "--format=%aI %cI", "HEAD"])?,
         format!("{FIXTURE_DATE} {FIXTURE_DATE}")
     );
@@ -99,7 +108,12 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
     // Arrange
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let Some(answers) = answer::load()? else {
-        // A scratch clone holds no expected answers to look for.
+        // Only a scratch clone may hold no expected answers to look for.
+        assert!(
+            is_scratch_clone(&repository)?,
+            "this checkout holds no expected answers"
+        );
+
         return Ok(());
     };
     let listed = git(
@@ -167,7 +181,12 @@ fn fixture_repository(source: &Path, files: &[&str]) -> Result<(), DynError> {
         for file in files {
             let path = source.join(file);
             fs::create_dir_all(path.parent().ok_or("fixture file has no parent")?)?;
-            fs::write(path, format!("{file}: {contents}"))?;
+            let text = if is_hidden(file) {
+                format!(r#"{{"fixture": {{"distinctive": ["{contents}"]}}}}"#)
+            } else {
+                format!("{file}: {contents}")
+            };
+            fs::write(path, text)?;
         }
         git(source, &["add", "--all"])?;
         git_in_environment(
@@ -194,6 +213,18 @@ fn fixture_repository(source: &Path, files: &[&str]) -> Result<(), DynError> {
     }
 
     Ok(())
+}
+
+/// Returns whether `repository` is a scratch clone or a worktree of one: its
+/// history starts at the commit the clone step writes, whatever a session
+/// committed on top.
+fn is_scratch_clone(repository: &Path) -> Result<bool, DynError> {
+    let root_authors = git(
+        repository,
+        &["log", "--max-parents=0", "--format=%ae", "HEAD"],
+    )?;
+
+    Ok(root_authors.lines().all(|author| author == USER_EMAIL))
 }
 
 /// Returns whether the scratch clone leaves the repository file `path` out.

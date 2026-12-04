@@ -31,12 +31,17 @@ pub(crate) fn load() -> Result<Option<BTreeMap<String, Answer>>, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(ANSWERS_PATH);
-    let contents = match fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("cannot read the expected answers: {error}")),
-    };
-    let answers = serde_json::from_str::<BTreeMap<String, Answer>>(&contents)
+    match fs::read_to_string(&path) {
+        Ok(contents) => parse(&contents).map(Some),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read the expected answers: {error}")),
+    }
+}
+
+/// Reads the expected answer of every case that scores one, by case name,
+/// from `contents` of an answers file.
+pub(crate) fn parse(contents: &str) -> Result<BTreeMap<String, Answer>, String> {
+    let answers = serde_json::from_str::<BTreeMap<String, Answer>>(contents)
         .map_err(|error| format!("cannot parse the expected answers: {error}"))?;
     let incomplete = answers.values().any(|answer| {
         answer.distinctive.is_empty()
@@ -50,5 +55,5 @@ pub(crate) fn load() -> Result<Option<BTreeMap<String, Answer>>, String> {
         return Err("a case has no distinctive expected answer text, or an empty one".to_string());
     }
 
-    Ok(Some(answers))
+    Ok(answers)
 }

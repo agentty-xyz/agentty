@@ -29,7 +29,8 @@ A session can read every file of its clone, so the text a case scores an answer 
 is written in one answers file only, by case name; `answer.rs` holds its location. The
 clone leaves that file out: its one commit is written without it and has no parent, so
 neither the checkout nor Git history holds it. The file names the current location of
-the `code_search` failure; update it when the code moves.
+the `code_search` failure; update it when the code moves. A run is scored with the
+answers file of the revision it clones, so an older revision keeps its own answers.
 
 Each entry lists its texts as `distinctive`, which occur in no other file of the
 repository, or `common`, such as an ordinary word. Keep distinctive text out of every

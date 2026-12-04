@@ -205,7 +205,7 @@ async fn run_case(
         .tempdir()?;
     let project = scratch.path().canonicalize()?.join("project");
     let agentty_root = scratch.path().join("root");
-    let clone = clone_repository(
+    let mut clone = clone_repository(
         &config.source,
         &config.revision,
         &project,
@@ -259,6 +259,7 @@ async fn run_case(
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let detail = match &summary {
         Some(summary) => (case.score)(&RunOutcome {
+            answer: clone.answers.remove(case.name),
             exit_code: status.code(),
             summary: summary.clone(),
             worktree: session_worktree(&project),

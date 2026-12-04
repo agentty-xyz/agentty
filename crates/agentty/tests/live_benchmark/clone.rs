@@ -1,9 +1,10 @@
 //! Preparation of the scratch clone a benchmark session works in.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use crate::answer::ANSWERS_PATH;
+use crate::answer::{self, ANSWERS_PATH, Answer};
 
 pub(crate) type DynError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -19,9 +20,12 @@ pub(crate) const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 /// expected answers moved into [`HIDDEN_PATHS`].
 pub(crate) const UNPROTECTED_REVISION_VARIABLE: &str = "AGENTTY_BENCHMARK_UNPROTECTED_REVISION";
 
-/// Identity of the scratch clone's commit.
+/// Author email of the scratch clone's commit, which tells a scratch clone
+/// from any other checkout.
+pub(crate) const USER_EMAIL: &str = "benchmark@agentty.invalid";
+
+/// Author name of the scratch clone's commit.
 const USER_NAME: &str = "Agentty Benchmark";
-const USER_EMAIL: &str = "benchmark@agentty.invalid";
 /// Variables of a surrounding Git command, such as a hook, that would point
 /// `git` at another repository than its working directory.
 const REPOSITORY_VARIABLES: [&str; 4] = [
@@ -33,6 +37,9 @@ const REPOSITORY_VARIABLES: [&str; 4] = [
 
 /// A prepared scratch clone.
 pub(crate) struct ScratchClone {
+    /// Expected answers of the cloned revision by case name, or this
+    /// checkout's when the revision is not protected.
+    pub(crate) answers: BTreeMap<String, Answer>,
     /// Whether the cloned revision keeps its expected answers in
     /// [`HIDDEN_PATHS`], so the clone holds none of them.
     pub(crate) protected: bool,
@@ -90,6 +97,14 @@ pub(crate) fn clone_repository(
         )
         .into());
     }
+    let answers = if protected {
+        answer::parse(&git(
+            staging.path(),
+            &["show", &format!("FETCH_HEAD:{ANSWERS_PATH}")],
+        )?)?
+    } else {
+        answer::load()?.unwrap_or_default()
+    };
     let mut remove = vec!["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"];
     remove.extend(HIDDEN_PATHS);
     git(staging.path(), &remove)?;
@@ -100,7 +115,14 @@ pub(crate) fn clone_repository(
     )?;
     let commit = git_in_environment(
         staging.path(),
-        &["commit-tree", "-m", "Benchmark base", &tree],
+        &[
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit-tree",
+            "-m",
+            "Benchmark base",
+            &tree,
+        ],
         &[
             ("GIT_AUTHOR_DATE", &date),
             ("GIT_AUTHOR_EMAIL", USER_EMAIL),
@@ -129,6 +151,7 @@ pub(crate) fn clone_repository(
     }
 
     Ok(ScratchClone {
+        answers,
         protected,
         revision: commit,
     })
