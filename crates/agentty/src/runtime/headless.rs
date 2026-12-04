@@ -8,11 +8,14 @@
 //! the agent runtime, and its backend, and stays in the database for the
 //! terminal to open afterwards.
 
+use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use ag_contracts::{ReasoningLevel, TranscriptTurn, TranscriptTurnStatus};
+use ag_contracts::{
+    ReasoningLevel, SandboxEscapeRequest, SandboxEscapeScope, TranscriptTurn, TranscriptTurnStatus,
+};
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, QuestionAnswer, Session,
@@ -75,7 +78,10 @@ pub struct HeadlessRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
 pub enum QuestionPolicy {
     /// Answers every question with its first option, which the model
-    /// lists as its recommendation, when each question offers one.
+    /// lists as its recommendation, when each question offers one. Only
+    /// the question that asks to run a command outside the sandbox is
+    /// answered with its declining option instead; it stops the run when
+    /// it has none or asks again for a command the run declined.
     First,
     /// Stops at the first question.
     #[default]
@@ -705,6 +711,7 @@ impl HeadlessRun {
         output: &mut dyn Write,
     ) -> Result<(HeadlessOutcome, Option<String>, Session), AppError> {
         let mut session = self.load(app).await?;
+        let mut declined = BTreeSet::new();
 
         for message in std::iter::once(&request.prompt).chain(&request.follow_ups) {
             app.drive_session_request(self.service.send_message(&self.session_id, message))
@@ -722,7 +729,9 @@ impl HeadlessRun {
                     break;
                 }
                 write_questions(output, &session.questions);
-                let Some(answers) = first_option_answers(request.answer_questions, &session) else {
+                let Some(answers) =
+                    automatic_answers(request.answer_questions, &session, &mut declined)
+                else {
                     return Ok((HeadlessOutcome::Question, None, session));
                 };
                 app.drive_session_request(self.service.answer_questions(
@@ -1055,23 +1064,52 @@ fn turn_failure(turns: &[TranscriptTurn], messages: &[&SessionMessage]) -> Optio
     }
 }
 
-/// Returns each question of `session` answered with its first option, or
-/// `None` when the policy stops at questions or a question offers none.
-fn first_option_answers(policy: QuestionPolicy, session: &Session) -> Option<Vec<QuestionAnswer>> {
+/// Returns each question of `session` answered without a user, or `None`
+/// when the policy stops at questions or a question has no such answer.
+///
+/// A question that asks to run a command outside the sandbox, recognized
+/// exactly as the session API recognizes it when it records approvals,
+/// takes its first option that approves nothing. Its command joins
+/// `declined`, the commands earlier rounds of the run declined, and a
+/// question for a command already there has no answer, so a model that
+/// keeps asking for the same command ends the run instead of repeating
+/// the round. Every other question takes its first option.
+fn automatic_answers(
+    policy: QuestionPolicy,
+    session: &Session,
+    declined: &mut BTreeSet<String>,
+) -> Option<Vec<QuestionAnswer>> {
     if policy == QuestionPolicy::Fail {
         return None;
     }
 
-    session
+    let mut asked = BTreeSet::new();
+    let answers = session
         .questions
         .iter()
         .map(|question| {
+            let answer = match SandboxEscapeRequest::from_question(&question.text) {
+                Some(request) if declined.contains(&request.command) => None,
+                Some(request) => {
+                    asked.insert(request.command);
+
+                    question
+                        .options
+                        .iter()
+                        .find(|option| SandboxEscapeScope::from_answer(option).is_none())
+                }
+                None => question.options.first(),
+            }?;
+
             Some(QuestionAnswer {
-                answer: question.options.first()?.clone(),
+                answer: answer.clone(),
                 question: question.text.clone(),
             })
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    declined.append(&mut asked);
+
+    Some(answers)
 }
 
 /// Writes one transcript message: prompts quoted, answers and notices as

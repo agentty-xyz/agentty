@@ -1,12 +1,14 @@
 //! Outcome classification, settling, question answers, and summary
 //! extraction of headless runs.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{
-    AgentError, ReasoningLevel, ResponseStyle, SpeedMode, TranscriptTurn, TranscriptTurnStatus,
+    AgentError, ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope, SpeedMode,
+    TranscriptTurn, TranscriptTurnStatus,
 };
 use ag_protocol::QuestionItem;
 use ag_session::{
@@ -19,8 +21,8 @@ use serde_json::json;
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun, QuestionPolicy,
     RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard, TokenSummary,
-    TurnSummary, VisibleProgress, WatchedOperation, agent_selection, first_option_answers,
-    is_settled, missing_session, report_activity, turn_failure, workflow_error, write_message,
+    TurnSummary, VisibleProgress, WatchedOperation, agent_selection, automatic_answers, is_settled,
+    missing_session, report_activity, turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{
@@ -702,9 +704,11 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
     };
 
     // Act
-    let answers = first_option_answers(QuestionPolicy::First, &answerable).expect("answers");
-    let refused = first_option_answers(QuestionPolicy::Fail, &answerable);
-    let unanswerable = first_option_answers(QuestionPolicy::First, &open);
+    let mut declined = BTreeSet::new();
+    let answers =
+        automatic_answers(QuestionPolicy::First, &answerable, &mut declined).expect("answers");
+    let refused = automatic_answers(QuestionPolicy::Fail, &answerable, &mut declined);
+    let unanswerable = automatic_answers(QuestionPolicy::First, &open, &mut declined);
 
     // Assert
     assert_eq!(answers.len(), 1);
@@ -712,6 +716,145 @@ fn questions_are_answered_with_their_first_options_only_when_every_one_has_one()
     assert_eq!(answers[0].question, "Which?");
     assert_eq!(refused, None);
     assert_eq!(unanswerable, None);
+    assert_eq!(declined, BTreeSet::new());
+}
+
+/// Returns the question that asks to approve running `command` outside
+/// the sandbox.
+fn approval_question(command: &str) -> QuestionItem {
+    SandboxEscapeRequest::new(command, "It needs the network.")
+        .expect("request")
+        .question()
+}
+
+#[test]
+fn an_approval_question_is_answered_with_its_declining_option() {
+    // Arrange
+    let question = approval_question("cargo fetch");
+    let asking = Session {
+        questions: vec![question.clone()],
+        ..session(SessionStatus::Question, &[])
+    };
+
+    // Act
+    let answers =
+        automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new()).expect("answers");
+
+    // Assert
+    assert!(SandboxEscapeScope::from_answer(&question.options[0]).is_some());
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].question, question.text);
+    assert_eq!(answers[0].answer, "Keep it in the sandbox");
+    assert_eq!(SandboxEscapeScope::from_answer(&answers[0].answer), None);
+}
+
+#[test]
+fn an_approval_question_without_a_declining_option_stays_unanswered() {
+    // Arrange
+    let mut question = approval_question("cargo fetch");
+    question
+        .options
+        .retain(|option| SandboxEscapeScope::from_answer(option).is_some());
+    let asking = Session {
+        questions: vec![
+            QuestionItem::with_options("Which?", vec!["Option A".to_string()]),
+            question.clone(),
+        ],
+        ..session(SessionStatus::Question, &[])
+    };
+
+    // Act
+    let answers = automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new());
+
+    // Assert
+    assert_eq!(question.options.len(), 2);
+    assert_eq!(answers, None);
+}
+
+#[test]
+fn a_declined_command_asked_again_stays_unanswered_while_another_is_declined() {
+    // Arrange
+    let asking = |questions: Vec<QuestionItem>| Session {
+        questions,
+        ..session(SessionStatus::Question, &[])
+    };
+    let first_round = asking(vec![
+        approval_question("cargo fetch"),
+        approval_question("cargo fetch"),
+    ]);
+    let other_command = asking(vec![approval_question("npm install")]);
+    let repeated = asking(vec![
+        QuestionItem::with_options("Which?", vec!["Option A".to_string()]),
+        SandboxEscapeRequest::new("cargo fetch", "It still needs the network.")
+            .expect("request")
+            .question(),
+    ]);
+    let mut declined = BTreeSet::new();
+
+    // Act
+    let first = automatic_answers(QuestionPolicy::First, &first_round, &mut declined);
+    let other = automatic_answers(QuestionPolicy::First, &other_command, &mut declined);
+    let again = automatic_answers(QuestionPolicy::First, &repeated, &mut declined);
+
+    // Assert
+    let first = first.expect("first round");
+    assert_eq!(first.len(), 2);
+    assert!(
+        first
+            .iter()
+            .all(|answer| answer.answer == "Keep it in the sandbox")
+    );
+    let other = other.expect("another command");
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].answer, "Keep it in the sandbox");
+    assert_eq!(again, None);
+    assert_eq!(
+        declined,
+        BTreeSet::from(["cargo fetch".to_string(), "npm install".to_string()])
+    );
+}
+
+#[test]
+fn mixed_questions_take_first_options_except_for_approvals() {
+    // Arrange
+    let asking = Session {
+        questions: vec![
+            QuestionItem::with_options(
+                "Which?",
+                vec!["Option A".to_string(), "Option B".to_string()],
+            ),
+            approval_question("cargo fetch"),
+            QuestionItem::with_options(
+                "Run outside the sandbox?",
+                vec!["Run it outside the sandbox".to_string(), "No".to_string()],
+            ),
+            approval_question("npm install"),
+        ],
+        ..session(SessionStatus::Question, &[])
+    };
+
+    // Act
+    let answers =
+        automatic_answers(QuestionPolicy::First, &asking, &mut BTreeSet::new()).expect("answers");
+
+    // Assert
+    let chosen: Vec<&str> = answers
+        .iter()
+        .map(|answer| answer.answer.as_str())
+        .collect();
+    assert_eq!(
+        chosen,
+        [
+            "Option A",
+            "Keep it in the sandbox",
+            "Run it outside the sandbox",
+            "Keep it in the sandbox",
+        ]
+    );
+    assert!(answers.iter().all(|answer| {
+        SandboxEscapeRequest::from_question(&answer.question).is_none()
+            || SandboxEscapeScope::from_answer(&answer.answer).is_none()
+    }));
 }
 
 #[test]

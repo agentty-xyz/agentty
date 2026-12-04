@@ -30,7 +30,7 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
 | `--prompt TEXT`, `--prompt-file FILE` | First message; give exactly one.                                                            |
 | `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                             |
 | `--effort LEVEL`                      | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`.                               |
-| `--answer-questions first\|fail`      | Answer each question with its first option, or stop (default).                              |
+| `--answer-questions first\|fail`      | Answer each question with its first option, keeping the sandbox, or stop (default).         |
 | `--json-out FILE`                     | Write a JSON summary of the run.                                                            |
 | `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/workflow.md#telemetry). |
 
@@ -43,6 +43,12 @@ in:
 agentty run --project ~/code/app --agent claude --model claude-sonnet-5-5 \
   --prompt "Add a --verbose flag and a test for it"
 ```
+
+With `--answer-questions first`, the question that asks to run a command outside the
+sandbox is answered with its declining option, so the command stays in the sandbox. If
+that question offers no declining option, or asks again for a command the run already
+declined, the run leaves it unanswered and exits with code `5`. Every other question,
+including a confirmation the model writes itself, takes its first option.
 
 A model the agent does not offer stops the run and lists the ones it does. Prompts,
 answers, workflow notices, and progress lines stream to standard output as the session
