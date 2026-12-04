@@ -32,6 +32,7 @@ use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::domain::session::{SessionId, Status};
+use crate::domain::session_message::SessionMessageKind;
 use crate::infra::db::AppRepositories;
 use crate::infra::fs;
 use crate::test_support::session_usage_by_purpose;
@@ -332,6 +333,113 @@ async fn test_apply_turn_result_persists_harness_turn_report_and_usage() {
             7
         )]
     );
+}
+
+#[tokio::test]
+/// A Harness turn answered from its record returns no report: its answer
+/// joins the transcript only when the earlier execution did not add it, and
+/// no report is stored a second time. An equal answer to an earlier prompt,
+/// and the reportless answer of any other backend, never count as added.
+async fn test_apply_turn_result_adds_a_recorded_harness_answer_only_once() {
+    let harness = AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13);
+    let other_backend = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
+    for (session_agent, later_prompt, answer, expected_answers) in [
+        (harness, None, "Done.", 1),
+        (harness, None, "Done again.", 2),
+        (harness, Some(SessionMessageKind::UserPrompt), "Done.", 2),
+        (harness, Some(SessionMessageKind::AgentPrompt), "Done.", 2),
+        (other_backend, None, "Done.", 2),
+    ] {
+        // Arrange
+        let base_dir = tempdir().expect("failed to create temp dir");
+        let (db, pool) = AppRepositories::in_memory_with_pool()
+            .await
+            .expect("db should open");
+        insert_in_progress_test_session(&db).await;
+        let mut mock_git_client = MockGitClient::new();
+        mock_git_client
+            .expect_is_worktree_clean()
+            .times(1)
+            .returning(|_| Box::pin(async { Ok(true) }));
+        let transcript = empty_transcript();
+        transcript
+            .lock()
+            .expect("transcript")
+            .append_message(SessionMessageKind::AssistantAnswer, "Done.");
+        if let Some(kind) = later_prompt {
+            transcript
+                .lock()
+                .expect("transcript")
+                .append_message(kind, "Next task");
+        }
+        let context = SessionWorkerContext {
+            app_event_tx: mpsc::unbounded_channel().0,
+            available_agent_kinds: Arc::from(AgentKind::ALL),
+            graph_activity: GraphActivityRegistry::default(),
+            orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+            harness_models: HarnessModels::default(),
+            branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
+            cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
+            cargo_cache: CargoCacheWarmer::default(),
+            session_commands: accepting_session_commands(),
+            session_run: SessionRunClient::from_channel(
+                "sess1".to_string(),
+                Arc::new(MockAgentChannel::new()),
+            ),
+            child_pid: Arc::new(Mutex::new(None)),
+            clock: Arc::new(crate::infra::clock::RealClock),
+            db: db.clone(),
+            agentty_root: base_dir.path().to_path_buf(),
+            folder: base_dir.path().to_path_buf(),
+            fs_client: Arc::new(fs::MockFsClient::new()),
+            git_client: Arc::new(mock_git_client),
+            transcript: Arc::clone(&transcript),
+            queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
+            session_update_versions: Arc::default(),
+            session_id: "sess1".into(),
+            session_agent,
+            status: Arc::new(Mutex::new(Status::InProgress)),
+        };
+        let turn_result = Ok(TurnResult {
+            assistant_message: AgentResponse {
+                graph_directives: Vec::new(),
+                notes: Vec::new(),
+                answer: answer.to_string(),
+                questions: Vec::new(),
+                review_comment_outcomes: Vec::new(),
+            },
+            context_reset: false,
+            harness_report: None,
+            provider_conversation_id: None,
+            usage: TurnUsage::default(),
+        });
+        let turn_metadata = TurnMetadata {
+            session_agent,
+            ..default_turn_metadata()
+        };
+
+        // Act
+        apply_worker_turn_result(&context, turn_metadata, turn_result)
+            .await
+            .expect("turn result should succeed");
+        let reports: Vec<(String,)> =
+            sqlx::query_as("SELECT report FROM harness_turn_report WHERE session_id = 'sess1'")
+                .fetch_all(&pool)
+                .await
+                .expect("reports should load");
+
+        // Assert
+        let answers = transcript
+            .lock()
+            .expect("transcript")
+            .messages()
+            .iter()
+            .filter(|message| message.kind == SessionMessageKind::AssistantAnswer)
+            .count();
+        assert_eq!(answers, expected_answers, "{answer}");
+        assert_eq!(reports, []);
+    }
 }
 
 #[tokio::test]

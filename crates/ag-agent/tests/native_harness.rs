@@ -326,6 +326,247 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     );
 }
 
+/// Builds a session turn request for `prompt` that its host named
+/// `host_request_id`.
+fn named_turn(folder: &Path, prompt: &str, host_request_id: &str) -> TurnRequest {
+    let mut request = turn_request(folder, MUSE_MODEL, prompt);
+    request.continuation =
+        TurnContinuation::fresh().with_host_request_id(Some(host_request_id.to_string()));
+
+    request
+}
+
+#[tokio::test]
+async fn turn_sent_again_under_its_host_request_id_gets_the_recorded_answer_without_a_model_request()
+ {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "First question", answer("First answer"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let turn =
+        |host_request_id: &str| named_turn(worktree.path(), "First question", host_request_id);
+
+    // Act
+    let (first, _) = run_turn(&channel, "session-a", turn("operation-a:0")).await;
+    let first = first.expect("first turn should succeed");
+    let requests_after_first = chat_requests(&server).await.len();
+    let (again, again_events) = run_turn(&channel, "session-a", turn("operation-a:0")).await;
+    let again = again.expect("the turn sent again should succeed");
+    let requests_after_again = chat_requests(&server).await.len();
+    // The host died after the turn was recorded and before it read the
+    // reply: a new process opens the session's store and sends the turn
+    // again.
+    drop(channel);
+    let restarted = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let (after_restart, _) = run_turn(&restarted, "session-a", turn("operation-a:0")).await;
+    let after_restart = after_restart.expect("the turn sent after a restart should succeed");
+    let requests_after_restart = chat_requests(&server).await.len();
+    // Another operation, and another session, run the same prompt anew.
+    let (new_operation, _) = run_turn(&restarted, "session-a", turn("operation-b:0")).await;
+    let (other_session, _) = run_turn(&restarted, "session-b", turn("operation-a:0")).await;
+
+    // Assert
+    assert_eq!(first.assistant_message.answer, "First answer");
+    assert_eq!(
+        (first.usage.input_tokens(), first.usage.output_tokens()),
+        (30, 7)
+    );
+    assert_eq!(
+        (
+            requests_after_first,
+            requests_after_again,
+            requests_after_restart
+        ),
+        (1, 1, 1)
+    );
+    for repeated in [&again, &after_restart] {
+        assert_eq!(repeated.assistant_message, first.assistant_message);
+        assert_eq!(
+            repeated.provider_conversation_id,
+            first.provider_conversation_id
+        );
+        // Nothing was spent again, and the host already stored the report.
+        assert_eq!(repeated.usage, ag_contracts::TurnUsage::default());
+        assert_eq!(repeated.harness_report, None);
+    }
+    assert!(first.harness_report.is_some());
+    assert!(
+        !again_events
+            .iter()
+            .any(|event| matches!(event, TurnEvent::UsageUpdated(_)))
+    );
+    assert_eq!(
+        new_operation
+            .expect("a new operation should run")
+            .usage
+            .output_tokens(),
+        7
+    );
+    assert_eq!(
+        other_session
+            .expect("another session should run")
+            .usage
+            .output_tokens(),
+        7
+    );
+    assert_eq!(chat_requests(&server).await.len(), 3);
+    let transcript = config
+        .session_transcript("session-a")
+        .await
+        .expect("transcript");
+    assert_eq!(transcript.len(), 2);
+}
+
+#[tokio::test]
+async fn turn_sent_again_after_the_session_moved_on_asks_the_model_again() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Later question", answer("Later answer"), 1).await;
+    respond(&server, "First question", answer("First answer"), 2).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let first_turn = || named_turn(worktree.path(), "First question", "operation-a:0");
+    let (first, _) = run_turn(&channel, "session-a", first_turn()).await;
+    let (later, _) = run_turn(
+        &channel,
+        "session-a",
+        turn_request(worktree.path(), MUSE_MODEL, "Later question"),
+    )
+    .await;
+    let requests_before = chat_requests(&server).await.len();
+
+    // Act
+    let (again, _) = run_turn(&channel, "session-a", first_turn()).await;
+    let requests_after_again = chat_requests(&server).await.len();
+    let (once_more, _) = run_turn(&channel, "session-a", first_turn()).await;
+
+    // Assert
+    assert!(first.is_ok() && later.is_ok());
+    let again = again.expect("the turn sent again should run");
+    // The model saw the later conversation with the message sent again.
+    let bodies = request_bodies(&server).await;
+    assert_eq!((requests_before, requests_after_again), (2, 3));
+    assert!(bodies[2].contains("Later answer"));
+    assert_eq!(again.usage.output_tokens(), 7);
+    assert!(again.harness_report.is_some());
+    // That run is now the session's newest turn, so it answers a repeat.
+    let once_more = once_more.expect("the repeated turn should succeed");
+    assert_eq!(once_more.assistant_message, again.assistant_message);
+    assert_eq!(once_more.harness_report, None);
+    assert_eq!(chat_requests(&server).await.len(), 3);
+}
+
+#[tokio::test]
+async fn turn_sent_again_from_a_changed_command_environment_asks_the_model_again() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "First question", answer("First answer"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let turn = || named_turn(worktree.path(), "First question", "operation-a:0");
+    let channel = create_agent_channel(
+        AgentKind::Harness,
+        None,
+        Some(&config(data_root.path(), environment(&server))),
+    );
+    let (first, _) = run_turn(&channel, "session-a", turn()).await;
+    drop(channel);
+    // The host restarts from a shell that exports one more variable, which
+    // the session's commands would receive.
+    let mut restarted_environment = environment(&server);
+    restarted_environment.insert("TMUX".to_string(), "/tmp/tmux-501/default,1,0".to_string());
+    let restarted = create_agent_channel(
+        AgentKind::Harness,
+        None,
+        Some(&config(data_root.path(), restarted_environment)),
+    );
+
+    // Act
+    let (again, _) = run_turn(&restarted, "session-a", turn()).await;
+    let requests_after_again = chat_requests(&server).await.len();
+    let (once_more, _) = run_turn(&restarted, "session-a", turn()).await;
+
+    // Assert: the recorded request names its command environment, so the
+    // changed one is a new attempt, which then answers its own repeat.
+    assert!(first.is_ok());
+    assert_eq!(
+        again
+            .expect("the turn sent again should run")
+            .usage
+            .output_tokens(),
+        7
+    );
+    assert_eq!(requests_after_again, 2);
+    assert_eq!(
+        once_more
+            .expect("the repeated turn should succeed")
+            .harness_report,
+        None
+    );
+    assert_eq!(chat_requests(&server).await.len(), 2);
+}
+
+#[tokio::test]
+async fn turn_named_after_a_failed_or_a_different_turn_runs_as_the_next_attempt() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("First question"))
+        .respond_with(ResponseTemplate::new(400))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    // The edited turn's request replays the first question as history.
+    respond(&server, "Edited question", answer("Edited answer"), 1).await;
+    respond(&server, "First question", answer("First answer"), 2).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let turn = |prompt: &str| named_turn(worktree.path(), prompt, "operation-a:0");
+
+    // Act
+    let (failed, _) = run_turn(&channel, "session-a", turn("First question")).await;
+    let requests_after_failure = chat_requests(&server).await.len();
+    let (claimed_again, _) = run_turn(&channel, "session-a", turn("First question")).await;
+    let requests_after_claim = chat_requests(&server).await.len();
+    let (edited, _) = run_turn(&channel, "session-a", turn("Edited question")).await;
+    let requests_after_edit = chat_requests(&server).await.len();
+    let (edited_again, _) = run_turn(&channel, "session-a", turn("Edited question")).await;
+
+    // Assert
+    assert!(failed.is_err(), "the refused request should fail the turn");
+    assert_eq!(
+        claimed_again
+            .expect("the failed turn should run again")
+            .assistant_message
+            .answer,
+        "First answer"
+    );
+    let edited = edited.expect("the edited turn should run");
+    assert_eq!(edited.assistant_message.answer, "Edited answer");
+    assert_eq!(edited.usage.output_tokens(), 7);
+    let edited_again = edited_again.expect("the edited turn sent again should succeed");
+    assert_eq!(edited_again.assistant_message, edited.assistant_message);
+    assert_eq!(edited_again.usage, ag_contracts::TurnUsage::default());
+    assert_eq!(
+        (
+            requests_after_failure,
+            requests_after_claim,
+            requests_after_edit,
+            chat_requests(&server).await.len()
+        ),
+        (1, 2, 3, 3)
+    );
+}
+
 /// Returns a terminal structured answer asking one clarification question.
 fn question(text: &str, options: &[&str]) -> ResponseTemplate {
     let content = json!({

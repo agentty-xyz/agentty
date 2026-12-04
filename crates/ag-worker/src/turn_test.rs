@@ -155,6 +155,84 @@ async fn agent_runs_pass_their_identity_to_provider_operations() {
 }
 
 #[tokio::test]
+async fn turns_of_an_executing_operation_carry_its_numbered_host_request_ids() {
+    // Arrange
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut channel = MockAgentChannel::new();
+    channel.expect_run_turn().times(5).returning({
+        let observed = Arc::clone(&observed);
+        move |_, request, _| {
+            observed
+                .lock()
+                .expect("observed IDs")
+                .push(request.continuation.host_request_id().map(str::to_string));
+
+            Box::pin(async { Ok(completed_turn()) })
+        }
+    });
+    let client = SessionRunClient::from_channel("session".into(), Arc::new(channel));
+    let submit = || async {
+        client
+            .submit(
+                request(),
+                mpsc::unbounded_channel().0,
+                CancellationToken::new(),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    let execute = |operation_id: &'static str, turns: usize| {
+        let submit = &submit;
+        async move {
+            let mut store = crate::MockOperationRepository::<String>::new();
+            store
+                .expect_mark_session_operation_done()
+                .once()
+                .returning(|_| Ok(()));
+
+            crate::execute(
+                &store,
+                &crate::HeartbeatClock,
+                operation_id,
+                async {
+                    for _ in 0..turns {
+                        submit().await?;
+                    }
+
+                    Ok::<(), String>(())
+                },
+                |_| false,
+                |_| {},
+            )
+            .await
+        }
+    };
+
+    // Act
+    let outside = submit().await;
+    let first = execute("operation-a", 2).await;
+    let other = execute("operation-b", 1).await;
+    let executed_again = execute("operation-a", 1).await;
+
+    // Assert
+    assert_eq!(
+        (outside, first, other, executed_again),
+        (Ok(()), Ok(()), Ok(()), Ok(()))
+    );
+    assert_eq!(
+        *observed.lock().expect("observed IDs"),
+        [
+            None,
+            Some("operation-a:0".to_string()),
+            Some("operation-a:1".to_string()),
+            Some("operation-b:0".to_string()),
+            Some("operation-a:0".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn returns_runtime_output_and_errors() {
     // Arrange
     let mut channel = MockAgentChannel::new();

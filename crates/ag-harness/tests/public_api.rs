@@ -2312,6 +2312,86 @@ async fn image_host_requests_conflict_on_changed_content() -> Result<(), Box<dyn
     Ok(())
 }
 
+#[tokio::test]
+async fn durable_run_repeating_its_host_id_returns_the_recorded_outcome()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let calls = Arc::new(Mutex::new(0));
+    let model = || ImageEchoModel {
+        calls: Arc::clone(&calls),
+        messages: Arc::default(),
+    };
+    let harness = Harness::new(model(), unbounded_context_budget())
+        .store(Arc::new(MemoryStore::new()))
+        .execution_identity(ExecutionIdentity::new("echo", "1").expect("identity"));
+    let session = harness
+        .session("host-runs", extraction_schema()?)
+        .create()
+        .await?;
+    let unidentified = Harness::new(model(), unbounded_context_budget())
+        .store(Arc::new(MemoryStore::new()))
+        .session("host-runs", extraction_schema()?)
+        .create()
+        .await?;
+
+    // Act
+    let first = session.run(RunRequest::new("one").host_id("job")).await;
+    // A second caller, such as a restarted host, resumes the stored session.
+    let (events, retried) = harness
+        .resume("host-runs")
+        .await?
+        .run(RunRequest::new("one").host_id("job"))
+        .into_parts();
+    let retried = retried.outcome().await;
+    let changed = session.run(RunRequest::new("two").host_id("job")).await;
+    let next = session.run(RunRequest::new("two").host_id("next")).await;
+    let stateless = harness
+        .run(
+            RunRequest::new("one")
+                .host_id("job")
+                .output(extraction_schema()?),
+        )
+        .await;
+    let refused = unidentified
+        .run(RunRequest::new("one").host_id("job"))
+        .await;
+
+    // Assert
+    let first_output = first.result?;
+    assert_eq!(first_output, RunOutput::Json(json!({"name": "one"})));
+    assert_eq!(retried.result?, first_output);
+    assert_eq!(retried.usage, first.usage);
+    assert_eq!(
+        retried.report.model_requests().len(),
+        first.report.model_requests().len()
+    );
+    drop(events);
+    assert!(matches!(
+        changed
+            .result
+            .expect_err("a changed request must conflict")
+            .get_ref()
+            .downcast_ref::<SessionError>(),
+        Some(SessionError::HostTurnConflict)
+    ));
+    assert_eq!(next.result?, RunOutput::Json(json!({"name": "two"})));
+    assert_eq!(stateless.result?, first_output);
+    assert_eq!(
+        refused
+            .result
+            .expect_err("a host ID needs an execution identity")
+            .kind(),
+        ErrorKind::Config
+    );
+    assert_eq!(
+        *calls.lock().expect("calls"),
+        3,
+        "only the first durable run of each host ID and the stateless run call the model"
+    );
+
+    Ok(())
+}
+
 /// Drives one `bash` call and records the tools advertised on each request.
 struct BashDrivingModel {
     advertised: Arc<Mutex<Vec<Vec<ToolDefinition>>>>,

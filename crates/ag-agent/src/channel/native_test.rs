@@ -7,8 +7,46 @@ use ag_protocol::ProtocolRequestProfile;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::{BootstrapMarker, LoadedHistory, finished_response, input_digest};
+use super::{
+    BootstrapMarker, HOST_ID_MAX_BYTES, LoadedHistory, attempt_host_id, finished_response,
+    input_digest,
+};
 use crate::agent::instruction_bootstrap_key;
+
+#[test]
+fn each_attempt_of_a_named_turn_gets_its_own_harness_host_id() {
+    // Arrange
+    let longest = "x".repeat(HOST_ID_MAX_BYTES);
+    let too_long = "x".repeat(HOST_ID_MAX_BYTES + 1);
+
+    // Act
+    let ids = [
+        attempt_host_id(Some("operation:0"), 0),
+        attempt_host_id(Some("operation:0"), 1),
+        attempt_host_id(Some("operation:0"), 12),
+        attempt_host_id(Some(&longest), 0),
+    ];
+    let unnamed = [
+        attempt_host_id(None, 0),
+        attempt_host_id(None, 3),
+        attempt_host_id(Some(" "), 0),
+        attempt_host_id(Some(&too_long), 0),
+        // A later attempt's number no longer fits.
+        attempt_host_id(Some(&longest), 1),
+    ];
+
+    // Assert
+    assert_eq!(
+        ids,
+        [
+            Some("operation:0".to_string()),
+            Some("operation:0~1".to_string()),
+            Some("operation:0~12".to_string()),
+            Some(longest),
+        ]
+    );
+    assert_eq!(unnamed, [None, None, None, None, None]);
+}
 
 #[test]
 fn only_a_turn_whose_output_is_no_response_sends_its_report_as_an_event() {

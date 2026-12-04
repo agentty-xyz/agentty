@@ -161,6 +161,7 @@ pub enum AgentDefinitionPromptUpdate {
 /// [`TurnRequest`] while allowing CLI channels to consume only replay text.
 #[derive(Clone, Debug)]
 pub struct TurnContinuation {
+    host_request_id: Option<String>,
     kind: TurnContinuationKind,
     usage_checkpoint: Option<String>,
 }
@@ -170,6 +171,7 @@ impl TurnContinuation {
     #[must_use]
     pub fn fresh() -> Self {
         Self {
+            host_request_id: None,
             kind: TurnContinuationKind::Fresh,
             usage_checkpoint: None,
         }
@@ -179,9 +181,33 @@ impl TurnContinuation {
     #[must_use]
     pub fn replaying(replay_transcript: String) -> Self {
         Self {
+            host_request_id: None,
             kind: TurnContinuationKind::Replay { replay_transcript },
             usage_checkpoint: None,
         }
+    }
+
+    /// Names this turn within the host operation that submits it, so a turn
+    /// sent again under the same ID continues the first one instead of
+    /// starting over.
+    ///
+    /// The run worker assigns the ID from the persisted operation the turn
+    /// runs under; application callers leave it unset. An in-process harness
+    /// turn answers a repeated ID with the outcome it recorded for the same
+    /// request, without asking the model again. Other agents keep no such
+    /// record and ignore it.
+    #[must_use]
+    pub fn with_host_request_id(mut self, host_request_id: Option<String>) -> Self {
+        self.host_request_id = host_request_id;
+
+        self
+    }
+
+    /// Returns the ID of this turn within its host operation, when the run
+    /// worker assigned one.
+    #[must_use]
+    pub fn host_request_id(&self) -> Option<&str> {
+        self.host_request_id.as_deref()
     }
 
     /// Carries the totals of the [`crate::TurnUsage::checkpoint`] the
@@ -211,6 +237,7 @@ impl TurnContinuation {
         replay_transcript: Option<String>,
     ) -> Self {
         Self {
+            host_request_id: None,
             kind: TurnContinuationKind::Provider {
                 live_transcript,
                 persisted_instruction_conversation_id,

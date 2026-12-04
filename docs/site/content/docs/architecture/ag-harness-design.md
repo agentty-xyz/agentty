@@ -224,7 +224,8 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 - Each turn records its effective options, comparison identity, and model provenance
   before execution. Write and command intents persist before their effects.
 - `host_id`/`recover` bind host-assigned request IDs to a fingerprint of the effective
-  request, so matching retries return recorded outcomes instead of executing again.
+  request, so matching retries of a turn or a durable run return recorded outcomes
+  instead of executing again.
 - `switch_model` selects another registration for an idle session. It refuses only
   history the target cannot replay (tools or images it lacks); stored turns stay native,
   and requests replay another reasoning family's reasoning (all `OpenAI` Responses
@@ -642,14 +643,26 @@ sessions start on a harness model only once its provider is configured.
   session's own model.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
   settled worktree.
+- Each session turn runs under a host request ID: the ID of the Agentty operation that
+  submits it and the turn's position in that operation, which the run worker assigns. A
+  turn sent again under the same ID, as when a failed or canceled operation is claimed
+  again after its reply was lost, gets the recorded answer with no model request, no
+  usage, and no report, and Agentty adds the answer to its transcript only when it is
+  not there yet. The record answers only while its turn is the session's newest: once
+  the session ran another turn, the turn sent again asks the model. An ID whose turn
+  failed, was interrupted, or recorded a different request also runs as the operation's
+  next attempt, under the ID with the attempt's number. Two cases count as a different
+  request and so ask the model again: the recorded request names every variable its
+  commands receive, so a host restarted from a shell that exports one more or one fewer
+  variable no longer matches it; and a turn that carried the full session contract is
+  sent again without it once Agentty stored that turn's conversation marker. Utility
+  runs keep no session and carry no ID.
 - Deterministic `FeatureTest` coverage uses a scripted provider.
 
 ## Next iterations
 
-Planned: Agentty pinning the harness's comparison base to the session's base commit and
-Agentty passing the harness's idempotent host request IDs for its operations. The
-harness already provides the comparison base and host request IDs; Agentty does not use
-them yet.
+Planned: Agentty pinning the harness's comparison base to the session's base commit. The
+harness already provides the comparison base; Agentty does not use it yet.
 
 ### Proposed: Agentty as the meta-harness
 

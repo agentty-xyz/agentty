@@ -4632,6 +4632,7 @@ pub fn ag_harness::RunRequest::bash(self, ag_harness::bash::BashConfig) -> Self
 pub fn ag_harness::RunRequest::budget(self, alloc::rcs::arc::Arc<dyn ag_harness::budget::BudgetLedger>) -> Self
 pub fn ag_harness::RunRequest::comparison_base(self, ag_harness::ComparisonBase) -> Self
 pub fn ag_harness::RunRequest::generation(self, ag_harness::GenerationParams) -> Self
+pub fn ag_harness::RunRequest::host_id(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::RunRequest::instructions(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::RunRequest::limits(self, ag_harness::RunLimits) -> Self
 pub fn ag_harness::RunRequest::new(impl core::convert::Into<ag_harness::TurnInput>) -> Self
