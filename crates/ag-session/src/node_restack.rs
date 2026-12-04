@@ -54,6 +54,14 @@ pub enum RestackBase {
     /// The branch of another node worktree, whose facts come before this
     /// one's.
     Node(TaskWorktreeId),
+    /// The branch of another node worktree whose pull request merged, which
+    /// may be gone itself: only its merge matters.
+    MergedNode {
+        /// The node worktree whose pull request merged.
+        below: TaskWorktreeId,
+        /// Where it merged.
+        merge: RestackMerge,
+    },
 }
 
 /// The branch a node's pull request merged into.
@@ -82,6 +90,9 @@ pub enum RestackCause {
 /// One node branch to rebase.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RestackPlan {
+    /// The node worktree the branch was built on, when that is another
+    /// node's: the one whose pull request merged or pushed again.
+    pub below: Option<TaskWorktreeId>,
     /// Why the branch moves.
     pub cause: RestackCause,
     /// The commit the branch is built on now, which the rebase leaves
@@ -104,7 +115,8 @@ pub struct RestackPlan {
 /// the user added locally is never rebased. Then:
 ///
 /// - built on a node whose pull request merged, it moves onto the remote tip of
-///   the branch that pull request merged into, once fetched;
+///   the branch that pull request merged into, once fetched, whether or not
+///   that node's worktree is still listed;
 /// - built on a node that pushed another commit than its base commit, it moves
 ///   onto that pushed commit;
 /// - built on a branch of the repository, it moves onto the branch's remote tip
@@ -201,6 +213,18 @@ pub fn restack_conflict_key(onto_commit: &str) -> String {
     format!("{RESTACK_CONFLICT_KEY_PREFIX}{onto_commit}")
 }
 
+/// What every key [`retargeted_key`] makes starts with.
+pub const RETARGETED_KEY_PREFIX: &str = "retargeted:";
+
+/// The key a node pull request's follow-up ledger keeps once its target
+/// branch was read, and changed when it was not the branch the worktree
+/// moved onto, with the commit that move left the worktree built on, so the
+/// host does not read it again.
+#[must_use]
+pub fn retargeted_key(base_commit: &str) -> String {
+    format!("{RETARGETED_KEY_PREFIX}{base_commit}")
+}
+
 /// What the chat and the node's record say once the rebase of node `node`
 /// onto `onto_ref` stopped for conflicts in `files` files, and the branch
 /// stayed where it was.
@@ -246,7 +270,7 @@ fn plan_restack(
         return None;
     }
 
-    let (cause, onto_commit, onto_ref) = match &facts.base {
+    let (below, cause, onto_commit, onto_ref) = match &facts.base {
         RestackBase::Branch {
             branch,
             has_conflict,
@@ -254,30 +278,35 @@ fn plan_restack(
         } => {
             let remote_tip = remote_tip.as_ref().filter(|_| *has_conflict)?;
 
-            (RestackCause::TrunkConflict, remote_tip, branch)
+            (None, RestackCause::TrunkConflict, remote_tip, branch)
         }
         RestackBase::Node(below) => {
             let below_facts = seen.get(below)?;
-
-            match &below_facts.merged_into {
-                Some(merge) => (
-                    RestackCause::BaseMerged,
-                    merge.remote_tip.as_ref()?,
-                    &merge.branch,
-                ),
-                None => (
-                    RestackCause::BaseAmended,
-                    below_facts.pushed_commit.as_ref()?,
-                    &below_facts.branch,
-                ),
+            // A merged node's dependents move by [`RestackBase::MergedNode`].
+            if below_facts.merged_into.is_some() {
+                return None;
             }
+
+            (
+                Some(below),
+                RestackCause::BaseAmended,
+                below_facts.pushed_commit.as_ref()?,
+                &below_facts.branch,
+            )
         }
+        RestackBase::MergedNode { below, merge } => (
+            Some(below),
+            RestackCause::BaseMerged,
+            merge.remote_tip.as_ref()?,
+            &merge.branch,
+        ),
     };
     if *onto_commit == facts.base_commit {
         return None;
     }
 
     Some(RestackPlan {
+        below: below.cloned(),
         cause,
         from_base: facts.base_commit.clone(),
         onto_commit: onto_commit.clone(),

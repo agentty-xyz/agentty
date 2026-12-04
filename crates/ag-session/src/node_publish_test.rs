@@ -550,6 +550,10 @@ fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
         github.worktree_removed(),
         ready_gitlab.worktree_removed(),
         NodePullRequestNotice::not_published("api", "pushing its branch failed"),
+        github.rebased_after_merge("ui", "main"),
+        ready_gitlab.rebased_after_merge("ui", "main"),
+        github.retarget_failed("main"),
+        ready_gitlab.retarget_failed("main"),
     ];
 
     // Assert
@@ -570,6 +574,12 @@ fn each_notice_prints_the_stored_display_id_with_its_forges_noun() {
             "Removed the worktree of node \"api\": draft #12 was merged",
             "Removed the worktree of node \"api\": merge request !12 was merged",
             "Node \"api\" was not published: pushing its branch failed",
+            "Rebased node \"ui\" onto main after draft #12 merged",
+            "Rebased node \"ui\" onto main after merge request !12 merged",
+            "Could not change the base of draft #12 of node \"api\" to main: its branch was \
+             rebased onto it, but the draft keeps its old base.",
+            "Could not change the base of merge request !12 of node \"api\" to main: its branch \
+             was rebased onto it, but the merge request keeps its old base.",
         ]
     );
 }
