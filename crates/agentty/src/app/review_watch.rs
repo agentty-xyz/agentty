@@ -32,6 +32,7 @@ use crate::infra::db::{AppRepositories, SessionReviewWatchRow};
 use crate::presentation::app_mode::{
     AppMode, ConfirmationIntent, ConfirmationViewMode, ReviewCommentSelection,
 };
+use crate::presentation::remote_confirmation::RemoteConfirmedAction;
 
 /// Checked-in prompt template submitted when watched checks fail.
 const FIX_FAILED_CHECKS_PROMPT_TEMPLATE: &str =
@@ -133,6 +134,16 @@ impl App {
         is_branch_pushed: bool,
     ) {
         let session_id = restore_view.session_id.clone();
+        let publish = RemoteConfirmedAction::PublishReviewRequest {
+            is_branch_pushed,
+            remote_branch_name: remote_branch_name.clone(),
+        };
+        if !self
+            .confirm_remote_before(&restore_view, &session_id, publish)
+            .await
+        {
+            return;
+        }
         if is_branch_pushed || self.review_watch.is_watched(&session_id) {
             self.start_review_request_publish(restore_view, &session_id, remote_branch_name)
                 .await;

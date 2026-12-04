@@ -61,11 +61,16 @@ const HARNESS_PROVIDER_ENV: [(&str, &str); 16] = [
     ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
 ];
 
-/// Git variables every scenario starts with. The host's system Git
+/// Host variables every scenario starts with. The host's system Git
 /// configuration can name a credential helper, such as the macOS keychain
 /// one, that the temporary `HOME` cannot reach; skipping it keeps a scenario
-/// from asking the host to store a fixture remote's credentials.
-const HOST_GIT_ENV: [(&str, &str); 1] = [("GIT_CONFIG_NOSYSTEM", "1")];
+/// from asking the host to store a fixture remote's credentials. A user's
+/// `GH_HOST` names another host, which the `gh` stand-ins refuse to run
+/// with: Agentty names the remote's host for every call itself.
+const HOST_ENV: [(&str, &str); 2] = [
+    ("GH_HOST", "hijacked.example"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+];
 
 /// Isolated test environment carrying `agentty_root` and `workdir` paths.
 ///
@@ -258,7 +263,7 @@ impl BuilderEnv {
         terminal_cols: u16,
         terminal_rows: u16,
     ) -> PtySessionBuilder {
-        HARNESS_PROVIDER_ENV.iter().chain(&HOST_GIT_ENV).fold(
+        HARNESS_PROVIDER_ENV.iter().chain(&HOST_ENV).fold(
             PtySessionBuilder::new(binary)
                 .size(terminal_cols, terminal_rows)
                 .env("AGENTTY_ROOT", self.agentty_root.to_string_lossy())
@@ -378,7 +383,7 @@ impl BuilderEnv {
         pairs.extend(
             HARNESS_PROVIDER_ENV
                 .iter()
-                .chain(&HOST_GIT_ENV)
+                .chain(&HOST_ENV)
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
         );
 
@@ -1874,6 +1879,18 @@ pub(crate) fn decline_review_watch_before_publish() -> Journey {
         .with_description("Decline watching the review request before it is published")
         .step(Step::wait_for_text("Auto-resolve checks", 5000))
         .step(Step::press_key("n"))
+}
+
+/// Confirm the remote the first publish of a project asks about, using the
+/// addresses the session recorded.
+pub(crate) fn confirm_remote_before_publish() -> Journey {
+    Journey::new("confirm_remote_before_publish")
+        .with_description("Confirm the remote the session publishes to")
+        .step(Step::wait_for_text(
+            "Confirm where this project publishes",
+            5000,
+        ))
+        .step(Step::press_key("y"))
 }
 
 /// Press `q` and wait for the Sessions list to render.

@@ -1562,6 +1562,39 @@ fn render_mode_overlay_renders_publish_input() {
 }
 
 #[test]
+fn render_mode_overlay_renders_remote_confirmation() {
+    // Arrange
+    let address = "https://example.com/team/repo.git".to_string();
+    let mode = AppMode::RemoteConfirmation {
+        confirmation: Box::new(
+            crate::presentation::remote_confirmation::RemoteConfirmation::new(
+                "session-remote".into(),
+                (
+                    Some(ag_git::RemoteAddresses {
+                        fetch_url: address.clone(),
+                        push_urls: vec![address],
+                    }),
+                    None,
+                ),
+                false,
+                crate::presentation::remote_confirmation::RemoteConfirmedAction::Sync,
+            ),
+        ),
+        restore_view: ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "session-remote".into(),
+        },
+    };
+
+    // Act
+    let (_, text) = render_list_backed_mode(&mode);
+
+    // Assert
+    assert!(text.contains("Confirm where this project publishes"));
+    assert!(text.contains("https://example.com/team/repo.git"));
+}
+
+#[test]
 fn render_mode_overlay_previews_diff_comments_only_while_confirming_exit() {
     // Arrange
     let mut line_comments = DiffLineComments::default();

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET remote_confirmed_at = ?\nWHERE id = ? AND project_id IS NOT NULL AND remote_fetch_url = ? AND remote_push_urls = ?\nRETURNING project_id AS \"project_id!\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fbf86288ba05fa89c489b42c79ffe07afbb8b7cc49f3c3f0c7f5a36f29f5e67c"
+}

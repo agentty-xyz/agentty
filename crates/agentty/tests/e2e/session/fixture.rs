@@ -276,16 +276,29 @@ done"#;
 /// Shell lines for a forge CLI stand-in that refuse to run unless the host
 /// started it as it must: in an empty directory of its own, never in a
 /// session worktree, with Git pointed at no repository, kept from climbing
-/// into one, and kept off the system-wide configuration.
+/// into one, and kept off the system-wide configuration. The directory must
+/// sit in the owner-only scratch folder under the Agentty root, and the host
+/// is the remote's, whatever `GH_HOST` the scenario's environment holds.
 const FORGE_NEUTRAL_ENVIRONMENT_GUARD: &str = r#"directory=$(pwd -P)
+scratch=$(cd "$AGENTTY_ROOT/tmp/forge" && pwd -P)
 case "$(basename "$directory")" in
   agentty-forge-*) ;;
   *) echo "forge CLI ran outside its neutral directory: $directory" >&2; exit 1 ;;
 esac
+if [ "$(dirname "$directory")" != "$scratch" ] \
+  || [ "$(ls -ld "$scratch" | cut -c1-10)" != "drwx------" ] \
+  || [ "$(ls -ld "$directory" | cut -c1-10)" != "drwx------" ]; then
+  echo "forge CLI ran outside the private scratch folder: $directory" >&2
+  exit 1
+fi
 if [ -n "$(ls -A)" ] || [ "$GIT_DIR" != "$directory/.no-repository" ] \
   || [ -n "${GIT_WORK_TREE+set}" ] || [ "$GIT_CONFIG_NOSYSTEM" != 1 ] \
-  || [ "$GIT_CEILING_DIRECTORIES" != "$(dirname "$directory")" ]; then
+  || [ "$GIT_CEILING_DIRECTORIES" != "$scratch" ]; then
   echo "forge CLI environment is not neutral" >&2
+  exit 1
+fi
+if [ "$GH_HOST" != "github.com" ]; then
+  echo "forge CLI was not pinned to the remote's host: $GH_HOST" >&2
   exit 1
 fi"#;
 
@@ -315,6 +328,16 @@ pub(super) fn write_forge_stand_in(
 pub(super) async fn record_review_session_repository(
     env: &BuilderEnv,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    record_review_session_remote(env, Some(1_700_000_000)).await
+}
+
+/// Records the review session's repository and `origin` like
+/// [`record_review_session_repository`], confirmed at `confirmed_at` or, with
+/// `None`, still to be confirmed by the user.
+pub(super) async fn record_review_session_remote(
+    env: &BuilderEnv,
+    confirmed_at: Option<i64>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let session_worktree = env.agentty_root.join("wt").join("review-s");
     let git_dir = std::fs::canonicalize(run_git_stdout(
         &session_worktree,
@@ -334,6 +357,7 @@ pub(super) async fn record_review_session_repository(
                 fetch_url: origin.clone(),
                 push_urls: vec![origin],
             },
+            confirmed_at,
         )
         .await?;
 
@@ -568,6 +592,7 @@ pub(super) async fn seed_review_ready_session_with_review_request(
                     fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
                     push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
                 },
+                Some(1_700_000_000),
             )
             .await
             .map(|_| ())

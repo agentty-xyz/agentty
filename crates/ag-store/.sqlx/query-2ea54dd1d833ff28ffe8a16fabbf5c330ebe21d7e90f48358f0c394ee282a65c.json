@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT EXISTS (SELECT 1 FROM session WHERE id = ?1 AND published_upstream_ref IS NOT NULL)\n    OR EXISTS (SELECT 1 FROM session_review_request WHERE session_id = ?1)\n    OR EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = ?1) AS \"published!: bool\"\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "published!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2ea54dd1d833ff28ffe8a16fabbf5c330ebe21d7e90f48358f0c394ee282a65c"
+}

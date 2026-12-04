@@ -22,6 +22,8 @@ pub mod platform;
 pub mod project_catalog;
 /// Prompt composer history, attachment, and suggestion state.
 pub mod prompt;
+/// Confirmation of the remote a project's sessions publish to.
+pub mod remote_confirmation;
 /// Remote-control relay link, pairing, and paired-device projection.
 pub mod remote_control;
 /// Stable selection projection for grouped review-comment snapshots.

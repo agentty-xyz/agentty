@@ -16,7 +16,7 @@ use crate::infra::tmux::MockTmuxClient;
 /// home.
 fn trusted_cargo_cache_is_kept_only_when_composed() {
     // Arrange
-    let clients = AppClients::new();
+    let clients = AppClients::new(Path::new("/agentty-home"));
     let without_cache = clients.cargo_cache_client.is_none();
 
     // Act
@@ -30,7 +30,7 @@ fn trusted_cargo_cache_is_kept_only_when_composed() {
 #[test]
 fn max_concurrent_subagents_caps_every_harness_that_enforces_a_limit() {
     // Arrange
-    let clients = AppClients::new();
+    let clients = AppClients::new(Path::new("/agentty-home"));
 
     // Act
     let clients = clients.with_max_concurrent_subagents(SubagentLimit::Eight);

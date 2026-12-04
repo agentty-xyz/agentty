@@ -137,6 +137,11 @@ impl SessionManager {
                 .await?
             {
                 SessionRemoteRecord::Recorded(recorded) => recorded,
+                SessionRemoteRecord::Unconfirmed(_) => {
+                    return Ok(Err(NodePublishStatus::Problem(
+                        NodePublishProblem::RemoteNotConfirmed,
+                    )));
+                }
                 SessionRemoteRecord::Unavailable(_) | SessionRemoteRecord::Unrecorded => {
                     return Ok(Err(NodePublishStatus::Problem(
                         NodePublishProblem::RemoteNotRecorded,

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?\nWHERE project_id = ?\n  AND id != ?\n  AND remote_fetch_url IS NOT NULL\n  AND (remote_fetch_url != ? OR remote_push_urls != ?)\n  AND published_upstream_ref IS NULL\n  AND NOT EXISTS (SELECT 1 FROM session_review_request WHERE session_id = session.id)\n  AND NOT EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = session.id)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "6cd98d6cf196f87a773aa39a646d0603485d04c9b95a4bb5c300f567bb90d547"
+}

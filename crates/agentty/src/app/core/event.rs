@@ -2450,6 +2450,14 @@ impl App {
                     },
                 ..
             }
+            | AppMode::RemoteConfirmation {
+                restore_view:
+                    ConfirmationViewMode {
+                        session_id: view_id,
+                        ..
+                    },
+                ..
+            }
             | AppMode::ViewInfoPopup {
                 restore_view:
                     ConfirmationViewMode {

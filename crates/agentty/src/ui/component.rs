@@ -32,6 +32,8 @@ pub mod project_switcher_overlay;
 pub mod publish_branch_overlay;
 /// Calm pulse for queued-action indicators.
 pub mod queue_pulse;
+/// Popup that confirms where a project's sessions publish.
+pub(crate) mod remote_confirmation_overlay;
 /// New-session action selector popup.
 pub mod session_creation_overlay;
 /// Session notes popup and its clear confirmation.

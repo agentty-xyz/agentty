@@ -16,6 +16,7 @@ mod prompt;
 mod provider;
 mod question;
 mod queue;
+mod remote_confirmation;
 mod review;
 mod review_comment;
 mod review_request;

@@ -529,6 +529,47 @@ async fn test_handle_key_event_routes_publish_branch_input() {
 }
 
 #[tokio::test]
+async fn test_handle_key_event_routes_remote_confirmation() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app_with_mock_tmux_client().await;
+    app.mode = AppMode::RemoteConfirmation {
+        confirmation: Box::new(
+            crate::presentation::remote_confirmation::RemoteConfirmation::new(
+                "session-id".into(),
+                (None, None),
+                false,
+                crate::presentation::remote_confirmation::RemoteConfirmedAction::Sync,
+            ),
+        ),
+        restore_view: ConfirmationViewMode {
+            scroll_offset: Some(7),
+            session_id: "session-id".into(),
+        },
+    };
+    let backend = ratatui::backend::TestBackend::new(120, 30);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+
+    // Act
+    let event_result = handle_key_event(
+        &mut app,
+        &PresentationState::default(),
+        &mut terminal,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(event_result, Ok(EventResult::Continue)));
+    assert!(matches!(
+        app.mode,
+        AppMode::View {
+            ref session_id,
+            scroll_offset: Some(7),
+        } if session_id == "session-id"
+    ));
+}
+
+#[tokio::test]
 async fn test_handle_confirmation_decision_confirm_regenerates_review() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_mock_tmux_client().await;

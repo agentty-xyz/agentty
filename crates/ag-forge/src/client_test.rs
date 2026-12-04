@@ -1,6 +1,7 @@
 //! Review-request client tests covering authentication ordering and routing
 //! of operations to the `GitHub` and `GitLab` adapters.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use crate::telemetry_support::{SpanCapture, attribute, attribute_keys};
 #[test]
 fn detect_remote_delegates_to_remote_parser() {
     // Arrange
-    let client = RealReviewRequestClient::default();
+    let client = RealReviewRequestClient::in_scratch_root(PathBuf::from("/dev/null/tmp/forge"));
 
     // Act
     let remote = client
@@ -89,7 +90,7 @@ async fn authenticated_operations_run_github_adapter_after_authentication() {
 #[test]
 fn review_request_web_url_returns_error_when_summary_is_missing_url() {
     // Arrange
-    let client = RealReviewRequestClient::default();
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
     let review_request = ReviewRequestSummary {
         display_id: "#42".to_string(),
         forge_kind: ForgeKind::GitHub,
@@ -119,7 +120,7 @@ fn review_request_web_url_returns_error_when_summary_is_missing_url() {
 #[test]
 fn review_request_web_url_returns_gitlab_url_without_provider_routing() {
     // Arrange
-    let client = RealReviewRequestClient::default();
+    let client = RealReviewRequestClient::new(Arc::new(MockForgeCommandRunner::new()));
     let review_request = ReviewRequestSummary {
         display_id: "!42".to_string(),
         forge_kind: ForgeKind::GitLab,
@@ -270,7 +271,7 @@ async fn review_request_metadata_authenticates_before_github_lookup() {
                     "view",
                     "42",
                     "--repo",
-                    "agentty-xyz/agentty",
+                    "github.com/agentty-xyz/agentty",
                     "--json",
                     "title,body",
                 ],
@@ -829,7 +830,13 @@ async fn mark_ready_for_review_runs_gh_pr_ready_after_authentication() {
             command_arguments_are(
                 command,
                 "gh",
-                &["pr", "ready", "42", "--repo", "agentty-xyz/agentty"],
+                &[
+                    "pr",
+                    "ready",
+                    "42",
+                    "--repo",
+                    "github.com/agentty-xyz/agentty",
+                ],
             )
         })
         .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
@@ -899,7 +906,7 @@ async fn retarget_review_request_runs_gh_pr_edit_base_after_authentication() {
                     "edit",
                     "42",
                     "--repo",
-                    "agentty-xyz/agentty",
+                    "github.com/agentty-xyz/agentty",
                     "--base",
                     "feature/base",
                 ],

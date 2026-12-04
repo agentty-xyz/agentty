@@ -154,23 +154,44 @@ impl GitHubReviewRequestAdapter {
 
     /// Builds the `gh auth status` command for one GitHub host.
     fn auth_status_command(remote: &ForgeRemote) -> ForgeCommand {
-        Self::github_command(vec![
-            "auth".to_string(),
-            "status".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "auth".to_string(),
+                "status".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+            ],
+        )
     }
 
-    /// Builds one base `gh` command with deterministic color settings.
+    /// Builds one base `gh` command with deterministic color settings and
+    /// the remote's host.
     ///
     /// Every caller names the repository itself, by `--repo`, an API path,
-    /// or `GH_REPO`, so the command needs no repository around it: the
-    /// runner starts it in a neutral directory.
-    fn github_command(arguments: Vec<String>) -> ForgeCommand {
+    /// or `GH_REPO`, and the host with it, so the command needs no
+    /// repository around it: the runner starts it in a neutral directory.
+    /// `GH_HOST` names the host too, as `GITLAB_HOST` does for `glab`, so a
+    /// `GH_HOST` the user's shell exports never sends a call elsewhere.
+    fn github_command(remote: &ForgeRemote, arguments: Vec<String>) -> ForgeCommand {
         ForgeCommand::new("gh", arguments)
             .with_environment("CLICOLOR", "0")
             .with_environment("NO_COLOR", "1")
+            .with_environment("GH_HOST", Self::host(remote).to_string())
+    }
+
+    /// Returns the host `gh` is given for `remote`: the hostname without a
+    /// web port, which `gh` reads as another host (`github.com:443`) or
+    /// rejects as a hostname.
+    fn host(remote: &ForgeRemote) -> &str {
+        strip_port(&remote.host)
+    }
+
+    /// Returns `remote`'s repository as `HOST/OWNER/REPO`, which `gh` takes
+    /// in `--repo` and `GH_REPO`. A bare `OWNER/REPO` would follow the
+    /// `GH_HOST` of the caller's environment.
+    fn repository(remote: &ForgeRemote) -> String {
+        format!("{}/{}", Self::host(remote), remote.project_path())
     }
 
     /// Builds the `gh api` lookup command for open pull requests matching
@@ -196,39 +217,45 @@ impl GitHubReviewRequestAdapter {
         state: &str,
         per_page: u8,
     ) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "--method".to_string(),
-            "GET".to_string(),
-            format!("repos/{}/{}/pulls", remote.namespace, remote.project),
-            "-f".to_string(),
-            format!("head={}:{}", remote.namespace, source_branch),
-            "-f".to_string(),
-            format!("state={state}"),
-            "-f".to_string(),
-            "sort=created".to_string(),
-            "-f".to_string(),
-            "direction=desc".to_string(),
-            "-f".to_string(),
-            format!("per_page={per_page}"),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "--method".to_string(),
+                "GET".to_string(),
+                format!("repos/{}/{}/pulls", remote.namespace, remote.project),
+                "-f".to_string(),
+                format!("head={}:{}", remote.namespace, source_branch),
+                "-f".to_string(),
+                format!("state={state}"),
+                "-f".to_string(),
+                "sort=created".to_string(),
+                "-f".to_string(),
+                "direction=desc".to_string(),
+                "-f".to_string(),
+                format!("per_page={per_page}"),
+            ],
+        )
     }
 
     /// Builds the `gh api` command reading pull request `number`.
     fn head_command(remote: &ForgeRemote, number: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "--method".to_string(),
-            "GET".to_string(),
-            format!(
-                "repos/{}/{}/pulls/{number}",
-                remote.namespace, remote.project
-            ),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "--method".to_string(),
+                "GET".to_string(),
+                format!(
+                    "repos/{}/{}/pulls/{number}",
+                    remote.namespace, remote.project
+                ),
+            ],
+        )
     }
 
     /// Parses a list of pull requests into the heads of those whose head is
@@ -289,21 +316,24 @@ impl GitHubReviewRequestAdapter {
     /// requests do not appear ready for merge before the user chooses to
     /// mark them ready.
     fn create_command(remote: &ForgeRemote, input: &CreateReviewRequestInput) -> ForgeCommand {
-        Self::github_command(vec![
-            "pr".to_string(),
-            "create".to_string(),
-            "--draft".to_string(),
-            "--repo".to_string(),
-            remote.project_path(),
-            "--head".to_string(),
-            input.source_branch.clone(),
-            "--base".to_string(),
-            input.target_branch.clone(),
-            "--title".to_string(),
-            input.title.clone(),
-            "--body".to_string(),
-            input.body.clone().unwrap_or_default(),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "pr".to_string(),
+                "create".to_string(),
+                "--draft".to_string(),
+                "--repo".to_string(),
+                Self::repository(remote),
+                "--head".to_string(),
+                input.source_branch.clone(),
+                "--base".to_string(),
+                input.target_branch.clone(),
+                "--title".to_string(),
+                input.title.clone(),
+                "--body".to_string(),
+                input.body.clone().unwrap_or_default(),
+            ],
+        )
     }
 
     /// Parses one GitHub pull-request display id into the numeric argument for
@@ -332,20 +362,23 @@ impl GitHubReviewRequestAdapter {
         query: &str,
         pull_request_number: &str,
     ) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "graphql".to_string(),
-            "-f".to_string(),
-            format!("query={query}"),
-            "-F".to_string(),
-            format!("owner={}", remote.namespace),
-            "-F".to_string(),
-            format!("repo={}", remote.project),
-            "-F".to_string(),
-            format!("number={pull_request_number}"),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "graphql".to_string(),
+                "-f".to_string(),
+                format!("query={query}"),
+                "-F".to_string(),
+                format!("owner={}", remote.namespace),
+                "-F".to_string(),
+                format!("repo={}", remote.project),
+                "-F".to_string(),
+                format!("number={pull_request_number}"),
+            ],
+        )
     }
 
     /// Parses one pull-request status payload from the compact GraphQL
@@ -545,7 +578,7 @@ impl GitHubReviewRequestAdapter {
             "edit".to_string(),
             pull_request_number.to_string(),
             "--repo".to_string(),
-            remote.project_path(),
+            Self::repository(remote),
         ];
         if let Some(title) = edit.title.as_ref() {
             arguments.extend(["--title".to_string(), title.clone()]);
@@ -554,7 +587,7 @@ impl GitHubReviewRequestAdapter {
             arguments.extend(["--body".to_string(), body.clone()]);
         }
 
-        Self::github_command(arguments)
+        Self::github_command(remote, arguments)
     }
 
     /// Parses current pull-request title/body metadata from `gh pr view` JSON.
@@ -571,15 +604,18 @@ impl GitHubReviewRequestAdapter {
     /// Builds the `gh pr view` command that reads title/body metadata used for
     /// change detection before editing a pull request.
     fn view_metadata_command(remote: &ForgeRemote, pull_request_number: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "pr".to_string(),
-            "view".to_string(),
-            pull_request_number.to_string(),
-            "--repo".to_string(),
-            remote.project_path(),
-            "--json".to_string(),
-            "title,body".to_string(),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "pr".to_string(),
+                "view".to_string(),
+                pull_request_number.to_string(),
+                "--repo".to_string(),
+                Self::repository(remote),
+                "--json".to_string(),
+                "title,body".to_string(),
+            ],
+        )
     }
 
     /// Builds one paginated `gh api graphql` command that fetches review
@@ -605,7 +641,7 @@ impl GitHubReviewRequestAdapter {
         let mut arguments = vec![
             "api".to_string(),
             "--hostname".to_string(),
-            remote.host.clone(),
+            Self::host(remote).to_string(),
             "graphql".to_string(),
             "--paginate".to_string(),
             "--slurp".to_string(),
@@ -616,7 +652,7 @@ impl GitHubReviewRequestAdapter {
             arguments.extend(["-F".to_string(), variable]);
         }
 
-        Self::github_command(arguments)
+        Self::github_command(remote, arguments)
     }
 
     /// Parses and combines all `--slurp` pages from a review-threads query.
@@ -850,48 +886,57 @@ impl GitHubReviewRequestAdapter {
 
     /// Builds one `gh api graphql` mutation that replies to a review thread.
     fn reply_to_thread_command(remote: &ForgeRemote, thread_id: &str, body: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "graphql".to_string(),
-            "-f".to_string(),
-            format!("query={REPLY_TO_THREAD_MUTATION}"),
-            "-f".to_string(),
-            format!("threadId={thread_id}"),
-            "-f".to_string(),
-            format!("body={body}"),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "graphql".to_string(),
+                "-f".to_string(),
+                format!("query={REPLY_TO_THREAD_MUTATION}"),
+                "-f".to_string(),
+                format!("threadId={thread_id}"),
+                "-f".to_string(),
+                format!("body={body}"),
+            ],
+        )
     }
 
     /// Builds one `gh api graphql` mutation that resolves a review thread.
     fn resolve_thread_command(remote: &ForgeRemote, thread_id: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "graphql".to_string(),
-            "-f".to_string(),
-            format!("query={RESOLVE_THREAD_MUTATION}"),
-            "-f".to_string(),
-            format!("threadId={thread_id}"),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "graphql".to_string(),
+                "-f".to_string(),
+                format!("query={RESOLVE_THREAD_MUTATION}"),
+                "-f".to_string(),
+                format!("threadId={thread_id}"),
+            ],
+        )
     }
 
     /// Builds one `gh api` request that reruns the failed jobs, and the jobs
     /// that depend on them, of one GitHub Actions workflow run.
     fn rerun_failed_jobs_command(remote: &ForgeRemote, workflow_run_id: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "api".to_string(),
-            "--hostname".to_string(),
-            remote.host.clone(),
-            "--method".to_string(),
-            "POST".to_string(),
-            format!(
-                "repos/{}/{}/actions/runs/{workflow_run_id}/rerun-failed-jobs",
-                remote.namespace, remote.project
-            ),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "api".to_string(),
+                "--hostname".to_string(),
+                Self::host(remote).to_string(),
+                "--method".to_string(),
+                "POST".to_string(),
+                format!(
+                    "repos/{}/{}/actions/runs/{workflow_run_id}/rerun-failed-jobs",
+                    remote.namespace, remote.project
+                ),
+            ],
+        )
     }
 
     /// Replaces the first page of rollup contexts with every page when a
@@ -1067,13 +1112,16 @@ impl GitHubReviewRequestAdapter {
 
     /// Builds the `gh pr ready` command that marks a draft ready for review.
     fn ready_for_review_command(remote: &ForgeRemote, pull_request_number: &str) -> ForgeCommand {
-        Self::github_command(vec![
-            "pr".to_string(),
-            "ready".to_string(),
-            pull_request_number.to_string(),
-            "--repo".to_string(),
-            remote.project_path(),
-        ])
+        Self::github_command(
+            remote,
+            vec![
+                "pr".to_string(),
+                "ready".to_string(),
+                pull_request_number.to_string(),
+                "--repo".to_string(),
+                Self::repository(remote),
+            ],
+        )
     }
 
     /// Builds the `gh pr merge` command for `plan`.
@@ -1091,7 +1139,7 @@ impl GitHubReviewRequestAdapter {
             "merge".to_string(),
             pull_request_number.to_string(),
             "--repo".to_string(),
-            remote.project_path(),
+            Self::repository(remote),
         ];
         if let Some(method) = plan.method {
             arguments.push(method.flag().to_string());
@@ -1101,7 +1149,7 @@ impl GitHubReviewRequestAdapter {
         }
         arguments.extend(["--match-head-commit".to_string(), plan.head_commit.clone()]);
 
-        Self::github_command(arguments)
+        Self::github_command(remote, arguments)
     }
 }
 

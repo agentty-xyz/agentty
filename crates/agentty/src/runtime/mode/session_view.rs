@@ -578,8 +578,11 @@ async fn handle_workflow_view_key(
             return Some(false);
         }
         KeyCode::Char('r') if view_session_snapshot.can_rebase_session() => {
-            app.rebase_session_reporting_rejection(&view_context.session_id)
-                .await;
+            app.rebase_session_confirming_remote(
+                confirmation_view_mode(view_context),
+                &view_context.session_id,
+            )
+            .await;
         }
         KeyCode::Char('c')
             if key.modifiers.contains(event::KeyModifiers::CONTROL)

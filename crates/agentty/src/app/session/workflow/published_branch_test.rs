@@ -995,6 +995,7 @@ async fn review_comment_resolution_reports_remote_detection_failure() {
                 fetch_url: "ssh://example.com/owner/repo.git".to_string(),
                 push_urls: vec!["ssh://example.com/owner/repo.git".to_string()],
             },
+            Some(1_700_000_000),
         )
         .await
         .expect("remote");

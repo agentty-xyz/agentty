@@ -73,6 +73,7 @@ use crate::presentation::app_mode::{
     PromptModeSnapshot,
 };
 use crate::presentation::graph_chat::GraphChatCache;
+use crate::presentation::remote_confirmation::RemoteConfirmedAction;
 use crate::presentation::setting::SettingsPresentationState;
 
 /// Relative directory name used for session git worktrees within the
@@ -86,6 +87,12 @@ pub const AGENTTY_HARNESS_DIR: &str = "harness";
 /// Relative directory holding the per-project Cargo caches Harness sessions
 /// copy from within the `agentty` home directory.
 const CARGO_CACHE_DIRECTORY: &str = "cache/cargo";
+
+/// Relative directory holding the empty directories the forge CLIs run in,
+/// within the `agentty` home directory. It sits under `tmp/`, which the
+/// harness sandbox hides from commands and no agent sandbox grants for
+/// writing, unlike the system temporary directory.
+const FORGE_SCRATCH_DIRECTORY: &str = "tmp/forge";
 
 /// Cargo executable the cache fetch runs, found on the user's `PATH`.
 const CARGO_EXECUTABLE: &str = "cargo";
@@ -170,8 +177,9 @@ pub(crate) struct AppClients {
 
 impl AppClients {
     /// Builds one client bundle with real implementations for each external
-    /// boundary.
-    pub(crate) fn new() -> Self {
+    /// boundary. The forge CLIs run from directories under the `agentty`
+    /// home directory `agentty_root`, never from a session worktree.
+    pub(crate) fn new(agentty_root: &Path) -> Self {
         Self {
             agent_availability_probe: Arc::new(RealAgentAvailabilityProbe),
             agent_cli_version_task_enabled: true,
@@ -188,7 +196,9 @@ impl AppClients {
             remote_control_launcher: Arc::new(RealRemoteControlLauncher),
             terminal_clipboard: Arc::new(TmuxAwareClipboard::stdout()),
             resource_client: Arc::new(RealResourceClient),
-            review_request_client: Arc::new(RealReviewRequestClient::default()),
+            review_request_client: Arc::new(RealReviewRequestClient::in_scratch_root(
+                agentty_root.join(FORGE_SCRATCH_DIRECTORY),
+            )),
             session_run_factory: Arc::new(RealSessionRunFactory::new(RuntimeConfig::default())),
             sync_main_runner: None,
             tmux_client: Arc::new(RealTmuxClient),
@@ -1746,6 +1756,15 @@ impl App {
                 .await
                 .is_some();
         }
+        let push = RemoteConfirmedAction::Push {
+            remote_branch_name: remote_branch_name.clone(),
+        };
+        if !self
+            .confirm_remote_before(&restore_view, session_id, push)
+            .await
+        {
+            return false;
+        }
 
         let Some(branch_publish_context) = self.branch_publish_task_context(session_id) else {
             self.mode = Self::view_info_popup_mode(
@@ -1811,6 +1830,16 @@ impl App {
         session_id: &str,
         remote_branch_name: Option<String>,
     ) -> Option<String> {
+        let publish = RemoteConfirmedAction::PublishReviewRequest {
+            is_branch_pushed: false,
+            remote_branch_name: remote_branch_name.clone(),
+        };
+        if !self
+            .confirm_remote_before(&restore_view, session_id, publish)
+            .await
+        {
+            return None;
+        }
         let command = ReviewRequestCommand::new(session_id.into(), remote_branch_name);
         let operation_id = command.operation_id().to_string();
         let admission = self.admit_review_request(command, None).await;

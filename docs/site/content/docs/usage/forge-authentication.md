@@ -102,8 +102,38 @@ from a later read or push, and never takes them from the repository's configurat
 afterwards, because an agent can write it. When nothing is recorded, the session says
 that publishing is unavailable and why, and every push, review request, and node branch
 refuses with that reason. A session that started before Agentty recorded addresses
-refuses the same way. A branch published to a remote other than `origin` is not pushed
-again.
+refuses the same way, unless the project has a confirmed remote to offer it. A branch
+published to a remote other than `origin` is not pushed again.
+
+<a id="usage-forge-authentication-confirm-remote"></a> Recording is not consent: nothing
+is pushed to, or fetched from, the recorded addresses until you confirm them. When a
+session whose remote is not confirmed publishes, syncs on a fetched base, or merges its
+review request, Agentty asks, in a prompt that shows every fetch and push address in
+full. Credentials are removed, and a control or invisible character is written out as
+`\u{..}`. The prompt also warns when an address is a local path or loopback address,
+since a push there runs that repository's hooks. When the terminal is too small to show
+everything, the prompt asks for a larger one and only cancels. `y` confirms the
+addresses for the session and makes them the project's confirmed remote, which also
+confirms the project's other sessions that record the same addresses and gives them to
+those with other addresses that have published nothing; `n` or `Esc` cancels, and the
+prompt starts on cancel. Once the project's remote is confirmed, a session that records
+the same addresses needs no question, and the confirmation survives a restart. Sessions
+that exist when Agentty first asks start unconfirmed, and nothing is backfilled from
+your current configuration.
+
+When a session records other addresses than the project's confirmed remote, as when an
+agent rewrote `origin` before the session started, the prompt shows both. `y` confirms
+the session's addresses for the project, and `k` keeps the project's remote instead,
+which gives it to a session that has not published yet; a session that already published
+keeps its own addresses and offers only `y` and `n`. A session from before Agentty
+recorded addresses has none to show, so the prompt offers the project's remote, when it
+has one. A session that recorded no address for a reason still refuses with that reason.
+
+Only the terminal asks. `agentty run` and a
+[paired device](@/docs/usage/remote-control.md) never prompt: a request to publish or
+merge from either is refused with a message that names the confirmation, until you
+confirm in the terminal, and node branches wait for it, with the session open in the
+terminal to publish or sync it.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that
@@ -124,14 +154,28 @@ syncing when a session touched it.
 
 <a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run in a
 new empty directory outside the session's worktree, never in it, and name the repository
-on their command line instead. Both start `git` for some commands, and `git` reads the
-repository around its working directory, where an agent can write `core.sshCommand`,
-`credential.helper`, `url.<base>.insteadOf`, `include.path`, and hooks. Their
-environment points `GIT_DIR` at a repository that does not exist, drops `GIT_WORK_TREE`
-and the other variables that point `git` at a repository, stops `git` from climbing out
-of that directory into one, and turns off the system-wide Git configuration with
-`GIT_CONFIG_NOSYSTEM`. Your own `gh` or `glab` login and your global Git configuration
-apply, except for `includeIf` conditions on the repository's path, which the empty
-directory never matches. A setting that only a repository's own configuration held, such
-as a `credential.helper` in `.git/config`, does not reach them: put it in your global
-configuration, as above.
+and its host on their command line instead. The directory is made under
+`~/.agentty/tmp/forge` (or `$AGENTTY_ROOT/tmp/forge`), a folder only you can open, and
+never under the system temporary directory, which agent sandboxes can write: an agent
+that could write the folder could swap a directory for a link into its worktree before
+the command starts. Agentty creates the folder readable by you alone and refuses to run
+the forge CLIs while it is a link or open to other users. This holds while no agent can
+write inside the Agentty root, which the sandboxes of Agentty's agents do not allow;
+running an agent without a sandbox, or granting it that folder, removes the protection.
+Both programs start `git` for some commands, and `git` reads the repository around its
+working directory, where an agent can write `core.sshCommand`, `credential.helper`,
+`url.<base>.insteadOf`, `include.path`, and hooks. Their environment points `GIT_DIR` at
+a repository that does not exist, drops `GIT_WORK_TREE` and the other variables that
+point `git` at a repository, stops `git` from climbing out of that directory into one,
+and turns off the system-wide Git configuration with `GIT_CONFIG_NOSYSTEM`. Your own
+`gh` or `glab` login and your global Git configuration apply, except for `includeIf`
+conditions on the repository's path, which the empty directory never matches. A setting
+that only a repository's own configuration held, such as a `credential.helper` in
+`.git/config`, does not reach them: put it in your global configuration, as above.
+
+Every call goes to the host of the repository's recorded remote, whatever your
+environment holds: a `GH_HOST` or `GITLAB_HOST` exported in your shell does not redirect
+Agentty's calls. `gh` gets the host in `GH_HOST`, in the repository it is given
+(`github.com/owner/repo`), and in `--hostname`; `glab` gets it in `GITLAB_HOST` and the
+repository's address. Sign in to that host with `gh auth login` or `glab auth login`, as
+above.

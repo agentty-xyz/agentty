@@ -11,6 +11,12 @@ Provider-neutral forge review-request orchestration and remote parsing.
   and never give a command a working directory: the runner starts each one in an empty
   directory of its own with a neutral Git environment, because a worktree's Git
   configuration is writable by agents.
+- Name the remote's host on every forge CLI command too, in the repository
+  (`HOST/OWNER/REPO`), `--hostname`, and `GH_HOST` or `GITLAB_HOST`: a bare `OWNER/REPO`
+  follows the `GH_HOST` of the user's environment.
+- Create the per-command directories under a scratch root the host names and keeps where
+  agents cannot write, never under the system temporary directory, which agent sandboxes
+  may write.
 
 ## Integration
 
