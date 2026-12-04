@@ -127,7 +127,8 @@ fn unstreamed_reasoning(fields: &serde_json::Value) -> Option<String> {
         serde_json::from_value(body).expect("the response should decode");
 
     response
-        .into_completion(false)
+        .into_completion(false, &[])
+        .expect("a response that reports no error should not fail")
         .ok()
         .and_then(|completion| completion.reasoning_content)
 }
