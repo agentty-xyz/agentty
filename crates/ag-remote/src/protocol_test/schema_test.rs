@@ -13,8 +13,8 @@ use std::sync::Arc;
 use ag_session::{
     ForgeKind, HostProject, HostProjectSyncPhase, ReviewRequest, ReviewRequestMerge,
     ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary, SessionDiffFileStatus,
-    SessionFocusedReview, SessionGraphs, SessionId, SessionListEntry, SessionService,
-    SessionStatus, SessionSummary,
+    SessionDocument, SessionFocusedReview, SessionGraphs, SessionId, SessionListEntry,
+    SessionService, SessionStatus, SessionSummary,
 };
 use jsonschema::Validator;
 use schemars::generate::SchemaSettings;
@@ -320,6 +320,9 @@ fn requests_with_every_field() -> Vec<RemoteRequest> {
         RemoteRequest::GetSession {
             session_id: session_id(),
         },
+        RemoteRequest::GetSessionDocument {
+            session_id: session_id(),
+        },
         RemoteRequest::GetSessionGraphs {
             graph_id: Some("graph".to_string()),
             known: Some("version".to_string()),
@@ -588,6 +591,16 @@ fn session_responses() -> Vec<RemoteResponse> {
             session: Some(Box::new(bare_session())),
         },
         RemoteResponse::Session { session: None },
+        RemoteResponse::from_session_document(&SessionDocument {
+            body: "## Note 1 from the user\n\nUse `cargo test`.".to_string(),
+            entries: Vec::new(),
+            version: 1,
+        }),
+        RemoteResponse::SessionDocument {
+            body: "## Note 1".to_string(),
+            truncated: true,
+            version: 2,
+        },
         RemoteResponse::from_session_files(&[file_entry(true, "src"), file_entry(false, "a.rs")]),
         RemoteResponse::ReviewRequest {
             review_request: RemoteReviewRequest::from(no_review_request),

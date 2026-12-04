@@ -517,6 +517,40 @@ async fn session_diffs_reach_only_listed_sessions() -> TestResult {
 }
 
 #[tokio::test]
+async fn session_documents_reach_only_listed_sessions() -> TestResult {
+    // Arrange
+    let server = TestServer::start().await?;
+    let (mut client, _device_id) = server.pair("Phone").await?;
+    let document = |session_id: &str| RemoteRequest::GetSessionDocument {
+        session_id: session_id.into(),
+    };
+
+    // Act
+    let listed = call(&mut client, 1, document("session-1")).await?;
+    let unlisted = call(&mut client, 2, document("other-project-session")).await?;
+
+    // Assert
+    assert_eq!(
+        listed,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: "## Note 1 from the main chat\n\nFound the parser in `src/lib.rs`.".to_string(),
+            truncated: false,
+            version: 1,
+        })
+    );
+    assert_eq!(
+        unlisted,
+        RemoteResult::Error("Session not found".to_string())
+    );
+    assert_eq!(
+        server.backend.calls(),
+        ["list", "document:session-1", "list"]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_file_listings_reach_only_listed_sessions() -> TestResult {
     // Arrange
     let server = TestServer::start().await?;
@@ -1558,7 +1592,11 @@ async fn projects_are_listed_and_named_only_through_the_projects_capability() ->
     let ServerFrame::Welcome { capabilities, .. } = welcome else {
         return Err(format!("expected a welcome, got {welcome:?}").into());
     };
-    assert_eq!(capabilities.last().map(String::as_str), Some("projects"));
+    assert!(
+        capabilities
+            .iter()
+            .any(|capability| capability == "projects")
+    );
     assert_eq!(
         listed,
         RemoteResult::Ok(RemoteResponse::Projects {

@@ -15,7 +15,8 @@ use ag_session::{
     HostProjectStatus, HostProjectSync, HostProjectSyncPhase, HostSessionMode, MessageImage,
     ProjectScope, ProjectSessions, QuestionItem, ReasoningLevel, ResponseStyle, ReviewRequest,
     ReviewRequestMerge, ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary,
-    Session, SessionBackend, SessionDiffFile, SessionDiffFileStatus, SessionError,
+    Session, SessionBackend, SessionDiffFile, SessionDiffFileStatus, SessionDocument,
+    SessionDocumentAuthor, SessionDocumentEntry, SessionDocumentEntryKind, SessionError,
     SessionFileEntry, SessionFocusedReview, SessionGraphActionRequest, SessionGraphApproval,
     SessionGraphProposalPhase, SessionGraphSummary, SessionGraphs, SessionGraphsRequest, SessionId,
     SessionListEntry, SessionListStats, SessionMessage, SessionMessageKind, SessionOperation,
@@ -137,7 +138,8 @@ impl DeviceStore for MemoryDeviceStore {
 /// has a finished focused review. Once a question of its is answered, it
 /// waits in review on its graph work's question `Where should the graph
 /// run?` instead. Every session's diff adds one line to `a.rs`, and its
-/// worktree holds `src/lib.rs`.
+/// worktree holds `src/lib.rs`, and its notes document holds one note from
+/// the main chat at version `1`.
 ///
 /// Each method of [`SessionBackend`] records a call that
 /// [`RecordingBackend::calls`] returns, such as `send:session-1:hi`. A
@@ -449,6 +451,29 @@ impl SessionBackend for RecordingBackend {
         }
 
         Ok(Some(session))
+    }
+
+    // Every session's notes document holds one note from the main chat,
+    // written at `3`.
+    async fn get_session_document(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SessionDocument, SessionError> {
+        self.record(format!("document:{session_id}"));
+        let text = "Found the parser in `src/lib.rs`.";
+        let author = SessionDocumentAuthor::MainChat;
+
+        Ok(SessionDocument {
+            body: SessionDocument::note_section(1, &author, text),
+            entries: vec![SessionDocumentEntry {
+                author,
+                created_at: 3,
+                kind: SessionDocumentEntryKind::Note,
+                text: text.to_string(),
+                version: 1,
+            }],
+            version: 1,
+        })
     }
 
     // Every diff adds one line to `a.rs`.

@@ -41,6 +41,7 @@ const CAPABILITIES: &[(SessionOperation, &str)] = &[
     (SessionOperation::GenerateGraphProposal, "graph_proposal"),
     (SessionOperation::MessageImages, "images"),
     (SessionOperation::Projects, "projects"),
+    (SessionOperation::SessionDocument, "session_document"),
 ];
 /// Operations a capability's operation also needs before the capability is
 /// offered. A page that picks a project knows a listing is that project's
@@ -155,6 +156,7 @@ impl<'request> RequestPolicy<'request> {
             project: None,
             requires,
         };
+        let read = |requires| unscoped(requires, RequestOrder::Read);
         // A request about a project needs `Projects` too when it names one.
         let scoped =
             |project_id: &'request Option<RequestedProjectId>, active, named, order| Self {
@@ -195,27 +197,18 @@ impl<'request> RequestPolicy<'request> {
                 &[SessionOperation::HostContext, SessionOperation::Projects],
                 RequestOrder::Read,
             ),
-            RemoteRequest::GetSession { .. } | RemoteRequest::Unsupported => {
-                unscoped(&[], RequestOrder::Read)
-            }
-            RemoteRequest::GetSessionDiff { .. } => {
-                unscoped(&[SessionOperation::SessionDiff], RequestOrder::Read)
-            }
-            RemoteRequest::GetSessionGraphs { .. } => {
-                unscoped(&[SessionOperation::Graphs], RequestOrder::Read)
-            }
+            RemoteRequest::GetSession { .. } | RemoteRequest::Unsupported => read(&[]),
+            RemoteRequest::GetSessionDiff { .. } => read(&[SessionOperation::SessionDiff]),
+            RemoteRequest::GetSessionDocument { .. } => read(&[SessionOperation::SessionDocument]),
+            RemoteRequest::GetSessionGraphs { .. } => read(&[SessionOperation::Graphs]),
             RemoteRequest::ListProjectFiles { project_id } => scoped(
                 project_id,
                 &[SessionOperation::ProjectFiles],
                 &[SessionOperation::ProjectFiles, SessionOperation::Projects],
                 RequestOrder::Read,
             ),
-            RemoteRequest::ListProjects => {
-                unscoped(&[SessionOperation::Projects], RequestOrder::Read)
-            }
-            RemoteRequest::ListSessionFiles { .. } => {
-                unscoped(&[SessionOperation::SessionFiles], RequestOrder::Read)
-            }
+            RemoteRequest::ListProjects => read(&[SessionOperation::Projects]),
+            RemoteRequest::ListSessionFiles { .. } => read(&[SessionOperation::SessionFiles]),
             RemoteRequest::ListSessions { project_id } => scoped(
                 project_id,
                 &[],
@@ -330,6 +323,9 @@ async fn respond(
         RemoteRequest::GetSessionDiff { path, session_id } => {
             get_listed_session_diff(sessions, session_id, path.as_deref()).await
         }
+        RemoteRequest::GetSessionDocument { session_id } => {
+            get_listed_session_document(sessions, session_id).await
+        }
         RemoteRequest::GetSessionGraphs {
             graph_id,
             known,
@@ -390,13 +386,7 @@ async fn respond(
             speed_mode,
         } => {
             let session_id = session_id.listed(sessions).await?;
-            let change = SessionSettingsChange {
-                agent: parse_setting(agent)?,
-                model: parse_setting(model)?,
-                reasoning_level: parse_setting(reasoning)?,
-                response_style: parse_setting(response_style)?,
-                speed_mode: parse_setting(speed_mode)?,
-            };
+            let change = settings_change(agent, model, reasoning, response_style, speed_mode)?;
             sessions
                 .update_session_settings(&session_id, change)
                 .await?;
@@ -595,6 +585,18 @@ async fn get_listed_session_diff(
         .ok_or_else(|| SessionError::Operation(FILE_NOT_IN_DIFF.to_string()))
 }
 
+/// Reads the shared notes document of one session only when the host lists
+/// it.
+async fn get_listed_session_document(
+    sessions: &SessionService,
+    session_id: RequestedSessionId,
+) -> Result<RemoteResponse, SessionError> {
+    let session_id = session_id.listed(sessions).await?;
+    let document = sessions.get_session_document(&session_id).await?;
+
+    Ok(RemoteResponse::from_session_document(&document))
+}
+
 /// Reads the graphs of one session only when the host lists it, selecting
 /// `graph_id` and `node_id` when given, and answers `unchanged` when the
 /// device already shows that response as version `known`.
@@ -688,6 +690,24 @@ async fn publish_listed_session(
 
     Ok(RemoteResponse::ReviewRequest {
         review_request: RemoteReviewRequest::from(review_request.summary),
+    })
+}
+
+/// Parses the settings a device sends as their persisted names, such as
+/// `high`, refusing the first that is not one, in the order of the arguments.
+fn settings_change(
+    agent: Option<String>,
+    model: Option<String>,
+    reasoning: Option<String>,
+    response_style: Option<String>,
+    speed_mode: Option<String>,
+) -> Result<SessionSettingsChange, SessionError> {
+    Ok(SessionSettingsChange {
+        agent: parse_setting(agent)?,
+        model: parse_setting(model)?,
+        reasoning_level: parse_setting(reasoning)?,
+        response_style: parse_setting(response_style)?,
+        speed_mode: parse_setting(speed_mode)?,
     })
 }
 

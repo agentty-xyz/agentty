@@ -326,6 +326,8 @@ projects and the sessions their lists show, it can:
 - see what a session's graphs spend and may do, the worktrees they use, the
   orchestrator's provider calls, and whether publishing is allowed, and the pull
   requests its nodes hold that are open, which its summary counts;
+- read a session's shared notes document, the notes its graph nodes, its main chat, and
+  its user wrote, which a device shows as untrusted Markdown, cutting a very long one;
 - list the names of the files and directories in a session's worktree, as `@` lookup in
   the terminal does, without reading their contents;
 - list the projects and how many active sessions each has;

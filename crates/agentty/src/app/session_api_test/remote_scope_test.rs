@@ -14,7 +14,7 @@ use ag_session::test_support::graph_proposal_state;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, CreateTaskRequest,
     DurableMessageRequest, DurableMessageVisibility, GenerateGraphProposalRequest,
-    GraphProposalState, MessageImage, ProjectScope, ReasoningLevel,
+    GraphProposalState, MessageImage, ProjectScope, ReasoningLevel, SessionDocumentAuthor,
     SessionError as ApiSessionError, SessionGraphAction, SessionGraphActionRequest,
     SessionGraphsRequest, SessionId, SessionService, SessionSettingsChange,
     StartExecutionGraphRequest, test_support as model_fixture,
@@ -619,6 +619,46 @@ async fn remote_control_reads_a_session_the_host_lists() {
     assert_eq!(graphs.expect("graph read").graphs, Vec::new());
     assert_eq!(files, Ok(Some(Vec::new())));
     assert!(project.is_ok(), "project reads serve every caller");
+}
+
+#[tokio::test]
+async fn remote_control_reads_the_notes_of_a_listed_session_and_never_those_of_another() {
+    // Arrange
+    let author = SessionDocumentAuthor::User;
+    let notes = ["Use `cargo test`.".to_string()];
+    let (mut app, _directory) = listed_session_app().await;
+    app.services
+        .db()
+        .session_documents()
+        .append_session_notes("sess", &author, &notes)
+        .await
+        .expect("listed session note");
+    let remote = app.remote_session_service();
+    let listed_id = SessionId::from("sess");
+    let listed = app
+        .drive_session_request(async move { remote.get_session_document(&listed_id).await })
+        .await;
+    let (mut hidden_app, _hidden_directory) = Box::pin(unlisted_session_app("other project")).await;
+    hidden_app
+        .services
+        .db()
+        .session_documents()
+        .append_session_notes("hidden", &author, &["Private plan.".to_string()])
+        .await
+        .expect("hidden session note");
+    let hidden_remote = hidden_app.remote_session_service();
+    let hidden_id = SessionId::from("hidden");
+
+    // Act
+    let hidden = hidden_app
+        .drive_session_request(async move { hidden_remote.get_session_document(&hidden_id).await })
+        .await;
+
+    // Assert
+    let listed = listed.expect("listed session document");
+    assert_eq!(listed.version, 1);
+    assert_eq!(listed.body, "## Note 1 from the user\n\nUse `cargo test`.");
+    assert_eq!(hidden, Err(ApiSessionError::NotFound));
 }
 
 #[tokio::test]

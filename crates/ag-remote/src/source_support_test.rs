@@ -12,10 +12,10 @@ use ag_session::{
     DurableMessageRequest, GenerateGraphProposalRequest, HostContext, HostProject,
     HostProjectStatus, HostProjectSync, HostProjectSyncPhase, HostSessionMode, MessageImage,
     QuestionItem, ReasoningLevel, ResponseStyle, ReviewRequest, ReviewRequestMerge,
-    ReviewRequestMergeOutcome, Session, SessionBackend, SessionDiffFile, SessionError,
-    SessionFileEntry, SessionGraphActionRequest, SessionGraphs, SessionGraphsRequest, SessionId,
-    SessionMessage, SessionMessageKind, SessionOperation, SessionService, SessionSettings,
-    SessionSettingsChange, SessionStatus, SessionSummary, SpeedMode,
+    ReviewRequestMergeOutcome, Session, SessionBackend, SessionDiffFile, SessionDocument,
+    SessionError, SessionFileEntry, SessionGraphActionRequest, SessionGraphs, SessionGraphsRequest,
+    SessionId, SessionMessage, SessionMessageKind, SessionOperation, SessionService,
+    SessionSettings, SessionSettingsChange, SessionStatus, SessionSummary, SpeedMode,
 };
 use async_trait::async_trait;
 use rustls::crypto::ring;
@@ -194,6 +194,7 @@ impl DeviceStore for MemoryDeviceStore {
 pub(crate) struct RecordingBackend {
     calls: Mutex<Vec<String>>,
     diff_files: Option<Vec<SessionDiffFile>>,
+    document: SessionDocument,
     graphs: Option<SessionGraphs>,
     is_failing: bool,
     is_serving_everything: bool,
@@ -208,6 +209,16 @@ impl RecordingBackend {
         Self {
             graphs: Some(graphs),
             supported: vec![SessionOperation::Graphs],
+            ..Self::default()
+        }
+    }
+
+    /// Creates a backend that serves document reads and reports `document`
+    /// as the notes document of every session.
+    pub(crate) fn with_document(document: SessionDocument) -> Self {
+        Self {
+            document,
+            supported: vec![SessionOperation::SessionDocument],
             ..Self::default()
         }
     }
@@ -343,6 +354,13 @@ impl SessionBackend for RecordingBackend {
         session_id: &SessionId,
     ) -> Result<Option<Vec<SessionDiffFile>>, SessionError> {
         self.record(format!("diff:{session_id}"), self.diff_files.clone())
+    }
+
+    async fn get_session_document(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<SessionDocument, SessionError> {
+        self.record(format!("document:{session_id}"), self.document.clone())
     }
 
     async fn list_session_files(
