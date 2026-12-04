@@ -140,7 +140,8 @@ pub(crate) use anthropic::{
     feature = "providers-openai"
 ))]
 pub use catalog::{
-    ModelConfiguration, ModelConfigurationError, ModelProvider, ModelProviderParseError,
+    EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
+    ModelProviderParseError,
 };
 #[cfg(feature = "providers-openai")]
 pub(crate) use chatgpt::profile as chatgpt_profile;

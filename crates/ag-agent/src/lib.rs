@@ -23,7 +23,7 @@ pub use agent::{
     NativeHarnessConfig, RealAgentAvailabilityProbe, RealOneShotClient,
     StaticAgentAvailabilityProbe, TrustedCargoCache, cleanup_session_worktree_artifacts,
     create_app_server_client, create_backend, dispatch_sandbox_helper, executable_name,
-    instruction_bootstrap_key, supports_turn_steering, transport_mode,
+    flush_exchange_recordings, instruction_bootstrap_key, supports_turn_steering, transport_mode,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use app_server::MockAppServerClient;

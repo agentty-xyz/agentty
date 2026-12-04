@@ -543,6 +543,9 @@ async fn run_application<Output>(
         analytics.as_ref(),
     )
     .await;
+    // A headless run ends right after its last answer, and the terminal
+    // right after the user quits: keep the exchanges recorded until then.
+    ag_worker::flush_exchange_recordings().await;
     if let Some(telemetry) = telemetry {
         let warnings = telemetry.shutdown().await;
         if warnings > 0 {

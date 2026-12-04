@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::http::{
-    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
-    deserialize_optional,
+    self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    TransportError, deserialize_optional,
 };
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{
@@ -173,6 +173,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload,
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let mut discarded = Vec::new();
         let created = self
@@ -636,7 +637,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// for the usage that may follow.
     async fn read(
         &self,
-        response: &mut reqwest::Response,
+        response: &mut ProviderResponse,
         chunks: &mut ChunkStream,
     ) -> Result<(), TransportError> {
         let mut grace = None;

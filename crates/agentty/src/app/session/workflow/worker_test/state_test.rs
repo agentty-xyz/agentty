@@ -815,6 +815,9 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
                     }),
                     TurnEvent::Notice(TurnNotice::ContextCompacted { model: None }),
                     TurnEvent::Notice(TurnNotice::OutputIncomplete),
+                    TurnEvent::Notice(TurnNotice::ExchangeRecordingOff {
+                        reason: "Provider exchanges are not recorded.".to_string(),
+                    }),
                 ] {
                     events.send(event).expect("turn event");
                 }
@@ -857,6 +860,7 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
             "[Context] Summarized earlier turns to fit the context window.",
             "[Incomplete Answer] The model kept hitting its output limit, so the answer below is \
              cut off. Ask it to continue, or to answer in smaller pieces.",
+            "[Diagnostics Warning] Provider exchanges are not recorded.",
         ]
     );
     let position = |kind: &str| messages.iter().position(|message| message.kind == kind);

@@ -16,6 +16,12 @@ use std::ops::Deref;
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
+use std::path::PathBuf;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -224,6 +230,23 @@ pub trait Model: Send + Sync {
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError>;
 }
 
+/// Waits until the provider exchanges this process recorded so far are
+/// written, for at most `timeout`, blocking the calling thread. Returns
+/// whether none is left to write; a process that records none returns at
+/// once.
+///
+/// A recording asked for with [`ModelClient::with_exchange_recording`] is
+/// written by a thread of its own after each request returned, so a
+/// process that exits right after its last response calls this first.
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub fn flush_exchange_recordings(timeout: Duration) -> bool {
+    ag_router::flush_exchange_recordings(timeout)
+}
+
 /// Application-facing client for provider-neutral model requests.
 ///
 /// Provider request execution remains private so every request passes through
@@ -236,6 +259,9 @@ pub trait Model: Send + Sync {
     feature = "providers-openai"
 ))]
 pub struct ModelClient {
+    /// Directory `router` records its provider exchanges to, kept to
+    /// rebuild it.
+    exchange_directory: Option<PathBuf>,
     router: ag_router::Router,
     router_model: String,
     lifecycle: LifecycleEmitter,
@@ -425,10 +451,63 @@ impl ModelClient {
             .map_err(|error| ProviderSpecError::Invalid {
                 reason: error.to_string(),
             })?;
-        self.router = ag_router::Router::new([spec.clone()]);
+        let router = ag_router::Router::new([spec.clone()]);
+        self.router = match &self.exchange_directory {
+            Some(directory) => router.with_exchange_recording(directory),
+            None => router,
+        };
         self.spec = spec;
 
         Ok(self)
+    }
+
+    /// Writes every HTTP exchange with the provider to `directory`, for
+    /// diagnosis: each request body as sent and each response as received,
+    /// numbered in order, a retried attempt apart. A client records nothing
+    /// unless this is called.
+    ///
+    /// The files go to a new directory inside `directory`, named by the
+    /// time and the process id, that only the user can access; an existing
+    /// `directory` other users can access is refused. Request header values
+    /// other than a few protocol constants, and the endpoint's credentials,
+    /// base path, and query are withheld, but **bodies are written as they
+    /// are**: the directory holds the prompts, the repository content they
+    /// carry, and the model's output, so treat it as confidential and name
+    /// one that nothing the model runs can write. Recording never fails or
+    /// blocks a request; a recording that cannot be written or kept up with
+    /// ends, which is reported once on standard error. See
+    /// `ag_router::Router::with_exchange_recording` for the files.
+    #[must_use]
+    pub fn with_exchange_recording(mut self, directory: impl Into<PathBuf>) -> Self {
+        let directory = directory.into();
+        self.router = self.router.with_exchange_recording(&directory);
+        self.exchange_directory = Some(directory);
+
+        self
+    }
+
+    /// Records as [`Self::with_exchange_recording`] does, telling `report`
+    /// instead of standard error why the recording ended, at most once and
+    /// possibly from another thread, for a host that owns the terminal. A
+    /// process has one recording per `directory`: when one was asked for
+    /// earlier, it keeps reporting where it did.
+    ///
+    /// The files are written by a thread of their own: a process that exits
+    /// right after its last response calls [`flush_exchange_recordings`]
+    /// first.
+    #[must_use]
+    pub fn with_reported_exchange_recording(
+        mut self,
+        directory: impl Into<PathBuf>,
+        report: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        let directory = directory.into();
+        self.router = self
+            .router
+            .with_reported_exchange_recording(&directory, report);
+        self.exchange_directory = Some(directory);
+
+        self
     }
 
     /// Sends metadata-only request lifecycle events to `observer`.
@@ -539,6 +618,7 @@ impl ModelClient {
         let router = ag_router::Router::new([spec.clone()]);
 
         Ok(Self {
+            exchange_directory: None,
             router,
             router_model,
             lifecycle: LifecycleEmitter::default(),

@@ -106,3 +106,54 @@ not record is `null`, never `0`.
 The harness records neither a request's time to first token nor how often it was
 retried, so the summary has no such fields; `discarded_responses` shows only the retries
 that followed a response that had started.
+
+## Provider Exchanges
+
+To see exactly what the harness sends a model provider and what comes back, name a
+directory by its absolute path in `AG_HARNESS_EXCHANGE_DIR`. Nothing is recorded when
+the variable is unset, blank, or a relative path.
+
+```bash
+AG_HARNESS_EXCHANGE_DIR=~/tmp/exchanges agentty run --project ~/code/app \
+  --model muse-spark-1.3 --prompt "Add a --verbose flag and a test for it"
+```
+
+Each process records into a directory of its own inside the one you name, called by its
+start time and process id, such as `1796371200-4242`. There, every HTTP request to the
+provider is one numbered exchange, in the order sent, and each attempt of a retried
+request is its own:
+
+| File                                 | Content                                                                      |
+| ------------------------------------ | ---------------------------------------------------------------------------- |
+| `0001-request-head.json`             | Provider origin, API route, and request headers.                             |
+| `0001-request.json`                  | Request body as sent.                                                        |
+| `0001-response-head.json`            | Status and diagnostic headers, or the `error` of a request left unanswered.  |
+| `0001-response.sse`, `.json`, `.txt` | Response body as read, written while it arrives: the raw events of a stream. |
+
+- **Withheld:** the endpoint beyond its scheme, host, and port, so its credentials, base
+  path, and query; the value of every request header (written as `<redacted>`) except
+  `accept`, `content-type`, `user-agent`, `anthropic-version`, `anthropic-beta`, and
+  `session-id`; and every response header except the content type, date, request
+  identifiers, and rate-limit and retry headers.
+- **Written as they are:** request and response bodies. They hold your prompts,
+  Agentty's instructions, the repository content the session read, and the model's
+  output, so delete the directory when you are done.
+
+Where the directory may be:
+
+- **Outside the project and Agentty's data.** A directory that overlaps the session's
+  worktree, the `--project` checkout of a run without one, or Agentty's data directory
+  is refused, and so is any path with a `..` component. The commands a session runs get
+  neither the variable nor access to the directory; a directory that cannot be hidden
+  from them turns the recording off.
+- **Yours alone.** Directories and files are created for your user only (modes `0700`
+  and `0600`). A directory that exists must already be closed to other users
+  (`chmod 700`), or it is refused. Files are only ever created, never overwritten or
+  written through a link.
+
+A refused directory, and a recording that ends because a file cannot be written or
+writing falls behind the requests, is reported once as a `[Diagnostics Warning]` notice
+in the session, and the run goes on without recording. Files are written shortly after
+each request; before it exits, Agentty waits up to five seconds for the last ones. The
+variable also applies to the terminal UI's harness sessions. Agent CLIs send their own
+requests, so `--agent claude`, `codex`, and `antigravity` runs record nothing.

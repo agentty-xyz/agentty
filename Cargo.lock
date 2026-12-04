@@ -291,6 +291,7 @@ dependencies = [
  "fastrand",
  "httpdate",
  "jsonschema",
+ "libc",
  "reqwest",
  "rustls",
  "serde",

@@ -26,6 +26,11 @@ pub use ag_runtime::TrustedCargoCache;
 /// executable then serves as the native sandbox helper of its sessions.
 /// Without the call, their commands run unsandboxed and every turn warns.
 pub use ag_runtime::dispatch_sandbox_helper;
+/// Host contract: a host whose harness sessions may record their provider
+/// exchanges (`AG_HARNESS_EXCHANGE_DIR`) awaits this before it exits, so
+/// the last exchange, written by a thread of its own, is on disk. The wait
+/// is bounded, and returns at once when nothing is recorded.
+pub use ag_runtime::flush_exchange_recordings;
 pub use graph::{
     GraphAdmission, GraphAdmissionGate, GraphClaimDemand, GraphDispatch, GraphDispatchRepository,
     GraphEnvDemand, GraphEnvLocation, GraphEnvResolver, GraphEnvironmentLease,

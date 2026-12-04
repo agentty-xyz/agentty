@@ -1757,7 +1757,9 @@ pub fn ag_harness::model::ModelClient::muse(ag_harness::provider::MuseConfig) ->
 pub fn ag_harness::model::ModelClient::openai(ag_harness::provider::OpenAiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::openai_compatible(ag_harness::provider::OpenAiCompatibleConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
+pub fn ag_harness::model::ModelClient::with_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
+pub fn ag_harness::model::ModelClient::with_reported_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>, impl core::ops::function::Fn(&str) + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::StructuredOutputMode) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
@@ -1918,6 +1920,7 @@ pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
 pub fn ag_harness::model::ModelClient::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_schema(&self, &ag_router::schema::OutputSchema) -> core::result::Result<(), ag_harness::model::ModelError>
+pub fn ag_harness::model::flush_exchange_recordings(core::time::Duration) -> bool
 pub mod ag_harness::provider
 pub use ag_harness::provider::ChatGptAuth
 pub use ag_harness::provider::ChatGptAuthError
@@ -2352,6 +2355,7 @@ pub const ag_harness::provider::CLAUDE_SONNET_5_5: &str
 pub const ag_harness::provider::DEFAULT_ANTHROPIC_BASE_URL: &str
 pub const ag_harness::provider::DEFAULT_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::DEFAULT_MAX_OUTPUT_TOKENS: u64
+pub const ag_harness::provider::EXCHANGE_DIRECTORY_ENV: &str
 pub const ag_harness::provider::GPT_5_3_CODEX: &str
 pub const ag_harness::provider::GPT_5_6_TERRA: &str
 pub const ag_harness::provider::GPT_6_1_SOL: &str

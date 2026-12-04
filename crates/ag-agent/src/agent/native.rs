@@ -6,6 +6,7 @@ mod cargo_cache;
 mod cargo_lockfile;
 mod command_exit;
 mod config;
+mod exchange_recording;
 mod output;
 mod run_projector;
 mod sandbox;
@@ -25,6 +26,8 @@ pub(crate) use config::{
     HarnessContext, ModelSelection, RunOptions, failure, harness_models, output_schema,
     process_environment, repository, running_model, system_prompt,
 };
+pub use exchange_recording::flush_exchange_recordings;
+pub(crate) use exchange_recording::take_notices as take_exchange_recording_notices;
 pub(crate) use run_projector::RunProjector;
 pub(crate) use sandbox::SESSION_SANDBOX;
 pub use sandbox::dispatch_sandbox_helper;

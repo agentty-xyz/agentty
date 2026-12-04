@@ -12,6 +12,7 @@ mod anthropic_schema;
 mod chat_completion;
 pub mod chatgpt;
 mod credential;
+mod exchange;
 mod http;
 mod input;
 mod local_server;
@@ -30,6 +31,7 @@ mod stream;
 mod tool;
 
 pub use credential::CredentialSource;
+pub use exchange::flush_exchange_recordings;
 pub use input::{ImageContent, ImageMediaType, InputBlock, InputError, TurnInput};
 pub use local_server::{
     LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,

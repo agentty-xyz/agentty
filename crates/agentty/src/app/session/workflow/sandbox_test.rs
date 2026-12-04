@@ -96,11 +96,18 @@ fn a_working_sandbox_adds_nothing_to_a_session_without_warnings() {
     let available = sandbox.notice(&TurnNotice::SandboxAvailable, &[]);
     let compacted = sandbox.notice(&TurnNotice::ContextCompacted { model: None }, &[]);
     let incomplete = sandbox.notice(&TurnNotice::OutputIncomplete, &[]);
+    let recording = sandbox.notice(
+        &TurnNotice::ExchangeRecordingOff {
+            reason: "refused".to_string(),
+        },
+        &[],
+    );
 
     // Assert
     assert_eq!(available, None);
     assert_eq!(compacted, None);
     assert_eq!(incomplete, None);
+    assert_eq!(recording, None);
 }
 
 #[test]

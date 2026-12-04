@@ -133,6 +133,44 @@ is a transport failure. When a failed stream is sent again, the retry reported t
 reports its own from the start. A Responses stream's `error` and `response.failed`
 events are not retried.
 
+## Recording exchanges
+
+`Router::with_exchange_recording(directory)` writes every HTTP exchange with a provider
+for diagnosing what was sent and what came back; a router records nothing without it.
+The files go to a new directory inside `directory`, named by the process's start time
+and id, so processes sharing `directory` never share a file name, and the routers of one
+process share that directory and its numbering. Each attempt of a request, so each retry
+and each stream sent again, is one exchange of four files named by its number, such as
+`0001-request-head.json` (the provider's `origin`, the `route` the router appended to
+the base URL, and request headers), `0001-request.json` (the body as sent),
+`0001-response-head.json` (status and headers, or the `error` of a request left
+unanswered), and `0001-response.sse`, `.json`, or `.txt` (the body as far as it was
+read, appended while it arrives).
+
+Secrets stay off disk. Of the endpoint only the scheme, host, and port are written, so
+never its credentials, base path, or query. Request header values are written as
+`<redacted>` unless the header is `accept`, `content-type`, `user-agent`,
+`anthropic-version`, `anthropic-beta`, or `session-id`, and of the response headers only
+the content type, date, request identifiers, and rate-limit and retry headers are
+written. Bodies are written as they are, so the directory holds the prompts, the content
+they carry, and the model's output: name one that nothing the model runs can write. The
+`ChatGPT` sign-in and token refresh are not recorded.
+
+On Unix the directories are created with mode `0700` and the files with `0600`, and a
+`directory` that exists and that other users can access is refused instead of changed.
+Every file is created anew without following a link, so a name that exists ends the
+recording. A `directory` with a `..` component is refused: its target depends on links
+the path does not show.
+
+Recording never fails or blocks a request: a writer thread takes the records from a
+bounded queue. A file that cannot be written, or a full queue, ends the recording for
+the process, which is reported once: on standard error, or to the function
+`Router::with_reported_exchange_recording` takes, for a host that owns the terminal. The
+process keeps its recorders until it exits, so nothing waits for the writer on its own:
+a process that exits right after a response calls `flush_exchange_recordings(timeout)`
+first, which blocks until the records queued so far are written, the writer stopped
+because it could not write, or the timeout passed, and returns whether none is left.
+
 ## OpenAI-compatible servers
 
 `openai-compatible` applies a conservative policy for servers whose extensions are

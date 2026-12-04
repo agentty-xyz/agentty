@@ -128,6 +128,7 @@ impl SandboxNotices {
             }
             TurnNotice::ContextCompacted { .. }
             | TurnNotice::ContextCompactionFailed { .. }
+            | TurnNotice::ExchangeRecordingOff { .. }
             | TurnNotice::OutputIncomplete => None,
         }
     }

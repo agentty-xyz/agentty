@@ -16,6 +16,13 @@ use super::{anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen};
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
 
+/// Environment variable naming the directory a client built by
+/// [`ModelConfiguration::client_from_environment`] records its provider
+/// exchanges to (see [`ModelClient::with_exchange_recording`]). It must be
+/// an absolute path: unset, blank, or relative records nothing. The
+/// directory holds prompts, repository content, and model output.
+pub const EXCHANGE_DIRECTORY_ENV: &str = "AG_HARNESS_EXCHANGE_DIR";
+
 /// Provider supported by the built-in model client catalog.
 ///
 /// New providers join without a breaking release, so a `match` outside
@@ -634,7 +641,9 @@ impl ModelConfiguration {
     /// reports unless `OPENAI_COMPATIBLE_REPORTED_COST` is `0` or `false`.
     /// A provider this build omits fails with
     /// [`ModelConfigurationError::ProviderDisabled`] before any variable or
-    /// credential file is read.
+    /// credential file is read. An absolute directory named by
+    /// [`EXCHANGE_DIRECTORY_ENV`] turns on
+    /// [`ModelClient::with_exchange_recording`].
     pub fn client_from_environment(
         mut self,
         mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
@@ -656,10 +665,32 @@ impl ModelConfiguration {
         let credential = self.api_key_credential(&mut environment)?;
         let reported_cost = self.provider == ModelProvider::OpenAiCompatible
             && openai_compatible::reported_cost(&mut environment)?;
-        let base_url = self.resolve_base_url(environment)?;
+        let base_url = self.resolve_base_url(&mut environment)?;
+        let exchange_directory = Self::exchange_directory(environment)?;
+        let client = self
+            .provider
+            .client(credential, base_url, self.model, reported_cost)?;
 
-        self.provider
-            .client(credential, base_url, self.model, reported_cost)
+        Ok(match exchange_directory {
+            Some(directory) => client.with_exchange_recording(directory),
+            None => client,
+        })
+    }
+
+    /// Returns the directory [`EXCHANGE_DIRECTORY_ENV`] names, or `None`
+    /// when it is unset or not an absolute path: recording writes prompts to
+    /// disk, so only an unambiguous location turns it on.
+    fn exchange_directory(
+        mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
+    ) -> Result<Option<PathBuf>, ModelConfigurationError> {
+        match environment(EXCHANGE_DIRECTORY_ENV) {
+            Ok(directory) => Ok(Some(PathBuf::from(directory)).filter(|path| path.is_absolute())),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(source) => Err(ModelConfigurationError::Environment {
+                name: EXCHANGE_DIRECTORY_ENV,
+                source,
+            }),
+        }
     }
 
     /// Returns the provider's API key, or `None` when it is optional and

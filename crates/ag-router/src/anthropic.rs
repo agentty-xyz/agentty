@@ -44,8 +44,8 @@ use serde_json::{Value, json};
 
 use crate::chat_completion::TURN_INSTRUCTIONS_HEADING;
 use crate::http::{
-    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
-    deserialize_optional,
+    self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    TransportError, deserialize_optional,
 };
 use crate::model::{GeneratedResponse, ModelErrorType};
 use crate::provider_spec::{
@@ -274,6 +274,7 @@ impl<'spec> AnthropicBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload.clone(),
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let sent = match self.create(&request, output_tool, &mut discarded).await {
             Err(error)
@@ -285,6 +286,7 @@ impl<'spec> AnthropicBackend<'spec> {
                     self.policy.endpoint(ENDPOINT_PATH),
                     payload,
                 )
+                .with_route(ENDPOINT_PATH)
                 .with_retry(self.policy.retry, self.observer.clone());
 
                 self.create(&dropping, output_tool, &mut discarded).await
@@ -365,7 +367,7 @@ impl<'spec> AnthropicBackend<'spec> {
     /// reporting deltas as they arrive.
     async fn read(
         &self,
-        response: &mut reqwest::Response,
+        response: &mut ProviderResponse,
         events: &mut MessageStream,
     ) -> Result<(), TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {

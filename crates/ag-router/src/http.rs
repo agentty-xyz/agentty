@@ -4,6 +4,7 @@
 
 use std::error::Error;
 use std::fmt::Write as _;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::exchange::{Exchange, ExchangeRecorder};
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::StreamClosed;
 use crate::{model, rate_limit, schema as schema_contract};
@@ -103,6 +105,9 @@ pub(crate) struct ProviderRequest {
     observer: Option<Arc<dyn RetryObserver>>,
     payload: Value,
     retry: RetryPolicy,
+    /// Path the router appended to the provider's base URL, which a
+    /// recording names in place of the whole endpoint.
+    route: Option<&'static str>,
 }
 
 impl ProviderRequest {
@@ -115,7 +120,17 @@ impl ProviderRequest {
             observer: None,
             payload,
             retry: RetryPolicy::default(),
+            route: None,
         }
+    }
+
+    /// Names `route` as the path the router appended to the provider's base
+    /// URL to form the endpoint.
+    #[must_use]
+    pub(crate) fn with_route(mut self, route: &'static str) -> Self {
+        self.route = Some(route);
+
+        self
     }
 
     /// Retries this request under `retry`, reporting each retry to
@@ -153,6 +168,8 @@ impl ProviderRequest {
 pub(crate) struct HttpTransport {
     client: reqwest::Client,
     clock: RetryClock,
+    /// Recorder each exchange is written to, when recording is on.
+    recorder: Option<Arc<ExchangeRecorder>>,
     request_timeout: Duration,
 }
 
@@ -165,7 +182,19 @@ impl HttpTransport {
         Self {
             client: Self::client(reqwest::Client::builder()),
             clock: RetryClock::system(),
+            recorder: None,
             request_timeout,
+        }
+    }
+
+    /// Returns a transport sharing this one's client that writes every
+    /// exchange, each attempt of a retried request apart, to `recorder`.
+    pub(crate) fn recording(&self, recorder: Arc<ExchangeRecorder>) -> Self {
+        Self {
+            client: self.client.clone(),
+            clock: self.clock,
+            recorder: Some(recorder),
+            request_timeout: self.request_timeout,
         }
     }
 
@@ -209,9 +238,17 @@ impl HttpTransport {
         &self,
         request: &ProviderRequest,
         retries: &mut RetryCount,
-    ) -> Result<reqwest::Response, TransportError> {
+    ) -> Result<ProviderResponse, TransportError> {
         let policy = &request.retry;
         loop {
+            let exchange = self.recorder.as_ref().and_then(|recorder| {
+                recorder.begin(
+                    request.endpoint(),
+                    request.route,
+                    request.headers(),
+                    request.payload(),
+                )
+            });
             let response = self
                 .client
                 .post(request.endpoint())
@@ -219,9 +256,13 @@ impl HttpTransport {
                 .timeout(self.request_timeout)
                 .json(request.payload())
                 .send()
-                .await;
+                .await
+                .map_err(reqwest::Error::without_url);
+            if let (Some(exchange), Err(error)) = (&exchange, &response) {
+                exchange.fail(error);
+            }
             let mut response = match response {
-                Ok(response) => response,
+                Ok(response) => ProviderResponse::new(response, exchange),
                 Err(error)
                     if !error.is_timeout() && retries.allows(policy, RetryKind::Connection) =>
                 {
@@ -232,10 +273,10 @@ impl HttpTransport {
                 Err(error) => return Err(TransportError::reqwest(error)),
             };
 
-            if let Err(source) = response.error_for_status_ref() {
+            if let Err(source) = response.response.error_for_status_ref() {
                 let status = response.status();
                 let now = (self.clock.now)();
-                let headers = std::mem::take(response.headers_mut());
+                let headers = std::mem::take(response.response.headers_mut());
                 let body = error_body_summary(&mut response).await;
                 drop(response);
                 let retry_after = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -384,6 +425,55 @@ impl HttpTransport {
     }
 }
 
+/// Response to one [`ProviderRequest`], whose body is read in chunks and,
+/// when its transport records exchanges, written to the recording as it is
+/// read.
+pub(crate) struct ProviderResponse {
+    exchange: Option<Exchange>,
+    response: reqwest::Response,
+}
+
+impl ProviderResponse {
+    /// Wraps `response`, recording its status and headers to `exchange`.
+    fn new(response: reqwest::Response, exchange: Option<Exchange>) -> Self {
+        if let Some(exchange) = &exchange {
+            exchange.respond(response.status().as_u16(), response.headers());
+        }
+
+        Self { exchange, response }
+    }
+
+    /// Returns the next chunk of the body, or `None` at its end.
+    ///
+    /// # Errors
+    /// Returns the failure to read the body.
+    pub(crate) async fn chunk(
+        &mut self,
+    ) -> Result<Option<impl Deref<Target = [u8]> + use<>>, reqwest::Error> {
+        let chunk = self.response.chunk().await?;
+        if let (Some(exchange), Some(chunk)) = (&self.exchange, &chunk) {
+            exchange.append(chunk);
+        }
+
+        Ok(chunk)
+    }
+
+    /// Returns the declared length of the body, if any.
+    pub(crate) fn content_length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// Returns the response headers.
+    pub(crate) fn headers(&self) -> &HeaderMap {
+        self.response.headers()
+    }
+
+    /// Returns the response status.
+    pub(crate) fn status(&self) -> reqwest::StatusCode {
+        self.response.status()
+    }
+}
+
 /// Retries one call has spent so far: a request and every time its stream
 /// is sent again spend one budget.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -498,7 +588,7 @@ fn is_dropped_stream(source: &(dyn Error + Send + Sync + 'static)) -> bool {
         .is_some_and(|error| !error.is_timeout())
 }
 
-async fn error_body_summary(response: &mut reqwest::Response) -> String {
+async fn error_body_summary(response: &mut ProviderResponse) -> String {
     let mut body = Vec::new();
     let mut is_truncated = false;
     let read_error = loop {
@@ -542,7 +632,7 @@ async fn error_body_summary(response: &mut reqwest::Response) -> String {
 /// # Errors
 /// Returns a transport, size, or decoding failure.
 pub(crate) async fn decode_success_body<Response: DeserializeOwned>(
-    response: &mut reqwest::Response,
+    response: &mut ProviderResponse,
 ) -> Result<Response, TransportError> {
     let body = success_body(response).await?;
 
@@ -677,7 +767,7 @@ struct StreamedFailure {
     provider: String,
 }
 
-async fn success_body(response: &mut reqwest::Response) -> Result<Vec<u8>, TransportError> {
+async fn success_body(response: &mut ProviderResponse) -> Result<Vec<u8>, TransportError> {
     let limit = u64::try_from(SUCCESS_BODY_LIMIT_BYTES).unwrap_or(u64::MAX);
     if response
         .content_length()

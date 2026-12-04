@@ -130,7 +130,7 @@ pub(crate) async fn run_one_shot(
     reject_attachments(&request.attachments)?;
     execution_policy::validate(AgentKind::Harness, &request.execution_policy)
         .map_err(|error| error.to_string())?;
-    let environment = config.environment();
+    let environment = config.environment_in(&request.folder).await;
     let selection = ModelSelection::resolve(&request.model, &environment)?;
     let environment = with_stored_api_keys(environment).await;
     let profile = request.request_kind.protocol_profile();

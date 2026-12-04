@@ -37,7 +37,9 @@ pub use backend::MockAgentBackend;
 pub use backend::{AgentBackend, AgentBackendError, AgentTransport, BuildCommandRequest};
 pub use instruction::instruction_bootstrap_key;
 pub(crate) use instruction::{InstructionDeliveryMode, plan_instruction_delivery};
-pub use native::{NativeHarnessConfig, TrustedCargoCache, dispatch_sandbox_helper};
+pub use native::{
+    NativeHarnessConfig, TrustedCargoCache, dispatch_sandbox_helper, flush_exchange_recordings,
+};
 pub(crate) use prompt::{PromptPreparationRequest, prepare_prompt_text, session_turn_prompt};
 pub(crate) use provider::{
     build_command_stdin_payload, cli_turn_steering, is_app_server_thought_chunk,

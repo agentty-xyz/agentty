@@ -865,6 +865,22 @@ fn kimi() -> Result<ModelClient, Box<dyn std::error::Error>> {
 }
 ```
 
+For diagnosis, `ModelClient::with_exchange_recording(directory)` writes each provider
+request and response to numbered files in a per-process directory inside `directory`,
+and `client_from_environment` turns it on for the absolute path
+`AG_HARNESS_EXCHANGE_DIR` (`EXCHANGE_DIRECTORY_ENV`) names. Request header values other
+than a few protocol constants and the endpoint's credentials, base path, and query are
+withheld, but bodies are written as they are: the files hold the prompts, the repository
+content they carry, and the model's output. The files are created for the user alone,
+and an existing directory other users can access, or a path with a `..` component, is
+refused. The files are written by a thread of their own, so call
+`model::flush_exchange_recordings(timeout)` before the process exits to keep the last
+exchange. The harness does not hide the directory from the commands a model runs: name
+one outside every path they can write, and keep the variable out of their environment. A
+recording that ends is reported once on standard error, or to the function
+`with_reported_exchange_recording` takes. The `ag-router` guide lists the files and
+rules.
+
 `ModelProvider::OpenAiCompatible` serves any model of a local or self-hosted
 OpenAI-compatible server (Ollama, llama.cpp, LM Studio, vLLM). Its API key
 (`OPENAI_COMPATIBLE_API_KEY`) is optional and its base URL

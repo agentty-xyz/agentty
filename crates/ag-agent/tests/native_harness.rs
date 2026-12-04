@@ -3872,3 +3872,204 @@ async fn the_first_session_turn_imports_exported_api_keys() {
     assert_eq!(stored["providers"]["muse"]["api_key"], "muse-key");
     assert_eq!(stored["providers"]["qwen"]["api_key"], "qwen-key");
 }
+
+/// Returns the reasons `events` give for provider exchanges not being
+/// recorded.
+fn recording_notices(events: &[TurnEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::Notice(TurnNotice::ExchangeRecordingOff { reason }) => Some(reason.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns `environment(server)` asking provider exchanges to be recorded
+/// to `directory`.
+fn recording_environment(server: &MockServer, directory: &Path) -> BTreeMap<String, String> {
+    let mut environment = environment(server);
+    environment.insert(
+        "AG_HARNESS_EXCHANGE_DIR".to_string(),
+        directory.display().to_string(),
+    );
+
+    environment
+}
+
+#[tokio::test]
+async fn session_turn_records_provider_exchanges_to_the_directory_the_environment_names() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Recorded question", answer("Recorded answer"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let directory = scratch.path().join("exchanges");
+    let config = config(data_root.path(), recording_environment(&server, &directory));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, events) = run_turn(
+        &channel,
+        "session-recorded",
+        turn_request(worktree.path(), MUSE_MODEL, "Recorded question"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("turn should succeed");
+    assert_eq!(result.assistant_message.answer, "Recorded answer");
+    assert_eq!(recording_notices(&events), [""; 0]);
+    // A writer thread writes the files after the request returned, into a
+    // directory of its own; a host waits for it before it exits.
+    ag_agent::flush_exchange_recordings().await;
+    let run = || Some(std::fs::read_dir(&directory).ok()?.next()?.ok()?.path());
+    let read = |name: &str| std::fs::read_to_string(run()?.join(name)).ok();
+    let request = read("0001-request.json").expect("the request should be recorded");
+    assert!(request.contains("Recorded question"), "{request}");
+    let head = read("0001-request-head.json").expect("the request head should be recorded");
+    assert!(!head.contains("muse-key"), "{head}");
+    let response = read("0001-response.json").expect("the response should be recorded");
+    assert!(response.contains("Recorded answer"), "{response}");
+}
+
+#[tokio::test]
+async fn session_turn_runs_bash_when_the_recording_directory_is_named_through_its_parent() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, r#""tool_call_id":"call-bash""#, answer("Done"), 1).await;
+    respond(
+        &server,
+        "Count files",
+        tool_call(
+            "call-bash",
+            "bash",
+            &json!({"command": "echo ran-$((1 + 1))"}),
+        ),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let scratch = tempfile::tempdir().expect("scratch");
+    // The path reads as outside the worktree and leads into it.
+    let inside = scratch
+        .path()
+        .join("missing")
+        .join("..")
+        .join("..")
+        .join(worktree.path().file_name().expect("worktree name"))
+        .join("captures");
+    let config = config(data_root.path(), recording_environment(&server, &inside));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, events) = run_turn(
+        &channel,
+        "session-parent",
+        turn_request(worktree.path(), MUSE_MODEL, "Count files"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("the turn should not fail");
+    assert_eq!(result.assistant_message.answer, "Done");
+    let bodies = request_bodies(&server).await;
+    let bash_result = bodies
+        .iter()
+        .find(|body| body.contains(r#""tool_call_id":"call-bash""#))
+        .expect("bash result should reach the model");
+    assert!(bash_result.contains("ran-2"), "{bash_result}");
+    let notices = recording_notices(&events);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("named through `..`"), "{notices:?}");
+    assert!(!worktree.path().join("captures").exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.path()).expect("scratch").count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn session_turn_refuses_once_to_record_provider_exchanges_inside_its_worktree() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Refused question", answer("Unrecorded answer"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let directory = worktree.path().join("target").join("exchanges");
+    let config = config(data_root.path(), recording_environment(&server, &directory));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (first, first_events) = run_turn(
+        &channel,
+        "session-refused",
+        turn_request(worktree.path(), MUSE_MODEL, "Refused question"),
+    )
+    .await;
+    let (second, second_events) = run_turn(
+        &channel,
+        "session-refused-again",
+        turn_request(worktree.path(), MUSE_MODEL, "Refused question"),
+    )
+    .await;
+
+    // Assert
+    for result in [first, second] {
+        let result = result.expect("turn should succeed");
+        assert_eq!(result.assistant_message.answer, "Unrecorded answer");
+    }
+    let notices = recording_notices(&first_events);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains("overlaps the session's worktree"),
+        "{notices:?}"
+    );
+    assert_eq!(recording_notices(&second_events), [""; 0]);
+    assert!(!worktree.path().join("target").exists());
+}
+
+#[tokio::test]
+async fn session_turn_reports_once_a_recording_that_cannot_be_written() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Unwritten question", answer("Answered anyway"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let occupied = scratch.path().join("occupied");
+    std::fs::write(&occupied, "a file, not a directory").expect("file");
+    let config = config(data_root.path(), recording_environment(&server, &occupied));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let mut events = Vec::new();
+    for session_id in ["session-unwritten", "session-unwritten-again"] {
+        let (result, turn_events) = run_turn(
+            &channel,
+            session_id,
+            turn_request(worktree.path(), MUSE_MODEL, "Unwritten question"),
+        )
+        .await;
+        let result = result.expect("turn should succeed");
+        assert_eq!(result.assistant_message.answer, "Answered anyway");
+        events.extend(turn_events);
+        // The recording ends on its writer thread; the next turn shows what
+        // this one was too early for.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Assert
+    let notices = recording_notices(&events);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].starts_with("Recording provider exchanges to `"),
+        "{notices:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&occupied).expect("file"),
+        "a file, not a directory"
+    );
+}

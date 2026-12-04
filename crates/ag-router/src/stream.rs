@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::http::{HttpTransport, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::http::{HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError};
 
 /// Bound for one whole streamed response. Long reasoning at the highest
 /// efforts can run for many minutes, so silence is bounded separately.
@@ -82,7 +82,7 @@ pub(crate) fn default_transport() -> Arc<HttpTransport> {
 
 /// Returns whether `response` streams server-sent events, rather than the
 /// one JSON body of a server that ignored `stream`.
-pub(crate) fn is_event_stream(response: &reqwest::Response) -> bool {
+pub(crate) fn is_event_stream(response: &ProviderResponse) -> bool {
     response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

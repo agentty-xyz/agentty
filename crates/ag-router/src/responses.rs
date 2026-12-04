@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::http::{
-    self, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
-    deserialize_optional,
+    self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    TransportError, deserialize_optional,
 };
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{ProviderSpec, ReasoningMapping, SESSION_ID_HEADER, SessionHeader};
@@ -131,6 +131,7 @@ impl<'spec> ResponsesBackend<'spec> {
             self.policy.endpoint(ENDPOINT_PATH),
             payload,
         )
+        .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
         let response = self.create(&request_body).await.map_err(|error| {
             error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
@@ -180,7 +181,7 @@ impl<'spec> ResponsesBackend<'spec> {
     /// reporting deltas as they arrive.
     async fn read(
         &self,
-        response: &mut reqwest::Response,
+        response: &mut ProviderResponse,
         events: &mut EventStream,
     ) -> Result<ResponsesResponse, TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {

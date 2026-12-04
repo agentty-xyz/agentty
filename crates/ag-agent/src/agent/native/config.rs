@@ -23,8 +23,9 @@ use ag_harness::model::{
     ModelRequest, ReasoningEffort,
 };
 use ag_harness::provider::{
-    ChatGptConfig, CostTier, LocalServerKind, ModelConfiguration, ModelConfigurationError,
-    ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel, chatgpt_auth_file_in,
+    ChatGptConfig, CostTier, EXCHANGE_DIRECTORY_ENV, LocalServerKind, ModelConfiguration,
+    ModelConfigurationError, ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel,
+    chatgpt_auth_file_in,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
@@ -44,7 +45,7 @@ use super::cargo_cache::TrustedCargoCache;
 use super::sandbox::{
     CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX, command_output, sandbox_state,
 };
-use super::transcript;
+use super::{exchange_recording, transcript};
 use crate::agent::model_profile;
 
 /// Revision of Agentty's harness model registrations. Durable sessions record
@@ -253,7 +254,7 @@ impl NativeHarnessConfig {
         &self,
         request: SessionCommandRequest,
     ) -> Result<SessionCommandOutput, String> {
-        let environment = self.environment();
+        let environment = self.environment_in(&request.folder).await;
         let repository = repository(&request.folder, &environment)?;
         // Kept until the command ends; dropping it removes a workspace
         // command's temporary directory.
@@ -284,6 +285,25 @@ impl NativeHarnessConfig {
     /// its key variables.
     pub(crate) fn environment(&self) -> BTreeMap<String, String> {
         (self.environment)()
+    }
+
+    /// Returns [`Self::environment`] for a turn or command run in `folder`.
+    /// It names a directory to record provider exchanges to only when that
+    /// directory overlaps neither `folder`, the harness storage, nor
+    /// Agentty's data directory, which commands can write or Agentty keeps
+    /// to itself; a refused directory is reported once as a turn notice.
+    pub(crate) async fn environment_in(&self, folder: &Path) -> BTreeMap<String, String> {
+        let mut environment = self.environment();
+        let home = agentty_home(&environment);
+        let reserved = [
+            Some(self.data_root.as_path()),
+            Some(folder),
+            home.as_deref(),
+        ];
+        let reserved = reserved.into_iter().flatten().collect::<Vec<_>>();
+        exchange_recording::vet(&mut environment, &reserved).await;
+
+        environment
     }
 
     /// Creates and returns the session database path.
@@ -1081,8 +1101,23 @@ impl ModelSelection {
         {
             configuration = configuration.auth_file(auth_file);
         }
+        // The recording is asked for below, so that it reports to the turn
+        // instead of standard error, which a terminal UI draws over.
+        let mut variables = lookup(environment);
         let client = configuration
-            .client_from_environment(lookup(environment))
+            .client_from_environment(|name| {
+                if name == EXCHANGE_DIRECTORY_ENV {
+                    return Err(env::VarError::NotPresent);
+                }
+
+                variables(name)
+            })
+            .map(|client| match exchange_recording::directory(environment) {
+                Some(directory) => {
+                    client.with_reported_exchange_recording(directory, exchange_recording::report)
+                }
+                None => client,
+            })
             .map_err(|error| {
                 let remedy = if let ModelConfigurationError::InvalidSwitch { name, .. } = &error {
                     format!("Fix {name} before starting Agentty.")
@@ -1493,13 +1528,15 @@ fn bash_config(
 }
 
 /// Orders granted variables: essentials first, then the rest by name,
-/// without provider variables or credentials.
+/// without provider variables, credentials, or the directory provider
+/// exchanges are recorded to, which commands have no use for.
 fn bash_environment(environment: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
     let is_granted = |name: &str| {
         !PROVIDER_ENVIRONMENT_PREFIXES
             .iter()
             .any(|prefix| name.starts_with(prefix))
             && !is_credential(name)
+            && name != EXCHANGE_DIRECTORY_ENV
     };
     let priority = PRIORITY_ENVIRONMENT
         .iter()
