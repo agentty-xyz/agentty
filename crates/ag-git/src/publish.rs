@@ -427,6 +427,16 @@ pub(crate) async fn is_ancestor(
 /// Returns an error for a commit that is no full object ID and when Git
 /// cannot read the commit's files or their attributes.
 pub(crate) async fn tracks_lfs_files(repo_path: PathBuf, commit: String) -> Result<bool, GitError> {
+    tracks_lfs_files_with_environment(repo_path, commit, Vec::new()).await
+}
+
+/// [`tracks_lfs_files`] with `host_environment` added to every Git command,
+/// as the host's own environment, such as its home folder, would be.
+async fn tracks_lfs_files_with_environment(
+    repo_path: PathBuf,
+    commit: String,
+    host_environment: Vec<(String, String)>,
+) -> Result<bool, GitError> {
     check_object_id(&commit)?;
     let common_dir = repository_common_dir(repo_path).await?;
     let directory = tempfile::Builder::new()
@@ -445,7 +455,8 @@ pub(crate) async fn tracks_lfs_files(repo_path: PathBuf, commit: String) -> Resu
     )
     .await?;
     let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
-    let environment = vec![
+    let mut environment = host_environment;
+    environment.extend([
         ("GIT_DIR".to_string(), path(directory.path())),
         (
             "GIT_INDEX_FILE".to_string(),
@@ -461,7 +472,7 @@ pub(crate) async fn tracks_lfs_files(repo_path: PathBuf, commit: String) -> Resu
         ),
         ("GIT_ATTR_NOSYSTEM".to_string(), "1".to_string()),
         ("GIT_NO_LAZY_FETCH".to_string(), "1".to_string()),
-    ];
+    ]);
     let run = |arguments: &[&str], stdin: Option<Vec<u8>>| {
         let command = AsyncGitCommand::new(
             directory.path().to_path_buf(),

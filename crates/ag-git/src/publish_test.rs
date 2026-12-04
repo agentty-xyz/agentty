@@ -10,7 +10,7 @@ use tempfile::{TempDir, tempdir};
 use super::{
     CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal, is_ancestor, is_shallow_repository,
     parse_shallow_answer, push_answer, push_commit_with_lease, remote_branch_head, remote_lines,
-    remote_refusal, tracks_lfs_files,
+    remote_refusal, tracks_lfs_files, tracks_lfs_files_with_environment,
 };
 use crate::{GitClient, GitError, RealGitClient};
 
@@ -127,6 +127,7 @@ fn git(repo: &Path, arguments: &[&str]) {
         .current_dir(repo)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_CONFIG_HOME", "/dev/null")
         .output()
         .expect("git runs");
     assert!(
@@ -142,6 +143,7 @@ fn output(repo: &Path, arguments: &[&str]) -> String {
         .current_dir(repo)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_CONFIG_HOME", "/dev/null")
         .output()
         .expect("git runs");
 
@@ -827,6 +829,56 @@ async fn attributes_the_repository_configures_outside_the_commit_take_no_part() 
     // Assert
     assert!(matches!(with_lfs, Ok(true)));
     assert!(matches!(without_lfs, Ok(false)));
+}
+
+#[tokio::test]
+async fn the_hosts_global_attributes_take_no_part() {
+    // Arrange: a commit with no attributes, while the host's default global
+    // attributes file and the one its global configuration names both set
+    // the LFS filter on its files.
+    let remote = Remote::new();
+    let commit = commit_files(&remote, &[("notes.txt", "notes\n")]);
+    let home = tempdir().expect("home");
+    std::fs::create_dir_all(home.path().join("git")).expect("git folder");
+    std::fs::write(home.path().join("git/attributes"), "*.txt filter=lfs\n").expect("attributes");
+    let configured = home.path().join("configured-attributes");
+    std::fs::write(&configured, "*.txt filter=lfs\n").expect("configured attributes");
+    let global = home.path().join("gitconfig");
+    std::fs::write(
+        &global,
+        format!("[core]\n\tattributesFile = {}\n", path(&configured)),
+    )
+    .expect("global configuration");
+    let default_file = [
+        ("HOME", path(home.path())),
+        ("XDG_CONFIG_HOME", path(home.path())),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let configured_file = [
+        ("HOME", path(home.path())),
+        ("XDG_CONFIG_HOME", "/dev/null"),
+        ("GIT_CONFIG_GLOBAL", path(&global)),
+    ];
+    let owned = |environment: [(&str, &str); 3]| {
+        environment
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .to_vec()
+    };
+
+    // Act
+    let by_default = tracks_lfs_files_with_environment(
+        remote.local.clone(),
+        commit.clone(),
+        owned(default_file),
+    )
+    .await;
+    let by_configuration =
+        tracks_lfs_files_with_environment(remote.local.clone(), commit, owned(configured_file))
+            .await;
+
+    // Assert
+    assert!(matches!(by_default, Ok(false)));
+    assert!(matches!(by_configuration, Ok(false)));
 }
 
 #[tokio::test]
