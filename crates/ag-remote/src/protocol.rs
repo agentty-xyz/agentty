@@ -560,14 +560,19 @@ pub struct RemoteGraphActionRequest {
     /// What to do, one of the actions the `graphs` response lists on the
     /// graph, the node, or the output it applies to.
     pub action: RemoteGraphAction,
-    /// Provider calls `extend_budget` adds, from one to the graph's
-    /// `budget.max_additional_calls`.
+    /// Provider calls `extend_budget` and `extend_pool` add, each from one
+    /// to the 1000 that the graph's `budget.max_additional_calls` names for
+    /// `extend_budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_calls: Option<usize>,
     /// The spent budget `extend_budget` adds provider calls to: the graph's
     /// `budget.id` in the `graphs` response the action was chosen from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget_id: Option<String>,
+    /// Whether `set_orchestrator` switches the session's orchestrator on
+    /// (`true`) or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     /// Graph to act on, as the `graphs` response names it.
     pub graph_id: String,
     /// Guidance `reply` sends; it must not be blank.
@@ -601,6 +606,7 @@ impl RemoteGraphActionRequest {
             action,
             additional_calls,
             budget_id,
+            enabled,
             graph_id,
             message,
             node_id,
@@ -622,8 +628,17 @@ impl RemoteGraphActionRequest {
                 message: required_field(message, "message")?,
                 node_id: required_field(node_id, "node_id")?,
             },
+            RemoteGraphAction::ExtendPool => SessionGraphAction::ExtendPool {
+                additional_calls: required_field(additional_calls, "additional_calls")?,
+            },
             RemoteGraphAction::Resume => SessionGraphAction::Resume,
             RemoteGraphAction::Retry => SessionGraphAction::Retry {
+                node_id: required_field(node_id, "node_id")?,
+            },
+            RemoteGraphAction::SetOrchestrator => SessionGraphAction::SetOrchestrator {
+                is_enabled: required_field(enabled, "enabled")?,
+            },
+            RemoteGraphAction::Withdraw => SessionGraphAction::Withdraw {
                 node_id: required_field(node_id, "node_id")?,
             },
             RemoteGraphAction::Unsupported => {
@@ -660,12 +675,21 @@ pub enum RemoteGraphAction {
     Cancel,
     /// Add provider calls to the graph's spent budget.
     ExtendBudget,
+    /// Add provider calls to the session's pool, which its orchestrator
+    /// allots from. Offered with the `graph_node_actions` capability.
+    ExtendPool,
     /// Send guidance that revises a settled node's output.
     Reply,
     /// Restart a paused graph.
     Resume,
     /// Run a failed or cancelled node again.
     Retry,
+    /// Switch the session's orchestrator on or off. Offered with the
+    /// `graph_node_actions` capability.
+    SetOrchestrator,
+    /// Withdraw a node that never started, with the nodes that could then
+    /// no longer run. Offered with the `graph_node_actions` capability.
+    Withdraw,
     /// Any action this server does not know, such as one a newer client
     /// sends. The server answers it with an error and never lists it, so
     /// the protocol schema leaves it out.
@@ -680,9 +704,12 @@ impl From<SessionGraphActionKind> for RemoteGraphAction {
             SessionGraphActionKind::Accept => Self::Accept,
             SessionGraphActionKind::Cancel => Self::Cancel,
             SessionGraphActionKind::ExtendBudget => Self::ExtendBudget,
+            SessionGraphActionKind::ExtendPool => Self::ExtendPool,
             SessionGraphActionKind::Reply => Self::Reply,
             SessionGraphActionKind::Resume => Self::Resume,
             SessionGraphActionKind::Retry => Self::Retry,
+            SessionGraphActionKind::SetOrchestrator => Self::SetOrchestrator,
+            SessionGraphActionKind::Withdraw => Self::Withdraw,
         }
     }
 }
@@ -1235,8 +1262,9 @@ impl From<SessionGraphProposalPhase> for RemoteGraphProposalPhase {
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 pub struct RemoteGraph {
     /// What `act_on_session_graph` can do to the graph as a whole now:
-    /// `cancel`, `extend_budget`, or `resume`, as the terminal's inspector
-    /// offers them. Absent when it can do none.
+    /// `cancel`, `extend_budget`, `resume`, and, with the
+    /// `graph_node_actions` capability, `extend_pool` and `set_orchestrator`,
+    /// as the terminal's inspector offers them. Absent when it can do none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<RemoteGraphAction>,
     /// The spent budget `extend_budget` adds provider calls to, present
@@ -1371,9 +1399,10 @@ impl From<ExecutionGraphStatus> for RemoteGraphStatus {
 /// One node of a graph.
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 pub struct RemoteGraphNode {
-    /// What `act_on_session_graph` can do to the node now: `reply` or
-    /// `retry`, as the terminal's inspector offers them with the node
-    /// selected. Absent when it can do neither.
+    /// What `act_on_session_graph` can do to the node now: `reply`, `retry`,
+    /// and, with the `graph_node_actions` capability, `withdraw`, as the
+    /// terminal's inspector offers them with the node selected. Absent when
+    /// it can do none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<RemoteGraphAction>,
     /// Name of the agent definition the node runs.
@@ -1434,6 +1463,14 @@ pub struct RemoteGraphNode {
     /// Its `status` then reads `cancelled`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn: bool,
+    /// The other nodes that `withdraw` takes with this one, children first
+    /// and then the nodes that could no longer run, as the terminal's
+    /// confirmation lists them. Present only while `actions` offers
+    /// `withdraw`, and absent from older servers. Withdrawing is permanent and
+    /// may end the graph even when this list is empty, so a client asks before
+    /// it sends `withdraw`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withdraws: Vec<String>,
 }
 
 impl RemoteGraphNode {
@@ -1502,6 +1539,7 @@ impl RemoteGraphNode {
             status: RemoteGraphNodeStatus::from(progress.status),
             truncated,
             withdrawn: node.is_withdrawn,
+            withdraws: node.withdraws,
         }
     }
 }

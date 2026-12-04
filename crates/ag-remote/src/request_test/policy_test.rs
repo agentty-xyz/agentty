@@ -78,11 +78,15 @@ macro_rules! cases {
 cases! {
     RemoteRequest::ActOnSessionGraph(_) => Case {
         order: Order::Queued,
-        requires: &[SessionOperation::GraphActions],
+        requires: &[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ],
         sample: RemoteRequest::ActOnSessionGraph(RemoteGraphActionRequest {
-            action: RemoteGraphAction::Unsupported,
+            action: RemoteGraphAction::Withdraw,
             additional_calls: None,
             budget_id: None,
+            enabled: None,
             graph_id: "graph".to_string(),
             message: None,
             node_id: None,

@@ -43,7 +43,8 @@ async fn paired_device_reconnects_with_its_key() -> TestResult {
                 "graph_actions",
                 "graph_proposal",
                 "images",
-                "session_document"
+                "session_document",
+                "graph_node_actions"
             ]
             .map(String::from)
             .to_vec(),

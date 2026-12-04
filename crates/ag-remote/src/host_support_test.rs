@@ -160,6 +160,9 @@ pub struct RecordingBackend {
     /// that reads the sessions and the status apart can.
     is_next_listing_unnamed: Mutex<bool>,
     released: watch::Sender<bool>,
+    /// Whether the graphs it reads offer the actions of
+    /// [`SessionOperation::GraphNodeActions`].
+    serves_node_actions: bool,
     /// Whether the graphs it reads carry only what the first protocol
     /// version did.
     serves_bare_graphs: bool,
@@ -177,6 +180,18 @@ impl RecordingBackend {
     pub fn with_bare_graphs() -> Self {
         Self {
             serves_bare_graphs: true,
+            ..Self::default()
+        }
+    }
+
+    /// Creates a backend whose graph also offers a pool extension, an
+    /// orchestrator switch, and the withdrawal of `fix`, which takes `ship`
+    /// with it, as a host that serves [`SessionOperation::GraphNodeActions`]
+    /// does.
+    #[must_use]
+    pub fn with_node_actions() -> Self {
+        Self {
+            serves_node_actions: true,
             ..Self::default()
         }
     }
@@ -494,8 +509,9 @@ impl SessionBackend for RecordingBackend {
     }
 
     // Every session has the graphs of
-    // `ag_session::test_support::session_graphs`; a graph other than `graph`
-    // belongs to another session.
+    // `ag_session::test_support::session_graphs`, or the ones of
+    // `session_graphs_with_node_actions` when it offers node actions; a graph
+    // other than `graph` belongs to another session.
     async fn session_graphs(
         &self,
         request: SessionGraphsRequest,
@@ -516,6 +532,8 @@ impl SessionBackend for RecordingBackend {
 
         Ok(if self.serves_bare_graphs {
             ag_session::test_support::bare_session_graphs(session_id)
+        } else if self.serves_node_actions {
+            ag_session::test_support::session_graphs_with_node_actions(session_id)
         } else {
             ag_session::test_support::session_graphs(session_id)
         })

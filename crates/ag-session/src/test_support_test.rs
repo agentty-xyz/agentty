@@ -176,6 +176,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
                     reasoning_level: crate::ReasoningLevel::Low,
                     requirements: Vec::new(),
                     status_label: "Awaiting your approval".into(),
+                    withdraws: Vec::new(),
                 },
                 waiting_fix_node(session_id),
                 withdrawn_node(session_id),
@@ -264,6 +265,35 @@ pub fn bare_session_graphs(session_id: &str) -> crate::SessionGraphs {
     graphs
 }
 
+/// Builds what [`session_graphs`] reports for a host that also offers the
+/// actions of [`crate::SessionOperation::GraphNodeActions`]: the graph takes
+/// a pool extension and an orchestrator switch beside its cancellation, and
+/// `fix`, which never started, takes a withdrawal that also takes `ship`, a
+/// pending node that waits for it.
+#[must_use]
+pub fn session_graphs_with_node_actions(session_id: &str) -> crate::SessionGraphs {
+    let mut graphs = session_graphs(session_id);
+    if let Some(graph) = &mut graphs.graph {
+        graph.actions = vec![
+            crate::SessionGraphActionKind::Cancel,
+            crate::SessionGraphActionKind::ExtendPool,
+            crate::SessionGraphActionKind::SetOrchestrator,
+        ];
+        let mut ship = waiting_fix_node(session_id);
+        ship.node.id = "ship".into();
+        ship.node.parent_id = None;
+        ship.status_label = "Waiting for fix".into();
+        if let Some(progress) = &mut ship.progress {
+            progress.node_id = "ship".into();
+        }
+        graph.nodes[1].actions = vec![crate::SessionGraphActionKind::Withdraw];
+        graph.nodes[1].withdraws = vec!["ship".into()];
+        graph.nodes.push(ship);
+    }
+
+    graphs
+}
+
 /// Builds the node `id` in a worktree of its own, a child of `parent_id`
 /// when it names one, which works in its parent's worktree.
 fn standalone_node(id: &str, parent_id: Option<&str>, session_id: &str) -> crate::GraphNode {
@@ -300,6 +330,7 @@ fn withdrawn_node(session_id: &str) -> crate::SessionGraphNode {
         reasoning_level: crate::ReasoningLevel::Low,
         requirements: Vec::new(),
         status_label: "Withdrawn".into(),
+        withdraws: Vec::new(),
     }
 }
 
@@ -343,6 +374,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
             node_id: "inspect".into(),
         }],
         status_label: "Waiting".into(),
+        withdraws: Vec::new(),
     }
 }
 
@@ -450,4 +482,65 @@ fn bare_graphs_keep_the_seeded_shape_without_what_later_versions_added() {
         }
     );
     assert_eq!(bare.proposal, seeded.proposal);
+}
+
+#[test]
+fn seeded_node_actions_withdraw_a_pending_node_with_the_node_that_waits_for_it() {
+    // Arrange
+    let graphs = session_graphs_with_node_actions("session");
+
+    // Act
+    let graph = graphs.graph.expect("selected graph");
+
+    // Assert
+    assert_eq!(
+        graph.actions,
+        [
+            crate::SessionGraphActionKind::Cancel,
+            crate::SessionGraphActionKind::ExtendPool,
+            crate::SessionGraphActionKind::SetOrchestrator
+        ]
+    );
+    assert_eq!(
+        graph
+            .nodes
+            .iter()
+            .map(|node| node.node.id.as_str())
+            .collect::<Vec<_>>(),
+        ["inspect", "fix", "retire", "ship"]
+    );
+    assert_eq!(
+        graph.nodes[1].actions,
+        [crate::SessionGraphActionKind::Withdraw]
+    );
+    assert_eq!(graph.nodes[1].withdraws, ["ship"]);
+    assert_eq!(
+        graph.nodes[3].progress.as_ref().map(|node| &node.node_id),
+        Some(&"ship".to_string())
+    );
+}
+
+#[test]
+fn only_the_withdrawal_the_pool_and_the_orchestrator_are_node_actions() {
+    // Arrange
+    let kinds = [
+        (crate::SessionGraphActionKind::Accept, false),
+        (crate::SessionGraphActionKind::Cancel, false),
+        (crate::SessionGraphActionKind::ExtendBudget, false),
+        (crate::SessionGraphActionKind::ExtendPool, true),
+        (crate::SessionGraphActionKind::Reply, false),
+        (crate::SessionGraphActionKind::Resume, false),
+        (crate::SessionGraphActionKind::Retry, false),
+        (crate::SessionGraphActionKind::SetOrchestrator, true),
+        (crate::SessionGraphActionKind::Withdraw, true),
+    ];
+
+    // Act
+    let node_actions = kinds.map(|(kind, _)| kind.is_node_action());
+
+    // Assert
+    assert_eq!(
+        node_actions,
+        kinds.map(|(_, is_node_action)| is_node_action)
+    );
 }

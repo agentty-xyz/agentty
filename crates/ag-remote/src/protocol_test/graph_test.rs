@@ -304,6 +304,7 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
                 status: RemoteGraphNodeStatus::Succeeded,
                 truncated: false,
                 withdrawn: false,
+                withdraws: Vec::new(),
             },
             RemoteGraphNode {
                 actions: Vec::new(),
@@ -332,6 +333,7 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
                 status: RemoteGraphNodeStatus::Pending,
                 truncated: false,
                 withdrawn: false,
+                withdraws: Vec::new(),
             },
         ]
     );
@@ -758,10 +760,30 @@ fn graph_action_requests_carry_the_fields_each_action_needs() {
                 node_id: "fix".to_string(),
             },
         ),
+        (
+            json!({"action": "extend_pool", "additional_calls": 25}),
+            SessionGraphAction::ExtendPool {
+                additional_calls: 25,
+            },
+        ),
         (json!({"action": "resume"}), SessionGraphAction::Resume),
         (
             json!({"action": "retry", "node_id": "fix"}),
             SessionGraphAction::Retry {
+                node_id: "fix".to_string(),
+            },
+        ),
+        (
+            json!({"action": "set_orchestrator", "enabled": false}),
+            SessionGraphAction::SetOrchestrator { is_enabled: false },
+        ),
+        (
+            json!({"action": "set_orchestrator", "enabled": true}),
+            SessionGraphAction::SetOrchestrator { is_enabled: true },
+        ),
+        (
+            json!({"action": "withdraw", "node_id": "fix"}),
+            SessionGraphAction::Withdraw {
                 node_id: "fix".to_string(),
             },
         ),
@@ -814,6 +836,9 @@ fn graph_action_requests_without_a_needed_field_or_with_an_unknown_action_are_re
         (json!({"action": "reply", "node_id": "fix"}), "message"),
         (json!({"action": "reply", "message": "Shorter"}), "node_id"),
         (json!({"action": "retry"}), "node_id"),
+        (json!({"action": "extend_pool"}), "additional_calls"),
+        (json!({"action": "set_orchestrator"}), "enabled"),
+        (json!({"action": "withdraw"}), "node_id"),
     ];
 
     for (fields, field) in cases {
@@ -835,6 +860,37 @@ fn graph_action_requests_without_a_needed_field_or_with_an_unknown_action_are_re
             "Unsupported graph action".to_string()
         ))
     );
+}
+
+#[test]
+fn graph_frames_list_node_actions_and_what_a_withdrawal_takes_only_where_offered() {
+    // Arrange
+    let offered = RemoteResponse::from_graphs(
+        ag_session::test_support::session_graphs_with_node_actions("session-1"),
+    );
+    let plain = RemoteResponse::from_graphs(ag_session::test_support::session_graphs("session-1"));
+
+    // Act
+    let encoded = serde_json::to_value(&offered).expect("response should encode");
+    let encoded_plain = serde_json::to_value(&plain).expect("response should encode");
+
+    // Assert
+    assert_eq!(
+        serde_json::from_value::<RemoteResponse>(encoded.clone()).expect("response should decode"),
+        offered
+    );
+    assert_eq!(
+        encoded["graph"]["actions"],
+        json!(["cancel", "extend_pool", "set_orchestrator"])
+    );
+    assert_eq!(encoded["graph"]["nodes"][1]["actions"], json!(["withdraw"]));
+    assert_eq!(encoded["graph"]["nodes"][1]["withdraws"], json!(["ship"]));
+    assert_eq!(encoded["graph"]["nodes"][0].get("withdraws"), None);
+    // A host that offers none of them sends nothing new.
+    assert_eq!(encoded_plain["graph"]["actions"], json!(["cancel"]));
+    for node in encoded_plain["graph"]["nodes"].as_array().expect("nodes") {
+        assert_eq!(node.get("withdraws"), None);
+    }
 }
 
 #[test]

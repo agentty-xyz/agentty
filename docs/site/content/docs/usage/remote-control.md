@@ -254,6 +254,14 @@ budget it was typed for. A proposal stays a chat reply: approve, revise, or canc
 replying in chat. Questions a proposal or a node asks open the question panel, as
 described above.
 
+When this Agentty also lets devices act on graph nodes, a client may offer three more of
+the inspector's actions, each only where the terminal offers it and applied to the graph
+as the client last read it: withdrawing a node that never started, which the graph read
+lists together with the nodes that wait for it and withdraws with it; adding provider
+calls to the call pool of a session with an orchestrator; and switching that
+orchestrator on or off. Cancelling a single node and discarding a node's worktree stay
+in the terminal, as does the consent that publishes a node's work.
+
 The sidebar footer shows this device and its connection. Its `green` / `dark` switch
 picks one of the site's two themes, and the browser remembers the choice. The `⋯` button
 next to the device offers `Forget this device`. While the connection is down, a banner

@@ -254,6 +254,13 @@ impl RecordingBackend {
         }
     }
 
+    /// Returns this backend serving `operations` too.
+    pub(crate) fn and_supporting(mut self, operations: &[SessionOperation]) -> Self {
+        self.supported.extend_from_slice(operations);
+
+        self
+    }
+
     /// Creates a backend that serves the optional `operations`.
     pub(crate) fn supporting(operations: &[SessionOperation]) -> Self {
         Self {

@@ -475,9 +475,12 @@ fn b_raises_the_chat_call_pool_once_no_spent_budget_is_selected() {
     let budget_kind = exhausted.editor.as_ref().map(|editor| editor.kind);
     key(&mut orchestrated, KeyCode::Char('b'));
     let pool_kind = orchestrated.editor.as_ref().map(|editor| editor.kind);
-    orchestrated.editor.as_mut().expect("editor").input = InputState::with_text("0".into());
-    key(&mut orchestrated, KeyCode::Enter);
-    let out_of_range = orchestrated.notice.clone();
+    let out_of_range = ["0", "four"].map(|text| {
+        orchestrated.editor.as_mut().expect("editor").input = InputState::with_text(text.into());
+        key(&mut orchestrated, KeyCode::Enter);
+
+        orchestrated.notice.clone()
+    });
     orchestrated.editor.as_mut().expect("editor").input = InputState::with_text("50".into());
     let raised = key(&mut orchestrated, KeyCode::Enter);
     let refreshed = graph_view();
@@ -496,7 +499,7 @@ fn b_raises_the_chat_call_pool_once_no_spent_budget_is_selected() {
     assert_eq!(pool_kind, Some(GraphEditKind::ExtendPool));
     assert_eq!(
         out_of_range,
-        "Enter a whole number of provider calls from 1 to 1000"
+        ["Enter a whole number of provider calls from 1 to 1000"; 2]
     );
     assert!(matches!(
         raised,

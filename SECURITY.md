@@ -81,8 +81,12 @@ until a chat reply approves the proposal, and acting on an execution graph as th
 terminal's graph inspector does: accepting an output, retrying a node or replying to it
 with guidance, resuming a paused graph, adding provider calls to its spent budget, and
 cancelling a graph, which is permanent and which the device's page asks to confirm
-first. With those, anyone holding a paired device can have code written, land it on the
-base branch, merge its pull request, and push it to the Git remote of any listed
+first. A host that also serves the graph node actions lets a device withdraw a node that
+never started, with the nodes that wait for it, add provider calls to a session's call
+pool, and switch its orchestrator on or off, each only where the terminal's inspector
+offers it. Cancelling a node, discarding a worktree, and publishing consent stay in the
+terminal. With those, anyone holding a paired device can have code written, land it on
+the base branch, merge its pull request, and push it to the Git remote of any listed
 project, so remove a device you no longer control.
 
 What a paired device reaches:

@@ -380,7 +380,8 @@ impl GraphView {
     /// Whether `b` raises the session's provider-call pool: the session's
     /// chat orchestrates its graphs and no spent budget is selected.
     pub(crate) fn can_extend_pool(&self) -> bool {
-        self.orchestrator_calls.is_some() && !self.can_extend_budget()
+        self.action_target()
+            .can_extend_pool(self.orchestrator_calls.is_some())
     }
 
     /// See [`GraphActionTarget::is_focused_review`].
@@ -499,6 +500,13 @@ impl<'a> GraphActionTarget<'a> {
     /// spent budget of a graph that can still run.
     pub(crate) fn can_extend_budget(&self) -> bool {
         !self.is_focused_review() && self.can_cancel() && self.exhausted_budget().is_some()
+    }
+
+    /// Whether the user can raise the session's provider-call pool: its
+    /// chat orchestrates its graphs, which `is_orchestrating` says, and no
+    /// spent budget is selected, since `b` then extends that budget.
+    pub(crate) fn can_extend_pool(&self, is_orchestrating: bool) -> bool {
+        is_orchestrating && !self.can_extend_budget()
     }
 
     /// Focused reviews have a host coordinator and must start a new generation.
@@ -908,6 +916,12 @@ pub(crate) struct WithdrawalPreview {
 }
 
 impl WithdrawalPreview {
+    /// Every other node the withdrawal takes: the children, then the nodes
+    /// that could no longer run.
+    pub(crate) fn taken(&self) -> Vec<String> {
+        self.children.iter().chain(&self.others).cloned().collect()
+    }
+
     /// Whether the withdrawal asks first: it takes more than the node, or
     /// leaves the graph nothing to run.
     pub(crate) fn needs_confirmation(&self) -> bool {

@@ -5,17 +5,17 @@ use std::str::FromStr;
 
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionRequest, GenerateGraphProposalRequest, MessageImage,
-    ProjectScope, QuestionAnswer, SessionError, SessionGraphsRequest, SessionOperation,
-    SessionService, SessionSettingsChange,
+    ProjectScope, QuestionAnswer, SessionError, SessionGraphs, SessionGraphsRequest,
+    SessionOperation, SessionService, SessionSettingsChange,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::entropy::{Entropy, random_hex};
 use crate::protocol::{
-    RemoteGraphActionRequest, RemoteImage, RemoteProject, RemoteProjectEntry, RemoteQuestionAnswer,
-    RemoteRequest, RemoteResponse, RemoteResult, RemoteReviewRequest, RemoteSession,
-    RemoteSessionMode, RemoteSessionSummary, RequestedProjectId, RequestedSessionId,
+    RemoteGraphAction, RemoteGraphActionRequest, RemoteImage, RemoteProject, RemoteProjectEntry,
+    RemoteQuestionAnswer, RemoteRequest, RemoteResponse, RemoteResult, RemoteReviewRequest,
+    RemoteSession, RemoteSessionMode, RemoteSessionSummary, RequestedProjectId, RequestedSessionId,
 };
 
 /// Error returned for a request method this server does not know, and for
@@ -42,13 +42,21 @@ const CAPABILITIES: &[(SessionOperation, &str)] = &[
     (SessionOperation::MessageImages, "images"),
     (SessionOperation::Projects, "projects"),
     (SessionOperation::SessionDocument, "session_document"),
+    (SessionOperation::GraphNodeActions, "graph_node_actions"),
 ];
 /// Operations a capability's operation also needs before the capability is
 /// offered. A page that picks a project knows a listing is that project's
 /// only from the `id` of the project status the listing carries, so
-/// `projects` needs the host to report project status.
-const PREREQUISITES: &[(SessionOperation, SessionOperation)] =
-    &[(SessionOperation::Projects, SessionOperation::ProjectStatus)];
+/// `projects` needs the host to report project status. The actions of
+/// `graph_node_actions` go through `act_on_session_graph`, so it needs
+/// `graph_actions`.
+const PREREQUISITES: &[(SessionOperation, SessionOperation)] = &[
+    (
+        SessionOperation::GraphNodeActions,
+        SessionOperation::GraphActions,
+    ),
+    (SessionOperation::Projects, SessionOperation::ProjectStatus),
+];
 /// Capabilities that extend the request another one offers, each listed
 /// with it: `settings_agent` says `set_session_settings` takes an `agent`.
 const EXTENSIONS: &[(&str, &str)] = &[("settings", "settings_agent")];
@@ -167,7 +175,7 @@ impl<'request> RequestPolicy<'request> {
 
         match request {
             RemoteRequest::ActOnSessionGraph(request) => unscoped(
-                &[SessionOperation::GraphActions],
+                graph_action_operations(request.action),
                 RequestOrder::Queued(&request.session_id),
             ),
             RemoteRequest::SendMessage {
@@ -266,6 +274,26 @@ impl<'request> RequestPolicy<'request> {
             Some(project_id) => project_id.listed(sessions).await,
             None => Ok(ProjectScope::Active),
         }
+    }
+}
+
+/// The operations a graph action needs the host to serve: acting on graphs,
+/// and for the actions of `graph_node_actions` that capability too.
+fn graph_action_operations(action: RemoteGraphAction) -> &'static [SessionOperation] {
+    match action {
+        RemoteGraphAction::ExtendPool
+        | RemoteGraphAction::SetOrchestrator
+        | RemoteGraphAction::Withdraw => &[
+            SessionOperation::GraphActions,
+            SessionOperation::GraphNodeActions,
+        ],
+        RemoteGraphAction::Accept
+        | RemoteGraphAction::Cancel
+        | RemoteGraphAction::ExtendBudget
+        | RemoteGraphAction::Reply
+        | RemoteGraphAction::Resume
+        | RemoteGraphAction::Retry
+        | RemoteGraphAction::Unsupported => &[SessionOperation::GraphActions],
     }
 }
 
@@ -608,15 +636,32 @@ async fn get_listed_session_graphs(
     known: Option<&str>,
 ) -> Result<RemoteResponse, SessionError> {
     let session_id = session_id.listed(sessions).await?;
-    let graphs = sessions
+    let mut graphs = sessions
         .session_graphs(SessionGraphsRequest {
             graph_id,
             node_id,
             session_id,
         })
         .await?;
+    if !serves(sessions, SessionOperation::GraphNodeActions) {
+        withhold_node_actions(&mut graphs);
+    }
 
     Ok(RemoteResponse::from_graphs(graphs).unchanged_since(known))
+}
+
+/// Removes the actions of `graph_node_actions` from `graphs`, which a host
+/// that does not serve them to remote control must not offer even when its
+/// own inspector does.
+fn withhold_node_actions(graphs: &mut SessionGraphs) {
+    let Some(graph) = &mut graphs.graph else {
+        return;
+    };
+    graph.actions.retain(|action| !action.is_node_action());
+    for node in &mut graph.nodes {
+        node.actions.retain(|action| !action.is_node_action());
+        node.withdraws.clear();
+    }
 }
 
 /// Lists the files and directories in one session's worktree only when the

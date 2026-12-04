@@ -218,6 +218,12 @@ pub enum SessionOperation {
     /// to the snapshot a [`SessionBackend::session_graphs`] read returned,
     /// through [`SessionBackend::act_on_session_graph`].
     GraphActions,
+    /// Withdrawing an unstarted graph node, adding provider calls to a
+    /// session's pool, and switching its orchestrator through
+    /// [`SessionBackend::act_on_session_graph`], which the host also lists
+    /// in the graph actions of a [`SessionBackend::session_graphs`] read.
+    /// A host that serves it serves [`Self::GraphActions`] too.
+    GraphNodeActions,
     /// Generating a graph proposal for a task, as the host's own graph
     /// command does, through [`SessionBackend::generate_graph_proposal`].
     /// Nothing launches until a reply approves the proposal.
@@ -1149,13 +1155,14 @@ impl SessionService {
     }
 
     /// Accepts an output, cancels, resumes, or retries a graph, replies to
-    /// one of its nodes, or adds provider calls to its spent budget, as the
-    /// graph's inspector does.
+    /// one of its nodes, adds provider calls to its spent budget, withdraws a
+    /// node that never started, adds provider calls to its session's pool, or
+    /// switches the session's orchestrator, as the graph's inspector does.
     ///
     /// # Errors
     /// Rejects a graph of another session, a graph that changed since
     /// `request.snapshot` was read, an action that snapshot does not offer,
-    /// an empty reply, and a budget increase outside
+    /// an empty reply, a budget or pool increase outside
     /// `1..=`[`crate::ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS`], and
     /// returns failed admission or delivery errors.
     pub async fn act_on_session_graph(

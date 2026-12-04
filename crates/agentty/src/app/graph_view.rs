@@ -654,12 +654,8 @@ impl App {
                 .and_then(GraphViewAction::extend_budget),
             GraphEditKind::ExtendPool => text
                 .parse::<usize>()
-                .ok()
-                .filter(|calls| {
-                    (1..=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS).contains(calls)
-                })
-                .map(GraphViewAction::ExtendPool)
-                .ok_or_else(GraphViewAction::budget_range_error),
+                .map_err(|_| GraphViewAction::budget_range_error())
+                .and_then(GraphViewAction::extend_pool),
             GraphEditKind::Reply => GraphViewAction::reply(text),
         }
     }
@@ -695,6 +691,9 @@ pub(crate) enum GraphViewAction {
     /// Adds this many provider calls to the session's pool.
     ExtendPool(usize),
     Resume,
+    /// Switches the session's orchestrator on or off, which the session API
+    /// asks for; the terminal switches it with its own key.
+    SetOrchestrator(bool),
     /// Withdraws the selected node, which never started, with its unstarted
     /// dependents.
     Withdraw,
@@ -706,6 +705,16 @@ impl GraphViewAction {
     pub(crate) fn extend_budget(additional_calls: usize) -> Result<Self, String> {
         if (1..=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS).contains(&additional_calls) {
             return Ok(Self::ExtendBudget(additional_calls));
+        }
+
+        Err(Self::budget_range_error())
+    }
+
+    /// Adds `additional_calls` provider calls to the session's pool, refusing
+    /// a number outside the range of a budget extension.
+    pub(crate) fn extend_pool(additional_calls: usize) -> Result<Self, String> {
+        if (1..=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS).contains(&additional_calls) {
+            return Ok(Self::ExtendPool(additional_calls));
         }
 
         Err(Self::budget_range_error())
@@ -820,29 +829,46 @@ impl GraphViewAction {
                     session_id: graph.session_id.clone(),
                 })
             }
-            Self::Continue(kind)
-                if match &kind {
-                    GraphNodeContinuation::Retry => target.can_retry(),
-                    _ => target.can_continue(),
-                } =>
-            {
-                let node = target.node_progress().ok_or("No node selected")?;
-                SessionMutation::ContinueExecutionGraphNode {
-                    request: Box::new(ContinueGraphNodeRequest {
-                        action_id: Uuid::new_v4().to_string(),
-                        execution: node
-                            .executions
-                            .last()
-                            .ok_or("No execution selected")?
-                            .clone(),
-                        graph_id: graph.id.clone(),
-                        kind: Self::retry_commit_when_uncommitted(kind, node.status),
-                        node_id: node.node_id.clone(),
-                        revision: graph.revision,
-                    }),
-                }
+            Self::SetOrchestrator(is_enabled) => {
+                SessionMutation::SetOrchestration(OrchestrationSwitch {
+                    is_enabled,
+                    session_id: graph.session_id.clone(),
+                })
             }
+            Self::Continue(kind) => Self::continue_mutation(kind, target, graph)?,
             _ => return Err(ACTION_UNAVAILABLE.into()),
+        })
+    }
+
+    /// The mutation that retries a node or answers it with guidance, when
+    /// `target` takes that continuation.
+    fn continue_mutation(
+        kind: GraphNodeContinuation,
+        target: GraphActionTarget<'_>,
+        graph: &ExecutionGraph,
+    ) -> Result<SessionMutation, String> {
+        let is_offered = match &kind {
+            GraphNodeContinuation::Retry => target.can_retry(),
+            _ => target.can_continue(),
+        };
+        if !is_offered {
+            return Err(ACTION_UNAVAILABLE.into());
+        }
+        let node = target.node_progress().ok_or("No node selected")?;
+
+        Ok(SessionMutation::ContinueExecutionGraphNode {
+            request: Box::new(ContinueGraphNodeRequest {
+                action_id: Uuid::new_v4().to_string(),
+                execution: node
+                    .executions
+                    .last()
+                    .ok_or("No execution selected")?
+                    .clone(),
+                graph_id: graph.id.clone(),
+                kind: Self::retry_commit_when_uncommitted(kind, node.status),
+                node_id: node.node_id.clone(),
+                revision: graph.revision,
+            }),
         })
     }
 
@@ -930,13 +956,18 @@ pub(crate) struct GraphSnapshot {
 
 /// Opaque token of what an action on `graph` is checked against, as
 /// [`App::apply_graph_view_action`] compares it: the graph's identity,
-/// session, and revision, and its live status and node progress. It is
-/// stable within one process.
+/// session, and revision, and its live status and node progress, and the
+/// call pool limit and orchestrator switch of its session, so that an
+/// extension or a switch applied from a snapshot cannot be applied again from
+/// it. It is stable within one process.
 pub(crate) fn graph_snapshot_token(
     graph: &ExecutionGraph,
     progress: Option<&ExecutionGraphProgress>,
+    (pool_limit, is_orchestrating): (Option<u64>, Option<bool>),
 ) -> String {
     let mut hasher = DefaultHasher::new();
+    pool_limit.hash(&mut hasher);
+    is_orchestrating.hash(&mut hasher);
     graph.id.hash(&mut hasher);
     graph.session_id.as_str().hash(&mut hasher);
     graph.revision.hash(&mut hasher);
