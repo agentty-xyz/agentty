@@ -315,3 +315,39 @@ async fn confirmed_pull_request_merge_without_a_session_returns_to_the_list() {
     assert!(matches!(event_result, Ok(EventResult::Continue)));
     assert!(matches!(app.mode, AppMode::List));
 }
+
+#[tokio::test]
+async fn confirmed_pull_request_merge_of_an_unconfirmed_remote_asks_before_merging() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_mock_tmux_client().await;
+    let session_id = app.create_session().await.expect("session");
+    app.services
+        .db()
+        .sessions()
+        .record_session_remote(
+            &session_id,
+            &crate::infra::db::SessionRemote {
+                fetch_url: "https://example.com/r.git".to_string(),
+                push_urls: vec!["https://example.com/r.git".to_string()],
+            },
+            None,
+        )
+        .await
+        .expect("unconfirmed remote");
+    app.mode = review_request_merge_confirmation(&session_id, true);
+
+    // Act
+    let event_result = handle_confirmation_decision(&mut app, ConfirmationDecision::Confirm).await;
+
+    // Assert
+    assert!(matches!(event_result, Ok(EventResult::Continue)));
+    assert!(matches!(
+        &app.mode,
+        AppMode::RemoteConfirmation { confirmation, restore_view }
+            if confirmation.then
+                == crate::presentation::remote_confirmation::RemoteConfirmedAction::MergeReviewRequest {
+                    bypass: true
+                }
+                && restore_view.scroll_offset == Some(3)
+    ));
+}

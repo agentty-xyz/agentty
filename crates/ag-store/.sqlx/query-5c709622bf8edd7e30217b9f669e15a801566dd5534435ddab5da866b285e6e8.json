@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT remote_confirmed_at FROM session WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "remote_confirmed_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "remote_confirmed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5c709622bf8edd7e30217b9f669e15a801566dd5534435ddab5da866b285e6e8"
+}

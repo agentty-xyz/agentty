@@ -1,0 +1,450 @@
+//! Confirmed project remotes and the confirmation of a session's recorded
+//! remote.
+
+use super::support::insert_session_fixture;
+use crate::SessionRemote;
+use crate::connection::Database;
+use crate::test_support::review_request_fixture;
+
+/// The address the tests confirm for the project.
+fn confirmed() -> SessionRemote {
+    SessionRemote {
+        fetch_url: "https://example.com/team/repo.git".to_string(),
+        push_urls: vec!["https://example.com/team/repo.git".to_string()],
+    }
+}
+
+/// An address an agent may have written into the configuration.
+fn hostile() -> SessionRemote {
+    SessionRemote {
+        fetch_url: "/tmp/hostile.git".to_string(),
+        push_urls: vec!["/tmp/hostile.git".to_string()],
+    }
+}
+
+/// Opens a database with one project holding the sessions named in `ids`, each
+/// recorded unconfirmed with `remote`.
+async fn database_with_sessions(ids: &[&str], remote: &SessionRemote) -> (Database, i64) {
+    let database = Database::in_memory()
+        .await
+        .expect("failed to open in-memory db");
+    let project_id = database
+        .projects()
+        .upsert_project("/tmp/project", None)
+        .await
+        .expect("failed to upsert project");
+    for id in ids {
+        insert_session_fixture(&database, id, "main", "Review", project_id).await;
+        database
+            .sessions()
+            .record_session_remote(id, remote, None)
+            .await
+            .expect("failed to record");
+    }
+
+    (database, project_id)
+}
+
+/// Verifies a record is unconfirmed unless it is recorded with a time.
+#[tokio::test]
+async fn test_record_session_remote_keeps_whether_it_is_confirmed() {
+    // Arrange
+    let (database, _) = database_with_sessions(&["unconfirmed"], &confirmed()).await;
+    insert_session_fixture(&database, "confirmed", "main", "Review", 1).await;
+    let sessions = database.sessions();
+
+    // Act
+    sessions
+        .record_session_remote("confirmed", &confirmed(), Some(42))
+        .await
+        .expect("failed to record");
+    sessions
+        .record_session_remote("confirmed", &hostile(), None)
+        .await
+        .expect("failed to record");
+
+    // Assert
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("unconfirmed")
+            .await
+            .expect("failed to load"),
+        None
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("confirmed")
+            .await
+            .expect("failed to load"),
+        Some(42)
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("missing")
+            .await
+            .expect("failed to load"),
+        None
+    );
+}
+
+/// Verifies the confirmation of a session's addresses holds only while they
+/// are the ones the user was shown.
+#[tokio::test]
+async fn test_confirm_session_remote_is_a_compare_and_set_on_the_addresses() {
+    // Arrange
+    let (database, _) = database_with_sessions(&["session-a"], &hostile()).await;
+    let sessions = database.sessions();
+
+    // Act
+    let stale = sessions
+        .confirm_session_remote("session-a", &confirmed(), 7)
+        .await
+        .expect("failed to confirm");
+    let current = sessions
+        .confirm_session_remote("session-a", &hostile(), 8)
+        .await
+        .expect("failed to confirm");
+    let missing = sessions
+        .confirm_session_remote("session-b", &hostile(), 9)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(!stale);
+    assert!(current);
+    assert!(!missing);
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("session-a")
+            .await
+            .expect("failed to load"),
+        Some(8)
+    );
+}
+
+/// Verifies confirming a project's remote writes the row, confirms the
+/// session, confirms the project's other sessions holding the same addresses,
+/// and re-points the ones that published nothing.
+#[tokio::test]
+async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["shown"], &confirmed()).await;
+    let sessions = database.sessions();
+    for id in ["same", "same-published", "other", "pushed", "reviewed"] {
+        insert_session_fixture(&database, id, "main", "Review", project_id).await;
+    }
+    for id in ["same", "same-published"] {
+        sessions
+            .record_session_remote(id, &confirmed(), None)
+            .await
+            .expect("failed to record");
+    }
+    for id in ["other", "pushed", "reviewed"] {
+        sessions
+            .record_session_remote(id, &hostile(), None)
+            .await
+            .expect("failed to record");
+    }
+    sessions
+        .record_session_published_push("same-published", "origin/wt/same", "abc")
+        .await
+        .expect("failed to record push");
+    sessions
+        .record_session_published_push("pushed", "origin/wt/pushed", "abc")
+        .await
+        .expect("failed to record push");
+    database
+        .reviews()
+        .update_session_review_request("reviewed", Some(review_request_fixture()))
+        .await
+        .expect("failed to link review request");
+
+    // Act
+    let confirmed_now = sessions
+        .confirm_project_remote("shown", &confirmed(), 50)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(confirmed_now);
+    let project = database
+        .projects()
+        .load_project_remote(project_id)
+        .await
+        .expect("failed to load")
+        .expect("missing project remote");
+    assert_eq!(project.remote, confirmed());
+    assert_eq!(project.confirmed_at, 50);
+    for id in ["shown", "same", "same-published", "other"] {
+        assert_eq!(
+            sessions
+                .load_session_remote(id)
+                .await
+                .expect("failed to load"),
+            Some(confirmed()),
+            "{id}"
+        );
+        assert_eq!(
+            sessions
+                .load_session_remote_confirmed_at(id)
+                .await
+                .expect("failed to load"),
+            Some(50),
+            "{id}"
+        );
+    }
+    for id in ["pushed", "reviewed"] {
+        assert_eq!(
+            sessions
+                .load_session_remote(id)
+                .await
+                .expect("failed to load"),
+            Some(hostile()),
+            "{id}"
+        );
+        assert_eq!(
+            sessions
+                .load_session_remote_confirmed_at(id)
+                .await
+                .expect("failed to load"),
+            None,
+            "{id}"
+        );
+    }
+}
+
+/// Verifies a confirmation of addresses the session no longer holds changes
+/// nothing, so a session never confirms what it was not shown.
+#[tokio::test]
+async fn test_confirm_project_remote_refuses_addresses_the_session_does_not_hold() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &hostile()).await;
+    let sessions = database.sessions();
+
+    // Act
+    let stale = sessions
+        .confirm_project_remote("session-a", &confirmed(), 50)
+        .await
+        .expect("failed to confirm");
+    let missing = sessions
+        .confirm_project_remote("session-b", &hostile(), 50)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(!stale);
+    assert!(!missing);
+    assert_eq!(
+        database
+            .projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("failed to load"),
+        None
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("session-a")
+            .await
+            .expect("failed to load"),
+        None
+    );
+}
+
+/// Verifies a later confirmation replaces the project's row.
+#[tokio::test]
+async fn test_confirm_project_remote_replaces_the_row() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
+    let sessions = database.sessions();
+    sessions
+        .confirm_project_remote("session-a", &confirmed(), 50)
+        .await
+        .expect("failed to confirm");
+    insert_session_fixture(&database, "session-b", "main", "Review", project_id).await;
+    sessions
+        .record_session_remote("session-b", &hostile(), None)
+        .await
+        .expect("failed to record");
+
+    // Act
+    let confirmed_now = sessions
+        .confirm_project_remote("session-b", &hostile(), 60)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(confirmed_now);
+    let project = database
+        .projects()
+        .load_project_remote(project_id)
+        .await
+        .expect("failed to load")
+        .expect("missing project remote");
+    assert_eq!(project.remote, hostile());
+    assert_eq!(project.confirmed_at, 60);
+    assert_eq!(
+        sessions
+            .load_session_remote("session-a")
+            .await
+            .expect("failed to load"),
+        Some(hostile())
+    );
+}
+
+/// Verifies a session takes the project's confirmed remote only while it holds
+/// the addresses the user saw, the row is the one the user saw, and it has
+/// published nothing.
+#[tokio::test]
+async fn test_adopt_project_remote_is_a_compare_and_set_on_both_sides() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["confirms"], &confirmed()).await;
+    let sessions = database.sessions();
+    sessions
+        .confirm_project_remote("confirms", &confirmed(), 50)
+        .await
+        .expect("failed to confirm");
+    for id in ["drifted", "unrecorded", "published"] {
+        insert_session_fixture(&database, id, "main", "Review", project_id).await;
+    }
+    for id in ["drifted", "published"] {
+        sessions
+            .record_session_remote(id, &hostile(), None)
+            .await
+            .expect("failed to record");
+    }
+    sessions
+        .record_session_published_push("published", "origin/wt/published", "abc")
+        .await
+        .expect("failed to record push");
+
+    // Act
+    let stale_session = sessions
+        .adopt_project_remote("drifted", (Some(&confirmed()), &confirmed()), 70)
+        .await
+        .expect("failed to adopt");
+    let stale_project = sessions
+        .adopt_project_remote("drifted", (Some(&hostile()), &hostile()), 70)
+        .await
+        .expect("failed to adopt");
+    let published = sessions
+        .adopt_project_remote("published", (Some(&hostile()), &confirmed()), 70)
+        .await
+        .expect("failed to adopt");
+    let drifted = sessions
+        .adopt_project_remote("drifted", (Some(&hostile()), &confirmed()), 70)
+        .await
+        .expect("failed to adopt");
+    let unrecorded = sessions
+        .adopt_project_remote("unrecorded", (None, &confirmed()), 71)
+        .await
+        .expect("failed to adopt");
+    let missing = sessions
+        .adopt_project_remote("missing", (None, &confirmed()), 71)
+        .await
+        .expect("failed to adopt");
+
+    // Assert
+    assert!(!stale_session);
+    assert!(!stale_project);
+    assert!(!published);
+    assert!(drifted);
+    assert!(unrecorded);
+    assert!(!missing);
+    for (id, confirmed_at) in [("drifted", 70), ("unrecorded", 71)] {
+        assert_eq!(
+            sessions
+                .load_session_remote(id)
+                .await
+                .expect("failed to load"),
+            Some(confirmed()),
+            "{id}"
+        );
+        assert_eq!(
+            sessions
+                .load_session_remote_confirmed_at(id)
+                .await
+                .expect("failed to load"),
+            Some(confirmed_at),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        sessions
+            .load_session_remote("published")
+            .await
+            .expect("failed to load"),
+        Some(hostile())
+    );
+}
+
+/// Verifies a session counts as having published once it holds a pushed
+/// branch, a review request, or a node pull request.
+#[tokio::test]
+async fn test_session_has_published_work_reads_every_publication() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["idle", "pushed"], &confirmed()).await;
+    let sessions = database.sessions();
+    insert_session_fixture(&database, "reviewed", "main", "Review", project_id).await;
+    sessions
+        .record_session_published_push("pushed", "origin/wt/pushed", "abc")
+        .await
+        .expect("failed to record push");
+    database
+        .reviews()
+        .update_session_review_request("reviewed", Some(review_request_fixture()))
+        .await
+        .expect("failed to link review request");
+
+    // Act
+    let results = [
+        sessions.session_has_published_work("idle").await,
+        sessions.session_has_published_work("pushed").await,
+        sessions.session_has_published_work("reviewed").await,
+        sessions.session_has_published_work("missing").await,
+    ];
+
+    // Assert
+    let results = results.map(|result| result.expect("failed to read"));
+    assert_eq!(results, [false, true, true, false]);
+}
+
+/// Verifies a project's confirmed remote goes with the project.
+#[tokio::test]
+async fn test_project_remote_disappears_with_its_project() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
+    database
+        .sessions()
+        .confirm_project_remote("session-a", &confirmed(), 50)
+        .await
+        .expect("failed to confirm");
+
+    // Act
+    let (before, after) = {
+        let before = database
+            .projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("failed to load");
+        sqlx::query("DELETE FROM session")
+            .execute(database.pool())
+            .await
+            .expect("failed to delete sessions");
+        sqlx::query("DELETE FROM project")
+            .execute(database.pool())
+            .await
+            .expect("failed to delete project");
+        let after = database
+            .projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("failed to load");
+
+        (before, after)
+    };
+
+    // Assert
+    assert!(before.is_some());
+    assert_eq!(after, None);
+}

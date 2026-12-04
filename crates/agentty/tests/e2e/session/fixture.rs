@@ -315,6 +315,16 @@ pub(super) fn write_forge_stand_in(
 pub(super) async fn record_review_session_repository(
     env: &BuilderEnv,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    record_review_session_remote(env, Some(1_700_000_000)).await
+}
+
+/// Records the review session's repository and `origin` like
+/// [`record_review_session_repository`], confirmed at `confirmed_at` or, with
+/// `None`, still to be confirmed by the user.
+pub(super) async fn record_review_session_remote(
+    env: &BuilderEnv,
+    confirmed_at: Option<i64>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let session_worktree = env.agentty_root.join("wt").join("review-s");
     let git_dir = std::fs::canonicalize(run_git_stdout(
         &session_worktree,
@@ -334,6 +344,7 @@ pub(super) async fn record_review_session_repository(
                 fetch_url: origin.clone(),
                 push_urls: vec![origin],
             },
+            confirmed_at,
         )
         .await?;
 
@@ -568,6 +579,7 @@ pub(super) async fn seed_review_ready_session_with_review_request(
                     fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
                     push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
                 },
+                Some(1_700_000_000),
             )
             .await
             .map(|_| ())

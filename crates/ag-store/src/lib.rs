@@ -55,7 +55,7 @@ pub use platform_task::{
     NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRepository, PlatformTaskRow,
     PlatformTaskState, SettledPlatformTask,
 };
-pub use project::{ProjectListRow, ProjectRepository, ProjectRow};
+pub use project::{ProjectListRow, ProjectRemote, ProjectRepository, ProjectRow};
 #[cfg(any(test, feature = "test-utils"))]
 pub use remote_device::MockRemoteDeviceRepository;
 pub use remote_device::{RemoteDeviceRepository, RemoteDeviceRow};

@@ -1876,6 +1876,18 @@ pub(crate) fn decline_review_watch_before_publish() -> Journey {
         .step(Step::press_key("n"))
 }
 
+/// Confirm the remote the first publish of a project asks about, using the
+/// addresses the session recorded.
+pub(crate) fn confirm_remote_before_publish() -> Journey {
+    Journey::new("confirm_remote_before_publish")
+        .with_description("Confirm the remote the session publishes to")
+        .step(Step::wait_for_text(
+            "Confirm where this project publishes",
+            5000,
+        ))
+        .step(Step::press_key("y"))
+}
+
 /// Press `q` and wait for the Sessions list to render.
 pub(crate) fn return_to_session_list() -> Journey {
     Journey::new("return_to_session_list")

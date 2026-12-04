@@ -347,6 +347,10 @@ impl SessionManager {
             | AppMode::PublishBranchInput {
                 restore_view: ConfirmationViewMode { session_id, .. },
                 ..
+            }
+            | AppMode::RemoteConfirmation {
+                restore_view: ConfirmationViewMode { session_id, .. },
+                ..
             } => Some(session_id),
             AppMode::ChatGptSignIn { dialog } => Some(dialog.session_id()),
             AppMode::ApiKeyInput { dialog } => Some(dialog.session_id()),

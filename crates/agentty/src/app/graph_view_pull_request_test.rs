@@ -129,6 +129,7 @@ async fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
                     fetch_url: url.to_string(),
                     push_urls: vec![url.to_string()],
                 },
+                Some(1_700_000_000),
             )
             .await
             .expect("remote");

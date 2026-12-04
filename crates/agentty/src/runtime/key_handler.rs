@@ -16,6 +16,7 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::presentation::app_mode::{
     AppMode, ConfirmationIntent, ConfirmationViewMode, DiffSidebarFocus,
 };
+use crate::presentation::remote_confirmation::RemoteConfirmedAction;
 use crate::runtime::mode::confirmation::ConfirmationDecision;
 use crate::runtime::{EventResult, PresentationState, backend_err, mode};
 use crate::ui::component::session_creation_overlay::LAST_OPTION_INDEX;
@@ -56,6 +57,7 @@ where
             handle_launch_configuration_selector_key(app, key).await
         }
         AppMode::PublishBranchInput { .. } => Ok(handle_publish_branch_input_key(app, key).await),
+        AppMode::RemoteConfirmation { .. } => Ok(mode::remote_confirmation::handle(app, key).await),
         AppMode::ExecutionGraph(_) => Ok(mode::execution_graph::handle(app, key).await),
         AppMode::List => mode::list::handle(app, key).await,
         AppMode::ProjectCatalog { .. } => Ok(mode::project_catalog::handle(app, key).await),
@@ -913,18 +915,26 @@ async fn handle_review_request_merge_confirmation(
     restore_view: Option<ConfirmationViewMode>,
     bypass: bool,
 ) -> EventResult {
-    app.mode = restore_view.map_or(AppMode::List, ConfirmationViewMode::into_view_mode);
+    app.mode = restore_view
+        .clone()
+        .map_or(AppMode::List, ConfirmationViewMode::into_view_mode);
 
     let Some(session_id) = confirmation_session_id else {
         return EventResult::Continue;
     };
-    if let Err(error) = app
-        .admit_review_request_merge(session_id.clone(), bypass)
-        .await
+    if let Some(restore_view) = &restore_view
+        && !app
+            .confirm_remote_before(
+                restore_view,
+                &session_id,
+                RemoteConfirmedAction::MergeReviewRequest { bypass },
+            )
+            .await
     {
-        app.append_output_for_session(&session_id, &TranscriptNotice::MergeError.format(error))
-            .await;
+        return EventResult::Continue;
     }
+    app.merge_review_request_reporting_rejection(&session_id, bypass)
+        .await;
 
     EventResult::Continue
 }

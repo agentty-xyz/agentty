@@ -99,6 +99,10 @@ impl App {
             | AppMode::PublishBranchInput {
                 restore_view: ConfirmationViewMode { session_id, .. },
                 ..
+            }
+            | AppMode::RemoteConfirmation {
+                restore_view: ConfirmationViewMode { session_id, .. },
+                ..
             } => self.session_has_tick_driven_ui(session_id),
             AppMode::ViewInfoPopup {
                 is_loading,

@@ -174,6 +174,20 @@ State-specific differences:
   `d` shows the archived diff.
 - **Queued / Merging**: Navigation, scrolling, diff, and help only.
 
+## Remote Confirmation
+
+Publishing, syncing on a fetched base, and merging a pull request ask first when the
+session's remote is not confirmed; see
+[Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
+
+| Key                            | Action                                               |
+| ------------------------------ | ---------------------------------------------------- |
+| `y`                            | Confirm the shown addresses, or take the project's   |
+| `k`                            | Keep the project's remote, when the prompt offers it |
+| `n` / `Esc`                    | Cancel; the prompt starts focused on cancel          |
+| `Tab` / `Shift+Tab`, `←` / `→` | Move the focus between the options                   |
+| `Enter`                        | Pick the focused option                              |
+
 ## Usage Panel
 
 Press `u` from session view or run `/usage` in the composer; see

@@ -105,6 +105,30 @@ refuses with that reason. A session that started before Agentty recorded address
 refuses the same way. A branch published to a remote other than `origin` is not pushed
 again.
 
+<a id="usage-forge-authentication-confirm-remote"></a> Recording is not consent: nothing
+is pushed to, or fetched from, the recorded addresses until you confirm them. The first
+time a session publishes, syncs on a fetched base, or merges its review request, Agentty
+asks, in a prompt that shows every fetch and push address in full, with credentials
+removed. It also warns when an address is a local path or loopback address, since a push
+there runs that repository's hooks. `y` confirms the addresses for the session and makes
+them the project's confirmed remote; `n` or `Esc` cancels, and the prompt starts on
+cancel. Once the project's remote is confirmed, a session that records the same
+addresses needs no question, and the confirmation survives a restart.
+
+When a session records other addresses than the project's confirmed remote, as when an
+agent rewrote `origin` before the session started, the prompt shows both. `y` confirms
+the session's addresses for the project, and `k` keeps the project's remote instead,
+which gives it to a session that has not published yet; a session that already published
+keeps its own addresses and offers only `y` and `n`. A session from before Agentty
+recorded addresses has none to show, so the prompt offers the project's remote, when it
+has one. Nothing is backfilled from your current configuration. A session that recorded
+no address for a reason still refuses with that reason.
+
+Only the terminal asks. `agentty run` and a
+[paired device](@/docs/usage/remote-control.md) never prompt: a request to publish or
+merge from either is refused with a message that names the confirmation, until you
+confirm in the terminal, and node branches wait for it.
+
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that
 already took it. The remote-tracking branch moves to the pushed commit only from the

@@ -289,6 +289,7 @@ async fn install_queued_review_request_stubs(
                 fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
                 push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
             },
+            Some(1_700_000_000),
         )
         .await?;
 
@@ -1363,6 +1364,7 @@ async fn review_request_creation_queues_during_running_turn() -> E2eResult {
                     .press_key("p")
                     .wait_for_text("Publish Review Request", 5000)
                     .press_key("Enter")
+                    .compose(&common::confirm_remote_before_publish())
                     .compose(&common::decline_review_watch_before_publish())
                     .wait_for_text("≡ review request — publish after this turn", 5000)
                     .viewing_pause_ms(1200)
@@ -1451,6 +1453,7 @@ async fn review_request_queued_creation_clears_when_turn_is_cancelled() -> E2eRe
                     .press_key("p")
                     .wait_for_text("Publish Review Request", 5000)
                     .press_key("Enter")
+                    .compose(&common::confirm_remote_before_publish())
                     .compose(&common::decline_review_watch_before_publish())
                     .wait_for_text("≡ review request — publish after this turn", 5000)
                     .capture_labeled(
@@ -1540,6 +1543,7 @@ async fn session_queued_work_uses_fifo_display_and_execution_order() -> E2eResul
                     .press_key("p")
                     .wait_for_text("Publish Review Request", 5000)
                     .press_key("Enter")
+                    .compose(&common::confirm_remote_before_publish())
                     .compose(&common::decline_review_watch_before_publish())
                     .wait_for_text("≡ review request — publish after this turn", 5000)
                     .capture_labeled(

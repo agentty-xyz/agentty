@@ -32,6 +32,17 @@ pub struct RemoteAddresses {
 }
 
 impl RemoteAddresses {
+    /// `url`, one address, as a screen shows it whole: without the user name
+    /// or token it carries, and without the control characters a
+    /// repository's configuration could use to rewrite the screen.
+    #[must_use]
+    pub fn display_address(url: &str) -> String {
+        crate::network::redacted_url(url)
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect()
+    }
+
     /// Whether one of the addresses reaches a repository on this machine,
     /// whose hooks a push runs here: a local path, or an SSH address on a
     /// loopback host.

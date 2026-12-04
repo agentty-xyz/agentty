@@ -920,6 +920,15 @@ pub enum AppMode {
         /// View state restored after publish or cancel.
         restore_view: ConfirmationViewMode,
     },
+    /// Session-view popup that asks the user to confirm where the session
+    /// publishes before it pushes to or fetches from a remote.
+    RemoteConfirmation {
+        /// The addresses shown, what the popup offers, and the action it
+        /// holds back.
+        confirmation: Box<super::remote_confirmation::RemoteConfirmation>,
+        /// View state restored after the choice or cancel.
+        restore_view: ConfirmationViewMode,
+    },
     /// Session chat composer for the first prompt or a follow-up reply.
     Prompt {
         /// Active `@`-mention dropdown state for file and directory lookup.
