@@ -610,10 +610,8 @@ impl<'spec> ChatCompletionBackend<'spec> {
             } else {
                 let response =
                     http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
-                let finished = match response.into_completion(reported_cost) {
-                    Ok(completion) => completion.into_finished().map(Ok),
-                    Err(metadata) => Ok(Err(metadata)),
-                };
+                let finished =
+                    response.into_completion(reported_cost, &self.policy.overflow_markers);
 
                 (finished, false)
             };
@@ -812,21 +810,6 @@ struct ChatCompletion {
 }
 
 impl ChatCompletion {
-    /// Returns this completion of an unstreamed response, or the failure
-    /// [`TransportError::unexplained_failure`] describes when its choice
-    /// finished for [`model::STREAM_FAILURE_REASON`], with the usage it
-    /// reported; a stream that finishes so fails in
-    /// [`ChunkStream::take_failure`].
-    fn into_finished(self) -> Result<Self, TransportError> {
-        if self.metadata.finish_reason() == model::STREAM_FAILURE_REASON {
-            return Err(TransportError::unexplained_failure(
-                self.metadata.usage().copied(),
-            ));
-        }
-
-        Ok(self)
-    }
-
     /// Consumes the choice into provider-interpreted completion fields.
     fn into_parts(
         self,
@@ -1091,6 +1074,9 @@ impl EventReader for ChunkStream {
         if self.usage.is_none() {
             self.usage = choice.usage;
         }
+        if let Some(error) = choice.error {
+            self.failure.get_or_insert(error);
+        }
         if choice.finish_reason.is_some() {
             self.finish_reason = choice.finish_reason;
         }
@@ -1297,6 +1283,9 @@ struct ChatCompletionFunction<'a> {
 #[derive(Deserialize)]
 struct ChatCompletionResponse {
     choices: Vec<ChatCompletionChoice>,
+    /// Failure a gateway reports in a body it answers with `200`.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1311,30 +1300,48 @@ impl ChatCompletionResponse {
     /// Returns the first choice as a completion, or, for a response without
     /// choices, the metadata it still reports, finished for
     /// [`model::STREAM_FAILURE_REASON`]; its usage carries a cost only with
-    /// `reported_cost`.
+    /// `reported_cost`. A response that reports an error, on its first
+    /// choice or beside its choices, fails with it as a stream reporting it
+    /// does, classified against the provider's `overflow_markers`; one
+    /// whose choice finished for [`model::STREAM_FAILURE_REASON`] without
+    /// an error fails as [`TransportError::unexplained_failure`] describes.
+    /// Either failure carries the usage the response reported.
     fn into_completion(
         self,
         reported_cost: bool,
-    ) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
+        overflow_markers: &[String],
+    ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let Self {
             choices,
+            error,
             id,
             model: response_model,
             system_fingerprint,
             usage,
         } = self;
+        let usage = usage.map(|usage| usage.into_usage(reported_cost));
+        let mut choice = choices.into_iter().next();
+        let reported = choice.as_mut().and_then(|choice| choice.error.take());
+        if let Some(error) = reported.or(error) {
+            return Err(error.into_transport_error(overflow_markers, usage));
+        }
         let metadata = |finish_reason: String| {
             model::CompletionMetadata::new(finish_reason)
                 .with_response_id(id)
                 .with_response_model(response_model)
                 .with_system_fingerprint(system_fingerprint)
-                .with_usage(usage.map(|usage| usage.into_usage(reported_cost)))
+                .with_usage(usage)
         };
-        let Some(choice) = choices.into_iter().next() else {
-            return Err(Box::new(metadata(model::STREAM_FAILURE_REASON.to_string())));
+        let Some(choice) = choice else {
+            return Ok(Err(Box::new(metadata(
+                model::STREAM_FAILURE_REASON.to_string(),
+            ))));
         };
+        if choice.finish_reason == model::STREAM_FAILURE_REASON {
+            return Err(TransportError::unexplained_failure(usage));
+        }
 
-        Ok(ChatCompletion {
+        Ok(Ok(ChatCompletion {
             content: choice.message.content,
             metadata: metadata(choice.finish_reason),
             reasoning_content: reported_reasoning(
@@ -1342,7 +1349,7 @@ impl ChatCompletionResponse {
                 choice.message.reasoning,
             ),
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
-        })
+        }))
     }
 }
 
@@ -1363,7 +1370,9 @@ struct ChatCompletionChunk {
     usage: Option<ChatCompletionUsage>,
 }
 
-/// A failure a provider reported inside its stream.
+/// A failure a provider reported inside a response it answered with `200`:
+/// on a chunk of its stream, on a choice, or beside the choices of one JSON
+/// body.
 #[derive(Deserialize)]
 struct ChunkError {
     /// Error code: a name, or a number such as the HTTP status a gateway
@@ -1417,6 +1426,10 @@ impl ChunkError {
 struct ChunkChoice {
     #[serde(default, deserialize_with = "deserialize_optional")]
     delta: Option<ChunkDelta>,
+    /// Failure that ended the choice, when the provider reports it here
+    /// instead of on the chunk.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     finish_reason: Option<String>,
     #[serde(default)]
@@ -1461,6 +1474,10 @@ struct ChunkFunction {
 
 #[derive(Deserialize)]
 struct ChatCompletionChoice {
+    /// Failure that ended the choice, as gateways such as `OpenRouter`
+    /// report it beside the partial message.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     finish_reason: String,
     message: ChatCompletionMessage,
 }
