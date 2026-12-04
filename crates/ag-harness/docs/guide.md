@@ -865,6 +865,13 @@ fn kimi() -> Result<ModelClient, Box<dyn std::error::Error>> {
 }
 ```
 
+For diagnosis, `ModelClient::with_exchange_recording(directory)` writes each provider
+request and response to numbered files in `directory`, and `client_from_environment`
+turns it on for the absolute path `AG_HARNESS_EXCHANGE_DIR` (`EXCHANGE_DIRECTORY_ENV`)
+names. Credentials and secret headers are withheld, but bodies are written as they are:
+the files hold the prompts, the repository content they carry, and the model's output.
+The `ag-router` guide lists the files.
+
 `ModelProvider::OpenAiCompatible` serves any model of a local or self-hosted
 OpenAI-compatible server (Ollama, llama.cpp, LM Studio, vLLM). Its API key
 (`OPENAI_COMPATIBLE_API_KEY`) is optional and its base URL

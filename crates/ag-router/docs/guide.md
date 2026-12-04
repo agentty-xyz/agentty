@@ -129,6 +129,27 @@ is a transport failure. When a failed stream is sent again, the retry reported t
 reports its own from the start. A Responses stream's `error` and `response.failed`
 events are not retried.
 
+## Recording exchanges
+
+`Router::with_exchange_recording(directory)` writes every HTTP exchange with a provider
+to `directory`, for diagnosing what was sent and what came back; a router records
+nothing without it. Each attempt of a request, so each retry and each stream sent again,
+is one exchange of four files named by its number, such as `0001-request-head.json`
+(endpoint and request headers), `0001-request.json` (the body as sent),
+`0001-response-head.json` (status and headers, or the `error` of a request left
+unanswered), and `0001-response.sse`, `.json`, or `.txt` (the body as far as it was
+read, appended while it arrives). Routers of one process recording into one directory
+share its numbering, which continues after the exchanges the directory already holds.
+
+Secrets stay off disk: the endpoint is written without credentials or query, every
+authentication and extra header value of the specification and every cookie is written
+as `<redacted>`, and of the response headers only the content type, date, request
+identifiers, and rate-limit and retry headers are written. Bodies are written as they
+are, so the directory holds the prompts, the content they carry, and the model's output:
+treat it as confidential. The `ChatGPT` sign-in and token refresh are not recorded.
+Recording never fails a request; the first failure to write is reported once on standard
+error and ends the recording for the process.
+
 ## OpenAI-compatible servers
 
 `openai-compatible` applies a conservative policy for servers whose extensions are

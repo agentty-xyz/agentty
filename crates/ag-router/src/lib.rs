@@ -12,6 +12,7 @@ mod anthropic_schema;
 mod chat_completion;
 pub mod chatgpt;
 mod credential;
+mod exchange;
 mod http;
 mod input;
 mod local_server;

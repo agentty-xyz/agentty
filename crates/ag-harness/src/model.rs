@@ -16,6 +16,12 @@ use std::ops::Deref;
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
+use std::path::PathBuf;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -236,6 +242,9 @@ pub trait Model: Send + Sync {
     feature = "providers-openai"
 ))]
 pub struct ModelClient {
+    /// Directory `router` records its provider exchanges to, kept to
+    /// rebuild it.
+    exchange_directory: Option<PathBuf>,
     router: ag_router::Router,
     router_model: String,
     lifecycle: LifecycleEmitter,
@@ -425,10 +434,35 @@ impl ModelClient {
             .map_err(|error| ProviderSpecError::Invalid {
                 reason: error.to_string(),
             })?;
-        self.router = ag_router::Router::new([spec.clone()]);
+        let router = ag_router::Router::new([spec.clone()]);
+        self.router = match &self.exchange_directory {
+            Some(directory) => router.with_exchange_recording(directory),
+            None => router,
+        };
         self.spec = spec;
 
         Ok(self)
+    }
+
+    /// Writes every HTTP exchange with the provider to `directory`, for
+    /// diagnosis: each request body as sent and each response as received,
+    /// numbered in order, a retried attempt apart. A client records nothing
+    /// unless this is called.
+    ///
+    /// Authentication, extra header values, cookies, and the endpoint's
+    /// query are withheld, but **bodies are written as they are**: the
+    /// directory holds the prompts, the repository content they carry, and
+    /// the model's output, so treat it as confidential. Recording never
+    /// fails a request; a directory that cannot be written is reported once
+    /// on standard error. See `ag_router::Router::with_exchange_recording`
+    /// for the files.
+    #[must_use]
+    pub fn with_exchange_recording(mut self, directory: impl Into<PathBuf>) -> Self {
+        let directory = directory.into();
+        self.router = self.router.with_exchange_recording(&directory);
+        self.exchange_directory = Some(directory);
+
+        self
     }
 
     /// Sends metadata-only request lifecycle events to `observer`.
@@ -539,6 +573,7 @@ impl ModelClient {
         let router = ag_router::Router::new([spec.clone()]);
 
         Ok(Self {
+            exchange_directory: None,
             router,
             router_model,
             lifecycle: LifecycleEmitter::default(),

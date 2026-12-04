@@ -4,15 +4,22 @@
 use std::env;
 
 use ag_router::chatgpt::ChatGptAuthError;
+use serde_json::json;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    CostTier, ModelConfiguration, ModelConfigurationError, ModelProvider, ModelProviderParseError,
-    anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen,
+    CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
+    ModelProviderParseError, anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen,
 };
 use crate::catalog::{Capabilities, ModelId, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
 use crate::input::TurnInput;
-use crate::model::{HeuristicContextEstimator, Model, ModelMetadataError, ModelProfile};
+use crate::model::{
+    HeuristicContextEstimator, Model, ModelClient, ModelMetadataError, ModelProfile, ModelRequest,
+};
+use crate::request_option::StructuredOutputMode;
+use crate::schema_contract::OutputSchema;
 
 /// Returns every cataloged provider and model pair.
 fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
@@ -178,6 +185,8 @@ fn configuration_uses_provider_environment() {
                     Ok("provider-key".to_string())
                 } else if Some(name) == reported_cost {
                     Ok("0".to_string())
+                } else if name == EXCHANGE_DIRECTORY_ENV {
+                    Err(env::VarError::NotPresent)
                 } else {
                     assert_eq!(name, provider.base_url_environment());
 
@@ -190,7 +199,7 @@ fn configuration_uses_provider_environment() {
         let expected = [Some(provider.api_key_environment()), reported_cost]
             .into_iter()
             .flatten()
-            .chain([provider.base_url_environment()])
+            .chain([provider.base_url_environment(), EXCHANGE_DIRECTORY_ENV])
             .collect::<Vec<_>>();
         assert_eq!(requested_environment, expected);
         assert_eq!(client.metadata().model(), *model);
@@ -725,6 +734,121 @@ fn configuration_redacts_api_key_lookup_failures() {
     // Assert
     assert_eq!(message, "MODEL_API_KEY is unavailable");
     assert!(!message.contains(secret));
+}
+
+/// Returns a Claude client for a Messages server answering one structured
+/// output, configured from an environment whose
+/// [`EXCHANGE_DIRECTORY_ENV`] is `exchange_directory`.
+async fn client_recording_to(
+    server: &MockServer,
+    exchange_directory: Result<String, env::VarError>,
+) -> Result<ModelClient, ModelConfigurationError> {
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "msg_1",
+            "model": anthropic::CLAUDE_HAIKU_5_5,
+            "content": [{"type": "text", "text": "{\"name\":\"Ada\"}"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 5}
+        })))
+        .mount(server)
+        .await;
+
+    ModelConfiguration::new(ModelProvider::Anthropic, anthropic::CLAUDE_HAIKU_5_5)
+        .base_url(format!("{}/v1", server.uri()))
+        .client_from_environment(|name| {
+            if name == anthropic::ANTHROPIC_API_KEY_ENV {
+                Ok("claude-secret".to_string())
+            } else if name == EXCHANGE_DIRECTORY_ENV {
+                exchange_directory.clone()
+            } else {
+                Err(env::VarError::NotPresent)
+            }
+        })
+}
+
+/// Returns a request for a name as structured output.
+fn name_request() -> ModelRequest {
+    let schema = OutputSchema::new(json!({
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": false
+    }))
+    .expect("schema should be valid");
+
+    ModelRequest::new("Name the first programmer", schema)
+}
+
+#[tokio::test]
+async fn exchange_directory_records_each_provider_exchange_without_the_key() {
+    // Arrange
+    let server = MockServer::start().await;
+    let scratch = tempfile::tempdir().expect("temporary directory");
+    let directory = scratch.path().join("exchanges");
+    let client = client_recording_to(&server, Ok(directory.display().to_string()))
+        .await
+        .expect("the environment should configure a client");
+
+    // Act
+    client
+        .complete(name_request())
+        .await
+        .expect("first request should succeed");
+    // A client rebuilt for another output mode keeps recording.
+    let client = client
+        .with_structured_output(StructuredOutputMode::JsonSchema)
+        .expect("Claude models take native output");
+    client
+        .complete(name_request())
+        .await
+        .expect("second request should succeed");
+
+    // Assert
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&directory).expect("recording directory should exist") {
+        let entry = entry.expect("directory entry should read");
+        let text = std::fs::read_to_string(entry.path()).expect("recorded file should be text");
+        assert!(!text.contains("claude-secret"), "{text}");
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    assert_eq!(names.len(), 8, "{names:?}");
+    assert_eq!(names[1], "0001-request.json");
+    assert_eq!(names[7], "0002-response.json");
+    let request = std::fs::read_to_string(directory.join("0001-request.json"))
+        .expect("request should be recorded");
+    assert!(request.contains("Name the first programmer"), "{request}");
+}
+
+#[tokio::test]
+async fn exchange_directory_is_off_unless_absolute_and_rejected_when_unreadable() {
+    // Arrange
+    let server = MockServer::start().await;
+
+    // Act
+    let blank = client_recording_to(&server, Ok("  ".to_string())).await;
+    let relative = client_recording_to(&server, Ok("relative-exchanges".to_string())).await;
+    let unreadable =
+        client_recording_to(&server, Err(env::VarError::NotUnicode("invalid".into()))).await;
+
+    // Assert
+    for client in [blank, relative] {
+        client
+            .expect("a directory that is not absolute should configure a client")
+            .complete(name_request())
+            .await
+            .expect("request should succeed");
+    }
+    assert!(!std::path::Path::new("  ").exists());
+    assert!(!std::path::Path::new("relative-exchanges").exists());
+    assert!(matches!(
+        unreadable.err(),
+        Some(ModelConfigurationError::Environment {
+            name: EXCHANGE_DIRECTORY_ENV,
+            source: env::VarError::NotUnicode(_)
+        })
+    ));
 }
 
 #[test]

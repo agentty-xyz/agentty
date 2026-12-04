@@ -96,6 +96,8 @@ struct Config {
     /// Directory holding run logs.
     output: PathBuf,
     providers: Vec<Provider>,
+    /// Whether each run records its provider exchanges beside its log.
+    record_exchanges: bool,
     repetitions: usize,
     /// JSON Lines file each run's record is appended to.
     results: PathBuf,
@@ -175,6 +177,7 @@ impl Config {
             keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
             providers,
+            record_exchanges: env::var_os("AGENTTY_BENCHMARK_EXCHANGES").is_some(),
             repetitions: env::var("AGENTTY_BENCHMARK_REPETITIONS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -229,6 +232,12 @@ async fn run_case(
         .stderr(Stdio::from(log));
     if let Some(endpoint) = &config.otlp_endpoint {
         command.args(["--otlp-endpoint", endpoint]);
+    }
+    if config.record_exchanges {
+        command.env(
+            "AG_HARNESS_EXCHANGE_DIR",
+            log_path.with_extension("exchanges"),
+        );
     }
     let status = command.status()?;
 

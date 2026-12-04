@@ -106,3 +106,38 @@ not record is `null`, never `0`.
 The harness records neither a request's time to first token nor how often it was
 retried, so the summary has no such fields; `discarded_responses` shows only the retries
 that followed a response that had started.
+
+## Provider Exchanges
+
+To see exactly what the harness sends a model provider and what comes back, name a
+directory by its absolute path in `AG_HARNESS_EXCHANGE_DIR`. Nothing is recorded when
+the variable is unset, blank, or a relative path.
+
+```bash
+AG_HARNESS_EXCHANGE_DIR=~/tmp/exchanges agentty run --project ~/code/app \
+  --model muse-spark-1.3 --prompt "Add a --verbose flag and a test for it"
+```
+
+Every HTTP request to the provider is one numbered exchange, in the order sent, and each
+attempt of a retried request is its own:
+
+| File                                 | Content                                                                      |
+| ------------------------------------ | ---------------------------------------------------------------------------- |
+| `0001-request-head.json`             | Endpoint and request headers.                                                |
+| `0001-request.json`                  | Request body as sent.                                                        |
+| `0001-response-head.json`            | Status and diagnostic headers, or the `error` of a request left unanswered.  |
+| `0001-response.sse`, `.json`, `.txt` | Response body as read, written while it arrives: the raw events of a stream. |
+
+- **Withheld:** credentials and query parameters of the endpoint, the value of every
+  authentication, API key, cookie, and provider-specific request header (written as
+  `<redacted>`), and every response header except the content type, date, request
+  identifiers, and rate-limit and retry headers.
+- **Written as they are:** request and response bodies. They hold your prompts,
+  Agentty's instructions, the repository content the session read, and the model's
+  output, so keep the directory private and delete it when you are done.
+
+Use a fresh directory for each run; a directory that already holds exchanges continues
+their numbering. A directory that cannot be written is reported once on standard error
+and the run goes on without recording. The variable also applies to the terminal UI's
+harness sessions. Agent CLIs send their own requests, so `--agent claude`, `codex`, and
+`antigravity` runs record nothing.
