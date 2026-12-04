@@ -81,10 +81,25 @@ impl<'spec> ResponsesBackend<'spec> {
     }
 
     /// Generates raw structured output, or plain text for a request without
-    /// a response format, from one streamed response.
+    /// a response format, from one streamed response, whose metadata
+    /// records how its request was delivered: see
+    /// [`model::CompletionMetadata::attempts`].
     pub(crate) async fn generate(
         &self,
         request: &model::ModelRequest,
+    ) -> Result<GeneratedResponse, model::ModelError> {
+        let mut retries = RetryCount::default();
+        let generated = self.generate_counted(request, &mut retries).await;
+
+        retries.delivered(generated)
+    }
+
+    /// Generates as [`Self::generate`] does, counting the request's
+    /// attempts in `retries`.
+    async fn generate_counted(
+        &self,
+        request: &model::ModelRequest,
+        retries: &mut RetryCount,
     ) -> Result<GeneratedResponse, model::ModelError> {
         self.policy
             .validate_inputs(&self.model, request.messages())?;
@@ -133,7 +148,7 @@ impl<'spec> ResponsesBackend<'spec> {
         )
         .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
-        let response = self.create(&request_body).await.map_err(|error| {
+        let response = self.create(&request_body, retries).await.map_err(|error| {
             error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
         })?;
 
@@ -159,18 +174,21 @@ impl<'spec> ResponsesBackend<'spec> {
     /// Sends `request` and reads its streamed response, reporting deltas as
     /// they arrive. A stream that fails before any output, such as by
     /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
-    async fn create(&self, request: &ProviderRequest) -> Result<ResponsesResponse, TransportError> {
-        let mut retries = RetryCount::default();
+    async fn create(
+        &self,
+        request: &ProviderRequest,
+        retries: &mut RetryCount,
+    ) -> Result<ResponsesResponse, TransportError> {
         loop {
-            let mut response = self.http.send(request, &mut retries).await?;
+            let mut response = self.http.send(request, retries).await?;
             let mut events = EventStream::new(self.deltas.is_some());
-            let read = self.read(&mut response, &mut events).await;
+            let read = self.read(&mut response, &mut events, retries).await;
             let before_output = !events.output_started;
             match read {
                 Err(failure)
                     if self
                         .http
-                        .retry_stream(request, &failure, before_output, &mut retries)
+                        .retry_stream(request, &failure, before_output, retries)
                         .await => {}
                 finished => return finished,
             }
@@ -178,21 +196,27 @@ impl<'spec> ResponsesBackend<'spec> {
     }
 
     /// Reads `response` into `events` until its terminal event or its end,
-    /// reporting deltas as they arrive.
+    /// reporting deltas as they arrive. Its first event past the ones that
+    /// only announce the response marks the start of the attempt's output
+    /// in `retries`.
     async fn read(
         &self,
         response: &mut ProviderResponse,
         events: &mut EventStream,
+        retries: &mut RetryCount,
     ) -> Result<ResponsesResponse, TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
             let terminal = events.push(&chunk)?;
+            self.http.mark_output(retries, events.output_started);
             self.report(events).await;
             if let Some(response) = terminal {
                 return Ok(response);
             }
         }
+        let finished = events.finish();
+        self.http.mark_output(retries, events.output_started);
 
-        events.finish()
+        finished
     }
 
     /// Reports the deltas `events` read so far to the delta observer.

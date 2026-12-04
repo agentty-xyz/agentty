@@ -140,10 +140,24 @@ impl<'spec> AnthropicBackend<'spec> {
     }
 
     /// Generates raw structured output, or plain text for a request without
-    /// a response format, from one response.
+    /// a response format, from one response, whose metadata records how its
+    /// request was delivered: see [`model::CompletionMetadata::attempts`].
     pub(crate) async fn generate(
         &self,
         request: &model::ModelRequest,
+    ) -> Result<GeneratedResponse, model::ModelError> {
+        let mut retries = RetryCount::default();
+        let generated = self.generate_counted(request, &mut retries).await;
+
+        retries.delivered(generated)
+    }
+
+    /// Generates as [`Self::generate`] does, counting the request's
+    /// attempts in `retries`.
+    async fn generate_counted(
+        &self,
+        request: &model::ModelRequest,
+        retries: &mut RetryCount,
     ) -> Result<GeneratedResponse, model::ModelError> {
         self.policy
             .validate_inputs(&self.model, request.messages())?;
@@ -239,7 +253,7 @@ impl<'spec> AnthropicBackend<'spec> {
         };
         let payload = serde_json::to_value(payload).map_err(model::ModelError::request)?;
         let response = self
-            .send(payload, sends_thinking, output_tool.is_some())
+            .send(payload, sends_thinking, output_tool.is_some(), retries)
             .await?;
 
         Ok(self.decode(&response, output_tool.is_some()))
@@ -251,12 +265,13 @@ impl<'spec> AnthropicBackend<'spec> {
     /// the invalidated blocks when an account that checks it rejects a
     /// replayed block whose conversation changed. The response, or else
     /// the failure, carries the usage of each response discarded on the
-    /// way.
+    /// way, and `retries` counts the attempts of both requests.
     async fn send(
         &self,
         mut payload: Value,
         sends_thinking: bool,
         output_tool: bool,
+        retries: &mut RetryCount,
     ) -> Result<MessagesResponse, model::ModelError> {
         let mut discarded = Vec::new();
         let binding = if sends_thinking {
@@ -276,10 +291,15 @@ impl<'spec> AnthropicBackend<'spec> {
         )
         .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
-        let sent = match self.create(&request, output_tool, &mut discarded).await {
+        let created = self
+            .create(&request, output_tool, &mut discarded, retries)
+            .await;
+        let sent = match created {
             Err(error)
                 if binding == ThinkingBinding::OnRejection && is_binding_rejection(&error) =>
             {
+                // The request sent in its place retries on its own budget.
+                *retries = retries.resent();
                 payload["thinking"]["block_binding"] = json!(BlockBinding::DROP);
                 let dropping = ProviderRequest::new(
                     with_beta(self.headers.clone(), THINKING_BINDING_BETA),
@@ -289,7 +309,8 @@ impl<'spec> AnthropicBackend<'spec> {
                 .with_route(ENDPOINT_PATH)
                 .with_retry(self.policy.retry, self.observer.clone());
 
-                self.create(&dropping, output_tool, &mut discarded).await
+                self.create(&dropping, output_tool, &mut discarded, retries)
+                    .await
             }
             sent => sent,
         };
@@ -339,21 +360,21 @@ impl<'spec> AnthropicBackend<'spec> {
         request: &ProviderRequest,
         output_tool: bool,
         discarded: &mut Vec<model::CompletionUsage>,
+        retries: &mut RetryCount,
     ) -> Result<MessagesResponse, TransportError> {
-        let mut retries = RetryCount::default();
         loop {
-            let mut response = self.http.send(request, &mut retries).await?;
+            let mut response = self.http.send(request, retries).await?;
             if !stream::is_event_stream(&response) {
                 return http::decode_success_body(&mut response).await;
             }
             let mut events = MessageStream::new(self.deltas.is_some(), output_tool);
-            let read = self.read(&mut response, &mut events).await;
+            let read = self.read(&mut response, &mut events, retries).await;
             let before_content = events.blocks.is_empty();
             match read.and_then(|()| events.finish()) {
                 Err(failure)
                     if self
                         .http
-                        .retry_stream(request, &failure, before_content, &mut retries)
+                        .retry_stream(request, &failure, before_content, retries)
                         .await =>
                 {
                     discarded.extend(failure.discarded_usage());
@@ -364,20 +385,24 @@ impl<'spec> AnthropicBackend<'spec> {
     }
 
     /// Reads `response` into `events` until its `message_stop` or its end,
-    /// reporting deltas as they arrive.
+    /// reporting deltas as they arrive. Its first content block marks the
+    /// start of the attempt's output in `retries`.
     async fn read(
         &self,
         response: &mut ProviderResponse,
         events: &mut MessageStream,
+        retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
             let done = events.push(&chunk)?;
+            self.http.mark_output(retries, !events.blocks.is_empty());
             self.report(events).await;
             if done {
                 return Ok(());
             }
         }
         events.close()?;
+        self.http.mark_output(retries, !events.blocks.is_empty());
         self.report(events).await;
 
         Ok(())

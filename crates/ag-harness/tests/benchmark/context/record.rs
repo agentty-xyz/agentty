@@ -317,7 +317,9 @@ impl ContextCounts {
 }
 
 /// One reported request: why it was sent, whether its output was rejected,
-/// how long it took, what the provider reported, the capacity it was fitted
+/// how long it took, how long its output took to start, how often it was
+/// sent and how long it waited between, what the provider reported, the
+/// capacity it was fitted
 /// into, what the harness estimated before and after reduction, and how it
 /// was reduced, with the index of its `turn` in the run and the digests of
 /// the messages it `sent`, which [`metric::record_cache_reuse`] consumes.
@@ -342,6 +344,9 @@ fn request_record(request: &ModelRequestActivity, turn: usize, sent: Option<&Vec
             _ => "other",
         },
         "ms": request.duration().as_millis(),
+        "first_output_ms": request.time_to_first_output().map(|time| time.as_millis()),
+        "attempts": request.attempts(),
+        "retry_wait_ms": request.retry_wait().map(|wait| wait.as_millis()),
         "input_tokens": usage.and_then(|usage| usage.input_tokens()),
         "cache_hit_tokens": usage.and_then(|usage| usage.cache_hit_tokens()),
         "output_tokens": usage.and_then(|usage| usage.output_tokens()),

@@ -242,8 +242,17 @@ impl ModelRequest {
 }
 
 /// Provider response metadata.
+///
+/// Two metadata are equal when the provider reported the same. How the
+/// request was delivered, read by [`Self::attempts`], [`Self::retry_wait`],
+/// and [`Self::time_to_first_output`], measures the call and is not
+/// compared, so a streamed response equals the same response unstreamed.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CompletionMetadata {
+    /// How the request reached its response; absent from metadata recorded
+    /// before it was measured.
+    #[serde(default, skip_serializing_if = "Measured::is_missing")]
+    delivery: Measured,
     /// Usage of the request's discarded responses, `None` without any;
     /// absent from metadata recorded before they were counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +270,7 @@ impl CompletionMetadata {
     /// without identifiers or usage; the `with_` setters add them.
     pub fn new(finish_reason: impl Into<String>) -> Self {
         Self {
+            delivery: Measured::default(),
             discarded_usage: None,
             finish_reason: finish_reason.into(),
             response_id: None,
@@ -312,6 +322,58 @@ impl CompletionMetadata {
         self
     }
 
+    /// Returns this metadata with how the request reached its response,
+    /// read by [`Self::attempts`], [`Self::retry_wait`], and
+    /// [`Self::time_to_first_output`]: the times it was sent, the first
+    /// included, the time waited between them, and how long the attempt
+    /// that answered took to start its streamed output, if it streamed.
+    #[must_use]
+    pub fn with_delivery(
+        mut self,
+        attempts: u32,
+        retry_wait: Duration,
+        time_to_first_output: Option<Duration>,
+    ) -> Self {
+        self.set_delivery(Delivery {
+            attempts,
+            retry_wait,
+            time_to_first_output,
+        });
+
+        self
+    }
+
+    /// Returns how many times the request was sent until this response,
+    /// the first included: `1` for a request that was not retried. Every
+    /// retried failure counts, whether its connection failed, its provider
+    /// answered with a retried status such as a rate limit, or its response
+    /// was discarded. `None` when it was not measured, as in metadata
+    /// recorded before it was.
+    pub fn attempts(&self) -> Option<u32> {
+        self.delivery.0.as_ref().map(|delivery| delivery.attempts)
+    }
+
+    /// Returns the time the request waited between its attempts in total,
+    /// on rate-limit resets and retry backoff; zero for a request that was
+    /// not retried. `None` when it was not measured.
+    pub fn retry_wait(&self) -> Option<Duration> {
+        self.delivery.0.as_ref().map(|delivery| delivery.retry_wait)
+    }
+
+    /// Returns the time from sending the attempt that answered until its
+    /// response's output started streaming: its first stream event that
+    /// starts or continues text, reasoning, or a tool call, past the events
+    /// that only announce the response. Earlier attempts and the waits
+    /// between them are not part of it. `None` for a response that did not
+    /// stream, such as the one JSON body of a server that ignores `stream`,
+    /// for a stream that carried no output, and when it was not measured.
+    pub fn time_to_first_output(&self) -> Option<Duration> {
+        self.delivery
+            .0
+            .as_ref()
+            .and_then(|delivery| delivery.time_to_first_output)
+    }
+
     /// Returns the usage of each earlier response to the same request that
     /// its provider failed inside the stream and that was discarded and sent
     /// again, in order. [`Self::usage`] counts none of it, so a request's
@@ -344,6 +406,46 @@ impl CompletionMetadata {
     pub fn usage(&self) -> Option<&CompletionUsage> {
         self.usage.as_deref()
     }
+
+    /// Records how the request reached its response.
+    pub(crate) fn set_delivery(&mut self, delivery: Delivery) {
+        self.delivery = Measured(Some(Box::new(delivery)));
+    }
+}
+
+/// A request's [`Delivery`], once measured: a measurement of the call
+/// rather than part of its response, so every one equals every other and
+/// metadata compares by what the provider reported. Boxed so that metadata
+/// stays small.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(transparent)]
+struct Measured(Option<Box<Delivery>>);
+
+impl Measured {
+    /// Returns whether nothing was measured.
+    fn is_missing(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+impl PartialEq for Measured {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Measured {}
+
+/// How one request reached its response, as the transport measured it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub(crate) struct Delivery {
+    /// Times the request was sent, the first included.
+    pub(crate) attempts: u32,
+    /// Time waited between the attempts in total.
+    pub(crate) retry_wait: Duration,
+    /// Time from sending the attempt that answered until its streamed
+    /// output started, or `None` when it did not stream any.
+    pub(crate) time_to_first_output: Option<Duration>,
 }
 
 /// Provider-reported token counts, with the amount the endpoint charged
@@ -703,6 +805,17 @@ impl ModelError {
         }
     }
 
+    /// Returns this failure with how its request was delivered, when it
+    /// carries the metadata of a response; a failure without any stays
+    /// without, so it is not read as a response that reported no usage.
+    pub(crate) fn with_delivery(mut self, delivery: Delivery) -> Self {
+        if let Self::WithMetadata { metadata, .. } = &mut self {
+            metadata.set_delivery(delivery);
+        }
+
+        self
+    }
+
     pub(crate) fn request(error: impl Error + Send + Sync + 'static) -> Self {
         Self::Request(Box::new(error))
     }
@@ -860,6 +973,19 @@ impl GeneratedResponse {
         } else {
             Self::ToolCalls { calls, metadata }
         }
+    }
+
+    /// Returns this response with how its request was delivered in its
+    /// metadata.
+    pub(crate) fn with_delivery(mut self, delivery: Delivery) -> Self {
+        let (Self::Failed { metadata, .. }
+        | Self::Output { metadata, .. }
+        | Self::ToolCall { metadata, .. }
+        | Self::ToolCalls { metadata, .. }
+        | Self::Truncated { metadata, .. }) = &mut self;
+        metadata.set_delivery(delivery);
+
+        self
     }
 }
 

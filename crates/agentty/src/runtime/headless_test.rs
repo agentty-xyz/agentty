@@ -782,6 +782,11 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
     let completed = json!({
         "model_requests": [{
             "completion": {
+                "delivery": {
+                    "attempts": 3,
+                    "retry_wait": {"secs": 1, "nanos": 500_000_000},
+                    "time_to_first_output": {"secs": 0, "nanos": 420_000_000}
+                },
                 "finish_reason": "stop",
                 "response_model": "muse-spark-1.3-20261101",
                 "usage": {
@@ -811,6 +816,7 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
     assert_eq!(
         serde_json::to_value(&requests).expect("requests serialize"),
         json!([{
+            "attempts": 3,
             "cost_micro_usd": 1250,
             "cost_pricing": "built_in",
             "discarded_responses": [],
@@ -821,6 +827,8 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
             "rejected_output": false,
             "response_model": "muse-spark-1.3-20261101",
             "response_type": "Output",
+            "retry_wait_ms": 1500,
+            "time_to_first_output_ms": 420,
             "tokens": {
                 "cache_read": 900,
                 "cache_write": 200,
@@ -834,12 +842,19 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
 
 #[test]
 fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
-    // Arrange: the report of a turn whose second request failed inside its
-    // stream after a discarded response.
+    // Arrange: the report of a turn whose first request was answered at
+    // once with one JSON body, and whose second failed inside its stream
+    // after a discarded response, as a report recorded before deliveries
+    // were measured holds it.
     let failed = json!({
         "model_requests": [
             {
                 "completion": {
+                    "delivery": {
+                        "attempts": 1,
+                        "retry_wait": {"secs": 0, "nanos": 0},
+                        "time_to_first_output": null
+                    },
                     "finish_reason": "tool_calls",
                     "response_model": null,
                     "usage": {"cache_hit": null, "cache_miss": null, "input": 10, "output": 2}
@@ -872,6 +887,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
         serde_json::to_value(&requests).expect("requests serialize"),
         json!([
             {
+                "attempts": 1,
                 "cost_micro_usd": null,
                 "cost_pricing": null,
                 "discarded_responses": [],
@@ -882,6 +898,8 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                 "rejected_output": false,
                 "response_model": null,
                 "response_type": "ToolCall",
+                "retry_wait_ms": 0,
+                "time_to_first_output_ms": null,
                 "tokens": {
                     "cache_read": null,
                     "cache_write": null,
@@ -891,6 +909,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                 }
             },
             {
+                "attempts": null,
                 "cost_micro_usd": 7,
                 "cost_pricing": "endpoint",
                 "discarded_responses": [{
@@ -907,6 +926,8 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                 "rejected_output": false,
                 "response_model": null,
                 "response_type": "Output",
+                "retry_wait_ms": null,
+                "time_to_first_output_ms": null,
                 "tokens": {
                     "cache_read": null,
                     "cache_write": null,
@@ -934,6 +955,7 @@ fn a_request_without_recorded_figures_reports_them_as_missing() {
     assert_eq!(
         requests,
         [RequestSummary {
+            attempts: None,
             cost_micro_usd: None,
             cost_pricing: None,
             discarded_responses: Vec::new(),
@@ -944,6 +966,8 @@ fn a_request_without_recorded_figures_reports_them_as_missing() {
             rejected_output: false,
             response_model: None,
             response_type: None,
+            retry_wait_ms: None,
+            time_to_first_output_ms: None,
             tokens: RequestTokens::default(),
         }]
     );

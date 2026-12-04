@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{
     ContextActivity, HistoryActivity, HostToolOutcome, ModelRequestActivity, ModelRequestPurpose,
     RepairedToolCall, StructuredOutputFallback, StructuredOutputFallbackReason, ToolActivity,
-    TurnError, TurnOutcome, TurnReport,
+    TurnError, TurnOutcome, TurnReport, sanitized_completion_metadata,
 };
 use crate::bash::CommandExit;
 use crate::lifecycle::{ModelResponseType, ToolUnavailableReason, TurnErrorType};
@@ -424,6 +424,70 @@ fn inspection_arguments_default_in_legacy_reports() {
         ToolActivity::ReadInspection { arguments, summary, .. }
             if arguments.is_empty() && summary == "pub fn"
     ));
+}
+
+#[test]
+fn model_requests_report_their_delivery_and_none_in_legacy_reports() {
+    // Arrange: a request answered on its third attempt, one answered at
+    // once with a body that did not stream, one that failed without a
+    // response, and one recorded before deliveries were measured.
+    let first_output = Duration::from_millis(250);
+    let retry_wait = Duration::from_millis(1_500);
+    let request = |completion: Option<&CompletionMetadata>| {
+        ModelRequestActivity::new(
+            completion.map(sanitized_completion_metadata),
+            Duration::from_secs(2),
+            ModelResponseType::Output,
+        )
+    };
+    let retried = request(Some(&CompletionMetadata::new("stop\u{7}").with_delivery(
+        3,
+        retry_wait,
+        Some(first_output),
+    )));
+    let unstreamed = request(Some(&CompletionMetadata::new("stop").with_delivery(
+        1,
+        Duration::ZERO,
+        None,
+    )));
+    let unanswered = request(None);
+    let legacy = json!({
+        "completion": {
+            "finish_reason": "stop",
+            "response_id": null,
+            "response_model": null,
+            "system_fingerprint": null,
+            "usage": null
+        },
+        "duration": {"secs": 2, "nanos": 0},
+        "response_type": "Output"
+    });
+
+    // Act
+    let stored = serde_json::to_string(&retried).expect("request encodes");
+    let read_back: ModelRequestActivity = serde_json::from_str(&stored).expect("request decodes");
+    let legacy: ModelRequestActivity = serde_json::from_value(legacy).expect("legacy request");
+
+    // Assert
+    assert_eq!(read_back, retried);
+    assert_eq!(read_back.attempts(), Some(3));
+    assert_eq!(read_back.retry_wait(), Some(retry_wait));
+    assert_eq!(read_back.time_to_first_output(), Some(first_output));
+    assert_eq!(
+        read_back
+            .completion()
+            .map(CompletionMetadata::finish_reason),
+        Some("stop\u{fffd}")
+    );
+    assert_eq!(unstreamed.attempts(), Some(1));
+    assert_eq!(unstreamed.retry_wait(), Some(Duration::ZERO));
+    assert_eq!(unstreamed.time_to_first_output(), None);
+    for unmeasured in [&unanswered, &legacy] {
+        assert_eq!(unmeasured.attempts(), None);
+        assert_eq!(unmeasured.retry_wait(), None);
+        assert_eq!(unmeasured.time_to_first_output(), None);
+    }
+    assert_eq!(legacy, request(Some(&CompletionMetadata::new("stop"))));
 }
 
 #[test]

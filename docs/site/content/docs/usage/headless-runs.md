@@ -105,23 +105,29 @@ record Agentty could not store, are not listed, and neither is a request the pro
 rejected without a response, such as one with a rejected key. A figure the harness did
 not record is `null`, never `0`.
 
-| Field                 | Meaning                                                                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `purpose`             | Work the request served: `Turn`, `ContextSummary`, or `Compaction`.                                                 |
-| `model`               | Model the request was sent to, such as a summary model.                                                             |
-| `response_model`      | Model the provider reported it answered with.                                                                       |
-| `finish_reason`       | Why the provider stopped, such as `stop`, `tool_calls`, or `length`.                                                |
-| `response_type`       | What the response carried: `ToolCall` or `Output`.                                                                  |
-| `rejected_output`     | Whether the harness rejected the output and asked again.                                                            |
-| `tokens`              | `input`, `output`, `cache_read`, `cache_write`, and `reasoning` of the response; cached tokens are part of `input`. |
-| `discarded_responses` | The same counts for each earlier response that failed mid-stream and was sent again; `tokens` leaves them out.      |
-| `duration_ms`         | Time the request took.                                                                                              |
-| `cost_micro_usd`      | Price of the request in millionths of a US dollar, discarded responses included.                                    |
-| `cost_pricing`        | Source of the price: `built_in`, `host`, or `endpoint` for an amount the endpoint charged.                          |
+| Field                     | Meaning                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `purpose`                 | Work the request served: `Turn`, `ContextSummary`, or `Compaction`.                                                 |
+| `model`                   | Model the request was sent to, such as a summary model.                                                             |
+| `response_model`          | Model the provider reported it answered with.                                                                       |
+| `finish_reason`           | Why the provider stopped, such as `stop`, `tool_calls`, or `length`.                                                |
+| `response_type`           | What the response carried: `ToolCall` or `Output`.                                                                  |
+| `rejected_output`         | Whether the harness rejected the output and asked again.                                                            |
+| `tokens`                  | `input`, `output`, `cache_read`, `cache_write`, and `reasoning` of the response; cached tokens are part of `input`. |
+| `discarded_responses`     | The same counts for each earlier response that failed mid-stream and was sent again; `tokens` leaves them out.      |
+| `duration_ms`             | Time the request took, retries and the waits between them included.                                                 |
+| `attempts`                | Times the request was sent until its response: `1` when it was not retried.                                         |
+| `retry_wait_ms`           | Time the request waited between its attempts, on rate-limit resets and retry backoff.                               |
+| `time_to_first_output_ms` | Time from sending the attempt that answered until its response started streaming.                                   |
+| `cost_micro_usd`          | Price of the request in millionths of a US dollar, discarded responses included.                                    |
+| `cost_pricing`            | Source of the price: `built_in`, `host`, or `endpoint` for an amount the endpoint charged.                          |
 
-The harness records neither a request's time to first token nor how often it was
-retried, so the summary has no such fields; `discarded_responses` shows only the retries
-that followed a response that had started.
+`attempts` counts every retry: after a connection failure, after a rate limit or another
+retried status, and after a response that failed mid-stream, which `discarded_responses`
+also lists. `time_to_first_output_ms` ends at the first stream event that starts or
+continues text, reasoning, or a tool call; it is `null` for a response that arrived as
+one body instead of a stream. All three are `null` for turns recorded before Agentty
+measured them.
 
 ## Provider Exchanges
 

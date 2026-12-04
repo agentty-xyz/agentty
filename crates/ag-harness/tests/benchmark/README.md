@@ -98,20 +98,23 @@ Each run appends one JSON object to `AG_HARNESS_CONTEXT_RESULTS` (default
   provider reported none.
 - `requests` lists every reported request in order, including outputs rejected and
   re-requested (`rejected_output`): its `purpose` (`turn` or `context_summary`), `ms`,
-  provider-reported `input_tokens`, `cache_hit_tokens`, `output_tokens`,
-  `reasoning_tokens`, and `finish_reason`, the calibrated capacity it was fitted into
-  (`budget_weight`), its weight before (`unreduced_weight`) and after
-  (`estimated_weight`) reduction, the calibrated token prediction (`calibrated_weight`),
-  and its non-zero `reductions`, and the index of its `turn` in the run. `model_calls`
-  counts these requests. Each turn request after the first also compares itself with the
-  previous turn request: `cache_expected_tokens` is the smaller of the two inputs, which
-  an append-only cache could reuse, `prefix_held` is whether the provider reused at
-  least 85% of it, `lost_to` charges a prefix that was not held to `harness` or
-  `provider` as `lost_prefixes` does, and `reduction_event` is whether its `reductions`
-  differ from the previous one's. The suite wraps the provider client to digest the
-  messages each request sent: `prefix_messages` counts the leading messages both
-  requests sent alike, and `prefix_rewritten` is whether the request left out or changed
-  any message of the previous one, so the harness rewrote earlier bytes.
+  the time until the attempt that answered started streaming output (`first_output_ms`,
+  `null` for a response that did not stream), how many times it was sent (`attempts`)
+  and how long it waited between them (`retry_wait_ms`), provider-reported
+  `input_tokens`, `cache_hit_tokens`, `output_tokens`, `reasoning_tokens`, and
+  `finish_reason`, the calibrated capacity it was fitted into (`budget_weight`), its
+  weight before (`unreduced_weight`) and after (`estimated_weight`) reduction, the
+  calibrated token prediction (`calibrated_weight`), and its non-zero `reductions`, and
+  the index of its `turn` in the run. `model_calls` counts these requests. Each turn
+  request after the first also compares itself with the previous turn request:
+  `cache_expected_tokens` is the smaller of the two inputs, which an append-only cache
+  could reuse, `prefix_held` is whether the provider reused at least 85% of it,
+  `lost_to` charges a prefix that was not held to `harness` or `provider` as
+  `lost_prefixes` does, and `reduction_event` is whether its `reductions` differ from
+  the previous one's. The suite wraps the provider client to digest the messages each
+  request sent: `prefix_messages` counts the leading messages both requests sent alike,
+  and `prefix_rewritten` is whether the request left out or changed any message of the
+  previous one, so the harness rewrote earlier bytes.
 - `cache_hit_tokens` and `cached_share` sum and divide provider-reported cache hits over
   every request. `reduction_events`, `rewritten_prefixes`, and `held_prefixes` count
   turn-request pairs, and `lost_prefixes` and `lost_cache_tokens` (each expected token

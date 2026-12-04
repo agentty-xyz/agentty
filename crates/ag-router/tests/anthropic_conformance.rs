@@ -449,7 +449,13 @@ async fn a_rejected_thinking_binding_is_sent_once_more_dropping_invalidated_bloc
         .await;
 
     // Assert
-    assert!(retried.is_ok(), "{retried:?}");
+    assert!(
+        matches!(
+            &retried,
+            Ok(Completion::Output { metadata, .. }) if metadata.attempts() == Some(2)
+        ),
+        "{retried:?}"
+    );
     let requests = rejecting
         .received_requests()
         .await

@@ -277,6 +277,10 @@ pub struct DiffStat {
 /// figure the report does not hold is `None`, never zero.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RequestSummary {
+    /// Times the request was sent until its response, the first included:
+    /// `1` when it was not retried. A retry after a connection failure or a
+    /// rate limit counts as one after a discarded response does.
+    pub attempts: Option<u64>,
     /// Price of the request's usage in millionths of a US dollar, discarded
     /// responses included; `None` when the harness priced nothing.
     pub cost_micro_usd: Option<u64>,
@@ -302,6 +306,13 @@ pub struct RequestSummary {
     pub response_model: Option<String>,
     /// What the response carried, such as `ToolCall` or `Output`.
     pub response_type: Option<String>,
+    /// Milliseconds the request waited between its attempts in total, on
+    /// rate-limit resets and retry backoff; part of `duration_ms`.
+    pub retry_wait_ms: Option<u64>,
+    /// Milliseconds from sending the attempt that answered until its
+    /// response started streaming text, reasoning, or a tool call; `None`
+    /// for a response that did not stream.
+    pub time_to_first_output_ms: Option<u64>,
     /// Tokens the provider reported for the request's response.
     pub tokens: RequestTokens,
 }
@@ -310,9 +321,11 @@ impl RequestSummary {
     /// Reads one entry of a harness turn report's `model_requests`.
     fn of(request: &Value) -> Self {
         let completion = &request["completion"];
+        let delivery = &completion["delivery"];
         let discarded = completion["discarded_usage"].as_array();
 
         Self {
+            attempts: delivery["attempts"].as_u64(),
             cost_micro_usd: request["cost"]["micro_usd"].as_u64(),
             cost_pricing: text(&request["cost"]["pricing"]),
             discarded_responses: discarded
@@ -320,17 +333,25 @@ impl RequestSummary {
                 .flatten()
                 .map(RequestTokens::of)
                 .collect(),
-            duration_ms: serde_json::from_value::<Duration>(request["duration"].clone())
-                .ok()
-                .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+            duration_ms: Self::milliseconds(&request["duration"]),
             finish_reason: text(&completion["finish_reason"]),
             model: text(&request["model"]),
             purpose: text(&request["purpose"]),
             rejected_output: request["rejected_output"].as_bool().unwrap_or_default(),
             response_model: text(&completion["response_model"]),
             response_type: text(&request["response_type"]),
+            retry_wait_ms: Self::milliseconds(&delivery["retry_wait"]),
+            time_to_first_output_ms: Self::milliseconds(&delivery["time_to_first_output"]),
             tokens: RequestTokens::of(&completion["usage"]),
         }
+    }
+
+    /// Reads a duration a harness turn report records as whole
+    /// milliseconds, or `None` when the report holds none.
+    fn milliseconds(duration: &Value) -> Option<u64> {
+        serde_json::from_value::<Duration>(duration.clone())
+            .ok()
+            .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
     }
 }
 

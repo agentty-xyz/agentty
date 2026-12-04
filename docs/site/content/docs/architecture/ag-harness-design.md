@@ -506,20 +506,23 @@ total, five of them when no reset is reported, and fails at once when a reported
 lies past what is left of that total. The router's transport reports each retry before
 waiting, and the engine scopes the run's event sink around every model request, so a
 streamed run emits it as `Retrying`; cancelling the run drops the request future and its
-wait. Responses, Chat Completions, and Anthropic Messages requests stream under a
-30-minute bound and a 5-minute idle timeout. For each turn request the engine also
-scopes a per-response item tracker, so a built-in client reports the router's deltas as
-`ItemDelta` events. They are awaited sends under the stream's lossless backpressure,
-into reasoning, message, and tool-call items opened at their first fragment. After the
-response, the engine completes those same items instead of starting new ones. Summary
-and compaction requests do not stream into items. The harness `ErrorKind`, exposed
-through `RunError` and `HarnessError`, maps these failures to `RateLimited`,
-`Overloaded`, `QuotaExceeded`, `Auth`, and `InvalidRequest` with a retryable flag and
-the capped `Retry-After`. Provider context-overflow rejections map to
-`ErrorClass::ContextOverflow` so the engine can refit. Invalid final output is
-re-requested a bounded number of times with request-only feedback, and tool calls with
-undecodable arguments are answered with a rejected result instead of failing the
-response. Diagnostics never include model content.
+wait. The transport also measures each request's attempts, the waits between them, and
+the time until the attempt that answered started streaming output; they travel in the
+completion metadata, and `ModelRequestActivity` reports them. Responses, Chat
+Completions, and Anthropic Messages requests stream under a 30-minute bound and a
+5-minute idle timeout. For each turn request the engine also scopes a per-response item
+tracker, so a built-in client reports the router's deltas as `ItemDelta` events. They
+are awaited sends under the stream's lossless backpressure, into reasoning, message, and
+tool-call items opened at their first fragment. After the response, the engine completes
+those same items instead of starting new ones. Summary and compaction requests do not
+stream into items. The harness `ErrorKind`, exposed through `RunError` and
+`HarnessError`, maps these failures to `RateLimited`, `Overloaded`, `QuotaExceeded`,
+`Auth`, and `InvalidRequest` with a retryable flag and the capped `Retry-After`.
+Provider context-overflow rejections map to `ErrorClass::ContextOverflow` so the engine
+can refit. Invalid final output is re-requested a bounded number of times with
+request-only feedback, and tool calls with undecodable arguments are answered with a
+rejected result instead of failing the response. Diagnostics never include model
+content.
 
 ## Input and output
 

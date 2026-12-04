@@ -3482,6 +3482,7 @@ impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::HistoryActivity::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct ag_harness::turn::ModelRequestActivity
 impl ag_harness::turn::ModelRequestActivity
+pub fn ag_harness::turn::ModelRequestActivity::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::turn::ModelRequestActivity::budget_weight(&self) -> u64
 pub fn ag_harness::turn::ModelRequestActivity::calibrated_weight(&self) -> core::option::Option<u64>
 pub fn ag_harness::turn::ModelRequestActivity::completion(&self) -> core::option::Option<&ag_router::model::CompletionMetadata>
@@ -3493,7 +3494,9 @@ pub fn ag_harness::turn::ModelRequestActivity::model(&self) -> core::option::Opt
 pub fn ag_harness::turn::ModelRequestActivity::purpose(&self) -> ag_harness::turn::ModelRequestPurpose
 pub fn ag_harness::turn::ModelRequestActivity::rejected_output(&self) -> bool
 pub fn ag_harness::turn::ModelRequestActivity::response_type(&self) -> ag_harness::lifecycle::ModelResponseType
+pub fn ag_harness::turn::ModelRequestActivity::retry_wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::turn::ModelRequestActivity::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::turn::ModelRequestActivity::time_to_first_output(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::turn::ModelRequestActivity::unreduced_weight(&self) -> u64
 impl core::clone::Clone for ag_harness::turn::ModelRequestActivity
 pub fn ag_harness::turn::ModelRequestActivity::clone(&self) -> Self

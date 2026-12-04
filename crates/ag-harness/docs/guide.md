@@ -1045,6 +1045,16 @@ reported reset past what is left of the total fails the request at once with the
 in its error. Each wait is a `Retrying` event with its delay, so a host can show why the
 run is idle.
 
+The turn report keeps what the retries cost each request:
+`ModelRequestActivity::attempts` counts the times it was sent, `1` when it was not
+retried, and `ModelRequestActivity::retry_wait` the waits between them, both part of its
+`duration`. `ModelRequestActivity::time_to_first_output` is the time from sending the
+attempt that answered until its response started streaming text, reasoning, or a tool
+call, and `None` for a response that arrived as one body. All three are read from the
+response's `CompletionMetadata`, which a custom `Model` sets with
+`CompletionMetadata::with_delivery`; they are `None` without it, for a request that
+failed without a response, and in reports stored before they were measured.
+
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in
 `ReasoningFamily` unless `ProviderSpec::with_reasoning_family` replaces it.

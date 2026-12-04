@@ -4,9 +4,9 @@
 //! observer reports, and cancellation during a wait.
 
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use reqwest::header::HeaderMap;
@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::test_support::PostJson as _;
+use super::test_support::{PostJson as _, read_request};
 use super::{HttpTransport, ProviderRequest, RetryClock, RetryCount, TransportError};
 use crate::chat_completion::ChatCompletionBackend;
 use crate::model;
@@ -62,6 +62,7 @@ fn now() -> SystemTime {
 fn instant_transport() -> HttpTransport {
     HttpTransport {
         clock: RetryClock {
+            instant: Instant::now,
             jitter: || 0.5,
             now,
             sleep: |_| tokio::time::sleep(Duration::ZERO),
@@ -526,6 +527,7 @@ async fn stops_retrying_a_rate_limit_whose_waits_shrink_to_nothing() {
     let policy = RetryPolicy::default().with_jitter(Jitter::Full);
     let transport = HttpTransport {
         clock: RetryClock {
+            instant: Instant::now,
             jitter: || 0.0,
             now,
             sleep: |_| tokio::time::sleep(Duration::ZERO),
@@ -934,29 +936,6 @@ async fn cancelling_during_a_backoff_stops_promptly() {
     assert_eq!(observer.notices().len(), 1);
     let requests = server.received_requests().await.expect("recording on");
     assert_eq!(requests.len(), 1, "a cancelled retry must not be sent");
-}
-
-/// Reads one HTTP request with a body from `stream`.
-fn read_request(stream: &mut TcpStream) -> std::io::Result<()> {
-    let mut request = Vec::new();
-    let mut buffer = [0; 1_024];
-    loop {
-        let read = stream.read(&mut buffer)?;
-        request.extend_from_slice(&buffer[..read]);
-        let text = String::from_utf8_lossy(&request);
-        let Some((head, body)) = text.split_once("\r\n\r\n") else {
-            continue;
-        };
-        let length = head
-            .lines()
-            .filter_map(|line| line.split_once(':'))
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-            .unwrap_or_default();
-        if body.len() >= length {
-            return Ok(());
-        }
-    }
 }
 
 #[tokio::test]
