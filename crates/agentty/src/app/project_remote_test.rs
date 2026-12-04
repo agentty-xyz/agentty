@@ -646,6 +646,32 @@ async fn an_unconfirmed_background_fetch_says_so_in_the_status_bar() {
 }
 
 #[tokio::test]
+async fn an_unconfirmed_background_fetch_names_a_project_whose_branch_is_not_detected() {
+    // Arrange
+    let (mut app, directory) = new_git_test_app().await;
+    let project_id = app.active_project_id();
+    app.projects.update_active_project_context(
+        project_id,
+        "detached".to_string(),
+        None,
+        None,
+        directory.path().to_path_buf(),
+    );
+
+    // Act
+    app.show_project_remote_unconfirmed(project_id);
+
+    // Assert
+    let status = app.active_project_sync_status().expect("status");
+    assert_eq!(status.context.default_branch, "not detected");
+    assert_eq!(status.context.project_name, "detached");
+    assert!(matches!(
+        &status.phase,
+        ProjectSyncPhase::Blocked { message } if message == UNCONFIRMED_ORIGIN
+    ));
+}
+
+#[tokio::test]
 async fn an_unconfirmed_background_fetch_leaves_a_running_sync_and_unknown_projects_alone() {
     // Arrange
     let (mut app, _directory) = app_with_origin(PROJECT_URL, Some(PROJECT_URL)).await;

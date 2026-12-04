@@ -1595,6 +1595,31 @@ fn render_mode_overlay_renders_remote_confirmation() {
 }
 
 #[test]
+fn render_mode_overlay_renders_project_remote_confirmation() {
+    // Arrange
+    let address = "https://example.com/team/repo.git".to_string();
+    let mode = AppMode::ProjectRemoteConfirmation {
+        project_id: 1,
+        prompt: Box::new(
+            crate::presentation::remote_confirmation::RemotePrompt::for_project((
+                Some(ag_git::RemoteAddresses {
+                    fetch_url: address.clone(),
+                    push_urls: vec![address],
+                }),
+                None,
+            )),
+        ),
+    };
+
+    // Act
+    let (_, text) = render_list_backed_mode(&mode);
+
+    // Assert
+    assert!(text.contains("branch sync will pull from and push to"));
+    assert!(text.contains("https://example.com/team/repo.git"));
+}
+
+#[test]
 fn render_mode_overlay_previews_diff_comments_only_while_confirming_exit() {
     // Arrange
     let mut line_comments = DiffLineComments::default();

@@ -9,6 +9,7 @@ use super::RemoteConfirmationOverlay;
 use crate::domain::session::SessionId;
 use crate::presentation::remote_confirmation::{
     RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
+    RemotePrompt,
 };
 use crate::ui::Component;
 
@@ -53,6 +54,32 @@ fn rendered(
                 .to_string()
         })
         .collect()
+}
+
+/// Renders the prompt of the project's own checkout in a terminal 100
+/// columns wide and 24 rows tall, as one text.
+fn project_prompt_text(shown: Option<RemoteAddresses>, project: Option<RemoteAddresses>) -> String {
+    let prompt = RemotePrompt::for_project((shown, project));
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            RemoteConfirmationOverlay::new(&prompt).render(frame, area);
+        })
+        .expect("draw");
+
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .chunks(100)
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The rendered rows joined into one text.
@@ -253,5 +280,36 @@ fn a_terminal_too_small_for_the_addresses_asks_for_a_larger_one_and_offers_only_
     assert_eq!(
         roomy_decision,
         RemoteConfirmationDecision::Choose(RemoteChoice::UseShown)
+    );
+}
+
+#[test]
+fn the_prompt_of_a_project_names_its_branch_sync_and_the_address_it_would_use() {
+    // Arrange, Act
+    let text = project_prompt_text(Some(addresses("https://example.com/new.git")), None);
+
+    // Assert
+    assert!(
+        text.contains("This project's branch sync will pull from and push to:"),
+        "{text}"
+    );
+    assert!(!text.contains("This session will"), "{text}");
+    assert!(
+        text.contains("fetch: https://example.com/new.git"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_prompt_of_a_project_without_an_origin_says_so_and_shows_the_confirmed_remote() {
+    // Arrange, Act
+    let text = project_prompt_text(None, Some(addresses("https://example.com/old.git")));
+
+    // Assert
+    assert!(text.contains("has no `origin` remote"), "{text}");
+    assert!(!text.contains("recorded no remote"), "{text}");
+    assert!(
+        text.contains("fetch: https://example.com/old.git"),
+        "{text}"
     );
 }
