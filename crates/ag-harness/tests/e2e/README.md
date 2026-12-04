@@ -92,7 +92,7 @@ live model takes over, so the provider must accept the request-only nudge that f
 their results and the model must answer from what it already read. A second case asks
 the live model to repeat one read six times; when it does, the harness must nudge it or
 stop the turn with `RepeatedToolCalls`, and a model that declines to repeat is reported
-as inconclusive:
+as `result=inconclusive`:
 
 ```sh
 AG_LIVE_PROVIDERS=muse,qwen \
@@ -124,18 +124,28 @@ compaction included. They cover a streamed text turn (first and last text deltas
 least 200 ms apart), a nested structured output, reasoning replayed across three turns
 after a tool loop (Claude's signed thinking), a large file read that a later write makes
 stale and the next request clears within the budget, a prompt-cache read on a repeated
-16 KB prefix, reasoning turns under a budget that evicts the oldest until two more turns
-and a recall follow the first eviction (Claude must accept the trimmed history ahead of
-bound thinking), automatic compaction of a `claude-sonnet-5-5` or `gpt-6.1-sol` session
-on the cheap summary model, usage and its catalog cost, and an invalid key failing at
-once as a non-retryable `Auth` error. Without `AG_LIVE_PROVIDERS`, each provider runs
-when its key is set; naming providers runs only those, and the invalid-key check needs
-no real key. Every provider left out prints a `LIVE ... result=skipped` line:
+16 KB prefix, reasoning turns under a budget that evicts the oldest, sent until two more
+turns and a recall follow the first eviction (Claude must accept the trimmed history
+ahead of bound thinking), automatic compaction of a `claude-sonnet-5-5` or `gpt-6.1-sol`
+session on the cheap summary model, usage and its catalog cost, and an invalid key
+failing at once as a non-retryable `Auth` error. Without `AG_LIVE_PROVIDERS`, each
+provider runs when its key is set; naming providers runs only those, and the invalid-key
+check needs no real key. Every provider left out prints a `LIVE ... result=skipped`
+line:
 
 ```sh
 AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e hosted:: -- --test-threads=1 --ignored --nocapture
 ```
+
+A model decides for itself whether to reason, and the two reasoning checks test nothing
+when it does not. Such a round prints `result=inconclusive` instead of `result=pass` and
+does not fail the test: for `test_reasoning_replay`, when neither of the first two turns
+returned reasoning, and for `test_history_trimming_with_reasoning`, when no eviction
+left a turn with reasoning in the history. Wrong answers, a rejected request, cleared
+reasoning, and a budget that evicts nothing fail either way. Both run OpenAI models at
+high effort, because `gpt-6.1-sol` returned no reasoning for these tasks below it; rerun
+a case whose rounds were all inconclusive.
 
 The feature checks above, such as `features::test_bash_native_sandbox` and
 `features::test_context_overflow_classification`, run the hosted providers only when

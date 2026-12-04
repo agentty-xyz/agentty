@@ -3,6 +3,8 @@
 //! compaction, sandboxed and unsandboxed Bash, and host-request recovery with
 //! image input. Every case runs `AG_LIVE_ROUNDS` times per provider and
 //! prints one `LIVE` line per round; a test fails only after every round ran.
+//! A round in which the model did not do what the case checks prints
+//! `result=inconclusive` and fails nothing.
 
 use std::io::{self, Write as _};
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -222,6 +224,18 @@ pub(crate) fn answer(value: &Value) -> String {
         .to_lowercase()
 }
 
+/// Starts the detail of a round that ran without a defect but in which the
+/// model did not do what the case checks.
+const INCONCLUSIVE: &str = "inconclusive: ";
+
+/// Detail of a round that neither passed nor failed: the model did not do
+/// what the case checks, such as reasoning before a reasoning replay.
+/// [`Report::record`] prints it as `result=inconclusive` and does not fail
+/// the test for it.
+pub(crate) fn inconclusive(reason: &str) -> String {
+    format!("{INCONCLUSIVE}{reason}")
+}
+
 pub(crate) struct Report {
     case: &'static str,
     failures: Vec<String>,
@@ -245,10 +259,17 @@ impl Report {
         let ms = started.elapsed().as_millis();
         let failed = result.is_err();
         let line = match result {
-            Ok(detail) => format!(
-                "LIVE case={} provider={label} round={round} result=pass ms={ms} detail={detail}",
-                self.case
-            ),
+            Ok(detail) => {
+                let (outcome, detail) = match detail.strip_prefix(INCONCLUSIVE) {
+                    Some(reason) => ("inconclusive", reason),
+                    None => ("pass", detail.as_str()),
+                };
+                format!(
+                    "LIVE case={} provider={label} round={round} result={outcome} ms={ms} \
+                     detail={detail}",
+                    self.case
+                )
+            }
             Err(error) => format!(
                 "LIVE case={} provider={label} round={round} result=fail ms={ms} detail={error}",
                 self.case
@@ -1335,10 +1356,10 @@ async fn requested_repetition(provider: Provider) -> Result<String, DynError> {
         )),
         // A model may decline to repeat the read; the injected case covers
         // the nudge deterministically, so this round only shows that.
-        Ok(outcome) => Ok(format!(
-            "inconclusive: the model did not repeat the read, calls={}",
+        Ok(outcome) => Ok(inconclusive(&format!(
+            "the model did not repeat the read, calls={}",
             outcome.report().tool_calls().len()
-        )),
+        ))),
         Err(TurnError::RepeatedToolCalls { repeats, tool, .. }) => {
             Ok(format!("stopped tool={tool} repeats={repeats}"))
         }
