@@ -1132,7 +1132,6 @@ async fn rerun_checks_never_reported_running_are_left_to_the_user_after_a_later_
 /// Builds the GitHub remote returned by mocked remote detection.
 fn github_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

@@ -271,10 +271,7 @@ impl SessionManager {
         let ready = ReadyWorktree {
             base,
             base_commit,
-            forge: read
-                .remote
-                .clone()
-                .with_command_working_directory(folder.clone()),
+            forge: read.remote.clone(),
             folder,
             head,
             owner,

@@ -12,7 +12,6 @@ pub(super) const HEAD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// Builds one normalized GitLab remote for command-construction tests.
 pub(super) fn gitlab_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitLab,
         host: "gitlab.com".to_string(),
         namespace: "agentty-xyz".to_string(),

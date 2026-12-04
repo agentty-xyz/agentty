@@ -17,7 +17,7 @@ use testty::step::Step;
 
 use super::fixture::{
     E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_review_ready_session_with_review_request,
-    seed_sessions_startup_tab,
+    seed_sessions_startup_tab, write_forge_stand_in,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate};
@@ -55,7 +55,7 @@ async fn seed_addressed_review_comment(env: &BuilderEnv) -> Result<(), Box<dyn s
     seed_sessions_startup_tab(env).await?;
 
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 case "$*" in
@@ -723,7 +723,7 @@ exec REAL_GIT "$@"
     std::fs::write(&git_path, git_script)?;
     let gh_path = env.stub_bin.join("gh");
     std::fs::rename(&gh_path, env.stub_bin.join("gh.fixture"))?;
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 case "$*" in

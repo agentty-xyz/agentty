@@ -1687,7 +1687,6 @@ async fn insert_session(db: &AppRepositories) {
 /// Returns one GitHub remote used by the forge mock.
 fn github_remote() -> forge::ForgeRemote {
     forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: forge::ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

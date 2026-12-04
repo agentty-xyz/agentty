@@ -2,7 +2,6 @@
 //! exact command, inputs refused before any command, every reason a stack is
 //! not linked, and forges without stacks.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,14 +22,6 @@ const CREATED_STDERR: &str = "Checking existing stacks...\nLooking up PRs for 3 
 /// Success line `gh stack link` prints when the stack already matches.
 const UP_TO_DATE_STDERR: &str =
     "✓ Linked to the existing stack on GitHub (3 PRs, already up to date)\n";
-
-/// The `GitHub` remote of a session worktree.
-fn worktree_remote() -> ForgeRemote {
-    ForgeRemote {
-        command_working_directory: Some(PathBuf::from("/tmp/agentty/wt/a1b2c3d4")),
-        ..github_remote()
-    }
-}
 
 /// Three pull requests, bottom to top, based on `main`.
 fn three_pull_requests() -> LinkStackInput {
@@ -63,7 +54,6 @@ fn expected_link_command() -> ForgeCommand {
             ),
         ],
         executable: "gh",
-        working_directory: Some(PathBuf::from("/tmp/agentty/wt/a1b2c3d4")),
     }
 }
 
@@ -108,7 +98,7 @@ async fn link_stack_runs_gh_stack_link_with_urls_and_reads_the_stack_number() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -129,7 +119,7 @@ async fn link_stack_reads_the_stack_number_from_standard_output() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -148,7 +138,7 @@ async fn link_stack_answers_linked_without_a_number_the_output_does_not_name() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -162,7 +152,7 @@ async fn link_stack_answers_linked_without_a_number_for_an_up_to_date_stack_of_p
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -179,7 +169,7 @@ async fn link_stack_reads_the_number_of_an_up_to_date_stack_with_its_link() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -202,7 +192,7 @@ async fn link_stack_reads_the_number_of_a_created_stack_with_its_link() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -221,7 +211,7 @@ async fn link_stack_answers_linked_without_a_number_after_an_empty_stack_mark() 
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -238,7 +228,7 @@ async fn link_stack_answers_extension_missing_when_gh_has_no_stack_command() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -257,7 +247,7 @@ async fn link_stack_answers_not_enabled_from_the_extension_exit_status() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -277,7 +267,7 @@ async fn link_stack_answers_not_enabled_from_the_extension_warning() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -297,7 +287,7 @@ async fn link_stack_answers_refused_with_the_reason_of_another_failure() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -323,7 +313,7 @@ async fn link_stack_keeps_only_the_error_line_without_escapes_or_controls() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -346,7 +336,7 @@ async fn link_stack_keeps_the_last_line_cut_to_two_hundred_characters() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -365,7 +355,7 @@ async fn link_stack_names_the_failure_when_the_output_is_only_escapes() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -387,7 +377,7 @@ async fn link_stack_answers_refused_when_the_command_times_out() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -414,7 +404,7 @@ async fn link_stack_answers_refused_when_the_command_cannot_run() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -450,7 +440,7 @@ async fn link_stack_fails_when_authentication_fails_and_runs_no_link() {
 
     // Act
     let outcome = client
-        .link_stack(worktree_remote(), three_pull_requests())
+        .link_stack(github_remote(), three_pull_requests())
         .await;
 
     // Assert
@@ -476,7 +466,7 @@ async fn link_stack_refuses_fewer_than_two_pull_requests_before_any_command() {
     };
 
     // Act
-    let outcome = client.link_stack(worktree_remote(), input).await;
+    let outcome = client.link_stack(github_remote(), input).await;
 
     // Assert
     assert_eq!(
@@ -498,7 +488,7 @@ async fn link_stack_refuses_a_display_id_that_is_not_a_number_before_any_command
     };
 
     // Act
-    let outcome = client.link_stack(worktree_remote(), input).await;
+    let outcome = client.link_stack(github_remote(), input).await;
 
     // Assert
     assert_eq!(
@@ -520,7 +510,7 @@ async fn link_stack_refuses_a_blank_base_branch_before_any_command() {
     };
 
     // Act
-    let outcome = client.link_stack(worktree_remote(), input).await;
+    let outcome = client.link_stack(github_remote(), input).await;
 
     // Assert
     assert_eq!(
@@ -542,7 +532,7 @@ async fn link_stack_refuses_a_base_branch_read_as_a_flag_before_any_command() {
     };
 
     // Act
-    let outcome = client.link_stack(worktree_remote(), input).await;
+    let outcome = client.link_stack(github_remote(), input).await;
 
     // Assert
     assert_eq!(
@@ -550,26 +540,6 @@ async fn link_stack_refuses_a_base_branch_read_as_a_flag_before_any_command() {
         Err(ReviewRequestError::OperationFailed {
             forge_kind: ForgeKind::GitHub,
             message: "invalid stack base branch: `--open`".to_string(),
-        })
-    );
-}
-
-#[tokio::test]
-async fn link_stack_refuses_a_remote_without_a_worktree_before_any_command() {
-    // Arrange
-    let client = client_running_nothing();
-
-    // Act
-    let outcome = client
-        .link_stack(github_remote(), three_pull_requests())
-        .await;
-
-    // Assert
-    assert_eq!(
-        outcome,
-        Err(ReviewRequestError::OperationFailed {
-            forge_kind: ForgeKind::GitHub,
-            message: "linking a stack needs the repository worktree".to_string(),
         })
     );
 }
@@ -583,7 +553,7 @@ async fn link_stack_answers_forge_not_supported_on_gitlab_without_any_command() 
         host: "gitlab.com".to_string(),
         repo_url: "https://gitlab.com/agentty-xyz/agentty.git".to_string(),
         web_url: "https://gitlab.com/agentty-xyz/agentty".to_string(),
-        ..worktree_remote()
+        ..github_remote()
     };
 
     // Act
@@ -604,7 +574,7 @@ fn link_stack_command_names_pull_requests_by_url_only() {
     let input = three_pull_requests();
 
     // Act
-    let command = GitHubReviewRequestAdapter::link_stack_command(&worktree_remote(), &input);
+    let command = GitHubReviewRequestAdapter::link_stack_command(&github_remote(), &input);
 
     // Assert
     assert_eq!(command, Ok(expected_link_command()));

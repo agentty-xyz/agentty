@@ -21,7 +21,7 @@ use testty::journey::Journey;
 use testty::region::Region;
 use testty::step::Step;
 
-use super::fixture::{E2eResult, run_git};
+use super::fixture::{E2eResult, run_git, write_forge_stand_in};
 use crate::common::{self, BuilderEnv, FeatureTest, ReleaseGate, SessionSeed};
 
 pub(super) const SESSION: &str = "graph-ui-session";
@@ -3665,7 +3665,7 @@ async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
     seed_open_node_pull_request(&database, "stack-graph", "api", None, 12).await?;
     seed_open_node_pull_request(&database, "stack-graph", "ui", Some("api"), 13).await?;
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 case "$*" in

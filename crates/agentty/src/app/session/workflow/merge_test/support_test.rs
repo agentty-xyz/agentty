@@ -471,7 +471,6 @@ pub(super) fn metadata_sync_git_client() -> git::MockGitClient {
 /// Returns one GitHub forge remote fixture for metadata-sync tests.
 pub(super) fn github_forge_remote() -> forge::ForgeRemote {
     forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: forge::ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -482,9 +481,7 @@ pub(super) fn github_forge_remote() -> forge::ForgeRemote {
 }
 
 /// Returns one review-request client mock for post-rebase metadata sync.
-pub(super) fn metadata_sync_review_request_client(
-    folder: PathBuf,
-) -> forge::MockReviewRequestClient {
+pub(super) fn metadata_sync_review_request_client() -> forge::MockReviewRequestClient {
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -508,9 +505,8 @@ pub(super) fn metadata_sync_review_request_client(
     mock_review_request_client
         .expect_sync_review_request_metadata()
         .once()
-        .withf(move |remote, display_id, input| {
-            remote.command_working_directory.as_deref() == Some(folder.as_path())
-                && display_id == "#42"
+        .withf(move |_, display_id, input| {
+            display_id == "#42"
                 && input.title.as_ref().is_some_and(|title| {
                     title.current == "Old title" && title.desired == "Old title"
                 })

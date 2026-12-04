@@ -505,11 +505,7 @@ async fn review_comment_resolution_remote(
             return None;
         }
     };
-    match input
-        .review_request_client
-        .detect_remote(repo_url)
-        .map(|remote| remote.with_command_working_directory(input.folder.clone()))
-    {
+    match input.review_request_client.detect_remote(repo_url) {
         Ok(remote) => Some(remote),
         Err(error) => {
             append_review_comment_resolution_notice(
@@ -1044,7 +1040,6 @@ async fn sync_review_request_metadata(
     let remote = metadata_sync_input
         .review_request_client
         .detect_remote(repo_url)
-        .map(|remote| remote.with_command_working_directory(input.folder.clone()))
         .map_err(|error| SessionError::Workflow(error.detail_message()))?;
     let current_metadata = metadata_sync_input
         .review_request_client
