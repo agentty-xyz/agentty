@@ -101,9 +101,12 @@ pub(super) struct SessionReviewCommentSnapshotTask {
     pub(super) display_id: String,
     /// Repository URL reconstructed from the persisted review-request link.
     pub(super) fallback_repo_url: Option<String>,
+    /// The store holding the session's recorded remote, whose repository
+    /// the comments are read from.
+    pub(super) repositories: crate::infra::db::AppRepositories,
     /// Session whose comments should receive the completed snapshot.
     pub(super) session_id: SessionId,
-    /// Session worktree used for remote detection and forge CLI context.
+    /// Session worktree the forge CLI runs in.
     pub(super) working_dir: PathBuf,
 }
 
@@ -456,6 +459,7 @@ impl TaskService {
         let request_id = NEXT_REVIEW_COMMENT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         spawn::spawn_detached(async move {
             let result = Self::load_session_review_comment_snapshot(
+                (&task.repositories, task.session_id.as_str()),
                 task.working_dir,
                 task.fallback_repo_url,
                 task.display_id,
@@ -473,10 +477,11 @@ impl TaskService {
         request_id
     }
 
-    /// Loads comments for one linked session review request, falling back to
-    /// its persisted forge URL when terminal-session cleanup removed the
-    /// worktree.
+    /// Loads comments for one linked session review request from the
+    /// repository the session's recorded remote names, falling back to its
+    /// persisted forge URL when that remote cannot be resolved.
     async fn load_session_review_comment_snapshot(
+        session: (&crate::infra::db::AppRepositories, &str),
         working_dir: PathBuf,
         fallback_repo_url: Option<String>,
         display_id: String,
@@ -484,7 +489,9 @@ impl TaskService {
         review_request_client: &dyn ReviewRequestClient,
     ) -> Result<ReviewCommentSnapshot, String> {
         let remote =
-            match review_request_remote(working_dir, git_client, review_request_client).await {
+            match review_request_remote(session, working_dir, git_client, review_request_client)
+                .await
+            {
                 Ok(remote) => remote,
                 Err(working_dir_error) => {
                     let Some(repo_url) = fallback_repo_url else {
@@ -870,14 +877,16 @@ impl TaskService {
     }
 }
 
-/// Resolves the active project remote for session review-comment loading.
+/// Resolves the forge remote of the session `session_id` for review-comment
+/// loading, from the fetch address the host recorded for it, never from
+/// the worktree's configuration; the forge CLI runs in `working_dir`.
 async fn review_request_remote(
+    (db, session_id): (&crate::infra::db::AppRepositories, &str),
     working_dir: PathBuf,
     git_client: &dyn GitClient,
     review_request_client: &dyn ReviewRequestClient,
 ) -> Result<ForgeRemote, String> {
-    let repo_url = git_client
-        .repo_url(working_dir.clone())
+    let repo_url = crate::app::node_pull_request::session_repo_url(db, git_client, session_id)
         .await
         .map_err(|error| format!("Failed to resolve repository remote: {error}"))?;
 

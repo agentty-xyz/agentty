@@ -18,17 +18,18 @@ use super::{
     check_pre_commit_hook_ready, clean_ignored, commit_all, commit_all_preserving_single_commit,
     commit_messages_since, commit_reaches, create_worktree, current_upstream_reference,
     delete_branch, delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats,
-    fetch_branch_tip, fetch_remote, find_git_repo_root, get_ahead_behind, get_ref_ahead_behind,
-    has_commits_since, has_merge_conflicts, has_unmerged_paths, head_commit_message, head_hash,
-    head_short_hash, in_progress_operation, is_ancestor, is_rebase_in_progress,
-    is_shallow_repository, is_worktree_clean, list_conflicted_files, list_local_commit_titles,
-    list_staged_conflict_marker_files, list_upstream_commit_titles, main_checkout_working_tree,
-    main_repo_root, origin_addresses, prune_worktrees, pull_rebase, push_commit_with_lease,
-    push_current_branch, push_session_branch, read_commit_range, rebase, rebase_continue,
-    rebase_onto_start, rebase_start, ref_hash, remote_branch_exists, remote_branch_head,
-    remote_refusal, remote_url, remove_worktree, repo_url, reword_commits, run_pre_commit_hook,
-    squash_merge, squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories,
-    tracked_worktree_status, tracks_lfs_files, unlock_worktree, worktree_lock, worktree_status,
+    fetch_branch_tip, fetch_remote, fetch_tracking_branch, find_git_repo_root, get_ahead_behind,
+    get_ref_ahead_behind, has_commits_since, has_merge_conflicts, has_unmerged_paths,
+    head_commit_message, head_hash, head_short_hash, in_progress_operation, is_ancestor,
+    is_rebase_in_progress, is_shallow_repository, is_worktree_clean, list_conflicted_files,
+    list_local_commit_titles, list_staged_conflict_marker_files, list_upstream_commit_titles,
+    main_checkout_working_tree, main_repo_root, origin_addresses, prune_worktrees, pull_rebase,
+    push_commit_with_lease, push_current_branch, push_session_branch, read_commit_range, rebase,
+    rebase_continue, rebase_onto_start, rebase_start, ref_hash, remote_branch_exists,
+    remote_branch_head, remote_refusal, remote_url, remove_worktree, repo_url, reword_commits,
+    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
+    tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files, unlock_worktree,
+    worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -516,24 +517,39 @@ pub trait GitClient: Send + Sync {
         base_branch: String,
     ) -> GitFuture<Result<Vec<String>, GitError>>;
 
-    /// Performs a `pull --rebase` in `repo_path`.
+    /// Rebases the branch checked out at `repo_path` onto the branch of the
+    /// same name on [`crate::SESSION_REMOTE`] at `fetch_url`, the address
+    /// the host reaches it at: its tip is fetched by ID with the repository's
+    /// configuration ignored, the remote-tracking ref moves to it, and the
+    /// rebase goes onto that commit.
     ///
     /// # Errors
-    /// Returns an error when pull/rebase setup fails.
-    fn pull_rebase(&self, repo_path: PathBuf) -> GitFuture<Result<PullRebaseResult, GitError>>;
+    /// Returns an error when no branch is checked out, the address is not
+    /// one the host reaches, the remote has no such branch or cannot be
+    /// fetched from, or the rebase fails for a reason other than conflicts.
+    fn pull_rebase(
+        &self,
+        repo_path: PathBuf,
+        fetch_url: String,
+    ) -> GitFuture<Result<PullRebaseResult, GitError>>;
 
-    /// Pushes the currently checked out branch for `repo_path` without force
-    /// and returns the configured upstream reference after the successful
-    /// push. A remote branch holding commits the branch does not contain
-    /// refuses it. Each address the remote pushes to takes the push in turn,
-    /// with the repository's configuration ignored, and the host writes the
-    /// upstream itself.
+    /// Pushes the currently checked out branch for `repo_path` to the branch
+    /// of the same name on [`crate::SESSION_REMOTE`] without force and
+    /// returns the remote-tracking branch the push moved. A remote
+    /// branch holding commits the branch does not contain refuses it. Each
+    /// of `push_urls`, the addresses the host reaches the remote at, takes
+    /// the push in turn, with the repository's configuration ignored, and
+    /// the host writes the upstream itself.
     ///
     /// # Errors
-    /// Returns an error when an address is not HTTPS, SSH, or a local path,
-    /// which sends nothing, and when a push fails, naming the address that
-    /// failed and those that already took it.
-    fn push_current_branch(&self, repo_path: PathBuf) -> GitFuture<Result<String, GitError>>;
+    /// Returns an error when `push_urls` is empty or holds an address the
+    /// host does not reach, which sends nothing, and when a push fails,
+    /// naming the address that failed and those that already took it.
+    fn push_current_branch(
+        &self,
+        repo_path: PathBuf,
+        push_urls: Vec<String>,
+    ) -> GitFuture<Result<String, GitError>>;
 
     /// Pushes `HEAD` of `repo_path` to `refs/heads/<remote_branch_name>` on
     /// [`crate::SESSION_REMOTE`] and makes it the upstream, under
@@ -784,11 +800,37 @@ pub trait GitClient: Send + Sync {
     fn current_upstream_reference(&self, repo_path: PathBuf)
     -> GitFuture<Result<String, GitError>>;
 
-    /// Fetches remote refs for `repo_path`.
+    /// Fetches the branches of [`crate::SESSION_REMOTE`] at `fetch_url`, the
+    /// address the host reaches it at, into the remote-tracking refs of
+    /// `repo_path`, with the repository's configuration ignored; each ref
+    /// moves only from the commit it held before.
     ///
     /// # Errors
-    /// Returns an error when fetch fails.
-    fn fetch_remote(&self, repo_path: PathBuf) -> GitFuture<Result<(), GitError>>;
+    /// Returns an error when the address is not one the host reaches, or the
+    /// fetch or a ref update fails.
+    fn fetch_remote(
+        &self,
+        repo_path: PathBuf,
+        fetch_url: String,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Fetches the tip of `refs/heads/<branch>` at `url`, the address the
+    /// host reaches [`crate::SESSION_REMOTE`] at, by its ID into the objects
+    /// of the common Git directory `common_dir`, with the repository's
+    /// configuration ignored, and moves the remote-tracking ref of
+    /// `repo_path` to it from the commit it held before. Returns the tip, or
+    /// `None` when the remote has no such branch.
+    ///
+    /// # Errors
+    /// Returns an error for a branch name Git could read as an option, an
+    /// address the host does not reach, and a failed fetch or ref update.
+    fn fetch_tracking_branch(
+        &self,
+        repo_path: PathBuf,
+        common_dir: PathBuf,
+        url: String,
+        branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>>;
 
     /// Reads ahead/behind commit counts for `repo_path`.
     ///
@@ -1224,12 +1266,20 @@ impl GitClient for RealGitClient {
         Box::pin(async move { commit_messages_since(repo_path, base_branch).await })
     }
 
-    fn pull_rebase(&self, repo_path: PathBuf) -> GitFuture<Result<PullRebaseResult, GitError>> {
-        Box::pin(async move { pull_rebase(repo_path).await })
+    fn pull_rebase(
+        &self,
+        repo_path: PathBuf,
+        fetch_url: String,
+    ) -> GitFuture<Result<PullRebaseResult, GitError>> {
+        Box::pin(async move { pull_rebase(repo_path, fetch_url).await })
     }
 
-    fn push_current_branch(&self, repo_path: PathBuf) -> GitFuture<Result<String, GitError>> {
-        Box::pin(async move { push_current_branch(repo_path).await })
+    fn push_current_branch(
+        &self,
+        repo_path: PathBuf,
+        push_urls: Vec<String>,
+    ) -> GitFuture<Result<String, GitError>> {
+        Box::pin(async move { push_current_branch(repo_path, push_urls).await })
     }
 
     fn push_session_branch(
@@ -1384,8 +1434,22 @@ impl GitClient for RealGitClient {
         Box::pin(async move { current_upstream_reference(repo_path).await })
     }
 
-    fn fetch_remote(&self, repo_path: PathBuf) -> GitFuture<Result<(), GitError>> {
-        Box::pin(async move { fetch_remote(repo_path).await })
+    fn fetch_remote(
+        &self,
+        repo_path: PathBuf,
+        fetch_url: String,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move { fetch_remote(repo_path, fetch_url).await })
+    }
+
+    fn fetch_tracking_branch(
+        &self,
+        repo_path: PathBuf,
+        common_dir: PathBuf,
+        url: String,
+        branch: String,
+    ) -> GitFuture<Result<Option<String>, GitError>> {
+        Box::pin(async move { fetch_tracking_branch(repo_path, common_dir, url, branch).await })
     }
 
     fn get_ahead_behind(&self, repo_path: PathBuf) -> GitFuture<Result<(u32, u32), GitError>> {

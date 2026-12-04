@@ -218,6 +218,45 @@ async fn a_fetch_reads_the_tip_into_the_repository_and_runs_nothing_it_configure
 }
 
 #[tokio::test]
+async fn a_tracking_branch_fetch_records_the_tip_the_remote_holds() {
+    // Arrange
+    let repositories = Repositories::new("sha1");
+    let head = repositories.head();
+
+    // Act
+    let tip = RealGitClient
+        .fetch_tracking_branch(
+            repositories.local.clone(),
+            repositories.git_dir(),
+            repositories.origin(),
+            "main".into(),
+        )
+        .await;
+    let absent = RealGitClient
+        .fetch_tracking_branch(
+            repositories.local.clone(),
+            repositories.git_dir(),
+            repositories.origin(),
+            "absent".into(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(tip.expect("fetched"), Some(head.clone()));
+    assert_eq!(absent.expect("read"), None);
+    assert_eq!(
+        output(
+            &repositories.local,
+            &[
+                "rev-parse",
+                &format!("refs/remotes/{}/main", crate::SESSION_REMOTE)
+            ]
+        ),
+        head
+    );
+}
+
+#[tokio::test]
 async fn a_fetch_of_a_tip_the_remote_cannot_send_fails() {
     // Arrange: the remote advertises a branch whose commit it lacks.
     let repositories = Repositories::new("sha1");
@@ -256,11 +295,8 @@ async fn an_address_naming_a_program_runs_nothing() {
         .remote_branch_head(repositories.git_dir(), url, BRANCH.into())
         .await;
 
-    // Assert
-    assert!(
-        matches!(read, Err(GitError::CommandFailed { .. })),
-        "{read:?}"
-    );
+    // Assert: refused before Git runs.
+    assert!(matches!(read, Err(GitError::OutputParse(_))));
     assert!(!mark.exists());
 }
 

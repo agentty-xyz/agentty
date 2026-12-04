@@ -1,7 +1,5 @@
 //! Projects page E2E tests: project dashboard activity and summary data.
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -197,17 +195,22 @@ async fn test_non_repository_launch_stays_out_of_project_switcher()
     Ok(())
 }
 
-/// Configures two local upstreams and delays `git pull` long enough to prove
-/// navigation and concurrent syncs of two projects remain non-modal.
+/// Configures two local upstreams and delays each sync's read of its
+/// remote branch long enough to prove navigation and concurrent syncs of
+/// two projects remain non-modal.
 ///
 /// The first project's pull outlasts the second project's whole sync, so a
 /// serialized sync queue cannot show the second project syncing while the
-/// first one still runs.
+/// first one still runs. A sync reads the branch with `ls-remote --heads`
+/// from a host-owned repository that takes the project's objects, which
+/// names the project; the background fetch, which lists every branch, is
+/// not delayed.
 async fn seed_delayed_project_sync(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
     common::seed_second_project(env).await?;
 
     let origin = env.agentty_root.join("project-sync-origin.git");
     configure_local_upstream(&env.workdir, &origin)?;
+    env.route_origin_to(&env.workdir, "ssh://git.invalid/project.git", &origin)?;
     let second_project_dir = env
         .workdir
         .parent()
@@ -215,29 +218,23 @@ async fn seed_delayed_project_sync(env: &BuilderEnv) -> Result<(), Box<dyn std::
         .join("zeta-project");
     let second_origin = env.agentty_root.join("second-project-sync-origin.git");
     configure_local_upstream(&second_project_dir, &second_origin)?;
-
-    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|path| path.join("git"))
-        .find(|path| path.is_file())
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "git not found"))?;
-    let real_git = real_git.to_string_lossy().replace('\'', "'\"'\"'");
-    let git_path = env.stub_bin.join("git");
-    std::fs::write(
-        &git_path,
-        format!(
-            r#"#!/bin/sh
-if [ "$1" = "pull" ]; then
-  case "$(pwd)" in
-    *zeta-project*) sleep 2 ;;
-    *) sleep 12 ;;
-  esac
-fi
-exec '{real_git}' "$@"
-"#
-        ),
+    env.route_origin_to(
+        &second_project_dir,
+        "ssh://git.invalid/second-project.git",
+        &second_origin,
     )?;
-    #[cfg(unix)]
-    std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o750))?;
+
+    env.install_git_stub(
+        r#"case " $* " in
+  *" ls-remote "*" --heads "*)
+    case "$GIT_OBJECT_DIRECTORY" in
+      *zeta-project*) sleep 2 ;;
+      *) sleep 12 ;;
+    esac
+    ;;
+esac
+"#,
+    )?;
 
     Ok(())
 }

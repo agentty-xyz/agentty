@@ -356,6 +356,14 @@ pub(crate) fn expect_session_common_dir(git_client: &mut git::MockGitClient) {
         .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
 }
 
+/// Makes `git_client` read [`test_origin`] as the `origin` of any
+/// repository, the one a project's sync and fetch reach.
+pub(crate) fn expect_test_origin(git_client: &mut git::MockGitClient) {
+    git_client
+        .expect_origin_addresses()
+        .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
+}
+
 /// Makes `git_client` find no `origin` in any repository, so making a
 /// session's worktree records no remote.
 pub(crate) fn expect_no_origin(git_client: &mut git::MockGitClient) {

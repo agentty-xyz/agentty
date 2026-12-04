@@ -614,14 +614,17 @@ async fn spawn_at_mention_descriptions_task_publishes_read_descriptions() {
 async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktree() {
     // Arrange
     let mut mock_git_client = MockGitClient::new();
-    mock_git_client.expect_repo_url().times(1).returning(|_| {
-        Box::pin(async {
-            Err(ag_git::GitError::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "session worktree was removed",
-            )))
-        })
-    });
+    mock_git_client
+        .expect_origin_addresses()
+        .times(1)
+        .returning(|_| {
+            Box::pin(async {
+                Err(ag_git::GitError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "session worktree was removed",
+                )))
+            })
+        });
     let mut mock_review_request_client = MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -638,6 +641,12 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
 
     // Act
     let comment_snapshot = TaskService::load_session_review_comment_snapshot(
+        (
+            &crate::infra::db::AppRepositories::in_memory()
+                .await
+                .expect("database"),
+            "session-id",
+        ),
         PathBuf::from("/tmp/missing-session"),
         Some("https://github.com/agentty-xyz/agentty".to_string()),
         "#42".to_string(),
@@ -654,18 +663,27 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
 async fn load_session_review_comment_snapshot_returns_worktree_error_without_fallback() {
     // Arrange
     let mut mock_git_client = MockGitClient::new();
-    mock_git_client.expect_repo_url().once().returning(|_| {
-        Box::pin(async {
-            Err(ag_git::GitError::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "session worktree was removed",
-            )))
-        })
-    });
+    mock_git_client
+        .expect_origin_addresses()
+        .once()
+        .returning(|_| {
+            Box::pin(async {
+                Err(ag_git::GitError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "session worktree was removed",
+                )))
+            })
+        });
     let mock_review_request_client = MockReviewRequestClient::new();
 
     // Act
     let result = TaskService::load_session_review_comment_snapshot(
+        (
+            &crate::infra::db::AppRepositories::in_memory()
+                .await
+                .expect("database"),
+            "session-id",
+        ),
         PathBuf::from("/tmp/missing-session"),
         None,
         "#42".to_string(),
@@ -688,7 +706,7 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
     ] {
         let mut mock_git_client = MockGitClient::new();
         mock_git_client
-            .expect_repo_url()
+            .expect_origin_addresses()
             .once()
             .returning(move |_| {
                 Box::pin(async move {
@@ -699,7 +717,7 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
                         )));
                     }
 
-                    Ok("https://github.com/agentty-xyz/agentty.git".to_string())
+                    Ok(Some(crate::test_support::test_origin()))
                 })
             });
         let mut mock_review_request_client = MockReviewRequestClient::new();
@@ -731,6 +749,12 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
 
         // Act
         let result = TaskService::load_session_review_comment_snapshot(
+            (
+                &crate::infra::db::AppRepositories::in_memory()
+                    .await
+                    .expect("database"),
+                "session-id",
+            ),
             PathBuf::from("/tmp/session"),
             (failure == "fallback_detect")
                 .then(|| "https://github.com/agentty-xyz/agentty".to_string()),

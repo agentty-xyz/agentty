@@ -1097,8 +1097,6 @@ fn checks_forge(conflict: Result<Option<String>, ()>) -> ag_forge::MockReviewReq
 pub(in crate::app::session::workflow) fn real_git(instead: &[&str]) -> ag_git::MockGitClient {
     let mut git = ag_git::MockGitClient::new();
     let real = |name: &str| !instead.contains(&name);
-    git.expect_repo_url()
-        .returning(|folder| RealGitClient.repo_url(folder));
     git.expect_remote_refusal()
         .returning(|folder, remote| RealGitClient.remote_refusal(folder, remote));
     if real("remote_url") {

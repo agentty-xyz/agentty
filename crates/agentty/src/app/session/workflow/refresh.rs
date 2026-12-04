@@ -366,16 +366,23 @@ impl SessionManager {
 
     /// Resolves forge remote metadata for one persisted review-request link.
     ///
-    /// Active sessions prefer the live worktree remote. Terminal sessions can
-    /// fall back to the stored review-request URL after worktree cleanup has
-    /// removed the local checkout.
+    /// The repository comes from the fetch address the host recorded for the
+    /// session, never from the worktree's configuration, and the forge CLI
+    /// runs in the worktree. When that remote cannot be resolved, the stored
+    /// review-request URL stands in.
     pub(super) async fn review_request_remote(
         &self,
         services: &AppServices,
         session: &crate::domain::session::Session,
         review_request: Option<&ReviewRequest>,
     ) -> Result<forge::ForgeRemote, SessionError> {
-        if let Ok(repo_url) = services.git_client().repo_url(session.folder.clone()).await {
+        if let Ok(repo_url) = crate::app::node_pull_request::session_repo_url(
+            services.db(),
+            services.git_client().as_ref(),
+            &session.id,
+        )
+        .await
+        {
             return services
                 .review_request_client()
                 .detect_remote(repo_url)

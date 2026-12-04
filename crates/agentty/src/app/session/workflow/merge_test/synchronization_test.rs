@@ -1,7 +1,7 @@
 //! Rebase and merge workflow tests covering assist loops, stale rebase
 //! recovery, merge target checks, and auto-push after rebase.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::OneShotSubmission;
@@ -14,7 +14,7 @@ use ag_telemetry::{KeyValue, Span, TraceContextExt as _};
 use ag_worker::MockRunClient;
 use mockall::Sequence;
 use opentelemetry::trace::SpanId;
-use tempfile::tempdir;
+use tempfile::{TempDir, tempdir};
 use tokio::sync::{Notify, mpsc};
 
 use super::super::super::StatusTransition;
@@ -549,6 +549,7 @@ async fn test_rebase_assist_input_clone() {
         id: "session-123".into(),
         run_client: test_run_client(),
         transcript: empty_transcript(),
+        rebase_onto: "base-tip".to_string(),
         rebase_target: "origin/main".to_string(),
         session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
         session_update_versions: Arc::default(),
@@ -1449,17 +1450,20 @@ async fn test_run_rebase_assist_loop_resumes_in_progress_rebase_and_reports_fail
 }
 
 #[tokio::test]
+/// The rebase starts onto the fetched commit, not the remote-tracking name
+/// shown to the user, which could move between the fetch and the rebase.
 async fn test_run_rebase_start_uses_resolved_rebase_target() {
     // Arrange
     let mut mock_git_client = git::MockGitClient::new();
     mock_git_client
         .expect_rebase_start()
         .once()
-        .withf(|_, rebase_target| rebase_target == "origin/main")
+        .withf(|_, rebase_onto| rebase_onto == "base-tip")
         .returning(|_, _| Box::pin(async { Ok(git::RebaseStepResult::Completed) }));
     let (_temp_dir, mut input) =
         build_rebase_assist_input_for_test(Arc::new(mock_git_client)).await;
     input.rebase_target = "origin/main".to_string();
+    input.rebase_onto = "base-tip".to_string();
 
     // Act
     let result = SessionManager::run_rebase_start(&input).await;
@@ -1695,7 +1699,7 @@ async fn test_resolve_session_rebase_target_keeps_local_base_for_unpublished_ses
                 .expect("failed to persist published branch");
         }
         let mut mock_git_client = git::MockGitClient::new();
-        mock_git_client.expect_fetch_remote().times(0);
+        mock_git_client.expect_fetch_tracking_branch().times(0);
         let folder = temp_dir.path().join("sess-local");
 
         // Act
@@ -1710,13 +1714,20 @@ async fn test_resolve_session_rebase_target_keeps_local_base_for_unpublished_ses
         .expect("failed to resolve local rebase target");
 
         // Assert
-        assert_eq!(rebase_target, "main", "{published_upstream_ref:?}");
+        assert_eq!(
+            rebase_target,
+            ("main".to_string(), "main".to_string()),
+            "{published_upstream_ref:?}"
+        );
     }
 }
 
-#[tokio::test]
-async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_session() {
-    // Arrange
+/// Stores session `session_id` as published to `published_upstream_ref`,
+/// returning the store, the directory holding its project, and its folder.
+async fn published_session(
+    session_id: &str,
+    published_upstream_ref: &str,
+) -> (AppRepositories, TempDir, PathBuf) {
     let db = AppRepositories::in_memory().await.expect("db should open");
     let temp_dir = tempdir().expect("failed to create temporary test directory");
     let project_path = temp_dir.path().to_string_lossy().to_string();
@@ -1727,7 +1738,7 @@ async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_se
         .expect("failed to upsert project");
     db.sessions()
         .insert_session(
-            "sess-remote",
+            session_id,
             model_fixture::CODEX_MODEL_ID,
             "main",
             "Review",
@@ -1736,16 +1747,32 @@ async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_se
         .await
         .expect("failed to insert session");
     db.sessions()
-        .record_session_published_push("sess-remote", "origin/wt/sess-remote", PUSHED_COMMIT)
+        .record_session_published_push(session_id, published_upstream_ref, PUSHED_COMMIT)
         .await
         .expect("failed to set published upstream");
-    let folder = temp_dir.path().join("sess-remote");
+    let folder = temp_dir.path().join(session_id);
+
+    (db, temp_dir, folder)
+}
+
+#[tokio::test]
+/// A published session rebases onto the commit fetched from the address the
+/// host recorded, never one the worktree's configuration names.
+async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_session() {
+    // Arrange
+    let (db, _temp_dir, folder) = published_session("sess-remote", "origin/wt/sess-remote").await;
     let mut mock_git_client = git::MockGitClient::new();
+    crate::test_support::expect_session_common_dir(&mut mock_git_client);
     mock_git_client
-        .expect_fetch_remote()
+        .expect_fetch_tracking_branch()
         .once()
-        .withf(|repo_path| repo_path.ends_with("sess-remote"))
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .withf(|repo_path, common_dir, url, branch| {
+            repo_path.ends_with("sess-remote")
+                && common_dir == Path::new("/tmp/project/.git")
+                && url == crate::test_support::TEST_ORIGIN
+                && branch == "main"
+        })
+        .returning(|_, _, _, _| Box::pin(async { Ok(Some("base-tip".to_string())) }));
 
     // Act
     let rebase_target = SessionManager::resolve_session_rebase_target(
@@ -1759,59 +1786,61 @@ async fn test_resolve_session_rebase_target_fetches_remote_base_for_published_se
     .expect("failed to resolve remote rebase target");
 
     // Assert
-    assert_eq!(rebase_target, "origin/main");
+    assert_eq!(
+        rebase_target,
+        ("origin/main".to_string(), "base-tip".to_string())
+    );
 }
 
 #[tokio::test]
+/// A failed fetch, a remote without the base branch, or a branch published
+/// to another remote stops the rebase with an error naming why.
 async fn test_resolve_session_rebase_target_reports_published_fetch_failure() {
-    // Arrange
-    let db = AppRepositories::in_memory().await.expect("db should open");
-    let temp_dir = tempdir().expect("failed to create temporary test directory");
-    let project_path = temp_dir.path().to_string_lossy().to_string();
-    let project_id = db
-        .projects()
-        .upsert_project(&project_path, Some("main".to_string()))
-        .await
-        .expect("failed to upsert project");
-    db.sessions()
-        .insert_session(
+    /// What the fetch of the base branch returns: its tip, or an error.
+    type Fetched = Result<Option<String>, &'static str>;
+    let cases: [(&str, Fetched, &str); 3] = [
+        (
+            "origin/wt/sess-fetch",
+            Err("fetch failed"),
+            "Failed to fetch `origin` before rebasing published session branch",
+        ),
+        ("origin/wt/sess-fetch", Ok(None), "it has no branch `main`"),
+        (
+            "fork/wt/sess-fetch",
+            Ok(None),
+            "was published to `fork`, not `origin`",
+        ),
+    ];
+    for (published_upstream_ref, fetched, expected_error) in cases {
+        // Arrange
+        let (db, _temp_dir, folder) = published_session("sess-fetch", published_upstream_ref).await;
+        let mut mock_git_client = git::MockGitClient::new();
+        crate::test_support::expect_session_common_dir(&mut mock_git_client);
+        mock_git_client
+            .expect_fetch_tracking_branch()
+            .times(usize::from(published_upstream_ref.starts_with("origin/")))
+            .returning(move |_, _, _, _| {
+                let fetched = fetched
+                    .clone()
+                    .map_err(|error| GitError::OutputParse(error.to_string()));
+
+                Box::pin(async move { fetched })
+            });
+
+        // Act
+        let result = SessionManager::resolve_session_rebase_target(
+            &db,
+            &mock_git_client,
+            &folder,
             "sess-fetch",
-            model_fixture::CODEX_MODEL_ID,
             "main",
-            "Review",
-            project_id,
         )
-        .await
-        .expect("failed to insert session");
-    db.sessions()
-        .record_session_published_push("sess-fetch", "origin/wt/sess-fetch", PUSHED_COMMIT)
-        .await
-        .expect("failed to set published upstream");
-    let folder = temp_dir.path().join("sess-fetch");
-    let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_fetch_remote()
-        .once()
-        .returning(|_| Box::pin(async { Err(GitError::OutputParse("fetch failed".into())) }));
+        .await;
 
-    // Act
-    let result = SessionManager::resolve_session_rebase_target(
-        &db,
-        &mock_git_client,
-        &folder,
-        "sess-fetch",
-        "main",
-    )
-    .await;
-
-    // Assert
-    let error = result.expect_err("fetch failure should stop published rebase");
-    assert!(
-        error
-            .to_string()
-            .contains("Failed to fetch `origin` before rebasing published session branch"),
-        "error should name the published upstream remote"
-    );
+        // Assert
+        let error = result.expect_err(expected_error).to_string();
+        assert!(error.contains(expected_error), "{expected_error}");
+    }
 }
 
 #[tokio::test]
@@ -2515,10 +2544,11 @@ async fn test_sync_main_for_project_fails_after_max_assistance_attempts() {
         .expect_list_upstream_commit_titles()
         .times(1)
         .returning(|_| Box::pin(async { Ok(vec!["Upstream patch".to_string()]) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .times(1)
-        .returning(|_| {
+        .returning(|_, _| {
             Box::pin(async {
                 Ok(git::PullRebaseResult::Conflict {
                     detail: "CONFLICT (content): Merge conflict in src/lib.rs".to_string(),
@@ -2586,7 +2616,7 @@ async fn test_sync_main_for_project_fails_after_max_assistance_attempts() {
 async fn test_sync_main_for_project_reports_git_failures() {
     // Arrange
     enable_tracing_log_fallback();
-    let cases: [(&str, ConfigureGitClient, &str); 4] = [
+    let cases: [(&str, ConfigureGitClient, &str); 6] = [
         (
             "missing repository",
             |git_client| {
@@ -2607,11 +2637,37 @@ async fn test_sync_main_for_project_reports_git_failures() {
             "status failed",
         ),
         (
+            "missing origin",
+            |git_client| {
+                expect_sync_before_pull(git_client);
+                crate::test_support::expect_no_origin(git_client);
+                git_client.expect_pull_rebase().times(0);
+            },
+            "The project's repository has no `origin` remote",
+        ),
+        (
+            "local origin",
+            |git_client| {
+                expect_sync_before_pull(git_client);
+                git_client.expect_origin_addresses().returning(|_| {
+                    Box::pin(async {
+                        Ok(Some(git::RemoteAddresses {
+                            fetch_url: "/tmp/origin.git".to_string(),
+                            push_urls: vec!["/tmp/origin.git".to_string()],
+                        }))
+                    })
+                });
+                git_client.expect_pull_rebase().times(0);
+            },
+            "`origin` names a repository on this machine, which Agentty does not reach for the \
+             project's own branch",
+        ),
+        (
             "push failure",
             |git_client| {
                 expect_sync_pull(git_client, git::PullRebaseResult::Completed);
                 expect_sync_after_pull(git_client);
-                git_client.expect_push_current_branch().returning(|_| {
+                git_client.expect_push_current_branch().returning(|_, _| {
                     Box::pin(async { Err(GitError::OutputParse("push rejected".to_string())) })
                 });
             },
@@ -2666,6 +2722,42 @@ async fn test_sync_main_for_project_reports_git_failures() {
     }
 }
 
+/// Verifies sync reports a pull that Git refuses before any rebase starts.
+#[tokio::test]
+async fn test_sync_main_for_project_reports_a_refused_pull() {
+    // Arrange
+    let mut mock_git_client = git::MockGitClient::new();
+    expect_sync_before_pull(&mut mock_git_client);
+    crate::test_support::expect_test_origin(&mut mock_git_client);
+    mock_git_client
+        .expect_pull_rebase()
+        .once()
+        .returning(|_, _| {
+            Box::pin(async { Err(GitError::OutputParse("pull refused".to_string())) })
+        });
+
+    // Act
+    let result = SessionManager::sync_main_for_project_with_assist_client(
+        Some("main".to_string()),
+        PathBuf::from("/tmp/project"),
+        None,
+        test_fs_client(),
+        (
+            Arc::new(mock_git_client),
+            Arc::new(git::MockCommitHookRunner::new()),
+        ),
+        test_session_agent(),
+        Arc::new(MockSyncAssistClient::new()),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        result.map_err(|error| error.detail_message()),
+        Err("pull refused".to_string())
+    );
+}
+
 /// Verifies sync falls back to the pre-pull ahead count when the post-pull
 /// ahead/behind lookup fails.
 #[tokio::test]
@@ -2681,7 +2773,7 @@ async fn test_sync_main_for_project_uses_pre_pull_ahead_count_when_post_pull_loo
         .returning(|_| Box::pin(async { Ok(Vec::new()) }));
     mock_git_client
         .expect_push_current_branch()
-        .returning(|_| Box::pin(async { Ok("origin/main".to_string()) }));
+        .returning(|_, _| Box::pin(async { Ok("origin/main".to_string()) }));
 
     // Act
     let outcome = SessionManager::sync_main_for_project_with_assist_client(
@@ -2711,8 +2803,8 @@ fn expect_sync_repo_root(git_client: &mut git::MockGitClient) {
         .returning(|folder| Box::pin(async move { Some(folder) }));
 }
 
-/// Expects a clean checkout, the pre-pull summary, and one pull result.
-fn expect_sync_pull(git_client: &mut git::MockGitClient, pull_result: git::PullRebaseResult) {
+/// Expects a clean checkout and the pre-pull summary.
+fn expect_sync_before_pull(git_client: &mut git::MockGitClient) {
     expect_sync_repo_root(git_client);
     git_client
         .expect_is_worktree_clean()
@@ -2724,9 +2816,16 @@ fn expect_sync_pull(git_client: &mut git::MockGitClient, pull_result: git::PullR
     git_client
         .expect_list_upstream_commit_titles()
         .returning(|_| Box::pin(async { Ok(Vec::new()) }));
+}
+
+/// Expects a clean checkout, the pre-pull summary, `origin`, and one pull
+/// result.
+fn expect_sync_pull(git_client: &mut git::MockGitClient, pull_result: git::PullRebaseResult) {
+    expect_sync_before_pull(git_client);
+    crate::test_support::expect_test_origin(git_client);
     git_client
         .expect_pull_rebase()
-        .return_once(move |_| Box::pin(async move { Ok(pull_result) }));
+        .return_once(move |_, _| Box::pin(async move { Ok(pull_result) }));
 }
 
 /// Expects the post-pull summary lookups before the push.

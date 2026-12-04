@@ -479,7 +479,13 @@ async fn review_comment_resolution_remote(
     expected_reply_count: usize,
     expected_resolution_count: usize,
 ) -> Option<forge::ForgeRemote> {
-    let repo_url = match input.git_client.repo_url(input.folder.clone()).await {
+    let repo_url = match crate::app::node_pull_request::session_repo_url(
+        &input.db,
+        input.git_client.as_ref(),
+        &input.session_id,
+    )
+    .await
+    {
         Ok(repo_url) => repo_url,
         Err(error) => {
             append_review_comment_resolution_notice(
@@ -1024,15 +1030,17 @@ async fn sync_review_request_metadata(
     evaluation: &ReviewRequestMetadataEvaluationInput,
     generated_metadata: crate::app::review_request::ReviewRequestCommitMessage,
 ) -> Result<(), SessionError> {
-    let repo_url = input
-        .git_client
-        .repo_url(input.folder.clone())
-        .await
-        .map_err(|error| {
-            SessionError::Workflow(format!(
-                "Failed to resolve repository remote for review-request metadata sync: {error}"
-            ))
-        })?;
+    let repo_url = crate::app::node_pull_request::session_repo_url(
+        &input.db,
+        input.git_client.as_ref(),
+        &input.session_id,
+    )
+    .await
+    .map_err(|error| {
+        SessionError::Workflow(format!(
+            "Failed to resolve repository remote for review-request metadata sync: {error}"
+        ))
+    })?;
     let remote = metadata_sync_input
         .review_request_client
         .detect_remote(repo_url)

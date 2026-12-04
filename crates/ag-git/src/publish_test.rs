@@ -326,8 +326,12 @@ async fn the_remote_branch_head_is_read_from_the_remote_itself() {
         .await
         .expect("present");
     let refused = remote_branch_head(remote.git_dir(), "-u".to_string(), BRANCH.to_string()).await;
-    let unreachable =
-        remote_branch_head(remote.git_dir(), "nowhere".to_string(), BRANCH.to_string()).await;
+    let nowhere = remote
+        .other
+        .join("nowhere.git")
+        .to_string_lossy()
+        .into_owned();
+    let unreachable = remote_branch_head(remote.git_dir(), nowhere, BRANCH.to_string()).await;
 
     // Assert
     assert_eq!(before, None);

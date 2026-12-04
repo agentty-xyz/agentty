@@ -523,6 +523,7 @@ impl App {
             task::SessionReviewCommentSnapshotTask {
                 display_id,
                 fallback_repo_url,
+                repositories: self.services.db().clone(),
                 session_id: session_id.clone(),
                 working_dir,
             },

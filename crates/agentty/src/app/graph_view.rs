@@ -19,7 +19,7 @@ use super::command_gateway::{
 };
 use super::{App, SessionManager};
 use crate::app::service::AppServices;
-use crate::app::session::{RECLAIM_MIN_BYTES, session_folder};
+use crate::app::session::RECLAIM_MIN_BYTES;
 use crate::domain::graph_resource::{ReclaimOffer, format_size};
 use crate::domain::node_commit::NodeCommitProgress;
 use crate::domain::session::SessionId;
@@ -30,10 +30,10 @@ use crate::presentation::execution_graph::{
 };
 use crate::presentation::graph_names::GraphNames;
 
-/// What `v` says when the remote cannot be read, as after the session's
-/// folder went with its merge or cancellation.
+/// What `v` says when the session recorded no remote and the project's
+/// `origin` cannot be read or is on this machine.
 const UNREADABLE_REMOTE: &str =
-    "Not opened: this session's repository remote cannot be read; its folder may be gone";
+    "Not opened: this session's repository remote cannot be read or is on this machine";
 
 /// What `v` says when the repository's remote is on no supported forge.
 const NO_FORGE: &str = "Not opened: this repository's remote is not on a supported forge";
@@ -212,8 +212,13 @@ impl App {
                     .map_or("pull request", ForgeKind::review_request_name)
             );
         };
-        let folder = session_folder(self.services.base_path(), &view.restore.session_id);
-        let Ok(repo_url) = self.services.git_client().repo_url(folder).await else {
+        let Ok(repo_url) = crate::app::node_pull_request::session_repo_url(
+            self.services.db(),
+            self.services.git_client().as_ref(),
+            &view.restore.session_id,
+        )
+        .await
+        else {
             return UNREADABLE_REMOTE.into();
         };
         let Ok(remote) = self

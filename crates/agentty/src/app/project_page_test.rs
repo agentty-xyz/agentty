@@ -73,7 +73,11 @@ pub(crate) async fn insert_loadable_session(
 #[must_use = "the handle publishes only while the orchestrator lives"]
 pub(crate) fn hold_background_polls(app: &mut App) -> SyncOrchestrator {
     let context = App::sync_context_for(&app.projects, &app.services, &app.sessions);
-    let (sync_handle, orchestrator) = SyncHandle::unstarted(app.services.event_sender(), context);
+    let (sync_handle, orchestrator) = SyncHandle::unstarted(
+        app.services.event_sender(),
+        app.services.db().clone(),
+        context,
+    );
     app.sync_handle = sync_handle;
 
     orchestrator

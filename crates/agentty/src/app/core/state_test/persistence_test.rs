@@ -60,10 +60,11 @@ async fn test_continue_terminal_session_falls_back_to_persisted_context_without_
         .expect_find_git_repo_root()
         .never()
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)
@@ -152,10 +153,11 @@ async fn test_continue_terminal_session_uses_persisted_context_for_canceled_sour
         .expect_find_git_repo_root()
         .never()
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)

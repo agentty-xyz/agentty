@@ -28,6 +28,7 @@ use crate::domain::session::{
     ReviewRequest, ReviewRequestMergeAction, ReviewRequestMergeBlocker, SessionId, Status,
 };
 use crate::domain::transcript_notice::TranscriptNotice;
+use crate::infra::db::AppRepositories;
 
 /// Refusal of a bypass for a pull request that merges without one.
 const BYPASS_NOT_NEEDED: &str =
@@ -270,11 +271,13 @@ impl App {
         let task = ReviewRequestMergeTask {
             app_event_tx: self.services.event_sender(),
             branch_operation_guard,
+            db: self.services.db().clone(),
             folder: session.folder.clone(),
             git_client: self.services.git_client(),
             linked_review_request,
             mode,
             review_request_client: self.services.review_request_client(),
+            session_id: session_id.clone(),
         };
 
         Ok((
@@ -292,7 +295,11 @@ pub(crate) struct ReviewRequestMergeTask {
     /// Keeps publishing, local merges, and pushes of the session out until
     /// the merge and its refresh finish.
     pub(crate) branch_operation_guard: OwnedMutexGuard<()>,
-    /// Session worktree whose remote and head the merge uses.
+    /// The store holding the session's recorded remote, whose repository
+    /// the merge acts on.
+    pub(crate) db: AppRepositories,
+    /// Session worktree whose head the merge uses and where the forge CLI
+    /// runs.
     pub(crate) folder: PathBuf,
     /// Reads the session branch's head commit.
     pub(crate) git_client: Arc<dyn GitClient>,
@@ -302,6 +309,8 @@ pub(crate) struct ReviewRequestMergeTask {
     pub(crate) mode: ReviewRequestMergeMode,
     /// Forge client that merges and refreshes the pull request.
     pub(crate) review_request_client: Arc<dyn ReviewRequestClient>,
+    /// The session whose pull request merges.
+    pub(crate) session_id: SessionId,
 }
 
 impl ReviewRequestMergeTask {
@@ -356,6 +365,7 @@ impl ReviewRequestMergeTask {
             target_branch: summary.target_branch.clone(),
         };
         let remote = match review_request_remote(
+            (&self.db, self.session_id.as_str()),
             self.folder.clone(),
             self.git_client.as_ref(),
             Some(&self.linked_review_request),

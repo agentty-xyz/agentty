@@ -231,6 +231,12 @@ struct RebaseAssistInput {
     harness_models: HarnessModels,
     id: SessionId,
     run_client: Arc<dyn RunClient>,
+    /// What the rebase goes onto: the local base branch, or the commit the
+    /// host fetched for a published session, never a remote-tracking ref
+    /// that agent-written configuration or a concurrent fetch can move.
+    rebase_onto: String,
+    /// The name of what the rebase goes onto, as messages and prompts show
+    /// it.
     rebase_target: String,
     session_agent: AgentSelection,
     session_update_versions: SessionUpdateVersionMap,
@@ -1380,6 +1386,7 @@ impl SessionManager {
             harness_models: input.harness_models.clone(),
             id: input.id.clone(),
             run_client: Arc::clone(&input.run_client),
+            rebase_onto: input.base_branch.clone(),
             rebase_target: input.base_branch.clone(),
             session_agent: input.session_agent,
             session_update_versions: input.session_update_versions.clone(),
@@ -1603,8 +1610,12 @@ impl SessionManager {
             .await
             .unwrap_or_default();
 
+        let remote =
+            crate::app::node_pull_request::project_remote(git_client.as_ref(), working_dir.clone())
+                .await
+                .map_err(|error| SyncSessionStartError::Other(error.to_string()))?;
         let pull_result = git_client
-            .pull_rebase(working_dir.clone())
+            .pull_rebase(working_dir.clone(), remote.fetch_url)
             .await
             .map_err(|error| SyncSessionStartError::Other(error.to_string()))?;
         let mut resolved_conflict_files = Vec::new();
@@ -1637,7 +1648,7 @@ impl SessionManager {
             .unwrap_or_default();
 
         git_client
-            .push_current_branch(working_dir)
+            .push_current_branch(working_dir, remote.push_urls)
             .await
             .map_err(|error| SyncSessionStartError::Other(error.to_string()))?;
 
@@ -1798,7 +1809,7 @@ impl SessionManager {
         });
 
         let rebase_result: Result<String, SessionError> = async {
-            let rebase_target = Self::resolve_session_rebase_target(
+            let (rebase_target, rebase_onto) = Self::resolve_session_rebase_target(
                 &db,
                 git_client.as_ref(),
                 &folder,
@@ -1819,6 +1830,7 @@ impl SessionManager {
                 harness_models,
                 id: id.clone(),
                 run_client: Arc::clone(&run_client),
+                rebase_onto,
                 rebase_target,
                 session_agent,
                 session_update_versions: session_update_versions.clone(),
@@ -1855,46 +1867,68 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Resolves the git ref used as the destination for one session rebase.
+    /// Resolves what one session rebase goes onto: the name shown for it and
+    /// what the rebase itself targets.
     ///
     /// Unpublished sessions rebase against the stored local base branch. Once
-    /// a session branch is published, the rebase first fetches and targets the
-    /// remote base ref from the same remote as the published upstream so the
-    /// pull request comparison is updated against the forge-visible base.
+    /// a session branch is published, the base branch's tip is fetched from
+    /// the fetch address the host recorded for the session's `origin`, so the
+    /// pull request comparison is updated against the forge-visible base, and
+    /// the rebase goes onto that commit: neither the repository's
+    /// configuration nor a remote-tracking ref an agent moves decides it.
     ///
     /// # Errors
-    /// Returns an error when the published-session fetch fails.
+    /// Returns an error when the branch was published to a remote other
+    /// than `origin`, the session's remote cannot be resolved, the base
+    /// branch cannot be fetched, or the remote has no such branch.
     async fn resolve_session_rebase_target(
         db: &AppRepositories,
         git_client: &dyn GitClient,
         folder: &Path,
         session_id: &str,
         base_branch: &str,
-    ) -> Result<String, SessionError> {
+    ) -> Result<(String, String), SessionError> {
+        let local = || Ok((base_branch.to_string(), base_branch.to_string()));
         let Some(published_upstream_ref) = db
             .sessions()
             .load_session_published_upstream_ref(session_id)
             .await
             .map_err(SessionError::Db)?
         else {
-            return Ok(base_branch.to_string());
+            return local();
         };
 
         let Some((remote_name, _branch_name)) = published_upstream_ref.split_once('/') else {
-            return Ok(base_branch.to_string());
+            return local();
         };
-
-        git_client
-            .fetch_remote(folder.to_path_buf())
+        if remote_name != ag_git::SESSION_REMOTE {
+            return Err(SessionError::Workflow(format!(
+                "The session branch was published to `{remote_name}`, not `{}`, so Agentty does \
+                 not fetch its base",
+                ag_git::SESSION_REMOTE
+            )));
+        }
+        let fetch_failure = |error: String| {
+            SessionError::Workflow(format!(
+                "Failed to fetch `{remote_name}` before rebasing published session branch: {error}"
+            ))
+        };
+        let common_dir =
+            crate::app::node_pull_request::session_common_dir(db, git_client, session_id).await?;
+        let remote =
+            crate::app::node_pull_request::session_remote(db, git_client, session_id).await?;
+        let tip = git_client
+            .fetch_tracking_branch(
+                folder.to_path_buf(),
+                common_dir,
+                remote.fetch_url,
+                base_branch.to_string(),
+            )
             .await
-            .map_err(|error| {
-                SessionError::Workflow(format!(
-                    "Failed to fetch `{remote_name}` before rebasing published session branch: \
-                     {error}"
-                ))
-            })?;
+            .map_err(|error| fetch_failure(error.to_string()))?
+            .ok_or_else(|| fetch_failure(format!("it has no branch `{base_branch}`")))?;
 
-        Ok(format!("{remote_name}/{base_branch}"))
+        Ok((format!("{remote_name}/{base_branch}"), tip))
     }
 
     /// Executes one assisted rebase workflow for a session worktree.
@@ -2552,10 +2586,10 @@ impl SessionManager {
         input: &RebaseAssistInput,
     ) -> Result<git::RebaseStepResult, SessionError> {
         let folder = input.folder.clone();
-        let rebase_target = input.rebase_target.clone();
+        let rebase_onto = input.rebase_onto.clone();
         match input
             .git_client
-            .rebase_start(folder.clone(), rebase_target.clone())
+            .rebase_start(folder.clone(), rebase_onto.clone())
             .await
         {
             Ok(result) => Ok(result),
@@ -2569,7 +2603,7 @@ impl SessionManager {
 
                 input
                     .git_client
-                    .rebase_start(folder, rebase_target)
+                    .rebase_start(folder, rebase_onto)
                     .await
                     .map_err(SessionError::Git)
             }

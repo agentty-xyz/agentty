@@ -765,7 +765,6 @@ pub(super) async fn assert_later_push_skips_review_operations(context: &SessionW
                 })
             })
         });
-    git_client.expect_repo_url().never();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
 
     published_branch::run_published_branch_auto_push(
@@ -822,7 +821,6 @@ pub(super) async fn push_descendant_that_reverted_fix(context: &SessionWorkerCon
         .once()
         .withf(|_, left_ref, right_ref| left_ref == "HEAD" && right_ref == "fix-commit")
         .returning(|_, _, _| Box::pin(async { Ok((1, 0)) }));
-    git_client.expect_repo_url().never();
 
     published_branch::run_published_branch_auto_push(
         published_branch::PublishedBranchAutoPushInput {
@@ -919,13 +917,6 @@ pub(super) fn auto_commit_git_client(
                 })
             })
         });
-    mock_git_client
-        .expect_repo_url()
-        .once()
-        .in_sequence(sequence)
-        .returning(|_| {
-            Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-        });
 
     mock_git_client
 }
@@ -965,13 +956,6 @@ pub(super) fn review_resolution_git_client(sequence: &mut Sequence) -> MockGitCl
         .once()
         .in_sequence(sequence)
         .returning(|_, _, _| Box::pin(async { Ok((0, 0)) }));
-    mock_git_client
-        .expect_repo_url()
-        .once()
-        .in_sequence(sequence)
-        .returning(|_| {
-            Box::pin(async { Ok("https://github.com/agentty-xyz/agentty.git".to_string()) })
-        });
 
     mock_git_client
 }

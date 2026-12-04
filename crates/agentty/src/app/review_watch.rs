@@ -586,6 +586,7 @@ impl App {
 
         spawn::spawn_detached(async move {
             let rerun_result = match review_request_remote(
+                (&db, session_id.as_str()),
                 folder,
                 git_client.as_ref(),
                 Some(&review_request),

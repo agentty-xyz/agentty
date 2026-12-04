@@ -41,6 +41,7 @@ use crate::app::session_state::SessionGitStatus;
 use crate::app::{AppEvent, session, spawn};
 use crate::domain::agent::AgentModel;
 use crate::domain::session::{ReviewRequestState, SessionId};
+use crate::infra::db::AppRepositories;
 use crate::infra::fs::FsClient;
 
 /// Seconds between background read-only sync passes.
@@ -151,13 +152,18 @@ impl SyncHandle {
     /// initial ones.
     pub(crate) fn unstarted(
         app_event_tx: mpsc::UnboundedSender<AppEvent>,
+        db: AppRepositories,
         initial_context: SyncContext,
     ) -> (Self, SyncOrchestrator) {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (context_tx, context_rx) = watch::channel(initial_context);
         let (sync_handle, viewed_context_rx) = Self::new(command_tx, context_tx);
-        let orchestrator =
-            SyncOrchestrator::new(app_event_tx, command_rx, context_rx, viewed_context_rx);
+        let orchestrator = SyncOrchestrator::new(
+            (app_event_tx, db),
+            command_rx,
+            context_rx,
+            viewed_context_rx,
+        );
 
         (sync_handle, orchestrator)
     }
@@ -593,6 +599,9 @@ pub(crate) struct SyncOrchestrator {
     base_comparison_cache: BaseComparisonCache,
     command_rx: mpsc::UnboundedReceiver<SyncCommand>,
     context_rx: watch::Receiver<SyncContext>,
+    /// The store holding each session's recorded remote, which the forge
+    /// lookups of the review-request passes act on.
+    db: AppRepositories,
     fetch_failures: HashMap<i64, FailureBackoff>,
     /// Index of the next refresh pass, counted once per pass for the fetch
     /// backoff of every project.
@@ -611,9 +620,10 @@ pub(crate) struct SyncOrchestrator {
 impl SyncOrchestrator {
     /// Creates an orchestrator that reads commands from `command_rx`, the
     /// active project's polling context from `context_rx`, and the viewed
-    /// projects' from `viewed_context_rx`, and reports to `app_event_tx`.
+    /// projects' from `viewed_context_rx`, reads sessions' recorded remotes
+    /// from `db`, and reports to `app_event_tx`.
     fn new(
-        app_event_tx: mpsc::UnboundedSender<AppEvent>,
+        (app_event_tx, db): (mpsc::UnboundedSender<AppEvent>, AppRepositories),
         command_rx: mpsc::UnboundedReceiver<SyncCommand>,
         context_rx: watch::Receiver<SyncContext>,
         viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
@@ -623,6 +633,7 @@ impl SyncOrchestrator {
             base_comparison_cache: BaseComparisonCache::default(),
             command_rx,
             context_rx,
+            db,
             fetch_failures: HashMap::new(),
             fetch_pass_index: 0,
             node_pull_requests: NodePullRequestPoller::default(),
@@ -1072,7 +1083,7 @@ impl SyncOrchestrator {
 
             let result = sync_review_request_status(
                 review_request_sync_target,
-                context.git_client.as_ref(),
+                (&self.db, context.git_client.as_ref()),
                 context.review_request_client.as_ref(),
                 &review_watch_config,
             )
@@ -1655,11 +1666,20 @@ async fn run_fetch_plan(
     };
 
     let fetch = Span::child("git.fetch");
-    let result = context
-        .git_client
-        .fetch_remote(repo_root.to_path_buf())
-        .with_context(fetch.context())
-        .await;
+    let result = async {
+        let remote = crate::app::node_pull_request::project_remote(
+            context.git_client.as_ref(),
+            repo_root.to_path_buf(),
+        )
+        .await?;
+
+        context
+            .git_client
+            .fetch_remote(repo_root.to_path_buf(), remote.fetch_url)
+            .await
+    }
+    .with_context(fetch.context())
+    .await;
     let Err(error) = result else {
         fetch.finish(Outcome::Completed);
 
@@ -1958,12 +1978,13 @@ impl BaseComparison {
 /// failing the refresh.
 async fn sync_review_request_status(
     target: &ReviewRequestSyncTarget,
-    git_client: &dyn GitClient,
+    (db, git_client): (&AppRepositories, &dyn GitClient),
     review_request_client: &dyn ReviewRequestClient,
     review_watch_config: &Result<ReviewWatchConfig, String>,
 ) -> Result<SyncReviewRequestTaskResult, String> {
     let folder = target.folder.clone();
     let remote = review_request_remote(
+        (db, target.session_id.as_str()),
         folder.clone(),
         git_client,
         target.linked_review_request.as_ref(),
@@ -2017,20 +2038,23 @@ async fn sync_review_request_status(
     }
 }
 
-/// Resolves the forge remote used for one background review-request refresh.
+/// Resolves the forge remote the session `session_id`, whose worktree is
+/// `folder`, acts on.
 ///
-/// Active sessions prefer the live worktree remote so forge CLI commands
-/// inherit local repository context. Linked review requests can fall back to
-/// their stored web URL when the worktree has already disappeared or no longer
-/// resolves as a repository, allowing terminal PR/MR state to still be
-/// observed.
+/// The repository comes from the fetch address the host recorded for the
+/// session (see [`crate::app::node_pull_request::session_repo_url`]), never
+/// from the worktree's configuration, which an agent can write; forge CLI
+/// commands still run in `folder`. A linked review request falls back to its
+/// stored web URL when the session's remote cannot be resolved, allowing
+/// terminal PR/MR state to still be observed.
 pub(crate) async fn review_request_remote(
+    (db, session_id): (&AppRepositories, &str),
     folder: PathBuf,
     git_client: &dyn GitClient,
     linked_review_request: Option<&crate::domain::session::ReviewRequest>,
     review_request_client: &dyn ReviewRequestClient,
 ) -> Result<ag_forge::ForgeRemote, String> {
-    match git_client.repo_url(folder.clone()).await {
+    match crate::app::node_pull_request::session_repo_url(db, git_client, session_id).await {
         Ok(repo_url) => review_request_client
             .detect_remote(repo_url)
             .map(|remote| remote.with_command_working_directory(folder))

@@ -116,14 +116,18 @@ async fn publish(
     }
 }
 
-/// Makes the remote of `sess` `origin`.
+/// Makes the project's `origin`, which `sess` records at its first remote
+/// use, `origin`.
 fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
     let mut git = MockGitClient::new();
-    git.expect_repo_url().returning(move |_| {
+    git.expect_origin_addresses().returning(move |_| {
         let origin = origin.clone();
         Box::pin(async move {
             match origin {
-                Origin::At(url) => Ok(url.to_string()),
+                Origin::At(url) => Ok(Some(ag_git::RemoteAddresses {
+                    fetch_url: url.to_string(),
+                    push_urls: vec![url.to_string()],
+                })),
                 Origin::Unreadable => Err(GitError::OutputParse("no origin".into())),
             }
         })
@@ -369,75 +373,72 @@ async fn v_opens_the_address_the_remote_composes_for_the_pull_request() {
 
 #[tokio::test]
 async fn v_refuses_an_address_another_repository_or_forge_owns() {
-    // Arrange: the stored address names another project.
-    let (mut app, _directory, worktree, opened) = seeded().await;
-    publish(
-        &app,
-        &worktree,
-        NodePullRequestState::Open,
-        Some((
-            "#12",
-            ForgeKind::GitHub,
-            "https://github.com/other/repo/pull/12",
-        )),
-    )
-    .await;
-    let view = inspector(&app).await;
+    // The stored address names another project, or the remote another forge.
+    for origin in [
+        "https://github.com/acme/repo.git",
+        "https://gitlab.com/acme/repo.git",
+    ] {
+        // Arrange
+        let (mut app, _directory, worktree, opened) = seeded().await;
+        publish(
+            &app,
+            &worktree,
+            NodePullRequestState::Open,
+            Some((
+                "#12",
+                ForgeKind::GitHub,
+                "https://github.com/other/repo/pull/12",
+            )),
+        )
+        .await;
+        let view = inspector(&app).await;
 
-    // Act
-    let other_project = press_v(
-        &mut app,
-        &view,
-        Origin::At("https://github.com/acme/repo.git"),
-    )
-    .await;
-    let other_forge = press_v(
-        &mut app,
-        &view,
-        Origin::At("https://gitlab.com/acme/repo.git"),
-    )
-    .await;
+        // Act
+        let notice = press_v(&mut app, &view, Origin::At(origin)).await;
 
-    // Assert
-    let refusal = "Not opened: the address stored for #12 is not on this repository's remote";
-    assert_eq!(other_project, refusal);
-    assert_eq!(other_forge, refusal);
-    assert!(opened.lock().expect("opened").is_empty());
+        // Assert
+        assert_eq!(
+            notice, "Not opened: the address stored for #12 is not on this repository's remote",
+            "{origin}"
+        );
+        assert!(opened.lock().expect("opened").is_empty());
+    }
 }
 
 #[tokio::test]
 async fn v_refuses_a_remote_it_cannot_read_or_that_is_on_no_forge() {
-    // Arrange
-    let (mut app, _directory, worktree, opened) = seeded().await;
-    publish(
-        &app,
-        &worktree,
-        NodePullRequestState::Open,
-        Some(("#12", ForgeKind::GitHub, &format!("{GITHUB}/pull/12"))),
-    )
-    .await;
+    for (origin, expected) in [
+        (
+            Origin::Unreadable,
+            "Not opened: this session's repository remote cannot be read or is on this machine",
+        ),
+        (
+            Origin::At("/srv/acme/repo.git"),
+            "Not opened: this session's repository remote cannot be read or is on this machine",
+        ),
+        (
+            Origin::At("https://example.com/acme/repo.git"),
+            "Not opened: this repository's remote is not on a supported forge",
+        ),
+    ] {
+        // Arrange
+        let (mut app, _directory, worktree, opened) = seeded().await;
+        publish(
+            &app,
+            &worktree,
+            NodePullRequestState::Open,
+            Some(("#12", ForgeKind::GitHub, &format!("{GITHUB}/pull/12"))),
+        )
+        .await;
+        let view = inspector(&app).await;
 
-    let view = inspector(&app).await;
+        // Act
+        let notice = press_v(&mut app, &view, origin).await;
 
-    // Act
-    let unreadable = press_v(&mut app, &view, Origin::Unreadable).await;
-    let unsupported = press_v(
-        &mut app,
-        &view,
-        Origin::At("https://example.com/acme/repo.git"),
-    )
-    .await;
-
-    // Assert
-    assert_eq!(
-        unreadable,
-        "Not opened: this session's repository remote cannot be read; its folder may be gone"
-    );
-    assert_eq!(
-        unsupported,
-        "Not opened: this repository's remote is not on a supported forge"
-    );
-    assert!(opened.lock().expect("opened").is_empty());
+        // Assert
+        assert_eq!(notice, expected);
+        assert!(opened.lock().expect("opened").is_empty());
+    }
 }
 
 #[tokio::test]

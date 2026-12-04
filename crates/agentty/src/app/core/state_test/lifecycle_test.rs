@@ -276,10 +276,11 @@ async fn test_continue_terminal_session_opens_draft_prompt_for_done_session_with
         .expect_find_git_repo_root()
         .never()
         .returning(|path| Box::pin(async move { Some(path) }));
+    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_fetch_remote()
         .times(0..)
-        .returning(|_| Box::pin(async { Ok(()) }));
+        .returning(|_, _| Box::pin(async { Ok(()) }));
     mock_git_client
         .expect_branch_tracking_statuses()
         .times(0..)

@@ -1238,7 +1238,12 @@ const REMOTE_CASES: &[ContractCase] = &[
         prepare: fall_behind_origin,
         observe: |repository| {
             Box::pin(async move {
-                let result = RealGitClient.pull_rebase(repository.local.clone()).await;
+                let result = RealGitClient
+                    .pull_rebase(
+                        repository.local.clone(),
+                        repository.origin.to_string_lossy().into_owned(),
+                    )
+                    .await;
 
                 format!("{result:?} subject={}", repository.subject("HEAD"))
             })
@@ -1251,7 +1256,10 @@ const REMOTE_CASES: &[ContractCase] = &[
         observe: |repository| {
             Box::pin(async move {
                 let upstream = RealGitClient
-                    .push_current_branch(repository.local.clone())
+                    .push_current_branch(
+                        repository.local.clone(),
+                        vec![repository.origin.to_string_lossy().into_owned()],
+                    )
                     .await;
 
                 format!(
@@ -1357,7 +1365,12 @@ const REMOTE_CASES: &[ContractCase] = &[
         },
         observe: |repository| {
             Box::pin(async move {
-                let result = RealGitClient.fetch_remote(repository.local.clone()).await;
+                let result = RealGitClient
+                    .fetch_remote(
+                        repository.local.clone(),
+                        repository.origin.to_string_lossy().into_owned(),
+                    )
+                    .await;
                 let behind = repository.observe_git(&["rev-list", "--count", "HEAD..origin/main"]);
 
                 format!("{result:?} behind={behind}")

@@ -181,6 +181,11 @@ async fn seed_sync_tool_trace_project(env: &BuilderEnv) -> Result<(), Box<dyn st
         &env.workdir,
         &["commit", "-am", "Change local configuration"],
     )?;
+    env.route_origin_to(
+        &env.workdir,
+        "ssh://git.invalid/sync-origin.git",
+        std::path::Path::new(&origin),
+    )?;
 
     Ok(())
 }
