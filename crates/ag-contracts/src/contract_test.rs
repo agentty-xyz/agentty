@@ -95,6 +95,24 @@ fn turn_continuation_carries_the_usage_checkpoint() {
 }
 
 #[test]
+fn turn_continuation_carries_the_host_request_id_only_when_one_is_assigned() {
+    // Arrange
+    let fresh = TurnContinuation::fresh();
+    let provider = TurnContinuation::provider(None, None, Some("thread".to_string()), None);
+
+    // Act
+    let identified = provider
+        .clone()
+        .with_host_request_id(Some("operation:0".to_string()));
+
+    // Assert
+    assert_eq!(fresh.host_request_id(), None);
+    assert_eq!(provider.host_request_id(), None);
+    assert_eq!(identified.host_request_id(), Some("operation:0"));
+    assert_eq!(identified.provider_conversation_id(), Some("thread"));
+}
+
+#[test]
 fn test_turn_continuation_replaying_exposes_transcript_only() {
     // Arrange
     let continuation = TurnContinuation::replaying("prior turn".to_string());

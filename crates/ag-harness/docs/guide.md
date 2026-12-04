@@ -324,6 +324,8 @@ async fn review(
 - **Host IDs make a turn idempotent.** A retry with the same ID and the same effective
   request returns the recorded outcome without calling the model or tools again. This
   requires an `ExecutionIdentity` on the harness (or a registered model).
+  `RunRequest::host_id` does the same for `session.run`; `harness.run` stores nothing
+  and ignores it.
 - **`start()` returns a `ControlledTurn`.** Its `control()` can `cancel()` the turn and
   then wait on `settled()`, independently of the caller's future, until persistence,
   writes, and command cleanup have finished. A failure names its `SettlementPhase`;

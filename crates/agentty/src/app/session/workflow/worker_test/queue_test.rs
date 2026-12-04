@@ -817,6 +817,60 @@ async fn root_span_reports_cancellation_during_successful_post_processing() {
 }
 
 #[tokio::test]
+async fn each_session_turn_reaches_its_agent_named_after_its_operation() {
+    // Arrange
+    let host_request_ids = Arc::new(Mutex::new(Vec::new()));
+    let mut channel = MockAgentChannel::new();
+    channel.expect_run_turn().times(2).returning({
+        let host_request_ids = Arc::clone(&host_request_ids);
+
+        move |_, request, _| {
+            host_request_ids
+                .lock()
+                .expect("host request IDs")
+                .push(request.continuation.host_request_id().map(str::to_string));
+
+            Box::pin(async { Ok(successful_turn_result("finished")) })
+        }
+    });
+    let (context, db, _queue, _directory) =
+        queue_test_context(channel, VecDeque::new(), Status::InProgress).await;
+    let commands = ["first-operation", "second-operation"].map(resume_command);
+    for command in &commands {
+        db.operations()
+            .insert_session_operation(command.operation_id(), &context.session_id, command.kind())
+            .await
+            .expect("operation");
+    }
+    let host = SessionWorkerHost {
+        graph_resources: test_graph_resources(),
+        graph_wake: tokio::sync::watch::channel(0).0,
+        context,
+        message_traces: Arc::default(),
+        run_client: auto_commit_run_client(),
+        steerable_turn: Arc::default(),
+        steering_deliveries: Arc::default(),
+    };
+
+    // Act
+    for command in commands {
+        host.execute(ScheduledSessionWork::Command(
+            ScheduledSessionCommand::immediate(command),
+        ))
+        .await;
+    }
+
+    // Assert
+    assert_eq!(
+        *host_request_ids.lock().expect("host request IDs"),
+        [
+            Some("first-operation:0".to_string()),
+            Some("second-operation:0".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn chat_turn_is_steerable_only_while_it_runs() {
     // Arrange
     let steerable_turn = Arc::new(AtomicBool::new(false));

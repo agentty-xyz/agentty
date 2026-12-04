@@ -700,9 +700,12 @@ impl Session {
     /// ones.
     /// The run executes on its own task with a copy of this handle, like
     /// [`SessionTurn::start`], and owns its cancellation. Its turn joins the
-    /// session history that later runs and turns replay.
+    /// session history that later runs and turns replay. A request with a
+    /// [`RunRequest::host_id`] is idempotent like a turn with
+    /// [`SessionTurn::host_id`].
     pub fn run(&self, request: RunRequest) -> Run {
         let budget = request.ledger();
+        let host_id = request.request_id();
         let config = &self.harness.inner;
         let turn = request.into_turn(Some(&self.output), &config.tools);
         let journal = RunJournal::new(
@@ -719,9 +722,12 @@ impl Session {
         Run::new(
             ControlledTurn::new(move |control| async move {
                 let (input, options) = turn?;
+                let request = host_id
+                    .map(|host_id| session.host_request(host_id, &input, &options))
+                    .transpose()?;
 
                 Ok(session
-                    .send_observed(input, options, Some(control), None)
+                    .send_observed(input, options, Some(control), request)
                     .await?)
             }),
             journal,

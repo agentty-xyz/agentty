@@ -51,6 +51,7 @@ pub struct RunRequest {
     budget: Option<Arc<dyn BudgetLedger>>,
     comparison_base: Option<ComparisonBase>,
     generation: GenerationParams,
+    host_id: Option<String>,
     input: TurnInput,
     instructions: Option<String>,
     limits: RunLimits,
@@ -66,12 +67,32 @@ impl RunRequest {
             budget: None,
             comparison_base: None,
             generation: GenerationParams::default(),
+            host_id: None,
             input: input.into(),
             instructions: None,
             limits: RunLimits::default(),
             output: None,
             tools: None,
         }
+    }
+
+    /// Makes a [`crate::Session::run`] idempotent under a host-assigned
+    /// request ID, like [`crate::turn::SessionTurn::host_id`].
+    ///
+    /// A run that repeats the ID with the same effective request resolves to
+    /// the recorded output and report without running the model or tools: it
+    /// streams only its output and completion, and its outcome lists no
+    /// files or commands. A run
+    /// that repeats the ID of an active or stopped request, or with a
+    /// changed request, fails with the [`SessionError`] the turn reports;
+    /// a new attempt needs a new ID. Requires
+    /// [`crate::Harness::execution_identity`] or a registered model.
+    /// [`crate::Harness::run`] stores nothing a later run could repeat, so
+    /// it ignores the ID.
+    pub fn host_id(mut self, host_id: impl Into<String>) -> Self {
+        self.host_id = Some(host_id.into());
+
+        self
     }
 
     /// Bounds this run's model requests, tool calls, tokens, and wall-clock
@@ -155,6 +176,11 @@ impl RunRequest {
     /// Returns the ledger set with [`Self::budget`], if any.
     pub(crate) fn ledger(&self) -> Option<Arc<dyn BudgetLedger>> {
         self.budget.clone()
+    }
+
+    /// Returns the ID set with [`Self::host_id`], if any.
+    pub(crate) fn request_id(&self) -> Option<String> {
+        self.host_id.clone()
     }
 
     /// Resolves the input and turn options, using `default_output` and
