@@ -198,17 +198,18 @@ pub struct HeadlessReport {
     /// Questions the session still asks.
     pub questions: Vec<QuestionItem>,
     /// Tool calls the harness answered with an error instead of running, in
-    /// order, as each completed turn's report records them; empty on an
-    /// agent CLI backend.
+    /// order, as each turn's report records them; empty on an agent CLI
+    /// backend.
     pub rejected_tool_calls: Vec<Value>,
     /// Tool calls whose arguments the harness repaired before the tool read
     /// them, in order, as `{"repairs": [...], "tool": ...}` with the kinds
-    /// of repair each completed turn's report records; a repaired call the
-    /// tool still rejected is also in `rejected_tool_calls`. Empty on an
-    /// agent CLI backend.
+    /// of repair each turn's report records; a repaired call the tool still
+    /// rejected is also in `rejected_tool_calls`. Empty on an agent CLI
+    /// backend.
     pub repaired_tool_calls: Vec<Value>,
-    /// Model requests of the completed harness turns, in order; empty on an
-    /// agent CLI backend.
+    /// Model requests of the session's harness turns, in order, including
+    /// those of a turn that failed but not of one stopped while it ran;
+    /// empty on an agent CLI backend.
     pub requests: Vec<RequestSummary>,
     /// Session identifier, which the terminal opens.
     pub session_id: String,
@@ -264,18 +265,94 @@ pub struct DiffStat {
     pub files: usize,
 }
 
-/// One model request of a completed turn.
+/// One model request of a harness turn, as the turn's report records it. A
+/// figure the report does not hold is `None`, never zero.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RequestSummary {
+    /// Price of the request's usage in millionths of a US dollar, discarded
+    /// responses included; `None` when the harness priced nothing.
+    pub cost_micro_usd: Option<u64>,
+    /// Where the prices of `cost_micro_usd` came from: `built_in`, `host`,
+    /// or `endpoint` for an amount the endpoint reported it charged.
+    pub cost_pricing: Option<String>,
+    /// Tokens of each earlier response to the request that failed inside its
+    /// stream and was sent again, in order. `tokens` counts none of them.
+    pub discarded_responses: Vec<RequestTokens>,
+    /// Milliseconds the provider request took.
+    pub duration_ms: Option<u64>,
     /// Why the provider stopped generating, such as `stop`, `tool_calls`,
     /// or `length`; `None` when the request returned no completion.
     pub finish_reason: Option<String>,
+    /// Catalog id of the model the request was sent to, such as a summary
+    /// model's.
+    pub model: Option<String>,
     /// Work the request served, such as `Turn` or `ContextSummary`.
     pub purpose: Option<String>,
     /// Whether the harness rejected the output and asked again.
     pub rejected_output: bool,
+    /// Model the provider reported it answered with.
+    pub response_model: Option<String>,
     /// What the response carried, such as `ToolCall` or `Output`.
     pub response_type: Option<String>,
+    /// Tokens the provider reported for the request's response.
+    pub tokens: RequestTokens,
+}
+
+impl RequestSummary {
+    /// Reads one entry of a harness turn report's `model_requests`.
+    fn of(request: &Value) -> Self {
+        let completion = &request["completion"];
+        let discarded = completion["discarded_usage"].as_array();
+
+        Self {
+            cost_micro_usd: request["cost"]["micro_usd"].as_u64(),
+            cost_pricing: text(&request["cost"]["pricing"]),
+            discarded_responses: discarded
+                .into_iter()
+                .flatten()
+                .map(RequestTokens::of)
+                .collect(),
+            duration_ms: serde_json::from_value::<Duration>(request["duration"].clone())
+                .ok()
+                .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)),
+            finish_reason: text(&completion["finish_reason"]),
+            model: text(&request["model"]),
+            purpose: text(&request["purpose"]),
+            rejected_output: request["rejected_output"].as_bool().unwrap_or_default(),
+            response_model: text(&completion["response_model"]),
+            response_type: text(&request["response_type"]),
+            tokens: RequestTokens::of(&completion["usage"]),
+        }
+    }
+}
+
+/// Tokens a provider reported for one response; a count it did not report
+/// is `None`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct RequestTokens {
+    /// Input tokens served from the prompt cache, part of `input`.
+    pub cache_read: Option<u64>,
+    /// Input tokens written to the prompt cache, part of `input`.
+    pub cache_write: Option<u64>,
+    /// Input tokens, cache included.
+    pub input: Option<u64>,
+    /// Output tokens, reasoning included.
+    pub output: Option<u64>,
+    /// Reasoning tokens.
+    pub reasoning: Option<u64>,
+}
+
+impl RequestTokens {
+    /// Reads the usage a harness turn report records for one response.
+    fn of(usage: &Value) -> Self {
+        Self {
+            cache_read: usage["cache_hit"].as_u64(),
+            cache_write: usage["cache_write"].as_u64(),
+            input: usage["input"].as_u64(),
+            output: usage["output"].as_u64(),
+            reasoning: usage["reasoning"].as_u64(),
+        }
+    }
 }
 
 /// Tokens of a session's model work.
@@ -828,14 +905,8 @@ fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<
     let mut repaired_tool_calls = Vec::new();
     for report in reports {
         let report = serde_json::from_str::<Value>(report).unwrap_or_default();
-        for request in report["model_requests"].as_array().into_iter().flatten() {
-            requests.push(RequestSummary {
-                finish_reason: text(&request["completion"]["finish_reason"]),
-                purpose: text(&request["purpose"]),
-                rejected_output: request["rejected_output"].as_bool().unwrap_or_default(),
-                response_type: text(&request["response_type"]),
-            });
-        }
+        let model_requests = report["model_requests"].as_array().into_iter().flatten();
+        requests.extend(model_requests.map(RequestSummary::of));
         let tool_calls = report["tool_calls"].as_array().into_iter().flatten();
         rejected_tool_calls.extend(tool_calls.filter_map(rejected_tool_call));
         let repaired = report["repaired_tool_calls"]

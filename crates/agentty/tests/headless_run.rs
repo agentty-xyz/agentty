@@ -428,6 +428,10 @@ async fn a_run_streams_each_turn_and_summarizes_the_session_in_review() -> TestR
         finish_reasons,
         [json!("tool_calls"), json!("stop"), json!("stop")]
     );
+    assert_eq!(summary["requests"][0]["tokens"]["input"], 10);
+    assert_eq!(summary["requests"][1]["tokens"]["output"], 7);
+    assert_eq!(summary["requests"][1]["tokens"]["reasoning"], Value::Null);
+    assert!(summary["requests"][2]["duration_ms"].is_u64(), "{summary}");
     assert_eq!(summary["rejected_tool_calls"][0]["kind"], "ReadRejected");
     assert_eq!(summary["rejected_tool_calls"][0]["path"], "missing.txt");
     assert_eq!(
@@ -603,6 +607,88 @@ async fn a_rejected_key_fails_the_turn_and_an_overflow_cuts_it_off() -> TestResu
     let overflow_summary = summary(&overflow_summary)?;
     assert_eq!(overflow_summary["outcome"], "incomplete");
     assert_eq!(overflow_summary["failure"], "context_overflow");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_turn_lists_the_requests_it_made_before_it_failed() -> TestResult {
+    // Arrange: the turn's first request calls a tool, and the provider
+    // rejects the request that carries the tool's result.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-read""#,
+        2,
+        ResponseTemplate::new(401).set_body_json(json!({
+            "error": {"message": "Invalid API key", "type": "authentication_error"}
+        })),
+    )
+    .await;
+    respond(
+        &server,
+        "Create notes",
+        3,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call-read",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": json!({"path": "missing.txt"}).to_string()
+                        }
+                    }]
+                }
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+        })),
+    )
+    .await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Create notes",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "{stdout}");
+    let summary = summary(&json_out)?;
+    assert_eq!(
+        summary["turns"],
+        json!([{"failure": "auth", "status": "failed"}])
+    );
+    let requests = summary["requests"].as_array().expect("requests");
+    assert_eq!(requests.len(), 1, "{summary}");
+    assert_eq!(requests[0]["finish_reason"], "tool_calls");
+    assert_eq!(requests[0]["purpose"], "Turn");
+    assert_eq!(
+        requests[0]["tokens"],
+        json!({
+            "cache_read": null,
+            "cache_write": null,
+            "input": 10,
+            "output": 2,
+            "reasoning": null
+        })
+    );
+    assert_eq!(requests[0]["discarded_responses"], json!([]));
+    assert!(requests[0]["duration_ms"].is_u64(), "{summary}");
+    assert_eq!(summary["rejected_tool_calls"][0]["kind"], "ReadRejected");
 
     Ok(())
 }

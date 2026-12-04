@@ -1037,6 +1037,52 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
 }
 
 #[tokio::test]
+/// Verifies a completed review-comment turn whose session lost its review
+/// request fails before its result is persisted, and still stores the
+/// result's usage and harness report, once.
+async fn test_unlinked_review_request_keeps_the_usage_and_report_of_the_completed_turn() {
+    // Arrange
+    let (context, db, _queue, _base_dir) =
+        queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::InProgress).await;
+    let turn_result = TurnResult {
+        harness_report: Some("result-report".to_string()),
+        usage: ag_contracts::test_support::token_usage("model", 2_000, 300),
+        ..fixed_review_turn_result()
+    };
+
+    // Act
+    let error = apply_worker_turn_result(
+        &context,
+        TurnMetadata {
+            review_comment_thread_ids: vec!["thread-42".to_string()],
+            ..default_turn_metadata()
+        },
+        Ok(turn_result),
+    )
+    .await
+    .expect_err("an unlinked review request should fail the turn");
+    let rows = db
+        .usage()
+        .load_session_usage("sess1")
+        .await
+        .expect("session usage");
+    let reports = db
+        .usage()
+        .load_harness_turn_reports("sess1")
+        .await
+        .expect("session reports");
+
+    // Assert
+    assert!(error.to_string().contains("linked review request"));
+    let stored = rows
+        .iter()
+        .map(|row| (row.model.as_str(), row.input_tokens, row.output_tokens))
+        .collect::<Vec<_>>();
+    assert_eq!(stored, [("model", 2_000, 300)]);
+    assert_eq!(reports, ["result-report"]);
+}
+
+#[tokio::test]
 async fn test_create_review_request_command_waits_for_live_review_status() {
     // Arrange
     let (mut context, _db, _queue, _base_dir) =

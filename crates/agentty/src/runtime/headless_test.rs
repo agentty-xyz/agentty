@@ -14,9 +14,9 @@ use ag_session::{
 use serde_json::json;
 
 use super::{
-    CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, TokenSummary, TurnSummary,
-    agent_selection, first_option_answers, is_settled, missing_session, report_activity,
-    turn_failure, workflow_error, write_message,
+    CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, RequestSummary,
+    RequestTokens, TokenSummary, TurnSummary, agent_selection, first_option_answers, is_settled,
+    missing_session, report_activity, turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{SessionOperationRow, SessionUsageRow};
@@ -432,6 +432,179 @@ fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
             json!({"repairs": ["converted_scalar"], "tool": "read"}),
             json!({"repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"}),
         ]
+    );
+}
+
+#[test]
+fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
+    // Arrange
+    let completed = json!({
+        "model_requests": [{
+            "completion": {
+                "finish_reason": "stop",
+                "response_model": "muse-spark-1.3-20261101",
+                "usage": {
+                    "cache_hit": 900,
+                    "cache_miss": 300,
+                    "cache_write": 200,
+                    "input": 1200,
+                    "output": 80,
+                    "reasoning": 30,
+                    "total": 1280
+                }
+            },
+            "cost": {"micro_usd": 1250, "pricing": "built_in"},
+            "duration": {"secs": 2, "nanos": 345_000_000},
+            "model": "muse-spark-1.3",
+            "purpose": "Turn",
+            "rejected_output": false,
+            "response_type": "Output"
+        }],
+        "tool_calls": []
+    });
+
+    // Act
+    let (requests, ..) = report_activity(&[completed.to_string()]);
+
+    // Assert
+    assert_eq!(
+        serde_json::to_value(&requests).expect("requests serialize"),
+        json!([{
+            "cost_micro_usd": 1250,
+            "cost_pricing": "built_in",
+            "discarded_responses": [],
+            "duration_ms": 2345,
+            "finish_reason": "stop",
+            "model": "muse-spark-1.3",
+            "purpose": "Turn",
+            "rejected_output": false,
+            "response_model": "muse-spark-1.3-20261101",
+            "response_type": "Output",
+            "tokens": {
+                "cache_read": 900,
+                "cache_write": 200,
+                "input": 1200,
+                "output": 80,
+                "reasoning": 30
+            }
+        }])
+    );
+}
+
+#[test]
+fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
+    // Arrange: the report of a turn whose second request failed inside its
+    // stream after a discarded response.
+    let failed = json!({
+        "model_requests": [
+            {
+                "completion": {
+                    "finish_reason": "tool_calls",
+                    "response_model": null,
+                    "usage": {"cache_hit": null, "cache_miss": null, "input": 10, "output": 2}
+                },
+                "duration": {"secs": 0, "nanos": 5_000_000},
+                "purpose": "ContextSummary",
+                "response_type": "ToolCall"
+            },
+            {
+                "completion": {
+                    "discarded_usage": [{"input": 40, "output": 1}],
+                    "finish_reason": "stream_failure",
+                    "usage": null
+                },
+                "cost": {"micro_usd": 7, "pricing": "endpoint"},
+                "duration": {"secs": 1, "nanos": 0},
+                "model": "muse-spark-1.3",
+                "purpose": "Turn",
+                "response_type": "Output"
+            }
+        ],
+        "tool_calls": []
+    });
+
+    // Act
+    let (requests, ..) = report_activity(&[failed.to_string()]);
+
+    // Assert
+    assert_eq!(
+        serde_json::to_value(&requests).expect("requests serialize"),
+        json!([
+            {
+                "cost_micro_usd": null,
+                "cost_pricing": null,
+                "discarded_responses": [],
+                "duration_ms": 5,
+                "finish_reason": "tool_calls",
+                "model": null,
+                "purpose": "ContextSummary",
+                "rejected_output": false,
+                "response_model": null,
+                "response_type": "ToolCall",
+                "tokens": {
+                    "cache_read": null,
+                    "cache_write": null,
+                    "input": 10,
+                    "output": 2,
+                    "reasoning": null
+                }
+            },
+            {
+                "cost_micro_usd": 7,
+                "cost_pricing": "endpoint",
+                "discarded_responses": [{
+                    "cache_read": null,
+                    "cache_write": null,
+                    "input": 40,
+                    "output": 1,
+                    "reasoning": null
+                }],
+                "duration_ms": 1000,
+                "finish_reason": "stream_failure",
+                "model": "muse-spark-1.3",
+                "purpose": "Turn",
+                "rejected_output": false,
+                "response_model": null,
+                "response_type": "Output",
+                "tokens": {
+                    "cache_read": null,
+                    "cache_write": null,
+                    "input": null,
+                    "output": null,
+                    "reasoning": null
+                }
+            }
+        ])
+    );
+}
+
+#[test]
+fn a_request_without_recorded_figures_reports_them_as_missing() {
+    // Arrange: a request that returned no completion, as an older report
+    // records it, without a duration the summary can read.
+    let report = json!({
+        "model_requests": [{"completion": null, "duration": "unknown"}]
+    });
+
+    // Act
+    let (requests, ..) = report_activity(&[report.to_string()]);
+
+    // Assert
+    assert_eq!(
+        requests,
+        [RequestSummary {
+            cost_micro_usd: None,
+            cost_pricing: None,
+            discarded_responses: Vec::new(),
+            duration_ms: None,
+            finish_reason: None,
+            model: None,
+            purpose: None,
+            rejected_output: false,
+            response_model: None,
+            response_type: None,
+            tokens: RequestTokens::default(),
+        }]
     );
 }
 

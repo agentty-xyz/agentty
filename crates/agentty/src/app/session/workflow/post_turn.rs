@@ -320,6 +320,9 @@ impl TurnPersistence<'_> {
 /// [`BranchEffects::Withheld`] persists a successful response, including its
 /// questions, without auto-commit, review-comment replies, or auto-push.
 /// An automatic orchestrator turn always runs with its effects withheld.
+///
+/// A harness turn that did not complete first stores the report its backend
+/// sent while it ran, as a completed turn stores its result's.
 pub(super) async fn apply_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
@@ -329,6 +332,17 @@ pub(super) async fn apply_turn_result(
 ) -> Result<Status, SessionError> {
     let automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
     let branch_effects = super::turn::branch_effects_of(&turn_metadata, branch_effects);
+    let session_model = turn_metadata.session_agent.model();
+    // Only a backend that failed sent its report as an event; a result
+    // carries its own, which is stored with it.
+    let failed_report = turn_result.as_ref().err().and(activity.harness_report());
+    persist_unstored_report(
+        &context.db,
+        &context.session_id,
+        session_model.as_str(),
+        failed_report,
+    )
+    .await;
     let result = apply_turn_outcome(
         context,
         turn_metadata,
@@ -409,6 +423,34 @@ pub(super) async fn persist_failed_turn_usage(
         return;
     };
     persist_unstored_usage(db, session_id, UsagePurpose::Turn, usage).await;
+}
+
+/// Stores the harness `report` of a turn that failed without storing its
+/// result, under `model`, so its requests are recorded like a completed
+/// turn's: the report its backend sent as an event when the backend failed,
+/// or its result's when a later check failed. Each turn has at most one of
+/// the two, and a turn without a report stores nothing. A store failure is
+/// logged, as the turn already failed.
+pub(super) async fn persist_unstored_report(
+    db: &AppRepositories,
+    session_id: &SessionId,
+    model: &str,
+    report: Option<&str>,
+) {
+    let Some(report) = report else {
+        return;
+    };
+    if let Err(error) = db
+        .usage()
+        .record_harness_turn_report(session_id, model, report)
+        .await
+    {
+        warn!(
+            session_id = %session_id,
+            error = %error,
+            "failed to persist the harness report of a failed turn"
+        );
+    }
 }
 
 /// Stores `usage` under `purpose` for a turn that failed without storing
@@ -589,12 +631,21 @@ async fn apply_successful_turn_result(
     // Review-comment replies cite the commit the withheld effects never make.
     let review_comment_resolutions =
         if assistant_message.questions.is_empty() && branch_effects == BranchEffects::Run {
-            prepare_review_comment_resolutions(
+            let prepared = prepare_review_comment_resolutions(
                 context,
                 &turn_metadata.review_comment_thread_ids,
                 &assistant_message.review_comment_outcomes,
             )
-            .await?
+            .await;
+            match prepared {
+                Ok(resolutions) => resolutions,
+                Err(error) => {
+                    let report = harness_report.as_deref();
+                    persist_unapplied_result(context, &turn_metadata, &usage, report).await;
+
+                    return Err(error);
+                }
+            }
         } else {
             Vec::new()
         };
@@ -704,6 +755,26 @@ pub(super) async fn apply_successful_turn_effects(
         .await?;
     }
     Ok(())
+}
+
+/// Stores the `usage` and harness `report` of a completed turn whose result
+/// is not persisted because its review-comment replies could not be
+/// prepared, which no later step stores.
+async fn persist_unapplied_result(
+    context: &PostTurnContext,
+    turn_metadata: &TurnMetadata,
+    usage: &TurnUsage,
+    report: Option<&str>,
+) {
+    let session_model = turn_metadata.session_agent.model();
+    persist_unstored_usage(&context.db, &context.session_id, UsagePurpose::Turn, usage).await;
+    persist_unstored_report(
+        &context.db,
+        &context.session_id,
+        session_model.as_str(),
+        report,
+    )
+    .await;
 }
 
 /// Builds durable operations for accepted review-comment outcomes.

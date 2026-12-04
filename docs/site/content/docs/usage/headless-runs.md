@@ -71,14 +71,38 @@ next message is sent.
 `answer`, open `questions`, the `failure` kind of the last turn, each turn's status, the
 `focused_review`, token and cost totals, wall time, and the diff stat against the base
 branch. `tokens` holds `input`, `output`, and, when the backend reports them,
-`cache_read`, `cache_write`, and `reasoning`. `requests` lists the model requests of
-completed turns with their `finish_reason`, and `rejected_tool_calls` lists the tool
-calls the harness answered with an error instead of running. `repaired_tool_calls` lists
-the calls whose arguments the harness repaired before the tool read them, each with its
+`cache_read`, `cache_write`, and `reasoning`. `rejected_tool_calls` lists the tool calls
+the harness answered with an error instead of running. `repaired_tool_calls` lists the
+calls whose arguments the harness repaired before the tool read them, each with its
 `tool` and the kinds of `repairs` (`decoded_string`, `converted_scalar`, or
-`dropped_placeholder`), never the arguments. A failed turn records only its failure
-kind, not its requests.
+`dropped_placeholder`), never the arguments.
 
 Agentty reads `turns`, `requests`, `rejected_tool_calls`, and `repaired_tool_calls` from
 the harness, so they are empty on an agent CLI, where `failure` is the notice the failed
 turn left in the transcript.
+
+### Requests
+
+`requests` lists every model request of the session's turns in order, including those of
+a turn that failed. The requests of a turn that was stopped while it ran, or whose
+record Agentty could not store, are not listed, and neither is a request the provider
+rejected without a response, such as one with a rejected key. A figure the harness did
+not record is `null`, never `0`.
+
+| Field                 | Meaning                                                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `purpose`             | Work the request served: `Turn`, `ContextSummary`, or `Compaction`.                                                 |
+| `model`               | Model the request was sent to, such as a summary model.                                                             |
+| `response_model`      | Model the provider reported it answered with.                                                                       |
+| `finish_reason`       | Why the provider stopped, such as `stop`, `tool_calls`, or `length`.                                                |
+| `response_type`       | What the response carried: `ToolCall` or `Output`.                                                                  |
+| `rejected_output`     | Whether the harness rejected the output and asked again.                                                            |
+| `tokens`              | `input`, `output`, `cache_read`, `cache_write`, and `reasoning` of the response; cached tokens are part of `input`. |
+| `discarded_responses` | The same counts for each earlier response that failed mid-stream and was sent again; `tokens` leaves them out.      |
+| `duration_ms`         | Time the request took.                                                                                              |
+| `cost_micro_usd`      | Price of the request in millionths of a US dollar, discarded responses included.                                    |
+| `cost_pricing`        | Source of the price: `built_in`, `host`, or `endpoint` for an amount the endpoint charged.                          |
+
+The harness records neither a request's time to first token nor how often it was
+retried, so the summary has no such fields; `discarded_responses` shows only the retries
+that followed a response that had started.

@@ -183,6 +183,7 @@ async fn test_consume_turn_events_skips_blank_terminal_and_repeated_progress_eve
         TurnEvent::Failed("reserved".to_string()),
         TurnEvent::ThoughtDelta(" ".to_string()),
         TurnEvent::PidUpdate(Some(4242)),
+        TurnEvent::HarnessReport("{}".to_string()),
     ];
     // Fill the rest of the coalescing budget and leave one repeated thought
     // for the next consumer iteration.
@@ -205,7 +206,7 @@ async fn test_consume_turn_events_skips_blank_terminal_and_repeated_progress_eve
     );
 
     // Act: the consumer drops the last live-usage handle when it ends.
-    consume_turn_events(
+    let activity = consume_turn_events(
         event_rx,
         app_event_tx,
         "session-1".into(),
@@ -217,6 +218,7 @@ async fn test_consume_turn_events_skips_blank_terminal_and_repeated_progress_eve
     let events = std::iter::from_fn(|| app_event_rx.try_recv().ok()).collect::<Vec<_>>();
 
     // Assert
+    assert_eq!(activity.harness_report(), Some("{}"));
     assert_eq!(*child_pid.lock().expect("pid lock poisoned"), Some(4242));
     assert_eq!(
         events,
@@ -720,8 +722,9 @@ async fn test_run_channel_turn_saves_the_summary_before_a_failed_turn_notice() {
 #[tokio::test]
 /// Verifies a stopped or failed turn stores the latest cumulative usage its
 /// backend reported, such as a request cut off at its output-token limit,
-/// since no turn result carries it.
-async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
+/// since no turn result carries it, and a failed turn the harness report it
+/// sent, once; a stopped turn sends none.
+async fn test_run_channel_turn_stores_the_usage_and_report_a_failed_turn_sent() {
     for stopped in [true, false] {
         // Arrange
         let mut channel = MockAgentChannel::new();
@@ -738,12 +741,16 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
                             .send(TurnEvent::UsageUpdated(usage))
                             .expect("turn event");
                     }
+                    if stopped {
+                        return Err(AgentError::InterruptedByUser("stopped".to_string()));
+                    }
+                    events
+                        .send(TurnEvent::HarnessReport("failed-report".to_string()))
+                        .expect("turn event");
 
-                    Err(if stopped {
-                        AgentError::InterruptedByUser("stopped".to_string())
-                    } else {
-                        AgentError::Backend("model response is incomplete: max_tokens".to_string())
-                    })
+                    Err(AgentError::Backend(
+                        "model response is incomplete: max_tokens".to_string(),
+                    ))
                 })
             });
         let (context, db, _queued_messages, _directory) =
@@ -764,6 +771,11 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
             .load_session_usage(context.session_id.as_str())
             .await
             .expect("session usage");
+        let reports = db
+            .usage()
+            .load_harness_turn_reports(context.session_id.as_str())
+            .await
+            .expect("session reports");
 
         // Assert
         assert!(result.is_err(), "{result:?}");
@@ -772,6 +784,12 @@ async fn test_run_channel_turn_stores_the_usage_a_failed_turn_reported() {
             .map(|row| (row.model.as_str(), row.input_tokens, row.output_tokens))
             .collect::<Vec<_>>();
         assert_eq!(stored, [("model", 2_000, 4_196)], "{stopped}");
+        let expected_reports = if stopped {
+            Vec::new()
+        } else {
+            vec!["failed-report"]
+        };
+        assert_eq!(reports, expected_reports, "{stopped}");
     }
 }
 

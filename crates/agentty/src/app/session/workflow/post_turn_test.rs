@@ -18,8 +18,9 @@ use super::super::activity::TurnActivity;
 use super::super::worker::TurnMetadata;
 use super::{
     AutoCommitEffects, PostTurnContext, TURN_ERROR_NOTICE_MAX_CHARS, TurnEffectPolicy,
-    persist_failed_turn_usage, prepare_review_comment_resolutions, run_auto_commit,
-    start_published_branch_auto_push, truncate_turn_error_notice, validate_review_comment_outcomes,
+    persist_failed_turn_usage, persist_unstored_report, prepare_review_comment_resolutions,
+    run_auto_commit, start_published_branch_auto_push, truncate_turn_error_notice,
+    validate_review_comment_outcomes,
 };
 use crate::app::service::HarnessModels;
 use crate::app::session::SessionError;
@@ -759,6 +760,37 @@ async fn failed_turn_usage_the_store_refuses_is_logged() {
         .map(|row| row.model.as_str())
         .collect::<Vec<_>>();
     assert_eq!(stored, Vec::<&str>::new());
+}
+
+#[tokio::test]
+/// Verifies the harness report of a turn that did not complete is stored
+/// for its session, a turn without one stores nothing, and a report the
+/// store refuses, here for a session it does not hold, is only logged.
+async fn a_failed_turn_stores_the_harness_report_it_has() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    insert_review_session(&db, "session-id").await;
+    let report = r#"{"model_requests":[{"purpose":"Turn"}]}"#;
+    enable_tracing_log_fallback();
+
+    // Act
+    persist_unstored_report(&db, &"session-id".into(), "model", None).await;
+    persist_unstored_report(&db, &"session-id".into(), "model", Some(report)).await;
+    persist_unstored_report(&db, &"missing".into(), "model", Some(report)).await;
+
+    // Assert
+    let stored = db
+        .usage()
+        .load_harness_turn_reports("session-id")
+        .await
+        .expect("session reports");
+    let refused = db
+        .usage()
+        .load_harness_turn_reports("missing")
+        .await
+        .expect("missing session reports");
+    assert_eq!(stored, [report.to_string()]);
+    assert_eq!(refused, Vec::<String>::new());
 }
 
 /// Seeds an ordinary session for review-operation persistence tests.

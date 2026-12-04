@@ -1072,6 +1072,7 @@ impl SessionWorkerRebaseAssistClient {
             app_event_tx: &self.app_event_tx,
             db: &self.db,
             purpose: ag_contracts::UsagePurpose::Rebase,
+            report_model: None,
             session_id: &self.session_id,
         };
         let turn_result = turn::finish_attempt(owner, &activity, turn_result, async {

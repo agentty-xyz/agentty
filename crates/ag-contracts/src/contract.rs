@@ -464,6 +464,12 @@ pub enum TurnEvent {
     /// whose usage the backend reports while the turn runs. The final
     /// [`TurnResult::usage`] supersedes it.
     UsageUpdated(crate::TurnUsage),
+    /// Content-free JSON report of an in-process harness turn that failed, in
+    /// the format of [`TurnResult::harness_report`], which carries a
+    /// completed turn's; a turn sends one or returns the other, never both.
+    /// Sent once, after the turn's other events. A turn stopped while it ran
+    /// is dropped before its run settles, so it sends none.
+    HarnessReport(String),
     /// The turn failed with an error description.
     Failed(String),
     /// A child process PID update.
