@@ -107,7 +107,9 @@ and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`,
 what to do about failed or passed checks in `app/node_follow_up.rs`, adds fixer nodes or
 asks for reruns in `app/node_check_follow_up.rs`, marks green drafts ready for review in
 `app/node_mark_ready.rs`, links chains of them into stacks in
-`app/session/workflow/node_stack.rs`, frees the worktree of a merged one in
+`app/session/workflow/node_stack.rs`, restacks their branches, and hands a restack's
+conflicts to a fixer node, in `app/session/workflow/node_restack.rs` and
+`app/session/workflow/node_restack_fix.rs`, frees the worktree of a merged one in
 `app/session/workflow/task_worktree_integration.rs`, and decides through the stages and
 steps in `ag-session`.
 

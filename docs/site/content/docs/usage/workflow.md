@@ -879,9 +879,24 @@ branch to the same pull request, and links the pull requests above it into a sta
 again; the pull request keeps its number and its text, and its row shows the base the
 forge shows. When the forge refuses to change the base, the row and the chat say so, the
 pull request keeps its old base, and Agentty tries again the next time it publishes the
-session's branches. A branch that conflicts with the branch it moves onto stays where it
-is, with one line saying so. The merged node's worktree is removed once the merge proves
-nothing in it is missing.
+session's branches. The merged node's worktree is removed once the merge proves nothing
+in it is missing.
+
+<a id="usage-node-pull-request-restack-conflicts"></a> When a branch conflicts with the
+branch it moves onto, Agentty adds a fixer node under the node, such as
+`fix-1a2b3c4d-1-1`, and says so, such as
+`Rebasing node "ui" onto main conflicts in 1 file: node "fix-1a2b3c4d-1-1" resolves them (attempt 1 of 3)`.
+The node's worktree then holds the new base with the node's changes applied again and
+the conflict markers left in the files, and the fixer resolves them keeping both sides'
+intent; its request tells it not to commit, push, or run Git or forge commands. Nothing
+is pushed while the fixer works. Once it is done and its changes are committed with no
+conflict markers left, the branch is pushed to the same pull request, and one line says
+`Resolved the conflicts of node "ui" with main; its pull request is updated`. When the
+fixer fails, is canceled, or leaves markers or nothing to commit, the branch goes back
+to where it was and one line says the conflicts were not resolved and the pull request
+is left as it is. The fixers share the limit of three per pull request with the fixers
+of failed checks. When none is left, the graph is paused or canceled, or the session's
+graphs have no room, the branch stays where it is, with one line saying it conflicts.
 
 Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
 the chat asks for never close a pull request or merge request, change its record, or

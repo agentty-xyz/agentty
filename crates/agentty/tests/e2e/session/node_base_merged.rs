@@ -6,7 +6,10 @@
 //! forge, which took its change as one commit on `main`, and draft `#13` of
 //! node `ui` still targets `api`'s branch. The host rebases `ui` onto the
 //! forge's `main`, tells `gh` to change draft `#13`'s base to it, and pushes
-//! the rebased branch to the same draft.
+//! the rebased branch to the same draft. When the forge's merge commit also
+//! changed the file `ui` added, the rebase conflicts: the host hands the
+//! conflict to a fixer node, which resolves it, and the host then finishes
+//! the move.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -82,6 +85,15 @@ impl FakeForge {
     }
 }
 
+/// What the forge's merge commit of draft `#12` changed.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Trunk {
+    /// Only `api`'s file, so the rebase of `ui` onto it applies.
+    KeepsUi,
+    /// The file `ui` added too, so the rebase of `ui` onto it conflicts.
+    ChangesUi,
+}
+
 /// The worktree of node `node_id`.
 fn node(node_id: &str) -> TaskWorktreeId {
     TaskWorktreeId::for_node(&SESSION.into(), GRAPH, node_id)
@@ -98,7 +110,7 @@ fn node_folder(env: &BuilderEnv, node_id: &str) -> PathBuf {
 /// committed in worktrees of their own, `ui` on top of `api`, the host
 /// pushed both branches to `forge` and opened drafts `#12` and `#13`, and
 /// the forge then merged `#12` as one commit on its `main`.
-async fn seed_merged_base(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
+async fn seed_merged_base(env: &BuilderEnv, forge: &FakeForge, trunk: Trunk) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
     let bare = forge.bare();
     let bare_text = bare.to_str().ok_or("UTF-8 forge path")?;
@@ -127,7 +139,7 @@ async fn seed_merged_base(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
             &["push", "-q", bare_text, &branch],
         )?;
     }
-    merge_api_on_the_forge(env, forge, bare_text)?;
+    merge_api_on_the_forge(env, forge, bare_text, trunk)?;
     seed_open_drafts(env, (&api, &ui)).await?;
     install_fake_forge_cli(env, forge)?;
 
@@ -138,6 +150,9 @@ if [ "$1" = "update" ]; then exit 0; fi
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
 IFS= read -r prompt
 printf '%s\n' '{"type":"system","subtype":"init"}'
+case "$prompt" in
+  *'conflict markers'*) printf 'both\n' > ui.txt ;;
+esac
 printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done.\"}","usage":{"input_tokens":5,"output_tokens":9}}'
 "#,
     )
@@ -204,12 +219,21 @@ async fn complete_node(
 
 /// Makes the squash merge of draft `#12` on the forge: `main` takes `api`'s
 /// change as one commit that is not `api`'s own.
-fn merge_api_on_the_forge(env: &BuilderEnv, forge: &FakeForge, bare_text: &str) -> E2eResult {
+fn merge_api_on_the_forge(
+    env: &BuilderEnv,
+    forge: &FakeForge,
+    bare_text: &str,
+    trunk: Trunk,
+) -> E2eResult {
     let merger = forge.clone_folder();
     let merger_text = merger.to_str().ok_or("UTF-8 clone path")?;
     git_quietly(&env.workdir, &["clone", "-q", bare_text, merger_text])?;
     std::fs::write(merger.join("api.txt"), "api\n")?;
     git_quietly(&merger, &["add", "api.txt"])?;
+    if trunk == Trunk::ChangesUi {
+        std::fs::write(merger.join("ui.txt"), "trunk\n")?;
+        git_quietly(&merger, &["add", "ui.txt"])?;
+    }
     git_quietly(
         &merger,
         &[
@@ -389,7 +413,9 @@ async fn a_merged_base_moves_the_draft_above_it_onto_the_trunk() -> E2eResult {
     FeatureTest::new("a_merged_base_moves_the_draft_above_it")
         .with_git()
         .with_terminal_size(160, 40)
-        .setup(move |env| Box::pin(async move { seed_merged_base(env, &seeded).await }))
+        .setup(move |env| {
+            Box::pin(async move { seed_merged_base(env, &seeded, Trunk::KeepsUi).await })
+        })
         .run(
             move |scenario| {
                 // Act
@@ -429,6 +455,78 @@ async fn a_merged_base_moves_the_draft_above_it_onto_the_trunk() -> E2eResult {
                         assertion::assert_text_in_region(&ui, expected, &full);
                     }
                     assertion::assert_not_visible(&ui, "base set by hand");
+                    let edits = std::fs::read_to_string(checked.edit_log()).expect("edit log");
+                    assert_eq!(
+                        edits.trim(),
+                        "pr edit 13 --repo github.com/acme/repo --base main"
+                    );
+                    assert!(!checked.unexpected_log().exists());
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// A merge that conflicts with the draft above it is resolved by a fixer
+/// node: the chat says the conflict went to the node, the node's resolution
+/// is committed on the forge's `main` and pushed to the same draft, whose
+/// base becomes `main`.
+#[tokio::test]
+async fn a_conflicting_merged_base_is_resolved_by_a_fixer_node() -> E2eResult {
+    // Arrange
+    let forge = FakeForge::new()?;
+    let seeded = Arc::clone(&forge);
+    let pushed = Arc::clone(&forge);
+    let checked = Arc::clone(&forge);
+    FeatureTest::new("a_conflicting_merged_base_is_resolved_by_a_fixer_node")
+        .with_git()
+        .with_terminal_size(160, 40)
+        .setup(move |env| {
+            Box::pin(async move { seed_merged_base(env, &seeded, Trunk::ChangesUi).await })
+        })
+        .run(
+            move |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .wait_for_text("Rebasing node \"ui\" onto main conflicts in 1 file", 30000)
+                    .capture_labeled("handed", "The chat says a fixer node resolves the conflict")
+                    .wait_for_text(
+                        "Resolved the conflicts of node \"ui\" with main; its pull request is \
+                         updated",
+                        60000,
+                    )
+                    .wait_for_text("Pushed node \"ui\" again to draft #13", 30000)
+                    .step(wait_for_pushed_rebase(pushed))
+                    .capture_labeled("resolved", "The chat says the conflict was resolved")
+            },
+            move |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let handed = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(handed.cols(), handed.rows());
+                    assertion::assert_text_in_region(
+                        &handed,
+                        "resolves them (attempt 1 of 3)",
+                        &full,
+                    );
+                    let resolved = common::frame_from_capture(&report.captures[1]);
+                    let full = Region::full(resolved.cols(), resolved.rows());
+                    for expected in [
+                        "Resolved the conflicts of node \"ui\" with main",
+                        "Pushed node \"ui\" again to draft #13",
+                    ] {
+                        assertion::assert_text_in_region(&resolved, expected, &full);
+                    }
+                    let tip = checked.tip(&node("ui").branch()).expect("ui tip");
+                    let content =
+                        run_git_stdout(&checked.bare(), &["show", &format!("{tip}:ui.txt")])
+                            .expect("resolved file");
+                    assert_eq!(content.trim(), "both");
                     let edits = std::fs::read_to_string(checked.edit_log()).expect("edit log");
                     assert_eq!(
                         edits.trim(),

@@ -82,6 +82,7 @@ async fn a_publishing_run_restacks_the_top_of_a_chain_and_pushes_it_in_one_more_
 async fn a_conflicting_rebase_leaves_the_branch_and_says_so_once() {
     // Arrange: `ui` and the amended `api` change the same file.
     let (mut fixture, api, ui) = chain("shared.txt").await;
+    use_up_fixers(&fixture, &ui).await;
     let old_ui = head_of(&fixture, &ui);
     let old_base = fixture.row(&ui).await.base_commit;
     let new_api = amend_api(&fixture, &api, "shared.txt").await;
@@ -179,6 +180,7 @@ async fn a_branch_on_the_base_branch_moves_onto_its_tip_once_the_forge_reports_a
 async fn a_branch_that_conflicts_with_the_tip_of_its_base_branch_stays() {
     // Arrange: `main` moved on `origin` in the node's own file.
     let (mut fixture, api) = on_trunk().await;
+    use_up_fixers(&fixture, &api).await;
     let tip = advance_main(&fixture, "api.txt");
     let pushed = head_of(&fixture, &api);
     fixture
@@ -602,6 +604,25 @@ async fn a_restack_cut_off_before_its_rebase_is_abandoned() {
     assert!(!finished);
     let row = fixture.row(&ui).await;
     assert_eq!((row.base_commit, row.restack), (before.base_commit, None));
+}
+
+#[tokio::test]
+async fn a_restack_another_run_settled_since_it_was_listed_is_left_alone() {
+    // Arrange
+    let (fixture, _api, ui) = chain("ui.txt").await;
+    let before = fixture.row(&ui).await;
+    let git_head = head_of(&fixture, &ui);
+
+    // Act
+    let finished = SessionManager::settle_stored_restack(&fixture.services, &ui)
+        .await
+        .expect("settled");
+
+    // Assert
+    assert!(!finished);
+    assert_eq!(fixture.row(&ui).await.base_commit, before.base_commit);
+    assert_eq!(head_of(&fixture, &ui), git_head);
+    assert_eq!(fixture.written_notices(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1269,6 +1290,7 @@ async fn a_move_refused_for_a_record_without_a_forge_is_not_said() {
 async fn a_conflicting_move_onto_the_branch_a_base_merged_into_stays_and_says_so_once() {
     // Arrange: `main` took a change to the file `ui` changed.
     let (mut fixture, api, ui) = chain("shared.txt").await;
+    use_up_fixers(&fixture, &ui).await;
     let old_ui = head_of(&fixture, &ui);
     let tip = merge_api(&fixture, &api).await;
     let forge = Forge::new(api.branch(), Ok(ag_forge::ReviewRequestState::Open), Ok(()));
@@ -1516,7 +1538,9 @@ impl Forge {
 /// A publishing fixture with settled nodes `api` on `main` and `ui` on
 /// `api`'s branch, each with one commit, `ui`'s writing `ui_file`, both
 /// pushed with their drafts `#1` and `#2` open, and the notices drained.
-async fn chain(ui_file: &str) -> (Fixture, TaskWorktreeId, TaskWorktreeId) {
+pub(in crate::app::session::workflow) async fn chain(
+    ui_file: &str,
+) -> (Fixture, TaskWorktreeId, TaskWorktreeId) {
     let mut fixture = publishing(Some(true)).await;
     use_graph(
         &mut fixture,
@@ -1544,7 +1568,7 @@ async fn chain(ui_file: &str) -> (Fixture, TaskWorktreeId, TaskWorktreeId) {
 /// A publishing fixture with one settled node `api` on `main` holding one
 /// commit that writes `api.txt`, pushed with its draft `#1` open, and the
 /// notices drained.
-async fn on_trunk() -> (Fixture, TaskWorktreeId) {
+pub(in crate::app::session::workflow) async fn on_trunk() -> (Fixture, TaskWorktreeId) {
     let mut fixture = publishing(Some(true)).await;
     use_graph(
         &mut fixture,
@@ -1564,7 +1588,11 @@ async fn on_trunk() -> (Fixture, TaskWorktreeId) {
 
 /// Commits a change to `file` in `api`, publishes it, drains the notices,
 /// and returns the new head.
-async fn amend_api(fixture: &Fixture, api: &TaskWorktreeId, file: &str) -> String {
+pub(in crate::app::session::workflow) async fn amend_api(
+    fixture: &Fixture,
+    api: &TaskWorktreeId,
+    file: &str,
+) -> String {
     write_commit(fixture, api, file, "more\n", "Extend the api");
     find(fixture).await;
     let head = head_of(fixture, api);
@@ -1576,7 +1604,7 @@ async fn amend_api(fixture: &Fixture, api: &TaskWorktreeId, file: &str) -> Strin
 
 /// Commits a change to `file` on `main` in the repository, pushes it to
 /// `origin`, and returns the new tip.
-fn advance_main(fixture: &Fixture, file: &str) -> String {
+pub(in crate::app::session::workflow) fn advance_main(fixture: &Fixture, file: &str) -> String {
     std::fs::write(fixture.repository.join(file), "trunk\n").expect("file");
     fixture.git(&["add", file]);
     fixture.git(&["commit", "--quiet", "-m", "Move the trunk"]);
@@ -1599,19 +1627,40 @@ pub(in crate::app::session::workflow) fn write_commit(
     git_in(&folder, &["commit", "--quiet", "-m", message]);
 }
 
+/// Stores that every conflict fixer of `id`'s pull request was used, so a
+/// conflict goes to the user.
+pub(in crate::app::session::workflow) async fn use_up_fixers(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) {
+    let empty = ledger(fixture, id).await;
+    let used = NodeFollowUpLedger {
+        fix_attempt_count: crate::app::node_follow_up::MAX_FIX_ATTEMPTS,
+        ..empty.clone()
+    };
+    let stored = fixture
+        .services
+        .db()
+        .node_pull_requests()
+        .record_node_follow_up(id, 1, &empty, &used)
+        .await
+        .expect("ledger write");
+    assert!(stored);
+}
+
 /// Runs a restack pass of the fixture's session.
-async fn restack(fixture: &Fixture) -> bool {
+pub(in crate::app::session::workflow) async fn restack(fixture: &Fixture) -> bool {
     SessionManager::restack_node_worktrees(&fixture.services, SESSION).await
 }
 
 /// Ends the fixture's session's stored restacks.
-async fn recover(fixture: &Fixture) -> bool {
+pub(in crate::app::session::workflow) async fn recover(fixture: &Fixture) -> bool {
     SessionManager::recover_node_restacks(&fixture.services, SESSION).await
 }
 
 /// Stores the restack of `id` onto `onto_commit` of `onto_ref`, as a host
 /// that stopped right after would have left it, and returns it.
-async fn begin_by_hand(
+pub(in crate::app::session::workflow) async fn begin_by_hand(
     fixture: &Fixture,
     id: &TaskWorktreeId,
     onto_ref: &str,
@@ -1636,7 +1685,11 @@ async fn begin_by_hand(
 }
 
 /// Records the open generation 1 of `id` as `state`.
-async fn finish(fixture: &Fixture, id: &TaskWorktreeId, state: NodePullRequestState) {
+pub(in crate::app::session::workflow) async fn finish(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+    state: NodePullRequestState,
+) {
     fixture
         .services
         .db()
@@ -1661,7 +1714,10 @@ pub(in crate::app::session::workflow) async fn latest(
 }
 
 /// The follow-up ledger of `id`'s generation 1.
-async fn ledger(fixture: &Fixture, id: &TaskWorktreeId) -> NodeFollowUpLedger {
+pub(in crate::app::session::workflow) async fn ledger(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) -> NodeFollowUpLedger {
     fixture
         .services
         .db()
@@ -1676,12 +1732,18 @@ pub(in crate::app::session::workflow) fn head_of(fixture: &Fixture, id: &TaskWor
     git_in(&fixture.folder(id), &["rev-parse", "HEAD"])
 }
 
-fn parent_of(fixture: &Fixture, id: &TaskWorktreeId) -> String {
+pub(in crate::app::session::workflow) fn parent_of(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) -> String {
     git_in(&fixture.folder(id), &["rev-parse", "HEAD^"])
 }
 
 /// Whether a rebase is stopped in the worktree `id`.
-fn is_rebasing(fixture: &Fixture, id: &TaskWorktreeId) -> bool {
+pub(in crate::app::session::workflow) fn is_rebasing(
+    fixture: &Fixture,
+    id: &TaskWorktreeId,
+) -> bool {
     let git_dir = git_in(&fixture.folder(id), &["rev-parse", "--absolute-git-dir"]);
 
     Path::new(&git_dir).join("rebase-merge").exists()
@@ -1818,6 +1880,24 @@ pub(in crate::app::session::workflow) fn real_git(instead: &[&str]) -> ag_git::M
         git.expect_is_ancestor()
             .returning(|folder, ancestor, descendant| {
                 RealGitClient.is_ancestor(folder, ancestor, descendant)
+            });
+    }
+    if real("reset_to_commit") {
+        git.expect_reset_to_commit()
+            .returning(|folder, branch, commit| {
+                RealGitClient.reset_to_commit(folder, branch, commit)
+            });
+    }
+    if real("apply_commit_uncommitted") {
+        git.expect_apply_commit_uncommitted()
+            .returning(|folder, base, commit| {
+                RealGitClient.apply_commit_uncommitted(folder, base, commit)
+            });
+    }
+    if real("list_conflict_marker_files") {
+        git.expect_list_conflict_marker_files()
+            .returning(|folder, base, head| {
+                RealGitClient.list_conflict_marker_files(folder, base, head)
             });
     }
 

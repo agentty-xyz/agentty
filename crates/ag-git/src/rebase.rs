@@ -8,12 +8,12 @@ use std::process::Output;
 use std::time::Duration;
 
 use super::error::GitError;
-use super::publish::{check_object_id, is_ancestor};
+use super::publish::{check_name, check_object_id, is_ancestor};
 use super::repo::{
     command_output_detail, resolve_git_dir, run_git_command_output_sync,
     run_git_command_output_with_env_sync, run_git_command_sync, spawn_blocking_in_context,
 };
-use super::sync::{head_hash, refuse_embedded_gitlink_repositories};
+use super::sync::{head_hash, is_worktree_clean, refuse_embedded_gitlink_repositories};
 use crate::{Sleeper, ThreadSleeper};
 
 /// Allow five seconds of waiting for an in-flight index writer to finish.
@@ -228,6 +228,172 @@ pub(crate) async fn rebase_onto_start(
         run_rebase_step(&repo_path, &rebase_args, "git rebase --onto", |detail| {
             format!("Failed to rebase onto {new_base}: {detail}.")
         })
+    })
+    .await?
+}
+
+/// Applies what `commit` changed since `from_base` to the checked-out commit,
+/// leaving it uncommitted in the worktree, and returns the files whose
+/// changes conflict with it.
+///
+/// The three-way merge has `from_base` as its base, the checked-out commit as
+/// one side and `commit` as the other, as for `git read-tree -m`, so every
+/// commit between `from_base` and `commit` is applied at once. It merges file
+/// by file, finding no renames, and runs on any Git version. A file that
+/// conflicts as text holds Git's conflict markers in its worktree content, and
+/// one that changed on one side and was deleted or is binary on the other
+/// holds one side whole, with none; a file that merges cleanly holds the
+/// merged content. Nothing is staged, so
+/// the index is the checked-out commit's and the new files are untracked.
+///
+/// # Arguments
+/// * `repo_path` - Path to the git repository or worktree, which is clean
+/// * `from_base` - Full object ID of the commit the changes are measured from
+/// * `commit` - Full object ID of the commit whose changes are applied
+///
+/// # Returns
+/// The paths that conflict, empty when the changes applied cleanly.
+///
+/// # Errors
+/// Returns a [`GitError`] before any change for a commit that is no full
+/// object ID and a worktree that is not clean, and when Git cannot merge, such
+/// as for a commit the repository does not have.
+pub(crate) async fn apply_commit_uncommitted(
+    repo_path: PathBuf,
+    from_base: String,
+    commit: String,
+) -> Result<Vec<String>, GitError> {
+    check_object_id(&from_base)?;
+    check_object_id(&commit)?;
+    if !is_worktree_clean(repo_path.clone()).await? {
+        return Err(GitError::CommandFailed {
+            command: "git status".to_string(),
+            stderr: format!("The worktree is not clean: applying {commit} would mix its changes."),
+        });
+    }
+
+    spawn_blocking_in_context(move || {
+        refuse_embedded_gitlink_repositories(&repo_path)?;
+        run_git_command_sync(
+            &repo_path,
+            &[
+                "read-tree",
+                "-m",
+                "-u",
+                "--aggressive",
+                from_base.as_str(),
+                "HEAD",
+                commit.as_str(),
+            ],
+            &format!("Failed to apply {commit}"),
+        )?;
+        // Exit status 1 only says that a file conflicts, which the unmerged
+        // paths below report; a merge that could not run leaves them
+        // unmerged too.
+        run_git_command_output_sync(
+            &repo_path,
+            &["merge-index", "-o", "git-merge-one-file", "-a"],
+        )?;
+        let conflicted = run_git_command_sync(
+            &repo_path,
+            &["diff", "--name-only", "--diff-filter=U", "-z"],
+            "Failed to list the conflicting files",
+        )?;
+        run_git_command_sync(
+            &repo_path,
+            &["reset", "--quiet"],
+            "Failed to leave the applied changes uncommitted",
+        )?;
+
+        Ok(conflicted
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(ToString::to_string)
+            .collect())
+    })
+    .await?
+}
+
+/// Checks out `branch` at `commit`, whatever the worktree has checked out
+/// now, and discards everything in the worktree that is not in it: the
+/// changes of tracked files and the files Git does not track, though not
+/// those it ignores. Only `branch` moves, never a detached head or another
+/// branch the worktree was left on.
+///
+/// # Errors
+/// Returns a [`GitError`] before any change for a commit that is no full
+/// object ID and a branch name Git could read as an option, and when Git
+/// cannot check the branch out or clean the worktree.
+pub(crate) async fn reset_to_commit(
+    repo_path: PathBuf,
+    branch: String,
+    commit: String,
+) -> Result<(), GitError> {
+    check_object_id(&commit)?;
+    check_name("branch", &branch)?;
+
+    spawn_blocking_in_context(move || {
+        run_git_command_sync(
+            &repo_path,
+            &[
+                "checkout",
+                "--force",
+                "--quiet",
+                "-B",
+                branch.as_str(),
+                commit.as_str(),
+            ],
+            "Failed to reset the worktree",
+        )?;
+        run_git_command_sync(
+            &repo_path,
+            &["clean", "-f", "-d", "--quiet"],
+            "Failed to remove the untracked files",
+        )?;
+
+        Ok(())
+    })
+    .await?
+}
+
+/// Lists the files that `head` changes since `base` by adding or removing a
+/// line that starts with a conflict marker, `<<<<<<<` or `>>>>>>>`: the
+/// files in which a resolution left markers, or that legitimately hold them.
+/// No textconv or external diff program runs.
+///
+/// # Errors
+/// Returns a [`GitError`] for a commit that is no full object ID and when
+/// Git cannot compare the commits.
+pub(crate) async fn list_conflict_marker_files(
+    repo_path: PathBuf,
+    base: String,
+    head: String,
+) -> Result<Vec<String>, GitError> {
+    check_object_id(&base)?;
+    check_object_id(&head)?;
+
+    spawn_blocking_in_context(move || {
+        let names = run_git_command_sync(
+            &repo_path,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--text",
+                "--name-only",
+                "-z",
+                "-G^(<{7,}|>{7,})([[:space:]]|$)",
+                base.as_str(),
+                head.as_str(),
+            ],
+            "Failed to search for conflict markers",
+        )?;
+
+        Ok(names
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(ToString::to_string)
+            .collect())
     })
     .await?
 }

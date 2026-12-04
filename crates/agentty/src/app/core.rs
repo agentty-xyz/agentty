@@ -9,7 +9,9 @@ mod event;
 mod new;
 mod state;
 
-pub(crate) use event::{AppEvent, AppRuntimeEvent, DirectiveBatch, ReviewRequestStatusUpdate};
+pub(crate) use event::{
+    AppEvent, AppRuntimeEvent, DirectiveBatch, NodeRestackFixer, ReviewRequestStatusUpdate,
+};
 #[cfg(test)]
 #[path = "core_test_support_test.rs"]
 pub(crate) mod test_support;

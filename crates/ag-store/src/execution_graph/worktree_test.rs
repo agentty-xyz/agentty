@@ -89,6 +89,7 @@ fn unclaimed_nodes_say_why_they_wait() {
         reserve("api", "main"),
         WorktreeAdmission::AwaitingOwner,
         WorktreeAdmission::Removing,
+        WorktreeAdmission::Restacking,
         WorktreeAdmission::Limit { used: 10 },
         WorktreeAdmission::Conflict("taken".into()),
     ];
@@ -104,6 +105,7 @@ fn unclaimed_nodes_say_why_they_wait() {
             (true, None),
             (true, None),
             (false, Some(GraphBlockedReason::AwaitingParentWorktree)),
+            (false, Some(GraphBlockedReason::EnvironmentBusy)),
             (false, Some(GraphBlockedReason::EnvironmentBusy)),
             (
                 false,
@@ -269,4 +271,93 @@ fn only_work_in_a_task_worktree_or_of_an_unknown_node_uses_it() {
 
     // Assert
     assert_eq!(uses, [false, true, false, true]);
+}
+
+#[tokio::test]
+async fn a_restacking_worktree_admits_only_its_fixer() {
+    // Arrange
+    let database = task_database_fixture().await;
+    let owner = standalone("api");
+    let id = worktree("api");
+    let mut fixer = depends(standalone("fix-api-1-1"), "api");
+    fixer.id = ag_session::fixer_node_id(&id, 1, 1);
+    fixer.parent_id = Some("api".into());
+    fixer.env_id = EnvId::TaskWorktree(id.clone());
+    let mut sibling = depends(standalone("review"), "api");
+    sibling.parent_id = Some("api".into());
+    sibling.env_id = EnvId::TaskWorktree(id.clone());
+    let graph = graph(vec![owner, fixer.clone(), sibling]);
+    let worktrees = database.task_worktrees();
+    worktrees
+        .reserve_task_worktree(
+            &id,
+            &TaskWorktreeOwner {
+                graph_id: "graph".into(),
+                node_id: "api".into(),
+            },
+            "main",
+        )
+        .await
+        .expect("reservation");
+    worktrees
+        .fix_task_worktree_base(&id, "old-base")
+        .await
+        .expect("base");
+    worktrees
+        .mark_task_worktree_ready(&id)
+        .await
+        .expect("ready");
+    let before = [
+        admission(&database, &graph, "api").await,
+        admission(&database, &graph, "review").await,
+    ];
+
+    // Act
+    let restack = ag_store_restack("head", "main", "old-base");
+    let begun = worktrees
+        .begin_task_worktree_restack(&id, &restack, "wt/below", "new-base")
+        .await
+        .expect("restack");
+    let during = [
+        admission(&database, &graph, "api").await,
+        admission(&database, &graph, &fixer.id).await,
+        admission(&database, &graph, "review").await,
+    ];
+    worktrees
+        .finish_task_worktree_restack(&id)
+        .await
+        .expect("finished");
+    let after = admission(&database, &graph, "review").await;
+
+    // Assert
+    assert_eq!(before, [WorktreeAdmission::Ready, WorktreeAdmission::Ready]);
+    assert!(begun);
+    assert_eq!(
+        during,
+        [
+            WorktreeAdmission::Restacking,
+            WorktreeAdmission::Ready,
+            WorktreeAdmission::Restacking
+        ]
+    );
+    assert_eq!(after, WorktreeAdmission::Ready);
+    assert!(!WorktreeAdmission::Restacking.lets_claim_proceed());
+    assert_eq!(
+        WorktreeAdmission::Restacking.blocked_reason(),
+        Some(GraphBlockedReason::EnvironmentBusy)
+    );
+}
+
+/// The restack of a worktree whose branch held `from_commit` on `base_ref`
+/// at `base_commit`.
+fn ag_store_restack(
+    from_commit: &str,
+    base_ref: &str,
+    base_commit: &str,
+) -> crate::task_worktree::TaskWorktreeRestack {
+    crate::task_worktree::TaskWorktreeRestack {
+        from_base_commit: base_commit.into(),
+        from_base_ref: base_ref.into(),
+        from_commit: from_commit.into(),
+    }
 }

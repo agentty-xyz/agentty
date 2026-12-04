@@ -447,6 +447,13 @@ impl Fixture {
             .collect()
     }
 
+    /// Drains every event the services handed the reducer so far.
+    pub(in crate::app::session::workflow) fn take_events(&self) -> Vec<crate::app::AppEvent> {
+        let mut events = self.events.lock().expect("events");
+
+        std::iter::from_fn(|| events.try_recv().ok()).collect()
+    }
+
     /// Waits, without the wall clock, until the services report the session
     /// updated, dropping the events before it.
     pub(in crate::app::session::workflow) async fn session_updated(&self) {

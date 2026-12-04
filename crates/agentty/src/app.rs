@@ -87,7 +87,7 @@ pub(crate) mod trajectory;
 mod view;
 
 pub use core::{AGENTTY_HARNESS_DIR, AGENTTY_WT_DIR, App, UpdateStatus};
-pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch};
+pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch, NodeRestackFixer};
 
 pub use error::AppError;
 pub(crate) use graph_activity::is_graph_lease_kind;

@@ -2,12 +2,16 @@
 //! restack a crash interrupted finishes, is abandoned, or is stuck.
 
 use super::{
-    RESTACK_CONFLICT_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase, RestackCause, RestackFacts,
-    RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks,
-    recover_restack, restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
-    retargeted_key,
+    RESTACK_CONFLICT_KEY_PREFIX, RESTACK_FIX_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase,
+    RestackCause, RestackFacts, RestackFixFacts, RestackFixHead, RestackFixOutcome, RestackFixer,
+    RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts, fixer_node_id, is_fixer_node,
+    plan_restacks, recover_restack, restack_conflict_key, restack_conflict_wording,
+    restack_fix_failed_wording, restack_fix_finished_wording, restack_fix_key,
+    restack_fix_stalled_wording, restack_fix_started_wording, restack_stuck_wording,
+    retargeted_key, settle_restack_fix,
 };
-use crate::TaskWorktreeId;
+use crate::test_support::graph_node;
+use crate::{EnvId, TaskWorktreeId};
 
 /// The worktree `id` of session `s`.
 fn worktree(id: &str) -> TaskWorktreeId {
@@ -544,5 +548,202 @@ fn the_wordings_name_the_node_the_base_and_the_files() {
         stuck,
         "Could not finish rebasing node \"ui\" onto main: its branch holds neither its old commit \
          nor one on the new base. Its worktree is kept until the branch is back on one of them."
+    );
+}
+
+#[test]
+fn a_fix_key_names_the_onto_commit_under_its_own_prefix() {
+    // Act
+    let key = restack_fix_key("abc");
+
+    // Assert
+    assert_eq!(key, "restack-fix:abc");
+    assert!(key.starts_with(RESTACK_FIX_KEY_PREFIX));
+    assert!(!key.starts_with(RESTACK_CONFLICT_KEY_PREFIX));
+}
+
+#[test]
+fn a_fixer_identity_keeps_eight_characters_of_the_worktree() {
+    // Arrange
+    let long = worktree("0123456789abcdef");
+
+    // Act
+    let id = fixer_node_id(&long, 2, 3);
+
+    // Assert
+    assert_eq!(id, "fix-01234567-2-3");
+    assert_eq!(fixer_node_id(&worktree("ui"), 1, 1), "fix-ui-1-1");
+}
+
+#[test]
+fn a_fixer_is_a_child_working_in_the_worktree_under_a_fixer_identity() {
+    // Arrange
+    let ui = worktree("ui");
+    let child = |id: &str, parent: Option<&str>, env: EnvId| {
+        let mut node = graph_node(id, "s");
+        node.env_id = env;
+        node.parent_id = parent.map(Into::into);
+
+        node
+    };
+    let cases = [
+        (
+            child("fix-ui-1-1", Some("ui"), EnvId::TaskWorktree(ui.clone())),
+            true,
+        ),
+        (
+            child("fix-ui-2-3", Some("ui"), EnvId::TaskWorktree(ui.clone())),
+            true,
+        ),
+        (
+            child("fix-ui-1-1", None, EnvId::TaskWorktree(ui.clone())),
+            false,
+        ),
+        (
+            child(
+                "fix-ui-1-1",
+                Some("ui"),
+                EnvId::TaskWorktree(worktree("api")),
+            ),
+            false,
+        ),
+        (
+            child("fix-ui-1-1", Some("ui"), EnvId::SessionWorktree("s".into())),
+            false,
+        ),
+        (
+            child("write-ui", Some("ui"), EnvId::TaskWorktree(ui.clone())),
+            false,
+        ),
+        (
+            child("fix-api-1-1", Some("ui"), EnvId::TaskWorktree(ui.clone())),
+            false,
+        ),
+    ];
+
+    for (node, expected) in cases {
+        // Act
+        let is_fixer = is_fixer_node(&ui, &node);
+
+        // Assert
+        assert_eq!(is_fixer, expected, "{} in {:?}", node.id, node.env_id);
+    }
+}
+
+/// A fixer that settled and left a commit on the new base.
+fn resolved() -> RestackFixFacts {
+    RestackFixFacts {
+        fixer: RestackFixer::Settled,
+        has_conflict_markers: false,
+        head: RestackFixHead::Ahead,
+        is_dirty: false,
+    }
+}
+
+#[test]
+fn a_restack_with_a_settled_fixer_that_committed_cleanly_finishes() {
+    // Act
+    let outcome = settle_restack_fix(&resolved());
+
+    // Assert
+    assert_eq!(outcome, RestackFixOutcome::Finish);
+}
+
+#[test]
+fn a_restack_waits_while_the_fixer_has_not_settled() {
+    // Arrange
+    let facts = RestackFixFacts {
+        fixer: RestackFixer::Working,
+        head: RestackFixHead::AtBase,
+        is_dirty: true,
+        ..resolved()
+    };
+
+    // Act
+    let outcome = settle_restack_fix(&facts);
+
+    // Assert
+    assert_eq!(outcome, RestackFixOutcome::Wait);
+}
+
+#[test]
+fn a_restack_without_a_fixer_in_the_graph_is_abandoned_whatever_else_holds() {
+    // Arrange
+    let facts = RestackFixFacts {
+        fixer: RestackFixer::Missing,
+        ..resolved()
+    };
+
+    // Act
+    let outcome = settle_restack_fix(&facts);
+
+    // Assert
+    assert_eq!(outcome, RestackFixOutcome::Abandon);
+}
+
+#[test]
+fn a_settled_fixer_that_left_no_clean_commit_on_the_new_base_abandons() {
+    // Arrange
+    let cases = [
+        RestackFixFacts {
+            is_dirty: true,
+            ..resolved()
+        },
+        RestackFixFacts {
+            head: RestackFixHead::AtBase,
+            ..resolved()
+        },
+        RestackFixFacts {
+            head: RestackFixHead::Away,
+            ..resolved()
+        },
+        RestackFixFacts {
+            has_conflict_markers: true,
+            ..resolved()
+        },
+    ];
+
+    for facts in cases {
+        // Act
+        let outcome = settle_restack_fix(&facts);
+
+        // Assert
+        assert_eq!(outcome, RestackFixOutcome::Abandon, "{facts:?}");
+    }
+}
+
+#[test]
+fn the_fix_wordings_name_the_node_the_base_the_fixer_and_the_attempt() {
+    // Act
+    let one = restack_fix_started_wording("ui", "main", 1, "fix-ui-1-1", (1, 3));
+    let two = restack_fix_started_wording("ui", "wt/api", 2, "fix-ui-1-2", (2, 3));
+    let stalled = restack_fix_stalled_wording("ui", "fix-ui-1-1", "the graph is paused");
+    let finished = restack_fix_finished_wording("ui", "main");
+    let failed = restack_fix_failed_wording("ui", "main");
+
+    // Assert
+    assert_eq!(
+        one,
+        "Rebasing node \"ui\" onto main conflicts in 1 file: node \"fix-ui-1-1\" resolves them \
+         (attempt 1 of 3)"
+    );
+    assert_eq!(
+        two,
+        "Rebasing node \"ui\" onto wt/api conflicts in 2 files: node \"fix-ui-1-2\" resolves them \
+         (attempt 2 of 3)"
+    );
+    assert_eq!(
+        stalled,
+        "Node \"fix-ui-1-1\" resolves the conflicts of node \"ui\", but its graph could not run \
+         it: the graph is paused; resume the graph to run it"
+    );
+    assert_eq!(
+        finished,
+        "Resolved the conflicts of node \"ui\" with main; its pull request is updated"
+    );
+    assert_eq!(
+        failed,
+        "Could not rebase node \"ui\" onto main: its conflicts were not resolved. Its pull \
+         request is left as it is."
     );
 }

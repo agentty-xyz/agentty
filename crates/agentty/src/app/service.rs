@@ -734,6 +734,7 @@ impl AppServices {
             AppEvent::PublishedBranchSyncUpdated { .. } => "PublishedBranchSyncUpdated",
             AppEvent::ReviewRequestStatusUpdated { .. } => "ReviewRequestStatusUpdated",
             AppEvent::NodePullRequestPolled { .. } => "NodePullRequestPolled",
+            AppEvent::NodeRestackFixerAdded(_) => "NodeRestackFixerAdded",
             AppEvent::ReviewWatchRerunFinished { .. } => "ReviewWatchRerunFinished",
             AppEvent::ReviewRequestMergeCompleted { .. } => "ReviewRequestMergeCompleted",
         }
