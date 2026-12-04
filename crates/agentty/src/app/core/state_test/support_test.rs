@@ -411,6 +411,37 @@ pub(super) async fn wait_for_app_condition(app: &mut App, condition: impl Fn(&Ap
     .expect("timed out waiting for app condition");
 }
 
+/// Reads app events until one satisfies `is_wanted` and returns it, skipping
+/// the unrelated events that background work emits in any order, or fails
+/// the test when none arrives within one overall deadline.
+pub(super) async fn wait_for_app_event(
+    app: &mut App,
+    is_wanted: impl Fn(&AppEvent) -> bool,
+) -> AppEvent {
+    let mut skipped_events = Vec::new();
+    let found = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let app_event = app
+                .next_app_event()
+                .await
+                .expect("app event channel should remain open");
+            if is_wanted(&app_event) {
+                return app_event;
+            }
+
+            skipped_events.push(app_event);
+        }
+    })
+    .await;
+
+    assert!(
+        found.is_ok(),
+        "expected app event never arrived among {skipped_events:?}"
+    );
+
+    found.expect("the wait for the app event was checked")
+}
+
 /// Replaces the app-level git dependencies with one caller-provided mock.
 pub(in crate::app::core) fn install_mock_git_client(
     app: &mut App,

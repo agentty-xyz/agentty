@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use app::sync;
 use tempfile::tempdir;
@@ -13,7 +12,7 @@ use tempfile::tempdir;
 use super::super::{App, UpdateStatus};
 use super::support::{
     install_mock_git_client, known_session_diff_stats, test_turn_applied_state,
-    wait_for_app_condition,
+    wait_for_app_condition, wait_for_app_event,
 };
 use crate::app;
 use crate::app::core::event::{AppEvent, AppEventBatch};
@@ -607,6 +606,22 @@ async fn apply_app_events_refresh_git_status_requests_orchestrator_refresh() {
     )
     .await
     .expect("failed to build test app");
+    assert!(
+        app.services
+            .db()
+            .projects()
+            .replace_project_remote(
+                app.active_project_id(),
+                None,
+                &crate::app::remote_confirmation::stored_addresses(
+                    &crate::test_support::test_origin()
+                ),
+                1_700_000_000,
+            )
+            .await
+            .expect("confirmed remote"),
+        "the project should confirm the origin its git status refresh fetches"
+    );
     let mut mock_git_client = ag_git::MockGitClient::new();
     mock_git_client
         .expect_find_git_repo_root()
@@ -635,36 +650,26 @@ async fn apply_app_events_refresh_git_status_requests_orchestrator_refresh() {
 
     // Act
     app.apply_app_events(AppEvent::RefreshGitStatus).await;
-    let mut observed_events = vec![
-        tokio::time::timeout(Duration::from_secs(1), app.next_app_event())
-            .await
-            .expect("first app event should arrive")
-            .expect("app event channel should remain open"),
-    ];
-    if !observed_events
-        .iter()
-        .any(|event| matches!(event, AppEvent::GitStatusUpdated { .. }))
-    {
-        let next_event = tokio::time::timeout(Duration::from_secs(1), app.next_app_event()).await;
-        assert!(
-            next_event.is_ok(),
-            "git status refresh event should arrive after observed events: {observed_events:?}"
-        );
-        let next_event = next_event
-            .expect("git status refresh timeout should be checked")
-            .expect("app event channel should remain open");
-        observed_events.push(next_event);
-    }
+    let git_status_event = wait_for_app_event(&mut app, |event| {
+        matches!(
+            event,
+            AppEvent::GitStatusUpdated {
+                status: Some((2, 1)),
+                ..
+            }
+        )
+    })
+    .await;
 
     // Assert
-    assert!(
-        observed_events.contains(&AppEvent::GitStatusUpdated {
+    assert_eq!(
+        git_status_event,
+        AppEvent::GitStatusUpdated {
             generation: app.sync_handle.current_generation(),
             project_id: app.active_project_id(),
             session_statuses: HashMap::new(),
             status: Some((2, 1)),
-        }),
-        "expected git status update among observed events: {observed_events:?}"
+        }
     );
 }
 
