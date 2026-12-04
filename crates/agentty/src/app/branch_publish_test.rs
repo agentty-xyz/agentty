@@ -428,7 +428,7 @@ async fn push_session_branch_to_remote_with_mock(
 }
 
 #[tokio::test]
-async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
+async fn review_request_remote_resolves_the_recorded_remote() {
     // Arrange
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let branch_publish_session = BranchPublishTaskSession {
@@ -454,7 +454,6 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
         .withf(|repo_url| repo_url == "https://gitlab.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: forge::ForgeKind::GitLab,
                 host: "gitlab.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -474,7 +473,6 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
     .expect("remote should resolve");
 
     // Assert
-    assert_eq!(remote.command_working_directory, Some(session_folder));
     assert_eq!(remote.forge_kind, forge::ForgeKind::GitLab);
 }
 

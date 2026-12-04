@@ -366,7 +366,6 @@ impl ReviewRequestMergeTask {
         };
         let remote = match review_request_remote(
             (&self.db, self.session_id.as_str()),
-            self.folder.clone(),
             Some(&self.linked_review_request),
             self.review_request_client.as_ref(),
         )

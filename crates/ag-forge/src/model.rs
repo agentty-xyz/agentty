@@ -3,7 +3,6 @@
 use std::fmt;
 use std::fmt::Write as _;
 use std::future::Future;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::str::FromStr;
 
@@ -239,9 +238,6 @@ pub type ForgeFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// Normalized repository remote metadata for one supported forge.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ForgeRemote {
-    /// Repository worktree used when forge CLI commands need local git
-    /// context.
-    pub command_working_directory: Option<PathBuf>,
     /// Forge family inferred from the repository remote.
     pub forge_kind: ForgeKind,
     /// Forge hostname used for browser and API calls.
@@ -260,15 +256,6 @@ pub struct ForgeRemote {
 }
 
 impl ForgeRemote {
-    /// Returns one remote copy that runs forge CLI commands from
-    /// `working_directory`.
-    #[must_use]
-    pub fn with_command_working_directory(mut self, working_directory: PathBuf) -> Self {
-        self.command_working_directory = Some(working_directory);
-
-        self
-    }
-
     /// Returns the `<namespace>/<project>` path used by forge CLIs and URLs.
     pub fn project_path(&self) -> String {
         format!("{}/{}", self.namespace, self.project)

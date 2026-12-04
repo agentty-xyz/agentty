@@ -16,7 +16,7 @@ use testty::region::Region;
 use super::fixture::{
     E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_project_settings,
     seed_rebase_transcript_session_with_delay, seed_review_description_provider,
-    seed_running_stop_session,
+    seed_running_stop_session, write_forge_stand_in,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate, SessionSeed};
@@ -368,7 +368,7 @@ exec '{}' "$@"
     std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o750))?;
 
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 marker_path="${0}.created"

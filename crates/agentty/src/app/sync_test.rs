@@ -1684,9 +1684,8 @@ fn sync_task_result_from_open_summary_maps_open_outcome() {
 
 #[tokio::test]
 /// Verifies refresh requests act on the repository the session's recorded
-/// remote names, never reading the worktree's configuration, and inherit
-/// the session worktree directory as the forge CLI's.
-async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
+/// remote names, never reading the worktree's configuration.
+async fn sync_review_request_status_acts_on_the_recorded_remote() {
     // Arrange
     let folder = PathBuf::from("/tmp/session-worktree");
     let linked = crate::domain::session::ReviewRequest {
@@ -1694,7 +1693,6 @@ async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
         summary: test_review_request_summary("#42", ReviewRequestState::Open),
     };
     let expected_remote = ag_forge::ForgeRemote {
-        command_working_directory: Some(folder.clone()),
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -1716,7 +1714,6 @@ async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
         .withf(|repo_url| repo_url == "https://github.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(ag_forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -1777,7 +1774,6 @@ async fn sync_review_request_status_falls_back_to_linked_web_url() {
         },
     };
     let expected_remote = ag_forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

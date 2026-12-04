@@ -9,6 +9,7 @@ mod graph_proposal;
 mod harness;
 mod lifecycle;
 mod model;
+mod node_check_fixer;
 mod output;
 mod prompt;
 mod provider;

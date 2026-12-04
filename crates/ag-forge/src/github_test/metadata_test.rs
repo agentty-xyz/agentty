@@ -173,18 +173,15 @@ fn edit_metadata_command_can_update_only_title() {
     // Assert
     assert_eq!(
         command,
-        GitHubReviewRequestAdapter::github_command(
-            &remote,
-            vec![
-                "pr".to_string(),
-                "edit".to_string(),
-                "42".to_string(),
-                "--repo".to_string(),
-                remote.project_path(),
-                "--title".to_string(),
-                "Manual-safe title".to_string(),
-            ],
-        )
+        GitHubReviewRequestAdapter::github_command(vec![
+            "pr".to_string(),
+            "edit".to_string(),
+            "42".to_string(),
+            "--repo".to_string(),
+            remote.project_path(),
+            "--title".to_string(),
+            "Manual-safe title".to_string(),
+        ],)
     );
 }
 
@@ -203,17 +200,14 @@ fn edit_metadata_command_can_update_only_body() {
     // Assert
     assert_eq!(
         command,
-        GitHubReviewRequestAdapter::github_command(
-            &remote,
-            vec![
-                "pr".to_string(),
-                "edit".to_string(),
-                "42".to_string(),
-                "--repo".to_string(),
-                remote.project_path(),
-                "--body".to_string(),
-                "Manual-safe body".to_string(),
-            ],
-        )
+        GitHubReviewRequestAdapter::github_command(vec![
+            "pr".to_string(),
+            "edit".to_string(),
+            "42".to_string(),
+            "--repo".to_string(),
+            remote.project_path(),
+            "--body".to_string(),
+            "Manual-safe body".to_string(),
+        ],)
     );
 }

@@ -21,10 +21,10 @@ use testty::journey::Journey;
 use testty::region::Region;
 use testty::step::Step;
 
-use super::fixture::{E2eResult, run_git};
+use super::fixture::{E2eResult, run_git, write_forge_stand_in};
 use crate::common::{self, BuilderEnv, FeatureTest, ReleaseGate, SessionSeed};
 
-const SESSION: &str = "graph-ui-session";
+pub(super) const SESSION: &str = "graph-ui-session";
 
 async fn seed_graph(env: &BuilderEnv, agent: AgentSelection) -> E2eResult {
     std::fs::create_dir_all(env.agentty_root.join("wt").join("graph-ui"))?;
@@ -591,7 +591,7 @@ fn wait_for_running_readers(markers: std::path::PathBuf) -> Step {
 }
 
 /// Seeds the Claude session whose `wt/graph-ui` worktree graph turns run in.
-async fn seed_claude_worktree_session(
+pub(super) async fn seed_claude_worktree_session(
     env: &BuilderEnv,
 ) -> Result<Database, Box<dyn std::error::Error>> {
     let workspace = env.agentty_root.join("wt").join("graph-ui");
@@ -624,7 +624,7 @@ async fn seed_claude_worktree_session(
 }
 
 /// Installs `script` as the `claude` provider executable.
-fn install_claude_stub(env: &BuilderEnv, script: &str) -> E2eResult {
+pub(super) fn install_claude_stub(env: &BuilderEnv, script: &str) -> E2eResult {
     let executable = env.stub_bin.join("claude");
     std::fs::write(&executable, script)?;
     std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o750))?;
@@ -1853,7 +1853,10 @@ async fn keep_full_worktrees(env: &BuilderEnv, database: &Database) -> E2eResult
 
 /// One-revision graph `graph_id` of independent top-level writers, each in
 /// its own task worktree, whose host effects commit there.
-fn standalone_graph(graph_id: &str, node_ids: &[&str]) -> Result<ExecutionGraph, String> {
+pub(super) fn standalone_graph(
+    graph_id: &str,
+    node_ids: &[&str],
+) -> Result<ExecutionGraph, String> {
     let definition =
         AgentDefinition::bundled("implementer").ok_or("Bundled implementer missing")?;
     let agent = AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeHaiku55);
@@ -1883,7 +1886,10 @@ fn standalone_graph(graph_id: &str, node_ids: &[&str]) -> Result<ExecutionGraph,
 
 /// Saves `graph` with a fresh `calls` budget, without a driver, as a
 /// restart leaves it.
-async fn launch_restored_calls(database: &Database, graph: &ExecutionGraph) -> E2eResult {
+pub(super) async fn launch_restored_calls(
+    database: &Database,
+    graph: &ExecutionGraph,
+) -> E2eResult {
     database
         .graphs()
         .launch_graph(graph, &BTreeMap::from([("calls".into(), 4)]))
@@ -2159,7 +2165,7 @@ async fn seed_measured_worktree_session(env: &BuilderEnv) -> E2eResult {
 
 /// Runs `git` with `args` in `directory`. A failure reports only the exit
 /// status, so no name in the arguments or in Git's output reaches it.
-fn git_quietly(directory: &std::path::Path, args: &[&str]) -> E2eResult {
+pub(super) fn git_quietly(directory: &std::path::Path, args: &[&str]) -> E2eResult {
     let status = std::process::Command::new("git")
         .args(args)
         .current_dir(directory)
@@ -3670,7 +3676,7 @@ async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
     seed_open_node_pull_request(&database, "stack-graph", "api", None, 12).await?;
     seed_open_node_pull_request(&database, "stack-graph", "ui", Some("api"), 13).await?;
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 case "$*" in

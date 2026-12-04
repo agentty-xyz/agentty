@@ -288,8 +288,8 @@ pub trait ReviewRequestClient: Send + Sync {
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] before any command
     /// runs when `input` names fewer than two review requests, its base is
-    /// not a valid branch name, a display id is malformed, or `remote` has
-    /// no worktree, and a provider-specific error when authentication fails.
+    /// not a valid branch name, or a display id is malformed, and a
+    /// provider-specific error when authentication fails.
     fn link_stack(
         &self,
         remote: ForgeRemote,

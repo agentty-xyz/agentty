@@ -84,10 +84,7 @@ async fn test_apply_turn_result_syncs_linked_review_request_metadata_after_commi
         git_client: Arc::new(auto_commit_git_client(commit_message, &mut sequence)),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
-        review_request_client: Arc::new(review_metadata_sync_client(
-            base_dir.path(),
-            &mut sequence,
-        )),
+        review_request_client: Arc::new(review_metadata_sync_client(&mut sequence)),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
         session_agent: AgentSelection::new(

@@ -409,6 +409,15 @@ are one commit, and never about review threads.
   were all skipped, and a head without checks each get one notice instead, and the draft
   stays a draft. A pull request that is not a draft is left alone. The host never
   merges.
+- The forge lists the checks of a new head over some time, so none of these results is
+  acted on at the first poll that shows finished checks. That poll only stores
+  `settled:<commit>:<succeeded>-<held>-<skipped>` in the ledger, the shape of the
+  finished checks it saw: how many succeeded, how many are held, and whether all were
+  skipped. The next poll that shows the same shape acts; a changed shape, such as a
+  second workflow finishing, stores the new key and waits another poll. A check that is
+  queued, running, or failing, or a conflict, drops the key, so the wait starts over.
+  The wait is at least one poll, which the poll schedule spaces, and needs no column
+  beyond the ledger.
 
 After the reducer stores a poll, `App::follow_up_node_checks` plans from it, the graph's
 progress as the host projects it, so a graph without a live driver reads as paused, and
@@ -416,7 +425,9 @@ the worktree's own head.
 
 - The ledger the plan returns is stored first, by compare-and-set, and only then is the
   action started, so of two deliveries of one poll only one acts. A ledger another
-  writer moved first starts nothing; the next poll plans again.
+  writer moved first starts nothing; the next poll plans again. A plan without an action
+  stores its ledger too when it changed, as when a draft's finished checks were seen for
+  the first time.
 - A fix appends the fixer to the owner's graph with `expand_graph`, under an identity
   that makes a redelivered addition change nothing, from the graph's own budget, and
   continues the graph. When the graph cannot run it, the notice says the fixer is added

@@ -7,6 +7,10 @@ Provider-neutral forge review-request orchestration and remote parsing.
 - Keep shared contracts and dispatch provider-neutral; isolate CLI arguments, payloads,
   and parsing in provider adapters.
 - Expose normalized forge types to callers, never provider wire formats.
+- Name the repository on every forge CLI command (`--repo`, an API path, or `GH_REPO`)
+  and never give a command a working directory: the runner starts each one in an empty
+  directory of its own with a neutral Git environment, because a worktree's Git
+  configuration is writable by agents.
 
 ## Integration
 

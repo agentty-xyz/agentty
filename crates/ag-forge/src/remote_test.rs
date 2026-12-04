@@ -102,7 +102,6 @@ fn detect_remote_returns_github_remote_for_https_origin() {
     assert_eq!(
         remote,
         ForgeRemote {
-            command_working_directory: None,
             forge_kind: ForgeKind::GitHub,
             host: "github.com".to_string(),
             namespace: "agentty-xyz".to_string(),
@@ -239,7 +238,6 @@ fn detect_remote_returns_gitlab_remote_for_https_origin() {
     assert_eq!(
         remote,
         ForgeRemote {
-            command_working_directory: None,
             forge_kind: ForgeKind::GitLab,
             host: "gitlab.com".to_string(),
             namespace: "agentty-xyz".to_string(),

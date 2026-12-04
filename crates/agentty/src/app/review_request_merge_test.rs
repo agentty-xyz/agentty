@@ -89,7 +89,6 @@ async fn seed_sessions<const COUNT: usize>(
 /// Returns the GitHub remote of the mocked forge.
 fn github_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

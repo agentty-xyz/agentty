@@ -277,12 +277,11 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
         let base_dir = tempdir().expect("failed to create temp dir");
         let db = AppRepositories::in_memory().await.expect("db should open");
         insert_in_progress_session_with_review_request(&db).await;
-        let folder = base_dir.path().join("sess1");
         let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
         let session_agent = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
         let mut sequence = Sequence::new();
         let mock_git_client = review_resolution_git_client(&mut sequence);
-        let review_request_client = review_resolution_client(folder.clone(), &mut sequence);
+        let review_request_client = review_resolution_client(&mut sequence);
         let transcript = empty_transcript();
         let mut context = SessionWorkerContext {
             app_event_tx,

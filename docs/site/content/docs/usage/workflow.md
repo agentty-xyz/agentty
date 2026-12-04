@@ -846,8 +846,11 @@ review once per commit and says so, such as
 `Draft #12 for node "api" passed its checks and is ready for review. Merge it on GitHub.`
 Agentty never merges: that stays with you. A draft whose checks are held, all skipped,
 or missing stays a draft with one line saying why, and you can mark it ready yourself.
-When the forge refuses or still shows a draft, one line says so and Agentty does not ask
-again for that commit.
+Right after a push the forge may not list every check yet, so Agentty acts only when two
+reads in a row show the same finished checks: a check that is queued or running, or one
+that joins the list, makes it wait for the next read, and "no check ran" is never said
+on the first read. When the forge refuses or still shows a draft, one line says so and
+Agentty does not ask again for that commit.
 
 <a id="usage-node-pull-request-stacks"></a> A pull request of a node built on another
 node's work targets that node's branch. Once both are open, Agentty links the line they

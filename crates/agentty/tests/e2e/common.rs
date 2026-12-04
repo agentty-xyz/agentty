@@ -439,7 +439,9 @@ impl BuilderEnv {
     /// Installs a `git` in the stub directory that runs `before_exec`, a
     /// shell fragment, and then the real Git, reading the rewrites of
     /// [`Self::route_origin_to`] as its global configuration whenever it runs
-    /// in one of Agentty's host-owned network repositories.
+    /// in one of Agentty's host-owned network repositories. It allows only
+    /// the `file` transport, so an address no rewrite caught fails instead
+    /// of reaching the network.
     ///
     /// # Errors
     /// Returns an error when Git is not on `PATH` or the stub cannot be
@@ -454,9 +456,9 @@ impl BuilderEnv {
         std::fs::write(
             &git_path,
             format!(
-                "#!/bin/sh\ncase \"$GIT_DIR\" in\n  *agentty-network-*)\n    \
-                 GIT_CONFIG_GLOBAL='{routes}'\n    export GIT_CONFIG_GLOBAL\n    \
-                 ;;\nesac\n{before_exec}exec '{real_git}' \"$@\"\n",
+                "#!/bin/sh\nGIT_ALLOW_PROTOCOL=file\nexport GIT_ALLOW_PROTOCOL\ncase \"$GIT_DIR\" \
+                 in\n  *agentty-network-*)\n    GIT_CONFIG_GLOBAL='{routes}'\n    export \
+                 GIT_CONFIG_GLOBAL\n    ;;\nesac\n{before_exec}exec '{real_git}' \"$@\"\n",
                 routes = quote(&self.network_routes()),
                 real_git = quote(&real_git),
             ),
