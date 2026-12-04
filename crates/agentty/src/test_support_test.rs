@@ -472,6 +472,11 @@ pub(crate) async fn session_usage_by_purpose(
     .expect("session usage rows should load")
 }
 
+/// Agentty home of test client bundles: it does not exist, so a forge
+/// command that reached the real client would fail to create its directory
+/// rather than run.
+const UNUSED_AGENTTY_ROOT: &str = "/dev/null/agentty-test-home";
+
 /// Builds one client bundle with a caller-provided agent availability
 /// snapshot.
 pub(crate) fn test_app_clients_with_available_agent_kinds(
@@ -495,7 +500,7 @@ pub(crate) fn test_app_clients_with_available_agent_kinds(
         .expect_copy_through_terminal()
         .return_const(true);
 
-    app::test_support::AppClients::new()
+    app::test_support::AppClients::new(Path::new(UNUSED_AGENTTY_ROOT))
         .with_background_tasks_disabled()
         .with_browser_client(Arc::new(browser_client))
         .with_terminal_clipboard(Arc::new(terminal_clipboard))

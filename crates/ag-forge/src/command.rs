@@ -1,7 +1,9 @@
 //! Forge CLI command boundary used by review-request adapters.
 
+use std::fs::{self, DirBuilder};
 use std::io::{self, ErrorKind};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ag_telemetry::{Context, Outcome, Span, TraceContextExt};
@@ -188,6 +190,13 @@ const NO_REPOSITORY: &str = ".no-repository";
 /// cannot name a ceiling.
 const CEILING_SEPARATOR: char = ':';
 
+/// Permission bits of the scratch root when this crate creates it: its
+/// owner alone reads, writes, and enters it.
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
+
+/// Permission bits that open a directory to group members and other users.
+const OTHER_USERS_MODE: u32 = 0o077;
+
 /// Production [`ForgeCommandRunner`] backed by `tokio::process::Command`.
 ///
 /// Every command runs in a fresh, empty directory the host owns, never in a
@@ -200,13 +209,26 @@ const CEILING_SEPARATOR: char = ':';
 /// forge authentication and global Git configuration stay in effect; only
 /// the system-wide Git configuration is switched off, `GIT_DIR` names a
 /// repository that does not exist, and Git cannot climb from the directory
-/// into a repository the scratch location sits in. The
-/// scratch location, the system temporary directory, is taken to be outside
-/// the agents' sandboxes: an agent that could write it could swap the
-/// directory for a link to its worktree before the command starts.
-pub(crate) struct RealForgeCommandRunner;
+/// into a repository the scratch location sits in.
+///
+/// The directories are made under a scratch root the host names, which it
+/// keeps where no agent can write: an agent that could write the root could
+/// swap a directory for a link to its worktree between its creation and the
+/// start of the command. The runner creates the root readable by its owner
+/// alone and refuses one that is a link or open to other users. The system
+/// temporary directory would not do, since agent sandboxes may write it.
+pub(crate) struct RealForgeCommandRunner {
+    /// Host-private directory that holds the per-command directories.
+    scratch_root: PathBuf,
+}
 
 impl RealForgeCommandRunner {
+    /// Builds a runner whose per-command directories live under
+    /// `scratch_root`, created on first use.
+    pub(crate) fn new(scratch_root: PathBuf) -> Self {
+        Self { scratch_root }
+    }
+
     /// Runs one forge CLI command with an explicit upper bound, in a new
     /// empty directory under `scratch_root`, with Git kept from reading any
     /// repository.
@@ -281,9 +303,10 @@ impl ForgeCommandRunner for RealForgeCommandRunner {
         &self,
         command: ForgeCommand,
     ) -> ForgeFuture<Result<ForgeCommandOutput, ForgeCommandError>> {
+        let scratch_root = self.scratch_root.clone();
+
         Box::pin(async move {
-            Self::run_command_with_timeout(command, FORGE_COMMAND_TIMEOUT, std::env::temp_dir())
-                .await
+            Self::run_command_with_timeout(command, FORGE_COMMAND_TIMEOUT, scratch_root).await
         })
     }
 }
@@ -301,18 +324,24 @@ struct NeutralDirectory {
 
 impl NeutralDirectory {
     /// Creates an empty directory under the real path of `scratch_root`,
-    /// off the async threads.
+    /// which is first made host-private, off the async threads.
     async fn create(scratch_root: PathBuf) -> io::Result<Self> {
         task::spawn_blocking(move || {
+            Self::prepare_scratch_root(&scratch_root)?;
             let ceiling = scratch_root.canonicalize()?;
             if ceiling.to_string_lossy().contains(CEILING_SEPARATOR) {
                 return Err(io::Error::new(
                     ErrorKind::InvalidInput,
-                    "the scratch location's path holds a character Git reads as a list separator",
+                    format!(
+                        "the scratch location `{}` holds a character Git reads as a list \
+                         separator; move the Agentty root to a path without `:`",
+                        ceiling.display()
+                    ),
                 ));
             }
             let directory = Builder::new()
                 .prefix("agentty-forge-")
+                .permissions(fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
                 .tempdir_in(&ceiling)?;
             let path = directory.path().to_path_buf();
 
@@ -327,9 +356,35 @@ impl NeutralDirectory {
     }
 
     /// Removes the directory, off the async threads. A directory that stays
-    /// is empty scratch space the operating system clears later.
+    /// is empty, and no later command reuses it.
     async fn remove(self) {
         let _ = task::spawn_blocking(move || self.directory.close()).await;
+    }
+
+    /// Creates `scratch_root` with its missing parents readable by their
+    /// owner alone, and refuses one that is not a real directory or that
+    /// other users can reach: a link there, or a directory another user
+    /// controls, would let someone else choose where the commands run.
+    fn prepare_scratch_root(scratch_root: &Path) -> io::Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(PRIVATE_DIRECTORY_MODE)
+            .create(scratch_root)?;
+        let metadata = fs::symlink_metadata(scratch_root)?;
+        if !metadata.file_type().is_dir() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "the scratch location is a link or not a directory",
+            ));
+        }
+        if metadata.permissions().mode() & OTHER_USERS_MODE != 0 {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "the scratch location is open to other users; restrict it to its owner",
+            ));
+        }
+
+        Ok(())
     }
 }
 

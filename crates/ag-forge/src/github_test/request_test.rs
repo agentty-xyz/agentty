@@ -922,10 +922,8 @@ fn github_status_helpers_map_provider_labels() {
     }
 }
 
-#[test]
-fn every_github_command_names_its_repository_without_a_worktree() {
-    // Arrange
-    let remote = github_remote();
+/// Returns one command of every `gh` builder for `remote`.
+fn every_github_command(remote: &ForgeRemote) -> Vec<ForgeCommand> {
     let input = CreateReviewRequestInput {
         body: None,
         source_branch: "feature/forge".to_string(),
@@ -937,68 +935,142 @@ fn every_github_command_names_its_repository_without_a_worktree() {
         head_commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
         method: None,
     };
-    let retarget = GitHubReviewRequestAdapter::retarget_command(&remote, "#42", "main")
+    let retarget = GitHubReviewRequestAdapter::retarget_command(remote, "#42", "main")
         .expect("a valid retarget should build");
     let link_stack = GitHubReviewRequestAdapter::link_stack_command(
-        &remote,
+        remote,
         &LinkStackInput {
             base_branch: "main".to_string(),
             display_ids: vec!["#41".to_string(), "#42".to_string()],
         },
     )
     .expect("a valid stack should build");
-    let commands = [
-        GitHubReviewRequestAdapter::lookup_command(&remote, "feature/forge"),
-        GitHubReviewRequestAdapter::lookup_all_command(&remote, "feature/forge"),
-        GitHubReviewRequestAdapter::head_command(&remote, "42"),
-        GitHubReviewRequestAdapter::create_command(&remote, &input),
-        GitHubReviewRequestAdapter::view_command(&remote, "42"),
-        GitHubReviewRequestAdapter::status_contexts_command(&remote, "42"),
-        GitHubReviewRequestAdapter::attention_command(&remote, "42"),
+
+    vec![
+        GitHubReviewRequestAdapter::lookup_command(remote, "feature/forge"),
+        GitHubReviewRequestAdapter::lookup_all_command(remote, "feature/forge"),
+        GitHubReviewRequestAdapter::head_command(remote, "42"),
+        GitHubReviewRequestAdapter::create_command(remote, &input),
+        GitHubReviewRequestAdapter::view_command(remote, "42"),
+        GitHubReviewRequestAdapter::status_contexts_command(remote, "42"),
+        GitHubReviewRequestAdapter::attention_command(remote, "42"),
         GitHubReviewRequestAdapter::edit_metadata_command(
-            &remote,
+            remote,
             "42",
             &ReviewRequestMetadataEdit {
                 body: Some("body".to_string()),
                 title: None,
             },
         ),
-        GitHubReviewRequestAdapter::view_metadata_command(&remote, "42"),
-        GitHubReviewRequestAdapter::review_threads_command(&remote, "42"),
-        GitHubReviewRequestAdapter::pull_request_comments_command(&remote, "42"),
-        GitHubReviewRequestAdapter::rerun_failed_jobs_command(&remote, "7"),
-        GitHubReviewRequestAdapter::ready_for_review_command(&remote, "42"),
-        GitHubReviewRequestAdapter::merge_command(&remote, "42", &plan),
+        GitHubReviewRequestAdapter::view_metadata_command(remote, "42"),
+        GitHubReviewRequestAdapter::review_threads_command(remote, "42"),
+        GitHubReviewRequestAdapter::pull_request_comments_command(remote, "42"),
+        GitHubReviewRequestAdapter::rerun_failed_jobs_command(remote, "7"),
+        GitHubReviewRequestAdapter::ready_for_review_command(remote, "42"),
+        GitHubReviewRequestAdapter::merge_command(remote, "42", &plan),
         retarget,
         link_stack,
-    ];
-
-    // Act
-    let unnamed: Vec<_> = commands
-        .iter()
-        .filter(|command| !names_github_repository(command, &remote))
-        .map(|command| command.arguments.clone())
-        .collect();
-
-    // Assert
-    assert!(unnamed.is_empty(), "{unnamed:?}");
+    ]
 }
 
-/// Whether `command` names `remote`'s repository itself, by `--repo`, a
-/// repository API path, the `owner` and `repo` variables of a query, or
-/// `GH_REPO`, so that it needs no repository around it.
+/// Returns a `GitHub` remote on its web port, as an HTTPS remote may name it.
+fn port_remote() -> ForgeRemote {
+    ForgeRemote {
+        forge_kind: ForgeKind::GitHub,
+        host: "github.com:443".to_string(),
+        namespace: "agentty-xyz".to_string(),
+        project: "agentty".to_string(),
+        repo_url: "https://github.com:443/agentty-xyz/agentty.git".to_string(),
+        web_url: "https://github.com:443/agentty-xyz/agentty".to_string(),
+    }
+}
+
+#[test]
+fn every_github_command_names_its_repository_without_a_worktree() {
+    // Arrange
+    let remotes = [github_remote(), port_remote()];
+
+    for remote in remotes {
+        // Act
+        let unnamed: Vec<_> = every_github_command(&remote)
+            .iter()
+            .filter(|command| !names_github_repository(command, &remote))
+            .map(|command| command.arguments.clone())
+            .collect();
+
+        // Assert
+        assert!(unnamed.is_empty(), "{}: {unnamed:?}", remote.host);
+    }
+}
+
+#[test]
+fn every_github_command_pins_the_host_of_its_remote() {
+    // Arrange
+    let remotes = [github_remote(), port_remote()];
+
+    for remote in remotes {
+        // Act
+        let commands = [
+            vec![GitHubReviewRequestAdapter::auth_status_command(&remote)],
+            every_github_command(&remote),
+        ]
+        .concat();
+        let unpinned: Vec<_> = commands
+            .iter()
+            .filter(|command| !pins_github_host(command))
+            .map(|command| command.arguments.clone())
+            .collect();
+
+        // Assert
+        assert!(unpinned.is_empty(), "{}: {unpinned:?}", remote.host);
+    }
+}
+
+/// Whether `command` names `remote`'s repository itself, by `--repo` with
+/// the host, a repository API path, the `owner` and `repo` variables of a
+/// query, or `GH_REPO` with the host, so that it needs no repository around
+/// it.
 fn names_github_repository(command: &ForgeCommand, remote: &ForgeRemote) -> bool {
     let arguments = &command.arguments;
     let path = format!("repos/{}/{}", remote.namespace, remote.project);
 
-    arguments
-        .windows(2)
-        .any(|pair| pair[0] == "--repo" && pair[1] == remote.project_path())
-        || arguments.iter().any(|argument| argument.starts_with(&path))
+    arguments.windows(2).any(|pair| {
+        pair[0] == "--repo" && pair[1] == format!("github.com/{}", remote.project_path())
+    }) || arguments.iter().any(|argument| argument.starts_with(&path))
         || (arguments.contains(&format!("owner={}", remote.namespace))
             && arguments.contains(&format!("repo={}", remote.project)))
         || command.environment.contains(&(
             "GH_REPO".to_string(),
-            format!("{}/{}", remote.host, remote.project_path()),
+            format!("github.com/{}", remote.project_path()),
         ))
+}
+
+/// Whether `command` names `github.com` in `GH_HOST`, and wherever it
+/// names a repository or an API host itself: a `--repo` and `GH_REPO` carry
+/// it, and every `gh api` call passes `--hostname`, which `gh` ranks above
+/// `GH_HOST`.
+fn pins_github_host(command: &ForgeCommand) -> bool {
+    let arguments = &command.arguments;
+    let hosts: Vec<_> = command
+        .environment
+        .iter()
+        .filter(|(key, _)| key == "GH_HOST")
+        .collect();
+    let repository_carries_host = arguments
+        .windows(2)
+        .filter(|pair| pair[0] == "--repo")
+        .all(|pair| pair[1].starts_with("github.com/"))
+        && command
+            .environment
+            .iter()
+            .filter(|(key, _)| key == "GH_REPO")
+            .all(|(_, value)| value.starts_with("github.com/"));
+    let api_names_host = arguments.first().is_none_or(|first| first != "api")
+        || arguments
+            .windows(2)
+            .any(|pair| pair[0] == "--hostname" && pair[1] == "github.com");
+
+    hosts == [&("GH_HOST".to_string(), "github.com".to_string())]
+        && repository_carries_host
+        && api_names_host
 }

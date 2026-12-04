@@ -124,14 +124,28 @@ syncing when a session touched it.
 
 <a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run in a
 new empty directory outside the session's worktree, never in it, and name the repository
-on their command line instead. Both start `git` for some commands, and `git` reads the
-repository around its working directory, where an agent can write `core.sshCommand`,
-`credential.helper`, `url.<base>.insteadOf`, `include.path`, and hooks. Their
-environment points `GIT_DIR` at a repository that does not exist, drops `GIT_WORK_TREE`
-and the other variables that point `git` at a repository, stops `git` from climbing out
-of that directory into one, and turns off the system-wide Git configuration with
-`GIT_CONFIG_NOSYSTEM`. Your own `gh` or `glab` login and your global Git configuration
-apply, except for `includeIf` conditions on the repository's path, which the empty
-directory never matches. A setting that only a repository's own configuration held, such
-as a `credential.helper` in `.git/config`, does not reach them: put it in your global
-configuration, as above.
+and its host on their command line instead. The directory is made under
+`~/.agentty/tmp/forge` (or `$AGENTTY_ROOT/tmp/forge`), a folder only you can open, and
+never under the system temporary directory, which agent sandboxes can write: an agent
+that could write the folder could swap a directory for a link into its worktree before
+the command starts. Agentty creates the folder readable by you alone and refuses to run
+the forge CLIs while it is a link or open to other users. This holds while no agent can
+write inside the Agentty root, which the sandboxes of Agentty's agents do not allow;
+running an agent without a sandbox, or granting it that folder, removes the protection.
+Both programs start `git` for some commands, and `git` reads the repository around its
+working directory, where an agent can write `core.sshCommand`, `credential.helper`,
+`url.<base>.insteadOf`, `include.path`, and hooks. Their environment points `GIT_DIR` at
+a repository that does not exist, drops `GIT_WORK_TREE` and the other variables that
+point `git` at a repository, stops `git` from climbing out of that directory into one,
+and turns off the system-wide Git configuration with `GIT_CONFIG_NOSYSTEM`. Your own
+`gh` or `glab` login and your global Git configuration apply, except for `includeIf`
+conditions on the repository's path, which the empty directory never matches. A setting
+that only a repository's own configuration held, such as a `credential.helper` in
+`.git/config`, does not reach them: put it in your global configuration, as above.
+
+Every call goes to the host of the repository's recorded remote, whatever your
+environment holds: a `GH_HOST` or `GITLAB_HOST` exported in your shell does not redirect
+Agentty's calls. `gh` gets the host in `GH_HOST`, in the repository it is given
+(`github.com/owner/repo`), and in `--hostname`; `glab` gets it in `GITLAB_HOST` and the
+repository's address. Sign in to that host with `gh auth login` or `glab auth login`, as
+above.

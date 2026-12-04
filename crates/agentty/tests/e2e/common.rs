@@ -61,11 +61,16 @@ const HARNESS_PROVIDER_ENV: [(&str, &str); 16] = [
     ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
 ];
 
-/// Git variables every scenario starts with. The host's system Git
+/// Host variables every scenario starts with. The host's system Git
 /// configuration can name a credential helper, such as the macOS keychain
 /// one, that the temporary `HOME` cannot reach; skipping it keeps a scenario
-/// from asking the host to store a fixture remote's credentials.
-const HOST_GIT_ENV: [(&str, &str); 1] = [("GIT_CONFIG_NOSYSTEM", "1")];
+/// from asking the host to store a fixture remote's credentials. A user's
+/// `GH_HOST` names another host, which the `gh` stand-ins refuse to run
+/// with: Agentty names the remote's host for every call itself.
+const HOST_ENV: [(&str, &str); 2] = [
+    ("GH_HOST", "hijacked.example"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+];
 
 /// Isolated test environment carrying `agentty_root` and `workdir` paths.
 ///
@@ -258,7 +263,7 @@ impl BuilderEnv {
         terminal_cols: u16,
         terminal_rows: u16,
     ) -> PtySessionBuilder {
-        HARNESS_PROVIDER_ENV.iter().chain(&HOST_GIT_ENV).fold(
+        HARNESS_PROVIDER_ENV.iter().chain(&HOST_ENV).fold(
             PtySessionBuilder::new(binary)
                 .size(terminal_cols, terminal_rows)
                 .env("AGENTTY_ROOT", self.agentty_root.to_string_lossy())
@@ -378,7 +383,7 @@ impl BuilderEnv {
         pairs.extend(
             HARNESS_PROVIDER_ENV
                 .iter()
-                .chain(&HOST_GIT_ENV)
+                .chain(&HOST_ENV)
                 .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
         );
 

@@ -276,16 +276,29 @@ done"#;
 /// Shell lines for a forge CLI stand-in that refuse to run unless the host
 /// started it as it must: in an empty directory of its own, never in a
 /// session worktree, with Git pointed at no repository, kept from climbing
-/// into one, and kept off the system-wide configuration.
+/// into one, and kept off the system-wide configuration. The directory must
+/// sit in the owner-only scratch folder under the Agentty root, and the host
+/// is the remote's, whatever `GH_HOST` the scenario's environment holds.
 const FORGE_NEUTRAL_ENVIRONMENT_GUARD: &str = r#"directory=$(pwd -P)
+scratch=$(cd "$AGENTTY_ROOT/tmp/forge" && pwd -P)
 case "$(basename "$directory")" in
   agentty-forge-*) ;;
   *) echo "forge CLI ran outside its neutral directory: $directory" >&2; exit 1 ;;
 esac
+if [ "$(dirname "$directory")" != "$scratch" ] \
+  || [ "$(ls -ld "$scratch" | cut -c1-10)" != "drwx------" ] \
+  || [ "$(ls -ld "$directory" | cut -c1-10)" != "drwx------" ]; then
+  echo "forge CLI ran outside the private scratch folder: $directory" >&2
+  exit 1
+fi
 if [ -n "$(ls -A)" ] || [ "$GIT_DIR" != "$directory/.no-repository" ] \
   || [ -n "${GIT_WORK_TREE+set}" ] || [ "$GIT_CONFIG_NOSYSTEM" != 1 ] \
-  || [ "$GIT_CEILING_DIRECTORIES" != "$(dirname "$directory")" ]; then
+  || [ "$GIT_CEILING_DIRECTORIES" != "$scratch" ]; then
   echo "forge CLI environment is not neutral" >&2
+  exit 1
+fi
+if [ "$GH_HOST" != "github.com" ]; then
+  echo "forge CLI was not pinned to the remote's host: $GH_HOST" >&2
   exit 1
 fi"#;
 

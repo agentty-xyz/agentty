@@ -1,5 +1,6 @@
 //! Public review-request trait boundary and production client wiring.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ag_telemetry::{Context, FutureExt as _, Outcome, Span, TraceContextExt};
@@ -303,6 +304,18 @@ pub struct RealReviewRequestClient {
 }
 
 impl RealReviewRequestClient {
+    /// Builds the production client, which runs every forge CLI command in a
+    /// new empty directory under `scratch_root`.
+    ///
+    /// The host keeps `scratch_root` where agents cannot write; the client
+    /// creates it readable by its owner alone and refuses one that is a link
+    /// or open to other users, since an agent that could swap a command's
+    /// directory could run the forge CLI inside its own worktree.
+    #[must_use]
+    pub fn in_scratch_root(scratch_root: PathBuf) -> Self {
+        Self::new(Arc::new(RealForgeCommandRunner::new(scratch_root)))
+    }
+
     /// Builds one review-request client from a forge command runner.
     pub(crate) fn new(command_runner: Arc<dyn ForgeCommandRunner>) -> Self {
         Self { command_runner }
@@ -369,12 +382,6 @@ impl RealReviewRequestClient {
                 &self.command_runner,
             ))),
         }
-    }
-}
-
-impl Default for RealReviewRequestClient {
-    fn default() -> Self {
-        Self::new(Arc::new(RealForgeCommandRunner))
     }
 }
 
