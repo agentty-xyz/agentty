@@ -9,11 +9,12 @@ mod conformance;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ag_router::ReasoningEffort::{High, Low, Max, Medium};
 use ag_router::{
     Auth, Completion, DeltaObserver, ErrorClass, InstructionPlacement, MaxTokensField, ModelError,
-    ProviderSpec, ResponseDelta, Router, StructuredOutputMode, WireProtocol, preset,
+    ProviderSpec, ResponseDelta, RetryPolicy, Router, StructuredOutputMode, WireProtocol, preset,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -1107,6 +1108,58 @@ async fn keeps_the_usage_of_a_response_without_choices() -> Result<(), Box<dyn E
     let usage = metadata.usage().ok_or("usage")?;
     assert_eq!(usage.input_tokens(), Some(120));
     assert_eq!(usage.cost_micro_usd(), Some(12));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn resends_an_unstreamed_response_that_finishes_for_an_unreported_error()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(
+        200,
+        &json!({
+            "id": "chatcmpl-9",
+            "choices": [{"index": 0, "finish_reason": "error",
+                "message": {"role": "assistant", "content": "Partial"}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 3}
+        })
+        .to_string(),
+    )
+    .await;
+    let policy = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_max_attempts(2);
+    let request = conformance::golden_request(
+        "custom/llama3.3",
+        false,
+        conformance::options(None, false, None),
+    )?;
+
+    // Act
+    let error = Router::new([custom(&server).with_retry(policy)])
+        .execute(request)
+        .await
+        .err()
+        .ok_or("a response that keeps ending with an error should fail")?;
+
+    // Assert
+    let requests = server.received_requests().await.ok_or("requests")?;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(error.error_class(), ErrorClass::Provider);
+    assert_eq!(error.http_status(), Some(500));
+    assert!(
+        error
+            .to_string()
+            .contains("the provider ended the response with an error and gave no detail"),
+        "{error}"
+    );
+    let metadata = error.metadata().ok_or("metadata")?;
+    assert_eq!(
+        metadata.usage().and_then(|usage| usage.input_tokens()),
+        Some(120)
+    );
+    assert_eq!(metadata.discarded_usage().len(), 1);
 
     Ok(())
 }

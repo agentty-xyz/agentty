@@ -354,6 +354,81 @@ fn reports_nothing_read_after_the_provider_reported_a_failure() {
 }
 
 #[test]
+fn fails_a_stream_that_finishes_for_an_error_it_does_not_report() {
+    // Arrange
+    let mut chunks = ChunkStream::new(true).with_output_tool(true);
+    let text = json!({"choices": [{"index": 0, "delta": {"content": "Partial"}}]});
+    let answer = json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+        "index": 0, "id": "call_0", "type": "function",
+        "function": {"name": "final_output", "arguments": "{\"name\":"}
+    }]}}]});
+    let failed = json!({"choices": [{"index": 0, "delta": {"content": "late"},
+        "finish_reason": "error"}],
+        "usage": {"prompt_tokens": 30, "completion_tokens": 9}});
+    let stream = format!("data: {text}\n\ndata: {answer}\n\ndata: {failed}\n\ndata: [DONE]\n\n");
+
+    // Act
+    let done = chunks.push(stream.as_bytes()).expect("chunks should read");
+    chunks.release_answer();
+    let failed = chunks.failed();
+    let failure = chunks.take_failure(&[]);
+
+    // Assert
+    assert!(done);
+    assert!(failed);
+    assert_eq!(chunks.deltas, [ResponseDelta::Text("Partial".to_string())]);
+    assert!(
+        matches!(
+            &failure,
+            Some(TransportError::StreamFailed {
+                code: Some(code),
+                kind: None,
+                message: Some(message),
+                status: Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+                usage: Some(usage),
+            }) if code == "error"
+                && message == "the provider ended the response with an error and gave no detail"
+                && usage.input_tokens() == Some(30)
+        ),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn keeps_the_error_a_stream_reports_beside_its_error_finish() {
+    // Arrange
+    let finished = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "error"}]});
+    let reported = json!({"choices": [],
+        "error": {"code": "content_policy_violation", "message": "Blocked"}});
+    let stopped = json!({"choices": [{"index": 0, "delta": {"content": "a"},
+        "finish_reason": "stop"}]});
+    let mut explained = ChunkStream::new(false);
+    let mut whole = ChunkStream::new(false);
+
+    // Act
+    explained
+        .push(format!("data: {finished}\n\ndata: {reported}\n\n").as_bytes())
+        .expect("chunks should read");
+    whole
+        .push(format!("data: {stopped}\n\n").as_bytes())
+        .expect("chunks should read");
+    let explained = explained.take_failure(&[]);
+    let unfailed = whole.take_failure(&[]);
+
+    // Assert
+    assert!(
+        matches!(
+            &explained,
+            Some(TransportError::StreamFailed { code: Some(code), status: None, .. })
+                if code == "content_policy_violation"
+        ),
+        "{explained:?}"
+    );
+    assert!(unfailed.is_none());
+    assert!(whole.finish().is_ok());
+}
+
+#[test]
 fn reads_the_cost_and_own_key_billing_from_the_last_usage_a_stream_reports() {
     // Arrange
     // A later usage replaces an earlier one whole, so its cost is judged by

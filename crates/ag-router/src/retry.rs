@@ -149,7 +149,9 @@ impl Jitter {
 /// arrived: the failed response is discarded, nothing of it reaches the
 /// completion, and [`crate::CompletionMetadata::discarded_usage`] keeps the
 /// usage it reported. The retry reported to the [`RetryObserver`] tells a
-/// host to drop the deltas it was given for that response.
+/// host to drop the deltas it was given for that response. A Chat
+/// Completions response that finishes for `error` and reports no error is
+/// retried the same way, as a `500`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RetryPolicy {

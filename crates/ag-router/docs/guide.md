@@ -80,14 +80,16 @@ is. A transient failure a provider reports inside a Chat Completions or Anthropi
 Messages stream is retried as the HTTP status it stands for, even after output arrived:
 an `error` whose `code` is `429`, `500`, `502`-`504`, or `529` or names a rate limit,
 server error, overload, or timeout, or whose `type` does when it has no `code`, such as
-Anthropic's `overloaded_error`. The failed response is discarded, so none of its text or
-tool calls reaches the completion, and `CompletionMetadata::discarded_usage` keeps the
-usage it reported; a Chat Completions stream is read on for at most three seconds after
-its error for that usage. `with_retried` turns a `RetryKind` off, and the builder also
-sets the attempts, base delay, caps, and `Jitter`. A spent quota (`402`, or a `429`
-reporting one) and a timed-out request are never retried. `Router::execute_observed`
-reports each retry to a `RetryObserver` before its wait, and dropping the request future
-stops a pending wait.
+Anthropic's `overloaded_error`. A Chat Completions response that ends with
+`finish_reason: "error"` and no `error`, streamed or as one JSON body, is retried as a
+`500`, and fails as one once retries run out, saying the provider gave no detail. The
+failed response is discarded, so none of its text or tool calls reaches the completion,
+and `CompletionMetadata::discarded_usage` keeps the usage it reported; a Chat
+Completions stream is read on for at most three seconds after its error for that usage.
+`with_retried` turns a `RetryKind` off, and the builder also sets the attempts, base
+delay, caps, and `Jitter`. A spent quota (`402`, or a `429` reporting one) and a
+timed-out request are never retried. `Router::execute_observed` reports each retry to a
+`RetryObserver` before its wait, and dropping the request future stops a pending wait.
 
 ### Rate limits
 
