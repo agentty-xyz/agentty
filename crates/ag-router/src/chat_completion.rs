@@ -38,12 +38,17 @@ pub(crate) const STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
 );
 /// Schema instruction for [`StructuredOutputMode::SchemaPrompt`]. Small local
 /// models read an unconditional "return only one JSON object" as forbidding
-/// tool calls: live, Qwen3 8B on Ollama answered 0 of 2 tool-requiring
-/// prompts with a call under it and 4 of 4 under this wording.
+/// tool calls, and one that leads with the answer's form as an invitation to
+/// answer at once with a guessed value. The wording puts the tools first and
+/// the JSON object after their results: replaying one tool-requiring request
+/// 15 times on Qwen3 4B through Ollama, 12 replies called the tool under it,
+/// against 3 under "Call the offered tools whenever you need them. When you
+/// give your final answer, return only one JSON object".
 pub(crate) const TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
-    "Call the offered tools whenever you need them. When you give your final answer, ",
-    "return only one JSON object that validates against this JSON Schema, with no Markdown ",
-    "fences or other text.\n\nJSON Schema:\n",
+    "Before you answer, call any offered tool the task needs: never guess what a tool would ",
+    "return. Only after the tool results give you what you need, reply with your final answer ",
+    "as one JSON object that validates against this JSON Schema, with no Markdown fences or ",
+    "other text.\n\nJSON Schema:\n",
 );
 /// Schema instruction of a request that offers the [`OUTPUT_TOOL_NAME`] tool
 /// under [`StructuredOutputMode::ForcedTool`].

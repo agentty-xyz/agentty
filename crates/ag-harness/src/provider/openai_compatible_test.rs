@@ -448,8 +448,9 @@ async fn unauthenticated_read_request_decodes_the_tool_call() {
     assert_eq!(
         body["messages"][0]["content"],
         format!(
-            "Call the offered tools whenever you need them. When you give your final answer, \
-             return only one JSON object that validates against this JSON Schema, with no \
+            "Before you answer, call any offered tool the task needs: never guess what a tool \
+             would return. Only after the tool results give you what you need, reply with your \
+             final answer as one JSON object that validates against this JSON Schema, with no \
              Markdown fences or other text.\n\nJSON Schema:\n{}",
             person_schema_value()
         )
