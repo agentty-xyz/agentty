@@ -7,8 +7,8 @@ use ag_contracts::{
     AgentChannel as _, AgentError, AgentRequestKind, ModelUsage, TurnEvent, TurnRequest, TurnResult,
 };
 use ag_protocol::{
-    AgentResponse, GraphDirectiveItem, QuestionItem, TurnPrompt, TurnPromptAttachment,
-    TurnPromptTextSource,
+    AgentResponse, GraphDirectiveItem, ProtocolRequestProfile, QuestionItem, TurnPrompt,
+    TurnPromptAttachment, TurnPromptTextSource,
 };
 use ag_session::AgentKind;
 use serde_json::json;
@@ -216,23 +216,62 @@ fn result_line(answer: &str, questions: &serde_json::Value, input_tokens: u64) -
     .to_string()
 }
 
-/// Builds a channel for `kind` whose turn reads `stdin_reads` stdin
-/// messages, prints `lines`, and waits for stdin to close.
+/// How Claude Code marks one result.
+#[derive(Clone, Copy)]
+enum ResultMark {
+    /// A turn that answers a message Agentty sent.
+    Answer,
+    /// A turn a background task's notification started.
+    Notification,
+    /// A notification's turn that picked up a message Agentty sent.
+    NotificationAnswer,
+    /// No mark, as from a Claude Code that reports none.
+    Unmarked,
+}
+
+/// Builds one Claude `result` line answering `answer` with one token in
+/// and out, marked as `mark` describes.
+fn marked_result_line(answer: &str, mark: ResultMark) -> String {
+    let mut line = json!({
+        "type": "result",
+        "result": json!({"answer": answer, "questions": []}).to_string(),
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    });
+    if matches!(
+        mark,
+        ResultMark::Notification | ResultMark::NotificationAnswer
+    ) {
+        line["origin"] = json!({"kind": "task-notification"});
+    }
+    if matches!(mark, ResultMark::Answer | ResultMark::NotificationAnswer) {
+        line["user_message_uuid"] = json!("7b0c1f0e-2f4b-4c56-9f55-1f4f6f3f8a01");
+    }
+
+    line.to_string()
+}
+
+/// Returns a command that reads `stdin_reads` stdin messages, prints
+/// `lines`, and waits for stdin to close.
+fn printing_command(stdin_reads: usize, lines: &[String]) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command
+        .arg("-c")
+        .arg(format!(
+            "{}printf '%s\\n' \"$@\"; cat >/dev/null",
+            "IFS= read -r message; ".repeat(stdin_reads)
+        ))
+        .arg("sh")
+        .args(lines);
+
+    command
+}
+
+/// Builds a channel for `kind` whose every turn runs [`printing_command`].
 fn printing_channel(kind: AgentKind, stdin_reads: usize, lines: Vec<String>) -> CliAgentChannel {
     let mut backend = MockAgentBackend::new();
-    backend.expect_build_command().returning(move |_| {
-        let mut command = std::process::Command::new("sh");
-        command
-            .arg("-c")
-            .arg(format!(
-                "{}printf '%s\\n' \"$@\"; cat >/dev/null",
-                "IFS= read -r message; ".repeat(stdin_reads)
-            ))
-            .arg("sh")
-            .args(&lines);
-
-        Ok(command)
-    });
+    backend
+        .expect_build_command()
+        .returning(move |_| Ok(printing_command(stdin_reads, &lines)));
 
     CliAgentChannel::with_backend(Arc::new(backend), kind)
 }
@@ -273,14 +312,147 @@ async fn claude_session_turn_keeps_only_the_last_result_when_nothing_was_steered
 }
 
 #[tokio::test]
-async fn claude_session_turn_keeps_one_result_per_input_when_a_prompt_was_steered() {
+async fn claude_session_turn_keeps_a_valid_answer_over_later_prose_without_a_repair() {
+    // Arrange
+    let directory = tempdir().expect("temporary folder");
+    let lines = vec![
+        result_line("first", &json!([]), 11),
+        json!({"type": "result", "result": "plain prose"}).to_string(),
+    ];
+    let mut backend = MockAgentBackend::new();
+    backend
+        .expect_build_command()
+        .times(1)
+        .returning(move |_| Ok(printing_command(0, &lines)));
+    let channel = CliAgentChannel::with_backend(Arc::new(backend), AgentKind::Claude);
+    let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+    // Act
+    let result = finish_turn(turn).await;
+
+    // Assert
+    assert_eq!(result.assistant_message.answer, "first");
+}
+
+/// One run: its name, whether a prompt is steered in, the answers and
+/// marks of its results, and the answer the turn keeps.
+type MarkedRun = (
+    &'static str,
+    bool,
+    &'static [(&'static str, ResultMark)],
+    &'static str,
+);
+
+#[tokio::test]
+async fn claude_session_turn_drops_only_results_that_answer_no_message() {
+    // Arrange
+    let cases: [MarkedRun; 7] = [
+        (
+            "no steer, then a notification",
+            false,
+            &[
+                ("first", ResultMark::Answer),
+                ("extra", ResultMark::Notification),
+            ],
+            "first",
+        ),
+        (
+            "steer absorbed mid-turn, then a notification",
+            true,
+            &[
+                ("first", ResultMark::Answer),
+                ("extra", ResultMark::Notification),
+            ],
+            "first",
+        ),
+        (
+            "steer reply, then a notification",
+            true,
+            &[
+                ("first", ResultMark::Answer),
+                ("second", ResultMark::Answer),
+                ("extra", ResultMark::Notification),
+            ],
+            "first\n\nsecond",
+        ),
+        (
+            "notification, then a steer reply",
+            true,
+            &[
+                ("first", ResultMark::Answer),
+                ("extra", ResultMark::Notification),
+                ("second", ResultMark::Answer),
+            ],
+            "first\n\nsecond",
+        ),
+        (
+            "notification turn that picked up the steer",
+            true,
+            &[
+                ("first", ResultMark::Answer),
+                ("second", ResultMark::NotificationAnswer),
+            ],
+            "first\n\nsecond",
+        ),
+        (
+            "unmarked results after a steer",
+            true,
+            &[
+                ("first", ResultMark::Unmarked),
+                ("second", ResultMark::Unmarked),
+                ("third", ResultMark::Unmarked),
+            ],
+            "first\n\nsecond\n\nthird",
+        ),
+        (
+            "notification marks without message ids",
+            true,
+            &[
+                ("first", ResultMark::Unmarked),
+                ("second", ResultMark::Notification),
+            ],
+            "first\n\nsecond",
+        ),
+    ];
+
+    for (name, steers, results, expected_answer) in cases {
+        let directory = tempdir().expect("temporary folder");
+        let lines = results
+            .iter()
+            .map(|(answer, mark)| marked_result_line(answer, *mark))
+            .collect::<Vec<_>>();
+        let result_count = u64::try_from(lines.len()).expect("result count");
+        let channel = printing_channel(AgentKind::Claude, 1 + usize::from(steers), lines);
+        let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+        // Act
+        if steers {
+            channel
+                .steer_turn("session".into(), "focus on the parser".into())
+                .await
+                .expect("steer is delivered");
+        }
+        let result = finish_turn(turn).await;
+
+        // Assert
+        assert_eq!(result.assistant_message.answer, expected_answer, "{name}");
+        assert_eq!(
+            (result.usage.input_tokens(), result.usage.output_tokens()),
+            (result_count, result_count),
+            "{name}: every result's usage counts once"
+        );
+    }
+}
+
+#[tokio::test]
+async fn claude_session_turn_asks_each_question_once_across_steered_answers() {
     // Arrange
     let directory = tempdir().expect("temporary folder");
     let channel = printing_channel(
         AgentKind::Claude,
         2,
         vec![
-            result_line("first", &json!([{"text": "Dropped?"}]), 11),
+            result_line("first", &json!([{"text": "Which schema?"}]), 11),
             result_line(
                 "second",
                 &json!([
@@ -310,15 +482,15 @@ async fn claude_session_turn_keeps_one_result_per_input_when_a_prompt_was_steere
 
     // Assert
     assert!(steered.is_ok());
-    assert_eq!(result.assistant_message.answer, "second\n\nthird");
+    assert_eq!(result.assistant_message.answer, "first\n\nsecond\n\nthird");
     assert_eq!(
         result.assistant_message.questions,
         [
+            QuestionItem::new("Which schema?"),
             QuestionItem::with_options(
                 "Which parser?",
                 vec!["Strict".to_string(), "Lenient".to_string()]
             ),
-            QuestionItem::new("Which schema?"),
             QuestionItem::with_options("Which parser?", vec!["Strict".to_string()]),
         ]
     );
@@ -379,34 +551,38 @@ async fn other_cli_backends_keep_their_last_message_and_sum_their_usage() {
 }
 
 #[test]
-fn kept_turn_contents_are_the_latest_results_one_per_input() {
+fn kept_turn_contents_are_every_steered_result_or_the_newest_valid_one() {
     // Arrange
-    let parsed = |follow_ups: &[&str]| ParsedResponse {
-        billing: Billing::Metered,
-        content: "first".to_string(),
-        follow_up_contents: follow_ups.iter().map(ToString::to_string).collect(),
-        totals: None,
-        usage: ModelUsage::unreported("", 1),
-    };
-    let cases: [(&[&str], usize, &[&str]); 7] = [
-        (&[], 0, &["first"]),
-        (&[], 2, &["first"]),
-        (&["second"], 0, &["second"]),
-        (&["second"], 1, &["first", "second"]),
-        (&["second", "third"], 0, &["third"]),
-        (&["second", "third"], 1, &["second", "third"]),
-        (
-            &["second", "third"],
-            usize::MAX,
-            &["first", "second", "third"],
-        ),
+    let first = json!({"answer": "first", "questions": []}).to_string();
+    let second = json!({"answer": "second", "questions": []}).to_string();
+    let (first, second) = (first.as_str(), second.as_str());
+    let cases: [(&[&str], usize, &[&str]); 8] = [
+        (&[first], 0, &[first]),
+        (&["prose"], 0, &["prose"]),
+        (&[first, second], 0, &[second]),
+        (&[first, "prose"], 0, &[first]),
+        (&["prose", first, "more prose"], 0, &[first]),
+        (&["prose", "more prose"], 0, &["more prose"]),
+        (&[first, "prose"], 1, &[first, "prose"]),
+        (&[first, second, "prose"], 2, &[first, second, "prose"]),
     ];
 
-    for (follow_ups, delivered_steers, expected) in cases {
-        let parsed = parsed(follow_ups);
+    for (contents, delivered_steers, expected) in cases {
+        let parsed = ParsedResponse {
+            billing: Billing::Metered,
+            content: contents[0].to_string(),
+            follow_up_contents: contents[1..].iter().map(ToString::to_string).collect(),
+            totals: None,
+            usage: ModelUsage::unreported("", 1),
+        };
 
         // Act
-        let kept = kept_turn_contents(&parsed, delivered_steers);
+        let kept = kept_turn_contents(
+            AgentKind::Claude,
+            &parsed,
+            delivered_steers,
+            ProtocolRequestProfile::SessionTurn,
+        );
 
         // Assert
         assert_eq!(kept, expected);

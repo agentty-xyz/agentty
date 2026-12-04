@@ -18,8 +18,8 @@ pub(crate) struct ParsedResponse {
     pub content: String,
     /// Final response texts of later results the same run reported, in
     /// order, such as Claude replying to a steering prompt after its turn
-    /// ended or restating its reply after a background task notified it. The
-    /// CLI channel keeps one result per input the run read.
+    /// ended. Results Claude Code marked as answering no message of the turn
+    /// are left out, and the CLI channel decides which of the rest it keeps.
     pub follow_up_contents: Vec<String>,
     /// Claude Code's per-model `modelUsage` totals of the run, which
     /// [`crate::agent::claude_usage::turn_usage`] turns into the turn's own
@@ -295,6 +295,12 @@ fn extract_antigravity_usage_stats(payload: &serde_json::Value) -> Option<Antigr
 /// `result` field. A steerable run answers a steering prompt that arrived
 /// after its turn ended in a follow-up turn, so results after the first are
 /// kept in order as `follow_up_contents` and usage is summed across results.
+/// Claude Code also runs a turn of its own when a background task notifies
+/// it, and marks that turn's result with a `task-notification` origin and no
+/// `user_message_uuid`, as the turn answers no message Agentty sent. Such a
+/// result restates the reply, so its content is left out and its usage
+/// counted. The marks are trusted only in a run that echoes message ids at
+/// all, and only while another result has content.
 /// When Claude emits neither field (observed in some stream-json runs), this
 /// falls back to the latest assistant stream message content so callers still
 /// receive the assistant reply instead of raw NDJSON.
@@ -314,6 +320,7 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
     // results.
     let mut usage = ClaudeUsageMeter::default();
     let mut latest_stream_message_content: Option<String> = None;
+    let mut echoes_message_ids = false;
 
     for line in stdout
         .lines()
@@ -326,8 +333,12 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         usage.observe_payload(&stream_event);
 
         if let Some(parsed_response) = parse_claude_complete_payload(line) {
+            let answers_message = stream_event.get("user_message_uuid").is_some();
+            echoes_message_ids |= answers_message;
             if !parsed_response.content.trim().is_empty() {
-                turn_contents.push(parsed_response.content);
+                let is_notification_turn =
+                    !answers_message && is_claude_task_notification_result(&stream_event);
+                turn_contents.push((parsed_response.content, is_notification_turn));
             }
 
             continue;
@@ -341,7 +352,14 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
     let billing = usage.billing();
     let totals = usage.totals();
     let usage = usage.usage();
-    let mut turn_contents = turn_contents.into_iter();
+    let drops_notification_turns = echoes_message_ids
+        && turn_contents
+            .iter()
+            .any(|(_, is_notification_turn)| !is_notification_turn);
+    let mut turn_contents = turn_contents
+        .into_iter()
+        .filter(|(_, is_notification_turn)| !(drops_notification_turns && *is_notification_turn))
+        .map(|(content, _)| content);
     if let Some(content) = turn_contents.next() {
         return Some(ParsedResponse {
             billing,
@@ -364,6 +382,16 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         totals,
         usage,
     })
+}
+
+/// Returns whether one Claude result ends a turn Claude Code started for a
+/// delivery without a user prompt, such as a finished background task.
+fn is_claude_task_notification_result(result: &serde_json::Value) -> bool {
+    result
+        .get("origin")
+        .and_then(|origin| origin.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        == Some("task-notification")
 }
 
 /// Parses one complete Claude payload, either a flat result object or a JSON

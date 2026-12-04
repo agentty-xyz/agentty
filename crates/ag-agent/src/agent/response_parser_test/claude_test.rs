@@ -87,6 +87,70 @@ fn test_claude_parse_response_reads_usage_when_result_is_missing() {
 }
 
 #[test]
+fn claude_parse_response_leaves_out_results_that_answer_no_message_and_counts_their_usage() {
+    // Arrange
+    let result = |text: &str, marks: &str| {
+        format!(
+            r#"{{"type":"result","result":"{text}","usage":{{"input_tokens":2,"output_tokens":1}}{marks}}}"#
+        )
+    };
+    let answers = r#","user_message_uuid":"7b0c1f0e-2f4b-4c56-9f55-1f4f6f3f8a01""#;
+    let notified = r#","origin":{"kind":"task-notification"}"#;
+    let typed = r#","origin":{"kind":"human"}"#;
+    let notified_answer = format!("{notified}{answers}");
+    let cases: [(&str, Vec<String>, &[&str]); 5] = [
+        (
+            "a notification's turn is left out",
+            vec![
+                result("First", answers),
+                result("Restated", notified),
+                result("Steered", &format!("{typed}{answers}")),
+            ],
+            &["First", "Steered"],
+        ),
+        (
+            "a notification's turn that answers a message stays",
+            vec![
+                result("First", answers),
+                result("Steered", &notified_answer),
+            ],
+            &["First", "Steered"],
+        ),
+        (
+            "marks are not trusted in a run that echoes no message id",
+            vec![result("First", ""), result("Second", notified)],
+            &["First", "Second"],
+        ),
+        (
+            "a notification's turn stays when no other result has content",
+            vec![result("", answers), result("Only", notified)],
+            &["Only"],
+        ),
+        (
+            "a result with another origin stays",
+            vec![result("First", answers), result("Second", typed)],
+            &["First", "Second"],
+        ),
+    ];
+
+    for (name, lines, expected) in cases {
+        // Act
+        let parsed = parse_claude_response_with_fallback(&lines.join("\n"), "");
+
+        // Assert
+        let contents = std::iter::once(&parsed.content)
+            .chain(&parsed.follow_up_contents)
+            .collect::<Vec<_>>();
+        assert_eq!(contents, expected, "{name}");
+        assert_eq!(
+            parsed.usage.input_tokens,
+            2 * u64::try_from(lines.len()).expect("line count"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn test_claude_parse_response_keeps_follow_up_turn_results_and_sums_usage() {
     // Arrange
     let stdout = concat!(

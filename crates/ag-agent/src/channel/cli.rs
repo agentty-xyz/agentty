@@ -395,24 +395,38 @@ impl AgentChannel for CliAgentChannel {
 }
 
 /// Returns the results of one run that make up the turn's reply, oldest
-/// first: the last `delivered_steers + 1` of them, one per input the run
-/// read.
+/// first.
 ///
-/// A run reports one result per input it answers, so results beyond its
-/// inputs answer none: Claude Code reports another result when a background
-/// task notifies it after the turn ended, restating its reply. The latest
-/// results supersede the earlier ones, so those are dropped. Their usage
-/// stays counted, as the parser sums it apart from the contents.
-fn kept_turn_contents(parsed: &ParsedResponse, delivered_steers: usize) -> Vec<&str> {
+/// The parser already left out the results Claude Code marked as answering
+/// no message of the turn. A run that read steering prompts keeps every
+/// other result, since a prompt may get a result of its own or be answered
+/// within another's, so none can be told apart as an extra. A run that read
+/// only the turn's prompt has one input, so it keeps one result: the newest
+/// that follows the protocol, or the newest when none does, so prose after
+/// a valid answer neither replaces it nor costs a repair. Usage of every
+/// result stays counted, as the parser sums it apart from the contents.
+fn kept_turn_contents(
+    kind: AgentKind,
+    parsed: &ParsedResponse,
+    delivered_steers: usize,
+    protocol_profile: ProtocolRequestProfile,
+) -> Vec<&str> {
     let contents = std::iter::once(&parsed.content)
         .chain(&parsed.follow_up_contents)
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let dropped = contents
-        .len()
-        .saturating_sub(delivered_steers.saturating_add(1));
+    if delivered_steers > 0 || contents.len() == 1 {
+        return contents;
+    }
 
-    contents.into_iter().skip(dropped).collect()
+    contents
+        .iter()
+        .rev()
+        .find(|content| agent::parse_turn_response(kind, content, protocol_profile).is_ok())
+        .or(contents.last())
+        .copied()
+        .into_iter()
+        .collect()
 }
 
 /// Turns the parsed output of a successful CLI turn into its result: the
@@ -431,7 +445,13 @@ async fn complete_cli_turn(
     events: &mpsc::UnboundedSender<TurnEvent>,
 ) -> Result<TurnResult, AgentError> {
     let mut repairs = Vec::new();
-    let mut contents = kept_turn_contents(&parsed, delivered_steers).into_iter();
+    let mut contents = kept_turn_contents(
+        kind,
+        &parsed,
+        delivered_steers,
+        req.request_kind.protocol_profile(),
+    )
+    .into_iter();
     let content = contents.next().unwrap_or_default();
     let mut assistant_message =
         parse_or_repair_cli_response(kind, content, req, backend, events, &mut repairs).await?;

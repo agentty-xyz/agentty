@@ -110,9 +110,14 @@ impl AgentBackend for ClaudeBackend {
 
 /// Renders one prompt as a newline-terminated Claude `stream-json` user
 /// message.
+///
+/// The message carries its own `uuid`, which Claude Code echoes as
+/// `user_message_uuid` on the result of the turn that answers it, so the
+/// parser can tell that result from one that answers no message.
 pub(super) fn stream_json_user_message(prompt_text: &str) -> Vec<u8> {
     let message = serde_json::json!({
         "type": "user",
+        "uuid": uuid::Uuid::new_v4().to_string(),
         "message": {
             "role": "user",
             "content": prompt_text,
