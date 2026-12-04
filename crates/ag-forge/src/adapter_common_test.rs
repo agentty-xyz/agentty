@@ -449,7 +449,6 @@ fn sample_remote(forge_kind: ForgeKind) -> ForgeRemote {
         ForgeKind::GitLab => "gitlab.example.internal",
     };
     ForgeRemote {
-        command_working_directory: None,
         forge_kind,
         host: host.to_string(),
         namespace: "agentty-xyz".to_string(),

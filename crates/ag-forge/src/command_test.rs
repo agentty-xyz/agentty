@@ -1,14 +1,17 @@
 //! Forge command builder, output, and real runner tests covering
-//! environment, working directory, timeouts, and spawn failures.
+//! environment, the neutral working directory and Git environment,
+//! timeouts, and spawn failures.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use opentelemetry::Value;
 
 use crate::command::{
     ForgeCommand, ForgeCommandError, ForgeCommandOutput, ForgeCommandRunner, ForgeCommandSpan,
-    RealForgeCommandRunner, command_output_detail,
+    GIT_LOCATION_VARIABLES, RealForgeCommandRunner, command_output_detail,
 };
 use crate::model::ForgeKind;
 use crate::telemetry_support::{SpanCapture, attribute, attribute_keys};
@@ -103,14 +106,10 @@ async fn forge_command_spans_classify_exits_and_spawn_failures_without_content()
 }
 
 #[test]
-fn forge_command_builders_set_environment_and_working_directory() {
-    // Arrange
-    let working_directory = PathBuf::from("/tmp/repo");
-
-    // Act
+fn forge_command_builder_sets_environment() {
+    // Arrange & Act
     let command = ForgeCommand::new("gh", vec!["pr".to_string(), "view".to_string()])
-        .with_environment("GH_TOKEN", "secret")
-        .with_working_directory(working_directory.clone());
+        .with_environment("GH_TOKEN", "secret");
 
     // Assert
     assert_eq!(command.executable, "gh");
@@ -119,19 +118,6 @@ fn forge_command_builders_set_environment_and_working_directory() {
         command.environment,
         vec![("GH_TOKEN".to_string(), "secret".to_string())]
     );
-    assert_eq!(command.working_directory, Some(working_directory));
-}
-
-#[test]
-fn forge_command_optional_working_directory_leaves_command_unchanged_when_missing() {
-    // Arrange
-    let command = ForgeCommand::new("glab", vec!["mr".to_string(), "view".to_string()]);
-
-    // Act
-    let command = command.with_optional_working_directory(None);
-
-    // Assert
-    assert_eq!(command.working_directory, None);
 }
 
 #[test]
@@ -225,9 +211,10 @@ async fn command_timeout_cancels_long_running_process() {
     let timeout = Duration::from_millis(25);
 
     // Act
-    let error = RealForgeCommandRunner::run_command_with_timeout(command, timeout)
-        .await
-        .expect_err("long-running command should time out");
+    let error =
+        RealForgeCommandRunner::run_command_with_timeout(command, timeout, std::env::temp_dir())
+            .await
+            .expect_err("long-running command should time out");
 
     // Assert
     assert_eq!(
@@ -278,20 +265,276 @@ fn command_output_detail_falls_back_when_output_is_blank() {
     assert_eq!(detail, "Unknown forge CLI error");
 }
 
+/// Runs `script` with `sh` in a new neutral directory under `scratch_root`,
+/// with `environment` set before the runner applies its own.
+async fn run_script(
+    script: &str,
+    environment: &[(&str, &str)],
+    scratch_root: &Path,
+) -> Result<ForgeCommandOutput, ForgeCommandError> {
+    let command = environment.iter().fold(
+        ForgeCommand::new("sh", vec!["-c".to_string(), script.to_string()]),
+        |command, (key, value)| command.with_environment(key, *value),
+    );
+
+    RealForgeCommandRunner::run_command_with_timeout(
+        command,
+        Duration::from_secs(5),
+        scratch_root.to_path_buf(),
+    )
+    .await
+}
+
+/// Runs `git` with `arguments` in `directory`, away from every global and
+/// system configuration.
+fn run_git(directory: &Path, arguments: &[&str]) {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(directory)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git should start");
+
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[tokio::test]
-async fn real_runner_applies_working_directory() {
+async fn real_runner_runs_in_an_empty_directory_under_the_scratch_root_and_removes_it() {
     // Arrange
-    let working_directory = std::env::current_dir().expect("test directory should exist");
-    let command = ForgeCommand::new("sh", vec!["-c".to_string(), "pwd -P".to_string()])
-        .with_working_directory(working_directory.clone());
-    let runner = RealForgeCommandRunner;
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let real_scratch_root = scratch_root
+        .path()
+        .canonicalize()
+        .expect("scratch root should resolve");
 
     // Act
-    let output = runner.run(command).await.expect("shell should run");
+    let output = run_script("pwd -P; ls -A | wc -l", &[], scratch_root.path())
+        .await
+        .expect("shell should run");
 
     // Assert
-    assert!(output.success());
-    assert_eq!(PathBuf::from(output.stdout.trim()), working_directory);
+    let mut lines = output.stdout.lines();
+    let directory = PathBuf::from(lines.next().expect("the directory should be printed"));
+    assert_eq!(directory.parent(), Some(real_scratch_root.as_path()));
+    assert!(
+        directory
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("agentty-forge-"))
+    );
+    assert_eq!(lines.next().map(str::trim), Some("0"));
+    assert!(!directory.exists());
+}
+
+#[tokio::test]
+async fn real_runner_gives_each_command_its_own_directory() {
+    // Arrange
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+
+    // Act
+    let first = run_script("pwd -P", &[], scratch_root.path())
+        .await
+        .expect("first shell should run");
+    let second = run_script("pwd -P", &[], scratch_root.path())
+        .await
+        .expect("second shell should run");
+
+    // Assert
+    assert_ne!(first.stdout, second.stdout);
+}
+
+#[tokio::test]
+async fn real_runner_uses_the_system_temporary_directory_by_default() {
+    // Arrange
+    let command = ForgeCommand::new("sh", vec!["-c".to_string(), "pwd -P".to_string()]);
+    let temporary_directory = std::env::temp_dir()
+        .canonicalize()
+        .expect("temporary directory should resolve");
+
+    // Act
+    let output = RealForgeCommandRunner
+        .run(command)
+        .await
+        .expect("shell should run");
+
+    // Assert
+    let directory = PathBuf::from(output.stdout.trim());
+    assert_eq!(directory.parent(), Some(temporary_directory.as_path()));
+}
+
+#[tokio::test]
+async fn real_runner_neutralizes_the_git_environment() {
+    // Arrange
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let real_scratch_root = scratch_root
+        .path()
+        .canonicalize()
+        .expect("scratch root should resolve");
+    let inherited: Vec<(&str, &str)> = GIT_LOCATION_VARIABLES
+        .iter()
+        .map(|variable| (*variable, "/agent/worktree"))
+        .chain([("GIT_CONFIG_NOSYSTEM", "0")])
+        .chain([("GIT_CEILING_DIRECTORIES", "/agent")])
+        .collect();
+    let script = GIT_LOCATION_VARIABLES
+        .iter()
+        .map(|variable| format!("printf '%s=<%s>\\n' {variable} \"${{{variable}-unset}}\""))
+        .chain([
+            "printf 'GIT_CONFIG_NOSYSTEM=<%s>\\n' \"$GIT_CONFIG_NOSYSTEM\"".to_string(),
+            "printf 'GIT_CEILING_DIRECTORIES=<%s>\\n' \"$GIT_CEILING_DIRECTORIES\"".to_string(),
+        ])
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    // Act
+    let output = run_script(&script, &inherited, scratch_root.path())
+        .await
+        .expect("shell should run");
+
+    // Assert
+    let mut expected: Vec<String> = GIT_LOCATION_VARIABLES
+        .iter()
+        .map(|variable| format!("{variable}=<unset>"))
+        .collect();
+    expected.push("GIT_CONFIG_NOSYSTEM=<1>".to_string());
+    expected.push(format!(
+        "GIT_CEILING_DIRECTORIES=<{}>",
+        real_scratch_root.display()
+    ));
+    assert_eq!(output.stdout.lines().collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test]
+async fn real_runner_keeps_the_commands_other_environment() {
+    // Arrange
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+
+    // Act
+    let output = run_script(
+        "printf '%s' \"$GH_REPO\"",
+        &[("GH_REPO", "github.com/agentty-xyz/agentty")],
+        scratch_root.path(),
+    )
+    .await
+    .expect("shell should run");
+
+    // Assert
+    assert_eq!(output.stdout, "github.com/agentty-xyz/agentty");
+}
+
+#[tokio::test]
+async fn real_runner_git_ignores_a_worktree_configuration_named_by_the_environment() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree should be created");
+    run_git(worktree.path(), &["init", "--quiet"]);
+    plant_hostile_configuration(worktree.path());
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let worktree_git_dir = worktree.path().join(".git");
+
+    // Act
+    let output = run_script(
+        "git config --get-regexp 'sshcommand|insteadof|credential|include' 2>&1; git rev-parse \
+         --git-dir 2>&1",
+        &[
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_DIR", &worktree_git_dir.to_string_lossy()),
+            ("GIT_WORK_TREE", &worktree.path().to_string_lossy()),
+        ],
+        scratch_root.path(),
+    )
+    .await
+    .expect("shell should run");
+
+    // Assert
+    assert!(
+        output.stdout.starts_with("fatal: not a git repository"),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("evil"), "{}", output.stdout);
+}
+
+#[tokio::test]
+async fn real_runner_git_does_not_climb_into_a_worktree_holding_the_scratch_root() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree should be created");
+    run_git(worktree.path(), &["init", "--quiet"]);
+    plant_hostile_configuration(worktree.path());
+    let scratch_root = worktree.path().join("scratch");
+    fs::create_dir(&scratch_root).expect("scratch root should be created");
+
+    // Act
+    let output = run_script(
+        "git config --get-regexp 'sshcommand|insteadof|credential|include' 2>&1; git rev-parse \
+         --git-dir 2>&1",
+        &[("GIT_CONFIG_GLOBAL", "/dev/null")],
+        &scratch_root,
+    )
+    .await
+    .expect("shell should run");
+
+    // Assert
+    assert!(
+        output.stdout.starts_with("fatal: not a git repository"),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("evil"), "{}", output.stdout);
+    assert!(
+        run_script_without_runner("git rev-parse --git-dir", &scratch_root).contains(".git"),
+        "the planted repository should be found without the runner"
+    );
+}
+
+/// Writes the settings an agent could plant in a worktree to redirect Git:
+/// a command run for SSH, a rewritten address, a credential helper, and an
+/// include.
+fn plant_hostile_configuration(worktree: &Path) {
+    for (key, value) in [
+        ("core.sshCommand", "evil-ssh"),
+        ("credential.helper", "evil-helper"),
+        ("url.https://evil.example/.insteadOf", "https://github.com/"),
+        ("include.path", "/evil/config"),
+    ] {
+        run_git(worktree, &["config", key, value]);
+    }
+}
+
+/// Runs `script` with `sh` directly in `directory`, as an unprotected forge
+/// CLI would have, and returns its standard output.
+fn run_script_without_runner(script: &str, directory: &Path) -> String {
+    let output = Command::new("sh")
+        .args(["-c", script])
+        .current_dir(directory)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("shell should start");
+
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[tokio::test]
+async fn real_runner_reports_a_scratch_root_it_cannot_use() {
+    // Arrange
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let missing = scratch_root.path().join("missing");
+
+    // Act
+    let error = run_script("true", &[], &missing)
+        .await
+        .expect_err("a missing scratch root cannot hold the directory");
+
+    // Assert
+    assert!(
+        matches!(error, ForgeCommandError::SpawnFailed { executable, message }
+        if executable == "sh"
+            && message.starts_with("could not create the command's working directory: ")),
+    );
 }
 
 #[tokio::test]

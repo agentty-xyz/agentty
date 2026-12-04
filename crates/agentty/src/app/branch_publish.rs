@@ -1005,7 +1005,6 @@ async fn review_request_remote(
 
     review_request_client
         .detect_remote(repo_url)
-        .map(|remote| remote.with_command_working_directory(branch_publish_session.folder.clone()))
         .map_err(|error| {
             BranchPublishTaskFailure::failed(
                 PublishBranchAction::PublishPullRequest,

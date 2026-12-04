@@ -558,10 +558,8 @@ impl App {
         review_request: &ReviewRequest,
         failed_checks: &[ReviewCheckFailure],
     ) -> Result<(), String> {
-        let folder = self
-            .sessions
+        self.sessions
             .session_for_id(session_id)
-            .map(|session| session.folder.clone())
             .ok_or("the session is no longer loaded")?;
         let transcript = self
             .sessions
@@ -587,7 +585,6 @@ impl App {
         spawn::spawn_detached(async move {
             let rerun_result = match review_request_remote(
                 (&db, session_id.as_str()),
-                folder,
                 git_client.as_ref(),
                 Some(&review_request),
                 review_request_client.as_ref(),

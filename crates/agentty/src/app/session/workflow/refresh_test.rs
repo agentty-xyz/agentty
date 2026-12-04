@@ -211,7 +211,7 @@ fn review_request_summary(display_id: &str, state: ReviewRequestState) -> Review
 }
 
 #[tokio::test]
-async fn review_request_remote_uses_live_worktree_for_detected_remote() {
+async fn review_request_remote_resolves_the_recorded_remote() {
     // Arrange
     let session_folder = PathBuf::from("/tmp/session");
     let session = test_session(session_folder.clone(), None, Status::Review);
@@ -229,7 +229,6 @@ async fn review_request_remote_uses_live_worktree_for_detected_remote() {
         .withf(|repo_url| repo_url == "https://github.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -251,7 +250,6 @@ async fn review_request_remote_uses_live_worktree_for_detected_remote() {
         .expect("remote should resolve");
 
     // Assert
-    assert_eq!(remote.command_working_directory, Some(session_folder));
     assert_eq!(remote.forge_kind, ForgeKind::GitHub);
 }
 
@@ -414,7 +412,6 @@ async fn refresh_review_request_reports_provider_refresh_failure() {
         .once()
         .returning(|repo_url| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -533,7 +530,6 @@ async fn missing_worktree_review_refresh_fixture() -> MissingWorktreeReviewRefre
     let clock: Arc<dyn Clock> = fake_clock;
     let session_manager = session_manager_with_session(clock, session);
     let remote = forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

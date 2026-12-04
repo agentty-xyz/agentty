@@ -273,6 +273,20 @@ for argument in "$@"; do
   esac
 done"#;
 
+/// Shell lines for a forge CLI stand-in that refuse to run unless the host
+/// started it as it must: in an empty directory of its own, never in a
+/// session worktree, with Git kept off every repository and the
+/// system-wide configuration.
+pub(super) const FORGE_NEUTRAL_ENVIRONMENT_GUARD: &str = r#"case "$(basename "$PWD")" in
+  agentty-forge-*) ;;
+  *) echo "forge CLI ran outside its neutral directory: $PWD" >&2; exit 1 ;;
+esac
+if [ -n "$(ls -A)" ] || [ -n "${GIT_DIR+set}${GIT_WORK_TREE+set}" ] \
+  || [ "$GIT_CONFIG_NOSYSTEM" != 1 ] || [ -z "$GIT_CEILING_DIRECTORIES" ]; then
+  echo "forge CLI environment is not neutral" >&2
+  exit 1
+fi"#;
+
 /// Records the common Git directory of the review session's folder and the
 /// address of its `origin`, as the host does before it pushes from there:
 /// the folder's own repository, or the project's when the folder is a
@@ -701,6 +715,7 @@ fn seed_github_review_request_stub(env: &BuilderEnv) -> Result<(), Box<dyn std::
     std::fs::write(
         &gh_path,
         r#"#!/bin/sh
+FORGE_NEUTRAL_ENVIRONMENT_GUARD
 case "$*" in
   *"auth status"*)
     exit 0
@@ -730,7 +745,8 @@ JSON
     exit 1
     ;;
 esac
-"#,
+"#
+        .replace("FORGE_NEUTRAL_ENVIRONMENT_GUARD", FORGE_NEUTRAL_ENVIRONMENT_GUARD),
     )?;
     #[cfg(unix)]
     std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;

@@ -13,7 +13,7 @@ use testty::region::Region;
 use testty::scenario::Scenario;
 
 use super::fixture::{
-    E2eResult, GIT_STUB_SUBCOMMAND, RESOLVED_DECISION_REVIEW_TEXT,
+    E2eResult, FORGE_NEUTRAL_ENVIRONMENT_GUARD, GIT_STUB_SUBCOMMAND, RESOLVED_DECISION_REVIEW_TEXT,
     record_review_session_repository, run_git, run_git_stdout, seed_review_description_provider,
     seed_review_ready_session, seed_review_ready_session_with_review_request,
     seed_review_with_resolved_decision, seed_review_worktree_with_diff, seed_sessions_tab,
@@ -527,9 +527,14 @@ async fn test_pr_bypass_ready_label() -> E2eResult {
 async fn seed_mergeable_pr(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
     seed_review_ready_session_with_review_request(env).await?;
     let gh_path = env.stub_bin.join("gh");
-    // Every pull-request read runs in the session worktree, so `git
-    // rev-parse HEAD` names the head the merge must match.
+    // The forge CLI runs outside the worktree, so the stub is told the head
+    // the merge must match instead of reading it from the repository.
+    let session_head = super::fixture::run_git_stdout(
+        &env.agentty_root.join("wt").join("review-s"),
+        &["rev-parse", "HEAD"],
+    )?;
     let gh_script = r#"#!/bin/sh
+FORGE_NEUTRAL_ENVIRONMENT_GUARD
 merged_marker="${0}.merged"
 pull_request='"number":42,"title":"Review-ready session shortcuts","url":"https://github.com/agentty-xyz/agentty/pull/42","baseRefName":"main","headRefName":"wt/review-s","isDraft":false,"isInMergeQueue":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED"'
 case "$*" in
@@ -538,7 +543,7 @@ case "$*" in
     ;;
   *"pr merge 42"*)
     case "$*" in
-      *"--squash --match-head-commit $(git rev-parse HEAD)"*) ;;
+      *"--squash --match-head-commit SESSION_HEAD"*) ;;
       *) echo "unexpected merge: $*" >&2; exit 1 ;;
     esac
     touch "$merged_marker"
@@ -546,7 +551,7 @@ case "$*" in
     ;;
   # The pre-merge query also selects `mergeCommitAllowed`, so match it first.
   *"isMergeQueueEnabled"*)
-    printf '{"data":{"repository":{"mergeCommitAllowed":true,"rebaseMergeAllowed":true,"squashMergeAllowed":true,"pullRequest":{%s,"state":"OPEN","mergedAt":null,"headRefOid":"%s","isMergeQueueEnabled":false,"autoMergeRequest":null}}}}\n' "$pull_request" "$(git rev-parse HEAD)"
+    printf '{"data":{"repository":{"mergeCommitAllowed":true,"rebaseMergeAllowed":true,"squashMergeAllowed":true,"pullRequest":{%s,"state":"OPEN","mergedAt":null,"headRefOid":"%s","isMergeQueueEnabled":false,"autoMergeRequest":null}}}}\n' "$pull_request" "SESSION_HEAD"
     ;;
   *"mergeCommit"*)
     printf '%s\n' '{"data":{"repository":{"pullRequest":{"state":"MERGED","mergedAt":"2026-11-27T10:00:00Z","mergeCommit":{"oid":"fedcba9876543210fedcba9876543210fedcba98"},"isInMergeQueue":false,"autoMergeRequest":null}}}}'
@@ -564,7 +569,15 @@ case "$*" in
     ;;
 esac
 "#;
-    std::fs::write(&gh_path, gh_script)?;
+    std::fs::write(
+        &gh_path,
+        gh_script
+            .replace(
+                "FORGE_NEUTRAL_ENVIRONMENT_GUARD",
+                FORGE_NEUTRAL_ENVIRONMENT_GUARD,
+            )
+            .replace("SESSION_HEAD", session_head.trim()),
+    )?;
     #[cfg(unix)]
     std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;
 

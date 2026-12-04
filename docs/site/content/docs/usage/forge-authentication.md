@@ -118,3 +118,15 @@ address on `localhost`, is refused for them, since a push there runs that reposi
 hooks. Agents in the sessions' worktrees share the project's configuration and can
 change `origin`'s address, so check it with `git remote -v` before syncing when a
 session touched it.
+
+<a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run in a
+new empty directory outside the session's worktree, never in it, and name the repository
+on their command line instead. Both start `git` for some commands, and `git` reads the
+repository around its working directory, where an agent can write `core.sshCommand`,
+`credential.helper`, `url.<base>.insteadOf`, `include.path`, and hooks. Their
+environment drops `GIT_DIR`, `GIT_WORK_TREE`, and the other variables that point `git`
+at a repository, stops `git` from climbing out of that directory into one, and turns off
+the system-wide Git configuration with `GIT_CONFIG_NOSYSTEM`. Your own `gh` or `glab`
+login and your global Git configuration apply as before. A setting that only a
+repository's own configuration held, such as a `credential.helper` in `.git/config`,
+does not reach them: put it in your global configuration, as above.

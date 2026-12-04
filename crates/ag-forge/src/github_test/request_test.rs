@@ -1,7 +1,6 @@
 //! `GitHub` pull request lookup, creation, refresh, and readiness-status
 //! tests, including status-context pagination and command construction.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use mockall::Sequence;
@@ -765,43 +764,6 @@ fn create_command_marks_pull_requests_as_draft_by_default() {
             .arguments
             .iter()
             .any(|argument| argument == "--draft")
-    );
-}
-
-#[test]
-fn github_commands_use_remote_working_directory_for_git_context() {
-    // Arrange
-    let remote =
-        github_remote().with_command_working_directory(PathBuf::from("/tmp/session-worktree"));
-    let input = CreateReviewRequestInput {
-        body: Some("Implements the provider adapters.".to_string()),
-        source_branch: "feature/forge".to_string(),
-        target_branch: "main".to_string(),
-        title: "Add forge review support".to_string(),
-    };
-
-    // Act
-    let auth_command = GitHubReviewRequestAdapter::auth_status_command(&remote);
-    let lookup_command = GitHubReviewRequestAdapter::lookup_command(&remote, "feature/forge");
-    let create_command = GitHubReviewRequestAdapter::create_command(&remote, &input);
-    let view_command = GitHubReviewRequestAdapter::view_command(&remote, "42");
-
-    // Assert
-    assert_eq!(
-        auth_command.working_directory,
-        Some(PathBuf::from("/tmp/session-worktree"))
-    );
-    assert_eq!(
-        lookup_command.working_directory,
-        Some(PathBuf::from("/tmp/session-worktree"))
-    );
-    assert_eq!(
-        create_command.working_directory,
-        Some(PathBuf::from("/tmp/session-worktree"))
-    );
-    assert_eq!(
-        view_command.working_directory,
-        Some(PathBuf::from("/tmp/session-worktree"))
     );
 }
 

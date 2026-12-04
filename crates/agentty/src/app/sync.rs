@@ -1985,7 +1985,6 @@ async fn sync_review_request_status(
     let folder = target.folder.clone();
     let remote = review_request_remote(
         (db, target.session_id.as_str()),
-        folder.clone(),
         git_client,
         target.linked_review_request.as_ref(),
         review_request_client,
@@ -2038,18 +2037,15 @@ async fn sync_review_request_status(
     }
 }
 
-/// Resolves the forge remote the session `session_id`, whose worktree is
-/// `folder`, acts on.
+/// Resolves the forge remote the session `session_id` acts on.
 ///
 /// The repository comes from the fetch address the host recorded for the
 /// session (see [`crate::app::node_pull_request::session_repo_url`]), never
-/// from the worktree's configuration, which an agent can write; forge CLI
-/// commands still run in `folder`. A linked review request falls back to its
-/// stored web URL when the session's remote cannot be resolved, allowing
-/// terminal PR/MR state to still be observed.
+/// from the worktree's configuration, which an agent can write. A linked
+/// review request falls back to its stored web URL when the session's remote
+/// cannot be resolved, allowing terminal PR/MR state to still be observed.
 pub(crate) async fn review_request_remote(
     (db, session_id): (&AppRepositories, &str),
-    folder: PathBuf,
     git_client: &dyn GitClient,
     linked_review_request: Option<&crate::domain::session::ReviewRequest>,
     review_request_client: &dyn ReviewRequestClient,
@@ -2057,7 +2053,6 @@ pub(crate) async fn review_request_remote(
     match crate::app::node_pull_request::session_repo_url(db, git_client, session_id).await {
         Ok(repo_url) => review_request_client
             .detect_remote(repo_url)
-            .map(|remote| remote.with_command_working_directory(folder))
             .map_err(|error| error.detail_message()),
         Err(repo_url_error) => {
             let repo_url = linked_review_request

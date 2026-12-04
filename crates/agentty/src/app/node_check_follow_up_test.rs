@@ -1126,7 +1126,6 @@ async fn a_draft_without_a_green_result_says_so_once_and_stays_a_draft() {
 /// The forge remote of `acme/repo` on GitHub.
 fn forge_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "acme".to_string(),

@@ -432,7 +432,6 @@ pub(super) fn install_mock_review_request_client(
 /// Builds one GitHub remote fixture for review-comment state tests.
 pub(super) fn forge_remote() -> forge::ForgeRemote {
     forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: forge::ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

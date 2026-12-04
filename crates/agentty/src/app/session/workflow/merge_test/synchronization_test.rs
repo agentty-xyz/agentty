@@ -740,7 +740,7 @@ async fn test_finalize_rebase_task_syncs_review_request_metadata_after_auto_push
     );
     let git_client: Arc<dyn GitClient> = Arc::new(metadata_sync_git_client());
     let review_request_client: Arc<dyn forge::ReviewRequestClient> =
-        Arc::new(metadata_sync_review_request_client(folder.clone()));
+        Arc::new(metadata_sync_review_request_client());
     let branch_operation_guard = Arc::new(tokio::sync::Mutex::new(())).lock_owned().await;
 
     // Act

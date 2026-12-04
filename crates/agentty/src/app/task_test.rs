@@ -635,9 +635,7 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
     mock_review_request_client
         .expect_fetch_review_comment_snapshot()
         .times(1)
-        .withf(|remote, display_id| {
-            remote.command_working_directory.is_none() && display_id == "#42"
-        })
+        .withf(|_, display_id| display_id == "#42")
         .returning(|_, _| Box::pin(async { Ok(review_comment_snapshot()) }));
 
     // Act
@@ -648,7 +646,6 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
                 .expect("database"),
             "session-id",
         ),
-        PathBuf::from("/tmp/missing-session"),
         Some("https://github.com/agentty-xyz/agentty".to_string()),
         "#42".to_string(),
         &mock_git_client,
@@ -685,7 +682,6 @@ async fn load_session_review_comment_snapshot_returns_worktree_error_without_fal
                 .expect("database"),
             "session-id",
         ),
-        PathBuf::from("/tmp/missing-session"),
         None,
         "#42".to_string(),
         &mock_git_client,
@@ -756,7 +752,6 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
                     .expect("database"),
                 "session-id",
             ),
-            PathBuf::from("/tmp/session"),
             (failure == "fallback_detect")
                 .then(|| "https://github.com/agentty-xyz/agentty".to_string()),
             "#42".to_string(),
@@ -1987,7 +1982,6 @@ fn test_review_assist_prompt_escapes_triple_backtick_fence_in_diff() {
 /// Builds one GitHub remote fixture for review-comment task tests.
 fn forge_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

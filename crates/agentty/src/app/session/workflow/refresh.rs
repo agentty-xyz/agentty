@@ -386,7 +386,6 @@ impl SessionManager {
             return services
                 .review_request_client()
                 .detect_remote(repo_url)
-                .map(|remote| remote.with_command_working_directory(session.folder.clone()))
                 .map_err(|error| SessionError::Workflow(error.detail_message()));
         }
 

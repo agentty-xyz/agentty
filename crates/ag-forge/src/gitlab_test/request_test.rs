@@ -1,7 +1,6 @@
 //! `GitLab` merge request lookup, creation, and status-mapping tests,
 //! including command construction and remote detection.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use mockall::Sequence;
@@ -270,33 +269,6 @@ fn detect_remote_supports_gitlab_hosts() {
     assert_eq!(remote.forge_kind, ForgeKind::GitLab);
     assert_eq!(remote.host, "gitlab.com");
     assert_eq!(remote.project_path(), "agentty-xyz/agentty");
-}
-
-#[test]
-fn create_command_uses_remote_working_directory_for_glab_git_context() {
-    // Arrange
-    let remote =
-        gitlab_remote().with_command_working_directory(PathBuf::from("/tmp/session-worktree"));
-    let input = CreateReviewRequestInput {
-        body: Some("Implements the provider adapters.".to_string()),
-        source_branch: "feature/forge".to_string(),
-        target_branch: "main".to_string(),
-        title: "Add forge review support".to_string(),
-    };
-
-    // Act
-    let command = GitLabReviewRequestAdapter::create_command(&remote, &input);
-
-    // Assert
-    assert_eq!(
-        command.working_directory,
-        Some(PathBuf::from("/tmp/session-worktree"))
-    );
-    assert!(
-        command
-            .environment
-            .contains(&("GITLAB_HOST".to_string(), "gitlab.com".to_string()))
-    );
 }
 
 #[tokio::test]
