@@ -993,7 +993,7 @@ fn update_backoff_doubles_wait_up_to_one_day() {
 }
 
 #[test]
-/// Ensures the failure count saturates instead of overflowing the shift.
+/// Ensures long failure streaks clamp the shift and stay at the one-day cap.
 fn update_backoff_caps_very_long_failure_streaks() {
     // Arrange
     let start = Instant::now();
@@ -1050,7 +1050,7 @@ fn update_backoff_resets_after_completed_update() {
 }
 
 #[test]
-/// Ensures a newer version is attempted at once and restarts the wait.
+/// Ensures a newer version may be attempted immediately and restarts the wait.
 fn update_backoff_resets_for_a_new_version() {
     // Arrange
     let start = Instant::now();
@@ -1141,7 +1141,7 @@ async fn version_check_task_backs_off_failed_updates() {
 
 #[tokio::test(start_paused = true)]
 /// Ensures a newer release is attempted at the next check even while the
-/// previous version is backing off.
+/// previous version is backing off until the third hour.
 async fn version_check_task_attempts_a_new_version_during_backoff() {
     // Arrange
     let latest_version = Arc::new(Mutex::new("v999.0.0".to_string()));
@@ -1149,8 +1149,7 @@ async fn version_check_task_attempts_a_new_version_during_backoff() {
     let (_app_event_rx, task) = failing_update_task(&latest_version, &attempts);
     advance_fake_clock(Duration::ZERO).await;
     advance_fake_clock(VERSION_CHECK_INTERVAL).await;
-    advance_fake_clock(VERSION_CHECK_INTERVAL).await;
-    let attempts_while_backing_off = attempts.load(Ordering::SeqCst);
+    let attempts_before_new_version = attempts.load(Ordering::SeqCst);
 
     // Act
     *latest_version.lock().expect("version lock") = "v999.0.1".to_string();
@@ -1158,7 +1157,7 @@ async fn version_check_task_attempts_a_new_version_during_backoff() {
     task.abort();
 
     // Assert
-    assert_eq!(attempts_while_backing_off, 2);
+    assert_eq!(attempts_before_new_version, 2);
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
 

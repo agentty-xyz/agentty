@@ -580,7 +580,7 @@ impl TaskService {
     ///
     /// A failed update is retried after one interval, then after twice as
     /// long for each further consecutive failure, up to one day (see
-    /// [`UpdateBackoff`]); a newer release is attempted at once.
+    /// [`UpdateBackoff`]); a newer release is attempted at its next check.
     ///
     /// The task emits [`AppEvent::VersionAvailabilityUpdated`] with
     /// `Some("vX.Y.Z")` only when a newer version is detected. When
