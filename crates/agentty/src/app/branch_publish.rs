@@ -983,8 +983,7 @@ async fn ensure_session_branch_push_safe(
 }
 
 /// Resolves one forge remote for review-request publishing: the repository
-/// the session's recorded remote names, never the worktree's configuration,
-/// with the forge CLI run in the session worktree.
+/// the session's recorded remote names, never the worktree's configuration.
 async fn review_request_remote(
     branch_publish_session: &BranchPublishTaskSession,
     (db, git_client): (&db::AppRepositories, Arc<dyn GitClient>),

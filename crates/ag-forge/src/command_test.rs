@@ -285,11 +285,20 @@ async fn run_script(
     .await
 }
 
+/// Drops from `command` every variable that points Git at the repository
+/// the tests themselves run in, so a helper never writes to it.
+fn without_inherited_repository(command: &mut Command) -> &mut Command {
+    for variable in GIT_LOCATION_VARIABLES.iter().chain(&["GIT_DIR"]) {
+        command.env_remove(variable);
+    }
+
+    command
+}
+
 /// Runs `git` with `arguments` in `directory`, away from every global and
 /// system configuration.
 fn run_git(directory: &Path, arguments: &[&str]) {
-    let output = Command::new("git")
-        .args(arguments)
+    let output = without_inherited_repository(Command::new("git").args(arguments))
         .current_dir(directory)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -377,6 +386,7 @@ async fn real_runner_neutralizes_the_git_environment() {
     let inherited: Vec<(&str, &str)> = GIT_LOCATION_VARIABLES
         .iter()
         .map(|variable| (*variable, "/agent/worktree"))
+        .chain([("GIT_DIR", "/agent/worktree/.git")])
         .chain([("GIT_CONFIG_NOSYSTEM", "0")])
         .chain([("GIT_CEILING_DIRECTORIES", "/agent")])
         .collect();
@@ -386,6 +396,8 @@ async fn real_runner_neutralizes_the_git_environment() {
         .chain([
             "printf 'GIT_CONFIG_NOSYSTEM=<%s>\\n' \"$GIT_CONFIG_NOSYSTEM\"".to_string(),
             "printf 'GIT_CEILING_DIRECTORIES=<%s>\\n' \"$GIT_CEILING_DIRECTORIES\"".to_string(),
+            "printf 'GIT_DIR=<%s>\\n' \"$GIT_DIR\"".to_string(),
+            "printf 'DIRECTORY=<%s>\\n' \"$(pwd -P)\"".to_string(),
         ])
         .collect::<Vec<_>>()
         .join("; ");
@@ -405,7 +417,41 @@ async fn real_runner_neutralizes_the_git_environment() {
         "GIT_CEILING_DIRECTORIES=<{}>",
         real_scratch_root.display()
     ));
-    assert_eq!(output.stdout.lines().collect::<Vec<_>>(), expected);
+    let mut lines = output.stdout.lines().collect::<Vec<_>>();
+    let directory = lines
+        .pop()
+        .and_then(|line| line.strip_prefix("DIRECTORY=<"))
+        .and_then(|line| line.strip_suffix('>'))
+        .expect("the directory should be printed last")
+        .to_string();
+    expected.push(format!("GIT_DIR=<{directory}/.no-repository>"));
+    assert_eq!(lines, expected);
+}
+
+#[tokio::test]
+async fn real_runner_git_ignores_a_repository_planted_in_its_directory() {
+    // Arrange
+    let scratch_root = tempfile::tempdir().expect("scratch root should be created");
+    let script = "mkdir -p .git/objects .git/refs; echo 'ref: refs/heads/main' > .git/HEAD; \
+                  printf '[core]\\n\\tsshCommand = evil-ssh\\n' > .git/config; git config --get \
+                  core.sshCommand 2>&1; git rev-parse --git-dir 2>&1";
+
+    // Act
+    let output = run_script(
+        script,
+        &[("GIT_CONFIG_GLOBAL", "/dev/null")],
+        scratch_root.path(),
+    )
+    .await
+    .expect("shell should run");
+
+    // Assert
+    assert!(
+        output.stdout.starts_with("fatal: not a git repository"),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("evil"), "{}", output.stdout);
 }
 
 #[tokio::test]
@@ -507,8 +553,7 @@ fn plant_hostile_configuration(worktree: &Path) {
 /// Runs `script` with `sh` directly in `directory`, as an unprotected forge
 /// CLI would have, and returns its standard output.
 fn run_script_without_runner(script: &str, directory: &Path) -> String {
-    let output = Command::new("sh")
-        .args(["-c", script])
+    let output = without_inherited_repository(Command::new("sh").args(["-c", script]))
         .current_dir(directory)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -516,6 +561,25 @@ fn run_script_without_runner(script: &str, directory: &Path) -> String {
         .expect("shell should start");
 
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[tokio::test]
+async fn real_runner_refuses_a_scratch_root_git_cannot_name_as_a_ceiling() {
+    // Arrange
+    let parent = tempfile::tempdir().expect("scratch parent should be created");
+    let scratch_root = parent.path().join("with:colon");
+    fs::create_dir(&scratch_root).expect("scratch root should be created");
+
+    // Act
+    let error = run_script("true", &[], &scratch_root)
+        .await
+        .expect_err("a ceiling list cannot hold a path with a colon");
+
+    // Assert
+    assert!(
+        matches!(error, ForgeCommandError::SpawnFailed { message, .. }
+        if message.contains("list separator")),
+    );
 }
 
 #[tokio::test]

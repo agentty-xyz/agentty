@@ -162,17 +162,31 @@ pub(crate) trait ForgeCommandRunner: Send + Sync {
 ///
 /// The process may have inherited them from a Git hook or a wrapper; a forge
 /// CLI must start Git from the neutral directory alone, so each is dropped.
-const GIT_LOCATION_VARIABLES: [&str; 9] = [
+const GIT_LOCATION_VARIABLES: [&str; 14] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
+    "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
-    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_INDEX_FILE",
     "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
     "GIT_OBJECT_DIRECTORY",
     "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
     "GIT_WORK_TREE",
 ];
+
+/// Name, inside the neutral directory, of the repository `GIT_DIR` names
+/// and that never exists: Git then finds no repository, and a `.git` an
+/// agent plants in the directory before the command starts is not read.
+const NO_REPOSITORY: &str = ".no-repository";
+
+/// Separator of the paths in `GIT_CEILING_DIRECTORIES`: a path holding it
+/// cannot name a ceiling.
+const CEILING_SEPARATOR: char = ':';
 
 /// Production [`ForgeCommandRunner`] backed by `tokio::process::Command`.
 ///
@@ -184,8 +198,12 @@ const GIT_LOCATION_VARIABLES: [&str; 9] = [
 /// `include.path`, and the hooks. Each command names its repository
 /// explicitly instead, from the host's record of the remote. The user's own
 /// forge authentication and global Git configuration stay in effect; only
-/// the system-wide Git configuration is switched off, and Git cannot climb
-/// from the directory into a repository the scratch location sits in.
+/// the system-wide Git configuration is switched off, `GIT_DIR` names a
+/// repository that does not exist, and Git cannot climb from the directory
+/// into a repository the scratch location sits in. The
+/// scratch location, the system temporary directory, is taken to be outside
+/// the agents' sandboxes: an agent that could write it could swap the
+/// directory for a link to its worktree before the command starts.
 pub(crate) struct RealForgeCommandRunner;
 
 impl RealForgeCommandRunner {
@@ -227,6 +245,7 @@ impl RealForgeCommandRunner {
         for variable in GIT_LOCATION_VARIABLES {
             process.env_remove(variable);
         }
+        process.env("GIT_DIR", neutral_directory.path.join(NO_REPOSITORY));
         process.env("GIT_CONFIG_NOSYSTEM", "1");
         process.env("GIT_CEILING_DIRECTORIES", &neutral_directory.ceiling);
 
@@ -286,6 +305,12 @@ impl NeutralDirectory {
     async fn create(scratch_root: PathBuf) -> io::Result<Self> {
         task::spawn_blocking(move || {
             let ceiling = scratch_root.canonicalize()?;
+            if ceiling.to_string_lossy().contains(CEILING_SEPARATOR) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "the scratch location's path holds a character Git reads as a list separator",
+                ));
+            }
             let directory = Builder::new()
                 .prefix("agentty-forge-")
                 .tempdir_in(&ceiling)?;

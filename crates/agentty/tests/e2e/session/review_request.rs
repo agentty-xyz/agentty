@@ -13,10 +13,11 @@ use testty::region::Region;
 use testty::scenario::Scenario;
 
 use super::fixture::{
-    E2eResult, FORGE_NEUTRAL_ENVIRONMENT_GUARD, GIT_STUB_SUBCOMMAND, RESOLVED_DECISION_REVIEW_TEXT,
+    E2eResult, GIT_STUB_SUBCOMMAND, RESOLVED_DECISION_REVIEW_TEXT,
     record_review_session_repository, run_git, run_git_stdout, seed_review_description_provider,
     seed_review_ready_session, seed_review_ready_session_with_review_request,
     seed_review_with_resolved_decision, seed_review_worktree_with_diff, seed_sessions_tab,
+    write_forge_stand_in,
 };
 use crate::common;
 use crate::common::{
@@ -195,7 +196,7 @@ esac
 "###
     .replace("__HOLD_CREATE__", hold_create)
     .replace("__REVIEW_BRANCH_NAME__", review_branch_name);
-    std::fs::write(&gh_path, gh_script)?;
+    write_forge_stand_in(&gh_path, gh_script)?;
     #[cfg(unix)]
     std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;
 
@@ -267,7 +268,7 @@ async fn seed_slow_merged_review_request_status(
     )?;
 
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 case "$*" in
@@ -341,7 +342,7 @@ async fn seed_merged_node_pull_request(env: &BuilderEnv) -> Result<(), Box<dyn s
     .await?;
 
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         format!(
             r#"#!/bin/sh
@@ -534,7 +535,6 @@ async fn seed_mergeable_pr(env: &BuilderEnv) -> Result<(), Box<dyn std::error::E
         &["rev-parse", "HEAD"],
     )?;
     let gh_script = r#"#!/bin/sh
-FORGE_NEUTRAL_ENVIRONMENT_GUARD
 merged_marker="${0}.merged"
 pull_request='"number":42,"title":"Review-ready session shortcuts","url":"https://github.com/agentty-xyz/agentty/pull/42","baseRefName":"main","headRefName":"wt/review-s","isDraft":false,"isInMergeQueue":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED"'
 case "$*" in
@@ -569,14 +569,9 @@ case "$*" in
     ;;
 esac
 "#;
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
-        gh_script
-            .replace(
-                "FORGE_NEUTRAL_ENVIRONMENT_GUARD",
-                FORGE_NEUTRAL_ENVIRONMENT_GUARD,
-            )
-            .replace("SESSION_HEAD", session_head.trim()),
+        gh_script.replace("SESSION_HEAD", session_head.trim()),
     )?;
     #[cfg(unix)]
     std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;

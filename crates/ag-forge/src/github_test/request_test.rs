@@ -9,12 +9,13 @@ use super::support_test::{
     failure_output, github_empty_pull_request_comments_json, github_remote, github_view_json,
     parse_view_summary, set_passing_required_checks, success_output,
 };
+use crate::adapter_common::ReviewRequestMetadataEdit;
 use crate::client::ReviewRequestAdapter;
-use crate::command::MockForgeCommandRunner;
-use crate::github::{GitHubReviewRequestAdapter, GitHubViewResponse};
+use crate::command::{ForgeCommand, MockForgeCommandRunner};
+use crate::github::{GitHubMergePlan, GitHubReviewRequestAdapter, GitHubViewResponse};
 use crate::model::{
-    CreateReviewRequestInput, ForgeKind, ReviewComment, ReviewRequestError, ReviewRequestState,
-    ReviewRequestSummary,
+    CreateReviewRequestInput, ForgeKind, ForgeRemote, LinkStackInput, ReviewComment,
+    ReviewRequestError, ReviewRequestState, ReviewRequestSummary,
 };
 
 #[tokio::test]
@@ -919,4 +920,85 @@ fn github_status_helpers_map_provider_labels() {
             expected
         );
     }
+}
+
+#[test]
+fn every_github_command_names_its_repository_without_a_worktree() {
+    // Arrange
+    let remote = github_remote();
+    let input = CreateReviewRequestInput {
+        body: None,
+        source_branch: "feature/forge".to_string(),
+        target_branch: "main".to_string(),
+        title: "Add forge review support".to_string(),
+    };
+    let plan = GitHubMergePlan {
+        bypasses_protections: false,
+        head_commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        method: None,
+    };
+    let retarget = GitHubReviewRequestAdapter::retarget_command(&remote, "#42", "main")
+        .expect("a valid retarget should build");
+    let link_stack = GitHubReviewRequestAdapter::link_stack_command(
+        &remote,
+        &LinkStackInput {
+            base_branch: "main".to_string(),
+            display_ids: vec!["#41".to_string(), "#42".to_string()],
+        },
+    )
+    .expect("a valid stack should build");
+    let commands = [
+        GitHubReviewRequestAdapter::lookup_command(&remote, "feature/forge"),
+        GitHubReviewRequestAdapter::lookup_all_command(&remote, "feature/forge"),
+        GitHubReviewRequestAdapter::head_command(&remote, "42"),
+        GitHubReviewRequestAdapter::create_command(&remote, &input),
+        GitHubReviewRequestAdapter::view_command(&remote, "42"),
+        GitHubReviewRequestAdapter::status_contexts_command(&remote, "42"),
+        GitHubReviewRequestAdapter::attention_command(&remote, "42"),
+        GitHubReviewRequestAdapter::edit_metadata_command(
+            &remote,
+            "42",
+            &ReviewRequestMetadataEdit {
+                body: Some("body".to_string()),
+                title: None,
+            },
+        ),
+        GitHubReviewRequestAdapter::view_metadata_command(&remote, "42"),
+        GitHubReviewRequestAdapter::review_threads_command(&remote, "42"),
+        GitHubReviewRequestAdapter::pull_request_comments_command(&remote, "42"),
+        GitHubReviewRequestAdapter::rerun_failed_jobs_command(&remote, "7"),
+        GitHubReviewRequestAdapter::ready_for_review_command(&remote, "42"),
+        GitHubReviewRequestAdapter::merge_command(&remote, "42", &plan),
+        retarget,
+        link_stack,
+    ];
+
+    // Act
+    let unnamed: Vec<_> = commands
+        .iter()
+        .filter(|command| !names_github_repository(command, &remote))
+        .map(|command| command.arguments.clone())
+        .collect();
+
+    // Assert
+    assert!(unnamed.is_empty(), "{unnamed:?}");
+}
+
+/// Whether `command` names `remote`'s repository itself, by `--repo`, a
+/// repository API path, the `owner` and `repo` variables of a query, or
+/// `GH_REPO`, so that it needs no repository around it.
+fn names_github_repository(command: &ForgeCommand, remote: &ForgeRemote) -> bool {
+    let arguments = &command.arguments;
+    let path = format!("repos/{}/{}", remote.namespace, remote.project);
+
+    arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--repo" && pair[1] == remote.project_path())
+        || arguments.iter().any(|argument| argument.starts_with(&path))
+        || (arguments.contains(&format!("owner={}", remote.namespace))
+            && arguments.contains(&format!("repo={}", remote.project)))
+        || command.environment.contains(&(
+            "GH_REPO".to_string(),
+            format!("{}/{}", remote.host, remote.project_path()),
+        ))
 }

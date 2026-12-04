@@ -124,9 +124,11 @@ new empty directory outside the session's worktree, never in it, and name the re
 on their command line instead. Both start `git` for some commands, and `git` reads the
 repository around its working directory, where an agent can write `core.sshCommand`,
 `credential.helper`, `url.<base>.insteadOf`, `include.path`, and hooks. Their
-environment drops `GIT_DIR`, `GIT_WORK_TREE`, and the other variables that point `git`
-at a repository, stops `git` from climbing out of that directory into one, and turns off
-the system-wide Git configuration with `GIT_CONFIG_NOSYSTEM`. Your own `gh` or `glab`
-login and your global Git configuration apply as before. A setting that only a
-repository's own configuration held, such as a `credential.helper` in `.git/config`,
-does not reach them: put it in your global configuration, as above.
+environment points `GIT_DIR` at a repository that does not exist, drops `GIT_WORK_TREE`
+and the other variables that point `git` at a repository, stops `git` from climbing out
+of that directory into one, and turns off the system-wide Git configuration with
+`GIT_CONFIG_NOSYSTEM`. Your own `gh` or `glab` login and your global Git configuration
+apply, except for `includeIf` conditions on the repository's path, which the empty
+directory never matches. A setting that only a repository's own configuration held, such
+as a `credential.helper` in `.git/config`, does not reach them: put it in your global
+configuration, as above.

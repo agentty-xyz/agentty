@@ -287,9 +287,7 @@ impl GitHubReviewRequestAdapter {
     ///
     /// GitHub pull requests default to draft so session-published review
     /// requests do not appear ready for merge before the user chooses to
-    /// mark them ready. When a session worktree is available, the command
-    /// runs there so `gh` does not inherit a stale process cwd and fail
-    /// when it shells out to `git`.
+    /// mark them ready.
     fn create_command(remote: &ForgeRemote, input: &CreateReviewRequestInput) -> ForgeCommand {
         Self::github_command(vec![
             "pr".to_string(),

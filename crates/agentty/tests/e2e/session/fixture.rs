@@ -275,17 +275,37 @@ done"#;
 
 /// Shell lines for a forge CLI stand-in that refuse to run unless the host
 /// started it as it must: in an empty directory of its own, never in a
-/// session worktree, with Git kept off every repository and the
-/// system-wide configuration.
-pub(super) const FORGE_NEUTRAL_ENVIRONMENT_GUARD: &str = r#"case "$(basename "$PWD")" in
+/// session worktree, with Git pointed at no repository, kept from climbing
+/// into one, and kept off the system-wide configuration.
+const FORGE_NEUTRAL_ENVIRONMENT_GUARD: &str = r#"directory=$(pwd -P)
+case "$(basename "$directory")" in
   agentty-forge-*) ;;
-  *) echo "forge CLI ran outside its neutral directory: $PWD" >&2; exit 1 ;;
+  *) echo "forge CLI ran outside its neutral directory: $directory" >&2; exit 1 ;;
 esac
-if [ -n "$(ls -A)" ] || [ -n "${GIT_DIR+set}${GIT_WORK_TREE+set}" ] \
-  || [ "$GIT_CONFIG_NOSYSTEM" != 1 ] || [ -z "$GIT_CEILING_DIRECTORIES" ]; then
+if [ -n "$(ls -A)" ] || [ "$GIT_DIR" != "$directory/.no-repository" ] \
+  || [ -n "${GIT_WORK_TREE+set}" ] || [ "$GIT_CONFIG_NOSYSTEM" != 1 ] \
+  || [ "$GIT_CEILING_DIRECTORIES" != "$(dirname "$directory")" ]; then
   echo "forge CLI environment is not neutral" >&2
   exit 1
 fi"#;
+
+/// Writes `script`, a `#!/bin/sh` forge CLI stand-in, to `path` with
+/// [`FORGE_NEUTRAL_ENVIRONMENT_GUARD`] after its first line.
+pub(super) fn write_forge_stand_in(
+    path: &Path,
+    script: impl AsRef<str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let script = script.as_ref();
+    let (shebang, body) = script
+        .split_once('\n')
+        .ok_or("a stand-in script has a first line")?;
+    std::fs::write(
+        path,
+        format!("{shebang}\n{FORGE_NEUTRAL_ENVIRONMENT_GUARD}\n{body}"),
+    )?;
+
+    Ok(())
+}
 
 /// Records the common Git directory of the review session's folder and the
 /// address of its `origin`, as the host does before it pushes from there:
@@ -712,10 +732,9 @@ pub(super) fn run_git_stdout(
 /// Installs a deterministic `gh` stub that returns review-request status.
 fn seed_github_review_request_stub(env: &BuilderEnv) -> Result<(), Box<dyn std::error::Error>> {
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
-FORGE_NEUTRAL_ENVIRONMENT_GUARD
 case "$*" in
   *"auth status"*)
     exit 0
@@ -745,8 +764,7 @@ JSON
     exit 1
     ;;
 esac
-"#
-        .replace("FORGE_NEUTRAL_ENVIRONMENT_GUARD", FORGE_NEUTRAL_ENVIRONMENT_GUARD),
+"#,
     )?;
     #[cfg(unix)]
     std::fs::set_permissions(&gh_path, std::fs::Permissions::from_mode(0o750))?;

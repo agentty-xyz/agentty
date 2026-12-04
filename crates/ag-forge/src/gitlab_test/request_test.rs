@@ -6,11 +6,12 @@ use std::sync::Arc;
 use mockall::Sequence;
 
 use super::support_test::{gitlab_remote, gitlab_view_json, success_output};
+use crate::adapter_common::ReviewRequestMetadataEdit;
 use crate::client::ReviewRequestAdapter;
-use crate::command::MockForgeCommandRunner;
+use crate::command::{ForgeCommand, MockForgeCommandRunner};
 use crate::gitlab::{GitLabReviewRequestAdapter, GitLabViewResponse};
 use crate::model::{
-    CreateReviewRequestInput, ForgeKind, ReviewRequestError, ReviewRequestState,
+    CreateReviewRequestInput, ForgeKind, ForgeRemote, ReviewRequestError, ReviewRequestState,
     ReviewRequestSummary,
 };
 
@@ -304,4 +305,77 @@ async fn create_authenticated_review_request_stops_when_created_url_is_missing()
             message: "missing GitLab merge-request URL in create response".to_string(),
         }
     );
+}
+
+#[test]
+fn every_gitlab_command_names_its_repository_and_host_without_a_worktree() {
+    // Arrange
+    let remote = gitlab_remote();
+    let input = CreateReviewRequestInput {
+        body: None,
+        source_branch: "feature/forge".to_string(),
+        target_branch: "main".to_string(),
+        title: "Add forge review support".to_string(),
+    };
+    let retarget = GitLabReviewRequestAdapter::retarget_command(&remote, "!42", "main")
+        .expect("a valid retarget should build");
+    let commands = [
+        GitLabReviewRequestAdapter::lookup_command(&remote, "feature/forge"),
+        GitLabReviewRequestAdapter::lookup_all_command(&remote, "feature/forge"),
+        GitLabReviewRequestAdapter::head_command(&remote, "42"),
+        GitLabReviewRequestAdapter::create_command(&remote, &input),
+        GitLabReviewRequestAdapter::view_command(&remote, "42"),
+        GitLabReviewRequestAdapter::failed_pipeline_jobs_command(&remote, 7),
+        GitLabReviewRequestAdapter::project_member_command(&remote, 9),
+        GitLabReviewRequestAdapter::update_metadata_command(
+            &remote,
+            "42",
+            &ReviewRequestMetadataEdit {
+                body: Some("body".to_string()),
+                title: None,
+            },
+        ),
+        GitLabReviewRequestAdapter::discussions_command(&remote, "42"),
+        GitLabReviewRequestAdapter::reply_to_thread_command(&remote, "42", "thread", "body"),
+        GitLabReviewRequestAdapter::resolve_thread_command(&remote, "42", "thread"),
+        GitLabReviewRequestAdapter::retry_pipeline_command(&remote, "7"),
+        GitLabReviewRequestAdapter::ready_for_review_command(&remote, "42"),
+        retarget,
+    ];
+
+    // Act
+    let unnamed: Vec<_> = commands
+        .iter()
+        .filter(|command| !names_gitlab_repository(command, &remote))
+        .map(|command| command.arguments.clone())
+        .collect();
+    let without_host: Vec<_> = commands
+        .iter()
+        .chain([
+            &GitLabReviewRequestAdapter::auth_status_command(&remote),
+            &GitLabReviewRequestAdapter::current_user_command(&remote),
+        ])
+        .filter(|command| {
+            !command
+                .environment
+                .contains(&("GITLAB_HOST".to_string(), remote.host.clone()))
+        })
+        .map(|command| command.arguments.clone())
+        .collect();
+
+    // Assert
+    assert!(unnamed.is_empty(), "{unnamed:?}");
+    assert!(without_host.is_empty(), "{without_host:?}");
+}
+
+/// Whether `command` names `remote`'s project itself, by `--repo` or a
+/// project API path, so that it needs no repository around it.
+fn names_gitlab_repository(command: &ForgeCommand, remote: &ForgeRemote) -> bool {
+    let arguments = &command.arguments;
+    let path = format!("/projects/{}%2F{}", remote.namespace, remote.project);
+
+    arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--repo" && pair[1] == remote.web_url)
+        || arguments.iter().any(|argument| argument.starts_with(&path))
 }
