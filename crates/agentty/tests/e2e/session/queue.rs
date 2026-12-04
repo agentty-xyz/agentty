@@ -16,7 +16,7 @@ use testty::region::Region;
 use super::fixture::{
     E2eResult, GIT_STUB_SUBCOMMAND, run_git, seed_project_settings,
     seed_rebase_transcript_session_with_delay, seed_review_description_provider,
-    seed_running_stop_session,
+    seed_running_stop_session, write_forge_stand_in,
 };
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate, SessionSeed};
@@ -279,6 +279,18 @@ async fn install_queued_review_request_stubs(
             "https://github.com/agentty-xyz/agentty.git",
         ],
     )?;
+    // As Agentty records it when it makes the session's worktree.
+    common::open_database(env)
+        .await?
+        .sessions()
+        .record_session_remote(
+            "review-shortcut-0001",
+            &agentty::infra::db::SessionRemote {
+                fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
+                push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
+            },
+        )
+        .await?;
 
     let claude_path = env.stub_bin.join("claude");
     let claude_script = format!(
@@ -356,7 +368,7 @@ exec '{}' "$@"
     std::fs::set_permissions(&git_path, std::fs::Permissions::from_mode(0o750))?;
 
     let gh_path = env.stub_bin.join("gh");
-    std::fs::write(
+    write_forge_stand_in(
         &gh_path,
         r#"#!/bin/sh
 marker_path="${0}.created"

@@ -517,7 +517,6 @@ impl App {
         let review_request = session.review_request.as_ref()?;
         let display_id = review_request.summary.display_id.clone();
         let fallback_repo_url = SessionManager::review_request_repo_url(review_request);
-        let working_dir = session.folder.clone();
 
         let request_id = task::TaskService::spawn_session_review_comment_snapshot_task(
             task::SessionReviewCommentSnapshotTask {
@@ -525,10 +524,8 @@ impl App {
                 fallback_repo_url,
                 repositories: self.services.db().clone(),
                 session_id: session_id.clone(),
-                working_dir,
             },
             self.services.event_sender(),
-            self.services.git_client(),
             self.services.review_request_client(),
         );
 

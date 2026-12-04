@@ -66,12 +66,8 @@ impl ReviewRequestGenerator<'_> {
             self.session_id,
         )
         .await?;
-        let remote = crate::app::node_pull_request::session_remote(
-            self.db,
-            self.git_client.as_ref(),
-            self.session_id,
-        )
-        .await?;
+        let remote =
+            crate::app::node_pull_request::session_remote(self.db, self.session_id).await?;
         let (base_commit, source_commit) = self
             .git_client
             .fetch_remote_branch_commits(

@@ -31,18 +31,15 @@ impl GitHubReviewRequestAdapter {
             });
         }
 
-        Ok(Self::github_command(
-            remote,
-            vec![
-                "pr".to_string(),
-                "edit".to_string(),
-                pull_request_number,
-                "--repo".to_string(),
-                remote.project_path(),
-                "--base".to_string(),
-                target_branch.to_string(),
-            ],
-        ))
+        Ok(Self::github_command(vec![
+            "pr".to_string(),
+            "edit".to_string(),
+            pull_request_number,
+            "--repo".to_string(),
+            remote.project_path(),
+            "--base".to_string(),
+            target_branch.to_string(),
+        ]))
     }
 
     /// Marks one pull request ready for review after authentication.

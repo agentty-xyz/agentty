@@ -35,8 +35,7 @@ pub(super) struct ReadyWorktree<'run> {
     pub(super) base_commit: &'run str,
     /// Its directory.
     pub(super) folder: PathBuf,
-    /// The forge repository its remote names, whose commands run in
-    /// `folder`.
+    /// The forge repository its remote names.
     pub(super) forge: ForgeRemote,
     /// The head commit whose history the hold read.
     pub(super) head: String,

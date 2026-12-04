@@ -614,18 +614,6 @@ async fn spawn_at_mention_descriptions_task_publishes_read_descriptions() {
 #[tokio::test]
 async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktree() {
     // Arrange
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .times(1)
-        .returning(|_| {
-            Box::pin(async {
-                Err(ag_git::GitError::Io(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "session worktree was removed",
-                )))
-            })
-        });
     let mut mock_review_request_client = MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -635,9 +623,7 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
     mock_review_request_client
         .expect_fetch_review_comment_snapshot()
         .times(1)
-        .withf(|remote, display_id| {
-            remote.command_working_directory.is_none() && display_id == "#42"
-        })
+        .withf(|_, display_id| display_id == "#42")
         .returning(|_, _| Box::pin(async { Ok(review_comment_snapshot()) }));
 
     // Act
@@ -648,10 +634,8 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
                 .expect("database"),
             "session-id",
         ),
-        PathBuf::from("/tmp/missing-session"),
         Some("https://github.com/agentty-xyz/agentty".to_string()),
         "#42".to_string(),
-        &mock_git_client,
         &mock_review_request_client,
     )
     .await;
@@ -663,18 +647,6 @@ async fn load_session_review_comment_snapshot_uses_persisted_url_without_worktre
 #[tokio::test]
 async fn load_session_review_comment_snapshot_returns_worktree_error_without_fallback() {
     // Arrange
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Err(ag_git::GitError::Io(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "session worktree was removed",
-                )))
-            })
-        });
     let mock_review_request_client = MockReviewRequestClient::new();
 
     // Act
@@ -685,16 +657,14 @@ async fn load_session_review_comment_snapshot_returns_worktree_error_without_fal
                 .expect("database"),
             "session-id",
         ),
-        PathBuf::from("/tmp/missing-session"),
         None,
         "#42".to_string(),
-        &mock_git_client,
         &mock_review_request_client,
     )
     .await;
 
     // Assert
-    assert!(matches!(result, Err(error) if error.contains("session worktree was removed")));
+    assert!(matches!(result, Err(error) if error.contains("Publishing is unavailable")));
 }
 
 #[tokio::test]
@@ -705,22 +675,11 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
         ("detect", "worktree remote rejected"),
         ("fetch", "comments unavailable"),
     ] {
-        let mut mock_git_client = MockGitClient::new();
-        mock_git_client
-            .expect_origin_addresses()
-            .once()
-            .returning(move |_| {
-                Box::pin(async move {
-                    if failure == "fallback_detect" {
-                        return Err(ag_git::GitError::Io(std::io::Error::new(
-                            std::io::ErrorKind::NotFound,
-                            "session worktree was removed",
-                        )));
-                    }
-
-                    Ok(Some(crate::test_support::test_origin()))
-                })
-            });
+        let database = crate::test_support::database_with_session(
+            "session-id",
+            (failure != "fallback_detect").then(crate::test_support::test_origin),
+        )
+        .await;
         let mut mock_review_request_client = MockReviewRequestClient::new();
         mock_review_request_client
             .expect_detect_remote()
@@ -750,17 +709,10 @@ async fn load_session_review_comment_snapshot_reports_forge_failures() {
 
         // Act
         let result = TaskService::load_session_review_comment_snapshot(
-            (
-                &crate::infra::db::AppRepositories::in_memory()
-                    .await
-                    .expect("database"),
-                "session-id",
-            ),
-            PathBuf::from("/tmp/session"),
+            (&database, "session-id"),
             (failure == "fallback_detect")
                 .then(|| "https://github.com/agentty-xyz/agentty".to_string()),
             "#42".to_string(),
-            &mock_git_client,
             &mock_review_request_client,
         )
         .await;
@@ -1987,7 +1939,6 @@ fn test_review_assist_prompt_escapes_triple_backtick_fence_in_diff() {
 /// Builds one GitHub remote fixture for review-comment task tests.
 fn forge_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

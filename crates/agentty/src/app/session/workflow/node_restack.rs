@@ -365,10 +365,7 @@ impl SessionManager {
         let checks = services
             .review_request_client()
             .fetch_review_request_checks(
-                stage
-                    .remote
-                    .clone()
-                    .with_command_working_directory(folder.to_path_buf()),
+                stage.remote.clone(),
                 record.display_id.clone().unwrap_or_default(),
             )
             .await;

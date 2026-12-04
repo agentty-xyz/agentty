@@ -336,6 +336,9 @@ impl NodePullRequestChoice {
 pub enum NodePublishProblem {
     /// The remote is not configured.
     RemoteNotConfigured,
+    /// The host recorded no remote when the session started, and never
+    /// takes one from the repository's configuration later.
+    RemoteNotRecorded,
     /// The remote pushes to another URL than it is read from.
     PushUrlDiffers,
     /// The remote has several URLs.
@@ -378,6 +381,9 @@ impl NodePublishProblem {
     pub fn wording(self, remote_name: &str) -> String {
         match self {
             Self::RemoteNotConfigured => format!("the remote `{remote_name}` is not configured"),
+            Self::RemoteNotRecorded => format!(
+                "Agentty did not record the remote `{remote_name}` when the session started"
+            ),
             Self::PushUrlDiffers => {
                 format!("the remote `{remote_name}` pushes to another URL than it is read from")
             }

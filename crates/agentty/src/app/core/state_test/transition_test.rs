@@ -70,9 +70,11 @@ async fn push_session_branch_auth_failure_shows_git_guidance() {
             })
         });
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
-    let database = crate::infra::db::AppRepositories::in_memory()
-        .await
-        .expect("db should open");
+    let database = crate::test_support::database_with_session(
+        "session-1",
+        Some(crate::test_support::test_origin()),
+    )
+    .await;
 
     // Act
     let result = push_session_branch(
@@ -118,9 +120,11 @@ async fn push_session_branch_preserves_blocked_when_remote_branch_exists() {
         .once()
         .returning(|_, _, _| Box::pin(async { Ok(true) }));
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
-    let database = crate::infra::db::AppRepositories::in_memory()
-        .await
-        .expect("db should open");
+    let database = crate::test_support::database_with_session(
+        "session-1",
+        Some(crate::test_support::test_origin()),
+    )
+    .await;
 
     // Act
     let result = push_session_branch(
@@ -168,9 +172,11 @@ async fn push_session_branch_shows_auth_guidance_when_ls_remote_fails_with_auth_
             })
         });
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
-    let database = crate::infra::db::AppRepositories::in_memory()
-        .await
-        .expect("db should open");
+    let database = crate::test_support::database_with_session(
+        "session-1",
+        Some(crate::test_support::test_origin()),
+    )
+    .await;
 
     // Act
     let result = push_session_branch(
@@ -232,9 +238,11 @@ async fn push_session_branch_uses_custom_remote_branch_name_when_provided() {
             })
         });
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
-    let database = crate::infra::db::AppRepositories::in_memory()
-        .await
-        .expect("db should open");
+    let database = crate::test_support::database_with_session(
+        "session-1",
+        Some(crate::test_support::test_origin()),
+    )
+    .await;
 
     // Act
     let result = push_session_branch(

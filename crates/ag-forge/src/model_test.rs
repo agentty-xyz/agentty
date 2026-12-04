@@ -306,7 +306,6 @@ fn authentication_required_message_omits_empty_original_cli_error_detail() {
 fn review_request_creation_url_returns_github_compare_link() {
     // Arrange
     let remote = ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -331,7 +330,6 @@ fn review_request_creation_url_returns_github_compare_link() {
 fn review_request_url_composes_each_forges_address_from_its_own_sign_only() {
     // Arrange
     let remote = |forge_kind, web_url: &str| ForgeRemote {
-        command_working_directory: None,
         forge_kind,
         host: "example.com".to_string(),
         namespace: "group".to_string(),
@@ -379,7 +377,6 @@ fn review_request_url_composes_each_forges_address_from_its_own_sign_only() {
 fn review_request_creation_url_rejects_invalid_web_url() {
     // Arrange
     let remote = ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -407,7 +404,6 @@ fn review_request_creation_url_rejects_invalid_web_url() {
 fn review_request_creation_url_returns_gitlab_merge_request_link() {
     // Arrange
     let remote = ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitLab,
         host: "gitlab.com".to_string(),
         namespace: "agentty-xyz".to_string(),

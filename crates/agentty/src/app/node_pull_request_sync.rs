@@ -498,8 +498,10 @@ pub(crate) fn forge_remote(
 }
 
 /// Which branch of `target` is missing on its remote, when one is, read
-/// through the project's checkout. A read that fails says nothing, so the
-/// forge's conflict stands.
+/// through the project's checkout from the address the host recorded for the
+/// session, never from the checkout's configuration, which an agent can
+/// write. A session with no record, or a read that fails, says nothing, so
+/// the forge's conflict stands.
 async fn absent_branch(
     context: &SyncContext,
     target: &NodePullRequestTarget,
@@ -509,10 +511,14 @@ async fn absent_branch(
         .repository_common_dir(context.working_dir.clone())
         .await
         .ok()?;
-    let url = git_client
-        .remote_url(context.working_dir.clone(), target.remote_name.clone())
-        .await
-        .ok()?;
+    let sources = context.node_pull_requests.as_ref()?;
+    let url = crate::app::node_pull_request::session_remote(
+        &sources.db,
+        target.worktree.session_id.as_str(),
+    )
+    .await
+    .ok()?
+    .fetch_url;
     for (branch, absent) in [
         (&target.base_branch, AbsentBranch::Base),
         (&target.head_branch, AbsentBranch::Own),

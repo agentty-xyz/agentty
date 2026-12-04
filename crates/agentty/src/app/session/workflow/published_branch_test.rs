@@ -567,11 +567,8 @@ async fn metadata_sync_skips_unstructured_commit_message() {
 #[tokio::test]
 async fn metadata_sync_reports_repository_remote_failure() {
     // Arrange
-    let db = linked_review_request_db().await;
-    let mut git_client = MockGitClient::new();
-    git_client.expect_origin_addresses().once().returning(|_| {
-        Box::pin(async { Err(GitError::OutputParse("missing remote".to_string())) })
-    });
+    let db = linked_review_request_db_without_remote().await;
+    let git_client = MockGitClient::new();
     let (input, transcript) = metadata_sync_test_input(db, git_client);
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client.expect_detect_remote().never();
@@ -587,7 +584,7 @@ async fn metadata_sync_reports_repository_remote_failure() {
     assert!(
         message.contains("Failed to resolve repository remote for review-request metadata sync")
     );
-    assert!(message.contains("missing remote"));
+    assert!(message.contains("Publishing is unavailable for this session"));
 }
 
 #[tokio::test]
@@ -966,16 +963,8 @@ async fn review_comment_resolution_does_not_reply_to_concurrently_resolved_threa
 #[tokio::test]
 async fn review_comment_resolution_reports_repository_remote_failure() {
     // Arrange
-    let db = linked_review_request_db().await;
-    let mut git_client = MockGitClient::new();
-    git_client.expect_origin_addresses().once().returning(|_| {
-        Box::pin(async {
-            Err(GitError::CommandFailed {
-                command: "git remote get-url origin".to_string(),
-                stderr: "missing remote".to_string(),
-            })
-        })
-    });
+    let db = linked_review_request_db_without_remote().await;
+    let git_client = MockGitClient::new();
     let (input, transcript) = resolution_test_input(
         db,
         git_client,
@@ -998,16 +987,18 @@ async fn review_comment_resolution_reports_repository_remote_failure() {
 #[tokio::test]
 async fn review_comment_resolution_reports_remote_detection_failure() {
     // Arrange
-    let db = linked_review_request_db().await;
-    let mut git_client = MockGitClient::new();
-    git_client.expect_origin_addresses().once().returning(|_| {
-        Box::pin(async {
-            Ok(Some(ag_git::RemoteAddresses {
+    let db = linked_review_request_db_without_remote().await;
+    db.sessions()
+        .record_session_remote(
+            "session-id",
+            &crate::infra::db::SessionRemote {
                 fetch_url: "ssh://example.com/owner/repo.git".to_string(),
                 push_urls: vec!["ssh://example.com/owner/repo.git".to_string()],
-            }))
-        })
-    });
+            },
+        )
+        .await
+        .expect("remote");
+    let git_client = MockGitClient::new();
     let mut review_request_client = MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -1624,6 +1615,20 @@ fn review_comment_snapshot(thread_ids: &[&str]) -> forge::ReviewCommentSnapshot 
 async fn linked_review_request_db() -> AppRepositories {
     let db = AppRepositories::in_memory().await.expect("db should open");
     insert_session(&db).await;
+
+    publish_and_link(db).await
+}
+
+/// Like [`linked_review_request_db`], for a session that recorded no remote.
+async fn linked_review_request_db_without_remote() -> AppRepositories {
+    let db = AppRepositories::in_memory().await.expect("db should open");
+    insert_session_without_remote(&db).await;
+
+    publish_and_link(db).await
+}
+
+/// Publishes the branch of the test session and links its review request.
+async fn publish_and_link(db: AppRepositories) -> AppRepositories {
     db.sessions()
         .record_session_published_push(
             "session-id",
@@ -1665,8 +1670,15 @@ fn open_review_request(display_id: &str) -> ReviewRequest {
     }
 }
 
-/// Inserts the session row required by review and transcript stores.
+/// Inserts the session row required by review and transcript stores, with
+/// the remote the host recorded when the session started.
 async fn insert_session(db: &AppRepositories) {
+    insert_session_without_remote(db).await;
+    crate::test_support::record_test_origin(db, "session-id").await;
+}
+
+/// Inserts the session row of a session that recorded no remote.
+async fn insert_session_without_remote(db: &AppRepositories) {
     let project_id = db
         .projects()
         .upsert_project("/tmp/project", Some("main".to_string()))
@@ -1687,7 +1699,6 @@ async fn insert_session(db: &AppRepositories) {
 /// Returns one GitHub remote used by the forge mock.
 fn github_remote() -> forge::ForgeRemote {
     forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: forge::ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),

@@ -102,6 +102,7 @@ pub(super) async fn insert_in_progress_test_session(db: &AppRepositories) -> i64
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
 
     project_id
 }
@@ -128,6 +129,7 @@ pub(super) async fn seed_recovery_test_operation(
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
     db.operations()
         .insert_session_operation("op-1", "sess1", operation_kind)
         .await
@@ -701,6 +703,7 @@ pub(super) async fn insert_in_progress_session_with_review_request(db: &AppRepos
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
     db.reviews()
         .update_session_review_request("sess1", Some(linked_github_review_request()))
         .await
@@ -962,10 +965,7 @@ pub(super) fn review_resolution_git_client(sequence: &mut Sequence) -> MockGitCl
 
 /// Returns one forge client that replies to and resolves the expected
 /// review thread after the sequenced push.
-pub(super) fn review_resolution_client(
-    folder: PathBuf,
-    sequence: &mut Sequence,
-) -> forge::MockReviewRequestClient {
+pub(super) fn review_resolution_client(sequence: &mut Sequence) -> forge::MockReviewRequestClient {
     let mut review_request_client = forge::MockReviewRequestClient::new();
     review_request_client
         .expect_detect_remote()
@@ -997,9 +997,8 @@ pub(super) fn review_resolution_client(
         .expect_reply_to_thread()
         .once()
         .in_sequence(sequence)
-        .withf(move |remote, display_id, thread_id, body| {
-            remote.command_working_directory.as_deref() == Some(folder.as_path())
-                && display_id == "#42"
+        .withf(move |_, display_id, thread_id, body| {
+            display_id == "#42"
                 && thread_id == "thread-42"
                 && body
                     .starts_with("Added the missing validation.\n\n<!-- agentty review resolution:")
@@ -1043,10 +1042,8 @@ pub(super) fn auto_commit_git_client_with_push_failure(commit_message: &str) -> 
 /// Returns one review-request client mock that expects the latest commit
 /// message metadata.
 pub(super) fn review_metadata_sync_client(
-    base_dir: &std::path::Path,
     sequence: &mut Sequence,
 ) -> forge::MockReviewRequestClient {
-    let folder = base_dir.join("sess1");
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -1074,9 +1071,8 @@ pub(super) fn review_metadata_sync_client(
         .expect_sync_review_request_metadata()
         .once()
         .in_sequence(sequence)
-        .withf(move |remote, display_id, input| {
-            remote.command_working_directory.as_deref() == Some(folder.as_path())
-                && display_id == "#42"
+        .withf(move |_, display_id, input| {
+            display_id == "#42"
                 && input.title.as_ref().is_some_and(|title| {
                     title.current == "Old title" && title.desired == "Old title"
                 })
@@ -1106,7 +1102,6 @@ pub(super) fn review_metadata_sync_client(
 /// Returns one GitHub forge remote fixture for worker metadata sync tests.
 pub(super) fn github_forge_remote() -> forge::ForgeRemote {
     forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: forge::ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -1458,6 +1453,7 @@ pub(super) async fn queue_test_context(
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(&db, "sess1").await;
 
     let mut mock_git_client = MockGitClient::new();
     let main_repo_root = base_dir.path().join("main");

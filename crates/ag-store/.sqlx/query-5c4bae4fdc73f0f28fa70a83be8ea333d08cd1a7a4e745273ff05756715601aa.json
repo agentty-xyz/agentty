@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session\nSET remote_unavailable = ?\nWHERE id = ? AND remote_fetch_url IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5c4bae4fdc73f0f28fa70a83be8ea333d08cd1a7a4e745273ff05756715601aa"
+}

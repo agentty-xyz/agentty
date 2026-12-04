@@ -1162,7 +1162,6 @@ fn command_arguments_are(
 /// Builds one normalized GitHub remote for client routing tests.
 fn github_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -1175,7 +1174,6 @@ fn github_remote() -> ForgeRemote {
 /// Builds one normalized GitLab remote for client routing tests.
 fn gitlab_remote() -> ForgeRemote {
     ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitLab,
         host: "gitlab.com".to_string(),
         namespace: "agentty-xyz".to_string(),

@@ -211,17 +211,17 @@ fn review_request_summary(display_id: &str, state: ReviewRequestState) -> Review
 }
 
 #[tokio::test]
-async fn review_request_remote_uses_live_worktree_for_detected_remote() {
+async fn review_request_remote_resolves_the_recorded_remote() {
     // Arrange
     let session_folder = PathBuf::from("/tmp/session");
     let session = test_session(session_folder.clone(), None, Status::Review);
     let database = database_with_session(&session).await;
+    crate::test_support::record_test_origin(&database, &session.id).await;
     let now = Instant::now();
     let fake_clock = Arc::new(FakeClock::new(now, SystemTime::UNIX_EPOCH));
     let clock: Arc<dyn Clock> = fake_clock;
     let session_manager = session_manager_with_session(clock, session);
-    let mut mock_git_client = git::MockGitClient::new();
-    crate::test_support::expect_test_origin(&mut mock_git_client);
+    let mock_git_client = git::MockGitClient::new();
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -229,7 +229,6 @@ async fn review_request_remote_uses_live_worktree_for_detected_remote() {
         .withf(|repo_url| repo_url == "https://github.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -251,7 +250,6 @@ async fn review_request_remote_uses_live_worktree_for_detected_remote() {
         .expect("remote should resolve");
 
     // Assert
-    assert_eq!(remote.command_working_directory, Some(session_folder));
     assert_eq!(remote.forge_kind, ForgeKind::GitHub);
 }
 
@@ -283,27 +281,23 @@ async fn review_request_remote_reports_unresolvable_remotes() {
     for (live_repo_url, review_request, expected_error) in cases {
         let session = test_session(PathBuf::from("/tmp/session"), None, Status::Done);
         let database = database_with_session(&session).await;
+        if let Some(url) = live_repo_url {
+            database
+                .sessions()
+                .record_session_remote(
+                    &session.id,
+                    &crate::infra::db::SessionRemote {
+                        fetch_url: url.to_string(),
+                        push_urls: vec![url.to_string()],
+                    },
+                )
+                .await
+                .expect("remote");
+        }
         let clock: Arc<dyn Clock> =
             Arc::new(FakeClock::new(Instant::now(), SystemTime::UNIX_EPOCH));
         let session_manager = session_manager_with_session(clock, session);
-        let mut mock_git_client = git::MockGitClient::new();
-        mock_git_client
-            .expect_origin_addresses()
-            .once()
-            .returning(move |_| {
-                Box::pin(async move {
-                    live_repo_url
-                        .map(|url| {
-                            Some(git::RemoteAddresses {
-                                fetch_url: url.to_string(),
-                                push_urls: vec![url.to_string()],
-                            })
-                        })
-                        .ok_or_else(|| {
-                            git::GitError::OutputParse("missing worktree remote".to_string())
-                        })
-                })
-            });
+        let mock_git_client = git::MockGitClient::new();
         let mut mock_review_request_client = forge::MockReviewRequestClient::new();
         mock_review_request_client
             .expect_detect_remote()
@@ -404,17 +398,16 @@ async fn refresh_review_request_reports_provider_refresh_failure() {
         Status::Review,
     );
     let database = database_with_session(&session).await;
+    crate::test_support::record_test_origin(&database, &session.id).await;
     let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(Instant::now(), SystemTime::UNIX_EPOCH));
     let mut session_manager = session_manager_with_session(clock, session);
-    let mut mock_git_client = git::MockGitClient::new();
-    crate::test_support::expect_test_origin(&mut mock_git_client);
+    let mock_git_client = git::MockGitClient::new();
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
         .once()
         .returning(|repo_url| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -533,7 +526,6 @@ async fn missing_worktree_review_refresh_fixture() -> MissingWorktreeReviewRefre
     let clock: Arc<dyn Clock> = fake_clock;
     let session_manager = session_manager_with_session(clock, session);
     let remote = forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -551,18 +543,7 @@ async fn missing_worktree_review_refresh_fixture() -> MissingWorktreeReviewRefre
         title: "Add forge review support".to_string(),
         web_url: "https://github.com/agentty-xyz/agentty/pull/42".to_string(),
     };
-    let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .times(1)
-        .returning(|_| {
-            Box::pin(async {
-                Err(ag_git::GitError::Io(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "missing worktree",
-                )))
-            })
-        });
+    let mock_git_client = git::MockGitClient::new();
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()

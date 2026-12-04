@@ -98,7 +98,6 @@ impl ParsedRemote {
     /// Converts the parsed remote into one supported forge remote.
     pub(crate) fn into_forge_remote(self, forge_kind: ForgeKind) -> ForgeRemote {
         ForgeRemote {
-            command_working_directory: None,
             forge_kind,
             host: self.host,
             namespace: self.namespace,

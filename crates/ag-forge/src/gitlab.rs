@@ -63,8 +63,10 @@ impl GitLabReviewRequestAdapter {
         )
     }
 
-    /// Builds one base `glab` command with deterministic color settings and the
-    /// optional session worktree for repository-aware host detection.
+    /// Builds one base `glab` command with deterministic color settings and
+    /// the remote's host. Every caller names the repository itself, by
+    /// `--repo` or an API path, so the command needs no repository around
+    /// it: the runner starts it in a neutral directory.
     fn gitlab_command(
         remote: &ForgeRemote,
         executable: &'static str,
@@ -74,7 +76,6 @@ impl GitLabReviewRequestAdapter {
             .with_environment("CLICOLOR", "0")
             .with_environment("NO_COLOR", "1")
             .with_environment("GITLAB_HOST", remote.host.clone())
-            .with_optional_working_directory(remote.command_working_directory.clone())
     }
 
     /// Builds the `glab mr list` command for open merge requests matching

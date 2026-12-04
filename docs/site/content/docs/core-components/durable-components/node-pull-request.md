@@ -57,11 +57,15 @@ stateDiagram-v2
   repository makes no node worktree.
 - **Session's remote:** `session.remote_fetch_url` and `session.remote_push_urls`, the
   addresses of `origin` read from the project's checkout when the session's worktree is
-  made, before any agent works in it, unless it is a local path where agents write, or
-  at the session's first remote use, which refuses an address on this machine. The first
-  record stands. The publish decision's repository comes from it, every push and remote
-  read names it, and a node folder whose `origin` names another address is not
-  published.
+  made, before any agent works in it, and at no other time: no push, poll, or read
+  writes them. The first record stands. The publish decision's repository comes from it,
+  every push and remote read names it, and a node folder whose `origin` names another
+  address is not published.
+- **Why there is no remote:** `session.remote_unavailable`, the reason the host kept no
+  remote when it made the worktree: no `origin`, a local path where agents write, or a
+  failed read. A session with neither a remote nor a reason started before the record.
+  Neither takes a remote from the repository's configuration later, and the node
+  worktrees of such a session report `RemoteNotRecorded`.
 
 ## Guarantees
 

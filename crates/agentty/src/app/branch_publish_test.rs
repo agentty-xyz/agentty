@@ -23,8 +23,8 @@ use crate::app::review_request::ReviewRequestGenerator;
 use crate::domain::session::{PublishBranchAction, ReviewRequest, Status};
 use crate::domain::session_message::SessionTranscript;
 use crate::infra::db::AppRepositories;
-use crate::test_support::FixedClock;
 use crate::test_support::telemetry::{assert_span_attributes, capture_spans, finished_span};
+use crate::test_support::{FixedClock, record_test_origin};
 
 #[tokio::test]
 async fn manual_review_request_refresh_reconciles_both_forges_and_propagates_failures() {
@@ -405,6 +405,7 @@ async fn review_session_database_with_pool() -> (AppRepositories, sqlx::SqlitePo
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
 
     (database, pool)
 }
@@ -427,7 +428,7 @@ async fn push_session_branch_to_remote_with_mock(
 }
 
 #[tokio::test]
-async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
+async fn review_request_remote_resolves_the_recorded_remote() {
     // Arrange
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let branch_publish_session = BranchPublishTaskSession {
@@ -438,18 +439,14 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
         review_request: None,
         status: Status::Review,
     };
-    let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Ok(Some(git::RemoteAddresses {
-                    fetch_url: "https://gitlab.com/agentty-xyz/agentty.git".to_string(),
-                    push_urls: vec!["https://gitlab.com/agentty-xyz/agentty.git".to_string()],
-                }))
-            })
-        });
+    let database = crate::test_support::database_with_session(
+        "session-id",
+        Some(git::RemoteAddresses {
+            fetch_url: "https://gitlab.com/agentty-xyz/agentty.git".to_string(),
+            push_urls: vec!["https://gitlab.com/agentty-xyz/agentty.git".to_string()],
+        }),
+    )
+    .await;
     let mut mock_review_request_client = forge::MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -457,7 +454,6 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
         .withf(|repo_url| repo_url == "https://gitlab.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: forge::ForgeKind::GitLab,
                 host: "gitlab.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -470,17 +466,13 @@ async fn review_request_remote_attaches_session_worktree_to_detected_remote() {
     // Act
     let remote = review_request_remote(
         &branch_publish_session,
-        (
-            &AppRepositories::in_memory().await.expect("database"),
-            Arc::new(mock_git_client),
-        ),
+        &database,
         &mock_review_request_client,
     )
     .await
     .expect("remote should resolve");
 
     // Assert
-    assert_eq!(remote.command_working_directory, Some(session_folder));
     assert_eq!(remote.forge_kind, forge::ForgeKind::GitLab);
 }
 
@@ -490,8 +482,8 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
     for (failure, expected_message) in [
         (
             "repo_url",
-            "Failed to resolve repository remote for review request: git remote get-url origin: \
-             no origin",
+            "Failed to resolve repository remote for review request: Publishing is unavailable \
+             for this session: it started before",
         ),
         ("detect", "forge rejected remote"),
     ] {
@@ -503,22 +495,11 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
             review_request: None,
             status: Status::Review,
         };
-        let mut mock_git_client = git::MockGitClient::new();
-        mock_git_client
-            .expect_origin_addresses()
-            .once()
-            .returning(move |_| {
-                Box::pin(async move {
-                    if failure == "repo_url" {
-                        return Err(git::GitError::CommandFailed {
-                            command: "git remote get-url origin".into(),
-                            stderr: "no origin".into(),
-                        });
-                    }
-
-                    Ok(Some(crate::test_support::test_origin()))
-                })
-            });
+        let database = crate::test_support::database_with_session(
+            "session-id",
+            (failure == "detect").then(crate::test_support::test_origin),
+        )
+        .await;
         let mut mock_review_request_client = forge::MockReviewRequestClient::new();
         mock_review_request_client
             .expect_detect_remote()
@@ -533,10 +514,7 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
         // Act
         let result = review_request_remote(
             &branch_publish_session,
-            (
-                &AppRepositories::in_memory().await.expect("database"),
-                Arc::new(mock_git_client),
-            ),
+            &database,
             &mock_review_request_client,
         )
         .await;
@@ -553,7 +531,7 @@ async fn review_request_remote_reports_repository_and_forge_detection_failures()
 }
 
 #[tokio::test]
-async fn review_request_creation_info_is_absent_when_the_sessions_remote_cannot_be_read() {
+async fn review_request_creation_info_is_absent_when_the_session_recorded_no_remote() {
     // Arrange
     let branch_publish_session = BranchPublishTaskSession {
         base_branch: "main".to_string(),
@@ -563,29 +541,12 @@ async fn review_request_creation_info_is_absent_when_the_sessions_remote_cannot_
         review_request: None,
         status: Status::Review,
     };
-    let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Err(git::GitError::CommandFailed {
-                    command: "git remote get-url origin".into(),
-                    stderr: "no origin".into(),
-                })
-            })
-        });
+    let database = crate::test_support::database_with_session("session-id", None).await;
 
     // Act
-    let creation_info = branch_review_request_creation_info(
-        &branch_publish_session,
-        (
-            &AppRepositories::in_memory().await.expect("database"),
-            Arc::new(mock_git_client),
-        ),
-        "wt/session-id",
-    )
-    .await;
+    let creation_info =
+        branch_review_request_creation_info(&branch_publish_session, &database, "wt/session-id")
+            .await;
 
     // Assert
     assert_eq!(creation_info, None);
@@ -1454,6 +1415,7 @@ async fn push_blocks_when_custom_remote_branch_already_exists() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let mut mock_git_client = git_client_with_common_dir();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
@@ -1500,6 +1462,7 @@ async fn push_to_a_branch_without_a_recorded_commit_expects_nothing_recorded() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let expected_folder = session_folder.clone();
     let mut mock_git_client = git_client_with_common_dir();
@@ -1561,6 +1524,7 @@ async fn first_push_of_the_default_session_branch_expects_nothing_recorded() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let expected_folder = session_folder.clone();
     let expected_branch = session::session_branch("session-id");
@@ -1628,6 +1592,7 @@ async fn push_blocks_while_session_branch_rebase_is_in_progress() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let mut mock_git_client = git_client_with_common_dir();
     mock_git_client
@@ -1736,6 +1701,7 @@ async fn push_blocks_when_worktree_is_not_on_session_branch() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let mut mock_git_client = git_client_with_common_dir();
     mock_git_client
@@ -1814,6 +1780,7 @@ async fn push_shows_auth_guidance_when_ls_remote_returns_auth_error() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let mut mock_git_client = git_client_with_common_dir();
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
@@ -1930,7 +1897,14 @@ async fn push_reports_remote_lookup_and_upstream_persistence_failures() {
 #[tokio::test]
 async fn push_to_a_remote_on_no_known_forge_omits_review_request_creation_link() {
     // Arrange
-    let database = review_session_database().await;
+    let database = crate::test_support::database_with_session(
+        "session-id",
+        Some(git::RemoteAddresses {
+            fetch_url: "https://git.example.invalid/agentty.git".to_string(),
+            push_urls: vec!["https://git.example.invalid/agentty.git".to_string()],
+        }),
+    )
+    .await;
     let branch_publish_session = BranchPublishTaskSession {
         base_branch: "main".into(),
         folder: PathBuf::from("/tmp/session-worktree"),
@@ -1943,14 +1917,6 @@ async fn push_to_a_remote_on_no_known_forge_omits_review_request_creation_link()
     mock_git_client
         .expect_repository_common_dir()
         .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
-    mock_git_client.expect_origin_addresses().returning(|_| {
-        Box::pin(async {
-            Ok(Some(git::RemoteAddresses {
-                fetch_url: "https://git.example.invalid/agentty.git".to_string(),
-                push_urls: vec!["https://git.example.invalid/agentty.git".to_string()],
-            }))
-        })
-    });
     expect_safe_session_branch_push(&mut mock_git_client, "session-id");
     mock_git_client
         .expect_push_session_branch()
@@ -2008,6 +1974,7 @@ async fn push_shows_auth_guidance_when_push_returns_auth_error() {
         )
         .await
         .expect("failed to insert session");
+    record_test_origin(&database, "session-id").await;
     let session_folder = PathBuf::from("/tmp/session-worktree");
     let expected_folder = session_folder.clone();
     let expected_branch = session::session_branch("session-id");

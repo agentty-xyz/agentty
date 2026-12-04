@@ -412,3 +412,72 @@ async fn test_record_session_remote_keeps_the_first_record() {
     assert_eq!(second.as_ref(), Some(&recorded));
     assert_eq!(missing, None);
 }
+
+/// Verifies the reason a session has no remote is kept until a remote is
+/// recorded, after which no reason is written and the remote stands.
+#[tokio::test]
+async fn test_record_session_remote_unavailable_is_kept_until_a_remote_is_recorded() {
+    // Arrange
+    let database = Database::in_memory()
+        .await
+        .expect("failed to open in-memory db");
+    let project_id = database
+        .projects()
+        .upsert_project("/tmp/project", None)
+        .await
+        .expect("failed to upsert project");
+    insert_session_fixture(&database, "session-a", "main", "Review", project_id).await;
+    insert_session_fixture(&database, "session-b", "main", "Review", project_id).await;
+    let sessions = database.sessions();
+    let recorded = crate::SessionRemote {
+        fetch_url: "https://example.com/r.git".to_string(),
+        push_urls: vec!["https://example.com/r.git".to_string()],
+    };
+    let before = sessions
+        .load_session_remote_unavailable("session-a")
+        .await
+        .expect("failed to load");
+
+    // Act
+    sessions
+        .record_session_remote_unavailable("session-a", "no remote")
+        .await
+        .expect("failed to record");
+    sessions
+        .record_session_remote("session-a", &recorded)
+        .await
+        .expect("failed to record");
+    sessions
+        .record_session_remote("session-b", &recorded)
+        .await
+        .expect("failed to record");
+    sessions
+        .record_session_remote_unavailable("session-b", "late")
+        .await
+        .expect("failed to record");
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(
+        sessions
+            .load_session_remote_unavailable("session-a")
+            .await
+            .expect("failed to load")
+            .as_deref(),
+        Some("no remote")
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_unavailable("session-b")
+            .await
+            .expect("failed to load"),
+        None
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_unavailable("missing")
+            .await
+            .expect("failed to load"),
+        None
+    );
+}

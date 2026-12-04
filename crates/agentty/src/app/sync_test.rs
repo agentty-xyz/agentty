@@ -193,7 +193,7 @@ fn assert_phase(span: &SpanData, parent: &SpanData, outcome: &str, expected: &[K
 }
 
 /// An empty in-memory store: no session has a recorded remote, so a forge
-/// lookup reads `origin` through the Git mock.
+/// lookup finds none and falls back to a linked review request's address.
 async fn empty_repositories() -> AppRepositories {
     AppRepositories::in_memory().await.expect("database")
 }
@@ -237,13 +237,28 @@ fn expect_github_origin(mock_git_client: &mut MockGitClient) {
 }
 
 /// Builds an orchestrator polling the active context from `context_rx` and
-/// no viewed project, returning it with the app event receiver.
+/// no viewed project, returning it with the app event receiver. No session
+/// has a recorded remote.
 async fn orchestrator_for(
     context_rx: watch::Receiver<SyncContext>,
 ) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
     let (_viewed_context_tx, viewed_context_rx) = watch::channel(Vec::new());
 
     orchestrator_with_viewed(context_rx, viewed_context_rx).await
+}
+
+/// Builds an orchestrator like [`orchestrator_for`], over a store where
+/// `session-1` has a recorded remote.
+async fn recorded_orchestrator_for(
+    context_rx: watch::Receiver<SyncContext>,
+) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
+    let (_viewed_context_tx, viewed_context_rx) = watch::channel(Vec::new());
+
+    orchestrator_over(
+        repositories_with_recorded_remote().await,
+        context_rx,
+        viewed_context_rx,
+    )
 }
 
 /// Builds an orchestrator polling the active context from `context_rx` and
@@ -253,10 +268,19 @@ async fn orchestrator_with_viewed(
     context_rx: watch::Receiver<SyncContext>,
     viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
 ) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
+    orchestrator_over(empty_repositories().await, context_rx, viewed_context_rx)
+}
+
+/// Builds an orchestrator over `repositories`.
+fn orchestrator_over(
+    repositories: AppRepositories,
+    context_rx: watch::Receiver<SyncContext>,
+    viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
+) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
     let (app_event_tx, app_event_rx) = mpsc::unbounded_channel();
     let (_command_tx, command_rx) = mpsc::unbounded_channel();
     let orchestrator = SyncOrchestrator::new(
-        (app_event_tx, empty_repositories().await),
+        (app_event_tx, repositories),
         command_rx,
         context_rx,
         viewed_context_rx,
@@ -666,17 +690,6 @@ fn successful_sync_main_git_client(working_dir: &Path) -> Arc<dyn GitClient> {
         .once()
         .withf(move |folder| folder == &project_root)
         .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Err(GitError::CommandFailed {
-                    command: "git remote get-url origin".to_string(),
-                    stderr: "not a git repository".to_string(),
-                })
-            })
-        });
     let repo_root = working_dir.to_path_buf();
     mock_git_client
         .expect_find_git_repo_root()
@@ -1275,11 +1288,7 @@ async fn idle_review_target_returns_to_full_cadence_on_change() {
 /// while a forced pass polls it at once.
 async fn collect_review_request_updates_skips_idle_targets_unless_forced() {
     // Arrange
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .times(5)
-        .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
+    let mock_git_client = MockGitClient::new();
     let mut mock_review_request_client = MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -1303,7 +1312,7 @@ async fn collect_review_request_updates_skips_idle_targets_unless_forced() {
         )
     };
     let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
-    let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
+    let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
     for _ in 0..4 {
         orchestrator
             .collect_review_request_updates(&context, true, false)
@@ -1675,9 +1684,8 @@ fn sync_task_result_from_open_summary_maps_open_outcome() {
 
 #[tokio::test]
 /// Verifies refresh requests act on the repository the session's recorded
-/// remote names, never reading the worktree's configuration, and inherit
-/// the session worktree directory as the forge CLI's.
-async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
+/// remote names, never reading the worktree's configuration.
+async fn sync_review_request_status_acts_on_the_recorded_remote() {
     // Arrange
     let folder = PathBuf::from("/tmp/session-worktree");
     let linked = crate::domain::session::ReviewRequest {
@@ -1685,7 +1693,6 @@ async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
         summary: test_review_request_summary("#42", ReviewRequestState::Open),
     };
     let expected_remote = ag_forge::ForgeRemote {
-        command_working_directory: Some(folder.clone()),
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -1707,7 +1714,6 @@ async fn sync_review_request_status_attaches_worktree_to_detected_remote() {
         .withf(|repo_url| repo_url == "https://github.com/agentty-xyz/agentty")
         .returning(|_| {
             Ok(ag_forge::ForgeRemote {
-                command_working_directory: None,
                 forge_kind: ForgeKind::GitHub,
                 host: "github.com".to_string(),
                 namespace: "agentty-xyz".to_string(),
@@ -1768,7 +1774,6 @@ async fn sync_review_request_status_falls_back_to_linked_web_url() {
         },
     };
     let expected_remote = ag_forge::ForgeRemote {
-        command_working_directory: None,
         forge_kind: ForgeKind::GitHub,
         host: "github.com".to_string(),
         namespace: "agentty-xyz".to_string(),
@@ -1778,17 +1783,6 @@ async fn sync_review_request_status_falls_back_to_linked_web_url() {
     };
     let expected_summary = test_review_request_summary("#42", ReviewRequestState::Merged);
     let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Err(GitError::CommandFailed {
-                    command: "git remote get-url origin".to_string(),
-                    stderr: "not a git repository".to_string(),
-                })
-            })
-        });
     mock_git_client.expect_head_hash().once().returning(|_| {
         Box::pin(async {
             Err(GitError::CommandFailed {
@@ -1912,7 +1906,14 @@ async fn sync_review_request_status_maps_refresh_and_discovery_outcomes() {
                 published_upstream_ref,
                 false,
             ),
-            (&empty_repositories().await, &mock_git_client),
+            (
+                &if case == "fallback_detect_error" {
+                    empty_repositories().await
+                } else {
+                    repositories_with_recorded_remote().await
+                },
+                &mock_git_client,
+            ),
             &mock_review_request_client,
             &Ok(ReviewWatchConfig::default()),
         )
@@ -1941,22 +1942,7 @@ fn forge_failure(forge_kind: ForgeKind, message: &str) -> ag_forge::ReviewReques
 
 /// Builds Git and forge clients that drive one review-status sync `case`.
 fn review_status_sync_clients(case: &'static str) -> (MockGitClient, MockReviewRequestClient) {
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(move |_| {
-            Box::pin(async move {
-                if case == "fallback_detect_error" {
-                    return Err(GitError::CommandFailed {
-                        command: "git remote get-url origin".to_string(),
-                        stderr: "worktree removed".to_string(),
-                    });
-                }
-
-                Ok(Some(test_origin()))
-            })
-        });
+    let mock_git_client = MockGitClient::new();
     let mut mock_review_request_client = MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -2045,27 +2031,25 @@ async fn collect_review_request_pass_updates_skips_backed_off_and_stale_targets(
     let targets = vec![review_request_sync_target("session-1", None)];
     let (context_tx, context_rx) = watch::channel(sync_context_fixture(0, targets.clone()));
     let context_tx = Arc::new(context_tx);
-    let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
+    let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
     let failure: Result<SyncReviewRequestTaskResult, String> = Err("gh exploded".to_string());
     orchestrator.record_review_sync_outcome(&targets[0], &failure, 0);
     orchestrator.record_review_sync_outcome(&targets[0], &failure, 1);
     let backed_off_context = sync_context_fixture(0, targets.clone());
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client.expect_origin_addresses().once().returning({
-        let context_tx = Arc::clone(&context_tx);
-        move |_| {
-            context_tx.send_modify(|context| context.generation = 1);
+    let mut mock_review_request_client = MockReviewRequestClient::new();
+    mock_review_request_client
+        .expect_detect_remote()
+        .once()
+        .returning({
+            let context_tx = Arc::clone(&context_tx);
+            move |repo_url| {
+                context_tx.send_modify(|context| context.generation = 1);
 
-            Box::pin(async {
-                Err(GitError::CommandFailed {
-                    command: "git remote get-url origin".to_string(),
-                    stderr: "not a git repository".to_string(),
-                })
-            })
-        }
-    });
+                Err(ag_forge::ReviewRequestError::UnsupportedRemote { repo_url })
+            }
+        });
     let stale_after_refresh_context = SyncContext {
-        git_client: Arc::new(mock_git_client),
+        review_request_client: Arc::new(mock_review_request_client),
         ..sync_context_fixture(0, targets.clone())
     };
     let stale_before_refresh_context = sync_context_fixture(0, targets);
@@ -2106,17 +2090,6 @@ async fn refresh_pass_emits_review_updates_only_when_requested() {
         .times(2)
         .returning(|_| {
             Box::pin(async { Ok(HashMap::from([tracked_branch("main", "m1", Some((1, 0)))])) })
-        });
-    mock_git_client
-        .expect_origin_addresses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Err(GitError::CommandFailed {
-                    command: "git remote get-url origin".to_string(),
-                    stderr: "not a git repository".to_string(),
-                })
-            })
         });
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
@@ -2250,9 +2223,6 @@ fn watched_review_status_sync_clients(
 ) -> (MockGitClient, MockReviewRequestClient) {
     let mut mock_git_client = MockGitClient::new();
     mock_git_client
-        .expect_origin_addresses()
-        .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
-    mock_git_client
         .expect_head_hash()
         .returning(|_| Box::pin(async { Ok("abc1234def5678".to_string()) }));
     let mut mock_review_request_client = MockReviewRequestClient::new();
@@ -2313,7 +2283,7 @@ async fn sync_review_request_status_reports_attention_only_for_watched_open_requ
         // Act
         let result = sync_review_request_status(
             &target,
-            (&empty_repositories().await, &mock_git_client),
+            (&repositories_with_recorded_remote().await, &mock_git_client),
             &mock_review_request_client,
             &review_watch_config,
         )
@@ -2361,7 +2331,7 @@ async fn sync_review_request_status_keeps_summary_when_attention_lookup_fails() 
         // Act
         let result = sync_review_request_status(
             &target,
-            (&empty_repositories().await, &mock_git_client),
+            (&repositories_with_recorded_remote().await, &mock_git_client),
             &mock_review_request_client,
             &review_watch_config,
         )
@@ -2407,7 +2377,7 @@ async fn collect_review_request_pass_updates_loads_configuration_only_for_watche
     };
     let unwatched_context = sync_context_fixture(0, Vec::new());
     let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
-    let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
+    let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
 
     // Act
     let unwatched_updates = orchestrator

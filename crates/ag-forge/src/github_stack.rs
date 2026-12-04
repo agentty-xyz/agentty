@@ -35,14 +35,15 @@ const ERROR_LINE_MARK: char = '\u{2717}';
 const MAX_REASON_CHARS: usize = 200;
 
 impl GitHubReviewRequestAdapter {
-    /// Builds the `gh stack link` command for `input`, run in the remote's
-    /// worktree with every pull request named by its URL.
+    /// Builds the `gh stack link` command for `input`, with every pull
+    /// request named by its URL and the repository by `GH_REPO`, so the
+    /// command needs no repository around it and pushes no branch.
     ///
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] when `input` names
     /// fewer than two pull requests, the base is not a valid branch name
-    /// (blank, or starting with `-`, for example), a display id is not `#`
-    /// and digits, or `remote` has no worktree to run in.
+    /// (blank, or starting with `-`, for example), or a display id is not
+    /// `#` and digits.
     pub(crate) fn link_stack_command(
         remote: &ForgeRemote,
         input: &LinkStackInput,
@@ -59,11 +60,6 @@ impl GitHubReviewRequestAdapter {
                 input.base_branch.escape_debug()
             )));
         }
-        if remote.command_working_directory.is_none() {
-            return Err(Self::link_stack_refusal(
-                "linking a stack needs the repository worktree".to_string(),
-            ));
-        }
 
         let mut arguments = vec![
             "stack".to_string(),
@@ -76,7 +72,7 @@ impl GitHubReviewRequestAdapter {
             arguments.push(format!("{}/pull/{number}", remote.web_url));
         }
 
-        Ok(Self::github_command(remote, arguments).with_environment(
+        Ok(Self::github_command(arguments).with_environment(
             "GH_REPO",
             format!("{}/{}/{}", remote.host, remote.namespace, remote.project),
         ))

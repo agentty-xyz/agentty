@@ -22,7 +22,6 @@ use ag_store::{NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger};
 use tracing::warn;
 
 use super::node_forge::write_node_notice;
-use super::session_folder;
 use crate::app::{AppServices, SessionError, SessionManager};
 
 impl SessionManager {
@@ -92,8 +91,6 @@ impl SessionManager {
         let Ok((_, _, remote, _)) = Self::session_publish_stage(services, session_id).await? else {
             return Ok(None);
         };
-        let remote =
-            remote.with_command_working_directory(session_folder(services.base_path(), session_id));
         let records = services
             .db()
             .node_pull_requests()

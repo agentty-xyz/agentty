@@ -641,6 +641,18 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
         remote: &SessionRemote,
     ) -> Result<Option<SessionRemote>, DbError>;
 
+    /// Loads why the host recorded no remote for the session when it made
+    /// the session's worktree, if it said so.
+    async fn load_session_remote_unavailable(&self, id: &str) -> Result<Option<String>, DbError>;
+
+    /// Records `reason` as why the session has no recorded remote, unless a
+    /// remote is recorded already.
+    async fn record_session_remote_unavailable(
+        &self,
+        id: &str,
+        reason: &str,
+    ) -> Result<(), DbError>;
+
     /// Updates the status for a session row and opens or closes the persisted
     /// cumulative active-work interval when crossing the `InProgress`
     /// boundary.
@@ -2349,6 +2361,36 @@ WHERE id = ? AND remote_fetch_url IS NULL
         .await?;
 
         self.load_session_remote(id).await
+    }
+
+    async fn load_session_remote_unavailable(&self, id: &str) -> Result<Option<String>, DbError> {
+        let reason =
+            sqlx::query_scalar!(r"SELECT remote_unavailable FROM session WHERE id = ?", id)
+                .fetch_optional(&self.0)
+                .await?
+                .flatten();
+
+        Ok(reason)
+    }
+
+    async fn record_session_remote_unavailable(
+        &self,
+        id: &str,
+        reason: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query!(
+            r"
+UPDATE session
+SET remote_unavailable = ?
+WHERE id = ? AND remote_fetch_url IS NULL
+",
+            reason,
+            id
+        )
+        .execute(&self.0)
+        .await?;
+
+        Ok(())
     }
 
     async fn load_session_published_commit(&self, id: &str) -> Result<Option<String>, DbError> {
