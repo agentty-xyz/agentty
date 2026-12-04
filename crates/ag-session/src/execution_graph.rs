@@ -39,7 +39,7 @@ pub use result::{
 };
 pub use session_graph::{
     SessionGraph, SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest,
-    SessionGraphApproval, SessionGraphEntry, SessionGraphNode, SessionGraphOutput,
-    SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement, SessionGraphSummary,
-    SessionGraphs, SessionGraphsRequest,
+    SessionGraphApproval, SessionGraphCalls, SessionGraphEntry, SessionGraphNode,
+    SessionGraphOutput, SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement,
+    SessionGraphResources, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
 };

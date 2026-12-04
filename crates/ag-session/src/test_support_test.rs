@@ -114,10 +114,12 @@ pub fn graph_node(id: &str, session_id: &str) -> crate::GraphNode {
 }
 
 /// Builds what a host reports for `session_id` while its approved graph
-/// `graph` waits for the user: `inspect` succeeded and its validated
-/// `report` waits for acceptance, which `fix` needs before it can run. The
-/// graph offers cancellation and the output acceptance, as a host's
-/// inspector would.
+/// `graph` waits for the user: `inspect` succeeded, holds an open draft pull
+/// request, and its validated `report` waits for acceptance, which `fix`
+/// needs before it can run. The graph offers cancellation and the output
+/// acceptance, as a host's inspector would, and the session's orchestrator
+/// has used 48 of 200 calls, its publishing allowed, and one of ten
+/// worktrees.
 #[must_use]
 pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
     let revision = std::num::NonZeroU64::MIN;
@@ -158,6 +160,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
                     awaits_approval: true,
                     blocked: Vec::new(),
                     hint: None,
+                    is_withdrawn: false,
                     node: graph_node("inspect", session_id),
                     progress: Some(crate::GraphNodeProgress {
                         blocked: Vec::new(),
@@ -168,6 +171,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
                         results: vec![report.clone()],
                         status: crate::GraphNodeStatus::Succeeded,
                     }),
+                    pull_request: Some(draft_pull_request()),
                     reasoning_level: crate::ReasoningLevel::Low,
                     requirements: Vec::new(),
                     status_label: "Awaiting your approval".into(),
@@ -192,6 +196,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
             label: None,
             revision,
         }],
+        open_pull_requests: vec![draft_pull_request()],
         proposal: Some(crate::SessionGraphProposal {
             hint: None,
             phase: crate::SessionGraphProposalPhase::Approved,
@@ -199,6 +204,32 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
             questions: Vec::new(),
             state: proposal,
         }),
+        resources: crate::SessionGraphResources {
+            calls: Some(crate::SessionGraphCalls {
+                allotted: 48,
+                limit: 200,
+            }),
+            is_orchestrated: true,
+            is_publishing_allowed: true,
+            worktrees_limit: crate::TASK_WORKTREE_LIMIT,
+            worktrees_used: 1,
+        },
+    }
+}
+
+/// The open draft pull request of the `inspect` node of [`session_graphs`],
+/// the only one of its session.
+fn draft_pull_request() -> crate::NodePullRequestLine {
+    crate::NodePullRequestLine {
+        base: "main".into(),
+        display_id: Some("#12".into()),
+        forge: Some(crate::ForgeKind::GitHub),
+        is_draft: true,
+        problem: None,
+        stack: crate::NodeStackPlace::Alone,
+        state: crate::NodePullRequestState::Open,
+        text: "PR #12 draft".into(),
+        url: Some("https://github.com/acme/widgets/pull/12".into()),
     }
 }
 
@@ -219,6 +250,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
         awaits_approval: false,
         blocked: vec!["inspect: accepted report".into()],
         hint: None,
+        is_withdrawn: false,
         node: fix,
         progress: Some(crate::GraphNodeProgress {
             blocked: vec![crate::GraphBlockedReason::Dependency {
@@ -232,6 +264,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
             results: Vec::new(),
             status: crate::GraphNodeStatus::Pending,
         }),
+        pull_request: None,
         reasoning_level: crate::ReasoningLevel::Low,
         requirements: vec![crate::SessionGraphRequirement {
             gate: "accepted report".into(),
@@ -257,4 +290,28 @@ fn codex_fixture_uses_an_explicit_supported_selection() {
     assert_eq!(CODEX_MODEL_ID, expected_id);
     assert_eq!(selection.model().as_str(), expected_id);
     assert!(selection.supports_fast_mode());
+}
+
+#[test]
+fn seeded_graphs_hold_one_open_draft_pull_request_that_the_session_lists() {
+    // Arrange
+    let graphs = session_graphs("session");
+
+    // Act
+    let graph = graphs.graph.expect("selected graph");
+    let nodes = graph
+        .nodes
+        .iter()
+        .map(|node| node.pull_request.is_some())
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(nodes, [true, false]);
+    assert_eq!(
+        graphs.open_pull_requests,
+        [graph.nodes[0].pull_request.clone().expect("draft")]
+    );
+    assert!(graph.nodes.iter().all(|node| !node.is_withdrawn));
+    assert!(graphs.resources.is_publishing_allowed);
+    assert_eq!(graphs.resources.worktrees_used, 1);
 }

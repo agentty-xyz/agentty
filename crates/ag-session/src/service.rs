@@ -1132,7 +1132,11 @@ impl SessionService {
 
     /// Reads a session's graphs as an inspector shows them: every graph,
     /// the latest proposal with its preview, and the selected graph with
-    /// its live progress and the selected node's outputs.
+    /// its live progress and the selected node's outputs. Each node of the
+    /// graph carries its pull request and whether it was withdrawn, beside
+    /// its parent, and the answer lists the session's open pull requests and
+    /// the resources its inspector header shows: worktrees, orchestrator
+    /// calls, and whether publishing is allowed.
     ///
     /// # Errors
     /// Rejects a `graph_id` of another session, and returns failed

@@ -473,6 +473,7 @@ pub(crate) fn graph_summary(
         awaiting_approval: Vec::new(),
         done: 0,
         label,
+        open_node_pull_requests: 0,
         phase,
         status: None,
         total: nodes.len(),
