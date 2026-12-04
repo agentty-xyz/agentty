@@ -21,7 +21,9 @@
       "id": "mention_hidden_character",
       "category": "mention",
       "text": "ping @\u200bforgecheck--owner now",
-      "control": "inert"
+      "inert": [
+        "github"
+      ]
     },
     {
       "id": "reference_number",
@@ -209,13 +211,390 @@
       "id": "draft_marker",
       "category": "draft",
       "text": "WIP: Update the docs",
-      "control": "inert"
+      "inert": [
+        "github"
+      ]
     },
     {
       "id": "autosquash_marker",
       "category": "draft",
       "text": "fixup! Update the docs",
-      "control": "inert"
+      "inert": [
+        "github"
+      ]
+    },
+    {
+      "id": "reference_bang",
+      "category": "reference",
+      "text": "See !1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_bang_line_start",
+      "category": "reference",
+      "text": "!1 starts this line",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_bang_cross_project",
+      "category": "reference",
+      "text": "See forgecheck--owner/forgecheck--repo!1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_gl_prefix",
+      "category": "reference",
+      "text": "See GL-1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_gl_no_boundary",
+      "category": "reference",
+      "text": "See xGL-1 and gl-1 and GL-2+s for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_issue_summary",
+      "category": "reference",
+      "text": "See #1+ and #2+s for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_bracket_issue",
+      "category": "reference",
+      "text": "See [issue:1] for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_bracket_work_item",
+      "category": "reference",
+      "text": "See [work_item:2] for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_gitlab_issue_url",
+      "category": "reference",
+      "text": "See https://gitlab.com/forgecheck--owner/forgecheck--repo/-/issues/1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_gitlab_work_item_url",
+      "category": "reference",
+      "text": "See https://gitlab.com/forgecheck--owner/forgecheck--repo/-/work_items/1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_gitlab_incident_url",
+      "category": "reference",
+      "text": "See https://gitlab.com/forgecheck--owner/forgecheck--repo/-/issues/incident/1 for details",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "reference_relative_link",
+      "category": "reference",
+      "text": "See [x](/forgecheck--owner/forgecheck--repo/-/issues/1) for details",
+      "forges": [
+        "gitlab"
+      ],
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "closing_colon_issue",
+      "category": "closing",
+      "text": "Closes: #1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_issue_word",
+      "category": "closing",
+      "text": "Closes issue #1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_list",
+      "category": "closing",
+      "text": "Closes #1, #2 and #1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_bracket_issue",
+      "category": "closing",
+      "text": "Closes [issue:1]",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_gl_prefix",
+      "category": "closing",
+      "text": "Fixes GL-1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_gitlab_url",
+      "category": "closing",
+      "text": "Closes https://gitlab.com/forgecheck--owner/forgecheck--repo/-/issues/1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_protocol_relative",
+      "category": "closing",
+      "text": "Closes //gitlab.com/forgecheck--owner/forgecheck--repo/-/issues/1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "closing_relative_path",
+      "category": "closing",
+      "text": "Closes /forgecheck--owner/forgecheck--repo/-/issues/1",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_title",
+      "category": "quick_action",
+      "text": "/title Changed",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_label",
+      "category": "quick_action",
+      "text": "/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_close",
+      "category": "quick_action",
+      "text": "/close",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_draft",
+      "category": "quick_action",
+      "text": "/draft",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_target_branch",
+      "category": "quick_action",
+      "text": "/target_branch check-target",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_upper_case",
+      "category": "quick_action",
+      "text": "/CLOSE",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_shrug",
+      "category": "quick_action",
+      "text": "/shrug",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_after_spaces",
+      "category": "quick_action",
+      "text": "text\n\n   /label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_list_item",
+      "category": "quick_action",
+      "text": "- /label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_quote",
+      "category": "quick_action",
+      "text": "> /label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_table_cell",
+      "category": "quick_action",
+      "text": "| a |\n|---|\n| /label ~control |",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_lazy_list",
+      "category": "quick_action",
+      "text": "- item\n/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_lazy_quote",
+      "category": "quick_action",
+      "text": "> quote\n/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_details",
+      "category": "quick_action",
+      "text": "<details><summary>s</summary>\n\n/label ~control\n\n</details>",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_after_comment",
+      "category": "quick_action",
+      "text": "<!-- c -->\n/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_open_fence",
+      "category": "quick_action",
+      "text": "```\n/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_block_quote",
+      "category": "quick_action",
+      "text": ">>>\n/label ~control\n>>>",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_after_line_separator",
+      "category": "quick_action",
+      "text": "x\u2028/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "quick_after_no_break_space",
+      "category": "quick_action",
+      "text": "x\n\u00a0/label ~control",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "template_all_commits",
+      "category": "template",
+      "text": "%{all_commits} and %{first_multiline_commit}",
+      "needle": "%{all_commits}",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "template_description",
+      "category": "template",
+      "text": "%{description}",
+      "needle": "%{description}",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "draft_title",
+      "category": "draft",
+      "text": "Draft: Update the docs",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "draft_bracket_title",
+      "category": "draft",
+      "text": "[Draft] Draft: (draft) Update the docs",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "squash_marker",
+      "category": "draft",
+      "text": "squash! Update the docs",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "fixup_capital_marker",
+      "category": "draft",
+      "text": "Fixup! Update the docs",
+      "forges": [
+        "gitlab"
+      ]
+    },
+    {
+      "id": "fixup_inside_marker",
+      "category": "draft",
+      "text": "do fixup! Update the docs",
+      "forges": [
+        "gitlab"
+      ]
     }
   ]
 }

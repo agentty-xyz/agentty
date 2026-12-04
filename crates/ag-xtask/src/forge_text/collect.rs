@@ -10,16 +10,16 @@
 //! it stopped.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use tracing::info;
 
+use crate::forge_text::checkout::Checkout;
 use crate::forge_text::confine::{self, Repository};
 use crate::forge_text::corpus::{Case, Cleaned, Corpus};
-use crate::forge_text::github::{Github, excerpt};
-use crate::forge_text::host::{Host, Output};
+use crate::forge_text::github::Github;
+use crate::forge_text::host::Host;
 use crate::forge_text::state::{
     CommitSnapshot, Merge, PullSnapshot, Record, Role, Sent, State, Variant, WorkflowRun,
 };
@@ -126,6 +126,7 @@ impl Fields {
 /// A run in progress.
 struct Sender<'job> {
     base: String,
+    checkout: Checkout<'job>,
     github: Github<'job>,
     host: &'job dyn Host,
     job: &'job Job,
@@ -136,39 +137,16 @@ impl<'job> Sender<'job> {
     fn start(host: &'job dyn Host, job: &'job Job) -> Result<Self, String> {
         let mut sender = Self {
             base: String::new(),
+            checkout: Checkout::new(host, job.clone.clone(), job.repository.slug()),
             github: Github::new(host),
             host,
             job,
             state: State::load(&job.state)?,
         };
-        sender.check_clone()?;
-        sender.base = sender.git(&["rev-parse", "origin/main"], "")?;
+        sender.checkout.check()?;
+        sender.base = sender.checkout.git(&["rev-parse", "origin/main"], "")?;
 
         Ok(sender)
-    }
-
-    /// Refuses a clone that is not a repository of its own whose `origin` is
-    /// the throwaway repository, since the run pushes there and merges there.
-    fn check_clone(&self) -> Result<(), String> {
-        let top = self.git(&["rev-parse", "--show-toplevel"], "")?;
-        let top = PathBuf::from(top).canonicalize().map_err(error_text)?;
-        if top != self.job.clone.canonicalize().map_err(error_text)? {
-            return Err(format!(
-                "{} is not a repository of its own",
-                self.job.clone.display()
-            ));
-        }
-        let origin = self.git(&["remote", "get-url", "origin"], "")?;
-        let slug = self.job.repository.slug();
-        let endings = ["/", ":"].map(|separator| format!("{separator}{slug}"));
-        let names_it = endings.iter().any(|ending| {
-            origin.ends_with(ending.as_str()) || origin.ends_with(&format!("{ending}.git"))
-        });
-        if !names_it {
-            return Err(format!("The origin of the clone is not {slug}"));
-        }
-
-        Ok(())
     }
 
     /// Takes a case through every step it has not finished.
@@ -219,21 +197,11 @@ impl<'job> Sender<'job> {
                 .ok_or_else(|| format!("No cleaned text for {}", case.id));
         }
         let repository = &self.job.repository;
-        let raw = self
+
+        Ok(self
             .job
             .corpus
-            .real(&case.text, repository.owner(), repository.name());
-        let title = raw
-            .split(|character: char| character.is_whitespace() || is_separator(character))
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        Ok(Sent::from([
-            ("commit_message".to_string(), Some(raw.clone())),
-            ("pr_body".to_string(), Some(raw)),
-            ("pr_title".to_string(), Some(title)),
-        ]))
+            .control_texts(case, repository.owner(), repository.name()))
     }
 
     /// Commits the case file with `message` on a branch of its own and pushes
@@ -254,33 +222,14 @@ impl<'job> Sender<'job> {
         } else {
             "cases"
         };
-        let relative = format!("{directory}/{branch}.txt");
-        let file = confine::confined(&self.job.clone, &relative)?;
-        self.git(&["checkout", "-q", "-B", &branch, &self.base], "")?;
-        fs::create_dir_all(self.job.clone.join(directory)).map_err(error_text)?;
-        fs::write(&file, format!("{key}\n")).map_err(error_text)?;
-        self.git(&["add", "--", &relative], "")?;
-        self.git(&["commit", "-q", "--cleanup=verbatim", "-F", "-"], message)?;
-        record.oid = Some(self.git(&["rev-parse", "HEAD"], "")?);
-        self.push_branch(&branch)?;
+        record.oid =
+            Some(
+                self.checkout
+                    .commit_case(&branch, &self.base, directory, (key, message))?,
+            );
         record.branch = Some(branch);
 
         Ok(())
-    }
-
-    fn push_branch(&self, branch: &str) -> Result<(), String> {
-        let refspec = format!("{branch}:refs/heads/{branch}");
-        let mut stderr = String::new();
-        for attempt in 0..ATTEMPTS {
-            let output = self.run_git(&["push", "-q", "origin", &refspec], "")?;
-            if output.success {
-                return Ok(());
-            }
-            stderr = output.stderr;
-            self.host.sleep(5 * (attempt + 1));
-        }
-
-        Err(format!("push kept failing: {}", tail(&stderr, 300)))
     }
 
     fn open(&self, fields: &Fields, record: &mut Record) -> Result<(), String> {
@@ -397,30 +346,6 @@ impl<'job> Sender<'job> {
     fn path(&self, tail: &str) -> String {
         format!("repos/{}/{tail}", self.job.repository.slug())
     }
-
-    /// Runs `git` in the clone and returns its trimmed standard output.
-    fn git(&self, arguments: &[&str], input: &str) -> Result<String, String> {
-        let output = self.run_git(arguments, input)?;
-        if !output.success {
-            return Err(format!(
-                "git {} failed: {}",
-                arguments.first().copied().unwrap_or_default(),
-                excerpt(&output.stderr, 500)
-            ));
-        }
-
-        Ok(output.stdout.trim().to_string())
-    }
-
-    fn run_git(&self, arguments: &[&str], input: &str) -> Result<Output, String> {
-        let mut full = vec![
-            "-C".to_string(),
-            self.job.clone.to_string_lossy().into_owned(),
-        ];
-        full.extend(arguments.iter().map(ToString::to_string));
-
-        self.host.run("git", &full, input)
-    }
 }
 
 /// The branch a case's commit is pushed to.
@@ -433,23 +358,9 @@ fn branch_name(id: &str, variant: Variant, role: Role, suffix: &str) -> String {
     )
 }
 
-/// The separators Python's `str.split` also splits on, which Rust's
-/// whitespace does not include.
-fn is_separator(character: char) -> bool {
-    ('\u{1c}'..='\u{1f}').contains(&character)
-}
-
 /// Reads the value at `pointer` of a GraphQL answer.
 fn typed<Item: serde::de::DeserializeOwned>(data: &Value, pointer: &str) -> Result<Item, String> {
     serde_json::from_value(data.pointer(pointer).cloned().unwrap_or_default()).map_err(error_text)
-}
-
-/// The last `limit` characters of `text`, trimmed.
-fn tail(text: &str, limit: usize) -> String {
-    let text = text.trim();
-    let skipped = text.chars().count().saturating_sub(limit);
-
-    text.chars().skip(skipped).collect()
 }
 
 #[cfg(test)]

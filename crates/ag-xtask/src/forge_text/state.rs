@@ -45,6 +45,16 @@ impl Role {
             .ok_or_else(|| format!("Unknown role `{code}`"))
     }
 
+    /// The channels a text is read through on GitLab, before the merge and
+    /// after it.
+    pub(super) fn gitlab_channels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Title => ("mr_title", "squash_subject"),
+            Self::Body => ("mr_body", "squash_message"),
+            Self::Commit => ("commit_message", "commit_message"),
+        }
+    }
+
     /// How the pull request is merged.
     pub(super) fn merge_method(self) -> &'static str {
         match self {

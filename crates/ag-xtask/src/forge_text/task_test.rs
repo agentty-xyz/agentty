@@ -7,12 +7,14 @@ use serde_json::json;
 use crate::forge_text::scripted_test::{ScriptedHost, ok};
 use crate::forge_text::state::State;
 use crate::forge_text::task::{
-    CORPUS, ClassifyOptions, CollectOptions, Options, REAL, STANDIN, Step, execute, run,
+    CORPUS, ClassifyOptions, CollectOptions, Forge, Options, REAL, RichOptions, STANDIN, Step,
+    execute, run,
 };
 
 fn collect_options(directory: &Path) -> CollectOptions {
     CollectOptions {
         dir: directory.to_path_buf(),
+        forge: Forge::Github,
         only: vec!["none".to_string()],
         repo: "me/check".to_string(),
         slot: "one".to_string(),
@@ -25,6 +27,7 @@ fn classify_options(directory: &Path) -> ClassifyOptions {
     ClassifyOptions {
         date: "2026-01-02".to_string(),
         dir: directory.to_path_buf(),
+        forge: Forge::Github,
         repo: "me/check".to_string(),
         slots: vec!["one".to_string()],
     }
@@ -235,6 +238,7 @@ fn run_stops_on_an_invalid_argument_before_any_process_starts() {
         step: Step::Classify(ClassifyOptions {
             date: "2026-01-02".to_string(),
             dir: PathBuf::from("."),
+            forge: Forge::Github,
             repo: "no-slash".to_string(),
             slots: vec!["one".to_string()],
         }),
@@ -245,4 +249,114 @@ fn run_stops_on_an_invalid_argument_before_any_process_starts() {
 
     // Assert
     assert!(result.is_err());
+}
+
+#[test]
+fn forges_name_their_observations_and_parse_their_repositories() {
+    // Assert
+    assert_eq!(Forge::Github.name(), "github");
+    assert_eq!(Forge::Gitlab.name(), "gitlab");
+    assert!(Forge::Github.repository("my_group/check").is_err());
+    assert!(Forge::Gitlab.repository("my_group/check").is_ok());
+    assert!(Forge::Gitlab.repository("check").is_err());
+}
+
+#[test]
+fn collect_on_gitlab_saves_the_notes_closings_and_pipelines()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let layout = Layout::new()?;
+    let options = Options {
+        step: Step::Collect(CollectOptions {
+            forge: Forge::Gitlab,
+            ..collect_options(layout.directory.path())
+        }),
+    };
+
+    // Act
+    execute(&options, &host(), layout.root.path())?;
+
+    // Assert
+    let saved = std::fs::read_to_string(layout.directory.path().join("state-one.json"))?;
+    assert!(saved.contains("\"closings\":[]"));
+    assert!(saved.contains("\"pipelines\":[]"));
+
+    Ok(())
+}
+
+#[test]
+fn classify_on_gitlab_reads_the_states_of_the_named_slots() -> Result<(), Box<dyn std::error::Error>>
+{
+    // Arrange
+    let layout = Layout::new()?;
+    std::fs::write(layout.directory.path().join("state-one.json"), "{}")?;
+    let options = Options {
+        step: Step::Classify(ClassifyOptions {
+            forge: Forge::Gitlab,
+            ..classify_options(layout.directory.path())
+        }),
+    };
+
+    // Act
+    let result = execute(&options, &host(), layout.root.path());
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(
+            "no state file holds the notes, closings, and pipelines: a run did not finish"
+                .to_string()
+        )
+    );
+
+    Ok(())
+}
+
+#[test]
+fn rich_opens_the_merge_request_through_the_run_directory() -> Result<(), Box<dyn std::error::Error>>
+{
+    // Arrange
+    let layout = Layout::new()?;
+    let options = Options {
+        step: Step::Rich(RichOptions {
+            dir: layout.directory.path().to_path_buf(),
+            repo: "me/check".to_string(),
+            slot: "one".to_string(),
+        }),
+    };
+
+    // Act
+    let result = execute(&options, &host(), layout.root.path());
+
+    // Assert
+    assert_eq!(
+        result,
+        Err("The new merge request has no number".to_string())
+    );
+
+    Ok(())
+}
+
+#[test]
+fn rich_rejects_what_cannot_be_a_project_or_a_slot() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let layout = Layout::new()?;
+
+    for (repo, slot) in [("me", "one"), ("me/check", "../one")] {
+        let options = Options {
+            step: Step::Rich(RichOptions {
+                dir: layout.directory.path().to_path_buf(),
+                repo: repo.to_string(),
+                slot: slot.to_string(),
+            }),
+        };
+
+        // Act
+        let result = execute(&options, &host(), layout.root.path());
+
+        // Assert
+        assert!(result.is_err());
+    }
+
+    Ok(())
 }

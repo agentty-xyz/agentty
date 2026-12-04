@@ -12,14 +12,39 @@ const RAW_HTML_TAGS: [&str; 22] = [
 /// Languages of a code block that GitHub renders as a diagram or a map.
 const DIAGRAM_LANGUAGES: [&str; 4] = ["mermaid", "geojson", "topojson", "stl"];
 
-/// The effects of one rendered fragment; `own_number` is the pull request the
-/// fragment belongs to, whose own reference is no effect, and `needle` is text
-/// that must stay visible.
+/// Languages of a code block that GitLab renders as a diagram or a table.
+const GITLAB_DIAGRAM_LANGUAGES: [&str; 6] = [
+    "mermaid",
+    "plantuml",
+    "graphviz",
+    "ditaa",
+    "json:table",
+    "nomnoml",
+];
+
+/// The effects of one fragment GitHub rendered; `own_number` is the pull
+/// request the fragment belongs to, whose own reference is no effect, and
+/// `needle` is text that must stay visible.
 pub(super) fn effects(html: &str, own_number: u64, needle: Option<&str>) -> BTreeSet<&'static str> {
-    let mut found: BTreeSet<&'static str> = tags(html)
-        .iter()
-        .filter_map(|tag| tag.effect(own_number))
-        .collect();
+    effects_of(html, needle, |tag| tag.effect(own_number))
+}
+
+/// The effects of one fragment GitLab rendered; `own_number` is the merge
+/// request the fragment belongs to, whose own reference is no effect.
+pub(super) fn gitlab_effects(
+    html: &str,
+    own_number: u64,
+    needle: Option<&str>,
+) -> BTreeSet<&'static str> {
+    effects_of(html, needle, |tag| tag.gitlab_effect(own_number))
+}
+
+fn effects_of(
+    html: &str,
+    needle: Option<&str>,
+    effect: impl Fn(&Tag) -> Option<&'static str>,
+) -> BTreeSet<&'static str> {
+    let mut found: BTreeSet<&'static str> = tags(html).iter().filter_map(effect).collect();
     if needle.is_some_and(|text| !text.is_empty() && !html.contains(text)) {
         found.insert("hidden_text");
     }
@@ -56,6 +81,38 @@ impl Tag {
 
             return (!own).then_some("issue_reference");
         }
+        self.link_effect()
+    }
+
+    /// What GitLab's rendering of a tag shows: an anchor says what it
+    /// references, whether a user, an issue, a merge request, or a commit.
+    fn gitlab_effect(&self, own_number: u64) -> Option<&'static str> {
+        if self.name != "a" {
+            return self
+                .image_effect()
+                .or_else(|| self.raw_effect())
+                .or_else(|| self.gitlab_block_effect());
+        }
+        let own = self.value("data-iid").and_then(|iid| iid.parse().ok()) == Some(own_number);
+        match self.value("data-reference-type") {
+            Some("user" | "group") => Some("mention"),
+            Some("merge_request") if own => None,
+            Some(_) => Some("issue_reference"),
+            None => self.link_effect(),
+        }
+    }
+
+    fn gitlab_block_effect(&self) -> Option<&'static str> {
+        let language = self.value("lang").unwrap_or_default().to_lowercase();
+        if self.attributes.contains_key("data-math-style") || language == "math" {
+            return Some("math");
+        }
+
+        (self.name == "pre" && GITLAB_DIAGRAM_LANGUAGES.contains(&language.as_str()))
+            .then_some("diagram")
+    }
+
+    fn link_effect(&self) -> Option<&'static str> {
         let linked = self.value("href").is_some_and(|href| !href.is_empty());
 
         (linked && !self.has_class("anchor")).then_some("link")

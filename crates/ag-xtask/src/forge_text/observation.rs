@@ -1,5 +1,5 @@
 //! The effects found for each case, variant, and channel, and the
-//! `observed/github.json` document they are written as.
+//! `observed/<forge>.json` document they are written as.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -10,10 +10,19 @@ use crate::forge_text::corpus::{Cleaned, Corpus};
 use crate::forge_text::state::{Record, Variant};
 use crate::validation::error_text;
 
-/// Where a text was sent, in the order the document lists them.
+/// Where a text was sent on GitHub, in the order the document lists them.
 const CHANNELS: [&str; 5] = [
     "pr_title",
     "pr_body",
+    "squash_subject",
+    "squash_message",
+    "commit_message",
+];
+
+/// Where a text was sent on GitLab, in the order the document lists them.
+pub(super) const GITLAB_CHANNELS: [&str; 5] = [
+    "mr_title",
+    "mr_body",
     "squash_subject",
     "squash_message",
     "commit_message",
@@ -34,8 +43,20 @@ impl Effects {
         channel: &'static str,
         found: impl IntoIterator<Item = &'static str>,
     ) {
+        self.add_for(&record.id, &record.variant, channel, found);
+    }
+
+    /// Records that the forge did `found` to the text of case `id` in
+    /// `variant` through `channel`.
+    pub(super) fn add_for(
+        &mut self,
+        id: &str,
+        variant: &str,
+        channel: &'static str,
+        found: impl IntoIterator<Item = &'static str>,
+    ) {
         self.found
-            .entry((record.id.clone(), record.variant.clone(), channel))
+            .entry((id.to_string(), variant.to_string(), channel))
             .or_default()
             .extend(found);
     }
@@ -54,8 +75,16 @@ impl Effects {
     }
 }
 
-/// Renders the observations as the document the fixture test reads: pretty
-/// JSON, ASCII only, ending in a newline.
+/// What a document says besides its cases.
+pub(super) struct Extras {
+    /// Yes-or-no facts and small numbers, by name.
+    pub(super) facts: BTreeMap<String, Value>,
+    /// The versions of the tools and of the forge, by name.
+    pub(super) versions: BTreeMap<String, String>,
+}
+
+/// Renders the GitHub observations as the document the fixture test reads:
+/// pretty JSON, ASCII only, ending in a newline.
 ///
 /// # Errors
 /// Returns an error when a case has no cleaned text in `standin`.
@@ -64,6 +93,39 @@ pub(super) fn render(
     standin: &Cleaned,
     date: &str,
     effects: &Effects,
+) -> Result<String, String> {
+    document(corpus, standin, ("github", &CHANNELS), date, effects, None)
+}
+
+/// Renders the GitLab observations, with the facts and versions that belong
+/// to no case.
+///
+/// # Errors
+/// Returns an error when a case has no cleaned text in `standin`.
+pub(super) fn render_gitlab(
+    corpus: &Corpus,
+    standin: &Cleaned,
+    date: &str,
+    effects: &Effects,
+    extras: &Extras,
+) -> Result<String, String> {
+    document(
+        corpus,
+        standin,
+        ("gitlab", &GITLAB_CHANNELS),
+        date,
+        effects,
+        Some(extras),
+    )
+}
+
+fn document(
+    corpus: &Corpus,
+    standin: &Cleaned,
+    (forge, channels): (&str, &[&'static str]),
+    date: &str,
+    effects: &Effects,
+    extras: Option<&Extras>,
 ) -> Result<String, String> {
     let mut cases = Map::new();
     for case in &corpus.cases {
@@ -76,24 +138,28 @@ pub(super) fn render(
         for variant in Variant::ALL {
             entry.insert(
                 variant.name().to_string(),
-                channels(effects, &case.id, variant),
+                by_channel(effects, &case.id, variant, channels),
             );
         }
         cases.insert(case.id.clone(), Value::Object(entry));
     }
-    let document = json!({ "forge": "github", "checked": date, "cases": cases });
+    let mut document = json!({ "forge": forge, "checked": date, "cases": cases });
+    if let Some(extras) = extras {
+        document["facts"] = json!(extras.facts);
+        document["versions"] = json!(extras.versions);
+    }
     let text = serde_json::to_string_pretty(&document).map_err(error_text)?;
 
     Ok(format!("{}\n", escape_non_ascii(&text)))
 }
 
-fn channels(effects: &Effects, id: &str, variant: Variant) -> Value {
-    let by_channel: Map<String, Value> = CHANNELS
+fn by_channel(effects: &Effects, id: &str, variant: Variant, channels: &[&'static str]) -> Value {
+    let found: Map<String, Value> = channels
         .iter()
         .map(|channel| (channel.to_string(), json!(effects.of(id, variant, channel))))
         .collect();
 
-    Value::Object(by_channel)
+    Value::Object(found)
 }
 
 /// Writes every character outside ASCII as a `\u` escape, as a reader of the
