@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::chat_completion::{ChatCompletionBackend, ChatCompletionUsage};
+use crate::chat_completion::{ChatCompletionBackend, ChatCompletionResponse, ChatCompletionUsage};
 use crate::model::ModelError;
 use crate::schema::RESPONSE_CONTENT_LIMIT_BYTES;
 
@@ -113,4 +113,84 @@ fn converts_the_raw_text_of_a_cost_however_long_it_is() {
 
     // Assert
     assert_eq!(converted, costs.map(|(_, micro_usd)| micro_usd));
+}
+
+/// Returns the reasoning an unstreamed response decodes to when its message
+/// carries `fields` beside its content.
+fn unstreamed_reasoning(fields: &serde_json::Value) -> Option<String> {
+    let mut message = json!({"role": "assistant", "content": "Done."});
+    for (name, value) in fields.as_object().into_iter().flatten() {
+        message[name] = value.clone();
+    }
+    let body = json!({"choices": [{"index": 0, "finish_reason": "stop", "message": message}]});
+    let response: ChatCompletionResponse =
+        serde_json::from_value(body).expect("the response should decode");
+
+    response
+        .into_completion(false)
+        .ok()
+        .and_then(|completion| completion.reasoning_content)
+}
+
+#[test]
+fn reads_unstreamed_reasoning_from_either_field_once() {
+    // Arrange
+    let cases = [
+        (json!({"reasoning_content": "plan"}), Some("plan")),
+        (json!({"reasoning": "plan"}), Some("plan")),
+        (
+            json!({"reasoning": "plan", "reasoning_content": "plan"}),
+            Some("plan"),
+        ),
+        (
+            json!({"reasoning": "gateway", "reasoning_content": "provider"}),
+            Some("provider"),
+        ),
+        (
+            json!({"reasoning": "plan", "reasoning_content": ""}),
+            Some("plan"),
+        ),
+        (
+            json!({"reasoning": "plan", "reasoning_content": null}),
+            Some("plan"),
+        ),
+        (json!({"reasoning": "", "reasoning_content": ""}), Some("")),
+        (json!({}), None),
+    ];
+
+    // Act
+    let reasoning = cases
+        .each_ref()
+        .map(|(fields, _)| unstreamed_reasoning(fields));
+
+    // Assert
+    assert_eq!(
+        reasoning,
+        cases.map(|(_, expected)| expected.map(str::to_string))
+    );
+}
+
+#[test]
+fn reads_an_unstreamed_response_whose_reasoning_is_not_text() {
+    // Arrange
+    let cases = [
+        (json!({"reasoning": {"text": "plan"}}), None),
+        (json!({"reasoning": null}), None),
+        (json!({"reasoning": ["plan"]}), None),
+        (
+            json!({"reasoning": {"text": "plan"}, "reasoning_content": "plan"}),
+            Some("plan"),
+        ),
+    ];
+
+    // Act
+    let reasoning = cases
+        .each_ref()
+        .map(|(fields, _)| unstreamed_reasoning(fields));
+
+    // Assert
+    assert_eq!(
+        reasoning,
+        cases.map(|(_, expected)| expected.map(str::to_string))
+    );
 }

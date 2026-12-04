@@ -392,3 +392,61 @@ fn reads_the_cost_and_own_key_billing_from_the_last_usage_a_stream_reports() {
         assert_eq!(usage.cost_micro_usd(), cost_micro_usd, "{stream}");
     }
 }
+
+#[test]
+fn reads_streamed_reasoning_from_either_field_once() {
+    // Arrange
+    let delta = |delta: serde_json::Value| {
+        let chunk = json!({"choices": [{"index": 0, "delta": delta}]});
+
+        format!("data: {chunk}\n\n")
+    };
+    let stream = [
+        delta(json!({"reasoning": "Need "})),
+        delta(json!({"reasoning": "a ", "reasoning_content": "a "})),
+        delta(json!({"reasoning": "ignored", "reasoning_content": "and "})),
+        delta(json!({"reasoning": "b", "reasoning_content": ""})),
+        delta(json!({"reasoning": "", "reasoning_content": null})),
+        delta(json!({"reasoning_content": "."})),
+    ]
+    .concat();
+    let mut chunks = ChunkStream::new(true);
+
+    // Act
+    let read = chunks.push(stream.as_bytes());
+
+    // Assert
+    assert!(matches!(read, Ok(false)));
+    assert_eq!(chunks.reasoning_content.as_deref(), Some("Need a and b."));
+    assert_eq!(chunks.content_bytes, "Need a and b.".len());
+    let deltas = chunks.deltas;
+    assert_eq!(
+        deltas,
+        ["Need ", "a ", "and ", "b", "."].map(|text| ResponseDelta::Reasoning(text.to_string()))
+    );
+}
+
+#[test]
+fn reads_a_stream_whose_reasoning_is_not_text() {
+    // Arrange
+    let delta = |delta: serde_json::Value| {
+        let chunk = json!({"choices": [{"index": 0, "delta": delta}]});
+
+        format!("data: {chunk}\n\n")
+    };
+    let stream = [
+        delta(json!({"reasoning": {"text": "hidden"}, "content": "a"})),
+        delta(json!({"reasoning": null, "content": "b"})),
+        delta(json!({"reasoning": ["hidden"], "reasoning_content": "plan"})),
+    ]
+    .concat();
+    let mut chunks = ChunkStream::new(true);
+
+    // Act
+    let read = chunks.push(stream.as_bytes());
+
+    // Assert
+    assert!(matches!(read, Ok(false)));
+    assert_eq!(chunks.content.as_deref(), Some("ab"));
+    assert_eq!(chunks.reasoning_content.as_deref(), Some("plan"));
+}
