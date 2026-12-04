@@ -87,17 +87,17 @@ impl NetworkRepository {
                 "The repository's objects are not where the host recorded them".to_string(),
             ));
         }
-        let format = run_history_git_command(
-            common_dir.clone(),
-            vec!["rev-parse".to_string(), "--show-object-format".to_string()],
-            "Git could not name the repository's object format".to_string(),
-        )
-        .await?;
         let objects = common_dir.join("objects");
         let directory = tempfile::Builder::new()
             .prefix("agentty-network-")
             .tempdir()?;
-        write_repository(directory.path(), url, format.trim())?;
+        let quoted = url.replace('\\', "\\\\").replace('"', "\\\"");
+        write_host_repository(
+            directory.path(),
+            &common_dir,
+            &format!("[remote \"{NETWORK_REMOTE}\"]\n\turl = \"{quoted}\"\n"),
+        )
+        .await?;
 
         Ok(Self {
             directory,
@@ -344,9 +344,30 @@ pub(crate) fn redacted_url(url: &str) -> String {
     })
 }
 
+/// Writes a host-owned bare repository at `directory` in the object format
+/// of the common Git directory `common_dir`, whose only configuration
+/// beyond its format is `configuration`.
+///
+/// # Errors
+/// Returns an error when Git cannot name the object format, names one
+/// Agentty does not know, or the repository cannot be written.
+pub(crate) async fn write_host_repository(
+    directory: &Path,
+    common_dir: &Path,
+    configuration: &str,
+) -> Result<(), GitError> {
+    let format = run_history_git_command(
+        common_dir.to_path_buf(),
+        vec!["rev-parse".to_string(), "--show-object-format".to_string()],
+        "Git could not name the repository's object format".to_string(),
+    )
+    .await?;
+    write_repository(directory, format.trim(), configuration)
+}
+
 /// Writes a bare repository at `directory` in the object `format` whose
-/// only configuration names `url` as [`NETWORK_REMOTE`].
-fn write_repository(directory: &Path, url: &str, format: &str) -> Result<(), GitError> {
+/// only configuration beyond its format is `configuration`.
+fn write_repository(directory: &Path, format: &str, configuration: &str) -> Result<(), GitError> {
     let extensions = match format {
         "sha1" => "\trepositoryformatversion = 0\n",
         "sha256" => "\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
@@ -356,16 +377,12 @@ fn write_repository(directory: &Path, url: &str, format: &str) -> Result<(), Git
             ));
         }
     };
-    let quoted = url.replace('\\', "\\\\").replace('"', "\\\"");
     std::fs::create_dir(directory.join("refs"))?;
     std::fs::create_dir(directory.join("objects"))?;
     std::fs::write(directory.join("HEAD"), "ref: refs/heads/main\n")?;
     std::fs::write(
         directory.join("config"),
-        format!(
-            "[core]\n\tbare = true\n{extensions}[remote \"{NETWORK_REMOTE}\"]\n\turl = \
-             \"{quoted}\"\n"
-        ),
+        format!("[core]\n\tbare = true\n{extensions}{configuration}"),
     )?;
 
     Ok(())

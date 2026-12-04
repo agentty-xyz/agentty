@@ -10,7 +10,7 @@ use tempfile::{TempDir, tempdir};
 use super::{
     CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal, is_ancestor, is_shallow_repository,
     parse_shallow_answer, push_answer, push_commit_with_lease, remote_branch_head, remote_lines,
-    remote_refusal, tracks_lfs_files,
+    remote_refusal, tracks_lfs_files, tracks_lfs_files_with_environment,
 };
 use crate::{GitClient, GitError, RealGitClient};
 
@@ -125,6 +125,9 @@ fn git(repo: &Path, arguments: &[&str]) {
     let status = Command::new("git")
         .args(arguments)
         .current_dir(repo)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_CONFIG_HOME", "/dev/null")
         .output()
         .expect("git runs");
     assert!(
@@ -138,6 +141,9 @@ fn output(repo: &Path, arguments: &[&str]) -> String {
     let output = Command::new("git")
         .args(arguments)
         .current_dir(repo)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("XDG_CONFIG_HOME", "/dev/null")
         .output()
         .expect("git runs");
 
@@ -709,20 +715,32 @@ fn a_remote_s_answer_keeps_only_its_own_lines_without_control_characters() {
     assert_eq!(lines.chars().count(), REMOTE_LINES_MAX_CHARS);
 }
 
+/// Writes each `(path, content)` in the local repository, creating its
+/// folders, and commits them all.
+fn commit_files(remote: &Remote, files: &[(&str, &str)]) -> String {
+    for (file, content) in files {
+        let file = remote.local.join(file);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+        std::fs::write(file, content).expect("file");
+    }
+    git(&remote.local, &["add", "."]);
+
+    remote.commit("Add files")
+}
+
 #[tokio::test]
 async fn lfs_is_judged_on_the_commit_asked_whatever_is_checked_out() {
     // Arrange: a commit storing a file through LFS, with the checkout back
     // on the commit before it.
     let remote = Remote::new();
     let before = output(&remote.local, &["rev-parse", "HEAD"]);
-    std::fs::write(
-        remote.local.join(".gitattributes"),
-        "*.bin filter=lfs -text\n",
-    )
-    .expect("attributes");
-    std::fs::write(remote.local.join("model.bin"), "weights\n").expect("model");
-    git(&remote.local, &["add", "."]);
-    let with_lfs = remote.commit("Add a model");
+    let with_lfs = commit_files(
+        &remote,
+        &[
+            (".gitattributes", "*.bin filter=lfs -text\n"),
+            ("model.bin", "weights\n"),
+        ],
+    );
     git(&remote.local, &["checkout", "-q", "--detach", &before]);
 
     // Act
@@ -733,5 +751,153 @@ async fn lfs_is_judged_on_the_commit_asked_whatever_is_checked_out() {
     // Assert
     assert!(matches!(asked, Ok(true)));
     assert!(matches!(before, Ok(false)));
-    assert!(missing.is_err());
+    assert!(matches!(missing, Err(GitError::CommandFailed { .. })));
+}
+
+#[tokio::test]
+async fn a_commit_whose_attributes_name_no_lfs_filter_tracks_no_lfs_files() {
+    // Arrange
+    let remote = Remote::new();
+    let commit = commit_files(
+        &remote,
+        &[
+            (".gitattributes", "*.bin -text\n*.txt filter=other\n"),
+            ("model.bin", "weights\n"),
+            ("notes.txt", "notes\n"),
+        ],
+    );
+
+    // Act
+    let tracks = tracks_lfs_files(remote.local.clone(), commit).await;
+
+    // Assert
+    assert!(matches!(tracks, Ok(false)));
+}
+
+#[tokio::test]
+async fn a_nested_gitattributes_file_counts_only_for_its_own_folder() {
+    // Arrange: only `assets` stores `.bin` files through LFS.
+    let remote = Remote::new();
+    let outside = commit_files(
+        &remote,
+        &[
+            ("assets/.gitattributes", "*.bin filter=lfs -text\n"),
+            ("model.bin", "weights\n"),
+        ],
+    );
+    let inside = commit_files(&remote, &[("assets/deep/model.bin", "weights\n")]);
+
+    // Act
+    let outside = tracks_lfs_files(remote.local.clone(), outside).await;
+    let inside = tracks_lfs_files(remote.local.clone(), inside).await;
+
+    // Assert
+    assert!(matches!(outside, Ok(false)));
+    assert!(matches!(inside, Ok(true)));
+}
+
+#[tokio::test]
+async fn attributes_the_repository_configures_outside_the_commit_take_no_part() {
+    // Arrange: the repository's own `info/attributes` unsets the filter the
+    // commit sets, and its configuration names an attributes file setting
+    // the filter on files the commit leaves alone.
+    let remote = Remote::new();
+    let with_lfs = commit_files(
+        &remote,
+        &[
+            (".gitattributes", "*.bin filter=lfs -text\n"),
+            ("model.bin", "weights\n"),
+        ],
+    );
+    commit_files(&remote, &[("notes.txt", "notes\n")]);
+    git(&remote.local, &["rm", "-q", ".gitattributes", "model.bin"]);
+    let without_lfs = remote.commit("Remove the model");
+    let git_dir = remote.git_dir();
+    std::fs::create_dir_all(git_dir.join("info")).expect("info");
+    std::fs::write(git_dir.join("info/attributes"), "* !filter\n").expect("info attributes");
+    let configured = git_dir.join("configured-attributes");
+    std::fs::write(&configured, "*.txt filter=lfs\n").expect("configured attributes");
+    git(
+        &remote.local,
+        &["config", "core.attributesFile", path(&configured)],
+    );
+
+    // Act
+    let with_lfs = tracks_lfs_files(remote.local.clone(), with_lfs).await;
+    let without_lfs = tracks_lfs_files(remote.local.clone(), without_lfs).await;
+
+    // Assert
+    assert!(matches!(with_lfs, Ok(true)));
+    assert!(matches!(without_lfs, Ok(false)));
+}
+
+#[tokio::test]
+async fn the_hosts_global_attributes_take_no_part() {
+    // Arrange: a commit with no attributes, while the host's default global
+    // attributes file and the one its global configuration names both set
+    // the LFS filter on its files.
+    let remote = Remote::new();
+    let commit = commit_files(&remote, &[("notes.txt", "notes\n")]);
+    let home = tempdir().expect("home");
+    std::fs::create_dir_all(home.path().join("git")).expect("git folder");
+    std::fs::write(home.path().join("git/attributes"), "*.txt filter=lfs\n").expect("attributes");
+    let configured = home.path().join("configured-attributes");
+    std::fs::write(&configured, "*.txt filter=lfs\n").expect("configured attributes");
+    let global = home.path().join("gitconfig");
+    std::fs::write(
+        &global,
+        format!("[core]\n\tattributesFile = {}\n", path(&configured)),
+    )
+    .expect("global configuration");
+    let default_file = [
+        ("HOME", path(home.path())),
+        ("XDG_CONFIG_HOME", path(home.path())),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let configured_file = [
+        ("HOME", path(home.path())),
+        ("XDG_CONFIG_HOME", "/dev/null"),
+        ("GIT_CONFIG_GLOBAL", path(&global)),
+    ];
+    let owned = |environment: [(&str, &str); 3]| {
+        environment
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .to_vec()
+    };
+
+    // Act
+    let by_default = tracks_lfs_files_with_environment(
+        remote.local.clone(),
+        commit.clone(),
+        owned(default_file),
+    )
+    .await;
+    let by_configuration =
+        tracks_lfs_files_with_environment(remote.local.clone(), commit, owned(configured_file))
+            .await;
+
+    // Assert
+    assert!(matches!(by_default, Ok(false)));
+    assert!(matches!(by_configuration, Ok(false)));
+}
+
+#[tokio::test]
+async fn lfs_is_judged_from_a_linked_worktree_with_the_repository_objects() {
+    // Arrange: the commit is made in a linked worktree.
+    let remote = Remote::new();
+    let worktree = remote.local.with_file_name("linked");
+    git(
+        &remote.local,
+        &["worktree", "add", "-q", "-b", "linked", path(&worktree)],
+    );
+    std::fs::write(worktree.join(".gitattributes"), "*.bin filter=lfs\n").expect("attributes");
+    std::fs::write(worktree.join("model.bin"), "weights\n").expect("model");
+    git(&worktree, &["add", "."]);
+    let commit = commit(&worktree, "Add a model");
+
+    // Act
+    let tracks = tracks_lfs_files(worktree, commit).await;
+
+    // Assert
+    assert!(matches!(tracks, Ok(true)));
 }

@@ -22,7 +22,9 @@
 use std::path::PathBuf;
 
 use crate::GitError;
-use crate::network::{NETWORK_REMOTE, NetworkRepository};
+use crate::network::{
+    NETWORK_REMOTE, NetworkRepository, repository_common_dir, write_host_repository,
+};
 use crate::repo::{
     AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
     run_git_command_with_runner, run_history_git_command,
@@ -410,55 +412,107 @@ pub(crate) async fn is_ancestor(
 }
 
 /// Returns whether `commit` stores a file through the Git LFS filter, whose
-/// content a push of commits does not upload, by the attributes `commit`
-/// itself holds, whatever is checked out.
+/// content a push of commits does not upload, by the `.gitattributes` files
+/// `commit` itself holds, whatever is checked out.
+///
+/// An agent can write the repository's `info/attributes` and its
+/// configuration, either of which could hide the filter, so the commit is
+/// read into a throwaway index of a host-owned bare repository that uses
+/// the repository's objects. No attributes file outside the commit takes
+/// part: not the repository's, not the global one, and not the system one.
+/// Git before 2.40 has no `check-attr --source`, so the index stands in for
+/// it.
 ///
 /// # Errors
 /// Returns an error for a commit that is no full object ID and when Git
-/// cannot list the commit's files or their attributes.
+/// cannot read the commit's files or their attributes.
 pub(crate) async fn tracks_lfs_files(repo_path: PathBuf, commit: String) -> Result<bool, GitError> {
+    tracks_lfs_files_with_environment(repo_path, commit, Vec::new()).await
+}
+
+/// [`tracks_lfs_files`] with `host_environment` added to every Git command,
+/// as the host's own environment, such as its home folder, would be.
+async fn tracks_lfs_files_with_environment(
+    repo_path: PathBuf,
+    commit: String,
+    host_environment: Vec<(String, String)>,
+) -> Result<bool, GitError> {
     check_object_id(&commit)?;
-    let run = |arguments: Vec<String>, stdin: Option<Vec<u8>>| {
-        let command = AsyncGitCommand::new(repo_path.clone(), arguments)
-            .with_environment(history_environment());
-        ProcessAsyncGitCommandRunner.run(match stdin {
-            Some(stdin) => command.with_stdin(stdin),
-            None => command,
-        })
+    let common_dir = repository_common_dir(repo_path).await?;
+    let directory = tempfile::Builder::new()
+        .prefix("agentty-attributes-")
+        .tempdir()?;
+    let no_attributes = directory.path().join("no-attributes");
+    tokio::fs::write(&no_attributes, "").await?;
+    let quoted = no_attributes
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    write_host_repository(
+        directory.path(),
+        &common_dir,
+        &format!("[core]\n\tattributesFile = \"{quoted}\"\n"),
+    )
+    .await?;
+    let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let mut environment = host_environment;
+    environment.extend([
+        ("GIT_DIR".to_string(), path(directory.path())),
+        (
+            "GIT_INDEX_FILE".to_string(),
+            path(&directory.path().join("index")),
+        ),
+        (
+            "GIT_OBJECT_DIRECTORY".to_string(),
+            path(&common_dir.join("objects")),
+        ),
+        (
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES".to_string(),
+            String::new(),
+        ),
+        ("GIT_ATTR_NOSYSTEM".to_string(), "1".to_string()),
+        ("GIT_NO_LAZY_FETCH".to_string(), "1".to_string()),
+    ]);
+    let run = |arguments: &[&str], stdin: Option<Vec<u8>>| {
+        let command = AsyncGitCommand::new(
+            directory.path().to_path_buf(),
+            arguments
+                .iter()
+                .map(|argument| (*argument).to_string())
+                .collect(),
+        )
+        .with_environment(environment.clone());
+        let invocation = format!("git {}", arguments[0]);
+        async move {
+            let output = ProcessAsyncGitCommandRunner
+                .run(match stdin {
+                    Some(stdin) => command.with_stdin(stdin),
+                    None => command,
+                })
+                .await?;
+            if output.success() {
+                return Ok(output.stdout);
+            }
+
+            Err(GitError::CommandFailed {
+                command: invocation,
+                stderr: format!(
+                    "Git could not read the attributes of a commit: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            })
+        }
     };
-    let files = run(
-        ["ls-tree", "-r", "-z", "--name-only", &commit]
-            .map(String::from)
-            .to_vec(),
-        None,
-    )
-    .await?;
+    run(&["read-tree", &commit], None).await?;
+    let files = run(&["ls-files", "-z"], None).await?;
     let attributes = run(
-        [
-            "check-attr",
-            "-z",
-            "--stdin",
-            &format!("--source={commit}"),
-            "filter",
-        ]
-        .map(String::from)
-        .to_vec(),
-        Some(files.stdout.clone()),
+        &["check-attr", "--cached", "-z", "--stdin", "filter"],
+        Some(files),
     )
     .await?;
-    if !files.success() || !attributes.success() {
-        return Err(GitError::CommandFailed {
-            command: "git check-attr".to_string(),
-            stderr: format!(
-                "Git could not read the attributes of a commit: {}",
-                String::from_utf8_lossy(&attributes.stderr).trim()
-            ),
-        });
-    }
 
     // Records of path, attribute, and value, each ended by a NUL byte.
     Ok(attributes
-        .stdout
         .split(|byte| *byte == 0)
         .skip(2)
         .step_by(3)

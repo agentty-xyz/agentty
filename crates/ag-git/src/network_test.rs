@@ -383,7 +383,7 @@ fn an_unknown_object_format_is_refused() {
     let directory = tempdir().expect("directory");
 
     // Act
-    let written = write_repository(directory.path(), "https://example.com/r.git", "md5");
+    let written = write_repository(directory.path(), "md5", "");
 
     // Assert
     assert!(matches!(written, Err(GitError::OutputParse(_))));

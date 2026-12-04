@@ -185,7 +185,8 @@ was compared with.
 
 - A record already on the worktree's head reaches no remote.
 - Otherwise its head must store no file through LFS (`tracks_lfs_files`, by the
-  attributes of the commit pushed), and the branch its pull request targets must be on
+  `.gitattributes` files of the commit pushed alone, never the repository's own
+  attribute files or configuration), and the branch its pull request targets must be on
   the remote with a tip that reaches its base commit through objects the host hashed: an
   absent branch or one too far ahead waits, and a tip that does not reach the base is a
   problem.
