@@ -2,6 +2,8 @@
 //! with the `otel` feature, OpenTelemetry `GenAI` metrics and trace-context
 //! propagation.
 
+#[cfg(feature = "otel")]
+pub(crate) mod correlator;
 mod label;
 #[cfg(feature = "otel")]
 mod metric;
