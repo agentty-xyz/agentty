@@ -65,9 +65,13 @@ pub(crate) const OUTPUT_TOOL_NAME: &str = "final_output";
 /// Description of the [`OUTPUT_TOOL_NAME`] tool.
 const OUTPUT_TOOL_DESCRIPTION: &str =
     "Give your final answer as this tool's arguments once you need no other tool.";
-/// Finish reason of a response its output-token limit ended, which a
-/// gateway also reports as the provider's own reason.
+/// Finish reason of a response its output-token limit ended.
 const LENGTH_FINISH_REASON: &str = "length";
+/// Reasons, in any letter case, with which a provider reports that its
+/// output-token limit ended a response, as a gateway passes them on
+/// unchanged: `length` from `OpenAI` Chat Completions, and `max_tokens` from
+/// Anthropic Messages and, as `MAX_TOKENS`, from Gemini.
+const OUTPUT_LIMIT_REASONS: [&str; 2] = [LENGTH_FINISH_REASON, "max_tokens"];
 
 /// Heading of the block carrying [`model::ModelMessage::Instructions`],
 /// which marks the application's instructions apart from the user's input
@@ -850,9 +854,12 @@ impl ChatCompletion {
     /// Returns whether the output-token limit ended a response that reports
     /// finishing for its calls, as from a gateway that reports any response
     /// carrying calls so: the arguments of its last call are not JSON, and
-    /// either the provider's own reason is `length` or the output tokens it
-    /// reports reached `output_bound`, the bound the request sent. Arguments
-    /// that are not JSON without either sign are the model's own mistake.
+    /// the provider's own reason is one of [`OUTPUT_LIMIT_REASONS`] or,
+    /// when it reports none, the output tokens it reports reached
+    /// `output_bound`, the bound the request sent. A provider's own reason
+    /// that names another finish is trusted over the tokens, which may count
+    /// reasoning the bound does not limit, so arguments that are not JSON
+    /// are then the model's own mistake.
     fn cut_off(&self, output_bound: Option<u32>) -> bool {
         if self.metadata.finish_reason() != "tool_calls" {
             return false;
@@ -868,9 +875,14 @@ impl ChatCompletion {
         let at_bound = output_bound
             .zip(output_tokens)
             .is_some_and(|(bound, tokens)| tokens >= u64::from(bound));
-        let native_length = self.native_finish_reason.as_deref() == Some(LENGTH_FINISH_REASON);
+        let at_limit = match self.native_finish_reason.as_deref() {
+            Some(reason) => OUTPUT_LIMIT_REASONS
+                .iter()
+                .any(|limit| reason.eq_ignore_ascii_case(limit)),
+            None => at_bound,
+        };
 
-        unfinished && (native_length || at_bound)
+        unfinished && at_limit
     }
 
     /// Consumes the choice into provider-interpreted completion fields.

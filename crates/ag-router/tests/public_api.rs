@@ -1193,8 +1193,9 @@ impl GatewayResponse {
 async fn reads_a_gateway_response_that_ends_inside_a_call_at_the_output_limit_as_cut_off()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    // The provider's own reason, and the output tokens reaching the bound
-    // the request sent, each say alone that the limit ended the response.
+    // The provider's own reason says alone that the limit ended the
+    // response, as OpenAI, Anthropic, and Gemini each spell it; without
+    // one, the output tokens reaching the bound the request sent say so.
     let responses = [
         GatewayResponse {
             arguments: CUT_OFF_ARGUMENTS,
@@ -1210,9 +1211,21 @@ async fn reads_a_gateway_response_that_ends_inside_a_call_at_the_output_limit_as
         },
         GatewayResponse {
             arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 40,
+            max_output_tokens: None,
+            native_finish_reason: json!("max_tokens"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 40,
+            max_output_tokens: None,
+            native_finish_reason: json!("MAX_TOKENS"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
             completion_tokens: 21_000,
             max_output_tokens: Some(21_000),
-            native_finish_reason: json!("tool_calls"),
+            native_finish_reason: Value::Null,
         },
         GatewayResponse {
             arguments: "",
@@ -1236,7 +1249,7 @@ async fn reads_a_gateway_response_that_ends_inside_a_call_at_the_output_limit_as
         "length".to_string(),
         vec!["{\"id\":7}".to_string(), "{}".to_string()],
     );
-    assert_eq!(completed, vec![cut_off; 8]);
+    assert_eq!(completed, vec![cut_off; 12]);
 
     Ok(())
 }
@@ -1245,8 +1258,11 @@ async fn reads_a_gateway_response_that_ends_inside_a_call_at_the_output_limit_as
 async fn keeps_a_gateway_response_the_output_limit_did_not_cut_off_as_its_calls()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    // A whole call runs whatever ended the response, and arguments the model
-    // wrote wrongly below the bound stay malformed.
+    // A whole call runs whatever ended the response. Arguments the model
+    // wrote wrongly stay malformed: when the provider's own reason names
+    // another finish, even with the output tokens at the bound, which may
+    // count reasoning the bound does not limit, and without one when the
+    // tokens are below the bound or the request sent none.
     let responses = [
         GatewayResponse {
             arguments: "{\"id\":8}",
@@ -1256,9 +1272,15 @@ async fn keeps_a_gateway_response_the_output_limit_did_not_cut_off_as_its_calls(
         },
         GatewayResponse {
             arguments: CUT_OFF_ARGUMENTS,
-            completion_tokens: 20_999,
+            completion_tokens: 21_000,
             max_output_tokens: Some(21_000),
             native_finish_reason: json!("tool_calls"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 20_999,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: Value::Null,
         },
         GatewayResponse {
             arguments: CUT_OFF_ARGUMENTS,
@@ -1289,6 +1311,8 @@ async fn keeps_a_gateway_response_the_output_limit_did_not_cut_off_as_its_calls(
         [
             calls("{\"id\":8}"),
             calls("{\"id\":8}"),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
             calls(CUT_OFF_ARGUMENTS),
             calls(CUT_OFF_ARGUMENTS),
             calls(CUT_OFF_ARGUMENTS),
