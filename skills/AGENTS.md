@@ -21,5 +21,7 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
   changing, reviewing, or consolidating tests.
 - `validate-changes`: iteration checks, the final validation rung, coverage, timings,
   and failure diagnosis for every change.
+- `verify-forge-text`: the live check of the forge text cleaners in a private throwaway
+  repository, its recorded observations, and the fixture test that keeps them current.
 - `write-feature-tests`: `FeatureTest` PTY scenarios, feature naming, hash determinism,
   and focused scenario checks.

@@ -168,31 +168,32 @@ fn a_reference_starting_a_line_is_no_heading() {
 #[test]
 fn bodies_break_issue_urls_anywhere_and_keep_other_urls() {
     // Arrange: issue and pull request URLs link into their timelines, with
-    // a scheme or a `www.` that GFM links again.
+    // a scheme or a `www.` that GFM links again, and GitHub links the path
+    // of one with no host before it.
     let cases = [
         (
             "Fixes https://github.com/o/r/issues/15 now",
-            "Fixes github.com/o/r/issues/15 now",
+            "Fixes github.com/o/r/issues/ 15 now",
         ),
         (
             "|fixes https://github.com/o/r/issues/16|x|",
-            "|fixes github.com/o/r/issues/16|x|",
+            "|fixes github.com/o/r/issues/ 16|x|",
         ),
         (
             "see https://github.com/o/r/pull/7#discussion",
-            "see github.com/o/r/pull/7#discussion",
+            "see github.com/o/r/pull/ 7#discussion",
         ),
         (
             "see https://www.github.com/o/r/issues/1",
-            "see github.com/o/r/issues/1",
+            "see github.com/o/r/issues/ 1",
         ),
         (
             "see www.github.com/o/r/issues/2",
-            "see github.com/o/r/issues/2",
+            "see github.com/o/r/issues/ 2",
         ),
         (
             "see https://gitlab.com/g/p/-/merge_requests/3",
-            "see gitlab.com/g/p/-/merge_requests/3",
+            "see gitlab.com/g/p/-/merge_requests/ 3",
         ),
         (
             "see https://example.com/page",
@@ -200,7 +201,16 @@ fn bodies_break_issue_urls_anywhere_and_keep_other_urls() {
         ),
         (
             "awww.github.com/o/r/issues/4",
-            "awww.github.com/o/r/issues/4",
+            "awww.github.com/o/r/issues/ 4",
+        ),
+        (
+            "see /issues/5 and /Pull/6/files",
+            "see /issues/ 5 and /Pull/ 6/files",
+        ),
+        ("see o/r/discussions/7", "see o/r/discussions/ 7"),
+        (
+            "see /issues/ 8, /issues/x, issues/9",
+            "see /issues/ 8, /issues/x, issues/9",
         ),
     ];
 
@@ -677,7 +687,7 @@ fn a_commit_message_breaks_mentions_and_references_as_plain_text() {
         ("Add the parser", "Add the parser"),
         (
             "Fix #12 for @alice\n\nCloses\n#13, see GH-14 and\nhttps://github.com/o/r/issues/15",
-            "Fix # 12 for @ alice\n\nCloses\n# 13, see GH- 14 and\ngithub.com/o/r/issues/15",
+            "Fix # 12 for @ alice\n\nCloses\n# 13, see GH- 14 and\ngithub.com/o/r/issues/ 15",
         ),
         (
             "Use `cargo`\n\n# Heading kept\n<b>kept</b> ![kept](u)",
@@ -712,50 +722,29 @@ fn a_commit_message_with_nothing_left_says_so() {
 type Cleaner = fn(&str) -> Option<String>;
 
 /// Whether `text` still holds a mention, an issue reference, a `GH-` or
-/// `GL-` reference, a label reference, or an issue URL with its scheme or
-/// `www.` where a forge would read it.
+/// `GL-` reference, a label reference, or an issue path, which a forge links
+/// with or without a scheme, `www.`, or host before it.
 fn holds_a_reference(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let characters = text.chars().collect::<Vec<_>>();
     lower.char_indices().enumerate().any(|(index, (byte, _))| {
         let next = characters.get(index + 1).copied();
         let after_word = index > 0 && characters[index - 1].is_ascii_alphanumeric();
-        let after_letter = index > 0 && characters[index - 1].is_ascii_alphabetic();
         let rest = &lower[byte..];
-        let scheme = ["https://", "http://"]
-            .iter()
-            .find(|scheme| rest.starts_with(**scheme))
-            .map_or(0, |scheme| scheme.len());
-        let prefix = scheme
-            + if rest[scheme..].starts_with("www.") {
-                4
-            } else {
-                0
-            };
-        // The token is only measured where a URL could start.
-        let issue_url = prefix > 0 && {
-            let token = rest
-                .split(|character: char| {
-                    character.is_whitespace() || "<>()[]|`\"'".contains(character)
-                })
-                .next()
-                .unwrap_or_default();
-            [
-                "/issues/",
-                "/pull/",
-                "/pulls/",
-                "/merge_requests/",
-                "/work_items/",
-                "/epics/",
-            ]
-            .iter()
-            .any(|segment| {
-                token[prefix..]
-                    .split(segment)
-                    .skip(1)
-                    .any(|after| after.starts_with(|first: char| first.is_ascii_digit()))
-            })
-        };
+        let issue_path = [
+            "/issues/",
+            "/pull/",
+            "/pulls/",
+            "/discussions/",
+            "/merge_requests/",
+            "/work_items/",
+            "/epics/",
+        ]
+        .iter()
+        .any(|segment| {
+            rest.strip_prefix(segment)
+                .is_some_and(|after| after.starts_with(|first: char| first.is_ascii_digit()))
+        });
         let dots = characters[index + 1..]
             .iter()
             .take_while(|character| **character == '.')
@@ -772,7 +761,7 @@ fn holds_a_reference(text: &str) -> bool {
                 && (rest.starts_with("gh-") || rest.starts_with("gl-"))
                 && rest[3..].starts_with(|first: char| first.is_ascii_digit()))
             || rest.starts_with("[label:")
-            || (!after_letter && issue_url)
+            || issue_path
     })
 }
 
@@ -1045,7 +1034,7 @@ fn a_prefix_split_around_another_cannot_assemble_an_issue_url() {
     let cleaned = clean_forge_markdown(raw).unwrap_or_default();
 
     // Assert
-    assert_eq!(cleaned, "see https: //github.com/o/r/issues/1");
+    assert_eq!(cleaned, "see https: //github.com/o/r/issues/ 1");
     assert_eq!(
         clean_forge_markdown(&cleaned).as_deref(),
         Some(cleaned.as_str())
@@ -1178,27 +1167,27 @@ fn gitlab_issue_work_item_and_epic_links_lose_their_scheme() {
     let cases: [RuleCase; 5] = [
         (
             "https://gitlab.com/g/p/-/issues/5",
-            "gitlab.com/g/p/-/issues/5",
-            "gitlab.com/g/p/-/issues/5",
-            "gitlab.com/g/p/-/issues/5",
+            "gitlab.com/g/p/-/issues/ 5",
+            "gitlab.com/g/p/-/issues/ 5",
+            "gitlab.com/g/p/-/issues/ 5",
         ),
         (
             "https://gitlab.com/g/p/-/work_items/6 www.gitlab.com/g/p/-/work_items/7",
-            "gitlab.com/g/p/-/work_items/6 gitlab.com/g/p/-/work_items/7",
-            "gitlab.com/g/p/-/work_items/6 gitlab.com/g/p/-/work_items/7",
-            "gitlab.com/g/p/-/work_items/6 gitlab.com/g/p/-/work_items/7",
+            "gitlab.com/g/p/-/work_items/ 6 gitlab.com/g/p/-/work_items/ 7",
+            "gitlab.com/g/p/-/work_items/ 6 gitlab.com/g/p/-/work_items/ 7",
+            "gitlab.com/g/p/-/work_items/ 6 gitlab.com/g/p/-/work_items/ 7",
         ),
         (
             "HTTPS://GitLab.com/groups/g/-/EPICS/8",
-            "GitLab.com/groups/g/-/EPICS/8",
-            "GitLab.com/groups/g/-/EPICS/8",
-            "GitLab.com/groups/g/-/EPICS/8",
+            "GitLab.com/groups/g/-/EPICS/ 8",
+            "GitLab.com/groups/g/-/EPICS/ 8",
+            "GitLab.com/groups/g/-/EPICS/ 8",
         ),
         (
             "\\https://gitlab.com/groups/g/-/epics/9",
-            "\\ gitlab.com/groups/g/-/epics/9",
-            "\\ gitlab.com/groups/g/-/epics/9",
-            "\\ gitlab.com/groups/g/-/epics/9",
+            "\\ gitlab.com/groups/g/-/epics/ 9",
+            "\\ gitlab.com/groups/g/-/epics/ 9",
+            "\\ gitlab.com/groups/g/-/epics/ 9",
         ),
         (
             "https://gitlab.com/groups/g/-/epics/new https://gitlab.com/g/p/-/work_items",
@@ -1255,9 +1244,9 @@ fn leading_draft_markers_are_dropped_from_a_title_and_a_subject_only() {
         ),
         (
             "https://draft:x/issues/1",
-            "x/issues/1",
-            "draft:x/issues/1",
-            "x/issues/1",
+            "x/issues/ 1",
+            "draft:x/issues/ 1",
+            "x/issues/ 1",
         ),
         ("[Draft]\n\nbody", "body", "[Draft]\n\nbody", ""),
     ];

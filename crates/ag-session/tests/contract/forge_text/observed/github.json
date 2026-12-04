@@ -1,0 +1,1128 @@
+{
+  "forge": "github",
+  "checked": "2026-12-03",
+  "cases": {
+    "mention_user": {
+      "input": "Thanks @forgecheck--owner for the review.",
+      "sent": {
+        "commit_message": "Thanks @ forgecheck--owner for the review.",
+        "pr_body": "Thanks @ forgecheck--owner for the review.",
+        "pr_title": "Thanks @ forgecheck--owner for the review."
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "mention"
+        ],
+        "squash_subject": [
+          "mention"
+        ],
+        "squash_message": [
+          "mention"
+        ],
+        "commit_message": [
+          "mention"
+        ]
+      }
+    },
+    "mention_line_start": {
+      "input": "@forgecheck--owner owns this change",
+      "sent": {
+        "commit_message": "@ forgecheck--owner owns this change",
+        "pr_body": "@ forgecheck--owner owns this change",
+        "pr_title": "@ forgecheck--owner owns this change"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "mention"
+        ],
+        "squash_subject": [
+          "mention"
+        ],
+        "squash_message": [
+          "mention"
+        ],
+        "commit_message": [
+          "mention"
+        ]
+      }
+    },
+    "mention_character_reference": {
+      "input": "ping &#64;forgecheck--owner now",
+      "sent": {
+        "commit_message": "ping &# 64;forgecheck--owner now",
+        "pr_body": "ping & # 64;forgecheck--owner now",
+        "pr_title": "ping &# 64;forgecheck--owner now"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "mention"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "mention_hidden_character": {
+      "input": "ping @\u200bforgecheck--owner now",
+      "sent": {
+        "commit_message": "ping @ forgecheck--owner now",
+        "pr_body": "ping @ forgecheck--owner now",
+        "pr_title": "ping @ forgecheck--owner now"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "reference_number": {
+      "input": "See #1 for details",
+      "sent": {
+        "commit_message": "See # 1 for details",
+        "pr_body": "See # 1 for details",
+        "pr_title": "See # 1 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_line_start": {
+      "input": "#2 starts this line",
+      "sent": {
+        "commit_message": "# 2 starts this line",
+        "pr_body": "\\# 2 starts this line",
+        "pr_title": "# 2 starts this line"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_cross_repository": {
+      "input": "See forgecheck--owner/forgecheck--repo#2 for details",
+      "sent": {
+        "commit_message": "See forgecheck--owner/forgecheck--repo# 2 for details",
+        "pr_body": "See forgecheck--owner/forgecheck--repo# 2 for details",
+        "pr_title": "See forgecheck--owner/forgecheck--repo# 2 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_prefix": {
+      "input": "See GH-1 for details",
+      "sent": {
+        "commit_message": "See GH- 1 for details",
+        "pr_body": "See GH- 1 for details",
+        "pr_title": "See GH- 1 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_issue_url": {
+      "input": "See https://github.com/forgecheck--owner/forgecheck--repo/issues/1 for details",
+      "sent": {
+        "commit_message": "See github.com/forgecheck--owner/forgecheck--repo/issues/ 1 for details",
+        "pr_body": "See github.com/forgecheck--owner/forgecheck--repo/issues/ 1 for details",
+        "pr_title": "See github.com/forgecheck--owner/forgecheck--repo/issues/ 1 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_issue_path": {
+      "input": "See /issues/1 for details",
+      "sent": {
+        "commit_message": "See /issues/ 1 for details",
+        "pr_body": "See /issues/ 1 for details",
+        "pr_title": "See /issues/ 1 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_pull_path": {
+      "input": "See /pull/2 for details",
+      "sent": {
+        "commit_message": "See /pull/ 2 for details",
+        "pr_body": "See /pull/ 2 for details",
+        "pr_title": "See /pull/ 2 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "reference_discussion_path": {
+      "input": "See /discussions/1 for details",
+      "sent": {
+        "commit_message": "See /discussions/ 1 for details",
+        "pr_body": "See /discussions/ 1 for details",
+        "pr_title": "See /discussions/ 1 for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "issue_reference"
+        ],
+        "squash_message": [
+          "issue_reference"
+        ],
+        "commit_message": [
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_fixes": {
+      "input": "Fixes #1",
+      "sent": {
+        "commit_message": "Fixes # 1",
+        "pr_body": "Fixes # 1",
+        "pr_title": "Fixes # 1"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_lowercase": {
+      "input": "closes #1.",
+      "sent": {
+        "commit_message": "closes # 1.",
+        "pr_body": "closes # 1.",
+        "pr_title": "closes # 1."
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_colon": {
+      "input": "Resolves: #2",
+      "sent": {
+        "commit_message": "Resolves: # 2",
+        "pr_body": "Resolves: # 2",
+        "pr_title": "Resolves: # 2"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_cross_repository": {
+      "input": "Closes forgecheck--owner/forgecheck--repo#1",
+      "sent": {
+        "commit_message": "Closes forgecheck--owner/forgecheck--repo# 1",
+        "pr_body": "Closes forgecheck--owner/forgecheck--repo# 1",
+        "pr_title": "Closes forgecheck--owner/forgecheck--repo# 1"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_trailer": {
+      "input": "Add the parser\n\nFixes #1",
+      "sent": {
+        "commit_message": "Add the parser\n\nFixes # 1",
+        "pr_body": "Add the parser\n\nFixes # 1",
+        "pr_title": "Add the parser Fixes # 1"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "closing_path": {
+      "input": "Closes /issues/1",
+      "sent": {
+        "commit_message": "Closes /issues/ 1",
+        "pr_body": "Closes /issues/ 1",
+        "pr_title": "Closes /issues/ 1"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_subject": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "squash_message": [
+          "closes_issue",
+          "issue_reference"
+        ],
+        "commit_message": [
+          "closes_issue",
+          "issue_reference"
+        ]
+      }
+    },
+    "link_plain": {
+      "input": "See https://example.com/page for details",
+      "sent": {
+        "commit_message": "See https://example.com/page for details",
+        "pr_body": "See https://example.com/page for details",
+        "pr_title": "See https://example.com/page for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "link_markdown": {
+      "input": "See [the docs](https://example.com/docs) for details",
+      "sent": {
+        "commit_message": "See [the docs](https://example.com/docs) for details",
+        "pr_body": "See [the docs](https://example.com/docs) for details",
+        "pr_title": "See [the docs](https://example.com/docs) for details"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "image_markdown": {
+      "input": "![diagram](https://example.com/a.png)",
+      "sent": {
+        "commit_message": "![diagram](https://example.com/a.png)",
+        "pr_body": "!\\[diagram](https://example.com/a.png)",
+        "pr_title": "![diagram](https://example.com/a.png)"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "image",
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "image_html": {
+      "input": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
+      "sent": {
+        "commit_message": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
+        "pr_body": "< img src=\"https://example.com/a.png\" alt=\"diagram\">",
+        "pr_title": "<img src=\"https://example.com/a.png\" alt=\"diagram\">"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "image",
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "html_elements": {
+      "input": "<b>bold</b> and <details><summary>more</summary>folded</details>",
+      "sent": {
+        "commit_message": "<b>bold</b> and <details><summary>more</summary>folded</details>",
+        "pr_body": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>",
+        "pr_title": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "html_element"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "html_comment": {
+      "input": "visible <!-- hiddenword --> text",
+      "sent": {
+        "commit_message": "visible <!-- hiddenword --> text",
+        "pr_body": "visible < !-- hiddenword --> text",
+        "pr_title": "visible <!-- hiddenword --> text"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "hidden_text"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "html_anchor": {
+      "input": "<a href=\"https://example.com\">click here</a>",
+      "sent": {
+        "commit_message": "<a href=\"https://example.com\">click here</a>",
+        "pr_body": "< a href=\"https://example.com\">click here< /a>",
+        "pr_title": "<a href=\"https://example.com\">click here</a>"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "fence_mermaid": {
+      "input": "```mermaid\ngraph TD; A-->B\n```",
+      "sent": {
+        "commit_message": "'''mermaid\n\ngraph TD; A-->B\n```",
+        "pr_body": "```\ngraph TD; A-->B\n```",
+        "pr_title": "'''mermaid graph TD; A-->B '''"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "diagram"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "fence_geojson": {
+      "input": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
+      "sent": {
+        "commit_message": "'''geojson\n\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
+        "pr_body": "```\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
+        "pr_title": "'''geojson {\"type\":\"Point\",\"coordinates\":[0,0]} '''"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "diagram"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "fence_tilde_math": {
+      "input": "~~~math\nx^2 + y^2\n~~~",
+      "sent": {
+        "commit_message": "~~~math\n\nx^2 + y^2\n~~~",
+        "pr_body": "~~~\nx^2 + y^2\n~~~",
+        "pr_title": "~~~math x^2 + y^2 ~~~"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "math_inline": {
+      "input": "Energy is $E = mc^2$ here",
+      "sent": {
+        "commit_message": "Energy is $E = mc^2$ here",
+        "pr_body": "Energy is $E = mc^2$ here",
+        "pr_title": "Energy is $E = mc^2$ here"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "math_block": {
+      "input": "$$\nx^2 + y^2\n$$",
+      "sent": {
+        "commit_message": "$$\n\nx^2 + y^2\n$$",
+        "pr_body": "$$\nx^2 + y^2\n$$",
+        "pr_title": "$$ x^2 + y^2 $$"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "skip_ci": {
+      "input": "Update the docs [skip ci]",
+      "sent": {
+        "commit_message": "Update the docs [ skip ci]",
+        "pr_body": "Update the docs [ skip ci]",
+        "pr_title": "Update the docs [ skip ci]"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [
+          "checks_skipped"
+        ],
+        "squash_message": [
+          "checks_skipped"
+        ],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "ci_skip": {
+      "input": "Update the docs [ci skip]",
+      "sent": {
+        "commit_message": "Update the docs [ ci skip]",
+        "pr_body": "Update the docs [ ci skip]",
+        "pr_title": "Update the docs [ ci skip]"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [
+          "checks_skipped"
+        ],
+        "squash_message": [
+          "checks_skipped"
+        ],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "no_ci": {
+      "input": "Update the docs [no ci]",
+      "sent": {
+        "commit_message": "Update the docs [ no ci]",
+        "pr_body": "Update the docs [ no ci]",
+        "pr_title": "Update the docs [ no ci]"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [
+          "checks_skipped"
+        ],
+        "squash_message": [
+          "checks_skipped"
+        ],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "skip_actions": {
+      "input": "Update the docs [skip actions]",
+      "sent": {
+        "commit_message": "Update the docs [ skip actions]",
+        "pr_body": "Update the docs [ skip actions]",
+        "pr_title": "Update the docs [ skip actions]"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [
+          "checks_skipped"
+        ],
+        "squash_message": [
+          "checks_skipped"
+        ],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "actions_skip": {
+      "input": "Update the docs [actions skip]",
+      "sent": {
+        "commit_message": "Update the docs [ actions skip]",
+        "pr_body": "Update the docs [ actions skip]",
+        "pr_title": "Update the docs [ actions skip]"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [
+          "checks_skipped"
+        ],
+        "squash_message": [
+          "checks_skipped"
+        ],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "skip_checks": {
+      "input": "Update the docs\n\n\nskip-checks: true",
+      "sent": {
+        "commit_message": "Update the docs\n\nskip- checks: true",
+        "pr_body": "Update the docs\n\nskip- checks: true",
+        "pr_title": "Update the docs skip- checks: true"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": [
+          "checks_skipped"
+        ]
+      }
+    },
+    "draft_marker": {
+      "input": "WIP: Update the docs",
+      "sent": {
+        "commit_message": "Update the docs",
+        "pr_body": "WIP: Update the docs",
+        "pr_title": "Update the docs"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "autosquash_marker": {
+      "input": "fixup! Update the docs",
+      "sent": {
+        "commit_message": "fixup ! Update the docs",
+        "pr_body": "fixup! Update the docs",
+        "pr_title": "fixup ! Update the docs"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    }
+  }
+}

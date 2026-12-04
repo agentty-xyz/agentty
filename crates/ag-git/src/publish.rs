@@ -13,11 +13,13 @@
 //! `sync`, which pushes the session's own remote as the user configured it
 //! and refuses none of these.
 //!
-//! Verified with Git 2.54 against a local bare remote, and to verify against
-//! a real forge before first use: that Git prints the porcelain summaries
-//! `[up to date]` and `[rejected] (stale info)` untranslated under
-//! `LC_ALL=C`, and that a forge's server-side checks leave the lease's
-//! answer unchanged.
+//! Verified with Git 2.54 against a local bare remote and, on 2026-12-03,
+//! against GitHub: under `LC_ALL=C` Git prints the porcelain summaries
+//! `[up to date]`, for a branch that already holds the commit whatever the
+//! lease expected, and `[rejected] (stale info)`, for a branch that is not
+//! where the lease expected it, also when the lease expects no branch and one
+//! exists; GitHub's own checks changed neither. To verify against GitLab
+//! before its first use: the same two summaries.
 
 use std::path::PathBuf;
 
