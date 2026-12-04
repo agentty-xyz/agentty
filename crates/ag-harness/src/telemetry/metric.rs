@@ -2,14 +2,14 @@
 //! from harness lifecycle events, and the attribute names they share with
 //! request metrics and lifecycle traces.
 
-use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use opentelemetry::metrics::Histogram;
 use opentelemetry::{KeyValue, global};
 
-use crate::lifecycle::{LifecycleEvent, LifecycleEventKind, LifecycleId, LifecycleObserver};
+use crate::lifecycle::{LifecycleEvent, LifecycleEventKind, LifecycleObserver};
+use crate::telemetry::correlator::{Correlation, LifecycleCorrelator, TurnCalls};
 
 pub(crate) const ATTRIBUTE_CONTEXT_OVERFLOW_ATTEMPT: &str = "ag_harness.context_overflow.attempt";
 pub(crate) const ATTRIBUTE_ERROR_TYPE: &str = "error.type";
@@ -82,7 +82,7 @@ pub struct LifecycleMetrics {
     agent_duration: Histogram<f64>,
     agent_inference_calls: Histogram<u64>,
     agent_tool_calls: Histogram<u64>,
-    state: Mutex<LifecycleMetricState>,
+    correlator: Mutex<LifecycleCorrelator>,
     tool_duration: Histogram<f64>,
 }
 
@@ -110,7 +110,7 @@ impl LifecycleMetrics {
                 .with_unit(AGENT_TOOL_CALLS_UNIT)
                 .with_boundaries(AGENT_CALL_BOUNDARIES.to_vec())
                 .build(),
-            state: Mutex::new(LifecycleMetricState::default()),
+            correlator: Mutex::new(LifecycleCorrelator::default()),
             tool_duration: meter
                 .f64_histogram(TOOL_DURATION_METRIC)
                 .with_description(TOOL_DURATION_DESCRIPTION)
@@ -154,148 +154,16 @@ impl Default for LifecycleMetrics {
 
 impl LifecycleObserver for LifecycleMetrics {
     fn observe(&self, event: LifecycleEvent) {
-        let measurement = self
-            .state
+        let correlation = self
+            .correlator
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .observe(&event);
+            .observe(event.kind());
+        let measurement =
+            correlation.and_then(|correlation| MetricMeasurement::new(event.kind(), correlation));
         if let Some(measurement) = measurement {
             self.record(measurement);
         }
-    }
-}
-
-#[derive(Default)]
-struct LifecycleMetricState {
-    tools: HashMap<LifecycleId, PendingToolMeasurement>,
-    turns: HashMap<LifecycleId, PendingAgentMeasurement>,
-}
-
-impl LifecycleMetricState {
-    fn observe(&mut self, event: &LifecycleEvent) -> Option<MetricMeasurement> {
-        match event.kind() {
-            LifecycleEventKind::TurnStarted { turn_id } => {
-                self.turns
-                    .insert(*turn_id, PendingAgentMeasurement::default());
-
-                None
-            }
-            LifecycleEventKind::TurnCompleted { duration, turn_id } => {
-                self.complete_turn(*duration, None, *turn_id)
-            }
-            LifecycleEventKind::TurnFailed {
-                duration,
-                error_type,
-                turn_id,
-                ..
-            } => self.complete_turn(*duration, Some(error_type.as_str()), *turn_id),
-            LifecycleEventKind::ModelRequestStarted {
-                turn_id: Some(turn_id),
-                ..
-            } => {
-                if let Some(turn) = self.turns.get_mut(turn_id) {
-                    turn.inference_calls += 1;
-                }
-
-                None
-            }
-            LifecycleEventKind::ToolRequested {
-                tool_call_id,
-                tool_name,
-                turn_id,
-                ..
-            } => {
-                if let Some(turn) = self.turns.get_mut(turn_id) {
-                    turn.tool_calls += 1;
-                    self.tools.insert(
-                        *tool_call_id,
-                        PendingToolMeasurement {
-                            name: tool_name.clone(),
-                            started: false,
-                            turn_id: *turn_id,
-                        },
-                    );
-                }
-
-                None
-            }
-            LifecycleEventKind::ToolStarted { tool_call_id, .. } => {
-                if let Some(tool) = self.tools.get_mut(tool_call_id) {
-                    tool.started = true;
-                }
-
-                None
-            }
-            LifecycleEventKind::ToolCompleted {
-                duration,
-                tool_call_id,
-                ..
-            } => self.complete_tool(*duration, None, *tool_call_id),
-            LifecycleEventKind::ToolDenied {
-                duration,
-                tool_call_id,
-                ..
-            } => {
-                // An unavailable tool never starts, but its call is still
-                // measured so repeated unavailable calls stay visible.
-                let pending = self.tools.remove(tool_call_id)?;
-
-                Some(MetricMeasurement::Tool(ToolMeasurement {
-                    duration: *duration,
-                    error_type: Some(ERROR_TOOL_UNAVAILABLE),
-                    name: pending.name,
-                }))
-            }
-            LifecycleEventKind::ToolFailed {
-                duration,
-                error_type,
-                tool_call_id,
-                ..
-            } => self.complete_tool(*duration, Some(error_type.as_str()), *tool_call_id),
-            LifecycleEventKind::ModelRequestStarted { turn_id: None, .. }
-            | LifecycleEventKind::ToolCallsRepeated { .. }
-            | LifecycleEventKind::ContextOverflowRetried { .. }
-            | LifecycleEventKind::StructuredOutputFellBack { .. }
-            | LifecycleEventKind::ModelRequestCompleted { .. }
-            | LifecycleEventKind::ModelRequestFailed { .. }
-            | LifecycleEventKind::ModelRequestCancelled { .. }
-            | LifecycleEventKind::ContextSummaryStarted { .. }
-            | LifecycleEventKind::ContextSummaryCompleted { .. }
-            | LifecycleEventKind::ContextSummaryFailed { .. } => None,
-        }
-    }
-
-    fn complete_turn(
-        &mut self,
-        duration: Duration,
-        error_type: Option<&'static str>,
-        turn_id: LifecycleId,
-    ) -> Option<MetricMeasurement> {
-        let pending = self.turns.remove(&turn_id)?;
-        self.tools.retain(|_, tool| tool.turn_id != turn_id);
-
-        Some(MetricMeasurement::Agent(AgentMeasurement {
-            duration,
-            error_type,
-            inference_calls: pending.inference_calls,
-            tool_calls: pending.tool_calls,
-        }))
-    }
-
-    fn complete_tool(
-        &mut self,
-        duration: Duration,
-        error_type: Option<&'static str>,
-        tool_call_id: LifecycleId,
-    ) -> Option<MetricMeasurement> {
-        let pending = self.tools.remove(&tool_call_id)?;
-        pending
-            .started
-            .then_some(MetricMeasurement::Tool(ToolMeasurement {
-                duration,
-                error_type,
-                name: pending.name,
-            }))
     }
 }
 
@@ -311,16 +179,66 @@ enum MetricMeasurement {
     Tool(ToolMeasurement),
 }
 
-#[derive(Default)]
-struct PendingAgentMeasurement {
-    inference_calls: u64,
-    tool_calls: u64,
-}
+impl MetricMeasurement {
+    /// Returns what `event` measures given the turn or tool call it
+    /// resolved to, or `None` when it ends neither.
+    fn new(event: &LifecycleEventKind, correlation: Correlation) -> Option<Self> {
+        match (event, correlation) {
+            (LifecycleEventKind::TurnCompleted { duration, .. }, Correlation::TurnEnded(calls)) => {
+                Some(Self::agent(*duration, None, &calls))
+            }
+            (
+                LifecycleEventKind::TurnFailed {
+                    duration,
+                    error_type,
+                    ..
+                },
+                Correlation::TurnEnded(calls),
+            ) => Some(Self::agent(*duration, Some(error_type.as_str()), &calls)),
+            (LifecycleEventKind::ToolCompleted { duration, .. }, Correlation::ToolEnded(tool)) => {
+                tool.started
+                    .then_some(Self::tool(*duration, None, tool.name))
+            }
+            (
+                LifecycleEventKind::ToolFailed {
+                    duration,
+                    error_type,
+                    ..
+                },
+                Correlation::ToolEnded(tool),
+            ) => {
+                tool.started
+                    .then_some(Self::tool(*duration, Some(error_type.as_str()), tool.name))
+            }
+            // An unavailable tool never starts, but its call is still
+            // measured so repeated unavailable calls stay visible.
+            (LifecycleEventKind::ToolDenied { duration, .. }, Correlation::ToolEnded(tool)) => {
+                Some(Self::tool(
+                    *duration,
+                    Some(ERROR_TOOL_UNAVAILABLE),
+                    tool.name,
+                ))
+            }
+            _ => None,
+        }
+    }
 
-struct PendingToolMeasurement {
-    name: String,
-    started: bool,
-    turn_id: LifecycleId,
+    fn agent(duration: Duration, error_type: Option<&'static str>, calls: &TurnCalls) -> Self {
+        Self::Agent(AgentMeasurement {
+            duration,
+            error_type,
+            inference_calls: calls.inference_calls,
+            tool_calls: calls.tool_calls,
+        })
+    }
+
+    fn tool(duration: Duration, error_type: Option<&'static str>, name: String) -> Self {
+        Self::Tool(ToolMeasurement {
+            duration,
+            error_type,
+            name,
+        })
+    }
 }
 
 struct ToolMeasurement {

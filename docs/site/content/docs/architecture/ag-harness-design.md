@@ -550,8 +550,11 @@ content.
 
 Lifecycle observers receive content-free turn, model-request, and tool events; the host
 chooses exporters. `LifecycleMetrics` and `LifecycleTraceObserver` project the stream to
-OpenTelemetry without storing prompts or tool output. Turns run under the caller's
-OpenTelemetry context, so harness spans nest under the host's span.
+OpenTelemetry without storing prompts or tool output. Each owns one instance of the same
+correlator, which resolves events to their open turn and tool call and forgets both when
+they end, so the two projections cannot disagree about which call an event belongs to.
+Turns run under the caller's OpenTelemetry context, so harness spans nest under the
+host's span.
 
 ## Stdio protocol (unstable)
 
@@ -638,11 +641,10 @@ sessions start on a harness model only once its provider is configured.
 
 ## Next iterations
 
-Planned: Agentty pinning the harness's comparison base to the session's base commit,
-Agentty passing the harness's idempotent host request IDs for its operations, and one
-correlator shared by `LifecycleTraceObserver` and `LifecycleMetrics`. The harness
-already provides the comparison base and host request IDs; Agentty does not use them
-yet.
+Planned: Agentty pinning the harness's comparison base to the session's base commit and
+Agentty passing the harness's idempotent host request IDs for its operations. The
+harness already provides the comparison base and host request IDs; Agentty does not use
+them yet.
 
 ### Proposed: Agentty as the meta-harness
 

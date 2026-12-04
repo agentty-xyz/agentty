@@ -20,7 +20,7 @@ use tokio::time::{Instant, timeout};
 
 use super::{
     ATTRIBUTE_CONTEXT_INPUT_TOKENS, ATTRIBUTE_CONTEXT_WINDOW_TOKENS, ATTRIBUTE_COST_BASIS,
-    ATTRIBUTE_COST_MICRO_USD, ATTRIBUTE_COST_UPPER_BOUND, LifecycleTraceObserver, PendingTool,
+    ATTRIBUTE_COST_MICRO_USD, ATTRIBUTE_COST_UPPER_BOUND, LifecycleTraceObserver,
     TOOL_CALL_ID_ATTRIBUTE_LIMIT_BYTES, TraceState, estimate_attributes, finish_span,
 };
 use crate::bash::CommandExit;
@@ -46,6 +46,7 @@ use crate::schema_contract::OutputSchema;
 use crate::session::{LoadedSession, NewSession, SessionError, StoreIdentity, TurnOwner};
 use crate::store::{HistoryProjection, ModelSwitch, Reservation, StoreBackend, TurnAdmission};
 use crate::telemetry;
+use crate::telemetry::correlator::CorrelatedTool;
 use crate::tool::{ReadArguments, ToolCall, ToolSet};
 use crate::turn::{StructuredOutputFallbackReason, TurnError, TurnOutcome};
 use crate::usage::Cost;
@@ -1234,20 +1235,21 @@ fn missing_correlations_do_not_create_partial_spans() {
     let missing_turn = emitter.start_turn().expect("observer should enable turns");
     let missing_id = missing_turn.id();
     missing_turn.completed();
-    state.pending_tools.insert(
-        missing_id,
-        PendingTool {
-            name: "read".to_string(),
-            provider_call_id: "missing-call".to_string(),
-            turn_id: missing_id,
-        },
-    );
+    let missing_tool = CorrelatedTool {
+        name: "read".to_string(),
+        provider_call_id: "missing-call".to_string(),
+        started: true,
+        turn_id: missing_id,
+    };
     let metadata = ModelMetadata::new("test_provider", "missing-parent")
         .expect("fixture metadata should be valid");
 
     // Act
-    state.start_tool(missing_id, missing_id);
-    state.start_tool(missing_id, missing_id);
+    state.start_tool(missing_id, missing_tool);
+    state.observe(&LifecycleEventKind::ToolStarted {
+        tool_call_id: missing_id,
+        turn_id: missing_id,
+    });
     state.start_model(missing_id, Some(&metadata), None, Some(missing_id));
     finish_span(
         None,

@@ -14,6 +14,7 @@ use crate::lifecycle::{
 use crate::model::{CompletionMetadata, ModelErrorType, ModelMetadata};
 use crate::request_option::StructuredOutputMode;
 use crate::telemetry;
+use crate::telemetry::correlator::{CorrelatedTool, Correlation, LifecycleCorrelator};
 use crate::usage::Cost;
 
 const TOOL_CALL_ID_ATTRIBUTE_LIMIT_BYTES: usize = 128;
@@ -124,8 +125,9 @@ impl LifecycleOperationGuard for TraceOperationGuard {}
 
 #[derive(Default)]
 struct TraceState {
+    /// Resolves each tool start to the requested call and its turn.
+    correlator: LifecycleCorrelator,
     model_spans: HashMap<LifecycleId, Context>,
-    pending_tools: HashMap<LifecycleId, PendingTool>,
     /// Open context-summary spans by summary, with their owning turn.
     summary_spans: HashMap<LifecycleId, (Option<LifecycleId>, Context)>,
     /// Host attributes derived from a turn's context for its tool spans.
@@ -143,6 +145,7 @@ impl TraceState {
     }
 
     fn observe(&mut self, event: &LifecycleEventKind) {
+        let correlation = self.correlator.observe(event);
         match event {
             LifecycleEventKind::TurnStarted { turn_id } => self.start_turn(*turn_id),
             LifecycleEventKind::TurnCompleted { turn_id, .. } => {
@@ -191,31 +194,17 @@ impl TraceState {
             LifecycleEventKind::ModelRequestCancelled { model_call_id, .. } => {
                 self.cancel_model(*model_call_id);
             }
-            LifecycleEventKind::ToolRequested {
-                provider_call_id,
-                tool_call_id,
-                tool_name,
-                turn_id,
-            } => {
-                self.pending_tools.insert(
-                    *tool_call_id,
-                    PendingTool {
-                        name: tool_name.clone(),
-                        provider_call_id: provider_call_id.clone(),
-                        turn_id: *turn_id,
-                    },
-                );
+            LifecycleEventKind::ToolStarted { tool_call_id, .. } => {
+                if let Some(Correlation::ToolStarted(tool)) = correlation {
+                    self.start_tool(*tool_call_id, tool);
+                }
             }
-            LifecycleEventKind::ToolStarted {
-                tool_call_id,
-                turn_id,
-            } => self.start_tool(*tool_call_id, *turn_id),
             LifecycleEventKind::ToolCompleted {
                 exit, tool_call_id, ..
             } => self.finish_tool(*tool_call_id, exit.as_ref()),
-            LifecycleEventKind::ToolDenied { tool_call_id, .. } => {
-                self.pending_tools.remove(tool_call_id);
-            }
+            // A requested call opens its span when it starts, and a denied
+            // call never starts.
+            LifecycleEventKind::ToolRequested { .. } | LifecycleEventKind::ToolDenied { .. } => {}
             LifecycleEventKind::ToolFailed {
                 error_type,
                 tool_call_id,
@@ -317,10 +306,8 @@ impl TraceState {
         finish_span(self.tool_spans.remove(&tool_call_id), None, attributes);
     }
 
-    /// Forgets a failed tool call and closes its span, if it started, with
-    /// `error_type`.
+    /// Closes a failed tool call's span, if it started, with `error_type`.
     fn fail_tool(&mut self, tool_call_id: LifecycleId, error_type: &str) {
-        self.pending_tools.remove(&tool_call_id);
         finish_span(
             self.tool_spans.remove(&tool_call_id),
             Some(error_type.to_string()),
@@ -491,11 +478,8 @@ impl TraceState {
         self.model_spans.insert(model_call_id, context);
     }
 
-    fn start_tool(&mut self, tool_call_id: LifecycleId, turn_id: LifecycleId) {
-        let Some(tool) = self.pending_tools.remove(&tool_call_id) else {
-            return;
-        };
-        debug_assert_eq!(tool.turn_id, turn_id);
+    /// Opens a started tool call's span under its turn's span.
+    fn start_tool(&mut self, tool_call_id: LifecycleId, tool: CorrelatedTool) {
         let name = format!("{} {}", telemetry::OPERATION_EXECUTE_TOOL, tool.name);
         let mut attributes = vec![
             KeyValue::new(
@@ -514,7 +498,7 @@ impl TraceState {
                 tool.provider_call_id,
             ));
         }
-        let Some(parent) = self.turn_spans.get(&turn_id) else {
+        let Some(parent) = self.turn_spans.get(&tool.turn_id) else {
             return;
         };
         if let Some(tool_attributes) = self.tool_attributes {
@@ -531,12 +515,6 @@ impl TraceState {
         let context = start_span(name, SpanKind::Internal, attributes, Some(parent));
         self.tool_spans.insert(tool_call_id, context);
     }
-}
-
-struct PendingTool {
-    name: String,
-    provider_call_id: String,
-    turn_id: LifecycleId,
 }
 
 fn start_span(
