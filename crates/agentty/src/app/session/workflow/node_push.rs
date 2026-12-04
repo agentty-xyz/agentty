@@ -15,7 +15,7 @@ use ag_forge::ForgeRemote;
 use ag_session::{
     NodePredecessor, NodePublishProblem, NodePublishStep, NodePublishWait, NodePullRequest,
     NodePullRequestNotice, NodePullRequestState, NodePushNext, NodePushOutcome, NodeRemoteRead,
-    NodeRemoteReadReason, TaskWorktreeBase,
+    NodeRemoteReadReason, TaskWorktreeBase, TaskWorktreeId,
 };
 use ag_store::{NODE_PUBLISH_PROBLEM_MAX_CHARS, NodePublishIntent, NodePublishTransition};
 
@@ -53,6 +53,9 @@ pub(super) struct ReadyWorktree<'run> {
     /// The identity its commits were found written and committed by, the
     /// one the decision allows.
     pub(super) identity: Option<ag_session::CommitIdentity>,
+    /// The node worktree its pull request is stacked on, which is not its
+    /// graph's base once that base merged and the branch moved off it.
+    pub(super) stacked_on: Option<TaskWorktreeId>,
 }
 
 /// How publishing one worktree ends before its record is open or finished
@@ -184,7 +187,7 @@ impl SessionManager {
     }
 
     /// Returns the branch the pull request of `ready` targets.
-    async fn node_target_branch(
+    pub(super) async fn node_target_branch(
         services: &AppServices,
         ready: &ReadyWorktree<'_>,
     ) -> Result<String, SessionError> {
@@ -392,10 +395,7 @@ pub(super) fn node_intent(
         remote_name: NODE_PUBLISH_REMOTE.to_string(),
         head_branch: ready.row.id.branch(),
         base_branch,
-        base_worktree: match &ready.base {
-            TaskWorktreeBase::TaskWorktree(dependency) => Some(dependency.clone()),
-            TaskWorktreeBase::BaseBranch | TaskWorktreeBase::SessionBranch => None,
-        },
+        base_worktree: ready.stacked_on.clone(),
         intended_commit: ready.head.clone(),
     }
 }

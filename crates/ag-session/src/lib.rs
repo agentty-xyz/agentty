@@ -107,9 +107,10 @@ pub use node_pull_request::{
 pub use node_pull_request_line::NodePullRequestLine;
 pub use node_pull_request_text::{NodePullRequestBaseLine, NodePullRequestText, NodeTextCleaners};
 pub use node_restack::{
-    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
-    RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
-    restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
+    RESTACK_CONFLICT_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase, RestackCause, RestackFacts,
+    RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks,
+    recover_restack, restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
+    retargeted_key,
 };
 pub use node_reword::{
     RewordCommit, RewordPlan, is_clean_node_commit_message, reword_plan, reworded_wording,

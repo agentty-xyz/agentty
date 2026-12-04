@@ -204,7 +204,8 @@ impl ExecutionGraph {
 /// What a node worktree's pull request starts from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NodePublishBase {
-    /// The session's base branch, which needs nothing else.
+    /// A branch of the repository, the session's base branch or the one a
+    /// merged node's branch went into, which needs nothing else.
     Trunk,
     /// The session branch, which needs the session published first, with
     /// this worktree's base commit in what it pushed.

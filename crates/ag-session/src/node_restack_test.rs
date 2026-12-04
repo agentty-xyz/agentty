@@ -2,9 +2,10 @@
 //! restack a crash interrupted finishes, is abandoned, or is stuck.
 
 use super::{
-    RESTACK_CONFLICT_KEY_PREFIX, RestackBase, RestackCause, RestackFacts, RestackMerge,
-    RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks, recover_restack,
-    restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
+    RESTACK_CONFLICT_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase, RestackCause, RestackFacts,
+    RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts, plan_restacks,
+    recover_restack, restack_conflict_key, restack_conflict_wording, restack_stuck_wording,
+    retargeted_key,
 };
 use crate::TaskWorktreeId;
 
@@ -64,9 +65,29 @@ fn merged(id: &str, base: RestackBase, into: &str, remote_tip: Option<&str>) -> 
     }
 }
 
-/// The restack of worktree `id` for `cause` from `from_base` onto `onto`.
-fn plan(id: &str, cause: RestackCause, from_base: &str, onto: (&str, &str)) -> RestackPlan {
+/// The base of a node worktree on the node `below`, whose pull request
+/// merged into `into` at the fetched tip `remote_tip`.
+fn on_merged_node(below: &str, into: &str, remote_tip: Option<&str>) -> RestackBase {
+    RestackBase::MergedNode {
+        below: worktree(below),
+        merge: RestackMerge {
+            branch: into.into(),
+            remote_tip: remote_tip.map(Into::into),
+        },
+    }
+}
+
+/// The restack of worktree `id`, built on the node `below` if any, for
+/// `cause` from `from_base` onto `onto`.
+fn plan(
+    id: &str,
+    below: Option<&str>,
+    cause: RestackCause,
+    from_base: &str,
+    onto: (&str, &str),
+) -> RestackPlan {
     RestackPlan {
+        below: below.map(worktree),
         cause,
         from_base: from_base.into(),
         onto_commit: onto.0.into(),
@@ -96,6 +117,7 @@ fn a_moved_node_base_moves_the_branch() {
             vec![amended_a.clone(), settled("b", on_node("a"), "a1", "b1")],
             vec![plan(
                 "b",
+                Some("a"),
                 RestackCause::BaseAmended,
                 "a1",
                 ("a2", &branch("a")),
@@ -107,17 +129,12 @@ fn a_moved_node_base_moves_the_branch() {
             vec![],
         ),
         (
-            "a merged base moves the branch onto the fetched tip it merged into",
+            "a base never pushed moves nothing",
             vec![
-                merged("a", on_main(false, Some("m0")), "main", Some("m1")),
-                settled("b", on_node("a"), "a1", "b1"),
-            ],
-            vec![plan("b", RestackCause::BaseMerged, "a1", ("m1", "main"))],
-        ),
-        (
-            "a merged base whose fetched tip is the base commit moves nothing",
-            vec![
-                merged("a", on_main(false, Some("m0")), "main", Some("a1")),
+                RestackFacts {
+                    pushed_commit: None,
+                    ..amended_a
+                },
                 settled("b", on_node("a"), "a1", "b1"),
             ],
             vec![],
@@ -134,15 +151,57 @@ fn a_moved_node_base_moves_the_branch() {
             ],
             vec![plan(
                 "b",
+                Some("a"),
                 RestackCause::BaseAmended,
                 "a1",
                 ("a2", &branch("a")),
             )],
         ),
+    ];
+
+    // Act and Assert
+    assert_plans(cases);
+}
+
+#[test]
+fn a_merged_node_base_moves_the_branch_onto_where_it_merged() {
+    // Arrange
+    let cases = vec![
+        (
+            "a merged base moves the branch onto the fetched tip it merged into",
+            vec![settled(
+                "b",
+                on_merged_node("a", "main", Some("m1")),
+                "a1",
+                "b1",
+            )],
+            vec![plan(
+                "b",
+                Some("a"),
+                RestackCause::BaseMerged,
+                "a1",
+                ("m1", "main"),
+            )],
+        ),
+        (
+            "a merged base whose fetched tip is the base commit moves nothing",
+            vec![settled(
+                "b",
+                on_merged_node("a", "main", Some("a1")),
+                "a1",
+                "b1",
+            )],
+            vec![],
+        ),
         (
             "a merged base not fetched yet moves nothing",
+            vec![settled("b", on_merged_node("a", "main", None), "a1", "b1")],
+            vec![],
+        ),
+        (
+            "a merged base listed as a plain node base moves nothing",
             vec![
-                merged("a", on_main(false, Some("m0")), "main", None),
+                merged("a", on_main(false, Some("m0")), "main", Some("m1")),
                 settled("b", on_node("a"), "a1", "b1"),
             ],
             vec![],
@@ -151,26 +210,20 @@ fn a_moved_node_base_moves_the_branch() {
             "a merged base whose base is another node moves onto that node's branch",
             vec![
                 settled("a", on_main(false, Some("m0")), "m0", "a1"),
-                merged("b", on_node("a"), &branch("a"), Some("a3")),
-                settled("c", on_node("b"), "b1", "c1"),
+                settled(
+                    "c",
+                    on_merged_node("b", &branch("a"), Some("a3")),
+                    "b1",
+                    "c1",
+                ),
             ],
             vec![plan(
                 "c",
+                Some("b"),
                 RestackCause::BaseMerged,
                 "b1",
                 ("a3", &branch("a")),
             )],
-        ),
-        (
-            "a base never pushed moves nothing",
-            vec![
-                RestackFacts {
-                    pushed_commit: None,
-                    ..amended_a
-                },
-                settled("b", on_node("a"), "a1", "b1"),
-            ],
-            vec![],
         ),
     ];
 
@@ -185,7 +238,13 @@ fn only_a_reported_conflict_moves_a_trunk_based_branch() {
         (
             "a forge-reported conflict moves the branch onto the trunk's remote tip",
             vec![settled("a", on_main(true, Some("m1")), "m0", "a1")],
-            vec![plan("a", RestackCause::TrunkConflict, "m0", ("m1", "main"))],
+            vec![plan(
+                "a",
+                None,
+                RestackCause::TrunkConflict,
+                "m0",
+                ("m1", "main"),
+            )],
         ),
         (
             "a branch only behind the trunk moves nothing",
@@ -220,7 +279,13 @@ fn restacks_go_bottom_up() {
                 settled("b", on_node("a"), "a0", "b2"),
                 settled("c", on_node("b"), "b1", "c1"),
             ],
-            vec![plan("a", RestackCause::TrunkConflict, "m0", ("m1", "main"))],
+            vec![plan(
+                "a",
+                None,
+                RestackCause::TrunkConflict,
+                "m0",
+                ("m1", "main"),
+            )],
         ),
         (
             "a chain of three moves its middle once the bottom pushed",
@@ -231,6 +296,7 @@ fn restacks_go_bottom_up() {
             ],
             vec![plan(
                 "b",
+                Some("a"),
                 RestackCause::BaseAmended,
                 "a0",
                 ("a1", &branch("a")),
@@ -267,6 +333,7 @@ fn restacks_go_bottom_up() {
             ],
             vec![plan(
                 "b",
+                Some("a"),
                 RestackCause::BaseAmended,
                 "a1",
                 ("a2", &branch("a")),
@@ -295,8 +362,20 @@ fn plans_come_in_the_given_order() {
     assert_eq!(
         plans,
         vec![
-            plan("c", RestackCause::BaseAmended, "a1", (onto.0, &onto.1)),
-            plan("b", RestackCause::BaseAmended, "a1", (onto.0, &onto.1)),
+            plan(
+                "c",
+                Some("a"),
+                RestackCause::BaseAmended,
+                "a1",
+                (onto.0, &onto.1)
+            ),
+            plan(
+                "b",
+                Some("a"),
+                RestackCause::BaseAmended,
+                "a1",
+                (onto.0, &onto.1)
+            ),
         ]
     );
 }
@@ -428,6 +507,19 @@ fn a_conflict_key_names_its_onto_commit() {
     // Assert
     assert_eq!(key, format!("restack-conflict:{onto}"));
     assert!(key.starts_with(RESTACK_CONFLICT_KEY_PREFIX));
+}
+
+#[test]
+fn a_retarget_key_names_the_commit_the_worktree_was_moved_onto() {
+    // Arrange
+    let base = "d".repeat(40);
+
+    // Act
+    let key = retargeted_key(&base);
+
+    // Assert
+    assert_eq!(key, format!("retargeted:{base}"));
+    assert!(key.starts_with(RETARGETED_KEY_PREFIX));
 }
 
 #[test]

@@ -143,7 +143,8 @@ describes. After it records a merge, it starts a reconcile of the session in a t
 task, which frees the merged node's worktree when the merge proves nothing in it is
 missing, as
 [Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree)
-describes.
+describes, and a publishing run of the session, whose restacks move the branches built
+on the merged one.
 
 <a id="architecture-runtime-flow-remote-control"></a> The
 [remote-control](@/docs/usage/remote-control.md) server, which serves devices over the
@@ -503,17 +504,20 @@ pull requests that gained a member into a GitHub stack, as
 describes; a link the forge does not make leaves the bases as they were opened. It then
 restacks its node branches, as
 [Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
-plans them: a branch built on a node that pushed a new commit, and a branch on the base
-branch whose open pull request the forge reports conflicting with it, onto that branch's
-fetched tip. Each restack holds the worktree's Env gate for writing, reads the worktree
-again, stores the restack, rebases with `rebase_onto_start`, and ends it at once: a
-finished rebase makes the run go once more, which pushes the branch under the lease of
-the commit pushed before, so its pull request stays. A rebase that stops for conflicts
-is aborted, the base is put back, and the onto commit goes into the pull request's
-follow-up ledger, so the same move is not tried again; the chat and the record say so
-once. Startup ends a restack a crash left before it reconciles the worktrees, as
-`recover_restack` decides; a stuck one stays stored, which keeps its worktree, and says
-so once.
+plans them: a branch built on a node that pushed a new commit, a branch built on a node
+whose pull request merged, onto the fetched tip of the branch it merged into, and a
+branch on the base branch whose open pull request the forge reports conflicting with it,
+onto that branch's fetched tip. Each restack holds the worktree's Env gate for writing,
+reads the worktree again, stores the restack, rebases with `rebase_onto_start`, and ends
+it at once: a finished rebase makes the run go once more, which pushes the branch under
+the lease of the commit pushed before, so its pull request stays. A rebase that stops
+for conflicts is aborted, the base is put back, and the onto commit goes into the pull
+request's follow-up ledger, so the same move is not tried again; the chat and the record
+say so once. A branch that left a merged base then has its open pull request moved to
+the branch it was rebased onto, once per base commit, and its stack linked again, as the
+same document describes. Startup ends a restack a crash left before it reconciles the
+worktrees, as `recover_restack` decides; a stuck one stays stored, which keeps its
+worktree, and says so once.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

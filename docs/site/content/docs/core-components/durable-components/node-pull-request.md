@@ -369,7 +369,11 @@ rebased.
 
 - A branch built on a node moves onto that node's pushed commit once it differs from its
   base commit, or, once that node's pull request merged, onto the fetched tip of the
-  branch it merged into.
+  branch it merged into. The merged node's worktree need not be listed, since the host
+  reads the merge from its record (`RestackBase::MergedNode`); a branch that moved onto
+  that branch is built on that branch from then on: on the node it belongs to, which
+  moves it again once that node merges in turn, or else on a repository branch, which
+  restacks it only while the forge reports a conflict, like any branch on one.
 - A branch built on a repository branch moves onto its remote tip only while the forge
   reports a conflict, never when it is only behind, and never while that branch is not
   on the remote.
@@ -378,6 +382,20 @@ rebased.
 - `recover_restack` ends a restack a crash interrupted: a rebase under way is abandoned,
   a branch whose history reaches the new base finishes, one still on its old head is
   abandoned, and anything else is stuck and left for the user.
+
+After the plans, the run moves each open pull request whose branch left a merged base to
+the branch it is built on now. It reads the pull request's target branch through
+`review_request_head` and calls `retarget_review_request` only when the forge shows
+another one, since the forge may have moved it already, then stores the ledger key
+`retargeted:<base commit>` so the read is not repeated, and links the chain that now
+starts with that node again, GitHub only. A read or a change that fails is a problem on
+the record and a notice, and the next run tries again. The pull request's text is never
+edited. When the next push refreshes the open pull request, the publisher's intent takes
+the branch the worktree is built on as its base only once the forge shows that same
+target, and the node it is stacked on becomes the one the merged node was stacked on;
+until then the record keeps the base the forge shows. A merged poll starts that run. The
+notice reads `Rebased node "ui" onto main after draft #12 merged`, with the display id
+as stored.
 
 The run that follows a check applies the plans; see
 [Runtime Flow](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-background-tasks)

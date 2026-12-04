@@ -96,7 +96,18 @@ impl SessionManager {
             previous_intent,
         } = NodePublishStep::after_refresh(record, &ready.head, head.state)
         {
-            let intent = node_intent(ready, generation, record.base_branch.clone());
+            // The branch the forge shows the pull request targeting is its
+            // base; the intent takes the branch the worktree is built on
+            // once the two are the same, which a pull request moved onto a
+            // new base reaches, and keeps what the record holds until then.
+            let target = Self::node_target_branch(services, ready).await?;
+            let intent = if head.target_branch == target {
+                node_intent(ready, generation, target)
+            } else {
+                let mut kept = node_intent(ready, generation, record.base_branch.clone());
+                kept.base_worktree.clone_from(&record.base_worktree);
+                kept
+            };
 
             return applied(records.begin_node_publish(&intent, previous_intent).await?);
         }

@@ -419,9 +419,10 @@ a key or sign-in is never chosen as the default.
   session.
 - Environment variables that look like credentials (names containing `TOKEN`, `SECRET`,
   `PASSWORD`, or `CREDENTIAL`, ending in `_KEY`, connection strings such as
-  `DATABASE_URL`, and every `AWS_`, `GH_`, `GITHUB_`, and `GITLAB_` variable) never
-  reach commands, besides the model providers' keys. The GitHub CLI is therefore
-  unauthenticated inside a session.
+  `DATABASE_URL`, the OpenTelemetry exporter's `OTEL_EXPORTER_OTLP_HEADERS` and its
+  per-signal forms such as `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, and every `AWS_`, `GH_`,
+  `GITHUB_`, and `GITLAB_` variable) never reach commands, besides the model providers'
+  keys. The GitHub CLI is therefore unauthenticated inside a session.
 - Git metadata is read-only: commands can run `git status`, `git diff`, and `git log`,
   but `git add`, `git commit`, `git stash`, and creating or switching branches fail.
   Agentty commits the session's changes itself after each turn, so nothing is lost. A

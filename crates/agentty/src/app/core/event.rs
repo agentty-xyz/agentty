@@ -2207,7 +2207,8 @@ impl App {
     /// Stores what each node pull request poll of the current sync
     /// generation read, then follows up its failed checks or conflicts, and
     /// queues the notice of each merge or close it recorded first and of
-    /// each follow-up, which the written-notice step stores and shows.
+    /// each follow-up, which the written-notice step stores and shows. A
+    /// merge frees its worktree and starts a publishing run of its session.
     /// Readings polled under an earlier generation are dropped.
     async fn apply_node_polls(&mut self, event_batch: &mut AppEventBatch, sync_generation: u64) {
         for (generation, poll) in std::mem::take(&mut event_batch.node_pull_request_polls) {
@@ -2218,6 +2219,10 @@ impl App {
             if finished.is_some() && poll.reading.state == NodePullRequestState::Merged {
                 self.services
                     .free_merged_node_worktrees(&poll.worktree.session_id);
+                // The branches built on the merged one move onto the branch
+                // it merged into.
+                self.services
+                    .check_node_publishing(poll.worktree.session_id.as_str());
             }
             let follow_up = self.follow_up_node_checks(&poll).await;
             for notice in finished.into_iter().chain(follow_up) {
