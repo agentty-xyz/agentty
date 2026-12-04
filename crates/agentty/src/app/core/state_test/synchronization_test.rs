@@ -2261,11 +2261,17 @@ async fn node_pull_request_polls_are_stored_for_the_current_generation_only() {
     ))
     .await;
     // The merge started the session's reconcile, which has no worktree to
-    // free here.
+    // free here, and a publishing run of the session.
     app.services.wait_for_cleanup_tasks(None).await;
     let merged = load(&app).await;
 
     // Assert
+    assert!(
+        app.services
+            .node_publish_statuses
+            .found("session-1")
+            .is_some()
+    );
     assert_eq!(running.status_summary.as_deref(), Some("checks running"));
     assert_eq!(after_stale.state, ag_session::NodePullRequestState::Open);
     assert_eq!(merged.state, ag_session::NodePullRequestState::Merged);

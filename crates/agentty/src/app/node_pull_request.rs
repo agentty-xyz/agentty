@@ -160,10 +160,12 @@ impl AppServices {
                 // A session that may publish links the chains its pull
                 // requests opened into stacks, and restacks its node
                 // branches whose base moved; a branch that moved goes out in
-                // one more run.
+                // one more run, and frees the merged worktree it was built
+                // on, which the merge could not free while it was.
                 if matches!(found, SessionNodePublishStatus::Worktrees(_)) {
                     SessionManager::link_node_stacks(&services, &session_id).await;
                     if SessionManager::restack_node_worktrees(&services, &session_id).await {
+                        services.free_merged_node_worktrees(&SessionId::from(session_id.clone()));
                         services.check_node_publishing(&session_id);
                     }
                 }

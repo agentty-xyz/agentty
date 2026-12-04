@@ -560,6 +560,31 @@ impl<'facts> NodePullRequestNotice<'facts> {
         )
     }
 
+    /// The pull request, which merged, was the base of node `node`, whose
+    /// branch moved onto `onto_ref`, the branch it merged into.
+    #[must_use]
+    pub fn rebased_after_merge(&self, node: &str, onto_ref: &str) -> String {
+        format!(
+            "Rebased node \"{node}\" onto {onto_ref} after {} {} merged",
+            self.noun(),
+            self.display_id
+        )
+    }
+
+    /// The forge did not let the host change the base of this pull request
+    /// to `base_branch`, which its node's branch moved onto.
+    #[must_use]
+    pub fn retarget_failed(&self, base_branch: &str) -> String {
+        format!(
+            "Could not change the base of {} {} of node \"{}\" to {base_branch}: its branch was \
+             rebased onto it, but the {} keeps its old base.",
+            self.noun(),
+            self.display_id,
+            self.node,
+            self.noun()
+        )
+    }
+
     /// The node `node` was not published, for the reason `problem` words.
     #[must_use]
     pub fn not_published(node: &str, problem: &str) -> String {
