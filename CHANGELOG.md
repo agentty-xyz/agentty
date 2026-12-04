@@ -7,6 +7,116 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [v0.25.0] - 2026-12-03
+
+### Added
+
+- `agentty`: choose the platform project a session's work belongs to. The `Platform` tab
+  shows a `Project` row while the platform's work tracking is on, and `p` opens a picker
+  of the account's projects with `None` first. The choice is saved per project, and a
+  project that names none starts no task. When the platform reports a chosen project as
+  unavailable, the session runs without a task and says so, and the tab and picker mark
+  the choice until it is made again.
+- `agentty`: add `agentty auth login` and `agentty auth logout`, which sign in to and
+  out of an Agentty Platform without the terminal UI through the same code the
+  `Platform` tab uses. `login` prints the sign-in page and code, opens the browser with
+  `--open`, keeps a saved sign-in the platform still accepts unless `--force` asks for a
+  new one, and exits 1 when it cannot confirm one. `logout` removes the saved sign-in
+  first, then asks the platform to revoke it, and exits 3 when the token may stay valid
+  until revoked from the account page. `--platform-url` now also works after a
+  subcommand.
+- `agentty`: add `agentty self update`, which looks up the latest release, says so when
+  this one is current, and otherwise updates through the installer that owns the binary.
+  It exits 1 when the latest release cannot be looked up, 3 when the installation cannot
+  be updated in place, and 4 when the installer fails.
+- `agentty`: update `cargo install` and cargo-binstall installs, Homebrew installs, and
+  `npx` runs, not only global npm, Bun, and pnpm installs and shell installs with a
+  receipt, in the background update and in `agentty self update`.
+- `agentty`: show the platform's suggestion to create a milestone in the session notice
+  when a session's work fits no open milestone.
+- `agentty`: publish graph nodes' work as pull requests the host looks after. It opens
+  or adopts the draft pull request of a pushed node branch, links stacked node pull
+  requests into a GitHub stack and falls back to hand-set bases, restacks a node branch
+  whose base moved, shows each node's pull request in the graph view, and tells the
+  orchestrator where each one stands. About once a minute it polls open node pull
+  requests for state, checks, and conflicts, fixes failing checks with fixer nodes,
+  marks a draft ready for review once its checks pass, and never merges. A node worktree
+  and its local branch are removed once its pull request merged, only on proof that
+  nothing unpublished is lost.
+- `agentty`: retry a graph node's commit without running its turn again. A node whose
+  turn succeeded but whose commit failed shows as `Uncommitted`, fails no graph, and `t`
+  runs only its commit steps on the saved turn. A commit hook whose tool is missing is
+  reported as an environment problem without wasting commit assistance attempts.
+- `agentty`: report the cost an OpenAI-compatible endpoint charges for a request,
+  labelled as endpoint-reported, and let `OPENAI_COMPATIBLE_REPORTED_COST` set to `0` or
+  `false` turn it off for gateways that report credits or another currency.
+- `ag-harness`: repair tool arguments that are wrong only in form, such as an object
+  wrapped in a string, a number or boolean written as text, or a `null` for an optional
+  field, and record which calls were repaired and how, never the values, in events, turn
+  reports, and the `agentty run` summary.
+- `ag-harness`: register the catalog's list prices for metered models, so the harness's
+  request events, `chat` trace spans, and stored turn usage carry their cost.
+- `ag-forge`: mark a request ready, change its base, report check facts, and link pull
+  requests into a GitHub stack through the forge port, on GitHub and GitLab.
+- docs site: document the graph chat and node interfaces, node pull request records, and
+  the graph overview in the component map, and generate the graph API reference tables
+  from the code.
+
+### Changed
+
+- `agentty`: back off automatic updates after repeated failures. Each consecutive
+  failure doubles the wait, from one hour up to one day, and a successful update or a
+  newer release ends it. Version checks keep their hourly cadence, and
+  `agentty self update` always tries at once.
+- `agentty`: projects that used the platform's work tracking before now start no task
+  until their project is chosen in the `Platform` tab. This needs a platform that serves
+  the project list.
+- `agentty`: show a fixed `Platform` tab label instead of counting connected devices.
+- `agentty`: run an orchestrated session's chat turns read-only under a shared lease of
+  the session worktree while the orchestrator is on, so they no longer block graph
+  readers or race the writers they start. `O` in the graph view gives back an ordinary
+  chat.
+- `agentty`: keep a graph node's commit steps on the node, with one outcome line in the
+  chat when it settles that names the hook that rejected a commit.
+- `agentty`: publish node commits only under the commit identity the user allowed. A
+  decision that names none allows nothing.
+- `ag-store`: add migrations that record a node's commit identity and why a session has
+  no recorded remote. An older build cannot open a store this version migrated.
+
+### Fixed
+
+- `agentty`: make text written to a forge from commit messages safe on GitLab, and keep
+  it from skipping checks. GitLab reference and mention forms, draft markers, `fixup!`
+  and `squash!` prefixes, CI skip markers, and the `skip-checks:` trailer are broken or
+  dropped, so such text reads, for example, `[ skip ci]`.
+- `agentty`: reword a node branch's own commits whose messages are no longer clean, wait
+  for a node draft's check list to settle before acting on it, and detect files tracked
+  by Git LFS before a node push on Git 2.39.
+- `agentty`: keep a node's commit steps from leaking into the session's status line and
+  transcript.
+
+### Security
+
+- `agentty`: push a session's branch and read its remote without the repository's Git
+  configuration, which an agent working in the session can write. Pushes, fetches,
+  project syncs, node publishing, restacks, and forge commands reach only the `origin`
+  addresses Agentty recorded when it made the worktree, before any agent ran. An address
+  on this machine in any spelling Git, SSH, or curl accept, such as `127.1`,
+  `2130706433`, or `localhost.`, and an empty, relative, or unsupported-scheme address
+  are refused, and user names and tokens are removed from messages. A session without a
+  recorded remote refuses to publish and says why.
+- `agentty`: run `gh` and `glab` from a private directory under Agentty's data folder
+  with a neutral Git environment, and name the forge host on every `gh` command, so
+  neither the repository's configuration nor `GH_HOST` can redirect them.
+- `ag-harness`: start every command the `bash` tool runs with `GIT_NO_LAZY_FETCH=1`, so
+  in a partial clone Git cannot fetch a missing object through a configured transport
+  program.
+
+### Contributors
+
+- `@andagaev`
+- `@minev-dev`
+
 ## [v0.24.0] - 2026-12-01
 
 ### Added
