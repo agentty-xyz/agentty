@@ -248,3 +248,16 @@ fn until_a_frame_showed_everything_only_cancel_works() {
         ]
     );
 }
+
+#[test]
+fn two_prompts_are_equal_only_when_they_were_shown_alike() {
+    // Arrange
+    let shown = prompt(Some("https://example.com/r.git"), None, false);
+    let same = shown.clone();
+    let unseen = shown.clone();
+    unseen.mark_shown(false);
+
+    // Act, Assert
+    assert_eq!(shown, same);
+    assert_ne!(shown, unseen);
+}
