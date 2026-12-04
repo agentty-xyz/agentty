@@ -575,14 +575,7 @@ impl SessionManager {
             return Ok(());
         }
 
-        let forge =
-            stage
-                .remote
-                .clone()
-                .with_command_working_directory(Self::task_worktree_folder(
-                    services.base_path(),
-                    &row.id,
-                ));
+        let forge = stage.remote.clone();
         let display_id = record.display_id.clone().unwrap_or_default();
         let client = services.review_request_client();
         let moved = match client
