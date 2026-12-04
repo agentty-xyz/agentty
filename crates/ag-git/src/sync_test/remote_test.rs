@@ -116,6 +116,46 @@ async fn current_branch_name_returns_error_for_detached_head() {
 }
 
 #[tokio::test]
+async fn current_branch_name_ignores_a_tag_that_shares_the_branch_name() {
+    // Arrange: an abbreviated name reads `heads/main` while a tag `main`
+    // exists, and a branch name keeps its slashes.
+    let temp_dir = tempdir().expect("failed to create temp dir");
+    setup_test_git_repo(temp_dir.path());
+    run_git_command(temp_dir.path(), &["tag", "main"]);
+    let command_runner = ProcessAsyncGitCommandRunner;
+
+    // Act
+    let tagged = current_branch_name(temp_dir.path(), &command_runner).await;
+    run_git_command(temp_dir.path(), &["checkout", "-b", "feature/work"]);
+    run_git_command(temp_dir.path(), &["tag", "feature/work"]);
+    let nested = current_branch_name(temp_dir.path(), &command_runner).await;
+
+    // Assert
+    assert_eq!(tagged.expect("branch name"), "main");
+    assert_eq!(nested.expect("branch name"), "feature/work");
+}
+
+#[tokio::test]
+async fn current_branch_name_refuses_a_head_that_is_not_a_local_branch() {
+    // Arrange
+    let mut command_runner = MockAsyncGitCommandRunner::new();
+    command_runner
+        .expect_run()
+        .times(1)
+        .returning(|_| Box::pin(async { Ok(async_git_output(0, "refs/tags/main\n", Vec::new())) }));
+
+    // Act
+    let result = current_branch_name(Path::new("test-repo"), &command_runner).await;
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(GitError::OutputParse(message))
+            if message == "Failed to resolve current branch name: HEAD is not a local branch"
+    ));
+}
+
+#[tokio::test]
 async fn current_branch_remote_name_returns_none_when_remote_is_not_configured() {
     // Arrange
     let temp_dir = tempdir().expect("failed to create temp dir");
