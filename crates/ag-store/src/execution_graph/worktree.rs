@@ -3,7 +3,7 @@
 
 use ag_session::{
     EnvId, ExecutionGraph, GraphBlockedReason, GraphExecutionRef, GraphNode, TASK_WORKTREE_LIMIT,
-    TaskWorktreeBase, TaskWorktreeId, session_branch,
+    TaskWorktreeBase, TaskWorktreeId, is_fixer_node, session_branch,
 };
 use ag_worker::{GraphClaimDemand, GraphEnvDemand};
 use sqlx::SqliteConnection;
@@ -39,6 +39,9 @@ pub(super) enum WorktreeAdmission {
     AwaitingOwner,
     /// The worktree is being removed.
     Removing,
+    /// The host moves the worktree's branch onto a new base, which only its
+    /// fixer node may work in until the restack ends.
+    Restacking,
     /// The session keeps `used` task worktrees, its limit.
     Limit {
         /// Task worktrees the session keeps, in any state.
@@ -75,7 +78,7 @@ impl WorktreeAdmission {
         match self {
             Self::Ready | Self::Reserve { .. } => None,
             Self::AwaitingOwner => Some(GraphBlockedReason::AwaitingParentWorktree),
-            Self::Removing => Some(GraphBlockedReason::EnvironmentBusy),
+            Self::Removing | Self::Restacking => Some(GraphBlockedReason::EnvironmentBusy),
             Self::Limit { used } => Some(GraphBlockedReason::WorktreeLimit {
                 limit: TASK_WORKTREE_LIMIT,
                 used,
@@ -147,6 +150,11 @@ impl SqliteGraphRepository {
             }
 
             return Ok(match row.state {
+                TaskWorktreeState::Ready
+                    if row.restack.is_some() && !is_fixer_node(worktree, node) =>
+                {
+                    WorktreeAdmission::Restacking
+                }
                 TaskWorktreeState::Ready => WorktreeAdmission::Ready,
                 TaskWorktreeState::Creating if is_owner => WorktreeAdmission::Ready,
                 TaskWorktreeState::Creating => WorktreeAdmission::AwaitingOwner,

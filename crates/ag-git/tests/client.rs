@@ -1231,6 +1231,220 @@ const WORKTREE_AND_REBASE_CASES: &[ContractCase] = &[
     },
 ];
 
+/// Operations that move changes of commits into the worktree, uncommitted.
+const UNCOMMITTED_CHANGE_CASES: &[ContractCase] = &[
+    ContractCase {
+        operation: "apply_commit_uncommitted",
+        prepare: conflicting_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let amended = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let node = repository.observe_git(&["rev-parse", "node"]);
+                let moved = RealGitClient
+                    .reset_to_commit(repository.local.clone(), amended.clone())
+                    .await;
+                let applied = RealGitClient
+                    .apply_commit_uncommitted(repository.local.clone(), old_base, node)
+                    .await;
+                let head_on_base = repository.observe_git(&["rev-parse", "HEAD"]) == amended;
+                let status = repository.observe_git(&["status", "--porcelain"]);
+                let unmerged = repository.observe_git(&["ls-files", "--unmerged"]);
+                let readme =
+                    fs::read_to_string(repository.local.join("README.md")).unwrap_or_default();
+                let markers = readme
+                    .lines()
+                    .filter(|line| line.starts_with("<<<<<<<"))
+                    .count();
+
+                format!(
+                    "{moved:?} {applied:?} head_on_base={head_on_base} status={} \
+                     unmerged={unmerged:?} markers={markers}",
+                    status.replace('\n', "|"),
+                )
+            })
+        },
+        expected: "Ok(()) Ok([\"README.md\"]) head_on_base=true status=M README.md|?? \
+                   node-more.txt|?? node.txt unmerged=\"\" markers=1",
+    },
+    ContractCase {
+        operation: "apply_commit_uncommitted",
+        prepare: amend_base_under_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let amended = repository.observe_git(&["rev-parse", "amended"]);
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let node = repository.observe_git(&["rev-parse", "node"]);
+                let moved = RealGitClient
+                    .reset_to_commit(repository.local.clone(), amended)
+                    .await;
+                let applied = RealGitClient
+                    .apply_commit_uncommitted(repository.local.clone(), old_base, node)
+                    .await;
+                let status = repository.observe_git(&["status", "--porcelain"]);
+                let staged = repository.observe_git(&["diff", "--cached", "--name-only"]);
+                let base_file = repository.observe_git(&["show", "HEAD:base.txt"]);
+
+                format!(
+                    "{moved:?} {applied:?} status={} staged={staged:?} base_file={base_file}",
+                    status.replace('\n', "|"),
+                )
+            })
+        },
+        expected: "Ok(()) Ok([]) status=?? node-more.txt|?? node.txt staged=\"\" base_file=new",
+    },
+    ContractCase {
+        operation: "apply_commit_uncommitted",
+        prepare: |repository| {
+            amend_base_under_node(repository)?;
+            repository.write("scratch.txt", "scratch\n")?;
+            repository.git(&["add", "scratch.txt"])?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let node = repository.observe_git(&["rev-parse", "node"]);
+                let head = repository.observe_git(&["rev-parse", "HEAD"]);
+                let mut observations = Vec::new();
+                for (from_base, commit) in [
+                    (old_base.clone(), node.clone()),
+                    ("node".to_string(), old_base.clone()),
+                    (old_base.clone(), "0".repeat(40)),
+                ] {
+                    let applied = RealGitClient
+                        .apply_commit_uncommitted(repository.local.clone(), from_base, commit)
+                        .await;
+                    observations.push(render_outcome(applied));
+                }
+                let unchanged = repository.observe_git(&["rev-parse", "HEAD"]) == head;
+                let staged = repository.observe_git(&["diff", "--cached", "--name-only"]);
+
+                format!(
+                    "{} unchanged={unchanged} staged={staged}",
+                    observations.join("\n")
+                )
+            })
+        },
+        expected: "Err(git status: The worktree is not clean)\nErr(A pushed or expected commit \
+                   must be a full, non-zero object ID)\nErr(A pushed or expected commit must be a \
+                   full, non-zero object ID) unchanged=true staged=scratch.txt",
+    },
+    ContractCase {
+        operation: "apply_commit_uncommitted",
+        prepare: amend_base_under_node,
+        observe: |repository| {
+            Box::pin(async move {
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let applied = RealGitClient
+                    .apply_commit_uncommitted(repository.local.clone(), old_base, "1".repeat(40))
+                    .await;
+                let status = repository.observe_git(&["status", "--porcelain"]);
+
+                format!("{} status={status:?}", render_outcome(applied))
+            })
+        },
+        expected: "Err(git merge-tree: Failed to apply 1111111111111111111111111111111111111111) \
+                   status=\"\"",
+    },
+    ContractCase {
+        operation: "reset_to_commit",
+        prepare: |repository| {
+            amend_base_under_node(repository)?;
+            fs::write(repository.local.join(".git/info/exclude"), "ignored.log\n")?;
+            repository.write("README.md", "edited\n")?;
+            repository.write("scratch.txt", "scratch\n")?;
+            repository.write("ignored.log", "ignored\n")?;
+            fs::create_dir(repository.local.join("scratch-dir"))?;
+            repository.write("scratch-dir/file.txt", "scratch\n")?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let inner = repository.observe_git(&["rev-parse", "inner"]);
+                let reset = RealGitClient
+                    .reset_to_commit(repository.local.clone(), inner.clone())
+                    .await;
+                let head_on_inner = repository.observe_git(&["rev-parse", "HEAD"]) == inner;
+                let branch = repository.observe_git(&["branch", "--show-current"]);
+                let status = repository.observe_git(&["status", "--porcelain"]);
+                let refused = RealGitClient
+                    .reset_to_commit(repository.local.clone(), "inner".to_string())
+                    .await;
+                let absent = RealGitClient
+                    .reset_to_commit(repository.local.clone(), "1".repeat(40))
+                    .await;
+
+                format!(
+                    "{reset:?} head_on_inner={head_on_inner} branch={branch} status={status:?} \
+                     ignored_kept={} scratch_gone={}\n{}\n{}",
+                    repository.local.join("ignored.log").exists(),
+                    !repository.local.join("scratch-dir").exists(),
+                    render_outcome(refused),
+                    render_outcome(absent),
+                )
+            })
+        },
+        expected: "Ok(()) head_on_inner=true branch=node status=\"\" ignored_kept=true \
+                   scratch_gone=true\nErr(A pushed or expected commit must be a full, non-zero \
+                   object ID)\nErr(git reset --hard --quiet \
+                   1111111111111111111111111111111111111111: Failed to reset the worktree)",
+    },
+    ContractCase {
+        operation: "list_conflict_marker_files",
+        prepare: |repository| {
+            amend_base_under_node(repository)?;
+            repository.commit_file("marked.txt", "a\n<<<<<<< HEAD\nb\n", "Marked")?;
+            repository.commit_file("closing.txt", "a\n>>>>>>> branch\n", "Closing")?;
+            repository.commit_file("equal.txt", "a\n=======\nb\n", "Equal signs")?;
+            repository.commit_file("longer.txt", "<<<<<<<<<< sized\n", "Longer")?;
+            repository.commit_file(".gitattributes", "bin.txt -diff\n", "Attributes")?;
+            repository.commit_file("bin.txt", "<<<<<<< HEAD\n", "Binary")?;
+            repository.commit_file("crlf.txt", ">>>>>>>\r\n", "Windows")?;
+            repository.commit_file("plain.txt", "plain\n", "Plain")?;
+
+            Ok(())
+        },
+        observe: |repository| {
+            Box::pin(async move {
+                let old_base = repository.observe_git(&["rev-parse", "old-base"]);
+                let head = repository.observe_git(&["rev-parse", "HEAD"]);
+                let marked = RealGitClient
+                    .list_conflict_marker_files(
+                        repository.local.clone(),
+                        old_base.clone(),
+                        head.clone(),
+                    )
+                    .await;
+                let unchanged = RealGitClient
+                    .list_conflict_marker_files(repository.local.clone(), head.clone(), head)
+                    .await;
+                let refused = RealGitClient
+                    .list_conflict_marker_files(
+                        repository.local.clone(),
+                        "old-base".to_string(),
+                        old_base.clone(),
+                    )
+                    .await;
+                let absent = RealGitClient
+                    .list_conflict_marker_files(repository.local.clone(), old_base, "1".repeat(40))
+                    .await;
+
+                format!(
+                    "{marked:?} {unchanged:?}\n{}\nabsent_refused={}",
+                    render_outcome(refused),
+                    absent.is_err()
+                )
+            })
+        },
+        expected: "Ok([\"bin.txt\", \"closing.txt\", \"crlf.txt\", \"longer.txt\", \
+                   \"marked.txt\"]) Ok([])\nErr(A pushed or expected commit must be a full, \
+                   non-zero object ID)\nabsent_refused=true",
+    },
+];
+
 /// Operations that exchange commits or metadata with the `origin` remote.
 const REMOTE_CASES: &[ContractCase] = &[
     ContractCase {
@@ -1481,6 +1695,12 @@ async fn real_git_client_manages_worktrees_and_rebases() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn real_git_client_applies_commit_changes_uncommitted() -> TestResult<()> {
+    // Act & Assert
+    run_contract_cases(UNCOMMITTED_CHANGE_CASES).await
+}
+
+#[tokio::test]
 async fn real_git_client_synchronizes_with_remote() -> TestResult<()> {
     // Act & Assert
     run_contract_cases(REMOTE_CASES).await
@@ -1598,6 +1818,17 @@ fn amend_base_under_node(repository: &ContractRepository) -> TestResult<()> {
     repository.git(&["config", "rebase.updateRefs", "true"])?;
 
     Ok(())
+}
+
+/// Builds [`amend_base_under_node`], then has both the amended base and the
+/// node edit `README.md`, so the node's changes conflict with the new base.
+/// Leaves `node` checked out.
+fn conflicting_node(repository: &ContractRepository) -> TestResult<()> {
+    amend_base_under_node(repository)?;
+    repository.git(&["checkout", "--quiet", "amended"])?;
+    repository.commit_file("README.md", "amended\n", "Edit readme")?;
+    repository.git(&["checkout", "--quiet", "node"])?;
+    repository.commit_file("README.md", "node\n", "Node edits readme")
 }
 
 /// Commits one unpushed change on `main`.

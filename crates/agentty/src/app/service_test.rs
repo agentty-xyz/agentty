@@ -1089,6 +1089,12 @@ fn session_event_labels_preserve_variant_identity() {
             generation: 1,
             poll: merged_node_poll(&session_id),
         },
+        AppEvent::NodeRestackFixerAdded(crate::app::NodeRestackFixer {
+            fixer: "fix".to_string(),
+            graph_id: "graph".to_string(),
+            node_id: "api".to_string(),
+            session_id: session_id.clone(),
+        }),
         AppEvent::ReviewWatchRerunFinished {
             session_id: session_id.clone(),
         },
@@ -1136,7 +1142,10 @@ fn merged_node_poll(
 fn assert_event_labels(events: impl IntoIterator<Item = AppEvent>) {
     for event in events {
         let debug = format!("{event:?}");
-        let expected = debug.split_whitespace().next().expect("variant identity");
+        let expected = debug
+            .split(|character: char| !character.is_alphanumeric())
+            .next()
+            .expect("variant identity");
 
         // Act
         let label = AppServices::app_event_label(&event);

@@ -84,7 +84,9 @@ the record is `ready`, stores no restack, and still has that base. A commit made
 that write already belongs to the new base, and after a crash the stored restack lets
 recovery either keep the new base once the branch was rebased or put the old base back
 exactly. A worktree with a restack stored is in use and does not retire until the
-restack is finished or abandoned; a removal put back keeps the restack.
+restack is finished or abandoned; a removal put back keeps the restack. While a fixer
+node resolves the conflicts of a restack, the worktree holds the new base with the
+node's changes applied and admits no other node.
 
 ## Removal
 

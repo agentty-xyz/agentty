@@ -67,9 +67,10 @@ pub(crate) use publish::{
 };
 pub use rebase::{InProgressGitOperation, RebaseStepResult};
 pub(crate) use rebase::{
-    abort_rebase, has_unmerged_paths, in_progress_operation, is_rebase_in_progress,
-    list_conflicted_files, list_staged_conflict_marker_files, rebase, rebase_continue,
-    rebase_onto_start, rebase_start,
+    abort_rebase, apply_commit_uncommitted, has_unmerged_paths, in_progress_operation,
+    is_rebase_in_progress, list_conflict_marker_files, list_conflicted_files,
+    list_staged_conflict_marker_files, rebase, rebase_continue, rebase_onto_start, rebase_start,
+    reset_to_commit,
 };
 pub(crate) use remote::origin_addresses;
 pub use remote::{RemoteAddresses, SESSION_REMOTE};

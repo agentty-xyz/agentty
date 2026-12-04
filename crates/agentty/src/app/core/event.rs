@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::Poll;
 
-use ag_session::NodePullRequestState;
+use ag_session::{NodePullRequestState, restack_fix_stalled_wording};
 use app::branch_publish::{
     BranchPublishActionUpdate, BranchPublishTaskResult, BranchPublishTaskSuccess,
     branch_publish_loading_label as branch_publish_loading_label_text,
@@ -393,6 +393,9 @@ pub(crate) enum AppEvent {
         generation: u64,
         poll: Box<NodePullRequestPoll>,
     },
+    /// Indicates that a restack added a fixer node to resolve the conflicts of
+    /// one node's branch, so the reducer runs the graph it joined.
+    NodeRestackFixerAdded(NodeRestackFixer),
     /// Indicates that review watch finished sending one session's forge
     /// rerun requests, whether or not the forge accepted them.
     ReviewWatchRerunFinished { session_id: SessionId },
@@ -479,6 +482,18 @@ pub(crate) struct ReviewRequestStatusUpdate {
     pub(crate) session_id: SessionId,
 }
 
+/// A fixer node a restack added, whose graph the reducer runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct NodeRestackFixer {
+    /// Identity of the fixer node.
+    pub(crate) fixer: String,
+    /// Graph the fixer joined.
+    pub(crate) graph_id: String,
+    /// The top-level node whose worktree is restacked.
+    pub(crate) node_id: String,
+    pub(crate) session_id: SessionId,
+}
+
 /// Reduced representation of all app events currently queued for one tick.
 #[derive(Default)]
 pub(super) struct AppEventBatch {
@@ -519,6 +534,9 @@ pub(super) struct AppEventBatch {
     /// Node pull request readings in arrival order, each with the sync
     /// generation it was polled under.
     pub(super) node_pull_request_polls: Vec<(u64, NodePullRequestPoll)>,
+    /// Fixer nodes restacks added, in arrival order, whose graphs the reducer
+    /// runs.
+    pub(super) node_restack_fixers: Vec<NodeRestackFixer>,
     /// Sessions whose turns started or ended, in arrival order, so each
     /// reports its activity to the platform's Sync.
     pub(super) platform_task_activity: Vec<SessionId>,
@@ -651,6 +669,7 @@ impl AppEventBatch {
             || !self.review_request_merge_completions.is_empty()
             || !self.review_request_status_updates.is_empty()
             || !self.node_pull_request_polls.is_empty()
+            || !self.node_restack_fixers.is_empty()
             || !self.review_updates.is_empty()
             || !self.review_progress_updates.is_empty()
             || !self.session_model_updates.is_empty()
@@ -871,6 +890,7 @@ impl AppEventBatch {
             | AppEvent::SessionWorkflowNoticeWritten { .. }
             | AppEvent::ReviewRequestStatusUpdated { .. }
             | AppEvent::NodePullRequestPolled { .. }
+            | AppEvent::NodeRestackFixerAdded(_)
             | AppEvent::ReviewWatchRerunFinished { .. }
             | AppEvent::ProjectRemoteUnconfirmed { .. }
             | AppEvent::ReviewRequestMergeCompleted { .. }) => self.collect_workflow_event(event),
@@ -1133,6 +1153,7 @@ impl AppEventBatch {
                 self.session_ids.insert(poll.worktree.session_id.clone());
                 self.node_pull_request_polls.push((generation, *poll));
             }
+            AppEvent::NodeRestackFixerAdded(added) => self.collect_node_restack_fixer_added(added),
             AppEvent::ProjectRemoteUnconfirmed { project_id } => {
                 self.unconfirmed_remote_projects.push(project_id);
             }
@@ -1321,6 +1342,12 @@ impl AppEventBatch {
                 sync_status,
             },
         ));
+    }
+
+    /// Queues one fixer node a restack added, so the reducer runs its graph.
+    fn collect_node_restack_fixer_added(&mut self, added: NodeRestackFixer) {
+        self.session_ids.insert(added.session_id.clone());
+        self.node_restack_fixers.push(added);
     }
 
     /// Queues one review-request status refresh result for reducer
@@ -1752,6 +1779,7 @@ impl App {
             self.publish_sync_context();
         }
         self.apply_node_polls(event_batch, sync_generation).await;
+        self.apply_node_restack_fixers(event_batch).await;
 
         for completion in std::mem::take(&mut event_batch.sync_main_completions) {
             self.apply_sync_main_completion(completion).await;
@@ -2246,6 +2274,22 @@ impl App {
                     .session_workflow_notices_written
                     .push((poll.worktree.session_id.clone(), notice));
             }
+        }
+    }
+
+    /// Runs the graph of each fixer node a restack added, and queues the
+    /// notice of one the graph could not run, which the written-notice step
+    /// stores and shows.
+    async fn apply_node_restack_fixers(&mut self, event_batch: &mut AppEventBatch) {
+        for added in std::mem::take(&mut event_batch.node_restack_fixers) {
+            let Err(error) = self.run_expanded_graph(&added.graph_id).await else {
+                continue;
+            };
+            let notice = restack_fix_stalled_wording(&added.node_id, &added.fixer, &error);
+            event_batch.session_workflow_notices_written.push((
+                added.session_id,
+                TranscriptNotice::PullRequest.format(notice),
+            ));
         }
     }
 

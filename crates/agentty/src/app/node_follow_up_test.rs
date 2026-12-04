@@ -483,6 +483,21 @@ fn nothing_happens_unless_local_pushed_and_forge_heads_agree() {
 }
 
 #[test]
+fn a_restack_fix_key_outlives_the_commits_that_replace_other_keys() {
+    // Arrange: a fixer of a restack holds the ledger's key of its new base.
+    let held = ledger(0, &["restack-fix:base", "checks:old"]);
+
+    // Act
+    let plan = plan_node_follow_up(&failing(), &held, &ready());
+
+    // Assert
+    assert_eq!(
+        plan.ledger,
+        ledger(1, &["restack-fix:base", "checks:abc123"])
+    );
+}
+
+#[test]
 fn a_conflict_is_reported_once_and_ignored_while_a_branch_is_missing_from_the_remote() {
     // Arrange
     let attention = ReviewRequestAttention {

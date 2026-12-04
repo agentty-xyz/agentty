@@ -593,6 +593,66 @@ async fn a_paused_graph_is_asked_to_resume_once_without_spending_the_checks() {
     assert_eq!(node_ids(&app).await, [OWNER]);
 }
 
+/// The event a restack sends once its fixer node joined the graph.
+fn restack_fixer_added() -> AppEvent {
+    AppEvent::NodeRestackFixerAdded(crate::app::NodeRestackFixer {
+        fixer: fixer_node_id(&worktree(), 1, 1),
+        graph_id: GRAPH.into(),
+        node_id: OWNER.into(),
+        session_id: crate::domain::session::SessionId::from(SESSION),
+    })
+}
+
+/// The lasting chat messages of the fixture's session.
+async fn stored_notices(app: &App) -> Vec<String> {
+    app.services
+        .db()
+        .sessions()
+        .load_session_messages(SESSION)
+        .await
+        .expect("messages")
+        .into_iter()
+        .map(|message| message.content)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_restack_fixer_runs_its_graph_without_a_notice() {
+    // Arrange
+    let (mut app, _directory, _head) = Box::pin(fixture(0, Driver::Live)).await;
+
+    // Act
+    app.apply_app_events(restack_fixer_added()).await;
+
+    // Assert
+    assert_eq!(stored_notices(&app).await, Vec::<String>::new());
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_restack_fixer_its_graph_cannot_run_is_said() {
+    // Arrange
+    let (mut app, _directory, _head) = Box::pin(fixture(0, Driver::Live)).await;
+    let status = Arc::clone(
+        &app.sessions
+            .session_handles()
+            .get(&crate::domain::session::SessionId::from(SESSION))
+            .expect("handles")
+            .status,
+    );
+    *status.lock().expect("status") = crate::domain::session::Status::Done;
+
+    // Act
+    app.apply_app_events(restack_fixer_added()).await;
+
+    // Assert
+    let notices = stored_notices(&app).await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains(&fixer_node_id(&worktree(), 1, 1)));
+    assert!(notices[0].contains("resume the graph to run it"));
+    stop(&app).await;
+}
+
 #[tokio::test]
 async fn a_full_session_pool_spends_the_attempt_without_a_fixer() {
     // Arrange: with its owner, the graph holds as many unsettled nodes as a

@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::TaskWorktreeId;
+use crate::{EnvId, GraphNode, TaskWorktreeId};
 
 /// What the host knows about one node worktree when it plans restacks.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -252,6 +252,180 @@ pub fn restack_stuck_wording(node: &str, onto_ref: &str) -> String {
         "Could not finish rebasing node \"{node}\" onto {onto_ref}: its branch holds neither its \
          old commit nor one on the new base. Its worktree is kept until the branch is back on one \
          of them."
+    )
+}
+
+/// What every key [`restack_fix_key`] makes starts with.
+pub const RESTACK_FIX_KEY_PREFIX: &str = "restack-fix:";
+
+/// The key a node pull request's follow-up ledger keeps once a fixer node was
+/// asked to resolve the conflicts of the rebase onto `onto_commit`, which
+/// tells a stored restack a fixer works on from one a crash interrupted.
+#[must_use]
+pub fn restack_fix_key(onto_commit: &str) -> String {
+    format!("{RESTACK_FIX_KEY_PREFIX}{onto_commit}")
+}
+
+/// Characters of the worktree identity a fixer node's identity keeps, as the
+/// worktree's branch and directory names do.
+const FIXER_WORKTREE_CHARS: usize = 8;
+
+/// The identity `fix-<worktree8>-<generation>-<attempt>` of the fixer node
+/// for attempt `attempt` of `generation` of the pull request of `worktree`,
+/// where `worktree8` is the first characters of the worktree's identity.
+#[must_use]
+pub fn fixer_node_id(worktree: &TaskWorktreeId, generation: u32, attempt: u32) -> String {
+    format!("{}{generation}-{attempt}", fixer_node_prefix(worktree))
+}
+
+/// Whether `node` is a fixer of `worktree`: a child working in the worktree
+/// whose identity is one [`fixer_node_id`] builds for it.
+#[must_use]
+pub fn is_fixer_node(worktree: &TaskWorktreeId, node: &GraphNode) -> bool {
+    node.parent_id.is_some()
+        && node.env_id == EnvId::TaskWorktree(worktree.clone())
+        && node.id.starts_with(&fixer_node_prefix(worktree))
+}
+
+/// What every fixer identity of `worktree` starts with.
+fn fixer_node_prefix(worktree: &TaskWorktreeId) -> String {
+    let worktree_prefix = worktree
+        .worktree_id
+        .chars()
+        .take(FIXER_WORKTREE_CHARS)
+        .collect::<String>();
+
+    format!("fix-{worktree_prefix}-")
+}
+
+/// What the host knows about a stored restack whose conflicts a fixer node
+/// resolves, which began when the branch was moved onto the new base with the
+/// old changes applied uncommitted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RestackFixFacts {
+    /// Whether the worktree holds uncommitted changes or a Git operation is
+    /// under way.
+    pub is_dirty: bool,
+    /// Whether a file the branch changes since the new base has a line that
+    /// starts with a conflict marker.
+    pub has_conflict_markers: bool,
+    /// Where the fixer node stands in the graph.
+    pub fixer: RestackFixer,
+    /// How the worktree's branch relates to the new base.
+    pub head: RestackFixHead,
+}
+
+/// Where the fixer node of a stored restack stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestackFixer {
+    /// The fixer is not in the node's graph: it never was, or never will be,
+    /// added.
+    Missing,
+    /// The fixer is in the graph and still has to run, or runs.
+    Working,
+    /// The fixer's work is done for now: every node in the worktree has run
+    /// or been given up.
+    Settled,
+}
+
+/// How the branch of a stored restack relates to its new base.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestackFixHead {
+    /// The branch's history does not reach the new base.
+    Away,
+    /// The branch is at the new base: nothing was committed on it.
+    AtBase,
+    /// The branch holds commits on top of the new base.
+    Ahead,
+}
+
+/// How a restack whose conflicts a fixer node resolves goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RestackFixOutcome {
+    /// The fixer still works, or its graph has not run it yet.
+    Wait,
+    /// The fixer left a commit on the new base with no conflict markers:
+    /// clear the stored restack and push the branch.
+    Finish,
+    /// The fixer is gone or left nothing to publish: put the branch back on
+    /// its old commit and restore the old base.
+    Abandon,
+}
+
+/// Decides how the restack `facts` describes goes on.
+///
+/// Waiting holds only while a fixer in the graph has not settled. Once it
+/// has, the restack finishes only for a clean worktree whose branch holds a
+/// commit on the new base and no conflict markers in what it changed;
+/// anything else, as a fixer that failed or was canceled, or one that left
+/// markers, abandons it.
+#[must_use]
+pub fn settle_restack_fix(facts: &RestackFixFacts) -> RestackFixOutcome {
+    match facts.fixer {
+        RestackFixer::Missing => return RestackFixOutcome::Abandon,
+        RestackFixer::Working => return RestackFixOutcome::Wait,
+        RestackFixer::Settled => {}
+    }
+    let is_resolved =
+        !facts.is_dirty && facts.head == RestackFixHead::Ahead && !facts.has_conflict_markers;
+
+    if is_resolved {
+        RestackFixOutcome::Finish
+    } else {
+        RestackFixOutcome::Abandon
+    }
+}
+
+/// What the chat says once the rebase of node `node` onto `onto_ref` stopped
+/// for conflicts in `files` files, and the fixer node `fixer`, attempt
+/// `attempt` of `attempts`, was asked to resolve them.
+#[must_use]
+pub fn restack_fix_started_wording(
+    node: &str,
+    onto_ref: &str,
+    files: usize,
+    fixer: &str,
+    (attempt, attempts): (u32, u32),
+) -> String {
+    let files = if files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{files} files")
+    };
+
+    format!(
+        "Rebasing node \"{node}\" onto {onto_ref} conflicts in {files}: node \"{fixer}\" resolves \
+         them (attempt {attempt} of {attempts})"
+    )
+}
+
+/// What the chat says when the graph could not run the fixer node `fixer`
+/// of node `node`, for `error`.
+#[must_use]
+pub fn restack_fix_stalled_wording(node: &str, fixer: &str, error: &str) -> String {
+    format!(
+        "Node \"{fixer}\" resolves the conflicts of node \"{node}\", but its graph could not run \
+         it: {error}; resume the graph to run it"
+    )
+}
+
+/// What the chat says once the fixer node resolved the conflicts of the
+/// rebase of node `node` onto `onto_ref`.
+#[must_use]
+pub fn restack_fix_finished_wording(node: &str, onto_ref: &str) -> String {
+    format!(
+        "Resolved the conflicts of node \"{node}\" with {onto_ref}; its pull request is updated"
+    )
+}
+
+/// What the chat and the node's record say once the fixer node did not
+/// resolve the conflicts of the rebase of node `node` onto `onto_ref`, and
+/// the branch went back to where it was.
+#[must_use]
+pub fn restack_fix_failed_wording(node: &str, onto_ref: &str) -> String {
+    format!(
+        "Could not rebase node \"{node}\" onto {onto_ref}: its conflicts were not resolved. Its \
+         pull request is left as it is."
     )
 }
 

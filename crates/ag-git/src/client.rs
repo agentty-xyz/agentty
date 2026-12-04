@@ -14,22 +14,22 @@ use super::sync::{
     WorktreeFileContent,
 };
 use super::{
-    abort_rebase, branch_checked_out_elsewhere, branch_tracking_statuses,
+    abort_rebase, apply_commit_uncommitted, branch_checked_out_elsewhere, branch_tracking_statuses,
     check_pre_commit_hook_ready, clean_ignored, commit_all, commit_all_preserving_single_commit,
     commit_messages_since, commit_reaches, create_worktree, current_upstream_reference,
     delete_branch, delete_branch_at, detect_git_info, diff, diff_changed_files, diff_stats,
     fetch_branch_tip, fetch_remote, fetch_tracking_branch, find_git_repo_root, get_ahead_behind,
     get_ref_ahead_behind, has_commits_since, has_merge_conflicts, has_unmerged_paths,
     head_commit_message, head_hash, head_short_hash, in_progress_operation, is_ancestor,
-    is_rebase_in_progress, is_shallow_repository, is_worktree_clean, list_conflicted_files,
-    list_local_commit_titles, list_staged_conflict_marker_files, list_upstream_commit_titles,
-    main_checkout_working_tree, main_repo_root, origin_addresses, prune_worktrees, pull_rebase,
-    push_commit_with_lease, push_current_branch, push_session_branch, read_commit_range, rebase,
-    rebase_continue, rebase_onto_start, rebase_start, ref_hash, remote_branch_exists,
-    remote_branch_head, remote_refusal, remote_url, remove_worktree, repo_url, reword_commits,
-    run_pre_commit_hook, squash_merge, squash_merge_diff, stage_all, sync,
-    tracked_rule_ignored_directories, tracked_worktree_status, tracks_lfs_files, unlock_worktree,
-    worktree_lock, worktree_status,
+    is_rebase_in_progress, is_shallow_repository, is_worktree_clean, list_conflict_marker_files,
+    list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
+    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, origin_addresses,
+    prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch, push_session_branch,
+    read_commit_range, rebase, rebase_continue, rebase_onto_start, rebase_start, ref_hash,
+    remote_branch_exists, remote_branch_head, remote_refusal, remote_url, remove_worktree,
+    repo_url, reset_to_commit, reword_commits, run_pre_commit_hook, squash_merge,
+    squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
+    tracks_lfs_files, unlock_worktree, worktree_lock, worktree_status,
 };
 
 /// Boxed async result used by [`GitClient`] trait methods.
@@ -221,6 +221,52 @@ pub trait GitClient: Send + Sync {
         new_base: String,
         old_base: String,
     ) -> GitFuture<Result<RebaseStepResult, GitError>>;
+
+    /// Applies what `commit` changed since `from_base` to the checked-out
+    /// commit, leaving it uncommitted in the clean worktree of `repo_path`,
+    /// and returns the files whose changes conflict. Both are full object
+    /// IDs, and every commit between them is applied at once, as a
+    /// three-way merge with `from_base` as its base. A conflicting file holds
+    /// Git's conflict markers; nothing is staged, so new files are untracked.
+    ///
+    /// # Errors
+    /// Returns an error, before any change, for a commit that is no full
+    /// object ID and a worktree that is not clean, and when Git cannot merge,
+    /// such as for a commit the repository lacks or a Git older than 2.40.
+    fn apply_commit_uncommitted(
+        &self,
+        repo_path: PathBuf,
+        from_base: String,
+        commit: String,
+    ) -> GitFuture<Result<Vec<String>, GitError>>;
+
+    /// Moves the checked-out branch of `repo_path` to `commit`, a full object
+    /// ID, and discards what the worktree holds beyond it: changes of tracked
+    /// files and files Git does not track, but not ignored files.
+    ///
+    /// # Errors
+    /// Returns an error, before any change, for a commit that is no full
+    /// object ID, and when Git cannot reset or clean the worktree.
+    fn reset_to_commit(
+        &self,
+        repo_path: PathBuf,
+        commit: String,
+    ) -> GitFuture<Result<(), GitError>>;
+
+    /// Lists the files `head` changes since `base`, full object IDs, by
+    /// adding or removing a line that starts with a conflict marker: the
+    /// files in which a resolution left markers. No textconv or external diff
+    /// program runs.
+    ///
+    /// # Errors
+    /// Returns an error for a commit that is no full object ID and when Git
+    /// cannot compare the commits.
+    fn list_conflict_marker_files(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<Vec<String>, GitError>>;
 
     /// Continues an in-progress rebase in `repo_path`.
     ///
@@ -1063,6 +1109,32 @@ impl GitClient for RealGitClient {
 
     fn rebase_continue(&self, repo_path: PathBuf) -> GitFuture<Result<RebaseStepResult, GitError>> {
         Box::pin(async move { rebase_continue(repo_path).await })
+    }
+
+    fn apply_commit_uncommitted(
+        &self,
+        repo_path: PathBuf,
+        from_base: String,
+        commit: String,
+    ) -> GitFuture<Result<Vec<String>, GitError>> {
+        Box::pin(async move { apply_commit_uncommitted(repo_path, from_base, commit).await })
+    }
+
+    fn reset_to_commit(
+        &self,
+        repo_path: PathBuf,
+        commit: String,
+    ) -> GitFuture<Result<(), GitError>> {
+        Box::pin(async move { reset_to_commit(repo_path, commit).await })
+    }
+
+    fn list_conflict_marker_files(
+        &self,
+        repo_path: PathBuf,
+        base: String,
+        head: String,
+    ) -> GitFuture<Result<Vec<String>, GitError>> {
+        Box::pin(async move { list_conflict_marker_files(repo_path, base, head).await })
     }
 
     fn abort_rebase(&self, repo_path: PathBuf) -> GitFuture<Result<(), GitError>> {

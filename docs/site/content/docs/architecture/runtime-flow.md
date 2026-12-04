@@ -521,13 +521,24 @@ onto that branch's fetched tip. Each restack holds the worktree's Env gate for w
 reads the worktree again, stores the restack, rebases with `rebase_onto_start`, and ends
 it at once: a finished rebase makes the run go once more, which pushes the branch under
 the lease of the commit pushed before, so its pull request stays. A rebase that stops
-for conflicts is aborted, the base is put back, and the onto commit goes into the pull
-request's follow-up ledger, so the same move is not tried again; the chat and the record
-say so once. A branch that left a merged base then has its open pull request moved to
-the branch it was rebased onto, once per base commit, and its stack linked again, as the
-same document describes. Startup ends a restack a crash left before it reconciles the
-worktrees, as `recover_restack` decides; a stuck one stays stored, which keeps its
-worktree, and says so once.
+for conflicts is aborted, and, while the pull request is open and fewer than three
+fixers ran for it, handed to a fixer node: the host stores the ledger first, with the
+fixer counted and the key `restack-fix:<onto commit>`, puts the branch on the new base
+with the node's changes applied there uncommitted, conflict markers included
+(`GitClient::apply_commit_uncommitted`), adds the fixer with `expand_graph`, and sends
+`AppEvent::NodeRestackFixerAdded`, whose reducer step runs the graph. The restack stays
+stored and the worktree admits no node but that fixer. Each later run settles it with
+`settle_restack_fix`: it waits while the fixer works, finishes once the worktree is
+clean with a commit on the new base and no conflict markers
+(`list_conflict_marker_files`), and otherwise resets the branch to its old commit,
+restores the old base, and says so. A crash leaves a restack whose fixer is missing,
+which settles as abandoned. Otherwise the base is put back and the onto commit goes into
+the pull request's follow-up ledger, so the same move is not tried again; the chat and
+the record say so once. A branch that left a merged base then has its open pull request
+moved to the branch it was rebased onto, once per base commit, and its stack linked
+again, as the same document describes. Startup ends a restack a crash left before it
+reconciles the worktrees, as `recover_restack` decides; a stuck one stays stored, which
+keeps its worktree, and says so once.
 
 All model-backed tasks use `RunClient` or `SessionRunClient`. Commit hooks, which need
 no model, run through `SessionCommandClient` from `RuntimeConfig::session_commands`

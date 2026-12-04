@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use ag_forge::{ForgeRemote, ReviewRequestState};
 use ag_session::{
     EnvId, ExecutionGraph, ExecutionGraphProgress, NodePullRequest, NodePullRequestNotice,
-    NodePullRequestState, RESTACK_CONFLICT_KEY_PREFIX, RETARGETED_KEY_PREFIX, RestackBase,
-    RestackCause, RestackFacts, RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts,
+    NodePullRequestState, RETARGETED_KEY_PREFIX, RestackBase, RestackCause, RestackFacts,
+    RestackFixOutcome, RestackMerge, RestackPlan, RestackRecovery, RestackRecoveryFacts,
     TaskWorktreeBase, TaskWorktreeId, plan_restacks, recover_restack, restack_conflict_key,
     restack_conflict_wording, restack_stuck_wording, retargeted_key,
 };
@@ -86,17 +86,37 @@ impl SessionManager {
             }
         };
         let mut finished = false;
-        for row in rows.iter().filter(|row| row.restack.is_some()) {
+        for (row, restack) in rows
+            .iter()
+            .filter_map(|row| Some((row, row.restack.clone()?)))
+        {
             let Some(_lease) = write_lease(services, &row.id) else {
                 continue;
             };
-            match Self::settle_restack(services, &row.id).await {
-                Ok(recovery) => finished |= recovery == Some(RestackRecovery::Finish),
+            match Self::settle_stored_restack(services, row, restack).await {
+                Ok(is_finished) => finished |= is_finished,
                 Err(error) => warn!(session_id, %error, "Ending a node branch's restack failed"),
             }
         }
 
         finished
+    }
+
+    /// Settles the stored restack of `row`: a fixer's, as it goes on while the
+    /// fixer works and ends once it settled, or one a crash interrupted, as
+    /// [`recover_restack`] decides. Returns whether it finished.
+    async fn settle_stored_restack(
+        services: &AppServices,
+        row: &TaskWorktreeRow,
+        restack: TaskWorktreeRestack,
+    ) -> Result<bool, SessionError> {
+        if let Some(fix) = Self::restack_fix_of(services, row, restack).await? {
+            let outcome = Self::settle_restack_fix(services, row, &fix).await?;
+
+            return Ok(outcome == RestackFixOutcome::Finish);
+        }
+
+        Ok(Self::settle_restack(services, &row.id).await? == Some(RestackRecovery::Finish))
     }
 
     /// Plans the restacks of `session_id`'s node branches, once the session
@@ -469,11 +489,18 @@ impl SessionManager {
                 None
             }
         };
+        if conflicted_files.is_some() && Self::start_restack_fix(services, plan).await? {
+            // A fixer node resolves the conflicts; the restack stays stored
+            // until it settles.
+            return Ok(false);
+        }
         let recovery = Self::settle_restack(services, &plan.worktree).await?;
         if let Some(files) = conflicted_files
             && recovery == Some(RestackRecovery::Abandon)
         {
-            Self::record_restack_conflict(services, plan, &node_id, files).await?;
+            let wording = restack_conflict_wording(&node_id, &plan.onto_ref, files);
+            Self::record_restack_conflict(services, &plan.worktree, &plan.onto_commit, &wording)
+                .await?;
         }
         let is_finished = recovery == Some(RestackRecovery::Finish);
         if is_finished && plan.cause == RestackCause::BaseMerged {
@@ -723,46 +750,6 @@ impl SessionManager {
 
         Ok(Some(recovery))
     }
-
-    /// Records that the rebase `plan` started stopped for conflicts in
-    /// `files` files: the onto commit in the open pull request's follow-up
-    /// ledger, in place of an earlier conflict's, and the problem on the
-    /// record, which the chat shows once.
-    async fn record_restack_conflict(
-        services: &AppServices,
-        plan: &RestackPlan,
-        node_id: &str,
-        files: usize,
-    ) -> Result<(), SessionError> {
-        let records = services.db().node_pull_requests();
-        if let Some(record) = records.load_node_pull_request(&plan.worktree).await?
-            && record.state == NodePullRequestState::Open
-            && let Some(ledger) = records
-                .load_node_follow_up(&plan.worktree, record.generation)
-                .await?
-        {
-            // A full ledger, or one another write moved first, leaves this
-            // conflict to be tried again, which only repeats the rebase.
-            if let Some(next) = with_latest_key(
-                &ledger,
-                RESTACK_CONFLICT_KEY_PREFIX,
-                &restack_conflict_key(&plan.onto_commit),
-            ) {
-                let _stored = records
-                    .record_node_follow_up(&plan.worktree, record.generation, &ledger, &next)
-                    .await?;
-            } else {
-                warn!("A node's follow-up ledger is full; its conflict is not kept");
-            }
-        }
-
-        report_restack(
-            services,
-            &plan.worktree,
-            &restack_conflict_wording(node_id, &plan.onto_ref, files),
-        )
-        .await
-    }
 }
 
 /// What planning restacks needs about the session: the forge repository,
@@ -839,7 +826,7 @@ async fn recovery_facts(
 
 /// Stores `wording` as the problem of `id`'s latest record unless it is
 /// merged or closed or already holds it, and then says it in the chat.
-async fn report_restack(
+pub(super) async fn report_restack(
     services: &AppServices,
     id: &TaskWorktreeId,
     wording: &str,
@@ -865,7 +852,7 @@ async fn report_restack(
 /// `ledger` with `key`, which starts with `prefix`, in place of any earlier
 /// key that does, since only the latest base is kept; none when the other
 /// keys leave no room, as the ledger keeps every key it holds.
-fn with_latest_key(
+pub(super) fn with_latest_key(
     ledger: &NodeFollowUpLedger,
     prefix: &str,
     key: &str,

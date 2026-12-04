@@ -97,7 +97,7 @@ stateDiagram-v2
 | `NodePullRequestChoice::choose`                                                                | `ag-session`           | Whether a lookup's pull requests are adopted, final, or leave a create to make                           |
 | `reword_plan`, `GitClient::reword_commits`                                                     | `ag-session`, `ag-git` | Which commits of a branch are rebuilt with cleaned messages, and the rebuild in one compare-and-set      |
 | `NodePullRequestText::compose`                                                                 | `ag-session`           | The title and body: host lines, then the cleaned commit message                                          |
-| `node_stacks`, `plan_restacks`, `recover_restack`                                              | `ag-session`           | Which pull requests form a stack, which branches move onto a new base, and how a crash ends one          |
+| `node_stacks`, `plan_restacks`, `recover_restack`, `settle_restack_fix`                        | `ag-session`           | Which pull requests form a stack, which branches move onto a new base, and how a crash ends one          |
 | `plan_node_follow_up`, `fixer_node`                                                            | `agentty`              | What the host does about a pull request's checks, and the fixer node it starts                           |
 | `GitClient::push_commit_with_lease`, `remote_refusal`, `remote_branch_head`                    | `ag-git`               | One exact commit pushed against an explicit expected value, and which remotes qualify                    |
 | `GitClient::is_ancestor`                                                                       | `ag-git`               | Whether a restacked branch's history reaches its new base, for restack recovery                          |
@@ -384,6 +384,11 @@ rebased.
 - `recover_restack` ends a restack a crash interrupted: a rebase under way is abandoned,
   a branch whose history reaches the new base finishes, one still on its old head is
   abandoned, and anything else is stuck and left for the user.
+- `settle_restack_fix` decides how a restack whose conflicts a fixer node resolves goes
+  on: it waits while the fixer is in the graph and unsettled, finishes for a clean
+  worktree whose branch holds a commit on the new base without conflict markers, and
+  otherwise abandons, as it does for a fixer that never joined the graph. While such a
+  restack is stored, nothing is published from the worktree.
 
 After the plans, the run moves each open pull request whose branch left a merged base to
 the branch it is built on now. It reads the pull request's target branch through

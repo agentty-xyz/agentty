@@ -1319,6 +1319,10 @@ pub(in crate::app::session::workflow) fn use_graph(
     graphs
         .expect_progress()
         .returning(move |_| Ok(Some(progress.clone())));
+    let listed = graph.clone();
+    graphs
+        .expect_list_graphs()
+        .returning(move |_| Ok(vec![listed.clone()]));
     graphs
         .expect_load_graph()
         .returning(move |_, _| Ok(Some(graph.clone())));

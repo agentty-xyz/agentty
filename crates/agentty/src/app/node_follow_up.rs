@@ -13,10 +13,11 @@
 
 use ag_forge::{ReviewCheckFailure, ReviewCheckHold, ReviewRequestAttention};
 use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
+pub(crate) use ag_session::fixer_node_id;
 use ag_session::{
     AgentDefinition, EnvId, ExecutionGraphStatus, GraphCompletionGate, GraphContext,
     GraphDependency, GraphExecutionProfile, GraphNode, GraphPostProcessing, GraphWorkspaceAccess,
-    MAX_UNSETTLED_SESSION_NODES, RESTACK_CONFLICT_KEY_PREFIX, TaskWorktreeId,
+    MAX_UNSETTLED_SESSION_NODES, RESTACK_CONFLICT_KEY_PREFIX, RESTACK_FIX_KEY_PREFIX,
 };
 use ag_store::{NODE_FOLLOW_UP_KEY_MAX_CHARS, NODE_FOLLOW_UP_KEYS_MAX, NodeFollowUpLedger};
 
@@ -28,10 +29,6 @@ use crate::app::review_follow_up::{
 /// Most fixer nodes started for one generation of a node's pull request;
 /// checks that still fail after them are not fixed again.
 pub(crate) const MAX_FIX_ATTEMPTS: u32 = 3;
-
-/// Characters of the worktree identity a fixer node's identity keeps, as
-/// the worktree's branch and directory names do.
-const FIXER_WORKTREE_CHARS: usize = 8;
 
 /// One action the host takes about the checks or conflicts of a node's pull
 /// request.
@@ -187,21 +184,11 @@ impl NodeFollowUpFacts<'_> {
     /// Returns why a fixer cannot be added now, if it cannot, for a ledger
     /// that counts `fix_attempt_count` fixers so far.
     pub(crate) fn fixer_hold(&self, fix_attempt_count: u32) -> Option<FixerHold> {
-        let reason = if fix_attempt_count >= MAX_FIX_ATTEMPTS {
-            FixersExhaustedReason::AttemptsUsed
-        } else if !self.worktree_exists {
-            FixersExhaustedReason::WorktreeGone
-        } else if self.graph_status == ExecutionGraphStatus::Cancelled {
-            FixersExhaustedReason::GraphCanceled
-        } else if self.graph_status == ExecutionGraphStatus::Paused {
-            return Some(FixerHold::Paused);
-        } else if self.unsettled_nodes >= MAX_UNSETTLED_SESSION_NODES {
-            FixersExhaustedReason::SessionPoolFull
-        } else {
-            return None;
-        };
-
-        Some(FixerHold::Exhausted(reason))
+        fixer_hold(
+            fix_attempt_count,
+            (self.graph_status, self.unsettled_nodes),
+            self.worktree_exists,
+        )
     }
 
     /// Whether the local branch, the pushed commit, and the forge's head
@@ -210,6 +197,32 @@ impl NodeFollowUpFacts<'_> {
     fn heads_agree(&self, forge_head: &str) -> bool {
         !forge_head.is_empty() && self.local_head == forge_head && self.pushed_head == forge_head
     }
+}
+
+/// Returns why a fixer cannot be added now, if it cannot, for a ledger that
+/// counts `fix_attempt_count` fixers so far, a graph with the given status
+/// and number of nodes still to run or settle in the session, and a worktree
+/// that exists or is gone.
+pub(crate) fn fixer_hold(
+    fix_attempt_count: u32,
+    (graph_status, unsettled_nodes): (ExecutionGraphStatus, usize),
+    worktree_exists: bool,
+) -> Option<FixerHold> {
+    let reason = if fix_attempt_count >= MAX_FIX_ATTEMPTS {
+        FixersExhaustedReason::AttemptsUsed
+    } else if !worktree_exists {
+        FixersExhaustedReason::WorktreeGone
+    } else if graph_status == ExecutionGraphStatus::Cancelled {
+        FixersExhaustedReason::GraphCanceled
+    } else if graph_status == ExecutionGraphStatus::Paused {
+        return Some(FixerHold::Paused);
+    } else if unsettled_nodes >= MAX_UNSETTLED_SESSION_NODES {
+        FixersExhaustedReason::SessionPoolFull
+    } else {
+        return None;
+    };
+
+    Some(FixerHold::Exhausted(reason))
 }
 
 /// The action chosen for a node's pull request, if any, and the ledger the
@@ -502,7 +515,8 @@ fn no_checks_key(head_commit: &str) -> String {
 }
 
 /// Returns the keys of `handled_keys` that still describe `attention`, and
-/// the restack's conflict key, which the restack owns and replaces itself.
+/// the restack's conflict and fix keys, which the restack owns and replaces
+/// itself.
 /// The settled key is among them only while it describes the checks of
 /// `attention` exactly.
 fn retain_current_node_keys(
@@ -524,6 +538,7 @@ fn retain_current_node_keys(
         .iter()
         .filter(|key| {
             key.starts_with(RESTACK_CONFLICT_KEY_PREFIX)
+                || key.starts_with(RESTACK_FIX_KEY_PREFIX)
                 || current.contains(key)
                 || node_keys.contains(key)
                 || settled.as_ref() == Some(key)
@@ -667,19 +682,6 @@ pub(crate) fn fixer_node(spec: &FixerNodeSpec<'_>) -> Result<GraphNode, FixerNod
         parent_id: Some(spec.owner.id.clone()),
         request: spec.request.clone(),
     })
-}
-
-/// The identity `fix-<worktree8>-<generation>-<attempt>` of the fixer
-/// [`fixer_node`] builds for attempt `attempt` of `generation` of the pull
-/// request of `worktree`.
-pub(crate) fn fixer_node_id(worktree: &TaskWorktreeId, generation: u32, attempt: u32) -> String {
-    let worktree_prefix = worktree
-        .worktree_id
-        .chars()
-        .take(FIXER_WORKTREE_CHARS)
-        .collect::<String>();
-
-    format!("fix-{worktree_prefix}-{generation}-{attempt}")
 }
 
 #[cfg(test)]

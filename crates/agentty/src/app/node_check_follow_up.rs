@@ -505,7 +505,7 @@ impl App {
     }
 
     /// Runs the nodes added to graph `graph_id` at its current revision.
-    async fn run_expanded_graph(&mut self, graph_id: &str) -> Result<(), String> {
+    pub(crate) async fn run_expanded_graph(&mut self, graph_id: &str) -> Result<(), String> {
         let expanded = self
             .services
             .db()
