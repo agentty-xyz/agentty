@@ -2000,6 +2000,41 @@ fn bash_environment_drops_credentials() {
 }
 
 #[test]
+/// Withholds the OpenTelemetry exporter's header variables from commands,
+/// whatever their case, and keeps the exporter's other settings.
+fn bash_environment_drops_otlp_exporter_headers() {
+    // Arrange
+    let environment = environment(&[
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example"),
+        ("OTEL_EXPORTER_OTLP_HEADERS", "authorization=value"),
+        ("OTEL_EXPORTER_OTLP_LOGS_HEADERS", "authorization=value"),
+        ("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "authorization=value"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+        ("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "authorization=value"),
+        ("OTEL_SERVICE_NAME", "service"),
+        ("RESPONSE_HEADERS", "kept"),
+        ("otel_exporter_otlp_headers", "authorization=value"),
+    ]);
+
+    // Act
+    let granted = bash_environment(&environment)
+        .into_iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        granted,
+        [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_PROTOCOL",
+            "OTEL_SERVICE_NAME",
+            "RESPONSE_HEADERS"
+        ]
+    );
+}
+
+#[test]
 /// Grants the sandbox's own `TMPDIR` and tool caches in place of the host's.
 fn bash_policies_replace_host_temporary_and_cache_directories() {
     // Arrange

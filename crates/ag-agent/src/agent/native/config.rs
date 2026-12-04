@@ -134,6 +134,12 @@ const CREDENTIAL_SUFFIXES: [&str; 3] = ["_KEY", "DATABASE_URL", "_DSN"];
 /// `bash` as a credential, matched case-insensitively, such as
 /// `NPM_TOKEN` or `CARGO_REGISTRY_TOKEN`.
 const CREDENTIAL_WORDS: [&str; 5] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"];
+/// Start and end of the OpenTelemetry exporter's header variables, withheld
+/// from `bash` as credentials and matched case-insensitively:
+/// `OTEL_EXPORTER_OTLP_HEADERS` and its per-signal forms such as
+/// `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, whose values usually carry an
+/// access key. Other `OTEL_` variables are granted.
+const OTLP_HEADER_AFFIXES: (&str, &str) = ("OTEL_EXPORTER_OTLP_", "HEADERS");
 /// Variables granted to `bash` first, so the harness environment limit never
 /// drops them.
 const PRIORITY_ENVIRONMENT: [&str; 17] = [
@@ -1510,14 +1516,17 @@ fn bash_environment(environment: &BTreeMap<String, String>) -> Vec<(&String, &St
 
 /// Returns whether the variable `name` likely carries a credential, which
 /// commands with network access could send anywhere: tokens, secrets, keys,
-/// passwords, credentials, and connection strings, plus every AWS, GitHub,
-/// and `GitLab` variable, whatever their case.
+/// passwords, credentials, connection strings, and the OpenTelemetry
+/// exporter's headers, plus every AWS, GitHub, and `GitLab` variable,
+/// whatever their case.
 fn is_credential(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
+    let (otlp_header_prefix, otlp_header_suffix) = OTLP_HEADER_AFFIXES;
 
-    CREDENTIAL_PREFIXES
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    (name.starts_with(otlp_header_prefix) && name.ends_with(otlp_header_suffix))
+        || CREDENTIAL_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
         || CREDENTIAL_SUFFIXES
             .iter()
             .any(|suffix| name.ends_with(suffix))
