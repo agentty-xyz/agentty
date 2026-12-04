@@ -1,17 +1,28 @@
 //! OTLP export tests for initialization, endpoint handling, trace, metric,
 //! and event log export, and diagnostics.
 
-use std::future;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::net::TcpListener;
+use std::pin::pin;
+use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use std::{future, io};
 
+use async_trait::async_trait;
 use opentelemetry::global;
 use opentelemetry::logs::Severity;
+use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::{Span as _, Tracer as _, TracerProvider as _};
-use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
-use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
-use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
+use opentelemetry_proto::tonic::collector::logs::v1::{
+    ExportLogsPartialSuccess, ExportLogsServiceRequest, ExportLogsServiceResponse,
+};
+use opentelemetry_proto::tonic::collector::metrics::v1::{
+    ExportMetricsPartialSuccess, ExportMetricsServiceRequest, ExportMetricsServiceResponse,
+};
+use opentelemetry_proto::tonic::collector::trace::v1::{
+    ExportTracePartialSuccess, ExportTraceServiceRequest, ExportTraceServiceResponse,
+};
 use opentelemetry_proto::tonic::common::v1::{KeyValue, any_value};
 use opentelemetry_proto::tonic::logs::v1::SeverityNumber;
 use opentelemetry_proto::tonic::metrics::v1::metric;
@@ -29,13 +40,360 @@ use url::Url;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{CountedExporter, Diagnostics, OtlpError, OtlpExport, Service};
+use super::{
+    CountedExporter, Diagnostics, ExportFailure, ExportFailures, FailureReason, ObservedClient,
+    OtlpError, OtlpExport, Service, Signal, SignalRecorder,
+};
 
 const SERVICE: Service = Service {
     name: "otlp-test",
     user_id: None,
     version: "1.2.3",
 };
+
+fn failure(
+    signal: Signal,
+    reason: FailureReason,
+    count: u64,
+    rejected_items: u64,
+) -> ExportFailure {
+    ExportFailure {
+        count,
+        reason,
+        rejected_items,
+        signal,
+    }
+}
+
+/// Answers one request with a scripted result.
+#[derive(Debug)]
+struct ScriptedClient(Mutex<Option<Result<Response<Bytes>, HttpError>>>);
+
+#[async_trait]
+impl HttpClient for ScriptedClient {
+    async fn send_bytes(&self, _request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+        self.0
+            .lock()
+            .expect("script")
+            .take()
+            .expect("one scripted request")
+    }
+}
+
+/// Sends one request through an [`ObservedClient`] and returns the outcome it
+/// observed. Both test clients answer without suspending.
+fn observed_outcome(
+    signal: Signal,
+    client: impl HttpClient,
+    url: &str,
+) -> Option<(FailureReason, u64)> {
+    let recorder = SignalRecorder::new(&ExportFailures::new(), signal);
+    let client = ObservedClient {
+        client,
+        recorder: recorder.clone(),
+    };
+    let request = Request::post(url).body(Bytes::new()).expect("request");
+    let mut sent = pin!(client.send_bytes(request));
+    let sent = sent.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(sent, Poll::Ready(_)), "the client suspended");
+
+    recorder.observe(None)
+}
+
+fn scripted_outcome(
+    signal: Signal,
+    script: Result<Response<Bytes>, HttpError>,
+) -> Option<(FailureReason, u64)> {
+    observed_outcome(
+        signal,
+        ScriptedClient(Mutex::new(Some(script))),
+        "http://collector.invalid/v1/traces",
+    )
+}
+
+/// Returns the outcome observed for a collector answer.
+fn answered_outcome(signal: Signal, status: u16, body: &[u8]) -> Option<(FailureReason, u64)> {
+    let response = Response::builder()
+        .status(status)
+        .body(Bytes::copy_from_slice(body))
+        .expect("response");
+
+    scripted_outcome(signal, Ok(response))
+}
+
+#[test]
+fn observed_client_classifies_statuses_and_transport_errors_by_kind() {
+    // Arrange
+    let timed_out: HttpError = Box::new(io::Error::from(io::ErrorKind::TimedOut));
+    let reset: HttpError = Box::new(io::Error::from(io::ErrorKind::ConnectionReset));
+    let unknown: HttpError = "http://collector.invalid/private".into();
+
+    // Act
+    let outcomes = [
+        answered_outcome(Signal::Logs, 404, b"private body"),
+        answered_outcome(Signal::Traces, 503, b""),
+        answered_outcome(Signal::Metrics, 301, b""),
+        scripted_outcome(Signal::Traces, Err(timed_out)),
+        scripted_outcome(Signal::Traces, Err(reset)),
+        scripted_outcome(Signal::Traces, Err(unknown)),
+        answered_outcome(Signal::Traces, 200, b""),
+        answered_outcome(Signal::Logs, 202, b"not protobuf"),
+    ];
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            Some((FailureReason::HttpStatus(404), 0)),
+            Some((FailureReason::HttpStatus(503), 0)),
+            Some((FailureReason::HttpStatus(301), 0)),
+            Some((FailureReason::Timeout, 0)),
+            Some((FailureReason::Other, 0)),
+            Some((FailureReason::Other, 0)),
+            None,
+            None,
+        ]
+    );
+}
+
+#[test]
+fn observed_client_reads_only_the_count_of_a_partial_success() {
+    // Arrange
+    let logs = |rejected_log_records, error_message: &str| {
+        ExportLogsServiceResponse {
+            partial_success: Some(ExportLogsPartialSuccess {
+                error_message: error_message.to_string(),
+                rejected_log_records,
+            }),
+        }
+        .encode_to_vec()
+    };
+    let metrics = ExportMetricsServiceResponse {
+        partial_success: Some(ExportMetricsPartialSuccess {
+            error_message: String::new(),
+            rejected_data_points: 5,
+        }),
+    }
+    .encode_to_vec();
+    let traces = ExportTraceServiceResponse {
+        partial_success: Some(ExportTracePartialSuccess {
+            error_message: "private warning".to_string(),
+            rejected_spans: 2,
+        }),
+    }
+    .encode_to_vec();
+    let accepted = ExportTraceServiceResponse {
+        partial_success: None,
+    }
+    .encode_to_vec();
+
+    // Act
+    let outcomes = [
+        answered_outcome(Signal::Logs, 200, &logs(3, "")),
+        answered_outcome(Signal::Logs, 200, &logs(0, "private warning")),
+        answered_outcome(Signal::Logs, 200, &logs(-1, "private warning")),
+        answered_outcome(Signal::Logs, 200, &logs(0, "")),
+        answered_outcome(Signal::Metrics, 200, &metrics),
+        answered_outcome(Signal::Metrics, 200, b"not protobuf"),
+        answered_outcome(Signal::Traces, 200, &traces),
+        answered_outcome(Signal::Traces, 200, &accepted),
+        answered_outcome(Signal::Traces, 200, b"not protobuf"),
+    ];
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            Some((FailureReason::PartialSuccess, 3)),
+            Some((FailureReason::PartialSuccess, 0)),
+            Some((FailureReason::PartialSuccess, 0)),
+            None,
+            Some((FailureReason::PartialSuccess, 5)),
+            None,
+            Some((FailureReason::PartialSuccess, 2)),
+            None,
+            None,
+        ]
+    );
+}
+
+#[test]
+fn observed_client_tells_a_refused_connection_from_a_timeout() {
+    // Arrange
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .expect("client");
+    // A bound listener that never accepts leaves the request unanswered; a
+    // dropped one leaves its port refusing connections.
+    let silent = TcpListener::bind("127.0.0.1:0").expect("silent listener");
+    let silent_url = format!("http://{}/v1/logs", silent.local_addr().expect("address"));
+    let refused_url = {
+        let closed = TcpListener::bind("127.0.0.1:0").expect("closed listener");
+
+        format!("http://{}/v1/logs", closed.local_addr().expect("address"))
+    };
+
+    // Act
+    let refused = observed_outcome(Signal::Logs, client.clone(), &refused_url);
+    let unsupported = observed_outcome(Signal::Logs, client.clone(), "ftp://127.0.0.1/v1/logs");
+    let timed_out = observed_outcome(Signal::Logs, client, &silent_url);
+
+    // Assert
+    assert_eq!(refused, Some((FailureReason::Connection, 0)));
+    assert_eq!(unsupported, Some((FailureReason::Other, 0)));
+    assert_eq!(timed_out, Some((FailureReason::Timeout, 0)));
+}
+
+#[tokio::test]
+async fn rejected_logs_are_recorded_by_signal_and_status_before_shutdown() {
+    // Arrange
+    let server = MockServer::start().await;
+    for signal in ["traces", "metrics"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/{signal}")))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("private body"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let endpoint = format!("{}/v1/traces", server.uri());
+    let export = OtlpExport::start_with_events(Some(&endpoint), SERVICE)
+        .await
+        .expect("start")
+        .expect("enabled");
+    let failures = export.failures();
+    let mut subscription = failures.subscribe();
+    let events = export.events.clone().expect("event provider");
+
+    // Act
+    export
+        .event_log()
+        .expect("event log")
+        .emit("agentty_turn_start", &[]);
+    let mut span = export.provider.tracer("failure-test").start("session.turn");
+    span.end();
+    let flushed = tokio::task::spawn_blocking(move || events.force_flush())
+        .await
+        .expect("flush worker");
+    let before_shutdown = failures.snapshot();
+    let delivered = subscription.try_recv();
+    let warnings = export.shutdown().await;
+
+    // Assert
+    let rejected_logs = failure(Signal::Logs, FailureReason::HttpStatus(404), 1, 0);
+    assert!(flushed.is_err());
+    assert_eq!(before_shutdown, [rejected_logs]);
+    assert_eq!(delivered, Ok(rejected_logs));
+    assert!(subscription.try_recv().is_err());
+    assert_eq!(warnings, 1);
+    assert_eq!(failures.snapshot(), [rejected_logs]);
+    assert_eq!(failures.summary().as_deref(), Some("logs (HTTP 404) ×1"));
+    let reported = format!("{:?} {:?}", failures.snapshot(), failures.summary());
+    for private in [
+        server.address().to_string().as_str(),
+        "127.0.0.1",
+        "http://",
+        "content-type",
+        "private",
+    ] {
+        assert!(!reported.contains(private), "{reported}");
+    }
+}
+
+#[tokio::test]
+async fn partial_success_and_rejected_metrics_are_each_recorded_once() {
+    // Arrange
+    let partial = ExportTraceServiceResponse {
+        partial_success: Some(ExportTracePartialSuccess {
+            error_message: "private warning".to_string(),
+            rejected_spans: 3,
+        }),
+    }
+    .encode_to_vec();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/traces"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(partial))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // A non-retryable rejection keeps one metric request, whose failure also
+    // fails the meter provider's shutdown.
+    Mock::given(method("POST"))
+        .and(path("/v1/metrics"))
+        .respond_with(ResponseTemplate::new(400))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let endpoint = format!("{}/v1/traces", server.uri());
+    let export = OtlpExport::start(Some(&endpoint), SERVICE)
+        .await
+        .expect("start")
+        .expect("enabled");
+    let failures = export.failures();
+
+    // Act
+    export
+        .metrics
+        .as_ref()
+        .expect("meter provider")
+        .meter("failure-test")
+        .u64_counter("requests")
+        .build()
+        .add(1, &[]);
+    let mut span = export.provider.tracer("failure-test").start("session.turn");
+    span.end();
+    let warnings = export.shutdown().await;
+
+    // Assert
+    assert_eq!(warnings, 2);
+    assert_eq!(
+        failures.snapshot(),
+        [
+            failure(Signal::Metrics, FailureReason::HttpStatus(400), 1, 0),
+            failure(Signal::Traces, FailureReason::PartialSuccess, 1, 3),
+        ]
+    );
+    assert_eq!(
+        failures.summary().as_deref(),
+        Some("metrics (HTTP 400) ×1, traces (partial success, 3 rejected) ×1")
+    );
+}
+
+#[tokio::test]
+async fn shutdown_worker_failure_is_recorded_as_an_unclassified_failure() {
+    // Arrange
+    let failures = ExportFailures::new();
+    let stopped = tokio::task::spawn_blocking(|| -> OTelSdkResult {
+        std::panic::resume_unwind(Box::new("private detail"))
+    })
+    .await;
+
+    // Act
+    OtlpExport::record_shutdown(&failures, Signal::Traces, stopped);
+    OtlpExport::record_shutdown(
+        &failures,
+        Signal::Logs,
+        Ok(Err(OTelSdkError::Timeout(Duration::from_secs(3)))),
+    );
+    OtlpExport::record_shutdown(&failures, Signal::Metrics, Ok(Ok(())));
+
+    // Assert
+    assert_eq!(
+        failures.snapshot(),
+        [
+            failure(Signal::Logs, FailureReason::Timeout, 1, 0),
+            failure(Signal::Traces, FailureReason::Other, 1, 0),
+        ]
+    );
+}
 
 #[tokio::test]
 async fn initialization_worker_failure_returns_a_bounded_error() {
@@ -124,10 +482,15 @@ async fn shutdown_exports_protobuf_with_the_service_identity() {
     // Act
     let mut span = export.provider.tracer("export-test").start("session.turn");
     span.end();
+    let failures = export.failures();
+    let mut subscription = failures.subscribe();
     let warnings = export.shutdown().await;
 
     // Assert
     assert_eq!(warnings, 0);
+    assert_eq!(failures.snapshot(), []);
+    assert_eq!(failures.summary(), None);
+    assert!(subscription.try_recv().is_err());
     let requests = server.received_requests().await.expect("requests");
     assert_eq!(requests.len(), 1);
     let payload =
@@ -225,10 +588,20 @@ async fn rejected_exports_are_counted_once_per_export_sharing_the_subscriber() {
         event_log.emit("agentty_turn_start", &[]);
         let mut span = export.provider.tracer("failure-test").start("session.turn");
         span.end();
+        let failures = export.failures();
         let warnings = export.shutdown().await;
 
         // Assert
+        let signal = if rejected == "logs" {
+            Signal::Logs
+        } else {
+            Signal::Traces
+        };
         assert_eq!(warnings, 1, "rejected {rejected} export");
+        assert_eq!(
+            failures.snapshot(),
+            [failure(signal, FailureReason::HttpStatus(400), 1, 0)]
+        );
     }
 }
 
@@ -583,17 +956,25 @@ async fn event_and_metric_shutdown_failures_are_counted() {
         .expect("first metric shutdown");
 
     // Act
+    let failures = export.failures();
     let warnings = export.shutdown().await;
 
     // Assert
     assert_eq!(warnings, 2);
+    assert_eq!(
+        failures.snapshot(),
+        [
+            failure(Signal::Logs, FailureReason::Other, 1, 0),
+            failure(Signal::Metrics, FailureReason::Other, 1, 0),
+        ]
+    );
 }
 
 #[test]
 fn diagnostics_count_sdk_warnings_and_errors_except_export_results() {
     // Arrange
-    let count = Arc::new(AtomicU64::new(0));
-    let subscriber = Registry::default().with(Diagnostics(Arc::clone(&count)));
+    let failures = ExportFailures::new();
+    let subscriber = Registry::default().with(Diagnostics(failures.clone()));
 
     // Act
     tracing::subscriber::with_default(subscriber, || {
@@ -603,10 +984,28 @@ fn diagnostics_count_sdk_warnings_and_errors_except_export_results() {
         tracing::warn!(target: "ag_telemetry", "application warning");
         tracing::warn!(name: "Export.Failed.NonRetryable", target: "opentelemetry_otlp", "counted");
         tracing::error!(name: "BatchSpanProcessor.ExportError", target: "opentelemetry_sdk", "counted");
+        tracing::warn!(name: "HttpLogsClient.PartialSuccess", target: "opentelemetry-otlp", "counted");
+        tracing::warn!(name: "BatchSpanProcessor.SpansDropped", target: "opentelemetry_sdk", "private");
+        tracing::warn!(name: "BatchSpanProcessor.SpansDropped", target: "opentelemetry_sdk", "private");
+        tracing::error!(name: "TracerProvider.GlobalSetFailed", target: "opentelemetry", "private");
+        tracing::warn!(name: "BatchLogProcessor.LogsDropped", target: "opentelemetry_sdk", "private");
+        tracing::error!(name: "MeterProvider.InternalError", target: "opentelemetry_sdk", "private");
+        tracing::error!(name: "PeriodicReader.ExportFailed", target: "opentelemetry_sdk", "private");
+        tracing::error!(name: "PeriodReaderCollectError", target: "opentelemetry_sdk", "private");
+        tracing::error!(name: "InstrumentCreationFailed", target: "opentelemetry_sdk", "private");
     });
 
     // Assert
-    assert_eq!(count.load(Ordering::Relaxed), 2);
+    assert_eq!(failures.unattributed_warnings(), 2);
+    assert_eq!(
+        failures.snapshot(),
+        [
+            failure(Signal::Logs, FailureReason::Other, 1, 0),
+            failure(Signal::Metrics, FailureReason::Other, 4, 0),
+            failure(Signal::Traces, FailureReason::Other, 3, 0),
+        ]
+    );
+    assert!(!format!("{:?}", failures.summary()).contains("private"));
 }
 
 #[tokio::test]
@@ -756,12 +1155,15 @@ impl PushMetricExporter for RecordingExporter {
 #[tokio::test]
 async fn counted_exporter_forwards_every_method_and_counts_only_rejected_exports() {
     // Arrange
-    let failures = Arc::new(AtomicU64::new(0));
+    let failures = ExportFailures::new();
+    let recorder = SignalRecorder::new(&failures, Signal::Metrics);
     let mut exporter = CountedExporter {
         exporter: RecordingExporter::default(),
-        failures: Arc::clone(&failures),
+        recorder: recorder.clone(),
     };
     let resource = Resource::builder_empty().build();
+    // An earlier batch's outcome must not explain a batch that sends nothing.
+    recorder.observe(Some((FailureReason::HttpStatus(500), 0)));
 
     // Act
     let span_results = [
@@ -796,7 +1198,10 @@ async fn counted_exporter_forwards_every_method_and_counts_only_rejected_exports
     );
     assert!(!event_enabled);
     assert_eq!(temporality, Temporality::Delta);
-    assert_eq!(failures.load(Ordering::Relaxed), 3);
+    assert_eq!(
+        failures.snapshot(),
+        [failure(Signal::Metrics, FailureReason::Other, 3, 0)]
+    );
     assert_eq!(
         *exporter.exporter.calls.lock().expect("calls"),
         [

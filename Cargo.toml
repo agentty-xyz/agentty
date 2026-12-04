@@ -60,6 +60,7 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["internal-logs", "metrics", "trace"] }
+opentelemetry-http = { version = "0.33", default-features = false, features = ["reqwest-blocking"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "metrics", "trace"] }
 opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["internal-logs", "metrics", "trace"] }

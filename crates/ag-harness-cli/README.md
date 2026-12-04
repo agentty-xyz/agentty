@@ -199,6 +199,7 @@ Each turn exports an `invoke_agent` trace with `chat <model>` and `execute_tool 
 child spans. Spans carry timings, model and tool identities, finish reasons, and token
 usage; they never contain prompts, model output, or tool content. Authentication headers
 can come from `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS`. Spans
-are flushed when the chat exits; export failures print a warning without failing the
+are flushed when the chat exits; export failures print a warning to standard error that
+names each failed signal and reason, such as `traces (HTTP 503) ×1`, without failing the
 chat. A `/v1/traces` URL also exports content-free request duration and token-usage
 histograms to the sibling `/v1/metrics` URL.
