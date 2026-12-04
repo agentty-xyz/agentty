@@ -464,6 +464,18 @@ fn holds_a_skip_marker(text: &str) -> bool {
     bracketed || trailer
 }
 
+/// The `part`th of `parts` interleaved shares of `items`. A test that checks
+/// a large corpus checks one share, and one test per share covers the whole
+/// corpus, so that no test comes near the slow-test limit however slow the
+/// machine that runs it is.
+fn share_of<T>(
+    items: impl IntoIterator<Item = T>,
+    part: usize,
+    parts: usize,
+) -> impl Iterator<Item = T> {
+    items.into_iter().skip(part).step_by(parts)
+}
+
 /// Each hostile string followed by the next one, so every hostile string
 /// stands once before and once after the junction of a pair.
 fn neighbouring_pairs() -> impl Iterator<Item = (usize, String)> {
@@ -483,10 +495,11 @@ fn cut_offsets(first_chars: usize) -> std::collections::BTreeSet<usize> {
         .collect()
 }
 
-#[test]
-fn cleaning_twice_changes_nothing_for_every_hostile_string_and_pairing() {
-    // Arrange: every hostile string, and every ordered pair of them, joined
-    // directly and across a line break.
+/// Asserts that cleaning twice changes nothing for the `part`th of three
+/// shares of every hostile string, and every ordered pair of them, joined
+/// directly and across a line break.
+fn assert_hostile_pairings_settle(part: usize) {
+    // Arrange
     let mut corpus = HOSTILE.iter().map(ToString::to_string).collect::<Vec<_>>();
     for first in HOSTILE {
         for second in HOSTILE {
@@ -495,20 +508,39 @@ fn cleaning_twice_changes_nothing_for_every_hostile_string_and_pairing() {
         }
     }
 
-    for raw in &corpus {
+    for raw in share_of(&corpus, part, 3) {
         // Act, Assert
         assert_body_settles(raw);
         assert_title_settles(raw);
     }
 }
 
-/// Asserts that every neighbouring pair after `prefix`, cut by the output
-/// bound at and next to its start and its junction, settles. The pairings
-/// and the plain cases cover every other combination; a cut elsewhere in a
-/// string splits it as one of these does.
-fn assert_output_cuts_settle(prefix: &str) {
+#[test]
+fn cleaning_twice_changes_nothing_for_every_hostile_string_and_pairing_part_1() {
+    // Arrange, Act & Assert
+    assert_hostile_pairings_settle(0);
+}
+
+#[test]
+fn cleaning_twice_changes_nothing_for_every_hostile_string_and_pairing_part_2() {
+    // Arrange, Act & Assert
+    assert_hostile_pairings_settle(1);
+}
+
+#[test]
+fn cleaning_twice_changes_nothing_for_every_hostile_string_and_pairing_part_3() {
+    // Arrange, Act & Assert
+    assert_hostile_pairings_settle(2);
+}
+
+/// Asserts that the `part`th of four shares of the neighbouring pairs after
+/// `prefix`, cut by the output bound at and next to the start and the
+/// junction of each, settles. The pairings and the plain cases cover every
+/// other combination; a cut elsewhere in a string splits it as one of these
+/// does.
+fn assert_output_cuts_settle(prefix: &str, part: usize) {
     let mut corpus = std::collections::BTreeSet::new();
-    for (first_chars, pair) in neighbouring_pairs() {
+    for (first_chars, pair) in share_of(neighbouring_pairs(), part, 4) {
         for offset in cut_offsets(first_chars) {
             let filler = "w".repeat(FORGE_MARKDOWN_MAX_CHARS - offset);
             corpus.insert(format!("{prefix}{filler}{pair}"));
@@ -521,15 +553,51 @@ fn assert_output_cuts_settle(prefix: &str) {
 }
 
 #[test]
-fn a_body_cut_at_its_output_bound_leaves_nothing_hostile() {
+fn a_body_cut_at_its_output_bound_leaves_nothing_hostile_part_1() {
     // Arrange, Act, Assert
-    assert_output_cuts_settle("");
+    assert_output_cuts_settle("", 0);
 }
 
 #[test]
-fn a_fenced_body_cut_at_its_output_bound_leaves_nothing_hostile() {
+fn a_body_cut_at_its_output_bound_leaves_nothing_hostile_part_2() {
+    // Arrange, Act, Assert
+    assert_output_cuts_settle("", 1);
+}
+
+#[test]
+fn a_body_cut_at_its_output_bound_leaves_nothing_hostile_part_3() {
+    // Arrange, Act, Assert
+    assert_output_cuts_settle("", 2);
+}
+
+#[test]
+fn a_body_cut_at_its_output_bound_leaves_nothing_hostile_part_4() {
+    // Arrange, Act, Assert
+    assert_output_cuts_settle("", 3);
+}
+
+#[test]
+fn a_fenced_body_cut_at_its_output_bound_leaves_nothing_hostile_part_1() {
     // Arrange, Act, Assert: the closing fence must fit within the bound.
-    assert_output_cuts_settle("```\n");
+    assert_output_cuts_settle("```\n", 0);
+}
+
+#[test]
+fn a_fenced_body_cut_at_its_output_bound_leaves_nothing_hostile_part_2() {
+    // Arrange, Act, Assert: the closing fence must fit within the bound.
+    assert_output_cuts_settle("```\n", 1);
+}
+
+#[test]
+fn a_fenced_body_cut_at_its_output_bound_leaves_nothing_hostile_part_3() {
+    // Arrange, Act, Assert: the closing fence must fit within the bound.
+    assert_output_cuts_settle("```\n", 2);
+}
+
+#[test]
+fn a_fenced_body_cut_at_its_output_bound_leaves_nothing_hostile_part_4() {
+    // Arrange, Act, Assert: the closing fence must fit within the bound.
+    assert_output_cuts_settle("```\n", 3);
 }
 
 #[test]
@@ -708,10 +776,11 @@ fn holds_a_reference(text: &str) -> bool {
     })
 }
 
-#[test]
-fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one() {
-    // Arrange: every sequence of four tokens a reference or an issue URL is
-    // made of, through every cleaner.
+/// Asserts that every sequence of four tokens a reference or an issue URL is
+/// made of, whose first token is in `firsts`, cleans through every cleaner to
+/// a fixed point that holds no reference.
+fn assert_every_reference_combination_settles(firsts: std::ops::Range<usize>) {
+    // Arrange
     const TOKENS: [&str; 10] = [
         "#", "GH-", "@", "1", "https://", "www.", "/issues/", " ", "\n", "x",
     ];
@@ -721,7 +790,7 @@ fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one() {
         ("commit", clean_forge_commit_message),
     ];
     let mut inputs = Vec::new();
-    for first in TOKENS {
+    for first in &TOKENS[firsts] {
         for second in TOKENS {
             for third in TOKENS {
                 for fourth in TOKENS {
@@ -742,6 +811,18 @@ fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one() {
             assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
         }
     }
+}
+
+#[test]
+fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one_part_1() {
+    // Arrange, Act & Assert
+    assert_every_reference_combination_settles(0..5);
+}
+
+#[test]
+fn every_combination_of_reference_tokens_cleans_to_a_fixed_point_without_one_part_2() {
+    // Arrange, Act & Assert
+    assert_every_reference_combination_settles(5..10);
 }
 
 #[test]
@@ -899,7 +980,7 @@ fn double_insertions() -> std::collections::BTreeSet<String> {
 
 /// Asserts that every cleaner cleans each of `inputs` to a fixed point that
 /// holds no reference.
-fn assert_all_settle(inputs: &std::collections::BTreeSet<String>) {
+fn assert_all_settle<'a>(inputs: impl IntoIterator<Item = &'a String>) {
     let cleaners: [(&str, Cleaner); 3] = [
         ("title", clean_forge_title),
         ("markdown", clean_forge_markdown),
@@ -925,15 +1006,34 @@ fn a_fragment_inserted_into_another_cleans_to_a_fixed_point_without_a_reference(
     assert_eq!(inputs.len(), 3_937, "case count");
 }
 
-#[test]
-fn a_scheme_inserted_into_a_joined_issue_url_cleans_to_a_fixed_point_without_one() {
+/// Asserts that the `part`th of three shares of the depth two insertions of
+/// a scheme into a joined issue URL settles.
+fn assert_scheme_insertions_settle(part: usize) {
     // Arrange: depth two, a joining piece and then a scheme inside an issue
     // URL with a scheme and `www.`.
     let inputs = double_insertions();
 
     // Act, Assert
-    assert_all_settle(&inputs);
+    assert_all_settle(share_of(&inputs, part, 3));
     assert_eq!(inputs.len(), 4_949, "case count");
+}
+
+#[test]
+fn a_scheme_inserted_into_a_joined_issue_url_cleans_to_a_fixed_point_without_one_part_1() {
+    // Arrange, Act & Assert
+    assert_scheme_insertions_settle(0);
+}
+
+#[test]
+fn a_scheme_inserted_into_a_joined_issue_url_cleans_to_a_fixed_point_without_one_part_2() {
+    // Arrange, Act & Assert
+    assert_scheme_insertions_settle(1);
+}
+
+#[test]
+fn a_scheme_inserted_into_a_joined_issue_url_cleans_to_a_fixed_point_without_one_part_3() {
+    // Arrange, Act & Assert
+    assert_scheme_insertions_settle(2);
 }
 
 #[test]
@@ -1391,116 +1491,106 @@ fn ci_skip_markers_are_broken_in_any_case_and_through_escapes() {
     assert_rule(&cases);
 }
 
+/// The tokens the rules of GitLab references, skip markers, draft markers, and
+/// quick actions are made of.
+const COMBINATION_TOKENS: [&str; 18] = [
+    "!", "&", "GL-", "@", "_", ".", "1", "[", "]", "skip", "ci", "-checks", ":", " ", "\n",
+    "Draft:", "fixup", "/",
+];
+
 /// Checks that `clean`, the cleaner `name` names, brings every sequence of
-/// four tokens the rules of GitLab references, skip markers, draft markers,
-/// and quick actions are made of to a fixed point holding no hostile marker.
-/// Only the sequences whose first token is in `firsts` are checked, so that
-/// the sequences are split among tests that each stay well under the
-/// slow-test limit.
-fn assert_every_combination_cleans(name: &str, clean: Cleaner, firsts: std::ops::Range<usize>) {
-    // Arrange
-    const TOKENS: [&str; 18] = [
-        "!", "&", "GL-", "@", "_", ".", "1", "[", "]", "skip", "ci", "-checks", ":", " ", "\n",
-        "Draft:", "fixup", "/",
-    ];
-    let mut inputs = Vec::new();
-    for first in &TOKENS[firsts] {
-        for second in TOKENS {
-            for third in TOKENS {
-                for fourth in TOKENS {
-                    inputs.push(format!("{first}{second}{third}{fourth}"));
+/// four tokens that starts with the token at `first` to a fixed point holding
+/// no hostile marker. Each first token is a test of its own, so that no test
+/// comes near the slow-test limit however slow the machine that runs it is.
+fn assert_every_combination_cleans(name: &str, clean: Cleaner, first: usize) {
+    let first = COMBINATION_TOKENS[first];
+    for second in COMBINATION_TOKENS {
+        for third in COMBINATION_TOKENS {
+            for fourth in COMBINATION_TOKENS {
+                // Arrange
+                let raw = format!("{first}{second}{third}{fourth}");
+
+                // Act
+                let once = clean(&raw).unwrap_or_default();
+                let twice = clean(&once).unwrap_or_default();
+
+                // Assert
+                assert_eq!(twice, once, "{name}: {raw:?}");
+                assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
+                assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
+                let subject = once.lines().next().unwrap_or_default();
+                if name != "markdown" {
+                    assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
                 }
+                let quick_action = |line: &str| line.trim_start_matches(' ').starts_with('/');
+                // A title and a subject are no quick action; the body lines
+                // are.
+                let subject_lines = usize::from(name != "markdown");
+                assert!(
+                    !once.lines().skip(subject_lines).any(quick_action),
+                    "{name}: {raw:?} gave {once:?}"
+                );
             }
         }
     }
+}
 
-    // Checking every input takes seconds on one thread, so the inputs are
-    // split across the available cores.
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let chunk_len = inputs.len().div_ceil(threads);
-    std::thread::scope(|scope| {
-        for chunk in inputs.chunks(chunk_len) {
-            scope.spawn(move || {
-                for raw in chunk {
-                    // Act
-                    let once = clean(raw).unwrap_or_default();
-                    let twice = clean(&once).unwrap_or_default();
+/// Defines, in the module `$module`, one test for each first token of
+/// `COMBINATION_TOKENS` that checks `$clean`, the cleaner `$label` names.
+macro_rules! every_combination_tests {
+    ($module:ident, $label:literal, $clean:path) => {
+        mod $module {
+            use super::*;
 
-                    // Assert
-                    assert_eq!(twice, once, "{name}: {raw:?}");
-                    assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
-                    assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
-                    let subject = once.lines().next().unwrap_or_default();
-                    if name != "markdown" {
-                        assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");
-                    }
-                    let quick_action = |line: &str| line.trim_start_matches(' ').starts_with('/');
-                    // A title and a subject are no quick action; the body
-                    // lines are.
-                    let subject_lines = usize::from(name != "markdown");
-                    assert!(
-                        !once.lines().skip(subject_lines).any(quick_action),
-                        "{name}: {raw:?} gave {once:?}"
-                    );
-                }
-            });
+            every_combination_tests! {
+                @each $label, $clean;
+                starting_with_bang = 0,
+                starting_with_ampersand = 1,
+                starting_with_gl_prefix = 2,
+                starting_with_at_sign = 3,
+                starting_with_underscore = 4,
+                starting_with_dot = 5,
+                starting_with_digit = 6,
+                starting_with_open_bracket = 7,
+                starting_with_close_bracket = 8,
+                starting_with_skip = 9,
+                starting_with_ci = 10,
+                starting_with_checks = 11,
+                starting_with_colon = 12,
+                starting_with_space = 13,
+                starting_with_newline = 14,
+                starting_with_draft = 15,
+                starting_with_fixup = 16,
+                starting_with_slash = 17,
+            }
         }
-    });
+    };
+    (@each $label:literal, $clean:path; $($test:ident = $first:literal,)+) => {
+        $(
+            #[test]
+            fn $test() {
+                // Arrange, Act & Assert
+                assert_every_combination_cleans($label, $clean, $first);
+            }
+        )+
+    };
 }
 
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_1() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("title", clean_forge_title, 0..6);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_2() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("title", clean_forge_title, 6..12);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_title_part_3() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("title", clean_forge_title, 12..18);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_1() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("markdown", clean_forge_markdown, 0..6);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_2() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("markdown", clean_forge_markdown, 6..12);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_markdown_part_3() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("markdown", clean_forge_markdown, 12..18);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_1() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("commit", clean_forge_commit_message, 0..6);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_2() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("commit", clean_forge_commit_message, 6..12);
-}
-
-#[test]
-fn every_combination_of_rule_tokens_leaves_no_hostile_marker_in_a_commit_part_3() {
-    // Arrange, Act & Assert
-    assert_every_combination_cleans("commit", clean_forge_commit_message, 12..18);
-}
+every_combination_tests!(
+    every_title_combination_of_rule_tokens_leaves_no_hostile_marker,
+    "title",
+    clean_forge_title
+);
+every_combination_tests!(
+    every_markdown_combination_of_rule_tokens_leaves_no_hostile_marker,
+    "markdown",
+    clean_forge_markdown
+);
+every_combination_tests!(
+    every_commit_combination_of_rule_tokens_leaves_no_hostile_marker,
+    "commit",
+    clean_forge_commit_message
+);
 
 #[test]
 fn leading_markers_stay_within_the_title_bounds() {
