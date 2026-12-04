@@ -659,16 +659,18 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
 
     /// Makes `shown` the confirmed remote of the session's project, at
     /// `confirmed_at`, and confirms it for the session, only while the
-    /// session's recorded addresses still equal `shown`. Returns whether it
-    /// did. In the same transaction, the project's other sessions that hold
-    /// the same addresses unconfirmed are confirmed, and those that hold any
-    /// other addresses and have published nothing take `shown`, see
-    /// [`Self::session_has_published_work`]; a session that published keeps
-    /// its own.
+    /// session's recorded addresses still equal `shown` and the project's
+    /// confirmed remote still equals `expected_project` (`None` for a project
+    /// that has none), so a confirmation made from a stale prompt replaces
+    /// nothing. Returns whether it did. In the same transaction, the
+    /// project's other sessions that hold the same addresses unconfirmed are
+    /// confirmed, and those that hold any other addresses and have published
+    /// nothing take `shown`, see [`Self::session_has_published_work`]; a
+    /// session that published keeps its own.
     async fn confirm_project_remote(
         &self,
         id: &str,
-        shown: &SessionRemote,
+        (shown, expected_project): (&SessionRemote, Option<&SessionRemote>),
         confirmed_at: i64,
     ) -> Result<bool, DbError>;
 
@@ -2444,7 +2446,7 @@ WHERE id = ? AND remote_fetch_url = ? AND remote_push_urls = ?
     async fn confirm_project_remote(
         &self,
         id: &str,
-        shown: &SessionRemote,
+        (shown, expected_project): (&SessionRemote, Option<&SessionRemote>),
         confirmed_at: i64,
     ) -> Result<bool, DbError> {
         let push_urls = join_push_urls(shown);
@@ -2467,22 +2469,16 @@ RETURNING project_id AS "project_id!"
             return Ok(false);
         };
         let project_id = confirmed.project_id;
-        sqlx::query!(
-            r"
-INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT (project_id) DO UPDATE
-SET fetch_url = excluded.fetch_url,
-    push_urls = excluded.push_urls,
-    confirmed_at = excluded.confirmed_at
-",
+        let replaced = crate::project::swap_project_remote(
+            &mut transaction,
             project_id,
-            shown.fetch_url,
-            push_urls,
-            confirmed_at
+            expected_project,
+            (shown, confirmed_at),
         )
-        .execute(&mut *transaction)
         .await?;
+        if !replaced {
+            return Ok(false);
+        }
         spread_project_remote(&mut transaction, (project_id, id), shown, confirmed_at).await?;
         transaction.commit().await?;
 

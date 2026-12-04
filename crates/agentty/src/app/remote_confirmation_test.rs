@@ -17,7 +17,7 @@ use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::remote_confirmation::{
     RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
 };
-use crate::test_support::new_git_test_app;
+use crate::test_support::{new_git_test_app, new_git_test_app_with_pool};
 
 /// The time every confirmation of these tests is stamped with.
 const NOW: i64 = 1_700_000_000;
@@ -83,7 +83,7 @@ async fn confirm_project(db: &AppRepositories, confirming: &str, url: &str) {
     record_unconfirmed(db, confirming, url).await;
     assert!(
         db.sessions()
-            .confirm_project_remote(confirming, &stored(url), NOW)
+            .confirm_project_remote(confirming, (&stored(url), None), NOW)
             .await
             .expect("confirm")
     );
@@ -234,7 +234,7 @@ async fn using_what_was_shown_confirms_it_for_the_session_and_the_project() {
     .await;
 
     // Assert
-    assert!(result.is_ok());
+    assert!(result.expect("store"));
     assert_eq!(
         session_remote_record(&db, "session-a").await.expect("read"),
         SessionRemoteRecord::Recorded(addresses(HOSTILE_URL))
@@ -281,7 +281,7 @@ async fn keeping_the_projects_remote_gives_it_to_the_session_and_leaves_the_proj
     .await;
 
     // Assert
-    assert!(kept.is_ok() && adopted.is_ok());
+    assert!(kept.expect("store") && adopted.expect("store"));
     for id in ["poisoned", "legacy"] {
         assert_eq!(
             session_remote_record(&db, id).await.expect("read"),
@@ -325,8 +325,7 @@ async fn a_choice_made_on_addresses_that_changed_confirms_nothing() {
 
     // Assert
     for result in results {
-        let message = result.expect_err("nothing confirmed").to_string();
-        assert!(message.contains("The remote changed"), "{message}");
+        assert!(!result.expect("store"));
     }
     assert_eq!(
         session_remote_record(&db, "session-a").await.expect("read"),
@@ -339,6 +338,66 @@ async fn a_choice_made_on_addresses_that_changed_confirms_nothing() {
             .expect("read")
             .map(|row| row.remote),
         Some(stored(PROJECT_URL))
+    );
+}
+
+#[tokio::test]
+async fn using_what_was_shown_leaves_a_project_remote_confirmed_since_untouched() {
+    // Arrange
+    let (db, project_id) = database_with_sessions(&["confirming", "session-a"]).await;
+    record_unconfirmed(&db, "session-a", HOSTILE_URL).await;
+    mark_published(&db, "session-a").await;
+    let no_project_remote = remote_question(&db, "session-a", NOW)
+        .await
+        .expect("read")
+        .expect("question");
+    confirm_project(&db, "confirming", PROJECT_URL).await;
+    let project_remote = remote_question(&db, "session-a", NOW)
+        .await
+        .expect("read")
+        .expect("question");
+    let newer_url = "https://example.com/newer/repo.git";
+    assert!(
+        db.projects()
+            .replace_project_remote(
+                project_id,
+                Some(stored(PROJECT_URL)),
+                &stored(newer_url),
+                NOW
+            )
+            .await
+            .expect("replace")
+    );
+
+    // Act
+    let results = [
+        confirm_remote(
+            &db,
+            "session-a",
+            &no_project_remote,
+            (RemoteChoice::UseShown, NOW),
+        )
+        .await,
+        confirm_remote(
+            &db,
+            "session-a",
+            &project_remote,
+            (RemoteChoice::UseShown, NOW),
+        )
+        .await,
+    ];
+
+    // Assert
+    for result in results {
+        assert!(!result.expect("store"));
+    }
+    assert_eq!(
+        db.projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("read")
+            .map(|row| row.remote),
+        Some(stored(newer_url))
     );
 }
 
@@ -458,7 +517,7 @@ async fn staying_keeps_the_prompt_and_cancelling_restores_the_view_without_the_a
 }
 
 #[tokio::test]
-async fn a_choice_that_no_longer_holds_shows_why_and_runs_nothing() {
+async fn a_choice_made_on_a_stale_prompt_opens_it_again_with_the_current_addresses() {
     // Arrange
     let (mut app, _directory) = new_git_test_app().await;
     let session_id = unconfirmed_session(&mut app).await;
@@ -476,8 +535,181 @@ async fn a_choice_that_no_longer_holds_shows_why_and_runs_nothing() {
     // Assert
     assert!(matches!(
         &app.mode,
+        AppMode::RemoteConfirmation { confirmation, restore_view }
+            if confirmation.session_id == session_id.as_str()
+                && confirmation.shown == Some(addresses(HOSTILE_URL))
+                && confirmation.then == RemoteConfirmedAction::Sync
+                && confirmation.notice.is_some_and(|notice| notice.contains("The remote changed"))
+                && confirmation.focus() == 1
+                && restore_view.scroll_offset == Some(3)
+    ));
+    assert_eq!(
+        session_remote_record(app.services.db(), &session_id)
+            .await
+            .expect("read"),
+        SessionRemoteRecord::Unconfirmed(addresses(HOSTILE_URL))
+    );
+}
+
+#[tokio::test]
+async fn a_choice_made_after_the_project_remote_changed_confirms_nothing_and_asks_again() {
+    // Arrange
+    let (mut app, _directory) = new_git_test_app().await;
+    let session_id = unconfirmed_session(&mut app).await;
+    mark_published(app.services.db(), &session_id).await;
+    let confirming = app.create_session().await.expect("session");
+    let confirmed_at = app.remote_confirmation_time();
+    let first = remote_question(app.services.db(), &session_id, confirmed_at)
+        .await
+        .expect("read")
+        .expect("question");
+    confirm_project(app.services.db(), &confirming, PROJECT_URL).await;
+
+    // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Choose(RemoteChoice::UseShown),
+        Box::new(RemoteConfirmation::new(
+            SessionId::from(session_id.as_str()),
+            (first.shown, first.project),
+            first.can_keep_project,
+            RemoteConfirmedAction::Sync,
+        )),
+        restore_view(&session_id),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        &app.mode,
+        AppMode::RemoteConfirmation { confirmation, .. }
+            if confirmation.shown == Some(addresses(HOSTILE_URL))
+                && confirmation.project == Some(addresses(PROJECT_URL))
+                && !confirmation.can_keep_project
+                && confirmation.notice.is_some()
+    ));
+    assert_eq!(
+        session_remote_record(app.services.db(), &session_id)
+            .await
+            .expect("read"),
+        SessionRemoteRecord::Unconfirmed(addresses(HOSTILE_URL))
+    );
+}
+
+#[tokio::test]
+async fn a_choice_that_no_longer_holds_and_leaves_nothing_to_ask_shows_why() {
+    // Arrange
+    let (mut app, _directory) = new_git_test_app().await;
+    let session_id = unconfirmed_session(&mut app).await;
+    let confirmed_at = app.remote_confirmation_time();
+    app.services
+        .db()
+        .sessions()
+        .confirm_session_remote(&session_id, &stored(HOSTILE_URL), confirmed_at)
+        .await
+        .expect("confirm");
+    let mut stale = prompt(&session_id, RemoteConfirmedAction::Sync);
+    stale.shown = Some(addresses("https://example.com/other/repo.git"));
+
+    // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Choose(RemoteChoice::UseShown),
+        stale,
+        restore_view(&session_id),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        &app.mode,
         AppMode::ViewInfoPopup { title, message, .. }
             if title == "Remote not confirmed" && message.contains("The remote changed")
+    ));
+}
+
+#[tokio::test]
+async fn a_choice_made_after_the_shown_addresses_were_confirmed_elsewhere_goes_on() {
+    // Arrange
+    let (mut app, _directory) = new_git_test_app().await;
+    let session_id = unconfirmed_session(&mut app).await;
+    let confirming = app.create_session().await.expect("session");
+    confirm_project(app.services.db(), &confirming, HOSTILE_URL).await;
+    let mut stale = prompt(&session_id, RemoteConfirmedAction::Sync);
+    stale.project = None;
+
+    // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Choose(RemoteChoice::UseShown),
+        stale,
+        restore_view(&session_id),
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        session_remote_record(app.services.db(), &session_id)
+            .await
+            .expect("read"),
+        SessionRemoteRecord::Recorded(addresses(HOSTILE_URL))
+    );
+    let output = app
+        .services
+        .db()
+        .sessions()
+        .load_session_messages(&session_id)
+        .await
+        .expect("transcript");
+    assert!(
+        output
+            .iter()
+            .any(|message| message.content.contains("[Sync Error]")),
+        "the held-back sync ran and its refusal is in the transcript"
+    );
+    assert!(matches!(app.mode, AppMode::View { .. }));
+}
+
+#[tokio::test]
+async fn a_choice_that_cannot_be_asked_again_shows_the_error() {
+    // Arrange
+    let (mut app, _directory, pool) = new_git_test_app_with_pool().await;
+    let session_id = unconfirmed_session(&mut app).await;
+    pool.close().await;
+
+    // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Choose(RemoteChoice::KeepProject),
+        prompt(&session_id, RemoteConfirmedAction::Sync),
+        restore_view(&session_id),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        &app.mode,
+        AppMode::ViewInfoPopup { title, message, .. }
+            if title == "Remote not confirmed" && !message.contains("The remote changed")
+    ));
+}
+
+#[tokio::test]
+async fn a_choice_that_cannot_be_written_shows_the_error_and_runs_nothing() {
+    // Arrange
+    let (mut app, _directory, pool) = new_git_test_app_with_pool().await;
+    let session_id = unconfirmed_session(&mut app).await;
+    pool.close().await;
+
+    // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Choose(RemoteChoice::UseShown),
+        prompt(&session_id, RemoteConfirmedAction::Sync),
+        restore_view(&session_id),
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(
+        &app.mode,
+        AppMode::ViewInfoPopup { title, message, .. }
+            if title == "Remote not confirmed" && !message.contains("The remote changed")
     ));
 }
 

@@ -26,6 +26,11 @@ use crate::presentation::remote_confirmation::{
 pub(crate) const CONFIRM_ON_THE_HOST: &str =
     "Confirm this project's remote in Agentty on the host first";
 
+/// What a prompt that opens again says first: the remote changed while the
+/// earlier prompt was open, and nothing was confirmed.
+const CHANGED_NOTICE: &str = "The remote changed while the question was open; nothing was \
+                              confirmed. These are the current addresses.";
+
 /// What the host has to ask the user before the session publishes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemoteQuestion {
@@ -94,22 +99,30 @@ pub(crate) async fn remote_question(
 
 /// Applies the user's `choice` for `session_id` against what the prompt
 /// showed: the confirmation holds only while the session's addresses and the
-/// project's remote are still the ones shown.
+/// project's remote are still the ones shown. Returns whether it held;
+/// when it did not, nothing was confirmed.
 ///
 /// # Errors
-/// Returns an error when the store cannot be written, or the addresses
-/// changed since the prompt showed them.
+/// Returns an error when the store cannot be written.
 pub(crate) async fn confirm_remote(
     db: &AppRepositories,
     session_id: &str,
     question: &RemoteQuestion,
     (choice, confirmed_at): (RemoteChoice, i64),
-) -> Result<(), SessionError> {
+) -> Result<bool, SessionError> {
     let sessions = db.sessions();
-    let done = match (choice, &question.shown, &question.project) {
-        (RemoteChoice::UseShown, Some(shown), _) => {
+
+    Ok(match (choice, &question.shown, &question.project) {
+        (RemoteChoice::UseShown, Some(shown), project) => {
             sessions
-                .confirm_project_remote(session_id, &stored_addresses(shown), confirmed_at)
+                .confirm_project_remote(
+                    session_id,
+                    (
+                        &stored_addresses(shown),
+                        project.as_ref().map(stored_addresses).as_ref(),
+                    ),
+                    confirmed_at,
+                )
                 .await?
         }
         (RemoteChoice::KeepProject, shown, Some(project)) if question.can_keep_project => {
@@ -123,12 +136,7 @@ pub(crate) async fn confirm_remote(
                 .await?
         }
         _ => false,
-    };
-    if done {
-        return Ok(());
-    }
-
-    Err(changed_while_open())
+    })
 }
 
 /// The refusal for a confirmation whose addresses changed since the prompt
@@ -167,16 +175,11 @@ impl App {
         else {
             return true;
         };
-        let RemoteQuestion {
-            can_keep_project,
-            project,
-            shown,
-        } = question;
         self.mode = AppMode::RemoteConfirmation {
             confirmation: Box::new(RemoteConfirmation::new(
                 SessionId::from(session_id),
-                (shown, project),
-                can_keep_project,
+                (question.shown, question.project),
+                question.can_keep_project,
                 then,
             )),
             restore_view: restore_view.clone(),
@@ -236,20 +239,87 @@ impl App {
             (choice, confirmed_at),
         )
         .await;
-        if let Err(error) = confirmed {
-            self.mode = AppMode::ViewInfoPopup {
-                is_loading: false,
-                loading_label: String::new(),
-                message: error.to_string(),
-                restore_view,
-                title: "Remote not confirmed".to_string(),
-            };
+        match confirmed {
+            Ok(true) => {}
+            Ok(false) => {
+                self.ask_again_after_remote_changed(restore_view, confirmation)
+                    .await;
 
-            return;
+                return;
+            }
+            Err(error) => {
+                self.show_remote_not_confirmed(restore_view, error.to_string());
+
+                return;
+            }
         }
         self.mode = restore_view.clone().into_view_mode();
         self.resume_after_remote_confirmation(restore_view, &session_id, confirmation.then)
             .await;
+    }
+
+    /// Opens the prompt again with the addresses the store holds now, after a
+    /// choice found that they are not the ones the prompt showed, keeping the
+    /// action it holds back. When nothing is left to ask, the action goes on if
+    /// the session is confirmed for the addresses the prompt showed, as when
+    /// another terminal confirmed them; otherwise this says why nothing was
+    /// confirmed.
+    async fn ask_again_after_remote_changed(
+        &mut self,
+        restore_view: ConfirmationViewMode,
+        confirmation: Box<RemoteConfirmation>,
+    ) {
+        let confirmed_at = self.remote_confirmation_time();
+        let session_id = confirmation.session_id.to_string();
+        let question = match remote_question(self.services.db(), &session_id, confirmed_at).await {
+            Ok(Some(question)) => question,
+            Ok(None) => {
+                let record = session_remote_record(self.services.db(), &session_id).await;
+                if matches!(record, Ok(SessionRemoteRecord::Recorded(ref confirmed))
+                    if Some(confirmed) == confirmation.shown.as_ref())
+                {
+                    self.mode = restore_view.clone().into_view_mode();
+                    self.resume_after_remote_confirmation(
+                        restore_view,
+                        &session_id,
+                        confirmation.then,
+                    )
+                    .await;
+                } else {
+                    self.show_remote_not_confirmed(restore_view, changed_while_open().to_string());
+                }
+
+                return;
+            }
+            Err(error) => {
+                self.show_remote_not_confirmed(restore_view, error.to_string());
+
+                return;
+            }
+        };
+        self.mode = AppMode::RemoteConfirmation {
+            confirmation: Box::new(
+                RemoteConfirmation::new(
+                    confirmation.session_id.clone(),
+                    (question.shown, question.project),
+                    question.can_keep_project,
+                    confirmation.then.clone(),
+                )
+                .with_notice(CHANGED_NOTICE),
+            ),
+            restore_view,
+        };
+    }
+
+    /// Says why nothing was confirmed.
+    fn show_remote_not_confirmed(&mut self, restore_view: ConfirmationViewMode, message: String) {
+        self.mode = AppMode::ViewInfoPopup {
+            is_loading: false,
+            loading_label: String::new(),
+            message,
+            restore_view,
+            title: "Remote not confirmed".to_string(),
+        };
     }
 
     /// Goes on with the action the prompt held back for `session_id`.

@@ -44,6 +44,10 @@ impl<'a> RemoteConfirmationOverlay<'a> {
         let text = Style::default().fg(palette::text());
         let muted = Style::default().fg(palette::text_muted());
         let warning = Style::default().fg(palette::warning());
+        if let Some(notice) = confirmation.notice {
+            paragraphs.push((notice.to_string(), warning));
+            paragraphs.push((String::new(), text));
+        }
         match (&confirmation.shown, &confirmation.project) {
             (Some(shown), project) => {
                 paragraphs.push((
