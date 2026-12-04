@@ -6,8 +6,9 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::model::{
-    CompletionMetadata, Delivery, ErrorClass, JsonSchemaFormat, ModelError, ModelErrorType,
-    ModelMessage, ModelRequest, ReasoningEffort, ensure_unique_tool_call_ids,
+    CompletionMetadata, CompletionUsage, Delivery, DiscardedResponse, ErrorClass, JsonSchemaFormat,
+    ModelError, ModelErrorType, ModelMessage, ModelRequest, ReasoningEffort,
+    ensure_unique_tool_call_ids,
 };
 use crate::schema::{OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
@@ -287,6 +288,99 @@ fn metadata_records_a_delivery_and_reads_none_where_it_was_not_measured() {
         serde_json::to_value(&unmeasured).expect("metadata encodes"),
         recorded_before
     );
+}
+
+#[test]
+fn metadata_lists_discarded_responses_with_unknown_usage_as_unknown() {
+    // Arrange: one response cut off without usage after 120 characters,
+    // and one its provider failed after reporting usage.
+    let reported = CompletionUsage::default()
+        .with_input_tokens(Some(30))
+        .with_output_tokens(Some(4));
+    let cut_off = DiscardedResponse::new(None, Some(120));
+    let failed = DiscardedResponse::new(Some(reported), Some(0));
+    let metadata = CompletionMetadata::new("stop").with_discarded_responses(vec![cut_off, failed]);
+    let recorded_before = json!({
+        "discarded_usage": [
+            {"cache_hit": null, "cache_miss": null, "input": 30, "output": 4,
+             "reasoning": null, "total": null}
+        ],
+        "finish_reason": "stop",
+        "response_id": null,
+        "response_model": null,
+        "system_fingerprint": null,
+        "usage": null
+    });
+
+    // Act
+    let encoded = serde_json::to_value(&metadata).expect("metadata encodes");
+    let decoded: CompletionMetadata =
+        serde_json::from_value(encoded.clone()).expect("metadata decodes");
+    let earlier: CompletionMetadata =
+        serde_json::from_value(recorded_before.clone()).expect("earlier metadata decodes");
+    let uncounted = CompletionMetadata::new("stop")
+        .with_discarded_responses(vec![DiscardedResponse::new(Some(reported), None)]);
+    let replaced = metadata.clone().with_discarded_usage(vec![reported]);
+
+    // Assert: the response without usage has an entry without counts, and
+    // reads back as unknown.
+    assert_eq!(decoded, metadata);
+    assert_eq!(metadata.discarded_responses(), vec![cut_off, failed]);
+    assert_eq!(cut_off.usage(), None);
+    assert_eq!(cut_off.output_chars(), Some(120));
+    assert_eq!(
+        metadata.discarded_usage(),
+        [CompletionUsage::default(), reported]
+    );
+    assert_eq!(encoded["discarded_output_chars"], json!([120, 0]));
+    assert_eq!(encoded["discarded_usage"][0]["input"], json!(null));
+    assert_eq!(encoded["discarded_usage"][1]["input"], 30);
+    // Metadata recorded before the characters were counted keeps its
+    // usage, and writing it back adds nothing.
+    assert_eq!(
+        earlier.discarded_responses(),
+        vec![DiscardedResponse::new(Some(reported), None)]
+    );
+    assert_eq!(earlier, uncounted);
+    assert_eq!(earlier, replaced);
+    assert_eq!(
+        serde_json::to_value(&earlier).expect("metadata encodes"),
+        recorded_before
+    );
+    assert_eq!(
+        metadata.with_discarded_responses(Vec::new()),
+        CompletionMetadata::new("stop")
+    );
+}
+
+#[test]
+fn a_failure_carries_its_discarded_responses_beside_its_own_metadata() {
+    // Arrange
+    let cut_off = DiscardedResponse::new(None, Some(9));
+    let usage = CompletionUsage::default().with_input_tokens(Some(7));
+    let answered = CompletionMetadata::new("error").with_usage(Some(usage));
+
+    // Act
+    let unanswered = ModelError::RepetitiveOutput.with_discarded(vec![cut_off]);
+    let with_response = ModelError::InvalidResponse
+        .with_metadata(answered)
+        .with_discarded(vec![cut_off]);
+    let without_any = ModelError::RepetitiveOutput.with_discarded(Vec::new());
+
+    // Assert: a failure without a response gains metadata for its
+    // discarded responses alone, and keeps its class.
+    let metadata = unanswered.metadata().expect("discarded responses");
+    assert_eq!(metadata.finish_reason(), "error");
+    assert_eq!(metadata.usage(), None);
+    assert_eq!(metadata.discarded_responses(), vec![cut_off]);
+    assert!(matches!(
+        unanswered.root_cause(),
+        ModelError::RepetitiveOutput
+    ));
+    let metadata = with_response.metadata().expect("response metadata");
+    assert_eq!(metadata.usage(), Some(&usage));
+    assert_eq!(metadata.discarded_responses(), vec![cut_off]);
+    assert!(without_any.metadata().is_none());
 }
 
 #[test]

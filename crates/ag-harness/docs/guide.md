@@ -433,7 +433,10 @@ async fn review(
   a value other than those, `1`, and `true`. The value is taken to be US dollars, the
   harness sends no field to ask for it, and a model with prices ignores it, because a
   gateway's figure need not be the whole charge. A run's cost needs every one of its
-  requests to have one.
+  requests to have one. A cost prices reported tokens only: a response without usage,
+  such as one cut off inside its stream, is counted in `Usage::unreported_requests` and
+  `ModelRequestActivity::unreported_responses`, never as zero tokens, and the cost is a
+  lower bound while that count is not zero.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a
@@ -1033,9 +1036,12 @@ inside a stream, such as an `error` with code `504` or an `overloaded_error`, is
 as the status it stands for even after output streamed: the failed response is
 discarded, so none of its tool calls run and nothing of it enters history, its streamed
 reasoning and message items complete before the `Retrying` event, and the usage it
-reported counts toward the request that was sent again. `with_retried` turns a kind off;
-other builder methods set the attempts, delays, caps, and `Jitter`. A spent quota and a
-timed-out request are never retried, and cancelling a run stops a pending wait.
+reported counts toward the request that was sent again. A response that reported no
+usage after its output started, whether sent again or cut off for good, is kept in the
+request's `CompletionMetadata::discarded_responses` with the characters it had streamed
+and counts as unreported. `with_retried` turns a kind off; other builder methods set the
+attempts, delays, caps, and `Jitter`. A spent quota and a timed-out request are never
+retried, and cancelling a run stops a pending wait.
 
 A `429` that reports no spent quota is waited out on its own budget: each retry waits
 until the reset the response reports (`Retry-After`, a rate-limit reset header, or the

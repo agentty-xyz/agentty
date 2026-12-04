@@ -363,6 +363,37 @@ impl HttpTransport {
         }
     }
 
+    /// Decides as [`Self::retry_stream`] does whether to send `request`
+    /// again after `failure` ended its stream, which had streamed
+    /// `output_chars` characters of output, none of it `before_output`, and
+    /// keeps the response it ended in `discarded` when the provider may
+    /// have charged for it and nothing else will say so.
+    ///
+    /// A response sent again is kept when its provider reported usage with
+    /// the failure, or when its output had started, with unknown usage. So
+    /// is the response of a failure that ends the call, when its output had
+    /// started and it reported no usage, such as a stream that dropped
+    /// after content or was stopped for repeating itself; one that reported
+    /// usage keeps it in the failure's own metadata instead.
+    pub(crate) async fn discard_stream(
+        &self,
+        request: &ProviderRequest,
+        failure: &TransportError,
+        (before_output, output_chars): (bool, u64),
+        discarded: &mut Vec<model::DiscardedResponse>,
+        retries: &mut RetryCount,
+    ) -> bool {
+        let sent_again = self
+            .retry_stream(request, failure, before_output, retries)
+            .await;
+        let usage = failure.discarded_usage();
+        if (sent_again && usage.is_some()) || (usage.is_none() && output_chars > 0) {
+            discarded.push(model::DiscardedResponse::new(usage, Some(output_chars)));
+        }
+
+        sent_again
+    }
+
     /// Records, once `started` holds, when the output of the response to
     /// the latest attempt of the call counted by `retries` started: the
     /// time since that attempt was sent, kept from the first report on.

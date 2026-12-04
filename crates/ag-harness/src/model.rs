@@ -31,7 +31,7 @@ use std::time::Duration;
     feature = "providers-openai"
 ))]
 use ag_router::ModelMessage as RoutedMessage;
-pub use ag_router::{CompletionMetadata, CompletionUsage};
+pub use ag_router::{CompletionMetadata, CompletionUsage, DiscardedResponse};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;

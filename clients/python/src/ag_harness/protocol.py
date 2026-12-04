@@ -552,6 +552,15 @@ class Cost(TypedDict):
     overflows: a cost beyond `u64::MAX` micro-USD saturates at it. A sum of
     costs priced from different sources is [`PricingSource::Mixed`].
 
+    A cost prices reported tokens only. A response whose provider reported
+    no usage, such as one cut off inside its stream and discarded, adds
+    nothing to it although the provider may have charged for it, so the cost
+    of usage whose [`Usage::unreported_requests`] is not zero is incomplete:
+    a lower bound. A run reports that count beside its cost
+    ([`crate::RunOutcome::usage`]), a session beside its total
+    ([`UsageTotals::usage`]), and one request as
+    [`ModelRequestActivity::unreported_responses`].
+
     A model without [`Pricing`], such as a host model nobody priced, an
     OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
     requests are not metered, has no cost: `Option<Cost>` is `None` there.
@@ -1110,9 +1119,16 @@ class Usage(TypedDict):
     that is zero: a zero `reasoning` alone does not say that no reasoning
     tokens were used. A failed request counts like an answered one when its
     provider reported usage with the failure, such as a response cut off at
-    its output-token limit. A request that failed without a provider
-    response, such as one rejected as exceeding the context window, and a
-    request in flight when the run was cancelled, are not counted.
+    its output-token limit. Each discarded response to a request
+    ([`crate::model::CompletionMetadata::discarded_responses`]) counts like
+    a request of its own: with the usage it reported, or in both unreported
+    counts when it reported none, such as a stream that dropped or was
+    stopped for repeating itself after its output started. A
+    [`crate::Cost`] of usage with unreported requests leaves their charge
+    out, so it is a lower bound too. A request that failed without a
+    provider response, such as one rejected as exceeding the context
+    window, and a request in flight when the run was cancelled, are not
+    counted.
     """
 
     input: int
@@ -1137,7 +1153,10 @@ class Usage(TypedDict):
     """
 
     unreported_requests: int
-    """Model requests whose provider reported no input or output count."""
+    """Model requests, and discarded responses to them, whose provider
+    reported no input or output count. While it is not zero, the token
+    totals and the cost of this usage are lower bounds.
+    """
 
     reasoning_unreported_requests: NotRequired[int]
     """Model requests whose provider reported no reasoning count, which

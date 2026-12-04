@@ -1142,6 +1142,94 @@ async fn a_run_on_a_gateway_model_without_a_list_price_reports_the_cost_its_endp
     assert_eq!(summary["answer"], "Charged.");
     assert_eq!(summary["cost"]["charge_micro_usd"], 860, "{summary}");
     assert_eq!(summary["cost"]["upper_bound"], false);
+    // The turn's response reported its usage; only the request that titled
+    // the session reported none, which leaves the cost incomplete.
+    assert_eq!(summary["requests"][0]["unreported_responses"], 0);
+    assert_eq!(summary["cost"]["incomplete"], true, "{summary}");
+    assert_eq!(summary["cost"]["unreported_requests"], 1, "{summary}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_response_cut_off_inside_its_stream_is_listed_and_leaves_the_cost_incomplete()
+-> TestResult {
+    // Arrange: the turn's first response streams an answer that repeats
+    // itself and is stopped before its provider reported usage; the second
+    // answers with usage.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    let chunk = |text: &str| {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"content": text}}]});
+
+        format!("data: {chunk}\n\n")
+    };
+    let mut repeating = chunk(r#"{"answer":"Done.\n\n"#);
+    repeating.push_str(&chunk(r"\n.\n").repeat(2_000));
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Loop once"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(repeating, "text/event-stream"))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Loop once",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert: the stopped response is listed for its request with unknown
+    // usage, never as zero, and the run's cost says it is incomplete.
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["answer"], "Done.");
+    let requests = summary["requests"].as_array().expect("requests");
+    let turn: Vec<_> = requests
+        .iter()
+        .filter(|request| request["purpose"] == "Turn")
+        .collect();
+    assert_eq!(turn.len(), 2, "{summary}");
+    assert_eq!(turn[0]["rejected_output"], true, "{summary}");
+    assert_eq!(turn[0]["unreported_responses"], 1, "{summary}");
+    assert_eq!(turn[0]["tokens"]["input"], Value::Null, "{summary}");
+    let discarded = turn[0]["discarded_responses"]
+        .as_array()
+        .expect("discarded responses");
+    assert_eq!(discarded.len(), 1, "{summary}");
+    assert_eq!(discarded[0]["input"], Value::Null, "{summary}");
+    assert_eq!(discarded[0]["output"], Value::Null, "{summary}");
+    assert!(
+        discarded[0]["output_chars"]
+            .as_u64()
+            .is_some_and(|chars| chars > 20),
+        "{summary}"
+    );
+    assert_eq!(turn[1]["unreported_responses"], 0, "{summary}");
+    assert_eq!(turn[1]["discarded_responses"], json!([]), "{summary}");
+    assert_eq!(turn[1]["tokens"]["input"], 30, "{summary}");
+    assert_eq!(summary["cost"]["incomplete"], true, "{summary}");
+    assert!(
+        summary["cost"]["unreported_requests"]
+            .as_u64()
+            .is_some_and(|unreported| unreported >= 1),
+        "{summary}"
+    );
 
     Ok(())
 }

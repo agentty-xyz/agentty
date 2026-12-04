@@ -428,7 +428,10 @@ pub struct RunOutcome {
     /// requests such as a summary model, has no
     /// [`crate::catalog::Pricing`]. Once an endpoint reported what it
     /// charged for any request, it is `None` only when a request has no
-    /// cost.
+    /// cost. It is incomplete, a lower bound, while
+    /// [`Usage::unreported_requests`] of [`Self::usage`] is not zero: a
+    /// response that reported no usage, such as one cut off inside its
+    /// stream, adds nothing to it.
     pub cost: Option<Cost>,
     /// Files the run's `write` tool calls targeted, in order, with each
     /// write's status: applied, failed, or never acknowledged.
@@ -568,9 +571,16 @@ impl fmt::Debug for Unsettled {
 /// that is zero: a zero `reasoning` alone does not say that no reasoning
 /// tokens were used. A failed request counts like an answered one when its
 /// provider reported usage with the failure, such as a response cut off at
-/// its output-token limit. A request that failed without a provider
-/// response, such as one rejected as exceeding the context window, and a
-/// request in flight when the run was cancelled, are not counted.
+/// its output-token limit. Each discarded response to a request
+/// ([`crate::model::CompletionMetadata::discarded_responses`]) counts like
+/// a request of its own: with the usage it reported, or in both unreported
+/// counts when it reported none, such as a stream that dropped or was
+/// stopped for repeating itself after its output started. A
+/// [`crate::Cost`] of usage with unreported requests leaves their charge
+/// out, so it is a lower bound too. A request that failed without a
+/// provider response, such as one rejected as exceeding the context
+/// window, and a request in flight when the run was cancelled, are not
+/// counted.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Usage {
@@ -588,7 +598,9 @@ pub struct Usage {
     /// Reasoning tokens of the requests whose provider reported them; the
     /// whole count only when `reasoning_unreported_requests` is zero.
     pub reasoning: u64,
-    /// Model requests whose provider reported no input or output count.
+    /// Model requests, and discarded responses to them, whose provider
+    /// reported no input or output count. While it is not zero, the token
+    /// totals and the cost of this usage are lower bounds.
     pub unreported_requests: u32,
     /// Model requests whose provider reported no reasoning count, which
     /// leaves `reasoning` unknown; of the built-in protocols Anthropic
@@ -615,13 +627,12 @@ impl Usage {
     }
 
     /// Converts the usage of one request answered with `completion`: what
-    /// its provider reported for that response and for each earlier
-    /// response to the request that failed inside its stream and was
-    /// discarded and sent again. A response without usage counts as
-    /// unreported, so its charge is unknown whatever the discarded ones
-    /// reported. Only a request that failed in the end without a response of
-    /// its own, whose metadata exists for its discarded responses alone,
-    /// counts just those.
+    /// its provider reported for that response and for each response to the
+    /// request that was discarded. A response without usage, discarded or
+    /// not, counts as unreported, so its charge is unknown whatever the
+    /// others reported. Only a request that failed in the end without a
+    /// response of its own, whose metadata exists for its discarded
+    /// responses alone, counts just those.
     pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
         let answered = completion.and_then(CompletionMetadata::usage);
         let discarded = completion.map_or(&[][..], CompletionMetadata::discarded_usage);

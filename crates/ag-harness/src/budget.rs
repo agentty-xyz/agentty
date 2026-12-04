@@ -56,9 +56,9 @@ pub trait BudgetLedger: Send + Sync {
     /// `cost`, or `None` for a model without prices whose endpoint reported
     /// no charge.
     ///
-    /// `actual.unreported_requests` is `1` when the provider reported no
-    /// input or output count, or never answered; the counts it lacks are
-    /// then zero.
+    /// `actual.unreported_requests` is not zero when the provider reported
+    /// no input or output count for the request's response or for a
+    /// discarded one, or never answered; the counts it lacks are then zero.
     fn commit(&self, reservation: Reservation, actual: &Usage, cost: Option<Cost>);
 }
 

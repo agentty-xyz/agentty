@@ -880,6 +880,86 @@ async fn resends_after_output_only_a_failure_the_provider_reported() {
 }
 
 #[tokio::test]
+async fn keeps_a_discarded_response_that_reported_usage_or_had_started_its_output() {
+    // Arrange
+    let transport = instant_transport();
+    let usage = model::CompletionUsage::default().with_input_tokens(Some(7));
+    let failed = |status: Option<reqwest::StatusCode>, usage: Option<model::CompletionUsage>| {
+        TransportError::StreamFailed {
+            code: Some("504".to_string()),
+            kind: None,
+            message: None,
+            status,
+            usage: usage.map(Box::new),
+        }
+    };
+    let transient = Some(reqwest::StatusCode::GATEWAY_TIMEOUT);
+    let unknown = |output_chars| model::DiscardedResponse::new(None, Some(output_chars));
+    // Each failure with whether its output had not started, the characters
+    // it had streamed, whether it is sent again, and the response kept.
+    let cases = [
+        (
+            failed(transient, Some(usage)),
+            (true, 0),
+            true,
+            Some(model::DiscardedResponse::new(Some(usage), Some(0))),
+        ),
+        (failed(transient, None), (true, 0), true, None),
+        (
+            failed(transient, None),
+            (false, 12),
+            true,
+            Some(unknown(12)),
+        ),
+        // A failure that ends the call keeps its usage as its own.
+        (failed(None, Some(usage)), (false, 12), false, None),
+        (failed(None, None), (false, 12), false, Some(unknown(12))),
+        (
+            TransportError::transport(StreamClosed),
+            (false, 5),
+            false,
+            Some(unknown(5)),
+        ),
+        (
+            TransportError::RepetitiveOutput,
+            (false, 9),
+            false,
+            Some(unknown(9)),
+        ),
+        (TransportError::ResponseBodyTooLarge, (true, 0), false, None),
+    ];
+
+    for (failure, streamed, resent, kept) in cases {
+        let observer = Arc::new(RecordingObserver::default());
+        let request = request_to(
+            "http://unused".to_string(),
+            RetryPolicy::default(),
+            &observer,
+        );
+        let mut discarded = Vec::new();
+
+        // Act
+        let sent_again = transport
+            .discard_stream(
+                &request,
+                &failure,
+                streamed,
+                &mut discarded,
+                &mut RetryCount::default(),
+            )
+            .await;
+
+        // Assert
+        assert_eq!(sent_again, resent, "{failure:?}");
+        assert_eq!(
+            discarded,
+            kept.into_iter().collect::<Vec<_>>(),
+            "{failure:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn cancelling_while_waiting_for_a_rate_limit_reset_stops_promptly() {
     // Arrange
     let server = MockServer::start().await;

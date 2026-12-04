@@ -480,6 +480,7 @@ impl core::marker::StructuralPartialEq for ag_router::ChatRequest
 pub struct ag_router::CompletionMetadata
 impl ag_router::CompletionMetadata
 pub fn ag_router::CompletionMetadata::attempts(&self) -> core::option::Option<u32>
+pub fn ag_router::CompletionMetadata::discarded_responses(&self) -> alloc::vec::Vec<ag_router::DiscardedResponse>
 pub fn ag_router::CompletionMetadata::discarded_usage(&self) -> &[ag_router::CompletionUsage]
 pub fn ag_router::CompletionMetadata::finish_reason(&self) -> &str
 pub fn ag_router::CompletionMetadata::new(impl core::convert::Into<alloc::string::String>) -> Self
@@ -490,6 +491,7 @@ pub fn ag_router::CompletionMetadata::system_fingerprint(&self) -> core::option:
 pub fn ag_router::CompletionMetadata::time_to_first_output(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_router::CompletionMetadata::usage(&self) -> core::option::Option<&ag_router::CompletionUsage>
 pub fn ag_router::CompletionMetadata::with_delivery(self, u32, core::time::Duration, core::option::Option<core::time::Duration>) -> Self
+pub fn ag_router::CompletionMetadata::with_discarded_responses(self, alloc::vec::Vec<ag_router::DiscardedResponse>) -> Self
 pub fn ag_router::CompletionMetadata::with_discarded_usage(self, alloc::vec::Vec<ag_router::CompletionUsage>) -> Self
 pub fn ag_router::CompletionMetadata::with_response_id(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ag_router::CompletionMetadata::with_response_model(self, core::option::Option<alloc::string::String>) -> Self
@@ -540,6 +542,20 @@ impl serde_core::ser::Serialize for ag_router::CompletionUsage
 pub fn ag_router::CompletionUsage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for ag_router::CompletionUsage
 pub fn ag_router::CompletionUsage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+pub struct ag_router::DiscardedResponse
+impl ag_router::DiscardedResponse
+pub fn ag_router::DiscardedResponse::new(core::option::Option<ag_router::CompletionUsage>, core::option::Option<u64>) -> Self
+pub fn ag_router::DiscardedResponse::output_chars(&self) -> core::option::Option<u64>
+pub fn ag_router::DiscardedResponse::usage(&self) -> core::option::Option<ag_router::CompletionUsage>
+impl core::clone::Clone for ag_router::DiscardedResponse
+pub fn ag_router::DiscardedResponse::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::DiscardedResponse
+impl core::cmp::PartialEq for ag_router::DiscardedResponse
+pub fn ag_router::DiscardedResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::DiscardedResponse
+pub fn ag_router::DiscardedResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_router::DiscardedResponse
+impl core::marker::StructuralPartialEq for ag_router::DiscardedResponse
 pub struct ag_router::EffortNames
 impl ag_router::EffortNames
 pub fn ag_router::EffortNames::with(self, ag_router::ReasoningEffort, impl core::convert::Into<alloc::string::String>) -> Self

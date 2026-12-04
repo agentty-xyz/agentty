@@ -263,6 +263,14 @@ pub struct CostSummary {
     pub api_equivalent_micro_usd: Option<u64>,
     /// Charge of the metered work, or `None` when nothing was priced.
     pub charge_micro_usd: Option<u64>,
+    /// Whether the figures leave out model work whose charge is unknown,
+    /// which makes them lower bounds: a request counted in
+    /// `unreported_requests`, or work that had no price.
+    pub incomplete: bool,
+    /// Model requests with a response whose backend reported no input or
+    /// output tokens, such as one cut off inside its stream. Their charge
+    /// is unknown, not zero, and is in no figure.
+    pub unreported_requests: u64,
     /// Whether a figure is an upper bound because some cache reads were
     /// priced at the input price.
     pub upper_bound: bool,
@@ -287,15 +295,18 @@ pub struct RequestSummary {
     /// `1` when it was not retried. A retry after a connection failure or a
     /// rate limit counts as one after a discarded response does.
     pub attempts: Option<u64>,
-    /// Price of the request's usage in millionths of a US dollar, discarded
-    /// responses included; `None` when the harness priced nothing.
+    /// Price of the request's reported usage in millionths of a US dollar,
+    /// discarded responses included; `None` when the harness priced
+    /// nothing. It is a lower bound while `unreported_responses` is not
+    /// zero.
     pub cost_micro_usd: Option<u64>,
     /// Where the prices of `cost_micro_usd` came from: `built_in`, `host`,
     /// or `endpoint` for an amount the endpoint reported it charged.
     pub cost_pricing: Option<String>,
-    /// Tokens of each earlier response to the request that failed inside its
-    /// stream and was sent again, in order. `tokens` counts none of them.
-    pub discarded_responses: Vec<RequestTokens>,
+    /// Each response to the request that was discarded, in order: one that
+    /// failed inside its stream and was sent again, and one whose stream
+    /// was cut off after its output started. `tokens` counts none of them.
+    pub discarded_responses: Vec<DiscardedResponseSummary>,
     /// Milliseconds the provider request took.
     pub duration_ms: Option<u64>,
     /// Why the provider stopped generating, such as `stop`, `tool_calls`,
@@ -321,6 +332,10 @@ pub struct RequestSummary {
     pub time_to_first_output_ms: Option<u64>,
     /// Tokens the provider reported for the request's response.
     pub tokens: RequestTokens,
+    /// Responses to the request, its own and the discarded ones, that
+    /// reported no input or output tokens: their tokens and charge are
+    /// unknown, and `cost_micro_usd` leaves them out.
+    pub unreported_responses: Option<u64>,
 }
 
 impl RequestSummary {
@@ -329,6 +344,7 @@ impl RequestSummary {
         let completion = &request["completion"];
         let delivery = &completion["delivery"];
         let discarded = completion["discarded_usage"].as_array();
+        let discarded_output_chars = &completion["discarded_output_chars"];
 
         Self {
             attempts: delivery["attempts"].as_u64(),
@@ -337,7 +353,11 @@ impl RequestSummary {
             discarded_responses: discarded
                 .into_iter()
                 .flatten()
-                .map(RequestTokens::of)
+                .enumerate()
+                .map(|(index, usage)| DiscardedResponseSummary {
+                    output_chars: discarded_output_chars[index].as_u64(),
+                    tokens: RequestTokens::of(usage),
+                })
                 .collect(),
             duration_ms: Self::milliseconds(&request["duration"]),
             finish_reason: text(&completion["finish_reason"]),
@@ -349,6 +369,7 @@ impl RequestSummary {
             retry_wait_ms: Self::milliseconds(&delivery["retry_wait"]),
             time_to_first_output_ms: Self::milliseconds(&delivery["time_to_first_output"]),
             tokens: RequestTokens::of(&completion["usage"]),
+            unreported_responses: request["unreported_responses"].as_u64(),
         }
     }
 
@@ -359,6 +380,21 @@ impl RequestSummary {
             .ok()
             .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
     }
+}
+
+/// One discarded response to a model request: what its provider reported
+/// for it, and how much it had streamed. Every count is `None` for a
+/// response that reported no usage, whose tokens are unknown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DiscardedResponseSummary {
+    /// Characters of text, reasoning, and tool-call arguments the response
+    /// had streamed when it was discarded; `None` when the harness did not
+    /// count them. It sizes the output the provider generated at least and
+    /// is no token count.
+    pub output_chars: Option<u64>,
+    /// Tokens the provider reported for the response.
+    #[serde(flatten)]
+    pub tokens: RequestTokens,
 }
 
 /// Tokens a provider reported for one response; a count it did not report
@@ -960,6 +996,13 @@ impl CostSummary {
                     .collect(),
             ),
             charge_micro_usd: micro_usd(rows.iter().filter_map(|row| row.cost_micro_usd).collect()),
+            incomplete: rows
+                .iter()
+                .any(|row| row.unreported_request_count > 0 || row.unpriced_invocation_count > 0),
+            unreported_requests: rows
+                .iter()
+                .map(|row| u64::try_from(row.unreported_request_count).unwrap_or_default())
+                .sum(),
             upper_bound: rows
                 .iter()
                 .any(|row| row.is_cost_upper_bound || row.is_api_equivalent_upper_bound),

@@ -37,8 +37,9 @@ pub use local_server::{
     LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,
 };
 pub use model::{
-    ChatRequest, Completion, CompletionMetadata, CompletionUsage, ErrorClass, GenerationOptions,
-    JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, ReasoningEffort, Task,
+    ChatRequest, Completion, CompletionMetadata, CompletionUsage, DiscardedResponse, ErrorClass,
+    GenerationOptions, JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, ReasoningEffort,
+    Task,
 };
 pub use provider::Router;
 pub use provider_spec::{

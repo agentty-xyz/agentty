@@ -35,6 +35,15 @@ const TOKENS_PER_MTOK: u128 = 1_000_000;
 /// overflows: a cost beyond `u64::MAX` micro-USD saturates at it. A sum of
 /// costs priced from different sources is [`PricingSource::Mixed`].
 ///
+/// A cost prices reported tokens only. A response whose provider reported
+/// no usage, such as one cut off inside its stream and discarded, adds
+/// nothing to it although the provider may have charged for it, so the cost
+/// of usage whose [`Usage::unreported_requests`] is not zero is incomplete:
+/// a lower bound. A run reports that count beside its cost
+/// ([`crate::RunOutcome::usage`]), a session beside its total
+/// ([`UsageTotals::usage`]), and one request as
+/// [`ModelRequestActivity::unreported_responses`].
+///
 /// A model without [`Pricing`], such as a host model nobody priced, an
 /// OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
 /// requests are not metered, has no cost: `Option<Cost>` is `None` there.
@@ -314,6 +323,8 @@ impl From<StoredTurnUsage> for TurnUsage {
 /// so totals with unknown turns are lower bounds. Turns whose model had no
 /// [`Pricing`], and older turns whose usage comes from their stored outcome,
 /// add their tokens but no cost and are counted in [`Self::unpriced_turns`].
+/// While [`Usage::unreported_requests`] of [`Self::usage`] is not zero, the
+/// cost is incomplete as [`Cost`] describes.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct UsageTotals {

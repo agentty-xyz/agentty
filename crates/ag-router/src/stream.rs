@@ -90,6 +90,13 @@ pub(crate) fn is_event_stream(response: &ProviderResponse) -> bool {
         .is_some_and(|value| value.trim_start().starts_with("text/event-stream"))
 }
 
+/// Returns the characters of `text`, the unit a discarded response's
+/// streamed output is sized in: see
+/// [`crate::DiscardedResponse::output_chars`].
+pub(crate) fn output_chars(text: &str) -> u64 {
+    u64::try_from(text.chars().count()).unwrap_or(u64::MAX)
+}
+
 /// Reader of one protocol's events that reads each event's data as its
 /// [`SseDecoder`] completes it, until the event ending the stream.
 pub(crate) trait EventReader {
