@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use super::support::make_turn_request;
 use crate::agent::usage::Billing;
 use crate::agent::{MockAgentBackend, ParsedResponse};
-use crate::channel::cli::{CliAgentChannel, append_follow_up_response, kept_turn_contents};
+use crate::channel::cli::{CliAgentChannel, append_follow_up_response, primary_result_index};
 
 /// Claude stand-in that answers with the second stdin message it reads,
 /// then waits for stdin to close before exiting.
@@ -229,12 +229,12 @@ enum ResultMark {
     Unmarked,
 }
 
-/// Builds one Claude `result` line answering `answer` with one token in
-/// and out, marked as `mark` describes.
-fn marked_result_line(answer: &str, mark: ResultMark) -> String {
+/// Builds one Claude `result` line answering `answer` and asking
+/// `questions` with one token in and out, marked as `mark` describes.
+fn marked_result_line(answer: &str, questions: &serde_json::Value, mark: ResultMark) -> String {
     let mut line = json!({
         "type": "result",
-        "result": json!({"answer": answer, "questions": []}).to_string(),
+        "result": json!({"answer": answer, "questions": questions}).to_string(),
         "usage": {"input_tokens": 1, "output_tokens": 1},
     });
     if matches!(
@@ -277,7 +277,7 @@ fn printing_channel(kind: AgentKind, stdin_reads: usize, lines: Vec<String>) -> 
 }
 
 #[tokio::test]
-async fn claude_session_turn_keeps_only_the_last_result_when_nothing_was_steered() {
+async fn claude_session_turn_without_result_marks_keeps_every_answer_and_asks_once() {
     // Arrange
     let directory = tempdir().expect("temporary folder");
     let asked = json!([{"text": "Which parser?", "options": ["Strict"]}]);
@@ -296,7 +296,7 @@ async fn claude_session_turn_keeps_only_the_last_result_when_nothing_was_steered
     let result = finish_turn(turn).await;
 
     // Assert
-    assert_eq!(result.assistant_message.answer, "third");
+    assert_eq!(result.assistant_message.answer, "first\n\nsecond\n\nthird");
     assert_eq!(
         result.assistant_message.questions,
         [QuestionItem::with_options(
@@ -307,12 +307,12 @@ async fn claude_session_turn_keeps_only_the_last_result_when_nothing_was_steered
     assert_eq!(
         (result.usage.input_tokens(), result.usage.output_tokens()),
         (19, 3),
-        "every result's usage counts once, dropped results included"
+        "every result's usage counts once"
     );
 }
 
 #[tokio::test]
-async fn claude_session_turn_keeps_a_valid_answer_over_later_prose_without_a_repair() {
+async fn claude_session_turn_keeps_a_valid_answer_when_later_prose_cannot_be_repaired() {
     // Arrange
     let directory = tempdir().expect("temporary folder");
     let lines = vec![
@@ -320,10 +320,17 @@ async fn claude_session_turn_keeps_a_valid_answer_over_later_prose_without_a_rep
         json!({"type": "result", "result": "plain prose"}).to_string(),
     ];
     let mut backend = MockAgentBackend::new();
+    let mut sequence = mockall::Sequence::new();
     backend
         .expect_build_command()
         .times(1)
+        .in_sequence(&mut sequence)
         .returning(move |_| Ok(printing_command(0, &lines)));
+    backend
+        .expect_build_command()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(|_| Ok(failed_repair_claude_command()));
     let channel = CliAgentChannel::with_backend(Arc::new(backend), AgentKind::Claude);
     let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
 
@@ -331,7 +338,53 @@ async fn claude_session_turn_keeps_a_valid_answer_over_later_prose_without_a_rep
     let result = finish_turn(turn).await;
 
     // Assert
-    assert_eq!(result.assistant_message.answer, "first");
+    assert_eq!(result.assistant_message.answer, "first\n\nplain prose");
+}
+
+#[tokio::test]
+async fn claude_session_turn_keeps_a_task_outcome_and_only_its_new_question() {
+    // Arrange
+    let directory = tempdir().expect("temporary folder");
+    let channel = printing_channel(
+        AgentKind::Claude,
+        1,
+        vec![
+            marked_result_line(
+                "Started the tests.",
+                &json!([{"text": "Which parser?", "options": ["Strict"]}]),
+                ResultMark::Answer,
+            ),
+            marked_result_line(
+                "The tests failed in the parser.",
+                &json!([
+                    {"text": " Which parser? ", "options": ["Strict "]},
+                    {"text": "Fix the parser now?"},
+                ]),
+                ResultMark::Notification,
+            ),
+        ],
+    );
+    let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+    // Act
+    let result = finish_turn(turn).await;
+
+    // Assert
+    assert_eq!(
+        result.assistant_message.answer,
+        "Started the tests.\n\nThe tests failed in the parser."
+    );
+    assert_eq!(
+        result.assistant_message.questions,
+        [
+            QuestionItem::with_options("Which parser?", vec!["Strict".to_string()]),
+            QuestionItem::new("Fix the parser now?"),
+        ]
+    );
+    assert_eq!(
+        (result.usage.input_tokens(), result.usage.output_tokens()),
+        (2, 2)
+    );
 }
 
 /// One run: its name, whether a prompt is steered in, the answers and
@@ -343,27 +396,45 @@ type MarkedRun = (
     &'static str,
 );
 
-#[tokio::test]
-async fn claude_session_turn_drops_only_results_that_answer_no_message() {
-    // Arrange
-    let cases: [MarkedRun; 7] = [
+/// Runs covering each place a notification's result and a steering reply
+/// can take among a turn's results.
+fn marked_runs() -> [MarkedRun; 9] {
+    [
         (
-            "no steer, then a notification",
+            "no steer, then a notification's outcome",
             false,
             &[
                 ("first", ResultMark::Answer),
-                ("extra", ResultMark::Notification),
+                ("outcome", ResultMark::Notification),
+            ],
+            "first\n\noutcome",
+        ),
+        (
+            "no steer, then a notification restating the answer",
+            false,
+            &[
+                ("first", ResultMark::Answer),
+                (" first\n", ResultMark::Notification),
             ],
             "first",
+        ),
+        (
+            "no steer, only notification results",
+            false,
+            &[
+                ("first", ResultMark::Notification),
+                ("second", ResultMark::Notification),
+            ],
+            "first\n\nsecond",
         ),
         (
             "steer absorbed mid-turn, then a notification",
             true,
             &[
                 ("first", ResultMark::Answer),
-                ("extra", ResultMark::Notification),
+                ("outcome", ResultMark::Notification),
             ],
-            "first",
+            "first\n\noutcome",
         ),
         (
             "steer reply, then a notification",
@@ -371,7 +442,7 @@ async fn claude_session_turn_drops_only_results_that_answer_no_message() {
             &[
                 ("first", ResultMark::Answer),
                 ("second", ResultMark::Answer),
-                ("extra", ResultMark::Notification),
+                ("second", ResultMark::Notification),
             ],
             "first\n\nsecond",
         ),
@@ -380,10 +451,10 @@ async fn claude_session_turn_drops_only_results_that_answer_no_message() {
             true,
             &[
                 ("first", ResultMark::Answer),
-                ("extra", ResultMark::Notification),
+                ("outcome", ResultMark::Notification),
                 ("second", ResultMark::Answer),
             ],
-            "first\n\nsecond",
+            "first\n\noutcome\n\nsecond",
         ),
         (
             "notification turn that picked up the steer",
@@ -413,13 +484,19 @@ async fn claude_session_turn_drops_only_results_that_answer_no_message() {
             ],
             "first\n\nsecond",
         ),
-    ];
+    ]
+}
+
+#[tokio::test]
+async fn claude_session_turn_keeps_every_result_and_skips_restated_answers() {
+    // Arrange
+    let cases = marked_runs();
 
     for (name, steers, results, expected_answer) in cases {
         let directory = tempdir().expect("temporary folder");
         let lines = results
             .iter()
-            .map(|(answer, mark)| marked_result_line(answer, *mark))
+            .map(|(answer, mark)| marked_result_line(answer, &json!([]), *mark))
             .collect::<Vec<_>>();
         let result_count = u64::try_from(lines.len()).expect("result count");
         let channel = printing_channel(AgentKind::Claude, 1 + usize::from(steers), lines);
@@ -551,41 +628,47 @@ async fn other_cli_backends_keep_their_last_message_and_sum_their_usage() {
 }
 
 #[test]
-fn kept_turn_contents_are_every_steered_result_or_the_newest_valid_one() {
+fn primary_result_is_the_first_when_steered_or_the_newest_valid_answer_to_the_prompt() {
     // Arrange
     let first = json!({"answer": "first", "questions": []}).to_string();
     let second = json!({"answer": "second", "questions": []}).to_string();
     let (first, second) = (first.as_str(), second.as_str());
-    let cases: [(&[&str], usize, &[&str]); 8] = [
-        (&[first], 0, &[first]),
-        (&["prose"], 0, &["prose"]),
-        (&[first, second], 0, &[second]),
-        (&[first, "prose"], 0, &[first]),
-        (&["prose", first, "more prose"], 0, &[first]),
-        (&["prose", "more prose"], 0, &["more prose"]),
-        (&[first, "prose"], 1, &[first, "prose"]),
-        (&[first, second, "prose"], 2, &[first, second, "prose"]),
+    let cases: [(&[&str], &[bool], usize, usize); 12] = [
+        (&[first], &[], 0, 0),
+        (&["prose"], &[], 0, 0),
+        (&[first, second], &[], 0, 1),
+        (&[first, "prose"], &[], 0, 0),
+        (&["prose", first, "more prose"], &[], 0, 1),
+        (&["prose", "more prose"], &[], 0, 1),
+        (&["prose", first], &[], 1, 0),
+        (&[first, second, "prose"], &[false, false, true], 2, 0),
+        (&[first, second], &[false, true], 0, 0),
+        (&["prose", second], &[false, true], 0, 0),
+        (&[first, second, first], &[true, false, true], 0, 1),
+        (&[first, second], &[true, true], 0, 1),
     ];
 
-    for (contents, delivered_steers, expected) in cases {
+    for (contents, notification_turns, delivered_steers, expected) in cases {
         let parsed = ParsedResponse {
             billing: Billing::Metered,
             content: contents[0].to_string(),
             follow_up_contents: contents[1..].iter().map(ToString::to_string).collect(),
+            notification_turns: notification_turns.to_vec(),
             totals: None,
             usage: ModelUsage::unreported("", 1),
         };
 
         // Act
-        let kept = kept_turn_contents(
+        let primary = primary_result_index(
             AgentKind::Claude,
             &parsed,
+            contents,
             delivered_steers,
             ProtocolRequestProfile::SessionTurn,
         );
 
         // Assert
-        assert_eq!(kept, expected);
+        assert_eq!(primary, expected, "{contents:?} {notification_turns:?}");
     }
 }
 

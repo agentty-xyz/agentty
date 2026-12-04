@@ -264,6 +264,7 @@ fn cli_turn_usage_sums_other_agents_runs_under_the_model() {
         billing: Billing::Metered,
         content: String::new(),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: request_usage(input_tokens, output_tokens),
     };

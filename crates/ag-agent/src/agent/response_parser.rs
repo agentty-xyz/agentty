@@ -18,9 +18,13 @@ pub(crate) struct ParsedResponse {
     pub content: String,
     /// Final response texts of later results the same run reported, in
     /// order, such as Claude replying to a steering prompt after its turn
-    /// ended. Results Claude Code marked as answering no message of the turn
-    /// are left out, and the CLI channel decides which of the rest it keeps.
+    /// ended or reporting after a background task notified it.
     pub follow_up_contents: Vec<String>,
+    /// Whether each returned content, `content` first and then
+    /// `follow_up_contents`, ends a turn Claude Code started for a
+    /// notification instead of a message Agentty sent. Empty for other
+    /// agents and for runs with one complete payload.
+    pub notification_turns: Vec<bool>,
     /// Claude Code's per-model `modelUsage` totals of the run, which
     /// [`crate::agent::claude_usage::turn_usage`] turns into the turn's own
     /// usage; `None` for other agents and runs that reported none.
@@ -69,6 +73,7 @@ pub(super) fn parse_claude_response_with_fallback(stdout: &str, stderr: &str) ->
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -80,6 +85,7 @@ pub(super) fn parse_codex_response_with_fallback(stdout: &str, stderr: &str) -> 
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -95,6 +101,7 @@ pub(super) fn parse_antigravity_response_with_fallback(
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -176,6 +183,7 @@ fn parse_antigravity_response(stdout: &str) -> Option<ParsedResponse> {
         billing: Billing::Metered,
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage,
     })
@@ -298,9 +306,8 @@ fn extract_antigravity_usage_stats(payload: &serde_json::Value) -> Option<Antigr
 /// Claude Code also runs a turn of its own when a background task notifies
 /// it, and marks that turn's result with a `task-notification` origin and no
 /// `user_message_uuid`, as the turn answers no message Agentty sent. Such a
-/// result restates the reply, so its content is left out and its usage
-/// counted. The marks are trusted only in a run that echoes message ids at
-/// all, and only while another result has content.
+/// result may restate the reply or carry the task's outcome, so its content
+/// is kept and flagged in `notification_turns` for the CLI channel.
 /// When Claude emits neither field (observed in some stream-json runs), this
 /// falls back to the latest assistant stream message content so callers still
 /// receive the assistant reply instead of raw NDJSON.
@@ -320,7 +327,7 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
     // results.
     let mut usage = ClaudeUsageMeter::default();
     let mut latest_stream_message_content: Option<String> = None;
-    let mut echoes_message_ids = false;
+    let mut notification_turns = Vec::new();
 
     for line in stdout
         .lines()
@@ -333,12 +340,9 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         usage.observe_payload(&stream_event);
 
         if let Some(parsed_response) = parse_claude_complete_payload(line) {
-            let answers_message = stream_event.get("user_message_uuid").is_some();
-            echoes_message_ids |= answers_message;
             if !parsed_response.content.trim().is_empty() {
-                let is_notification_turn =
-                    !answers_message && is_claude_task_notification_result(&stream_event);
-                turn_contents.push((parsed_response.content, is_notification_turn));
+                turn_contents.push(parsed_response.content);
+                notification_turns.push(is_claude_notification_turn_result(&stream_event));
             }
 
             continue;
@@ -352,19 +356,13 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
     let billing = usage.billing();
     let totals = usage.totals();
     let usage = usage.usage();
-    let drops_notification_turns = echoes_message_ids
-        && turn_contents
-            .iter()
-            .any(|(_, is_notification_turn)| !is_notification_turn);
-    let mut turn_contents = turn_contents
-        .into_iter()
-        .filter(|(_, is_notification_turn)| !(drops_notification_turns && *is_notification_turn))
-        .map(|(content, _)| content);
+    let mut turn_contents = turn_contents.into_iter();
     if let Some(content) = turn_contents.next() {
         return Some(ParsedResponse {
             billing,
             content,
             follow_up_contents: turn_contents.collect(),
+            notification_turns,
             totals,
             usage,
         });
@@ -379,19 +377,22 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         billing,
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals,
         usage,
     })
 }
 
 /// Returns whether one Claude result ends a turn Claude Code started for a
-/// delivery without a user prompt, such as a finished background task.
-fn is_claude_task_notification_result(result: &serde_json::Value) -> bool {
-    result
-        .get("origin")
-        .and_then(|origin| origin.get("kind"))
-        .and_then(serde_json::Value::as_str)
-        == Some("task-notification")
+/// delivery without a user prompt, such as a finished background task, and
+/// that picked up no message Agentty sent.
+fn is_claude_notification_turn_result(result: &serde_json::Value) -> bool {
+    result.get("user_message_uuid").is_none()
+        && result
+            .get("origin")
+            .and_then(|origin| origin.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            == Some("task-notification")
 }
 
 /// Parses one complete Claude payload, either a flat result object or a JSON
@@ -470,6 +471,7 @@ fn parse_codex_response(stdout: &str) -> Option<ParsedResponse> {
             billing: Billing::Metered,
             content,
             follow_up_contents: Vec::new(),
+            notification_turns: Vec::new(),
             totals: None,
             usage,
         })
@@ -589,6 +591,7 @@ fn parse_claude_response_payload(stdout: &str) -> Option<ParsedResponse> {
         billing: usage.billing(),
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: usage.totals(),
         usage: usage.usage(),
     })
@@ -637,6 +640,7 @@ fn parse_claude_response_array_payload(stdout: &str) -> Option<ParsedResponse> {
         billing: usage.billing(),
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: usage.totals(),
         usage: usage.usage(),
     })

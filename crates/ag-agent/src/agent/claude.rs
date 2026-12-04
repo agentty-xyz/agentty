@@ -113,7 +113,7 @@ impl AgentBackend for ClaudeBackend {
 ///
 /// The message carries its own `uuid`, which Claude Code echoes as
 /// `user_message_uuid` on the result of the turn that answers it, so the
-/// parser can tell that result from one that answers no message.
+/// parser can tell that result from one of a turn a notification started.
 pub(super) fn stream_json_user_message(prompt_text: &str) -> Vec<u8> {
     let message = serde_json::json!({
         "type": "user",
