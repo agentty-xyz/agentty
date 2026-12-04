@@ -1224,10 +1224,80 @@ async fn a_response_cut_off_inside_its_stream_is_listed_and_leaves_the_cost_inco
     assert_eq!(turn[1]["discarded_responses"], json!([]), "{summary}");
     assert_eq!(turn[1]["tokens"]["input"], 30, "{summary}");
     assert_eq!(summary["cost"]["incomplete"], true, "{summary}");
+    // The stopped request counts once beside the request that titled the
+    // session, whose mocked answer reports no usage either.
+    assert_eq!(summary["cost"]["unreported_requests"], 2, "{summary}");
+    // A turn with a request of unknown charge has no charge of its own, and
+    // nothing else was priced.
+    assert_eq!(
+        summary["cost"]["charge_micro_usd"],
+        Value::Null,
+        "{summary}"
+    );
     assert!(
-        summary["cost"]["unreported_requests"]
+        turn[1]["cost_micro_usd"]
             .as_u64()
-            .is_some_and(|unreported| unreported >= 1),
+            .is_some_and(|cost| cost > 0)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_every_response_reports_usage_has_a_complete_cost() -> TestResult {
+    // Arrange: a priced model answers the turn, and the request that titles
+    // the session reports its usage too.
+    let fixture = Fixture::new()?;
+    let server = MockServer::start().await;
+    let usage = json!({"prompt_tokens": 30, "completion_tokens": 7, "total_tokens": 37});
+    respond(
+        &server,
+        "Generate a concise, commit-style title",
+        1,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": json!({"answer": "Say done"}).to_string()}
+            }],
+            "usage": usage
+        })),
+    )
+    .await;
+    respond(&server, "Say done", 2, answer("Done.", &json!([]))).await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Say done",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["answer"], "Done.");
+    assert_eq!(summary["requests"][0]["unreported_responses"], 0);
+    assert_eq!(summary["cost"]["incomplete"], false, "{summary}");
+    assert_eq!(summary["cost"]["unreported_requests"], 0, "{summary}");
+    // The total holds the turn's request and the title request.
+    let turn_cost = summary["requests"][0]["cost_micro_usd"]
+        .as_u64()
+        .ok_or("the turn request should be priced")?;
+    assert_eq!(
+        summary["cost"]["charge_micro_usd"],
+        turn_cost * 2,
         "{summary}"
     );
 

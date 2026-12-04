@@ -263,13 +263,17 @@ pub struct CostSummary {
     pub api_equivalent_micro_usd: Option<u64>,
     /// Charge of the metered work, or `None` when nothing was priced.
     pub charge_micro_usd: Option<u64>,
-    /// Whether the figures leave out model work whose charge is unknown,
-    /// which makes them lower bounds: a request counted in
-    /// `unreported_requests`, or work that had no price.
+    /// Whether the figures are lower bounds because some usage went
+    /// unreported: a request counted in `unreported_requests`, a discarded
+    /// response without usage to a request that was answered, or work
+    /// recorded before usage was detailed. Work that had no price does not
+    /// set it; `charge_micro_usd` is `None` when nothing was priced.
     pub incomplete: bool,
-    /// Model requests with a response whose backend reported no input or
-    /// output tokens, such as one cut off inside its stream. Their charge
-    /// is unknown, not zero, and is in no figure.
+    /// Model requests whose backend reported no input or output tokens for
+    /// their answer, or that ended without one, such as a request whose
+    /// only response was cut off inside its stream. Each counts once,
+    /// however many of its responses went unreported. Their charge is
+    /// unknown, not zero, and is in no figure.
     pub unreported_requests: u64,
     /// Whether a figure is an upper bound because some cache reads were
     /// priced at the input price.
@@ -334,8 +338,9 @@ pub struct RequestSummary {
     pub tokens: RequestTokens,
     /// Responses to the request, its own and the discarded ones, that
     /// reported no input or output tokens: their tokens and charge are
-    /// unknown, and `cost_micro_usd` leaves them out.
-    pub unreported_responses: Option<u64>,
+    /// unknown, and `cost_micro_usd` leaves them out. A request that ended
+    /// without a response counts as one.
+    pub unreported_responses: u64,
 }
 
 impl RequestSummary {
@@ -345,20 +350,34 @@ impl RequestSummary {
         let delivery = &completion["delivery"];
         let discarded = completion["discarded_usage"].as_array();
         let discarded_output_chars = &completion["discarded_output_chars"];
+        let discarded_responses: Vec<_> = discarded
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, usage)| DiscardedResponseSummary {
+                output_chars: discarded_output_chars[index].as_u64(),
+                tokens: RequestTokens::of(usage),
+            })
+            .collect();
+        let tokens = RequestTokens::of(&completion["usage"]);
+        // A request that failed without a response of its own records only
+        // its discarded ones.
+        let unanswered = completion["usage"].is_null()
+            && completion["finish_reason"] == "error"
+            && !discarded_responses.is_empty();
+        let unreported_discarded = discarded_responses
+            .iter()
+            .filter(|response| response.tokens.is_unreported())
+            .count();
+        let unreported_responses = u64::try_from(unreported_discarded)
+            .unwrap_or(u64::MAX)
+            .saturating_add(u64::from(tokens.is_unreported() && !unanswered));
 
         Self {
             attempts: delivery["attempts"].as_u64(),
             cost_micro_usd: request["cost"]["micro_usd"].as_u64(),
             cost_pricing: text(&request["cost"]["pricing"]),
-            discarded_responses: discarded
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .map(|(index, usage)| DiscardedResponseSummary {
-                    output_chars: discarded_output_chars[index].as_u64(),
-                    tokens: RequestTokens::of(usage),
-                })
-                .collect(),
+            discarded_responses,
             duration_ms: Self::milliseconds(&request["duration"]),
             finish_reason: text(&completion["finish_reason"]),
             model: text(&request["model"]),
@@ -368,8 +387,8 @@ impl RequestSummary {
             response_type: text(&request["response_type"]),
             retry_wait_ms: Self::milliseconds(&delivery["retry_wait"]),
             time_to_first_output_ms: Self::milliseconds(&delivery["time_to_first_output"]),
-            tokens: RequestTokens::of(&completion["usage"]),
-            unreported_responses: request["unreported_responses"].as_u64(),
+            tokens,
+            unreported_responses,
         }
     }
 
@@ -423,6 +442,12 @@ impl RequestTokens {
             output: usage["output"].as_u64(),
             reasoning: usage["reasoning"].as_u64(),
         }
+    }
+
+    /// Returns whether the provider left out the input or output count, so
+    /// the response's tokens and charge are unknown.
+    fn is_unreported(&self) -> bool {
+        self.input.is_none() || self.output.is_none()
     }
 }
 
@@ -954,7 +979,7 @@ impl HeadlessRun {
         Ok(HeadlessReport {
             agent: self.agent.to_string(),
             answer,
-            cost: CostSummary::of(&usage_rows),
+            cost: CostSummary::of(&usage_rows, &requests),
             diff: DiffStat {
                 added_lines: diff.iter().map(|file| file.added_lines).sum(),
                 deleted_lines: diff.iter().map(|file| file.deleted_lines).sum(),
@@ -978,8 +1003,9 @@ impl HeadlessRun {
 }
 
 impl CostSummary {
-    /// Sums the charges recorded in `rows`.
-    fn of(rows: &[SessionUsageRow]) -> Self {
+    /// Sums the charges recorded in `rows`, which are lower bounds once a
+    /// row or one of the harness `requests` left usage unreported.
+    fn of(rows: &[SessionUsageRow], requests: &[RequestSummary]) -> Self {
         let micro_usd = |values: Vec<i64>| {
             (!values.is_empty()).then(|| {
                 values
@@ -996,9 +1022,12 @@ impl CostSummary {
                     .collect(),
             ),
             charge_micro_usd: micro_usd(rows.iter().filter_map(|row| row.cost_micro_usd).collect()),
-            incomplete: rows
+            incomplete: rows.iter().any(|row| {
+                row.unreported_request_count > 0
+                    || row.invocation_count > row.detailed_invocation_count
+            }) || requests
                 .iter()
-                .any(|row| row.unreported_request_count > 0 || row.unpriced_invocation_count > 0),
+                .any(|request| request.unreported_responses > 0),
             unreported_requests: rows
                 .iter()
                 .map(|row| u64::try_from(row.unreported_request_count).unwrap_or_default())

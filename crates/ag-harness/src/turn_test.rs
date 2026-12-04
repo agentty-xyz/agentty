@@ -487,15 +487,7 @@ fn model_requests_report_their_delivery_and_none_in_legacy_reports() {
         assert_eq!(unmeasured.retry_wait(), None);
         assert_eq!(unmeasured.time_to_first_output(), None);
     }
-    // A legacy request has no stored count of its unreported responses and
-    // derives the one a request recorded now stores.
-    let current = request(Some(&CompletionMetadata::new("stop")));
-    assert_ne!(legacy, current);
-    assert_eq!(legacy.completion(), current.completion());
-    assert_eq!(legacy.unreported_responses(), 1);
-    assert_eq!(current.unreported_responses(), 1);
-    let stored = serde_json::to_value(&current).expect("request encodes");
-    assert_eq!(stored["unreported_responses"], 1);
+    assert_eq!(legacy, request(Some(&CompletionMetadata::new("stop"))));
 }
 
 #[test]

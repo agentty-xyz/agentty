@@ -4840,6 +4840,7 @@ pub ag_harness::Usage::input: u64
 pub ag_harness::Usage::output: u64
 pub ag_harness::Usage::reasoning: u64
 pub ag_harness::Usage::reasoning_unreported_requests: u32
+pub ag_harness::Usage::unreported_discarded_responses: u32
 pub ag_harness::Usage::unreported_requests: u32
 impl core::clone::Clone for ag_harness::Usage
 pub fn ag_harness::Usage::clone(&self) -> Self

@@ -618,10 +618,6 @@ pub struct ModelRequestActivity {
     structured_output: Option<StructuredOutputMode>,
     #[serde(default)]
     unreduced_weight: u64,
-    /// Absent from reports recorded before it was, which derive it from
-    /// `completion`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    unreported_responses: Option<u32>,
 }
 
 impl ModelRequestActivity {
@@ -756,10 +752,10 @@ impl ModelRequestActivity {
     /// request's own response and each discarded one
     /// ([`CompletionMetadata::discarded_responses`]), such as a response
     /// cut off inside its stream. While it is not zero, [`Self::cost`] and
-    /// the tokens of [`Self::completion`] leave those responses out.
+    /// the tokens of [`Self::completion`] leave those responses out. A
+    /// request that ended without a response counts as one.
     pub fn unreported_responses(&self) -> u32 {
-        self.unreported_responses
-            .unwrap_or_else(|| Usage::from_completion(self.completion()).unreported_requests)
+        Usage::unreported_responses(self.completion())
     }
 
     pub(crate) fn new(
@@ -767,8 +763,6 @@ impl ModelRequestActivity {
         duration: Duration,
         response_type: ModelResponseType,
     ) -> Self {
-        let unreported_responses = Usage::from_completion(completion.as_ref()).unreported_requests;
-
         Self {
             budget_weight: 0,
             calibrated_weight: None,
@@ -783,7 +777,6 @@ impl ModelRequestActivity {
             response_type,
             structured_output: None,
             unreduced_weight: 0,
-            unreported_responses: Some(unreported_responses),
         }
     }
 

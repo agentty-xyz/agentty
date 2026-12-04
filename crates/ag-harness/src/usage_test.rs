@@ -451,24 +451,64 @@ fn a_discarded_response_without_usage_counts_as_unreported_never_as_zero() {
     let cost = Cost::of_requests(&requests, Some(pricing));
     let totals = UsageTotals::from_turns(&[Some(TurnUsage { cost, usage: total })]);
 
-    // Assert: only reported tokens are counted and priced, and the count of
-    // unreported responses says that the cost is incomplete.
+    // Assert: the answered request stays reported and priced, with its
+    // cut-off response counted apart; only the request that ended without
+    // any usage is unreported.
     assert_eq!(unreported, [1, 1, 0]);
+    let retried = Usage::from_completion(requests[0].completion());
+    assert_eq!((retried.input, retried.output), (1_000, 100));
+    assert_eq!(retried.unreported_requests, 0);
+    assert_eq!(retried.reasoning_unreported_requests, 0);
+    assert_eq!(retried.unreported_discarded_responses, 1);
+    assert_eq!(requests[0].cost().map(|cost| cost.micro_usd), Some(1_200));
     assert_eq!((total.input, total.output), (2_000, 200));
-    assert_eq!(total.unreported_requests, 2);
-    assert_eq!(total.reasoning_unreported_requests, 2);
+    assert_eq!(total.unreported_requests, 1);
+    assert_eq!(total.reasoning_unreported_requests, 1);
+    assert_eq!(total.unreported_discarded_responses, 1);
     assert_eq!(requests[1].cost().map(|cost| cost.micro_usd), Some(0));
     assert_eq!(cost.map(|cost| cost.micro_usd), Some(2_400));
     assert_eq!(totals.cost, cost);
-    assert_eq!(totals.usage.unreported_requests, 2);
+    assert_eq!(totals.usage.unreported_discarded_responses, 1);
 }
 
 #[test]
-fn a_request_recorded_before_its_unreported_responses_derives_them() -> Result<(), serde_json::Error>
-{
-    // Arrange: requests as reports recorded them before the count existed:
-    // one answered with usage after a discarded response that reported
-    // usage, and one rejected without a response.
+fn a_request_without_an_answer_counts_its_discarded_responses_alone() {
+    // Arrange
+    let reported = CompletionUsage::default()
+        .with_input_tokens(Some(30))
+        .with_output_tokens(Some(1))
+        .with_reasoning_tokens(Some(0));
+    let cut_off = DiscardedResponse::new(None, Some(9));
+    let failed = DiscardedResponse::new(Some(reported), Some(4));
+    let counts = |finish_reason: &str, discarded: Vec<DiscardedResponse>| {
+        let completion = CompletionMetadata::new(finish_reason).with_discarded_responses(discarded);
+        let usage = Usage::from_completion(Some(&completion));
+
+        (
+            usage.input,
+            usage.unreported_requests,
+            usage.unreported_discarded_responses,
+            Usage::unreported_responses(Some(&completion)),
+        )
+    };
+
+    // Act
+    let partly_reported = counts("error", vec![failed, cut_off]);
+    let never_reported = counts("error", vec![cut_off, cut_off]);
+    let silent_answer = counts("stop", vec![cut_off]);
+
+    // Assert: what one response reported stays known beside the cut-off
+    // one; without any, the last response stands for the request's own.
+    assert_eq!(partly_reported, (30, 0, 1, 1));
+    assert_eq!(never_reported, (0, 1, 1, 2));
+    assert_eq!(silent_answer, (0, 1, 1, 2));
+}
+
+#[test]
+fn a_request_recorded_earlier_reports_its_unreported_responses() -> Result<(), serde_json::Error> {
+    // Arrange: requests as earlier reports recorded them: one answered with
+    // usage after a discarded response that reported usage, and one rejected
+    // without a response.
     let answered = json!({
         "completion": {
             "discarded_usage": [{"cache_hit": null, "cache_miss": null, "input": 30,
@@ -494,7 +534,6 @@ fn a_request_recorded_before_its_unreported_responses_derives_them() -> Result<(
     // Act
     let answered: ModelRequestActivity = serde_json::from_value(answered)?;
     let rejected: ModelRequestActivity = serde_json::from_value(rejected)?;
-    let recorded_now = serde_json::to_value(request(10, 2))?;
 
     // Assert
     assert_eq!(answered.unreported_responses(), 0);
@@ -508,11 +547,6 @@ fn a_request_recorded_before_its_unreported_responses_derives_them() -> Result<(
     assert_eq!(Usage::from_completion(answered.completion()).input, 70);
     assert!(rejected.rejected_output());
     assert_eq!(rejected.unreported_responses(), 1);
-    assert_eq!(recorded_now["unreported_responses"], 0);
-    assert_eq!(
-        serde_json::to_value(&rejected)?.get("unreported_responses"),
-        None
-    );
 
     Ok(())
 }
@@ -540,11 +574,12 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
 -> Result<(), serde_json::Error> {
     // Arrange
     let golden = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"unreported_requests":0}"#;
-    let current = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"reasoning_unreported_requests":0,"unreported_requests":0}"#;
+    let current = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"reasoning_unreported_requests":0,"unreported_discarded_responses":0,"unreported_requests":0}"#;
     let mut tokens = usage(1_000, 200, 100);
     tokens.reasoning = 40;
     let mut unreasoned = usage(1_000, 200, 100);
     unreasoned.reasoning_unreported_requests = 2;
+    unreasoned.unreported_discarded_responses = 3;
     let expected = TurnUsage {
         cost: Some(Cost {
             micro_usd: 3_960,
