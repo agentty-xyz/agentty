@@ -323,7 +323,7 @@ case "$*" in
     if [ -e '{retargeted}' ]; then base=main; fi
     printf '{{"number":13,"title":"Add ui","state":"open","merged_at":null,"draft":true,"base":{{"ref":"%s","repo":{{"id":1}}}},"head":{{"sha":"%s","repo":{{"id":1}}}}}}\n' "$base" "$ui_tip"
     ;;
-  "pr edit 13 --repo acme/repo --base main")
+  "pr edit 13 --repo github.com/acme/repo --base main")
     printf '%s\n' "$*" >> '{edits}'
     : > '{retargeted}'
     ;;
@@ -430,7 +430,10 @@ async fn a_merged_base_moves_the_draft_above_it_onto_the_trunk() -> E2eResult {
                     }
                     assertion::assert_not_visible(&ui, "base set by hand");
                     let edits = std::fs::read_to_string(checked.edit_log()).expect("edit log");
-                    assert_eq!(edits.trim(), "pr edit 13 --repo acme/repo --base main");
+                    assert_eq!(
+                        edits.trim(),
+                        "pr edit 13 --repo github.com/acme/repo --base main"
+                    );
                     assert!(!checked.unexpected_log().exists());
                 })
             },
