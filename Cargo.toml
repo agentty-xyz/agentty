@@ -52,7 +52,7 @@ hex = "0.4.3"
 httpdate = "1.0.3"
 ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
-jsonschema = { version = "0.61.0", default-features = false }
+jsonschema = { version = "0.63.2", default-features = false }
 libc = "0.2"
 libproc = "0.15.0"
 mockall = "0.15"
@@ -91,7 +91,7 @@ sha1 = "0.11.0"
 sha2 = "0.11.0"
 snow = { version = "0.10", default-features = false, features = ["std", "use-aes-gcm", "use-curve25519", "use-getrandom", "use-sha2"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
-syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 tachyonfx = { version = "0.25.2", default-features = false, features = ["std"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
