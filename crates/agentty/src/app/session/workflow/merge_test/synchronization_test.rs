@@ -2397,10 +2397,19 @@ async fn test_real_sync_assist_client_submits_utility_prompt() {
 async fn test_real_sync_assist_client_labels_rebase_assistance_unless_scoped() {
     // Arrange
     let cases = [
-        // A session rebase records its usage as rebase work.
+        // A session rebase records its usage as rebase work, also through a
+        // session client that carries the catch-all purpose.
         (
             Some("session-id"),
             None,
+            None,
+            "rebase conflict assistance",
+            vec![("model".to_string(), "rebase".to_string(), 4, 2)],
+        ),
+        (
+            Some("session-id"),
+            None,
+            Some(ag_contracts::UsagePurpose::Other),
             "rebase conflict assistance",
             vec![("model".to_string(), "rebase".to_string(), 4, 2)],
         ),
@@ -2408,12 +2417,13 @@ async fn test_real_sync_assist_client_labels_rebase_assistance_unless_scoped() {
         (
             None,
             Some("sync conflict assistance"),
+            None,
             "sync conflict assistance",
             Vec::new(),
         ),
     ];
 
-    for (session_id, scoped_purpose, expected_purpose, expected_usage) in cases {
+    for (session_id, scoped_purpose, usage_purpose, expected_purpose, expected_usage) in cases {
         let (database, pool) = AppRepositories::in_memory_with_pool()
             .await
             .expect("db should open");
@@ -2438,6 +2448,7 @@ async fn test_real_sync_assist_client_labels_rebase_assistance_unless_scoped() {
             ag_worker::RunScope {
                 purpose: scoped_purpose.map(str::to_string),
                 session_id: session_id.map(str::to_string),
+                usage_purpose,
                 ..ag_worker::RunScope::default()
             },
         );

@@ -22,7 +22,7 @@ use super::support::{commit_fallback_transcript, insert_review_session, one_shot
 use crate::app::AppEvent;
 use crate::app::assist::AssistContext;
 use crate::app::service::HarnessModels;
-use crate::app::test_support::persisting_run_worker;
+use crate::app::test_support::{persisting_run_worker, session_run_client};
 use crate::db::AppRepositories;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, ReasoningLevel, SpeedMode};
 use crate::domain::session::COMMITTING_PROGRESS_LABEL;
@@ -616,7 +616,8 @@ async fn commit_generation_bounds_oversized_diff_and_existing_message_without_su
 #[tokio::test]
 /// Auto-commit assistance preserves the retained runtime PID on success
 /// and failure, even when a one-shot client clears its cancellation slot,
-/// and records a successful assist's usage as commit assistance.
+/// and records a successful assist's usage as commit assistance although the
+/// session's client carries the catch-all purpose.
 async fn test_commit_assist_preserves_retained_runtime_accounting() {
     // Arrange
     for assist_fails in [false, true] {
@@ -650,7 +651,7 @@ async fn test_commit_assist_preserves_retained_runtime_accounting() {
             git_client: Arc::new(MockGitClient::new()),
             id: "session-id".to_string(),
             node_commit: None,
-            run_client: run_client.clone(),
+            run_client: session_run_client(run_client.clone(), "session-id"),
             session_agent: model_fixture::codex_selection(),
             session_update_versions: Arc::default(),
             transcript: Arc::clone(&transcript),
@@ -1108,78 +1109,88 @@ async fn test_commit_fallback_preserves_existing_message_continuity() {
 }
 
 #[tokio::test]
+/// Commit-message generation records its usage as commit work for every
+/// backend, although the session's client and the session command scope both
+/// carry the catch-all purpose.
 async fn commit_message_generation_records_its_utility_purpose() {
     // Arrange
-    let mut git_client = MockGitClient::new();
-    git_client
-        .expect_is_worktree_clean()
-        .once()
-        .returning(|_| Box::pin(async { Ok(false) }));
-    git_client
-        .expect_diff()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok("+change".into()) }));
-    git_client
-        .expect_has_commits_since()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok(false) }));
-    git_client
-        .expect_commit_all_preserving_single_commit()
-        .once()
-        .returning(|_, _, _, _, _| Box::pin(async { Ok(()) }));
-    git_client
-        .expect_head_short_hash()
-        .once()
-        .returning(|_| Box::pin(async { Ok("abc123".into()) }));
-    let (database, pool) = AppRepositories::in_memory_with_pool()
-        .await
-        .expect("db should open");
-    insert_review_session(&database, model_fixture::CODEX_MODEL.as_str()).await;
-    let run_worker = persisting_run_worker(database.runs(), |_| {
-        Ok(one_shot_submission("Add change", 5, 3))
-    });
+    for session_agent in [
+        AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+        model_fixture::codex_selection(),
+        AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13),
+    ] {
+        let mut git_client = MockGitClient::new();
+        git_client
+            .expect_is_worktree_clean()
+            .once()
+            .returning(|_| Box::pin(async { Ok(false) }));
+        git_client
+            .expect_diff()
+            .once()
+            .returning(|_, _| Box::pin(async { Ok("+change".into()) }));
+        git_client
+            .expect_has_commits_since()
+            .once()
+            .returning(|_, _| Box::pin(async { Ok(false) }));
+        git_client
+            .expect_commit_all_preserving_single_commit()
+            .once()
+            .returning(|_, _, _, _, _| Box::pin(async { Ok(()) }));
+        git_client
+            .expect_head_short_hash()
+            .once()
+            .returning(|_| Box::pin(async { Ok("abc123".into()) }));
+        let (database, pool) = AppRepositories::in_memory_with_pool()
+            .await
+            .expect("db should open");
+        insert_review_session(&database, model_fixture::CODEX_MODEL.as_str()).await;
+        let harness = session_agent.kind().to_string();
+        let run_worker = persisting_run_worker(database.runs(), move |request| {
+            assert_eq!(request.harness, harness);
 
-    // Act: the session command scope owns the session and a fallback purpose.
-    let outcome = ag_worker::in_scope(
-        ag_worker::RunScope {
-            session_id: Some("session-id".to_string()),
-            usage_purpose: Some(UsagePurpose::Other),
-            ..ag_worker::RunScope::default()
-        },
-        SessionTaskService::commit_session_changes(
-            (&git_client, Arc::new(MockCommitHookRunner::new())),
-            Path::new("project"),
-            UNPUBLISHED,
-            (
-                model_fixture::codex_selection(),
-                ReasoningLevel::Low,
-                SpeedMode::Normal,
+            Ok(one_shot_submission("Add change", 5, 3))
+        });
+        let run_client = session_run_client(run_worker.clone(), "session-id");
+
+        // Act: the session command scope owns the session and a fallback
+        // purpose.
+        let outcome = ag_worker::in_scope(
+            ag_worker::RunScope {
+                session_id: Some("session-id".to_string()),
+                usage_purpose: Some(UsagePurpose::Other),
+                ..ag_worker::RunScope::default()
+            },
+            SessionTaskService::commit_session_changes(
+                (&git_client, Arc::new(MockCommitHookRunner::new())),
+                Path::new("project"),
+                UNPUBLISHED,
+                (session_agent, ReasoningLevel::Low, SpeedMode::Normal),
+                run_client.as_ref(),
+                false,
+                &Mutex::new(SessionTranscript::default()),
             ),
-            run_worker.as_ref(),
-            false,
-            &Mutex::new(SessionTranscript::default()),
-        ),
-    )
-    .await
-    .expect("commit should succeed");
-    run_worker.shutdown().await;
-
-    // Assert
-    let purposes: Vec<String> = sqlx::query_scalar("SELECT purpose FROM agent_run")
-        .fetch_all(&pool)
+        )
         .await
-        .expect("recorded runs");
-    assert_eq!(outcome.commit_message, "Add change");
-    assert_eq!(purposes, ["commit message"]);
-    assert_eq!(
-        session_usage_by_purpose(&pool, "session-id").await,
-        [(
-            "fixture-model".to_string(),
-            "commit_assist".to_string(),
-            5,
-            3
-        )]
-    );
+        .expect("commit should succeed");
+        run_worker.shutdown().await;
+
+        // Assert
+        let purposes: Vec<String> = sqlx::query_scalar("SELECT purpose FROM agent_run")
+            .fetch_all(&pool)
+            .await
+            .expect("recorded runs");
+        assert_eq!(outcome.commit_message, "Add change");
+        assert_eq!(purposes, ["commit message"]);
+        assert_eq!(
+            session_usage_by_purpose(&pool, "session-id").await,
+            [(
+                "fixture-model".to_string(),
+                "commit_assist".to_string(),
+                5,
+                3
+            )]
+        );
+    }
 }
 
 #[tokio::test]

@@ -82,8 +82,10 @@ children run and settles only after every child finishes cleanup.
 
 A `RunScope` that names a session and a `usage_purpose` makes each successful utility
 run under it record its usage, per model, through `RunRepository::record_usage`. Nested
-scopes inherit the purpose, so a narrower scope such as title generation overrides a
-session-wide default. A failed write is logged and never fails the run.
+scopes inherit the purpose. `UsagePurpose::Other` is the session-wide default: a scope
+that names its work, such as title or commit-message generation, replaces it, whether it
+wraps the session's client or submits through it. A failed write is logged and never
+fails the run.
 
 ## Execution Policy
 

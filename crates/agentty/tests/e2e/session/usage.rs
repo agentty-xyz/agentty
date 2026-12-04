@@ -29,6 +29,9 @@ const SESSION_TOTAL: &str = "Session total";
 /// Answer of the Codex stub signed in with a `ChatGPT` plan.
 const PLAN_ANSWER: &str = "Codex answered on a ChatGPT plan.";
 
+/// Row of the session title the Codex stub generated.
+const PLAN_TITLE_ROW: &str = "gpt-6.1-sol title";
+
 /// Bottom-border hint shown when the panel overflows the terminal.
 const SCROLL_HINT: &str = "j/k: scroll";
 
@@ -39,7 +42,11 @@ const ESTIMATE_NOTE: &str = "the provider bill is";
 /// Session that `seed_review_ready_session` creates.
 const SEEDED_SESSION_ID: &str = "review-shortcut-0001";
 
-/// Asserts that `capture` shows the usage panel of the priced Muse turn.
+/// Row of the commit message the priced Muse turn's commit generated.
+const COMMIT_MESSAGE_ROW: &str = "muse-spark-1.3 commit";
+
+/// Asserts that `capture` shows the usage panel of the priced Muse turn,
+/// with its commit message's usage on a row of its own.
 fn assert_usage_panel(report: &ProofReport, capture: usize) {
     let frame = common::frame_from_capture(&report.captures[capture]);
     let full = Region::full(frame.cols(), frame.rows());
@@ -48,6 +55,7 @@ fn assert_usage_panel(report: &ProofReport, capture: usize) {
         "Est. cost",
         "Cached",
         "muse-spark-1.3",
+        COMMIT_MESSAGE_ROW,
         SESSION_TOTAL,
         "Costs are estimated",
         "Esc: close",
@@ -64,6 +72,8 @@ async fn test_usage_panel_shows_per_model_usage_and_closes() -> E2eResult {
     // Act, Assert
     FeatureTest::new("usage_panel")
         .with_git()
+        // A narrower model column truncates the purpose after the model.
+        .with_terminal_size(120, 40)
         .env("OPENAI_COMPATIBLE_BASE_URL", NO_LOCAL_SERVER)
         .env("MODEL_API_KEY", "test-key")
         .env("MODEL_API_BASE_URL", server.uri())
@@ -248,6 +258,8 @@ async fn test_usage_panel_marks_chatgpt_plan_costs_as_api_equivalents() -> E2eRe
                     .wait_for_text(PLAN_ANSWER, 30000)
                     .press_key("u")
                     .wait_for_text(SESSION_TOTAL, 5000)
+                    // The panel refreshes once the title's usage is saved.
+                    .wait_for_text(PLAN_TITLE_ROW, 30000)
             },
             |frame, _report| {
                 Box::pin(async move {
@@ -257,6 +269,7 @@ async fn test_usage_panel_marks_chatgpt_plan_costs_as_api_equivalents() -> E2eRe
                         "≈$",
                         "API-equivalent, plan-billed",
                         "≈ API-equivalent: ChatGPT plan login; priced at OpenAI API list prices",
+                        PLAN_TITLE_ROW,
                         SESSION_TOTAL,
                     ] {
                         assertion::assert_text_in_region(frame, text, &full);

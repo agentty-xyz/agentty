@@ -671,6 +671,94 @@ async fn successful_session_runs_record_usage_under_their_inherited_purpose() {
     }
 }
 
+#[tokio::test]
+async fn named_usage_purposes_replace_a_captured_catch_all_purpose() {
+    // Arrange
+    let usage = token_usage("model", 3, 5);
+    let cases = [
+        // (captured by the session client, wrapping client, submitting scope,
+        // recorded)
+        // A client wrapping the session client names its work.
+        (
+            UsagePurpose::Other,
+            Some(UsagePurpose::Title),
+            None,
+            UsagePurpose::Title,
+        ),
+        // A scope around the submission names its work.
+        (
+            UsagePurpose::Other,
+            None,
+            Some(UsagePurpose::CommitAssist),
+            UsagePurpose::CommitAssist,
+        ),
+        // A catch-all scope never replaces a named purpose.
+        (
+            UsagePurpose::Review,
+            None,
+            Some(UsagePurpose::Other),
+            UsagePurpose::Review,
+        ),
+        (
+            UsagePurpose::Other,
+            Some(UsagePurpose::Other),
+            Some(UsagePurpose::Other),
+            UsagePurpose::Other,
+        ),
+        // Between two named purposes the captured client's stays.
+        (
+            UsagePurpose::Review,
+            None,
+            Some(UsagePurpose::Rebase),
+            UsagePurpose::Review,
+        ),
+    ];
+    for (captured, wrapping, submitting, recorded) in cases {
+        let (worker, repository, mut calls) = fixture(1);
+        let mut client = scoped_client(
+            worker.clone(),
+            RunScope {
+                session_id: Some("session".into()),
+                usage_purpose: Some(captured),
+                ..RunScope::default()
+            },
+        );
+        if wrapping.is_some() {
+            client = scoped_client(
+                client,
+                RunScope {
+                    usage_purpose: wrapping,
+                    ..RunScope::default()
+                },
+            );
+        }
+
+        // Act
+        let task = tokio::spawn(in_scope(
+            RunScope {
+                usage_purpose: submitting,
+                ..RunScope::default()
+            },
+            async move { client.submit(request()).await },
+        ));
+        let call = calls.recv().await.expect("runtime");
+        call.result
+            .send(Ok(OneShotSubmission {
+                usage: usage.clone(),
+                ..result()
+            }))
+            .expect("result");
+        task.await.expect("task").expect("submission");
+        worker.shutdown().await;
+
+        // Assert
+        assert_eq!(
+            *repository.usage.lock().expect("usage"),
+            [("session".to_string(), recorded, usage.clone())]
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn heartbeats_track_live_runs_without_abandoning_them_on_store_failure() {
     // Arrange
