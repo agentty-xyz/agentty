@@ -22,11 +22,11 @@ pub use ag_store::{
     SessionPreparationRepository, SessionPreparationRow, SessionPreparationState, SessionRemote,
     SessionRepository, SessionReviewAuditRow, SessionReviewCommentResolutionRow,
     SessionReviewRequestRow, SessionReviewWatchRow, SessionRow, SessionTurnMetadata,
-    SessionUsageContextRow, SessionUsageRow, SettingRepository, StoredGraphEvidence,
-    StoredGraphResult, TaskAgentContextRow, TaskAgentHistoryRow, TaskAgentTurnMetadata,
-    TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner, TaskWorktreeRetirement,
-    TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeSize, TaskWorktreeState,
-    TimestampSource, UsageRepository,
+    SessionUsageContextRow, SessionUsageRow, SettingRepository, StalledOperationRow,
+    StoredGraphEvidence, StoredGraphResult, TaskAgentContextRow, TaskAgentHistoryRow,
+    TaskAgentTurnMetadata, TaskAgentTurnRow, TaskRepository, TaskWorktreeOwner,
+    TaskWorktreeRetirement, TaskWorktreeRetirementCheck, TaskWorktreeRow, TaskWorktreeSize,
+    TaskWorktreeState, TimestampSource, UsageRepository,
 };
 
 use crate::infra::clock;

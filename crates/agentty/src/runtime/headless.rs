@@ -10,7 +10,7 @@
 
 use std::fmt::Display;
 use std::io::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ag_contracts::{ReasoningLevel, TranscriptTurn, TranscriptTurnStatus};
 use ag_protocol::QuestionItem;
@@ -22,13 +22,19 @@ use ag_session::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, is_graph_lease_kind};
 use crate::domain::agent::{AgentKind, AgentSelection};
-use crate::infra::db::{SessionOperationRow, SessionUsageRow};
+use crate::infra::db::{SessionOperationRow, SessionUsageRow, StalledOperationRow};
 
 /// How often a waiting run refreshes sessions, as the terminal's frame tick
 /// does, so it never depends on an event arriving.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long the run must watch a stalled operation's heartbeat stay
+/// unchanged before it stops waiting for it: four heartbeat intervals, so a
+/// worker that resumes after the machine slept or the clock jumped reports
+/// first.
+const STALL_CONFIRMATION: Duration = ag_worker::HEARTBEAT_INTERVAL.saturating_mul(4);
 
 /// Harness failure kinds that stop a turn before it could finish rather
 /// than because it went wrong: a run limit, the context window, a repetition
@@ -82,7 +88,8 @@ pub enum QuestionPolicy {
 pub enum HeadlessOutcome {
     /// Every turn completed and the session waits in review.
     Review,
-    /// A turn failed.
+    /// A turn failed, or its operation stopped reporting and the run
+    /// stopped waiting for it.
     Failed,
     /// A turn was cut off before it finished, such as by a run limit or the
     /// context window.
@@ -185,8 +192,9 @@ pub struct HeadlessReport {
     pub diff: DiffStat,
     /// Process exit code of `outcome`.
     pub exit_code: u8,
-    /// Failure kind of the last harness turn, or the notice explaining why
-    /// an agent CLI's turn did not answer or why a message started no turn.
+    /// Failure kind of the last harness turn, the notice explaining why an
+    /// agent CLI's turn did not answer or why a message started no turn, or
+    /// the operation that stopped reporting and how long it was silent.
     pub failure: Option<String>,
     /// The focused review the project ran on the session's changes, when
     /// one finished.
@@ -381,9 +389,10 @@ pub struct TurnSummary {
 
 /// Runs `request` in a new session of the app's project, on the native
 /// harness or the requested agent CLI, and streams its transcript to
-/// `output` until every message settled or one fails, is cut off, or asks a
-/// question the run does not answer. Failed writes to `output` are ignored,
-/// so a closed output never stops the session.
+/// `output` until every message settled or one fails, is cut off, asks a
+/// question the run does not answer, or leaves an operation running that
+/// stopped reporting. No turn is limited in time. Failed writes to `output`
+/// are ignored, so a closed output never stops the session.
 ///
 /// # Errors
 /// Returns an error when the model is not one the agent offers now, or the
@@ -433,6 +442,7 @@ pub async fn run(
         service,
         session_id,
         settled_turns: 0,
+        stall_guard: StallGuard::default(),
     };
     let (outcome, failure, session) = run.drive(app, &request, output).await?;
     let wall = clock.now_instant().saturating_duration_since(started_at);
@@ -493,6 +503,160 @@ fn missing_session() -> AppError {
     AppError::Workflow("The headless session disappeared".to_string())
 }
 
+/// A running operation of the run's session that stopped reporting, which
+/// the run stopped waiting for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Stall {
+    /// Kind of the operation, such as `reply`.
+    kind: String,
+    operation_id: String,
+    /// Seconds since the operation's last heartbeat, by the store's clock.
+    silent_seconds: i64,
+}
+
+impl Stall {
+    /// Returns how a send ended: as `sent` says, or failed with what stalled
+    /// and for how long when the run stopped waiting for `stall`, which it
+    /// also writes to `output`.
+    fn outcome(
+        stall: Option<&Self>,
+        sent: (HeadlessOutcome, Option<String>),
+        output: &mut dyn Write,
+    ) -> (HeadlessOutcome, Option<String>) {
+        let Some(stall) = stall else {
+            return sent;
+        };
+        let failure = stall.failure();
+        let _ = writeln!(output, "{failure}");
+
+        (HeadlessOutcome::Failed, Some(failure))
+    }
+
+    /// Names the operation and how long it has been silent.
+    fn failure(&self) -> String {
+        format!(
+            "Operation `{}` ({}) stalled: it is still marked running but reported no heartbeat \
+             for {}m {}s, where one is due every {}s. The run stopped waiting for it.",
+            self.kind,
+            self.operation_id,
+            self.silent_seconds / 60,
+            self.silent_seconds % 60,
+            ag_worker::HEARTBEAT_INTERVAL.as_secs()
+        )
+    }
+}
+
+/// Decides when a headless run stops waiting for an operation that stopped
+/// reporting. It bounds silence only, never how long an operation runs.
+///
+/// The store lists an operation once its heartbeat is overdue by
+/// `ag_worker::HEARTBEAT_STALL_WINDOW` on the clock that writes heartbeats.
+/// A worker executing an operation reports on a timer while the turn waits
+/// for a model response or a command, so a healthy turn is normally never
+/// listed, however long it runs. That clock is the wall clock, which jumps
+/// when the machine sleeps or the time is set, so a listed operation ends
+/// the run only after the run itself watched the same heartbeat stay
+/// unchanged for [`STALL_CONFIRMATION`] without interruption. A worker that
+/// resumes after a sleep reports again within that time.
+///
+/// The heartbeat shares the operation's task, and a heartbeat that cannot
+/// be written is only logged, so a turn can work without reporting. The
+/// confirmation therefore also starts over whenever the session's
+/// [`VisibleProgress`] changed: the run ends only when the heartbeat and
+/// the session have both been silent.
+#[derive(Default)]
+struct StallGuard {
+    watched: Option<WatchedOperation>,
+}
+
+impl StallGuard {
+    /// Takes the store's `stalled` operations of the session and the
+    /// session's `progress` at the monotonic `now`, and returns the
+    /// operation the run stops waiting for, once its silence is confirmed.
+    ///
+    /// Graph leases are left out: no worker executes them, so they never
+    /// report. A gap longer than a heartbeat interval since the previous
+    /// observation means the run itself was paused or busy, and starts the
+    /// confirmation over. The gap does not detect a sleeping machine, whose
+    /// monotonic clock stops with it.
+    fn observe(
+        &mut self,
+        stalled: &[StalledOperationRow],
+        progress: VisibleProgress,
+        now: Instant,
+    ) -> Option<Stall> {
+        let Some(operation) = stalled
+            .iter()
+            .find(|operation| !is_graph_lease_kind(&operation.kind))
+        else {
+            self.watched = None;
+
+            return None;
+        };
+        let first_seen = self
+            .watched
+            .as_ref()
+            .filter(|watched| {
+                watched.operation_id == operation.id
+                    && watched.heartbeat_at == operation.heartbeat_at
+                    && watched.progress == progress
+                    && now.saturating_duration_since(watched.last_seen)
+                        <= ag_worker::HEARTBEAT_INTERVAL
+            })
+            .map_or(now, |watched| watched.first_seen);
+        self.watched = Some(WatchedOperation {
+            first_seen,
+            heartbeat_at: operation.heartbeat_at,
+            last_seen: now,
+            operation_id: operation.id.clone(),
+            progress,
+        });
+
+        (now.saturating_duration_since(first_seen) >= STALL_CONFIRMATION).then(|| Stall {
+            kind: operation.kind.clone(),
+            operation_id: operation.id.clone(),
+            silent_seconds: operation.silent_seconds,
+        })
+    }
+}
+
+/// A stalled operation whose silence a [`StallGuard`] is confirming.
+struct WatchedOperation {
+    /// When the run first saw this heartbeat overdue, in this unbroken watch.
+    first_seen: Instant,
+    /// The overdue heartbeat; a newer one means the operation reports again.
+    heartbeat_at: i64,
+    /// When the run last saw this heartbeat overdue.
+    last_seen: Instant,
+    operation_id: String,
+    /// What the session showed then; a change means its work goes on.
+    progress: VisibleProgress,
+}
+
+/// What a session shows of its work, from what the run reads on every
+/// pass: its status, its progress line, and its transcript and queues. A
+/// working turn changes one of them as it thinks, calls tools, and answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct VisibleProgress {
+    /// Position of the latest transcript message.
+    last_message: Option<i64>,
+    progress: Option<String>,
+    queued: usize,
+    status: SessionStatus,
+}
+
+impl VisibleProgress {
+    /// Reads what `session` shows now.
+    fn of(session: &Session) -> Self {
+        Self {
+            last_message: session.messages.last().map(|message| message.position),
+            progress: session.progress.clone(),
+            queued: session.queued_messages.len() + session.queued_actions.len(),
+            status: session.status,
+        }
+    }
+}
+
 /// State of one headless run while it messages its session.
 struct HeadlessRun {
     /// Backend the session runs on.
@@ -505,6 +669,8 @@ struct HeadlessRun {
     session_id: SessionId,
     /// Harness turns that settled before the latest message.
     settled_turns: usize,
+    /// Ends the wait for an operation that stopped reporting.
+    stall_guard: StallGuard,
 }
 
 impl HeadlessRun {
@@ -524,8 +690,9 @@ impl HeadlessRun {
                 .await
                 .map_err(workflow_error)?;
             loop {
-                let settled = self.settle(app, output).await?;
-                let (outcome, failure) = self.send_outcome(app, &session, &settled).await?;
+                let (settled, stall) = self.settle(app, output).await?;
+                let sent = self.send_outcome(app, &session, &settled).await?;
+                let (outcome, failure) = Stall::outcome(stall.as_ref(), sent, output);
                 session = settled;
                 if outcome != HeadlessOutcome::Review {
                     return Ok((outcome, failure, session));
@@ -569,8 +736,15 @@ impl HeadlessRun {
     ///
     /// The session worker's operations decide when a turn is over, since a
     /// turn that gave no answer and changed nothing leaves no transcript
-    /// message.
-    async fn settle(&mut self, app: &mut App, output: &mut dyn Write) -> Result<Session, AppError> {
+    /// message. An operation that stays running without reporting, such as
+    /// one whose end could not be recorded, would keep the run waiting
+    /// forever, so the wait also ends, with the session as it is and the
+    /// [`Stall`], once the [`StallGuard`] confirms one.
+    async fn settle(
+        &mut self,
+        app: &mut App,
+        output: &mut dyn Write,
+    ) -> Result<(Session, Option<Stall>), AppError> {
         let _session_runtime_consumer = app.sessions.foreground_consumer();
         let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
 
@@ -586,11 +760,23 @@ impl HeadlessRun {
                 .operations()
                 .load_unfinished_session_operations()
                 .await?;
+            let stalled_operations = app
+                .services
+                .db()
+                .operation_liveness()
+                .load_stalled_session_operations(self.session_id.as_str())
+                .await?;
+            let stall = self.stall_guard.observe(
+                &stalled_operations,
+                VisibleProgress::of(&session),
+                app.services.clock().now_instant(),
+            );
             self.write_progress(&session, output);
-            if is_settled(&session, &unfinished_operations)
-                && !app.has_pending_review_work(&self.session_id)
+            if stall.is_some()
+                || (is_settled(&session, &unfinished_operations)
+                    && !app.has_pending_review_work(&self.session_id))
             {
-                return Ok(session);
+                return Ok((session, stall));
             }
             tokio::select! {
                 event = app.next_runtime_event() => app.apply_runtime_event(event).await,

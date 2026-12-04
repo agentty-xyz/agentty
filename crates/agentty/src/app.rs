@@ -90,6 +90,7 @@ pub use core::{AGENTTY_HARNESS_DIR, AGENTTY_WT_DIR, App, UpdateStatus};
 pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch};
 
 pub use error::AppError;
+pub(crate) use graph_activity::is_graph_lease_kind;
 pub use platform::platform_instance_name;
 pub use project::ProjectManager;
 pub(crate) use review::ReviewCacheEntry;

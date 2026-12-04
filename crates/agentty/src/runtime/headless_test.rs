@@ -1,7 +1,9 @@
 //! Outcome classification, settling, question answers, and summary
 //! extraction of headless runs.
 
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{
     AgentError, ReasoningLevel, ResponseStyle, SpeedMode, TranscriptTurn, TranscriptTurnStatus,
@@ -11,15 +13,20 @@ use ag_session::{
     Session, SessionError as ApiSessionError, SessionFocusedReview, SessionId, SessionMessage,
     SessionMessageKind, SessionSettings, SessionStatus,
 };
+use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW};
 use serde_json::json;
 
 use super::{
-    CostSummary, FocusedReviewSummary, HeadlessOutcome, QuestionPolicy, RequestSummary,
-    RequestTokens, TokenSummary, TurnSummary, agent_selection, first_option_answers, is_settled,
-    missing_session, report_activity, turn_failure, workflow_error, write_message,
+    CostSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun, QuestionPolicy,
+    RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard, TokenSummary,
+    TurnSummary, VisibleProgress, WatchedOperation, agent_selection, first_option_answers,
+    is_settled, missing_session, report_activity, turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::infra::db::{SessionOperationRow, SessionUsageRow};
+use crate::infra::db::{
+    Database, GRAPH_NODE_ACTIVITY_OPERATION_KIND, SessionOperationRow, SessionUsageRow,
+};
+use crate::test_support::new_git_test_app_with_pool;
 
 /// Returns a settled harness turn with `status` and `failure`.
 fn turn(status: TranscriptTurnStatus, failure: Option<&str>) -> TranscriptTurn {
@@ -342,6 +349,340 @@ fn a_message_settles_once_its_operation_finished_with_nothing_queued() {
     assert!(is_settled(&refused, &[]));
     assert!(!is_settled(&queued, &[]));
     assert!(!is_settled(&committing, &[]));
+}
+
+/// A store whose clock the test sets, holding one session with a running
+/// `reply` operation `turn` and a running graph lease `lease`, both started
+/// at the clock's current second.
+async fn liveness_store(store_clock: &Arc<AtomicI64>) -> Database {
+    let timestamps = Arc::clone(store_clock);
+    let database = Database::in_memory_with_timestamp_source(Arc::new(move || {
+        timestamps.load(Ordering::SeqCst)
+    }))
+    .await
+    .expect("database");
+    let project = database
+        .projects()
+        .upsert_project("liveness-project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("session", "muse-spark-1.3", "main", "InProgress", project)
+        .await
+        .expect("session");
+    for (id, kind) in [
+        ("turn", "reply"),
+        ("lease", GRAPH_NODE_ACTIVITY_OPERATION_KIND),
+    ] {
+        database
+            .operations()
+            .insert_session_operation(id, "session", kind)
+            .await
+            .expect("queue");
+        database
+            .operations()
+            .mark_session_operation_running(id)
+            .await
+            .expect("start");
+    }
+
+    database
+}
+
+/// Returns what `guard` decides at `now` from the store's own verdict on
+/// the session's operations, while the session shows nothing new.
+async fn observe(guard: &mut StallGuard, database: &Database, now: Instant) -> Option<Stall> {
+    let shown = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
+
+    observe_showing(guard, database, &shown, now).await
+}
+
+/// Returns what `guard` decides at `now` from the store's own verdict on
+/// the session's operations and what the session `shown` displays.
+async fn observe_showing(
+    guard: &mut StallGuard,
+    database: &Database,
+    shown: &Session,
+    now: Instant,
+) -> Option<Stall> {
+    let stalled = database
+        .operation_liveness()
+        .load_stalled_session_operations("session")
+        .await
+        .expect("stalled operations");
+
+    guard.observe(&stalled, VisibleProgress::of(shown), now)
+}
+
+#[tokio::test]
+async fn a_turn_that_works_without_reporting_ends_only_once_the_session_is_silent_too() {
+    // Arrange: the turn's heartbeats stopped an hour ago, as when they
+    // cannot be written, but its session still shows work.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let database = liveness_store(&store_clock).await;
+    store_clock.store(1_000 + 60 * 60, Ordering::SeqCst);
+    let mut guard = StallGuard::default();
+    let started = Instant::now();
+    let at = |seconds: u64| started + Duration::from_secs(seconds);
+    let prompted = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
+    let mut working = Vec::new();
+    let mut silent = Vec::new();
+
+    // Act: for an hour the session changes one thing every ninety seconds,
+    // in turn its progress line, its transcript, its queue, and its status,
+    // each before the confirmation would end; then it shows nothing new.
+    for step in 0..40_u64 {
+        let mut shown = prompted.clone();
+        shown.progress = Some(format!("Running step {}", step / 4));
+        if step % 4 > 0 {
+            let answer = SessionMessage::new(1, SessionMessageKind::AssistantAnswer, "text");
+            shown.messages.push(answer);
+        }
+        if step % 4 > 1 {
+            shown.queued_messages.push("next".to_string());
+        }
+        if step % 4 > 2 {
+            shown.status = SessionStatus::Review;
+        }
+        for seconds in [0, 30, 60] {
+            let now = at(step * 90 + seconds);
+            working.push(observe_showing(&mut guard, &database, &shown, now).await);
+        }
+    }
+    let quiet_from = 40 * 90;
+    for seconds in (0..STALL_CONFIRMATION.as_secs()).step_by(30) {
+        let now = at(quiet_from + seconds);
+        silent.push(observe_showing(&mut guard, &database, &prompted, now).await);
+    }
+    let confirmed = observe_showing(
+        &mut guard,
+        &database,
+        &prompted,
+        at(quiet_from + STALL_CONFIRMATION.as_secs()),
+    )
+    .await;
+
+    // Assert
+    assert!(working.iter().all(Option::is_none));
+    assert!(silent.iter().all(Option::is_none));
+    assert_eq!(
+        confirmed.map(|stall| stall.operation_id),
+        Some("turn".to_string())
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_keeps_reporting_is_never_ended_however_long_it_runs() {
+    // Arrange: a turn blocked on one long model response or command still
+    // reports on every heartbeat, while a graph lease beside it never does.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let database = liveness_store(&store_clock).await;
+    let interval = HEARTBEAT_INTERVAL.as_secs();
+    let mut guard = StallGuard::default();
+    let started = Instant::now();
+    let mut stalls = Vec::new();
+
+    // Act: twelve hours of work, observed after every heartbeat.
+    for beat in 1..=(12 * 60 * 60 / interval) {
+        store_clock.fetch_add(i64::try_from(interval).expect("interval"), Ordering::SeqCst);
+        database
+            .operations()
+            .heartbeat("turn")
+            .await
+            .expect("heartbeat");
+        let now = started + Duration::from_secs(beat * interval);
+        stalls.extend(observe(&mut guard, &database, now).await);
+    }
+
+    // Assert
+    assert_eq!(stalls, []);
+}
+
+#[tokio::test]
+async fn a_silent_operation_ends_the_wait_only_after_the_run_watched_it_stay_silent() {
+    // Arrange: the turn's end was never recorded, so it stays running
+    // without another heartbeat.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let database = liveness_store(&store_clock).await;
+    let window = i64::try_from(HEARTBEAT_STALL_WINDOW.as_secs()).expect("window");
+    let confirmation = i64::try_from(STALL_CONFIRMATION.as_secs()).expect("confirmation");
+    let mut guard = StallGuard::default();
+    let started = Instant::now();
+    let mut watched = Vec::new();
+
+    // Act: the run observes every ten seconds, on both clocks.
+    store_clock.store(1_000 + window - 1, Ordering::SeqCst);
+    let within_the_window = observe(&mut guard, &database, started).await;
+    for seconds in (0..confirmation).step_by(10) {
+        store_clock.store(1_000 + window + seconds, Ordering::SeqCst);
+        let now = started + Duration::from_secs(u64::try_from(seconds).expect("seconds"));
+        watched.push(observe(&mut guard, &database, now).await);
+    }
+    store_clock.store(1_000 + window + confirmation, Ordering::SeqCst);
+    let confirmed = observe(&mut guard, &database, started + STALL_CONFIRMATION).await;
+
+    // Assert
+    assert_eq!(within_the_window, None);
+    assert!(watched.iter().all(Option::is_none));
+    assert_eq!(
+        confirmed,
+        Some(Stall {
+            kind: "reply".to_string(),
+            operation_id: "turn".to_string(),
+            silent_seconds: window + confirmation,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_worker_that_reports_again_after_the_machine_slept_keeps_its_run() {
+    // Arrange: the machine slept for eight hours, so the wall clock jumped
+    // past the last heartbeat of a healthy turn.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let database = liveness_store(&store_clock).await;
+    let mut guard = StallGuard::default();
+    let woke = Instant::now();
+    let at = |seconds: u64| woke + Duration::from_secs(seconds);
+    store_clock.store(1_000 + 8 * 60 * 60, Ordering::SeqCst);
+
+    // Act: the run sees the old heartbeat, then the resumed worker reports
+    // within its interval; much later the worker dies, and the run is
+    // itself suspended once while it watches the silence.
+    let after_wake = observe(&mut guard, &database, woke).await;
+    let before_the_report = observe(&mut guard, &database, at(29)).await;
+    database
+        .operations()
+        .heartbeat("turn")
+        .await
+        .expect("heartbeat");
+    let after_the_report = observe(&mut guard, &database, at(30)).await;
+    let long_after_the_report = observe(&mut guard, &database, at(10_000)).await;
+    store_clock.fetch_add(60 * 60, Ordering::SeqCst);
+    let silent_again = observe(&mut guard, &database, at(20_000)).await;
+    let watched = observe(&mut guard, &database, at(20_030)).await;
+    let after_a_suspension = observe(&mut guard, &database, at(20_200)).await;
+    let mut confirming = Vec::new();
+    for seconds in (20_230..20_320).step_by(30) {
+        confirming.push(observe(&mut guard, &database, at(seconds)).await);
+    }
+    let confirmed = observe(&mut guard, &database, at(20_320)).await;
+
+    // Assert
+    assert_eq!(after_wake, None);
+    assert_eq!(before_the_report, None);
+    assert_eq!(after_the_report, None);
+    assert_eq!(long_after_the_report, None);
+    assert_eq!(silent_again, None);
+    assert_eq!(watched, None);
+    assert_eq!(after_a_suspension, None);
+    assert!(confirming.iter().all(Option::is_none));
+    assert_eq!(
+        confirmed.map(|stall| stall.operation_id),
+        Some("turn".to_string())
+    );
+}
+
+#[test]
+fn a_stall_fails_the_send_and_says_what_stalled_and_for_how_long() {
+    // Arrange
+    let stall = Stall {
+        kind: "reply".to_string(),
+        operation_id: "operation-1".to_string(),
+        silent_seconds: 432,
+    };
+    let sent = (HeadlessOutcome::Review, None);
+    let mut settled_output = Vec::new();
+    let mut stalled_output = Vec::new();
+    let failure = "Operation `reply` (operation-1) stalled: it is still marked running but \
+                   reported no heartbeat for 7m 12s, where one is due every 30s. The run stopped \
+                   waiting for it.";
+
+    // Act
+    let settled = Stall::outcome(None, sent.clone(), &mut settled_output);
+    let stalled = Stall::outcome(Some(&stall), sent.clone(), &mut stalled_output);
+
+    // Assert
+    assert_eq!(settled, sent);
+    assert_eq!(settled_output, b"");
+    assert_eq!(
+        stalled,
+        (HeadlessOutcome::Failed, Some(failure.to_string()))
+    );
+    assert_eq!(stalled.0.exit_code(), 3);
+    assert_eq!(
+        String::from_utf8(stalled_output).expect("output"),
+        format!("{failure}\n")
+    );
+}
+
+#[tokio::test]
+async fn a_run_stops_waiting_for_a_stalled_operation_and_still_summarizes_its_session() {
+    // Arrange: a turn's operation stays running with a heartbeat the store
+    // judges overdue, and the run has watched it for the whole confirmation.
+    let (mut app, _directory, pool) = new_git_test_app_with_pool().await;
+    let session_id = SessionId::from(app.create_session().await.expect("session"));
+    let operations = app.services.db().operations();
+    operations
+        .insert_session_operation("stuck", session_id.as_str(), "reply")
+        .await
+        .expect("queue");
+    operations
+        .mark_session_operation_running("stuck")
+        .await
+        .expect("start");
+    sqlx::query("UPDATE session_operation SET heartbeat_at = 0 WHERE id = 'stuck'")
+        .execute(&pool)
+        .await
+        .expect("old heartbeat");
+    let now = app.services.clock().now_instant();
+    let mut run = HeadlessRun {
+        agent: AgentKind::Claude,
+        printed_position: -1,
+        progress: None,
+        service: app.session_service(),
+        session_id: session_id.clone(),
+        settled_turns: 0,
+        stall_guard: StallGuard::default(),
+    };
+    let shown = run.load(&mut app).await.expect("session");
+    run.stall_guard.watched = Some(WatchedOperation {
+        first_seen: now.checked_sub(STALL_CONFIRMATION).expect("uptime"),
+        heartbeat_at: 0,
+        last_seen: now,
+        operation_id: "stuck".to_string(),
+        progress: VisibleProgress::of(&shown),
+    });
+    let mut output = Vec::new();
+
+    // Act
+    let (session, stall) = run.settle(&mut app, &mut output).await.expect("settle");
+    let (outcome, failure) =
+        Stall::outcome(stall.as_ref(), (HeadlessOutcome::Review, None), &mut output);
+    let report = run
+        .report(
+            &mut app,
+            outcome,
+            failure,
+            session,
+            Duration::from_secs(1),
+            "claude-sonnet-5-5".to_string(),
+        )
+        .await
+        .expect("summary");
+
+    // Assert
+    let failure = report.failure.expect("failure");
+    assert!(failure.starts_with("Operation `reply` (stuck) stalled: "));
+    assert_eq!(report.outcome, HeadlessOutcome::Failed);
+    assert_eq!(report.exit_code, 3);
+    assert_eq!(report.session_id, session_id.to_string());
+    assert_eq!(report.requests, []);
+    assert!(
+        String::from_utf8(output)
+            .expect("output")
+            .contains(&failure)
+    );
 }
 
 #[test]

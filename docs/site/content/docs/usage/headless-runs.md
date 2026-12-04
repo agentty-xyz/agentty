@@ -56,7 +56,7 @@ apply review suggestions automatically, before it sends the next message.
 | `0`  | Every message ran and the session waits in Review.                         |
 | `1`  | The run could not start or report, such as for an unavailable model.       |
 | `2`  | The arguments are invalid.                                                 |
-| `3`  | A turn failed.                                                             |
+| `3`  | A turn failed, or its work stopped reporting.                              |
 | `4`  | A turn was cut off: a run limit, the context window, or a repetition stop. |
 | `5`  | The session asked a question the run did not answer.                       |
 
@@ -64,6 +64,22 @@ A failed or cut-off turn ends the run without sending later follow-ups. On an ag
 a turn failed, or was cut off when it was stopped, only when it left its backend's
 error. A turn that completes without answer text or changes still counts as run, and the
 next message is sent.
+
+### Stalled Work
+
+A run has no time limit: a turn may work for hours. While a turn's work runs, Agentty
+records a heartbeat for it every 30 seconds, also while it waits for a long model
+response or command. If the work is still marked running but has recorded no heartbeat
+for five minutes, the run watches it for two more. It stops waiting only if no heartbeat
+arrives in that time and the session shows nothing new either: no message, progress
+line, queue, or status change. This happens when the work died or its end could not be
+recorded. A computer that slept does not end a run: its work reports again soon after it
+wakes.
+
+The run then exits with `3`, and `failure` and the last output line name the stalled
+operation and how long it was silent. The summary is still written, with every turn and
+request recorded until then. The session stays in the database, and Agentty marks its
+unfinished work as failed the next time it starts.
 
 ## JSON Summary
 

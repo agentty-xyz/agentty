@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use ag_session::{AgentSelectionMetadata, SettingName};
 use ag_store::{Database, NewSessionReviewCommentResolution, SessionReviewWatchRow};
-use ag_worker::RunInfo;
+use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW, RunInfo};
 use tempfile::tempdir;
 
 #[tokio::test]
@@ -144,6 +145,113 @@ async fn worker_settlement_preserves_in_flight_cancellation_for_workflow_command
             );
         }
     }
+}
+
+#[tokio::test]
+async fn only_a_running_operation_that_stopped_reporting_is_stalled_by_the_store_clock() {
+    // Arrange: the store's clock starts long before the host's wall clock,
+    // so only a comparison against it can tell silence.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let timestamps = Arc::clone(&store_clock);
+    let database = Database::in_memory_with_timestamp_source(Arc::new(move || {
+        timestamps.load(Ordering::SeqCst)
+    }))
+    .await
+    .expect("database");
+    let project = database
+        .projects()
+        .upsert_project("liveness-project", None)
+        .await
+        .expect("project");
+    for session in ["session", "other"] {
+        database
+            .sessions()
+            .insert_session(session, "gpt-5.6-sol", "main", "Review", project)
+            .await
+            .expect("session");
+    }
+    for (id, session, is_running) in [
+        ("turn", "session", true),
+        ("silent", "session", true),
+        ("finished", "session", true),
+        ("waiting", "session", false),
+        ("elsewhere", "other", true),
+    ] {
+        database
+            .operations()
+            .insert_session_operation(id, session, "reply")
+            .await
+            .expect("queue");
+        if is_running {
+            database
+                .operations()
+                .mark_session_operation_running(id)
+                .await
+                .expect("start");
+        }
+    }
+    database
+        .operations()
+        .mark_session_operation_done("finished")
+        .await
+        .expect("finish");
+    let window = i64::try_from(HEARTBEAT_STALL_WINDOW.as_secs()).expect("window");
+    let interval = i64::try_from(HEARTBEAT_INTERVAL.as_secs()).expect("interval");
+    let stalled = async || {
+        database
+            .operation_liveness()
+            .load_stalled_session_operations("session")
+            .await
+            .expect("stalled operations")
+            .into_iter()
+            .map(|operation| (operation.id, operation.kind, operation.silent_seconds))
+            .collect::<Vec<_>>()
+    };
+
+    // Act: `turn` reports on every heartbeat through six hours of work,
+    // while `silent` never reports again.
+    store_clock.store(1_000 + window - 1, Ordering::SeqCst);
+    let within_the_window = stalled().await;
+    let mut reporting_turn_was_stalled = false;
+    for _ in 0..(6 * 60 * 60 / interval) {
+        store_clock.fetch_add(interval, Ordering::SeqCst);
+        database
+            .operations()
+            .heartbeat("turn")
+            .await
+            .expect("heartbeat");
+        reporting_turn_was_stalled |= stalled().await.iter().any(|(id, ..)| id == "turn");
+    }
+    let last_heartbeat = store_clock.load(Ordering::SeqCst);
+    let after_six_hours = stalled().await;
+    store_clock.store(last_heartbeat + window, Ordering::SeqCst);
+    let after_the_turn_went_silent = stalled().await;
+    store_clock.store(0, Ordering::SeqCst);
+    let after_the_clock_moved_back = stalled().await;
+
+    // Assert
+    assert_eq!(within_the_window, []);
+    assert!(!reporting_turn_was_stalled);
+    assert_eq!(
+        after_six_hours,
+        [(
+            "silent".to_string(),
+            "reply".to_string(),
+            last_heartbeat - 1_000
+        )]
+    );
+    assert_eq!(
+        after_the_turn_went_silent,
+        [
+            (
+                "silent".to_string(),
+                "reply".to_string(),
+                last_heartbeat + window - 1_000
+            ),
+            ("turn".to_string(), "reply".to_string(), window),
+        ]
+    );
+    assert_eq!(after_the_clock_moved_back, []);
 }
 
 #[tokio::test]

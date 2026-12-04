@@ -121,6 +121,10 @@ Inject `WorkQueue`, `WorkerHost`, persistence, runtime contracts, and the worker
 Cover shared ordering, heartbeats, cancellation, shutdown, and terminal settlement
 without a frontend.
 
+`OperationLivenessRepository` judges an overdue heartbeat against the store's injected
+`TimestampSource`, the clock that wrote it. Test a stalled or reporting operation by
+moving that source; no test waits on real time.
+
 ## Session composition boundary
 
 Application tests receive scripted worker clients and provider workspace setup through
