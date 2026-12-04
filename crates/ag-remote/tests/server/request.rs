@@ -5,12 +5,12 @@ use std::time::Duration;
 use ag_remote::protocol::{
     ClientFrame, RemoteDiffFile, RemoteDiffFileStatus, RemoteFileEntry, RemoteFocusedReview,
     RemoteFocusedReviewState, RemoteGraphAction, RemoteGraphActionRequest, RemoteGraphApproval,
-    RemoteGraphProposalPhase, RemoteGraphStatus, RemoteImage, RemoteMessage, RemoteMessageKind,
-    RemoteModeModel, RemoteModelOption, RemoteProject, RemoteProjectEntry, RemoteProjectSync,
-    RemoteProjectSyncPhase, RemoteQuestion, RemoteQuestionAnswer, RemoteRequest, RemoteResponse,
-    RemoteResult, RemoteReviewRequest, RemoteReviewRequestMergeOutcome, RemoteSession,
-    RemoteSessionGraph, RemoteSessionMode, RemoteSessionSummary, RequestedProjectId,
-    RequestedSessionId, ServerFrame,
+    RemoteGraphEnvironment, RemoteGraphProposalPhase, RemoteGraphResources, RemoteGraphStatus,
+    RemoteImage, RemoteMessage, RemoteMessageKind, RemoteModeModel, RemoteModelOption,
+    RemoteProject, RemoteProjectEntry, RemoteProjectSync, RemoteProjectSyncPhase, RemoteQuestion,
+    RemoteQuestionAnswer, RemoteRequest, RemoteResponse, RemoteResult, RemoteReviewRequest,
+    RemoteReviewRequestMergeOutcome, RemoteSession, RemoteSessionGraph, RemoteSessionMode,
+    RemoteSessionSummary, RequestedProjectId, RequestedSessionId, ServerFrame,
 };
 use ag_remote::test_support::{MemoryDeviceStore, RecordingBackend};
 use base64::Engine as _;
@@ -251,6 +251,7 @@ async fn session_graphs_and_their_summary_reach_only_listed_sessions() -> TestRe
             }],
             done: 1,
             label: "Blocked".to_string(),
+            open_pull_requests: 1,
             phase: RemoteGraphProposalPhase::Approved,
             status: Some(RemoteGraphStatus::Blocked),
             total: 2,
@@ -275,7 +276,11 @@ async fn session_graphs_and_their_summary_reach_only_listed_sessions() -> TestRe
             .iter()
             .map(|node| (node.id.as_str(), node.label.as_str()))
             .collect::<Vec<_>>(),
-        [("inspect", "Awaiting your approval"), ("fix", "Waiting")]
+        [
+            ("inspect", "Awaiting your approval"),
+            ("fix", "Waiting"),
+            ("retire", "Withdrawn")
+        ]
     );
     assert_eq!(graph.outputs[0].text, "### Findings\n- One issue");
     assert_eq!(
@@ -329,7 +334,9 @@ async fn session_graphs_answer_unchanged_for_the_version_the_device_shows() -> T
         RemoteResult::Ok(RemoteResponse::Graphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: RemoteGraphResources::default(),
             unchanged: true,
             version: version.clone(),
         })
@@ -1832,6 +1839,143 @@ async fn session_requests_ask_the_host_once_whether_it_lists_the_session() -> Te
             "listed:other-project-session",
         ]
     );
+
+    Ok(())
+}
+
+/// Reads `session-2`'s graphs from a server over `backend`, and the JSON the
+/// device receives for them.
+async fn read_graphs(backend: RecordingBackend) -> TestResult<(RemoteResponse, serde_json::Value)> {
+    let server = TestServer::start_with(MemoryDeviceStore::default(), backend).await?;
+    let (mut client, _device_id) = server.pair("Phone").await?;
+    let result = call(
+        &mut client,
+        1,
+        RemoteRequest::GetSessionGraphs {
+            graph_id: None,
+            known: None,
+            node_id: None,
+            session_id: "session-2".into(),
+        },
+    )
+    .await?;
+    let RemoteResult::Ok(response) = result else {
+        return Err(format!("expected graphs, got {result:?}").into());
+    };
+    let wire = serde_json::to_value(&response)?;
+
+    Ok((response, wire))
+}
+
+#[tokio::test]
+async fn graph_labels_hierarchy_environments_pull_requests_and_resources_reach_devices()
+-> TestResult {
+    // Arrange / Act
+    let (response, wire) = read_graphs(RecordingBackend::default()).await?;
+
+    // Assert
+    let RemoteResponse::Graphs {
+        graph: Some(graph),
+        graphs: entries,
+        open_pull_requests,
+        resources,
+        ..
+    } = response
+    else {
+        return Err(format!("expected graphs, got {response:?}").into());
+    };
+    assert_eq!(graph.label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(entries[0].label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(
+        graph.nodes[0].environment,
+        RemoteGraphEnvironment::Standalone
+    );
+    assert_eq!(graph.nodes[1].parent.as_deref(), Some("inspect"));
+    assert!(graph.nodes[2].withdrawn);
+    let draft = graph.nodes[0]
+        .pull_request
+        .as_ref()
+        .ok_or("inspect should carry its pull request")?;
+    assert_eq!(draft.display_id.as_deref(), Some("#12"));
+    assert!(draft.draft);
+    assert_eq!(open_pull_requests.len(), 1);
+    assert_eq!(open_pull_requests[0].url, draft.url);
+    assert!(resources.orchestrated && resources.publishing);
+    assert_eq!(resources.worktrees_used, 1);
+    assert_eq!(wire["resources"]["calls"]["allotted"], 48);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn graphs_of_a_host_without_the_newer_details_carry_none_of_their_fields() -> TestResult {
+    // Arrange / Act
+    let (response, wire) = read_graphs(RecordingBackend::with_bare_graphs()).await?;
+
+    // Assert
+    let RemoteResponse::Graphs {
+        graph: Some(graph),
+        open_pull_requests,
+        resources,
+        ..
+    } = response
+    else {
+        return Err(format!("expected graphs, got {response:?}").into());
+    };
+    assert_eq!(graph.label, None);
+    assert_eq!(graph.nodes.len(), 2);
+    assert!(graph.nodes.iter().all(|node| {
+        node.parent.is_none()
+            && node.pull_request.is_none()
+            && !node.withdrawn
+            && node.environment == RemoteGraphEnvironment::Session
+    }));
+    assert_eq!(open_pull_requests.len(), 0);
+    assert_eq!(resources, RemoteGraphResources::default());
+    assert!(wire.get("open_pull_requests").is_none());
+    assert!(wire.get("resources").is_none());
+    assert!(wire["graph"].get("label").is_none());
+    assert!(wire["graphs"][0].get("label").is_none());
+    for node in wire["graph"]["nodes"].as_array().ok_or("nodes")? {
+        for field in ["environment", "parent", "pull_request", "withdrawn"] {
+            assert!(node.get(field).is_none(), "{field} should be left out");
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_open_pull_request_count_of_a_session_summary_is_left_out_when_it_is_zero() -> TestResult
+{
+    // Arrange
+    let server = TestServer::start_with(
+        MemoryDeviceStore::default(),
+        RecordingBackend::with_bare_graphs(),
+    )
+    .await?;
+    let (mut client, _device_id) = server.pair("Phone").await?;
+
+    // Act
+    let snapshot = call(
+        &mut client,
+        1,
+        RemoteRequest::GetSession {
+            session_id: "session-2".into(),
+        },
+    )
+    .await?;
+
+    // Assert
+    let RemoteResult::Ok(RemoteResponse::Session {
+        session: Some(session),
+    }) = snapshot
+    else {
+        return Err(format!("expected a session, got {snapshot:?}").into());
+    };
+    let wire = serde_json::to_value(&session)?;
+    assert_eq!(session.graph.map(|graph| graph.open_pull_requests), Some(0));
+    assert!(wire["graph"].get("open_pull_requests").is_none());
 
     Ok(())
 }
