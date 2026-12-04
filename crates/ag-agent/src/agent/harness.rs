@@ -43,6 +43,7 @@ pub(super) fn parse_response(_stdout: &str, _stderr: &str) -> ParsedResponse {
         billing: Billing::Metered,
         content: String::new(),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::new(""),
     }

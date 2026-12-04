@@ -661,10 +661,19 @@ keeps `stream-json` stdin open until the first turn result so it can write more 
 messages. Closing stdin then lets Claude answer every message it read before exiting;
 when that takes follow-up turns, the turn result appends their answers in order and sums
 their usage. A follow-up answer that fails protocol parsing and repair is kept as plain
-text, so it never fails the turn. A completed Codex turn waits briefly for answers to
-`turn/steer` requests it already sent, so a prompt Codex applied is not reported as
-rejected. A Codex turn retried after a runtime restart or context compaction resends the
-prompts it already accepted.
+text, so it never fails the turn. Claude Code also reports another result when a
+background task notifies it after the turn ended. Each message Agentty writes carries a
+`uuid` that Claude Code echoes as `user_message_uuid` on the result answering it, so a
+result with a `task-notification` origin and no echoed id ends a notification turn. No
+result is dropped, since a notification turn may carry the task's outcome: every result
+is appended in order, and only an answer that repeats an earlier one, or a question an
+earlier answer already asks, is left out. The answer that must follow the protocol for
+the turn to succeed is the first result of a steered turn; otherwise it is the newest
+result that follows the protocol and ends no notification turn. Usage of every result
+still counts. A completed Codex turn waits briefly for answers to `turn/steer` requests
+it already sent, so a prompt Codex applied is not reported as rejected. A Codex turn
+retried after a runtime restart or context compaction resends the prompts it already
+accepted.
 
 The `GraphExecutor` runs dependency-ready graph nodes on the session and utility paths
 and on lanes beside the serial session worker; see
