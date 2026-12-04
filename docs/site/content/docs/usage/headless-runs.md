@@ -70,9 +70,11 @@ next message is sent.
 A run has no time limit: a turn may work for hours. While a turn's work runs, Agentty
 records a heartbeat for it every 30 seconds, also while it waits for a long model
 response or command. If the work is still marked running but has recorded no heartbeat
-for five minutes, and stays silent while the run watches it for two more, the run stops
-waiting. This happens when the work died or its end could not be recorded. A computer
-that slept does not end a run: its work reports again after it wakes.
+for five minutes, the run watches it for two more. It stops waiting only if no heartbeat
+arrives in that time and the session shows nothing new either: no message, progress
+line, queue, or status change. This happens when the work died or its end could not be
+recorded. A computer that slept does not end a run: its work reports again soon after it
+wakes.
 
 The run then exits with `3`, and `failure` and the last output line name the stalled
 operation and how long it was silent. The summary is still written, with every turn and

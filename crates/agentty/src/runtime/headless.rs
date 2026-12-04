@@ -551,28 +551,40 @@ impl Stall {
 ///
 /// The store lists an operation once its heartbeat is overdue by
 /// `ag_worker::HEARTBEAT_STALL_WINDOW` on the clock that writes heartbeats.
-/// A worker executing an operation reports on a timer, whatever the turn
-/// waits for, so a healthy turn is never listed, however long its model
-/// response or command takes. That clock is the wall clock, which jumps
+/// A worker executing an operation reports on a timer while the turn waits
+/// for a model response or a command, so a healthy turn is normally never
+/// listed, however long it runs. That clock is the wall clock, which jumps
 /// when the machine sleeps or the time is set, so a listed operation ends
 /// the run only after the run itself watched the same heartbeat stay
-/// unchanged for [`STALL_CONFIRMATION`] without interruption, which leaves
-/// a resumed worker several intervals to report again.
+/// unchanged for [`STALL_CONFIRMATION`] without interruption. A worker that
+/// resumes after a sleep reports again within that time.
+///
+/// The heartbeat shares the operation's task, and a heartbeat that cannot
+/// be written is only logged, so a turn can work without reporting. The
+/// confirmation therefore also starts over whenever the session's
+/// [`VisibleProgress`] changed: the run ends only when the heartbeat and
+/// the session have both been silent.
 #[derive(Default)]
 struct StallGuard {
     watched: Option<WatchedOperation>,
 }
 
 impl StallGuard {
-    /// Takes the store's `stalled` operations of the session at the
-    /// monotonic `now` and returns the one the run stops waiting for, once
-    /// its silence is confirmed.
+    /// Takes the store's `stalled` operations of the session and the
+    /// session's `progress` at the monotonic `now`, and returns the
+    /// operation the run stops waiting for, once its silence is confirmed.
     ///
     /// Graph leases are left out: no worker executes them, so they never
     /// report. A gap longer than a heartbeat interval since the previous
-    /// observation means the run itself was suspended or busy, and starts
-    /// the confirmation over.
-    fn observe(&mut self, stalled: &[StalledOperationRow], now: Instant) -> Option<Stall> {
+    /// observation means the run itself was paused or busy, and starts the
+    /// confirmation over. The gap does not detect a sleeping machine, whose
+    /// monotonic clock stops with it.
+    fn observe(
+        &mut self,
+        stalled: &[StalledOperationRow],
+        progress: VisibleProgress,
+        now: Instant,
+    ) -> Option<Stall> {
         let Some(operation) = stalled
             .iter()
             .find(|operation| !is_graph_lease_kind(&operation.kind))
@@ -587,6 +599,7 @@ impl StallGuard {
             .filter(|watched| {
                 watched.operation_id == operation.id
                     && watched.heartbeat_at == operation.heartbeat_at
+                    && watched.progress == progress
                     && now.saturating_duration_since(watched.last_seen)
                         <= ag_worker::HEARTBEAT_INTERVAL
             })
@@ -596,6 +609,7 @@ impl StallGuard {
             heartbeat_at: operation.heartbeat_at,
             last_seen: now,
             operation_id: operation.id.clone(),
+            progress,
         });
 
         (now.saturating_duration_since(first_seen) >= STALL_CONFIRMATION).then(|| Stall {
@@ -615,6 +629,32 @@ struct WatchedOperation {
     /// When the run last saw this heartbeat overdue.
     last_seen: Instant,
     operation_id: String,
+    /// What the session showed then; a change means its work goes on.
+    progress: VisibleProgress,
+}
+
+/// What a session shows of its work, from what the run reads on every
+/// pass: its status, its progress line, and its transcript and queues. A
+/// working turn changes one of them as it thinks, calls tools, and answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct VisibleProgress {
+    /// Position of the latest transcript message.
+    last_message: Option<i64>,
+    progress: Option<String>,
+    queued: usize,
+    status: SessionStatus,
+}
+
+impl VisibleProgress {
+    /// Reads what `session` shows now.
+    fn of(session: &Session) -> Self {
+        Self {
+            last_message: session.messages.last().map(|message| message.position),
+            progress: session.progress.clone(),
+            queued: session.queued_messages.len() + session.queued_actions.len(),
+            status: session.status,
+        }
+    }
 }
 
 /// State of one headless run while it messages its session.
@@ -726,9 +766,11 @@ impl HeadlessRun {
                 .operation_liveness()
                 .load_stalled_session_operations(self.session_id.as_str())
                 .await?;
-            let stall = self
-                .stall_guard
-                .observe(&stalled_operations, app.services.clock().now_instant());
+            let stall = self.stall_guard.observe(
+                &stalled_operations,
+                VisibleProgress::of(&session),
+                app.services.clock().now_instant(),
+            );
             self.write_progress(&session, output);
             if stall.is_some()
                 || (is_settled(&session, &unfinished_operations)

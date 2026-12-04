@@ -72,8 +72,10 @@ status is Review or Question, no progress line or queued work remains, and no fo
 review is preparing or running. It stops waiting for a running operation only when that
 operation [stopped reporting](@/docs/usage/headless-runs.md#stalled-work): the store
 judges its heartbeat overdue on the clock that writes heartbeats, and the run then
-watches the same heartbeat stay unchanged before it gives up, so neither a long turn nor
-a clock jump ends a run. Graph leases record no heartbeats and are never judged.
+watches both that heartbeat and what the session shows stay unchanged before it gives
+up. A long turn, a clock jump, or a turn that works while its heartbeats cannot be
+written therefore does not end a run. Graph leases record no heartbeats and are never
+judged.
 
 <a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
 it takes the Agentty root and opens the database, then runs the device sign-in that the

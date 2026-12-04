@@ -19,8 +19,8 @@ use serde_json::json;
 use super::{
     CostSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun, QuestionPolicy,
     RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard, TokenSummary,
-    TurnSummary, WatchedOperation, agent_selection, first_option_answers, is_settled,
-    missing_session, report_activity, turn_failure, workflow_error, write_message,
+    TurnSummary, VisibleProgress, WatchedOperation, agent_selection, first_option_answers,
+    is_settled, missing_session, report_activity, turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{
@@ -391,15 +391,85 @@ async fn liveness_store(store_clock: &Arc<AtomicI64>) -> Database {
 }
 
 /// Returns what `guard` decides at `now` from the store's own verdict on
-/// the session's operations.
+/// the session's operations, while the session shows nothing new.
 async fn observe(guard: &mut StallGuard, database: &Database, now: Instant) -> Option<Stall> {
+    let shown = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
+
+    observe_showing(guard, database, &shown, now).await
+}
+
+/// Returns what `guard` decides at `now` from the store's own verdict on
+/// the session's operations and what the session `shown` displays.
+async fn observe_showing(
+    guard: &mut StallGuard,
+    database: &Database,
+    shown: &Session,
+    now: Instant,
+) -> Option<Stall> {
     let stalled = database
         .operation_liveness()
         .load_stalled_session_operations("session")
         .await
         .expect("stalled operations");
 
-    guard.observe(&stalled, now)
+    guard.observe(&stalled, VisibleProgress::of(shown), now)
+}
+
+#[tokio::test]
+async fn a_turn_that_works_without_reporting_ends_only_once_the_session_is_silent_too() {
+    // Arrange: the turn's heartbeats stopped an hour ago, as when they
+    // cannot be written, but its session still shows work.
+    let store_clock = Arc::new(AtomicI64::new(1_000));
+    let database = liveness_store(&store_clock).await;
+    store_clock.store(1_000 + 60 * 60, Ordering::SeqCst);
+    let mut guard = StallGuard::default();
+    let started = Instant::now();
+    let at = |seconds: u64| started + Duration::from_secs(seconds);
+    let prompted = session(SessionStatus::InProgress, &[SessionMessageKind::UserPrompt]);
+    let mut working = Vec::new();
+    let mut silent = Vec::new();
+
+    // Act: for an hour the session changes one thing every ninety seconds,
+    // in turn its progress line, its transcript, its queue, and its status,
+    // each before the confirmation would end; then it shows nothing new.
+    for step in 0..40_u64 {
+        let mut shown = prompted.clone();
+        shown.progress = Some(format!("Running step {}", step / 4));
+        if step % 4 > 0 {
+            let answer = SessionMessage::new(1, SessionMessageKind::AssistantAnswer, "text");
+            shown.messages.push(answer);
+        }
+        if step % 4 > 1 {
+            shown.queued_messages.push("next".to_string());
+        }
+        if step % 4 > 2 {
+            shown.status = SessionStatus::Review;
+        }
+        for seconds in [0, 30, 60] {
+            let now = at(step * 90 + seconds);
+            working.push(observe_showing(&mut guard, &database, &shown, now).await);
+        }
+    }
+    let quiet_from = 40 * 90;
+    for seconds in (0..STALL_CONFIRMATION.as_secs()).step_by(30) {
+        let now = at(quiet_from + seconds);
+        silent.push(observe_showing(&mut guard, &database, &prompted, now).await);
+    }
+    let confirmed = observe_showing(
+        &mut guard,
+        &database,
+        &prompted,
+        at(quiet_from + STALL_CONFIRMATION.as_secs()),
+    )
+    .await;
+
+    // Assert
+    assert!(working.iter().all(Option::is_none));
+    assert!(silent.iter().all(Option::is_none));
+    assert_eq!(
+        confirmed.map(|stall| stall.operation_id),
+        Some("turn".to_string())
+    );
 }
 
 #[tokio::test]
@@ -573,15 +643,16 @@ async fn a_run_stops_waiting_for_a_stalled_operation_and_still_summarizes_its_se
         service: app.session_service(),
         session_id: session_id.clone(),
         settled_turns: 0,
-        stall_guard: StallGuard {
-            watched: Some(WatchedOperation {
-                first_seen: now.checked_sub(STALL_CONFIRMATION).expect("uptime"),
-                heartbeat_at: 0,
-                last_seen: now,
-                operation_id: "stuck".to_string(),
-            }),
-        },
+        stall_guard: StallGuard::default(),
     };
+    let shown = run.load(&mut app).await.expect("session");
+    run.stall_guard.watched = Some(WatchedOperation {
+        first_seen: now.checked_sub(STALL_CONFIRMATION).expect("uptime"),
+        heartbeat_at: 0,
+        last_seen: now,
+        operation_id: "stuck".to_string(),
+        progress: VisibleProgress::of(&shown),
+    });
     let mut output = Vec::new();
 
     // Act
