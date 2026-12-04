@@ -1432,6 +1432,7 @@ pub fn Observe::observe(&self, ag_harness::lifecycle::LifecycleEvent)
 pub mod ag_harness::model
 pub use ag_harness::model::CompletionMetadata
 pub use ag_harness::model::CompletionUsage
+pub use ag_harness::model::DiscardedResponse
 #[non_exhaustive] pub enum ag_harness::model::ContextBudgetError
 pub ag_harness::model::ContextBudgetError::ReservedOutputExceedsBudget
 pub ag_harness::model::ContextBudgetError::ReservedOutputExceedsBudget::max_request_weight: u64
@@ -3502,6 +3503,7 @@ pub fn ag_harness::turn::ModelRequestActivity::retry_wait(&self) -> core::option
 pub fn ag_harness::turn::ModelRequestActivity::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
 pub fn ag_harness::turn::ModelRequestActivity::time_to_first_output(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::turn::ModelRequestActivity::unreduced_weight(&self) -> u64
+pub fn ag_harness::turn::ModelRequestActivity::unreported_responses(&self) -> u32
 impl core::clone::Clone for ag_harness::turn::ModelRequestActivity
 pub fn ag_harness::turn::ModelRequestActivity::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::turn::ModelRequestActivity
@@ -4838,6 +4840,7 @@ pub ag_harness::Usage::input: u64
 pub ag_harness::Usage::output: u64
 pub ag_harness::Usage::reasoning: u64
 pub ag_harness::Usage::reasoning_unreported_requests: u32
+pub ag_harness::Usage::unreported_discarded_responses: u32
 pub ag_harness::Usage::unreported_requests: u32
 impl core::clone::Clone for ag_harness::Usage
 pub fn ag_harness::Usage::clone(&self) -> Self

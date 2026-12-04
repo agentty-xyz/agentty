@@ -552,6 +552,15 @@ class Cost(TypedDict):
     overflows: a cost beyond `u64::MAX` micro-USD saturates at it. A sum of
     costs priced from different sources is [`PricingSource::Mixed`].
 
+    A cost prices reported tokens only. A discarded response whose provider
+    reported no usage, such as one cut off inside its stream, adds nothing
+    to it although the provider may have charged for it, so the cost of
+    usage whose [`Usage::unreported_discarded_responses`] is not zero is
+    incomplete: a lower bound. A run reports that count beside its cost
+    ([`crate::RunOutcome::usage`]), a session beside its total
+    ([`UsageTotals::usage`]), and one request as
+    [`ModelRequestActivity::unreported_responses`].
+
     A model without [`Pricing`], such as a host model nobody priced, an
     OpenAI-compatible server, or a plan-billed `ChatGPT` model whose marginal
     requests are not metered, has no cost: `Option<Cost>` is `None` there.
@@ -1110,9 +1119,16 @@ class Usage(TypedDict):
     that is zero: a zero `reasoning` alone does not say that no reasoning
     tokens were used. A failed request counts like an answered one when its
     provider reported usage with the failure, such as a response cut off at
-    its output-token limit. A request that failed without a provider
-    response, such as one rejected as exceeding the context window, and a
-    request in flight when the run was cancelled, are not counted.
+    its output-token limit. Each discarded response to a request
+    ([`crate::model::CompletionMetadata::discarded_responses`]) adds the
+    usage it reported. One that reported none, such as a stream that dropped
+    or was stopped for repeating itself after its output started, is counted
+    in `unreported_discarded_responses` and changes no other count: what the
+    request's other responses reported stays counted and priced, and the
+    totals and their [`crate::Cost`] are lower bounds. A request that failed
+    without a provider response, such as one rejected as exceeding the
+    context window, and a request in flight when the run was cancelled, are
+    not counted.
     """
 
     input: int
@@ -1144,6 +1160,14 @@ class Usage(TypedDict):
     leaves `reasoning` unknown; of the built-in protocols Anthropic
     Messages reports none. Zero in usage recorded before this count
     existed.
+    """
+
+    unreported_discarded_responses: NotRequired[int]
+    """Discarded responses that reported no usage: while it is not zero,
+    the token totals and the cost of this usage are lower bounds. Such a
+    response adds no tokens and no unreported request, also when no
+    other response to its request reported usage. Zero in usage recorded
+    before this count existed.
     """
 
 

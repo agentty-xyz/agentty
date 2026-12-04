@@ -116,6 +116,77 @@ fn run_model_requests_keep_their_harness_cost_and_fill_the_run_window() {
 }
 
 #[test]
+/// A request answered with usage after a response that was cut off without
+/// any stays reported and priced: the cut-off response adds no unreported
+/// request, so the turn's cost is the sum of its requests' costs.
+fn a_request_answered_after_a_cut_off_response_keeps_its_cost_and_details() {
+    // Arrange
+    let key = "anthropic/claude-opus-5-5";
+    let cost = request_cost(key, 400_000);
+    let resent: RunEventKind = serde_json::from_value(json!({
+        "type": "model_request_completed",
+        "cost": cost,
+        "model": null,
+        "usage": {
+            "input": 400_000,
+            "output": 100,
+            "cache_read": 200_000,
+            "cache_write": null,
+            "reasoning": 10,
+            "unreported_requests": 0,
+            "unreported_discarded_responses": 1
+        }
+    }))
+    .expect("run event");
+    // A request whose only response was cut off, as the harness reports
+    // it: no tokens, a zero cost, and the cut-off response.
+    let cut_off: RunEventKind = serde_json::from_value(json!({
+        "type": "model_request_completed",
+        "cost": {"micro_usd": 0, "pricing": "built_in"},
+        "model": null,
+        "usage": {
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 0,
+            "unreported_discarded_responses": 1
+        }
+    }))
+    .expect("run event");
+    let mut meter = meter(key);
+
+    // Act
+    meter.observe(&resent);
+    let folded_cut_off = meter.observe(&cut_off).is_some();
+    meter.observe(&request(&Value::Null, &cost, 400_000, 0));
+    let usage = meter.finish();
+
+    // Assert: the cut-off request folds nothing, so the turn's cost stays
+    // the sum of its other requests' costs.
+    assert!(!folded_cut_off);
+    let per_request = cost["micro_usd"].as_u64().expect("request cost");
+    assert_eq!(
+        usage.models,
+        [ModelUsage {
+            cache_read_tokens: Some(400_000),
+            cache_write_tokens: None,
+            context: Some(ContextFill::of_request(
+                400_000,
+                anthropic_window("claude-opus-5-5")
+            )),
+            cost: Some(CostEstimate::new(CostBasis::ListPrice, per_request * 2)),
+            input_tokens: 800_000,
+            output_tokens: 200,
+            reasoning_tokens: Some(20),
+            requests: 2,
+            ..ModelUsage::new("claude-opus-5-5")
+        }]
+    );
+}
+
+#[test]
 /// The harness prices a metered model's request, and the meter keeps that
 /// figure, labelling it a list price and an upper bound only when cache
 /// reads were priced at the input price. A metered request the harness left

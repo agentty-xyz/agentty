@@ -28,7 +28,7 @@ use crate::provider_spec::{ProviderSpec, ReasoningMapping, SESSION_ID_HEADER, Se
 use crate::reasoning::ReasoningView;
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
-use crate::stream::{DeltaObserver, ResponseDelta, SseDecoder, StreamClosed};
+use crate::stream::{self, DeltaObserver, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{input, model, schema as schema_contract, tool};
 
 /// Stream events announcing a response before any of its output; any other
@@ -135,9 +135,17 @@ impl<'spec> ResponsesBackend<'spec> {
         )
         .with_route(ENDPOINT_PATH)
         .with_retry(self.policy.retry, self.observer.clone());
-        let response = self.create(&request_body, retries).await.map_err(|error| {
-            error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
-        })?;
+        // Only a failure carries a discarded response: a stream is sent
+        // again only before any output, with no usage reported.
+        let mut discarded = Vec::new();
+        let response = self
+            .create(&request_body, &mut discarded, retries)
+            .await
+            .map_err(|error| {
+                error
+                    .into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
+                    .with_discarded(discarded)
+            })?;
 
         Ok(self.decode(response))
     }
@@ -160,22 +168,25 @@ impl<'spec> ResponsesBackend<'spec> {
 
     /// Sends `request` and reads its streamed response, reporting deltas as
     /// they arrive. A stream that fails before any output, such as by
-    /// dropping, is sent again as [`HttpTransport::retry_stream`] decides.
+    /// dropping, is sent again as [`HttpTransport::discard_stream`] decides,
+    /// which keeps a response that failed after its output started in
+    /// `discarded`.
     async fn create(
         &self,
         request: &ProviderRequest,
+        discarded: &mut Vec<model::DiscardedResponse>,
         retries: &mut RetryCount,
     ) -> Result<ResponsesResponse, TransportError> {
         loop {
             let mut response = self.http.send(request, retries).await?;
             let mut events = EventStream::new(self.deltas.is_some());
             let read = self.read(&mut response, &mut events, retries).await;
-            let before_output = !events.output_started;
+            let streamed = (!events.output_started, events.output_chars);
             match read {
                 Err(failure)
                     if self
                         .http
-                        .retry_stream(request, &failure, before_output, retries)
+                        .discard_stream(request, &failure, streamed, discarded, retries)
                         .await => {}
                 finished => return finished,
             }
@@ -601,6 +612,8 @@ struct EventStream {
     /// Serialized bytes of the events behind `items`.
     items_bytes: usize,
     observed: bool,
+    /// Characters of the content deltas read so far.
+    output_chars: u64,
     /// An event other than the [`PREAMBLE_EVENTS`] arrived.
     output_started: bool,
     /// Watches the answer text for a degenerate loop.
@@ -652,6 +665,9 @@ impl EventStream {
         let is_delta = event.kind.rsplit('.').next() == Some("delta");
         if is_delta || event.kind.starts_with("response.output_item.") {
             self.content_started = true;
+        }
+        if let Some(text) = event.delta.as_deref().filter(|_| is_delta) {
+            self.output_chars += stream::output_chars(text);
         }
         if event.kind == "response.output_text.delta"
             && let Some(text) = &event.delta

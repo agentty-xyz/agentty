@@ -194,12 +194,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
             Ok(Err(metadata)) => {
                 return Ok(GeneratedResponse::failed(
                     model::ModelError::InvalidResponse,
-                    metadata.with_discarded_usage(discarded),
+                    metadata.with_discarded_responses(discarded),
                 ));
             }
-            Err(error) => return Err(error.with_discarded_usage(discarded)),
+            Err(error) => return Err(error.with_discarded(discarded)),
         };
-        completion.metadata = completion.metadata.with_discarded_usage(discarded);
+        completion.metadata = completion.metadata.with_discarded_responses(discarded);
 
         Ok(self.decode(completion, output_tool.is_some()))
     }
@@ -587,27 +587,27 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// usage, for such a response without choices. A stream that fails
     /// before any content, such as by
     /// dropping, or that its provider fails with an error inside it, even
-    /// after content, is sent again as [`HttpTransport::retry_stream`]
-    /// decides; the failed response is discarded, and the usage it reported
-    /// is added to `discarded`. So is a response, streamed or not, whose
-    /// choice finished for [`model::STREAM_FAILURE_REASON`] with no error
-    /// reported.
+    /// after content, is sent again as [`HttpTransport::discard_stream`]
+    /// decides; the failed response is discarded and, as that decides, kept
+    /// in `discarded` with the usage it reported. So is a response,
+    /// streamed or not, whose choice finished for
+    /// [`model::STREAM_FAILURE_REASON`] with no error reported.
     async fn create(
         &self,
         request: &ProviderRequest,
         output_tool: bool,
-        discarded: &mut Vec<model::CompletionUsage>,
+        discarded: &mut Vec<model::DiscardedResponse>,
         retries: &mut RetryCount,
     ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let reported_cost = self.policy.reported_cost == ReportedCost::Read;
         loop {
             let mut response = self.http.send(request, retries).await?;
-            let (finished, before_content) = if stream::is_event_stream(&response) {
+            let (finished, streamed) = if stream::is_event_stream(&response) {
                 let mut chunks = ChunkStream::new(self.deltas.is_some())
                     .with_output_tool(output_tool)
                     .with_reported_cost(reported_cost);
                 let read = self.read(&mut response, &mut chunks, retries).await;
-                let before_content = chunks.content_bytes == 0;
+                let streamed = (chunks.content_bytes == 0, chunks.output_chars);
                 // A failure the provider reported outranks whatever ended
                 // the reading after it.
                 let finished = match chunks.take_failure(&self.policy.overflow_markers) {
@@ -615,24 +615,21 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     None => read.and_then(|()| chunks.finish()),
                 };
 
-                (finished.map(Ok), before_content)
+                (finished.map(Ok), streamed)
             } else {
                 let response =
                     http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
                 let finished =
                     response.into_completion(reported_cost, &self.policy.overflow_markers);
 
-                (finished, false)
+                (finished, (false, 0))
             };
             match finished {
                 Err(failure)
                     if self
                         .http
-                        .retry_stream(request, &failure, before_content, retries)
-                        .await =>
-                {
-                    discarded.extend(failure.discarded_usage());
-                }
+                        .discard_stream(request, &failure, streamed, discarded, retries)
+                        .await => {}
                 finished => return finished,
             }
         }
@@ -866,6 +863,8 @@ struct ChunkStream {
     id: Option<String>,
     model: Option<String>,
     observed: bool,
+    /// Characters of content, reasoning, and call arguments read so far.
+    output_chars: u64,
     /// Whether a call to [`OUTPUT_TOOL_NAME`] is the answer, so its
     /// arguments are answer text.
     output_tool: bool,
@@ -1019,6 +1018,7 @@ impl ChunkStream {
             return Ok(());
         };
         call.arguments.push_str(&arguments);
+        self.output_chars += stream::output_chars(&arguments);
         if !self.answers(&self.calls[index]) {
             let position = self.calls[..index]
                 .iter()
@@ -1100,6 +1100,7 @@ impl EventReader for ChunkStream {
         };
         if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
             self.grow(text.len())?;
+            self.output_chars += stream::output_chars(&text);
             if self.repetition.push(&text) {
                 return Err(TransportError::RepetitiveOutput);
             }
@@ -1110,6 +1111,7 @@ impl EventReader for ChunkStream {
             .filter(|text| !text.is_empty())
         {
             self.grow(text.len())?;
+            self.output_chars += stream::output_chars(&text);
             self.reasoning_content
                 .get_or_insert_default()
                 .push_str(&text);

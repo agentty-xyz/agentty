@@ -1440,6 +1440,20 @@ async fn stops_a_streamed_answer_that_repeats_itself() -> Result<(), Box<dyn Err
     // Assert
     assert!(matches!(error.root_cause(), ModelError::RepetitiveOutput));
     assert_eq!(error.error_class(), ErrorClass::InvalidOutput);
+    // The response that was stopped is listed with unknown usage and what
+    // it had streamed until then.
+    let discarded = error
+        .metadata()
+        .ok_or("the failure lists the stopped response")?
+        .discarded_responses();
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(discarded[0].usage(), None);
+    assert!(
+        discarded[0]
+            .output_chars()
+            .is_some_and(|chars| chars > 20 && chars < 10_000),
+        "{discarded:?}"
+    );
 
     Ok(())
 }

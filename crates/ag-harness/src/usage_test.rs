@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{Cost, StoredTurnUsage, TurnUsage, UsageTotals};
 use crate::catalog::{Pricing, PricingSource};
 use crate::lifecycle::ModelResponseType;
-use crate::model::{CompletionMetadata, CompletionUsage};
+use crate::model::{CompletionMetadata, CompletionUsage, DiscardedResponse};
 use crate::run::Usage;
 use crate::turn::{ModelRequestActivity, TurnOutcome, TurnReport};
 
@@ -419,6 +419,146 @@ fn completion_usage_counts_the_responses_discarded_before_it() {
 }
 
 #[test]
+fn a_discarded_response_without_usage_counts_as_unreported_never_as_zero() {
+    // Arrange: a request whose first response was cut off after 120
+    // characters without usage and whose second answered; a request that
+    // ended with such a response; and a request answered at once.
+    let reported = CompletionUsage::default()
+        .with_input_tokens(Some(1_000))
+        .with_output_tokens(Some(100))
+        .with_reasoning_tokens(Some(0));
+    let cut_off = DiscardedResponse::new(None, Some(120));
+    let retried = CompletionMetadata::new("stop")
+        .with_usage(Some(reported))
+        .with_discarded_responses(vec![cut_off]);
+    let ended = CompletionMetadata::new("error").with_discarded_responses(vec![cut_off]);
+    let clean = CompletionMetadata::new("stop").with_usage(Some(reported));
+    let pricing = Pricing::new(1_000_000, 2_000_000);
+    let activity = |completion: CompletionMetadata| {
+        let cost = Cost::of_completion(Some(&completion), Some(pricing));
+
+        ModelRequestActivity::new(Some(completion), Duration::ZERO, ModelResponseType::Output)
+            .with_answerer(None, cost)
+    };
+    let requests = [activity(retried), activity(ended), activity(clean)];
+
+    // Act
+    let unreported: Vec<_> = requests
+        .iter()
+        .map(ModelRequestActivity::unreported_responses)
+        .collect();
+    let total = Usage::from_requests(&requests);
+    let cost = Cost::of_requests(&requests, Some(pricing));
+    let totals = UsageTotals::from_turns(&[Some(TurnUsage { cost, usage: total })]);
+
+    // Assert: the answered request stays reported and priced, with its
+    // cut-off response counted apart, and the request that ended without
+    // any usage adds only its cut-off response.
+    assert_eq!(unreported, [1, 1, 0]);
+    let ended = Usage::from_completion(requests[1].completion());
+    assert!(ended.is_only_unreported_discarded());
+    let retried = Usage::from_completion(requests[0].completion());
+    assert_eq!((retried.input, retried.output), (1_000, 100));
+    assert_eq!(retried.unreported_requests, 0);
+    assert_eq!(retried.reasoning_unreported_requests, 0);
+    assert_eq!(retried.unreported_discarded_responses, 1);
+    assert!(!retried.is_only_unreported_discarded());
+    assert_eq!(requests[0].cost().map(|cost| cost.micro_usd), Some(1_200));
+    assert_eq!((total.input, total.output), (2_000, 200));
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.reasoning_unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 2);
+    assert_eq!(requests[1].cost().map(|cost| cost.micro_usd), Some(0));
+    assert_eq!(cost.map(|cost| cost.micro_usd), Some(2_400));
+    assert_eq!(totals.cost, cost);
+    assert_eq!(totals.usage.unreported_discarded_responses, 2);
+}
+
+#[test]
+fn a_request_without_an_answer_counts_its_discarded_responses_alone() {
+    // Arrange
+    let reported = CompletionUsage::default()
+        .with_input_tokens(Some(30))
+        .with_output_tokens(Some(1))
+        .with_reasoning_tokens(Some(0));
+    let cut_off = DiscardedResponse::new(None, Some(9));
+    let failed = DiscardedResponse::new(Some(reported), Some(4));
+    let counts = |finish_reason: &str, discarded: Vec<DiscardedResponse>| {
+        let completion = CompletionMetadata::new(finish_reason).with_discarded_responses(discarded);
+        let usage = Usage::from_completion(Some(&completion));
+
+        (
+            usage.input,
+            usage.unreported_requests,
+            usage.unreported_discarded_responses,
+            Usage::unreported_responses(Some(&completion)),
+        )
+    };
+
+    // Act
+    let partly_reported = counts("error", vec![failed, cut_off]);
+    let never_reported = counts("error", vec![cut_off, cut_off]);
+    let silent_answer = counts("stop", vec![cut_off]);
+
+    // Assert: what one response reported stays known beside the cut-off
+    // one; without any, the request adds only its cut-off responses. An
+    // answer without usage is an unreported request beside them.
+    assert_eq!(partly_reported, (30, 0, 1, 1));
+    assert_eq!(never_reported, (0, 0, 2, 2));
+    assert_eq!(silent_answer, (0, 1, 1, 2));
+    let unreported_answer = CompletionMetadata::new("stop").with_discarded_responses(vec![cut_off]);
+    assert!(!Usage::from_completion(Some(&unreported_answer)).is_only_unreported_discarded());
+    assert!(!Usage::default().is_only_unreported_discarded());
+}
+
+#[test]
+fn a_request_recorded_earlier_reports_its_unreported_responses() -> Result<(), serde_json::Error> {
+    // Arrange: requests as earlier reports recorded them: one answered with
+    // usage after a discarded response that reported usage, and one rejected
+    // without a response.
+    let answered = json!({
+        "completion": {
+            "discarded_usage": [{"cache_hit": null, "cache_miss": null, "input": 30,
+                "output": 1, "reasoning": null, "total": null}],
+            "finish_reason": "stop",
+            "response_id": null,
+            "response_model": null,
+            "system_fingerprint": null,
+            "usage": {"cache_hit": null, "cache_miss": null, "input": 40, "output": 2,
+                "reasoning": null, "total": null}
+        },
+        "duration": {"secs": 1, "nanos": 0},
+        "response_type": "Output"
+    });
+    let rejected = json!({
+        "completion": null,
+        "cost": {"micro_usd": 0, "pricing": "built_in"},
+        "duration": {"secs": 13, "nanos": 0},
+        "rejected_output": true,
+        "response_type": "Output"
+    });
+
+    // Act
+    let answered: ModelRequestActivity = serde_json::from_value(answered)?;
+    let rejected: ModelRequestActivity = serde_json::from_value(rejected)?;
+
+    // Assert
+    assert_eq!(answered.unreported_responses(), 0);
+    let discarded: Vec<_> = answered
+        .completion()
+        .into_iter()
+        .flat_map(CompletionMetadata::discarded_responses)
+        .collect();
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(discarded[0].output_chars(), None);
+    assert_eq!(Usage::from_completion(answered.completion()).input, 70);
+    assert!(rejected.rejected_output());
+    assert_eq!(rejected.unreported_responses(), 1);
+
+    Ok(())
+}
+
+#[test]
 fn cost_sums_keep_a_shared_source_and_mix_different_ones() {
     // Arrange
     let host = Cost::of(&usage(1_000, 0, 0), Pricing::new(1_000_000, 0));
@@ -441,11 +581,12 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
 -> Result<(), serde_json::Error> {
     // Arrange
     let golden = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"unreported_requests":0}"#;
-    let current = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"reasoning_unreported_requests":0,"unreported_requests":0}"#;
+    let current = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"reasoning_unreported_requests":0,"unreported_discarded_responses":0,"unreported_requests":0}"#;
     let mut tokens = usage(1_000, 200, 100);
     tokens.reasoning = 40;
     let mut unreasoned = usage(1_000, 200, 100);
     unreasoned.reasoning_unreported_requests = 2;
+    unreasoned.unreported_discarded_responses = 3;
     let expected = TurnUsage {
         cost: Some(Cost {
             micro_usd: 3_960,

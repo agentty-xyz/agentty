@@ -120,7 +120,8 @@ not record is `null`, never `0`.
 | `response_type`           | What the response carried: `ToolCall` or `Output`.                                                                  |
 | `rejected_output`         | Whether the harness rejected the output and asked again.                                                            |
 | `tokens`                  | `input`, `output`, `cache_read`, `cache_write`, and `reasoning` of the response; cached tokens are part of `input`. |
-| `discarded_responses`     | The same counts for each earlier response that failed mid-stream and was sent again; `tokens` leaves them out.      |
+| `discarded_responses`     | The same counts and `output_chars` for each response that was discarded; `tokens` leaves them out.                  |
+| `unreported_responses`    | Responses to the request, discarded ones included, whose provider reported no usage.                                |
 | `duration_ms`             | Time the request took, retries and the waits between them included.                                                 |
 | `attempts`                | Times the request was sent until its response: `1` when it was not retried.                                         |
 | `retry_wait_ms`           | Time the request waited between its attempts, on rate-limit resets and retry backoff.                               |
@@ -128,12 +129,32 @@ not record is `null`, never `0`.
 | `cost_micro_usd`          | Price of the request in millionths of a US dollar, discarded responses included.                                    |
 | `cost_pricing`            | Source of the price: `built_in`, `host`, or `endpoint` for an amount the endpoint charged.                          |
 
+`discarded_responses` lists each response that started and was then discarded: one that
+failed mid-stream and was sent again, and one that was cut off after its output started,
+such as a stream that dropped or was stopped for repeating itself. A response that
+reported usage carries it. One that reported none has `null` counts, never `0`, and
+`output_chars` says how many characters of text, reasoning, and tool arguments it had
+streamed; no token count is estimated from them. A response that failed before any
+output and reported no usage is not listed.
+
+A provider may charge for a response that reported no usage, so `cost_micro_usd` is a
+lower bound while `unreported_responses` is not `0`. What the request's other responses
+reported stays counted and priced: a request answered with usage after a cut-off
+response keeps its tokens and cost, and a request whose only response was cut off leaves
+the cost of the turn's other requests in the total.
+
+In the run's `cost`, `unreported_requests` counts the requests, of turns and of other
+work such as titles, whose answer reported no usage. Each counts once, a discarded
+response without usage adds none, and its charge is in no figure. `incomplete` is `true`
+when the figures are lower bounds because usage went unreported: `unreported_requests`
+is not `0`, or a listed request has an unreported response. Work without a price does
+not set it; `charge_micro_usd` is `null` when nothing was priced.
+
 `attempts` counts every retry: after a connection failure, after a rate limit or another
-retried status, and after a response that failed mid-stream, which `discarded_responses`
-lists only when it reported its usage. `time_to_first_output_ms` ends at the first
-stream event that starts or continues text, reasoning, or a tool call; it is `null` for
-a response that arrived as one body instead of a stream, or that carried no output. All
-three are `null` for turns recorded before Agentty measured them.
+retried status, and after a response that failed mid-stream. `time_to_first_output_ms`
+ends at the first stream event that starts or continues text, reasoning, or a tool call;
+it is `null` for a response that arrived as one body instead of a stream, or that
+carried no output. All three are `null` for turns recorded before Agentty measured them.
 
 A request that failed without a response is not listed, so its retries show in the
 failure the turn printed instead: when the request was sent more than once, the notice

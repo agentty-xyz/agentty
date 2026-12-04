@@ -20,10 +20,11 @@ use crate::engine::{
 use crate::file_system::{FileSystem, LocalFileSystem};
 use crate::lifecycle::LifecycleEmitter;
 use crate::model::{
-    CompletionMetadata, CompletionUsage, MockModel, Model, ModelCompletion, ModelError,
-    ModelMessage, ModelRequest, ModelResponse, ReasoningEffort,
+    CompletionMetadata, CompletionUsage, DiscardedResponse, MockModel, Model, ModelCompletion,
+    ModelError, ModelMessage, ModelRequest, ModelResponse, ReasoningEffort,
 };
 use crate::request_option::{OutputMode, StructuredOutputMode};
+use crate::run::Usage;
 use crate::sandbox::{SandboxUnavailableReason, SandboxWarning};
 use crate::tool::{ReadArguments, ToolCall, ToolDefinition};
 use crate::turn::{
@@ -631,6 +632,92 @@ async fn a_refused_request_fails_the_turn_and_is_reported_with_its_usage() {
         request.completion().and_then(CompletionMetadata::usage),
         Some(&usage)
     );
+}
+
+/// Returns the metadata of a request whose only response was cut off
+/// inside its stream after `output_chars` characters, without usage.
+fn cut_off(output_chars: u64) -> CompletionMetadata {
+    CompletionMetadata::new("error")
+        .with_discarded_responses(vec![DiscardedResponse::new(None, Some(output_chars))])
+}
+
+#[tokio::test]
+async fn a_response_stopped_for_repeating_itself_is_reported_with_unknown_usage() {
+    // Arrange: the first response is stopped inside its stream before its
+    // provider reported usage, and the corrected one answers with usage.
+    let usage = CompletionUsage::default()
+        .with_input_tokens(Some(40))
+        .with_output_tokens(Some(7));
+    let answered = ModelCompletion::new(
+        CompletionMetadata::new("stop").with_usage(Some(usage)),
+        ModelResponse::Output(json!({"answer": "ok"})),
+    );
+    let completions = vec![
+        Err(ModelError::RepetitiveOutput.with_metadata(cut_off(1_840))),
+        Ok(answered),
+    ];
+
+    // Act
+    let (outcome, _) = run_completions(completions).await;
+
+    // Assert: the stopped response is listed for its request, its usage
+    // unknown beside how much it had streamed, and the answer is complete.
+    let outcome = outcome
+        .map_err(|failure| failure.error)
+        .expect("the corrected answer should be accepted");
+    let reported = outcome.report().model_requests();
+    assert_eq!(reported.len(), 2);
+    assert!(reported[0].rejected_output());
+    assert_eq!(reported[0].unreported_responses(), 1);
+    let stopped = reported[0].completion().expect("the stopped response");
+    assert_eq!(stopped.usage(), None);
+    assert_eq!(
+        stopped.discarded_responses(),
+        vec![DiscardedResponse::new(None, Some(1_840))]
+    );
+    assert!(!reported[1].rejected_output());
+    assert_eq!(reported[1].unreported_responses(), 0);
+    let total = Usage::from_report(outcome.report());
+    assert_eq!((total.input, total.output), (40, 7));
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 1);
+}
+
+#[tokio::test]
+async fn a_response_cut_off_after_its_output_started_fails_the_turn_and_is_reported() {
+    // Arrange: the response outgrew the size limit after output arrived,
+    // which ends its request without a correction.
+    let oversized = ModelError::ResponseBodyTooLarge.with_metadata(cut_off(12));
+
+    // Act
+    let (outcome, requests) = run_scripted_with(
+        unbounded_context_budget(),
+        vec![Err(oversized)],
+        TurnBash::default(),
+    )
+    .await;
+
+    // Assert
+    let failure = outcome.expect_err("a cut-off response fails the turn");
+    assert!(matches!(
+        failure.error,
+        TurnError::Model(ModelError::ResponseBodyTooLarge)
+    ));
+    assert_eq!(requests.len(), 1);
+    let report = failure.report.expect("failed turn report");
+    let reported = report.model_requests();
+    assert_eq!(reported.len(), 1);
+    assert!(!reported[0].rejected_output());
+    assert_eq!(reported[0].unreported_responses(), 1);
+    assert_eq!(
+        reported[0]
+            .completion()
+            .map(CompletionMetadata::discarded_responses),
+        Some(vec![DiscardedResponse::new(None, Some(12))])
+    );
+    let total = Usage::from_report(&report);
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 1);
 }
 
 /// Returns an empty response the provider answered with `usage`.

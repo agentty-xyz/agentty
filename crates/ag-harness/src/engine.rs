@@ -1628,8 +1628,12 @@ impl Engine<'_> {
         };
         if let Some(completion) = activity.completion() {
             let usage = Usage::from_completion(Some(completion));
-            let cost = Cost::of_completion(Some(completion), answerer.pricing);
-            charge.commit(&usage, cost);
+            // A request whose every response was cut off without usage is
+            // charged its whole estimate, like one that reported nothing.
+            if !usage.is_only_unreported_discarded() {
+                let cost = Cost::of_completion(Some(completion), answerer.pricing);
+                charge.commit(&usage, cost);
+            }
         }
 
         Ok(completed)

@@ -25,6 +25,7 @@ use crate::limit::{LimitKind, RunLimits};
 use crate::model::{CompletionMetadata, ModelError};
 use crate::read::ReadError;
 use crate::request_option::{GenerationParams, OutputMode, StructuredOutputMode};
+use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
 use crate::schema_contract::OutputSchema;
 use crate::tool::{ArgumentRepair, ReadAction, ToolSet};
@@ -664,7 +665,8 @@ impl ModelRequestActivity {
     /// the model that answered it, such as a summary model's. When that
     /// model has no [`crate::catalog::Pricing`], it is the amount the
     /// endpoint reported it charged, or `None` without one; also `None`
-    /// for reports recorded before this field existed.
+    /// for reports recorded before this field existed. It is incomplete, a
+    /// lower bound, while [`Self::unreported_responses`] is not zero.
     pub fn cost(&self) -> Option<Cost> {
         self.cost
     }
@@ -743,6 +745,17 @@ impl ModelRequestActivity {
     /// recorded before this field existed.
     pub fn unreduced_weight(&self) -> u64 {
         self.unreduced_weight
+    }
+
+    /// Returns how many responses to this request reported no input or
+    /// output count, so their tokens and charge are unknown, not zero: the
+    /// request's own response and each discarded one
+    /// ([`CompletionMetadata::discarded_responses`]), such as a response
+    /// cut off inside its stream. While it is not zero, [`Self::cost`] and
+    /// the tokens of [`Self::completion`] leave those responses out. A
+    /// request that ended without a response counts as one.
+    pub fn unreported_responses(&self) -> u32 {
+        Usage::unreported_responses(self.completion())
     }
 
     pub(crate) fn new(
@@ -1626,7 +1639,7 @@ impl TurnError {
 
 pub(crate) fn sanitized_completion_metadata(metadata: &CompletionMetadata) -> CompletionMetadata {
     let sanitized = CompletionMetadata::new(sanitize_report_text(metadata.finish_reason()))
-        .with_discarded_usage(metadata.discarded_usage().to_vec())
+        .with_discarded_responses(metadata.discarded_responses())
         .with_response_id(metadata.response_id().map(sanitize_report_text))
         .with_response_model(metadata.response_model().map(sanitize_report_text))
         .with_system_fingerprint(metadata.system_fingerprint().map(sanitize_report_text))

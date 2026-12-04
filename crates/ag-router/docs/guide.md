@@ -85,11 +85,15 @@ is reported: on a stream chunk, on the choice, or in one JSON body answered with
 A Chat Completions response that ends with `finish_reason: "error"` and no `error`,
 streamed or as one JSON body, is retried as a `500`, and fails as one once retries run
 out, saying the provider gave no detail. The failed response is discarded, so none of
-its text or tool calls reaches the completion, and `CompletionMetadata::discarded_usage`
-keeps the usage it reported; a Chat Completions stream is read on for at most three
-seconds after its error for that usage. `with_retried` turns a `RetryKind` off, and the
-builder also sets the attempts, base delay, caps, and `Jitter`. A spent quota (`402`, or
-a `429` reporting one) and a timed-out request are never retried.
+its text or tool calls reaches the completion, and
+`CompletionMetadata::discarded_responses` lists it as a `DiscardedResponse` with the
+usage it reported; a Chat Completions stream is read on for at most three seconds after
+its error for that usage. A response that reported none is listed once its output had
+started, with unknown usage and the characters it had streamed (`output_chars`), also
+when it ends the request: a stream that dropped or closed early, or was stopped for
+repeating itself, fails with metadata that lists it. `with_retried` turns a `RetryKind`
+off, and the builder also sets the attempts, base delay, caps, and `Jitter`. A spent
+quota (`402`, or a `429` reporting one) and a timed-out request are never retried.
 `Router::execute_observed` reports each retry to a `RetryObserver` before its wait, and
 dropping the request future stops a pending wait.
 

@@ -62,6 +62,16 @@ impl UsageMeter {
         else {
             return None;
         };
+        // A request whose every response was cut off without usage reports
+        // nothing to fold: it leaves the turn's known usage and cost as
+        // they are.
+        if usage.unreported_discarded_responses > 0
+            && usage.unreported_requests == 0
+            && usage.input == 0
+            && usage.output == 0
+        {
+            return None;
+        }
         let request = self.request_usage(*cost, model.as_ref(), usage);
         self.usage.record(&request);
 

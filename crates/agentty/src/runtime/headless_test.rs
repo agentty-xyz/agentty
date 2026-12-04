@@ -19,10 +19,11 @@ use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW};
 use serde_json::json;
 
 use super::{
-    CostSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun, QuestionPolicy,
-    RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard, TokenSummary,
-    TurnSummary, VisibleProgress, WatchedOperation, agent_selection, automatic_answers, is_settled,
-    missing_session, report_activity, turn_failure, workflow_error, write_message,
+    CostSummary, DiscardedResponseSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun,
+    QuestionPolicy, RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard,
+    TokenSummary, TurnSummary, VisibleProgress, WatchedOperation, agent_selection,
+    automatic_answers, is_settled, missing_session, report_activity, turn_failure, workflow_error,
+    write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{
@@ -978,9 +979,145 @@ fn a_request_of_a_completed_turn_carries_its_recorded_figures() {
                 "input": 1200,
                 "output": 80,
                 "reasoning": 30
-            }
+            },
+            "unreported_responses": 0
         }])
     );
+}
+
+#[test]
+fn a_request_lists_each_discarded_response_with_unknown_usage_as_unknown() {
+    // Arrange: a request whose first response was cut off inside its stream
+    // without usage, whose second failed after reporting usage, and whose
+    // third answered; and a request that ended with a response cut off.
+    let completed = json!({
+        "model_requests": [
+            {
+                "completion": {
+                    "discarded_output_chars": [1840, 0],
+                    "discarded_usage": [
+                        {"cache_hit": null, "cache_miss": null, "input": null, "output": null},
+                        {"cache_hit": 20, "cache_miss": 20, "input": 40, "output": 1}
+                    ],
+                    "finish_reason": "stop",
+                    "usage": {"cache_hit": null, "cache_miss": null, "input": 50, "output": 9}
+                },
+                "cost": {"micro_usd": 12, "pricing": "built_in"},
+                "duration": {"secs": 3, "nanos": 0},
+                "response_type": "Output"
+            },
+            {
+                "completion": {
+                    "discarded_output_chars": [77],
+                    "discarded_usage": [{"cache_hit": null, "cache_miss": null}],
+                    "finish_reason": "error",
+                    "usage": null
+                },
+                "cost": {"micro_usd": 0, "pricing": "built_in"},
+                "duration": {"secs": 13, "nanos": 0},
+                "rejected_output": true,
+                "response_type": "Output"
+            }
+        ],
+        "tool_calls": []
+    });
+
+    // Act
+    let (requests, ..) = report_activity(&[completed.to_string()]);
+
+    // Assert: the response without usage reports no token count, never a
+    // zero, beside how much it had streamed.
+    let unknown = RequestTokens::default();
+    assert_eq!(
+        requests[0].discarded_responses,
+        [
+            DiscardedResponseSummary {
+                output_chars: Some(1840),
+                tokens: unknown,
+            },
+            DiscardedResponseSummary {
+                output_chars: Some(0),
+                tokens: RequestTokens {
+                    cache_read: Some(20),
+                    input: Some(40),
+                    output: Some(1),
+                    ..unknown
+                },
+            },
+        ]
+    );
+    assert_eq!(requests[0].tokens.input, Some(50));
+    assert_eq!(requests[0].unreported_responses, 1);
+    assert_eq!(
+        serde_json::to_value(&requests[1]).expect("request serializes"),
+        json!({
+            "attempts": null,
+            "cost_micro_usd": 0,
+            "cost_pricing": "built_in",
+            "discarded_responses": [{
+                "cache_read": null,
+                "cache_write": null,
+                "input": null,
+                "output": null,
+                "output_chars": 77,
+                "reasoning": null
+            }],
+            "duration_ms": 13000,
+            "finish_reason": "error",
+            "model": null,
+            "purpose": null,
+            "rejected_output": true,
+            "response_model": null,
+            "response_type": "Output",
+            "retry_wait_ms": null,
+            "time_to_first_output_ms": null,
+            "tokens": {
+                "cache_read": null,
+                "cache_write": null,
+                "input": null,
+                "output": null,
+                "reasoning": null
+            },
+            "unreported_responses": 1
+        })
+    );
+}
+
+#[test]
+fn a_request_counts_each_response_that_left_out_a_token_count() {
+    // Arrange: a request that failed without an answer after three
+    // discarded responses, one of them reported in full; and a request
+    // whose answer reported no usage after a cut-off response.
+    let report = json!({
+        "model_requests": [
+            {
+                "completion": {
+                    "discarded_usage": [
+                        {"input": 40, "output": 1},
+                        {"input": null, "output": null},
+                        {"input": 40, "output": null}
+                    ],
+                    "finish_reason": "error",
+                    "usage": null
+                }
+            },
+            {
+                "completion": {
+                    "discarded_usage": [{"input": null, "output": null}],
+                    "finish_reason": "stop",
+                    "usage": null
+                }
+            }
+        ]
+    });
+
+    // Act
+    let (requests, ..) = report_activity(&[report.to_string()]);
+
+    // Assert: the unanswered request counts only its discarded responses,
+    // and the answer without usage counts beside its discarded one.
+    assert_eq!(requests[0].unreported_responses, 2);
+    assert_eq!(requests[1].unreported_responses, 2);
 }
 
 #[test]
@@ -1049,7 +1186,8 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                     "input": 10,
                     "output": 2,
                     "reasoning": null
-                }
+                },
+                "unreported_responses": 0
             },
             {
                 "attempts": null,
@@ -1060,6 +1198,7 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                     "cache_write": null,
                     "input": 40,
                     "output": 1,
+                    "output_chars": null,
                     "reasoning": null
                 }],
                 "duration_ms": 1000,
@@ -1077,7 +1216,8 @@ fn requests_of_a_failed_turn_keep_unrecorded_figures_null() {
                     "input": null,
                     "output": null,
                     "reasoning": null
-                }
+                },
+                "unreported_responses": 1
             }
         ])
     );
@@ -1112,6 +1252,7 @@ fn a_request_without_recorded_figures_reports_them_as_missing() {
             retry_wait_ms: None,
             time_to_first_output_ms: None,
             tokens: RequestTokens::default(),
+            unreported_responses: 1,
         }]
     );
 }
@@ -1142,7 +1283,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
 
     // Act
     let tokens = TokenSummary::of(&rows);
-    let cost = CostSummary::of(&rows);
+    let cost = CostSummary::of(&rows, &[]);
 
     // Assert
     assert_eq!(
@@ -1160,10 +1301,90 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         CostSummary {
             api_equivalent_micro_usd: Some(250_000),
             charge_micro_usd: Some(1_500_000),
+            incomplete: false,
+            unreported_requests: 0,
             upper_bound: true,
         }
     );
-    assert_eq!(CostSummary::of(&[]), CostSummary::default());
+    assert_eq!(CostSummary::of(&[], &[]), CostSummary::default());
+}
+
+#[test]
+fn a_cost_is_incomplete_only_once_usage_went_unreported() {
+    // Arrange: a turn whose only response to a request was cut off without
+    // usage, which leaves the turn without a charge, beside priced utility
+    // work; work that had no price although every request reported its
+    // tokens; and work recorded before usage was detailed.
+    let priced = SessionUsageRow {
+        cost_micro_usd: Some(5526),
+        detailed_invocation_count: 1,
+        invocation_count: 1,
+        request_count: 1,
+        ..SessionUsageRow::default()
+    };
+    let cut_off = SessionUsageRow {
+        request_count: 2,
+        unpriced_invocation_count: 1,
+        unreported_request_count: 1,
+        ..SessionUsageRow::default()
+    };
+    let unpriced = SessionUsageRow {
+        request_count: 1,
+        unpriced_invocation_count: 1,
+        ..SessionUsageRow::default()
+    };
+    let undetailed = SessionUsageRow {
+        invocation_count: 2,
+        ..priced.clone()
+    };
+    // A request answered with usage after a response cut off without any.
+    let resent = json!({
+        "model_requests": [{
+            "completion": {
+                "discarded_usage": [{"input": null, "output": null}],
+                "finish_reason": "stop",
+                "usage": {"input": 50, "output": 9}
+            },
+            "cost": {"micro_usd": 5526, "pricing": "built_in"}
+        }]
+    });
+    let (requests, ..) = report_activity(&[resent.to_string()]);
+    let priced = std::slice::from_ref(&priced);
+
+    // Act
+    let complete = CostSummary::of(priced, &[]);
+    let with_cut_off = CostSummary::of(&[priced[0].clone(), cut_off], &[]);
+    let with_unpriced = CostSummary::of(&[priced[0].clone(), unpriced], &[]);
+    let with_undetailed = CostSummary::of(&[undetailed], &[]);
+    let with_resent = CostSummary::of(priced, &requests);
+
+    // Assert: the charge keeps what was priced and says it is not all.
+    assert!(!complete.incomplete);
+    assert_eq!(
+        with_cut_off,
+        CostSummary {
+            api_equivalent_micro_usd: None,
+            charge_micro_usd: Some(5526),
+            incomplete: true,
+            unreported_requests: 1,
+            upper_bound: false,
+        }
+    );
+    // Work without a price leaves no charge out of a known one.
+    assert!(!with_unpriced.incomplete);
+    assert!(with_undetailed.incomplete);
+    // The answered request keeps its whole known charge, which equals the
+    // sum of the per-request costs, and only gains the mark.
+    assert_eq!(
+        with_resent,
+        CostSummary {
+            api_equivalent_micro_usd: None,
+            charge_micro_usd: requests[0].cost_micro_usd,
+            incomplete: true,
+            unreported_requests: 0,
+            upper_bound: false,
+        }
+    );
 }
 
 #[test]

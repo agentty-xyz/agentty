@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_router::{
-    Completion, DeltaObserver, ErrorClass, ModelMessage, ModelRequest, ProviderSpec, ResponseDelta,
-    RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router, WireProtocol,
+    Completion, CompletionUsage, DeltaObserver, DiscardedResponse, ErrorClass, ModelMessage,
+    ModelRequest, ProviderSpec, ResponseDelta, RetryKind, RetryNotice, RetryObserver, RetryPolicy,
+    Router, WireProtocol,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -305,8 +306,14 @@ async fn resends_a_stream_that_drops_or_closes_before_any_output() -> Result<(),
 
             // Assert
             let endpoint = protocol.endpoint;
+            // A stream that never started its output is no response, so
+            // the answer lists none as discarded.
             assert!(
-                matches!(&completion, Ok(Completion::Text { text, .. }) if text == "Ada"),
+                matches!(
+                    &completion,
+                    Ok(Completion::Text { text, metadata, .. })
+                        if text == "Ada" && metadata.discarded_responses().is_empty()
+                ),
                 "{endpoint}: {completion:?}"
             );
             assert_eq!(server.accepted(), 2, "{endpoint}");
@@ -325,31 +332,48 @@ async fn resends_a_stream_that_drops_or_closes_before_any_output() -> Result<(),
 #[tokio::test]
 async fn never_resends_a_stream_that_drops_after_output_arrived() -> Result<(), Box<dyn Error>> {
     for protocol in Protocol::all() {
-        // Arrange
-        let mut partial = protocol.preamble.clone();
-        partial.extend(protocol.output.iter().cloned());
-        let server = ScriptedServer::start(vec![
-            (sse(&partial), Ending::Dropped),
-            (protocol.whole_stream(), Ending::Closed),
-        ])?;
-        let recorder = Arc::new(Recorder::default());
+        // A stream that closes cleanly without finishing is cut off too.
+        for ending in [Ending::Dropped, Ending::Closed] {
+            // Arrange
+            let mut partial = protocol.preamble.clone();
+            partial.extend(protocol.output.iter().cloned());
+            let server = ScriptedServer::start(vec![
+                (sse(&partial), ending),
+                (protocol.whole_stream(), Ending::Closed),
+            ])?;
+            let recorder = Arc::new(Recorder::default());
 
-        // Act
-        let error = execute(&protocol.router(&server.address), &recorder)
-            .await
-            .err()
-            .ok_or("a stream dropped after output should fail")?;
+            // Act
+            let error = execute(&protocol.router(&server.address), &recorder)
+                .await
+                .err()
+                .ok_or("a stream cut off after output should fail")?;
 
-        // Assert
-        let endpoint = protocol.endpoint;
-        assert_eq!(error.error_class(), ErrorClass::Transport, "{endpoint}");
-        assert_eq!(server.accepted(), 1, "{endpoint}");
-        assert!(recorder.notices()?.is_empty(), "{endpoint}");
-        assert_eq!(
-            recorder.deltas()?,
-            vec![ResponseDelta::Text("Ad".to_string())],
-            "{endpoint}"
-        );
+            // Assert: the failure lists the response that was cut off, with
+            // unknown usage and the two characters it had streamed.
+            let endpoint = protocol.endpoint;
+            assert_eq!(error.error_class(), ErrorClass::Transport, "{endpoint}");
+            assert_eq!(server.accepted(), 1, "{endpoint}");
+            assert!(recorder.notices()?.is_empty(), "{endpoint}");
+            assert_eq!(
+                recorder.deltas()?,
+                vec![ResponseDelta::Text("Ad".to_string())],
+                "{endpoint}"
+            );
+            let metadata = error.metadata().ok_or("the failure lists the response")?;
+            assert_eq!(metadata.finish_reason(), "error", "{endpoint}");
+            assert_eq!(metadata.usage(), None, "{endpoint}");
+            assert_eq!(
+                metadata.discarded_responses(),
+                vec![DiscardedResponse::new(None, Some(2))],
+                "{endpoint}"
+            );
+            assert_eq!(
+                metadata.discarded_usage(),
+                [CompletionUsage::default()],
+                "{endpoint}"
+            );
+        }
     }
 
     Ok(())
@@ -464,6 +488,17 @@ async fn resends_a_stream_its_provider_failed_after_partial_output() -> Result<(
         Some(40)
     );
     assert_eq!(discarded_input_tokens(&metadata), vec![Some(30)]);
+    // The discarded response keeps its usage beside what it had streamed:
+    // its reasoning and the arguments of both calls.
+    let discarded = metadata.discarded_responses();
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(
+        discarded[0]
+            .usage()
+            .and_then(CompletionUsage::output_tokens),
+        Some(9)
+    );
+    assert_eq!(discarded[0].output_chars(), Some(42));
     assert_eq!(server.accepted(), 2);
     let notices = recorder.notices()?;
     assert_eq!(notices.len(), 1);
@@ -618,6 +653,48 @@ async fn fails_as_the_status_a_stream_failure_stands_for_once_retries_run_out()
         );
         assert_eq!(discarded_input_tokens(metadata), vec![Some(30)]);
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn lists_a_resent_stream_that_reported_no_usage_only_once_its_output_started()
+-> Result<(), Box<dyn Error>> {
+    // Arrange: the provider fails two streams with a transient error and
+    // no usage, the first before any output and the second after some.
+    let protocol = Protocol::chat_completions();
+    let failure = json!({"choices": [],
+        "error": {"code": 504, "message": "Upstream idle timeout exceeded"}});
+    let before_output = vec![protocol.preamble[0].clone(), failure.clone()];
+    let after_output = vec![
+        protocol.preamble[0].clone(),
+        json!({"choices": [{"index": 0, "delta": {"reasoning_content": "Hm"}}]}),
+        protocol.output[0].clone(),
+        failure,
+    ];
+    let server = ScriptedServer::start(vec![
+        (sse(&before_output), Ending::Closed),
+        (sse(&after_output), Ending::Closed),
+        (protocol.whole_stream(), Ending::Closed),
+    ])?;
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+
+    // Assert: only the response that had started is listed, its usage
+    // unknown rather than zero.
+    let Completion::Text { text, metadata, .. } = completion else {
+        return Err("the retried response should answer in text".into());
+    };
+    assert_eq!(text, "Ada");
+    assert_eq!(server.accepted(), 3);
+    assert_eq!(metadata.attempts(), Some(3));
+    assert_eq!(
+        metadata.discarded_responses(),
+        vec![DiscardedResponse::new(None, Some(4))]
+    );
+    assert_eq!(discarded_input_tokens(&metadata), vec![None]);
 
     Ok(())
 }

@@ -23,7 +23,7 @@ use crate::error::{ErrorKind, RunError};
 use crate::event::{EventSink, EventStream, RunId};
 use crate::input::TurnInput;
 use crate::limit::RunLimits;
-use crate::model::{CompletionMetadata, CompletionUsage};
+use crate::model::{CompletionMetadata, CompletionUsage, DiscardedResponse};
 use crate::request_option::{GenerationParams, OutputMode};
 use crate::session::SessionError;
 use crate::store::SessionStore;
@@ -428,7 +428,10 @@ pub struct RunOutcome {
     /// requests such as a summary model, has no
     /// [`crate::catalog::Pricing`]. Once an endpoint reported what it
     /// charged for any request, it is `None` only when a request has no
-    /// cost.
+    /// cost. It is incomplete, a lower bound, while
+    /// [`Usage::unreported_discarded_responses`] of [`Self::usage`] is not
+    /// zero: a discarded response that reported no usage, such as one cut
+    /// off inside its stream, adds nothing to it.
     pub cost: Option<Cost>,
     /// Files the run's `write` tool calls targeted, in order, with each
     /// write's status: applied, failed, or never acknowledged.
@@ -568,9 +571,16 @@ impl fmt::Debug for Unsettled {
 /// that is zero: a zero `reasoning` alone does not say that no reasoning
 /// tokens were used. A failed request counts like an answered one when its
 /// provider reported usage with the failure, such as a response cut off at
-/// its output-token limit. A request that failed without a provider
-/// response, such as one rejected as exceeding the context window, and a
-/// request in flight when the run was cancelled, are not counted.
+/// its output-token limit. Each discarded response to a request
+/// ([`crate::model::CompletionMetadata::discarded_responses`]) adds the
+/// usage it reported. One that reported none, such as a stream that dropped
+/// or was stopped for repeating itself after its output started, is counted
+/// in `unreported_discarded_responses` and changes no other count: what the
+/// request's other responses reported stays counted and priced, and the
+/// totals and their [`crate::Cost`] are lower bounds. A request that failed
+/// without a provider response, such as one rejected as exceeding the
+/// context window, and a request in flight when the run was cancelled, are
+/// not counted.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Usage {
@@ -596,6 +606,13 @@ pub struct Usage {
     /// existed.
     #[serde(default)]
     pub reasoning_unreported_requests: u32,
+    /// Discarded responses that reported no usage: while it is not zero,
+    /// the token totals and the cost of this usage are lower bounds. Such a
+    /// response adds no tokens and no unreported request, also when no
+    /// other response to its request reported usage. Zero in usage recorded
+    /// before this count existed.
+    #[serde(default)]
+    pub unreported_discarded_responses: u32,
 }
 
 impl Usage {
@@ -616,27 +633,58 @@ impl Usage {
 
     /// Converts the usage of one request answered with `completion`: what
     /// its provider reported for that response and for each earlier
-    /// response to the request that failed inside its stream and was
-    /// discarded and sent again. A response without usage counts as
-    /// unreported, so its charge is unknown whatever the discarded ones
-    /// reported. Only a request that failed in the end without a response of
-    /// its own, whose metadata exists for its discarded responses alone,
-    /// counts just those.
+    /// response to the request that was discarded. A response without usage
+    /// counts as unreported, so its charge is unknown whatever the
+    /// discarded ones reported. A discarded response without usage only
+    /// adds to [`Self::unreported_discarded_responses`], so what the others
+    /// reported stays known. A request that failed in the end without a
+    /// response of its own, whose metadata exists for its discarded
+    /// responses alone, counts just those: when none of them reported usage
+    /// it adds no request and no tokens, only those responses.
     pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
         let answered = completion.and_then(CompletionMetadata::usage);
-        let discarded = completion.map_or(&[][..], CompletionMetadata::discarded_usage);
+        let discarded = completion.map_or_else(Vec::new, CompletionMetadata::discarded_responses);
+        let reported: Vec<_> = discarded
+            .iter()
+            .filter_map(DiscardedResponse::usage)
+            .collect();
+        let unknown = discarded.len() - reported.len();
         let failed_unanswered = answered.is_none()
             && !discarded.is_empty()
             && completion
                 .is_some_and(|completion| completion.finish_reason() == STREAM_FAILURE_REASON);
         let own = (!failed_unanswered).then(|| Self::from_request(answered));
-
-        discarded
+        let usage = reported
             .iter()
             .map(|usage| Self::from_request(Some(usage)))
             .chain(own)
             .reduce(Self::saturating_add)
-            .unwrap_or_default()
+            .unwrap_or_default();
+
+        Self {
+            unreported_discarded_responses: u32::try_from(unknown).unwrap_or(u32::MAX),
+            ..usage
+        }
+    }
+
+    /// Returns how many responses to the request answered with `completion`
+    /// reported no input or output count: its own and its discarded ones.
+    pub(crate) fn unreported_responses(completion: Option<&CompletionMetadata>) -> u32 {
+        let usage = Self::from_completion(completion);
+
+        usage
+            .unreported_requests
+            .saturating_add(usage.unreported_discarded_responses)
+    }
+
+    /// Returns whether this usage of one request holds nothing but
+    /// discarded responses without usage: no response to it reported any,
+    /// so what its provider charged is unknown.
+    pub(crate) fn is_only_unreported_discarded(&self) -> bool {
+        self.unreported_discarded_responses > 0
+            && self.unreported_requests == 0
+            && self.input == 0
+            && self.output == 0
     }
 
     /// Adds `other` to these counts, saturating; `cache_write` stays known
@@ -658,6 +706,9 @@ impl Usage {
             reasoning_unreported_requests: self
                 .reasoning_unreported_requests
                 .saturating_add(other.reasoning_unreported_requests),
+            unreported_discarded_responses: self
+                .unreported_discarded_responses
+                .saturating_add(other.unreported_discarded_responses),
         }
     }
 
@@ -676,6 +727,7 @@ impl Usage {
             reasoning: reasoning.unwrap_or(0),
             unreported_requests: u32::from(input.is_none() || output.is_none()),
             reasoning_unreported_requests: u32::from(reasoning.is_none()),
+            unreported_discarded_responses: 0,
         }
     }
 }

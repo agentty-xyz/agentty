@@ -249,8 +249,15 @@ pub struct CompletionMetadata {
     /// metadata stays small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery: Option<Box<Delivery>>,
-    /// Usage of the request's discarded responses, `None` without any;
-    /// absent from metadata recorded before they were counted.
+    /// Output characters each of the request's discarded responses had
+    /// streamed, in the order of `discarded_usage`; `None` when none is
+    /// known, and absent from metadata recorded before they were counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discarded_output_chars: Option<Box<[Option<u64>]>>,
+    /// Usage of the request's discarded responses, one entry each, without
+    /// counts for a response that reported none; `None` without any
+    /// discarded response, and absent from metadata recorded before they
+    /// were counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     discarded_usage: Option<Box<[CompletionUsage]>>,
     finish_reason: String,
@@ -267,6 +274,7 @@ impl CompletionMetadata {
     pub fn new(finish_reason: impl Into<String>) -> Self {
         Self {
             delivery: None,
+            discarded_output_chars: None,
             discarded_usage: None,
             finish_reason: finish_reason.into(),
             response_id: None,
@@ -309,11 +317,30 @@ impl CompletionMetadata {
     }
 
     /// Returns this metadata with the usage of the request's discarded
-    /// responses, read by [`Self::discarded_usage`].
+    /// responses, read by [`Self::discarded_usage`], in place of any
+    /// discarded responses it held; how much each had streamed is unknown.
     #[must_use]
     pub fn with_discarded_usage(mut self, discarded_usage: Vec<CompletionUsage>) -> Self {
+        self.discarded_output_chars = None;
         self.discarded_usage =
             (!discarded_usage.is_empty()).then(|| discarded_usage.into_boxed_slice());
+
+        self
+    }
+
+    /// Returns this metadata with the request's discarded responses, read
+    /// by [`Self::discarded_responses`], in place of any it held.
+    #[must_use]
+    pub fn with_discarded_responses(mut self, discarded: Vec<DiscardedResponse>) -> Self {
+        let (output_chars, usage): (Vec<_>, Vec<_>) = discarded
+            .into_iter()
+            .map(|response| (response.output_chars, response.usage.unwrap_or_default()))
+            .unzip();
+        self.discarded_output_chars = output_chars
+            .iter()
+            .any(Option::is_some)
+            .then(|| output_chars.into_boxed_slice());
+        self.discarded_usage = (!usage.is_empty()).then(|| usage.into_boxed_slice());
 
         self
     }
@@ -369,12 +396,34 @@ impl CompletionMetadata {
             .and_then(|delivery| delivery.time_to_first_output)
     }
 
-    /// Returns the usage of each earlier response to the same request that
-    /// its provider failed inside the stream and that was discarded and sent
-    /// again, in order. [`Self::usage`] counts none of it, so a request's
+    /// Returns the usage of each of the request's discarded responses, as
+    /// [`Self::discarded_responses`] lists them, in order. A response that
+    /// reported no usage has an entry without counts, so its tokens are
+    /// unknown, not zero. [`Self::usage`] counts none of it, so a request's
     /// whole usage is both together.
     pub fn discarded_usage(&self) -> &[CompletionUsage] {
         self.discarded_usage.as_deref().unwrap_or_default()
+    }
+
+    /// Returns each response to the same request that was discarded, in
+    /// order: one its provider failed inside the stream and that was sent
+    /// again, when it reported usage or had started its output, and the
+    /// response a failed request ended with when that had started its
+    /// output and reported no usage, such as a stream that dropped or was
+    /// stopped for repeating itself. A response its provider failed with
+    /// usage that ended the request is not listed: [`Self::usage`] is its
+    /// usage.
+    pub fn discarded_responses(&self) -> Vec<DiscardedResponse> {
+        let output_chars = self.discarded_output_chars.as_deref().unwrap_or_default();
+
+        self.discarded_usage()
+            .iter()
+            .enumerate()
+            .map(|(index, usage)| DiscardedResponse {
+                output_chars: output_chars.get(index).copied().flatten(),
+                usage: (*usage != CompletionUsage::default()).then_some(*usage),
+            })
+            .collect()
     }
 
     /// Returns the normalized finish reason.
@@ -418,6 +467,42 @@ pub(crate) struct Delivery {
     /// Time from sending the attempt that answered until its streamed
     /// output started, or `None` when it did not stream any.
     pub(crate) time_to_first_output: Option<Duration>,
+}
+
+/// One response to a request that was discarded after its provider began
+/// answering, as [`CompletionMetadata::discarded_responses`] lists them. The
+/// provider may have charged for it either way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DiscardedResponse {
+    output_chars: Option<u64>,
+    usage: Option<CompletionUsage>,
+}
+
+impl DiscardedResponse {
+    /// Creates a discarded response that reported `usage` and had streamed
+    /// `output_chars` characters of output, each `None` when unknown.
+    pub fn new(usage: Option<CompletionUsage>, output_chars: Option<u64>) -> Self {
+        Self {
+            output_chars,
+            usage,
+        }
+    }
+
+    /// Returns the characters of answer text, reasoning, and tool-call
+    /// arguments the response had streamed when it was discarded, which
+    /// sizes the output its provider generated at least; `None` when it was
+    /// not counted, as in metadata recorded before it was. It is no token
+    /// count.
+    pub fn output_chars(&self) -> Option<u64> {
+        self.output_chars
+    }
+
+    /// Returns the usage the provider reported for the response, or `None`
+    /// when it reported none: its tokens and charge are then unknown, not
+    /// zero.
+    pub fn usage(&self) -> Option<CompletionUsage> {
+        self.usage
+    }
 }
 
 /// Provider-reported token counts, with the amount the endpoint charged
@@ -772,10 +857,9 @@ impl ModelError {
         }
     }
 
-    /// Returns this failure carrying the usage of the request's `discarded`
-    /// responses, beside the metadata of the response it failed with, if
-    /// any.
-    pub(crate) fn with_discarded_usage(self, discarded: Vec<CompletionUsage>) -> Self {
+    /// Returns this failure carrying the request's `discarded` responses,
+    /// beside the metadata of the response it failed with, if any.
+    pub(crate) fn with_discarded(self, discarded: Vec<DiscardedResponse>) -> Self {
         if discarded.is_empty() {
             return self;
         }
@@ -788,7 +872,7 @@ impl ModelError {
         };
 
         Self::WithMetadata {
-            metadata: Box::new(metadata.with_discarded_usage(discarded)),
+            metadata: Box::new(metadata.with_discarded_responses(discarded)),
             source,
         }
     }
