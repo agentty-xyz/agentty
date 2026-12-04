@@ -861,7 +861,7 @@ async fn terminal_project_sync_steps_advance_the_remote_revision() {
 #[tokio::test]
 async fn programmatic_project_sync_is_refused_while_merge_work_is_pending() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     let mut sync_main_runner = crate::app::test_support::MockSyncMainRunner::new();
     sync_main_runner.expect_start_sync_main().times(0);
     app.sync_main_runner = Arc::new(sync_main_runner);

@@ -33,7 +33,7 @@ use crate::domain::setting::SettingName;
 /// sync orchestrator reports at startup, so no later event batch applies
 /// that report over a status the test sets or applies.
 async fn git_app_after_startup_poll() -> (App, TempDir) {
-    let (mut app, temp_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, temp_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     apply_startup_git_status(&mut app).await;
 
     (app, temp_dir)
@@ -186,7 +186,7 @@ async fn runtime_backend_reports_the_project_and_each_phase_of_its_sync() {
 #[tokio::test]
 async fn runtime_backend_reports_a_failed_project_sync() {
     // Arrange
-    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _temp_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     accept_project_syncs(&mut app, 1);
 
     // Act
@@ -216,7 +216,7 @@ async fn runtime_backend_reports_a_failed_project_sync() {
 #[tokio::test]
 async fn runtime_backend_leaves_out_the_sync_of_another_project() {
     // Arrange
-    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _temp_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     accept_project_syncs(&mut app, 1);
     let other_project_id = app.active_project_id() + 1;
     app.project_sync_statuses.insert(
@@ -434,6 +434,18 @@ async fn prefer_claude_opus(app: &App, project_id: i64) {
         .expect("project settings should persist");
 }
 
+/// Makes the checkout of the project `other_project_id` that
+/// [`add_listed_project`] made under `directory` sync with an origin the
+/// project confirmed.
+async fn confirm_origin_of_other(app: &App, directory: &TempDir, other_project_id: i64) {
+    crate::test_support::confirm_test_origin(
+        app,
+        &directory.path().join("other"),
+        other_project_id,
+    )
+    .await;
+}
+
 /// Checks out the new branch `branch` in the checkout of the project
 /// `name`, which [`add_listed_project`] made under `directory`.
 fn check_out_new_branch(directory: &TempDir, name: &str, branch: &str) {
@@ -615,6 +627,7 @@ async fn runtime_backend_syncs_a_viewed_project_in_its_own_checkout_and_reports_
     let (mut app, directory) = crate::test_support::new_test_app().await;
     let active_project_id = app.active_project_id();
     let other_project_id = add_listed_project(&mut app, &directory, "other").await;
+    confirm_origin_of_other(&app, &directory, other_project_id).await;
     prefer_claude_opus(&app, other_project_id).await;
     // Each page holds a published session whose review request a sync
     // refreshes.
@@ -1146,4 +1159,48 @@ async fn runtime_backend_changes_a_viewed_session_and_leaves_the_terminals_list_
     );
     assert_eq!(terminal_sessions(&app), terminal_sessions_before);
     assert_eq!(terminal_sessions_before.len(), 1);
+}
+
+#[tokio::test]
+async fn runtime_backend_refuses_a_project_sync_whose_origin_the_user_did_not_confirm() {
+    // Arrange
+    let (mut app, directory) = crate::test_support::new_test_app().await;
+    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
+    confirm_origin_of_other(&app, &directory, other_project_id).await;
+    let other = directory.path().join("other");
+    // An agent points `origin` elsewhere after the user confirmed it.
+    std::process::Command::new("git")
+        .args([
+            "remote",
+            "set-url",
+            "origin",
+            "https://example.com/planted.git",
+        ])
+        .current_dir(&other)
+        .status()
+        .expect("git runs");
+    accept_project_syncs(&mut app, 0);
+    let service = app.session_service();
+    let viewed = ProjectScope::Project(other_project_id);
+
+    // Act
+    let active = app
+        .drive_session_request(service.sync_project_for(ProjectScope::Active))
+        .await;
+    let planted = app
+        .drive_session_request(service.sync_project_for(viewed))
+        .await;
+
+    // Assert
+    assert!(matches!(
+        active,
+        Err(ApiSessionError::Operation(message)) if message.contains("no `origin` remote")
+    ));
+    assert_eq!(
+        planted,
+        Err(ApiSessionError::Operation(
+            crate::app::remote_confirmation::CONFIRM_ON_THE_HOST.to_string()
+        ))
+    );
+    assert!(app.project_sync_statuses.is_empty());
 }

@@ -186,6 +186,8 @@ async fn seed_sync_tool_trace_project(env: &BuilderEnv) -> Result<(), Box<dyn st
         "ssh://git.invalid/sync-origin.git",
         std::path::Path::new(&origin),
     )?;
+    common::seed_confirmed_project_remote(env, &env.workdir, "ssh://git.invalid/sync-origin.git")
+        .await?;
 
     Ok(())
 }

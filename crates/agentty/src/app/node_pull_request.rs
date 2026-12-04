@@ -390,37 +390,6 @@ pub(crate) async fn session_repo_url(
     Ok(ag_git::normalize_repo_url(&remote.fetch_url))
 }
 
-/// Returns the addresses of `origin` in the project checkout at `repo_root`,
-/// which the sync of its checked-out branch and its background fetch reach.
-/// No record of them was taken before any agent worked, and an agent can
-/// write the repository's configuration, so an address that reaches this
-/// machine, a local path or an SSH address on a loopback host, is refused:
-/// a push to it runs that repository's hooks here, and a fetch from it
-/// takes in commits an agent made.
-///
-/// # Errors
-/// Returns an error when Git cannot read the addresses, the repository has
-/// no `origin`, or one of them reaches this machine.
-pub(crate) async fn project_remote(
-    git_client: &dyn ag_git::GitClient,
-    repo_root: std::path::PathBuf,
-) -> Result<ag_git::RemoteAddresses, ag_git::GitError> {
-    let Some(found) = git_client.origin_addresses(repo_root).await? else {
-        return Err(ag_git::GitError::OutputParse(
-            "The project's repository has no `origin` remote".to_string(),
-        ));
-    };
-    if found.reaches_this_machine() {
-        return Err(ag_git::GitError::OutputParse(
-            "`origin` names a repository on this machine, which Agentty does not reach for the \
-             project's own branch"
-                .to_string(),
-        ));
-    }
-
-    Ok(found)
-}
-
 /// Records the addresses of `origin` in the repository at `repo_root` as
 /// the remote of `session_id`, as its worktree is made and before any agent
 /// works in it, so a local path the user's configuration names is kept. This

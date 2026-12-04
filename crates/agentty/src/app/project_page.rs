@@ -221,7 +221,8 @@ impl App {
     ///
     /// # Errors
     /// Returns [`ApiSessionError::NotFound`] when no viewed page of the
-    /// project is loaded.
+    /// project is loaded, or an operation error when its remote is not the
+    /// one the user confirmed, which the user confirms on the host.
     pub(crate) async fn start_sync_main_for(
         &mut self,
         project_id: i64,
@@ -230,6 +231,9 @@ impl App {
             .viewed_project_sync_context(project_id)
             .await
             .ok_or(ApiSessionError::NotFound)?;
+        self.require_confirmed_project_remote(&sync_context)
+            .await
+            .map_err(ApiSessionError::Operation)?;
         let session_model = SessionManager::load_default_session_model(
             &self.services,
             Some(project_id),

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE project_remote\nSET fetch_url = ?, push_urls = ?, confirmed_at = ?\nWHERE project_id = ? AND fetch_url = ? AND push_urls = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "9823273d7fcc0806a70e1e45063666260b7894ffab7838981d494cc4221c4bfa"
+}

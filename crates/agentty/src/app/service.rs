@@ -707,6 +707,7 @@ impl AppServices {
             AppEvent::SyncMainConflictResolutionStarted { .. } => {
                 "SyncMainConflictResolutionStarted"
             }
+            AppEvent::ProjectRemoteUnconfirmed { .. } => "ProjectRemoteUnconfirmed",
             AppEvent::SessionDiffStatsUpdated { .. } => "SessionDiffStatsUpdated",
             AppEvent::SessionTitleGenerationFinished { .. } => "SessionTitleGenerationFinished",
             AppEvent::BranchPublishActionCompleted { .. } => "BranchPublishActionCompleted",

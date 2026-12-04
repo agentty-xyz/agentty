@@ -69,14 +69,14 @@ sessions, merging, and rebasing against that project's base checkout must be ret
 Other projects can sync at the same time. The top status bar shows the current project's
 sync progress.
 
-Sync and the background fetch reach `origin` and refuse one on your machine; see
-[Repository Settings Agentty Ignores](@/docs/usage/forge-authentication.md#usage-forge-authentication-repository-settings).
+Sync and the background fetch reach only the remote you confirmed for the project; see
+[Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
 
-Ahead/behind counts come from a background fetch of `origin` about every 30 seconds.
-When fetches keep failing, for example because the remote is unreachable or rejects your
-credentials, Agentty retries less often, down to about every eight minutes, and keeps
-showing counts from the last successful fetch. A successful fetch or `s` sync restores
-the normal cadence.
+Ahead/behind counts come from a background fetch of the confirmed remote about every 30
+seconds. When fetches keep failing, for example because the remote is unreachable or
+rejects your credentials, Agentty retries less often, down to about every eight minutes,
+and keeps showing counts from the last successful fetch. A successful fetch or `s` sync
+restores the normal cadence.
 
 A red `[merge conflict]` label means a session's committed branch conflicts with its
 base.

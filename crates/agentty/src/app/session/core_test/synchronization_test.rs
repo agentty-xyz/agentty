@@ -1019,7 +1019,10 @@ async fn test_sync_main_uses_active_project_branch_from_context() {
     // Act
     let result = SessionManager::sync_main_for_project(
         app.projects.git_branch().map(str::to_string),
-        app.projects.working_dir().to_path_buf(),
+        (
+            app.projects.working_dir().to_path_buf(),
+            crate::test_support::test_origin(),
+        ),
         None,
         Arc::new(mock_git_client),
         AgentModel::Gemini38Flash,
@@ -1059,7 +1062,10 @@ async fn test_sync_main_requires_clean_selected_project_branch() {
     // Act
     let result = SessionManager::sync_main_for_project(
         app.projects.git_branch().map(str::to_string),
-        app.projects.working_dir().to_path_buf(),
+        (
+            app.projects.working_dir().to_path_buf(),
+            crate::test_support::test_origin(),
+        ),
         None,
         Arc::new(mock_git_client),
         AgentModel::Gemini38Flash,
@@ -1086,7 +1092,10 @@ async fn test_sync_main_returns_error_without_upstream_remote() {
     // Act
     let result = SessionManager::sync_main_for_project(
         app.projects.git_branch().map(str::to_string),
-        app.projects.working_dir().to_path_buf(),
+        (
+            app.projects.working_dir().to_path_buf(),
+            crate::test_support::test_origin(),
+        ),
         None,
         app.services.git_client(),
         AgentModel::Gemini38Flash,
@@ -1135,7 +1144,6 @@ async fn test_sync_main_pushes_local_commits_to_remote() {
         .expect_list_upstream_commit_titles()
         .times(1)
         .returning(|_| Box::pin(async { Ok(vec!["remote fix".to_string()]) }));
-    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .times(1)
@@ -1154,7 +1162,7 @@ async fn test_sync_main_pushes_local_commits_to_remote() {
     // Act
     let result = SessionManager::sync_main_for_project(
         Some("main".to_string()),
-        dir.path().to_path_buf(),
+        (dir.path().to_path_buf(), crate::test_support::test_origin()),
         None,
         Arc::new(mock_git_client),
         AgentModel::Gemini38Flash,

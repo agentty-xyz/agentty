@@ -1064,8 +1064,9 @@ impl App {
     ///
     /// # Errors
     /// Returns [`ApiSessionError::NotFound`] for a project the host does not
-    /// list, or an operation error when its page cannot be loaded or the
-    /// sync is blocked.
+    /// list, or an operation error when its page cannot be loaded, its
+    /// remote is not the one the user confirmed, which the user confirms on
+    /// the host, or the sync is blocked.
     pub(super) async fn sync_api_project(
         &mut self,
         scope: ProjectScope,
@@ -1075,6 +1076,10 @@ impl App {
             ProjectScope::Project(project_id) => project_id,
         };
         if project_id == self.active_project_id() {
+            let sync_context = self.sync_handle.context_snapshot();
+            self.require_confirmed_project_remote(&sync_context)
+                .await
+                .map_err(ApiSessionError::Operation)?;
             self.start_sync_main();
         } else {
             self.ensure_project_page(project_id).await?;

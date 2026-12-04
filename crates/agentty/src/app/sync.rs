@@ -36,6 +36,7 @@ use tokio::time::MissedTickBehavior;
 use crate::app::core::SyncReviewRequestTaskResult;
 use crate::app::node_pull_request_sync::{NodePullRequestPoller, NodePullRequestSources};
 use crate::app::poll_schedule::{FailureBackoff, PollOutcome, PollPolicy, PollSchedule};
+use crate::app::project_remote::{ProjectRemoteCheck, check_project_remote, project_sync_remote};
 use crate::app::review_watch_config::ReviewWatchConfig;
 use crate::app::session_state::SessionGitStatus;
 use crate::app::{AppEvent, session, spawn};
@@ -599,8 +600,9 @@ pub(crate) struct SyncOrchestrator {
     base_comparison_cache: BaseComparisonCache,
     command_rx: mpsc::UnboundedReceiver<SyncCommand>,
     context_rx: watch::Receiver<SyncContext>,
-    /// The store holding each session's recorded remote, which the forge
-    /// lookups of the review-request passes act on.
+    /// The store holding the remote the user confirmed for each project, which
+    /// the background fetch and the sync reach, and each session's recorded
+    /// remote, which the forge lookups of the review-request passes act on.
     db: AppRepositories,
     fetch_failures: HashMap<i64, FailureBackoff>,
     /// Index of the next refresh pass, counted once per pass for the fetch
@@ -613,6 +615,9 @@ pub(crate) struct SyncOrchestrator {
     review_schedule: PollSchedule<SessionId, ReviewPollFingerprint>,
     sync_main_tasks: SyncMainTasks,
     tick_index: u64,
+    /// Projects whose background fetch skipped for want of a confirmed remote
+    /// and told the app, until a fetch of theirs goes through again.
+    unconfirmed_remote_told: HashSet<i64>,
     viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
     viewed_passes: ViewedPasses,
 }
@@ -641,6 +646,7 @@ impl SyncOrchestrator {
             review_schedule: PollSchedule::new(REVIEW_POLL_POLICY),
             sync_main_tasks: SyncMainTasks::default(),
             tick_index: 0,
+            unconfirmed_remote_told: HashSet::new(),
             viewed_context_rx,
             viewed_passes: ViewedPasses::default(),
         }
@@ -777,11 +783,9 @@ impl SyncOrchestrator {
         // Background fetch failure is non-critical: tracking statuses still
         // compare against the last fetched remote refs.
         let fetch_plan = self.fetch_plan(context.project_id, fetch_pass_index);
-        let (fetch_outcome, fetch_succeeded) =
-            run_fetch_plan(context, &repo_root, fetch_plan).await;
-        if let Some(fetch_succeeded) = fetch_succeeded {
-            self.record_fetch_result(context.project_id, fetch_pass_index, fetch_succeeded);
-        }
+        let (fetch_outcome, fetch_result) =
+            run_fetch_plan(context, &self.db, &repo_root, fetch_plan).await;
+        self.record_fetch_result(context.project_id, fetch_pass_index, fetch_result);
 
         let (status, session_statuses, status_outcome) =
             branch_status_snapshot(context, &repo_root, &mut self.base_comparison_cache).await;
@@ -828,19 +832,35 @@ impl SyncOrchestrator {
     }
 
     /// Records the result of `project_id`'s fetch during fetch pass
-    /// `fetch_pass_index`: a success clears the project's backoff, and a
-    /// failure extends its window exponentially.
-    fn record_fetch_result(&mut self, project_id: i64, fetch_pass_index: u64, succeeded: bool) {
-        if succeeded {
-            self.fetch_failures.remove(&project_id);
-
-            return;
+    /// `fetch_pass_index`: a success clears the project's backoff and the
+    /// notice that its remote is not confirmed, a failure clears that notice
+    /// too, since the remote was confirmed, and extends its window
+    /// exponentially, and a fetch skipped for want of a confirmed remote
+    /// tells the app once, until a fetch goes through again.
+    fn record_fetch_result(&mut self, project_id: i64, fetch_pass_index: u64, result: FetchResult) {
+        match result {
+            FetchResult::Skipped => {}
+            FetchResult::Succeeded => {
+                self.fetch_failures.remove(&project_id);
+                self.unconfirmed_remote_told.remove(&project_id);
+            }
+            FetchResult::Failed => {
+                self.unconfirmed_remote_told.remove(&project_id);
+                self.fetch_failures
+                    .entry(project_id)
+                    .or_default()
+                    .record_failure(fetch_pass_index, FETCH_MAX_BACKOFF_PASSES);
+            }
+            FetchResult::Unconfirmed => {
+                if self.unconfirmed_remote_told.insert(project_id) {
+                    // Fire-and-forget: receiver may be dropped during
+                    // shutdown.
+                    let _ = self
+                        .app_event_tx
+                        .send(AppEvent::ProjectRemoteUnconfirmed { project_id });
+                }
+            }
         }
-
-        self.fetch_failures
-            .entry(project_id)
-            .or_default()
-            .record_failure(fetch_pass_index, FETCH_MAX_BACKOFF_PASSES);
     }
 
     /// Starts a git-status pass for each published viewed project, counted
@@ -903,6 +923,7 @@ impl SyncOrchestrator {
             app_event_tx: self.app_event_tx.clone(),
             base_comparison_cache: std::mem::take(&mut project_poll.base_comparison_cache),
             context,
+            db: self.db.clone(),
             fetch_pass_index: fetch_pass_index.unwrap_or(self.fetch_pass_index),
             fetch_plan,
             finished_tx: self.viewed_passes.finished_tx.clone(),
@@ -925,13 +946,11 @@ impl SyncOrchestrator {
         let ViewedPassFinished {
             base_comparison_cache,
             fetch_pass_index,
-            fetch_succeeded,
+            fetch_result,
             generation,
             project_id,
         } = finished;
-        if let Some(fetch_succeeded) = fetch_succeeded {
-            self.record_fetch_result(project_id, fetch_pass_index, fetch_succeeded);
-        }
+        self.record_fetch_result(project_id, fetch_pass_index, fetch_result);
         let viewed_context = self
             .viewed_context_rx
             .borrow()
@@ -1172,9 +1191,15 @@ impl SyncOrchestrator {
             .running_project_ids
             .insert(sync_context.project_id);
         let finished_tx = self.sync_main_tasks.finished_tx.clone();
+        let db = self.db.clone();
 
         spawn::spawn_detached(async move {
             let result = async {
+                // The sync reaches the remote the user confirmed, never the
+                // one `origin` names now.
+                let remote = project_sync_remote(&db, sync_context.project_id)
+                    .await
+                    .map_err(session::SyncSessionStartError::Other)?;
                 // Scoping inside the trace parents conflict assistance beneath
                 // it.
                 let run_client = ag_worker::scoped_client(
@@ -1192,7 +1217,7 @@ impl SyncOrchestrator {
 
                 session::SessionManager::sync_main_for_project(
                     sync_context.project_branch_name.clone(),
-                    sync_context.working_dir.clone(),
+                    (sync_context.working_dir.clone(), remote),
                     Some(SyncMainEventContext {
                         app_event_tx: app_event_tx.clone(),
                         operation: operation.clone(),
@@ -1458,6 +1483,9 @@ struct ViewedPass {
     base_comparison_cache: BaseComparisonCache,
     /// Polling context the pass reads.
     context: SyncContext,
+    /// The store holding the remote the user confirmed for the project,
+    /// which the pass's fetch reaches.
+    db: AppRepositories,
     /// Fetch pass the pass counts as for the project's fetch backoff, read
     /// only when it fetches.
     fetch_pass_index: u64,
@@ -1481,6 +1509,7 @@ impl ViewedPass {
             app_event_tx,
             mut base_comparison_cache,
             context,
+            db,
             fetch_pass_index,
             fetch_plan,
             finished_tx,
@@ -1493,10 +1522,10 @@ impl ViewedPass {
                 KeyValue::new("agentty.sync.viewed_project", true),
             ],
         );
-        let (outcome, fetch_succeeded) = async {
+        let (outcome, fetch_result) = async {
             let repo_root = repo_root(&context).await;
-            let (fetch_outcome, fetch_succeeded) =
-                run_fetch_plan(&context, &repo_root, fetch_plan).await;
+            let (fetch_outcome, fetch_result) =
+                run_fetch_plan(&context, &db, &repo_root, fetch_plan).await;
             let (status, session_statuses, status_outcome) =
                 branch_status_snapshot(&context, &repo_root, &mut base_comparison_cache).await;
             let outcome = combined_outcome(fetch_outcome, status_outcome);
@@ -1506,10 +1535,7 @@ impl ViewedPass {
                 .find(|published| published.project_id == context.project_id)
                 .is_none_or(|published| published.generation != context.generation);
             if is_superseded {
-                return (
-                    combined_outcome(outcome, Outcome::Canceled),
-                    fetch_succeeded,
-                );
+                return (combined_outcome(outcome, Outcome::Canceled), fetch_result);
             }
 
             // Fire-and-forget: receiver may be dropped during shutdown.
@@ -1520,7 +1546,7 @@ impl ViewedPass {
                 status,
             });
 
-            (outcome, fetch_succeeded)
+            (outcome, fetch_result)
         }
         .with_context(refresh.context())
         .await;
@@ -1530,7 +1556,7 @@ impl ViewedPass {
         let _ = finished_tx.send(ViewedPassFinished {
             base_comparison_cache,
             fetch_pass_index,
-            fetch_succeeded,
+            fetch_result,
             generation: context.generation,
             project_id: context.project_id,
         });
@@ -1543,8 +1569,8 @@ struct ViewedPassFinished {
     base_comparison_cache: BaseComparisonCache,
     /// Fetch pass the pass counted as.
     fetch_pass_index: u64,
-    /// Whether the pass's fetch succeeded, or `None` when it did not fetch.
-    fetch_succeeded: Option<bool>,
+    /// What the pass's fetch did.
+    fetch_result: FetchResult,
     /// Generation of the context the pass read, which tells the
     /// orchestrator whether newer polling inputs superseded it.
     generation: u64,
@@ -1566,6 +1592,21 @@ enum FetchPlan {
     /// Skips the fetch because the pass follows a requested refresh or
     /// reruns a superseded pass, comparing against the refs fetched last.
     Reuse,
+}
+
+/// What one pass's fetch did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FetchResult {
+    /// The fetch ran and failed.
+    Failed,
+    /// The fetch did not run, and nothing says why to the user: the pass
+    /// deferred it, or backed off.
+    Skipped,
+    /// The fetch ran and succeeded.
+    Succeeded,
+    /// The fetch did not run, because `origin` is not the remote the user
+    /// confirmed for the project.
+    Unconfirmed,
 }
 
 /// Review-request work included in one read-only refresh pass.
@@ -1618,7 +1659,7 @@ struct ReviewRequestPassUpdate {
 
 /// Returns the repository root of the context's project, or its working
 /// directory when Git finds none.
-async fn repo_root(context: &SyncContext) -> PathBuf {
+pub(super) async fn repo_root(context: &SyncContext) -> PathBuf {
     let working_dir = context.working_dir.clone();
 
     context
@@ -1629,20 +1670,29 @@ async fn repo_root(context: &SyncContext) -> PathBuf {
 }
 
 /// Carries out `fetch_plan` for the project at `repo_root` and returns the
-/// fetch outcome with whether a fetch ran and succeeded.
+/// fetch outcome with what the fetch did.
 ///
-/// A skipped fetch starts no phase and completes; one skipped for the
-/// project's sync, another pass of the project, or backoff marks the
-/// enclosing trace with `agentty.sync.fetch_deferred_for_sync`,
-/// `agentty.sync.fetch_deferred_for_pass`, or
-/// `agentty.sync.fetch_backed_off`. A failed fetch ends its `git.fetch`
-/// phase with the bounded [`ag_git::GitError::failure_class`] as
-/// `error.type` plus the consecutive failure count it reaches.
+/// The fetch reaches the addresses of the remote the user confirmed for the
+/// project in `db`, never the ones `origin` names now, which an agent can
+/// rewrite. It is skipped while `origin` is not that remote, and the result
+/// says so, so the caller can tell the user once; a sync the user starts
+/// asks.
+///
+/// A fetch skipped for the project's sync, another pass of the project, or
+/// backoff starts no phase and completes, marking the enclosing trace with
+/// `agentty.sync.fetch_deferred_for_sync`,
+/// `agentty.sync.fetch_deferred_for_pass`, or `agentty.sync.fetch_backed_off`.
+/// One skipped for want of a confirmed remote completes its `git.fetch` phase
+/// and marks the trace with `agentty.sync.fetch_unconfirmed`. A failed fetch
+/// ends its `git.fetch` phase with the
+/// bounded [`ag_git::GitError::failure_class`] as `error.type` plus the
+/// consecutive failure count it reaches.
 async fn run_fetch_plan(
     context: &SyncContext,
+    db: &AppRepositories,
     repo_root: &Path,
     fetch_plan: FetchPlan,
-) -> (Outcome, Option<bool>) {
+) -> (Outcome, FetchResult) {
     let consecutive_failures = match fetch_plan {
         FetchPlan::Fetch {
             consecutive_failures,
@@ -1650,40 +1700,55 @@ async fn run_fetch_plan(
         FetchPlan::DeferredForSync => {
             ag_telemetry::current_attribute("agentty.sync.fetch_deferred_for_sync", true);
 
-            return (Outcome::Completed, None);
+            return (Outcome::Completed, FetchResult::Skipped);
         }
         FetchPlan::DeferredForPass => {
             ag_telemetry::current_attribute("agentty.sync.fetch_deferred_for_pass", true);
 
-            return (Outcome::Completed, None);
+            return (Outcome::Completed, FetchResult::Skipped);
         }
         FetchPlan::BackedOff => {
             ag_telemetry::current_attribute("agentty.sync.fetch_backed_off", true);
 
-            return (Outcome::Completed, None);
+            return (Outcome::Completed, FetchResult::Skipped);
         }
-        FetchPlan::Reuse => return (Outcome::Completed, None),
+        FetchPlan::Reuse => return (Outcome::Completed, FetchResult::Skipped),
     };
 
     let fetch = Span::child("git.fetch");
     let result = async {
-        let remote = crate::app::node_pull_request::project_remote(
+        let check = check_project_remote(
+            db,
             context.git_client.as_ref(),
-            repo_root.to_path_buf(),
+            context.project_id,
+            repo_root,
         )
         .await?;
-
+        let ProjectRemoteCheck::Confirmed(remote) = check else {
+            return Ok(false);
+        };
         context
             .git_client
             .fetch_remote(repo_root.to_path_buf(), remote.fetch_url)
-            .await
+            .await?;
+
+        Ok::<bool, ag_git::GitError>(true)
     }
     .with_context(fetch.context())
     .await;
-    let Err(error) = result else {
-        fetch.finish(Outcome::Completed);
+    let error = match result {
+        Ok(true) => {
+            fetch.finish(Outcome::Completed);
 
-        return (Outcome::Completed, Some(true));
+            return (Outcome::Completed, FetchResult::Succeeded);
+        }
+        Ok(false) => {
+            fetch.finish(Outcome::Completed);
+            ag_telemetry::current_attribute("agentty.sync.fetch_unconfirmed", true);
+
+            return (Outcome::Completed, FetchResult::Unconfirmed);
+        }
+        Err(error) => error,
     };
 
     let consecutive_failures = consecutive_failures.saturating_add(1);
@@ -1700,7 +1765,7 @@ async fn run_fetch_plan(
     );
     fetch.fail(failure_class);
 
-    (Outcome::Failed, Some(false))
+    (Outcome::Failed, FetchResult::Failed)
 }
 
 /// Reads the project branch's ahead/behind counts against its upstream and

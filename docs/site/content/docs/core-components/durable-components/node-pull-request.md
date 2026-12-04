@@ -66,7 +66,9 @@ stateDiagram-v2
   confirmed in `project_remote`; see
   [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
   A recorded remote that is not confirmed is never pushed to or fetched from, and the
-  node worktrees of such a session report `RemoteNotConfirmed`.
+  node worktrees of such a session report `RemoteNotConfirmed`. The `project_remote` row
+  also holds the only addresses the project's own branch sync and background fetch
+  reach; they never read the live `origin` for them.
 - **Why there is no remote:** `session.remote_unavailable`, the reason the host kept no
   remote when it made the worktree: no `origin`, a local path where agents write, or a
   failed read. A session with neither a remote nor a reason started before the record.

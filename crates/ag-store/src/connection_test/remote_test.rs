@@ -472,3 +472,121 @@ async fn test_project_remote_disappears_with_its_project() {
     assert!(before.is_some());
     assert_eq!(after, None);
 }
+
+/// Verifies a project's first confirmation is taken only while it has none, and
+/// spreads to the project's sessions as a session's confirmation does.
+#[tokio::test]
+async fn test_replace_project_remote_confirms_a_first_remote_for_the_project() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["same", "other"], &confirmed()).await;
+    let sessions = database.sessions();
+    sqlx::query("UPDATE session SET remote_fetch_url = ?, remote_push_urls = ? WHERE id = 'other'")
+        .bind(&hostile().fetch_url)
+        .bind(hostile().push_urls.join("\n"))
+        .execute(database.pool())
+        .await
+        .expect("failed to record");
+    let projects = database.projects();
+
+    // Act
+    let first = projects
+        .replace_project_remote(project_id, None, &confirmed(), 60)
+        .await
+        .expect("failed to replace");
+    let second = projects
+        .replace_project_remote(project_id, None, &hostile(), 61)
+        .await
+        .expect("failed to replace");
+
+    // Assert
+    assert!(first);
+    assert!(!second);
+    let project = projects
+        .load_project_remote(project_id)
+        .await
+        .expect("failed to load")
+        .expect("missing project remote");
+    assert_eq!(project.remote, confirmed());
+    assert_eq!(project.confirmed_at, 60);
+    for id in ["same", "other"] {
+        assert_eq!(
+            sessions
+                .load_session_remote(id)
+                .await
+                .expect("failed to load"),
+            Some(confirmed()),
+            "{id}"
+        );
+        assert_eq!(
+            sessions
+                .load_session_remote_confirmed_at(id)
+                .await
+                .expect("failed to load"),
+            Some(60),
+            "{id}"
+        );
+    }
+}
+
+/// Verifies a project's remote is replaced only while it is still the one
+/// the replacement was based on.
+#[tokio::test]
+async fn test_replace_project_remote_is_a_compare_and_set_on_the_confirmed_remote() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
+    let projects = database.projects();
+    projects
+        .replace_project_remote(project_id, None, &confirmed(), 60)
+        .await
+        .expect("failed to replace");
+
+    // Act
+    let stale = projects
+        .replace_project_remote(project_id, Some(hostile()), &hostile(), 70)
+        .await
+        .expect("failed to replace");
+    let current = projects
+        .replace_project_remote(project_id, Some(confirmed()), &hostile(), 71)
+        .await
+        .expect("failed to replace");
+
+    // Assert
+    assert!(!stale);
+    assert!(current);
+    let project = projects
+        .load_project_remote(project_id)
+        .await
+        .expect("failed to load")
+        .expect("missing project remote");
+    assert_eq!(project.remote, hostile());
+    assert_eq!(project.confirmed_at, 71);
+}
+
+/// Verifies a replacement based on a remote the project never had changes
+/// nothing, and a project that does not exist has no remote to take.
+#[tokio::test]
+async fn test_replace_project_remote_changes_nothing_without_a_matching_row() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
+    let projects = database.projects();
+
+    // Act
+    let without_row = projects
+        .replace_project_remote(project_id, Some(confirmed()), &hostile(), 70)
+        .await
+        .expect("failed to replace");
+    let unknown_project = projects
+        .replace_project_remote(project_id + 1, None, &hostile(), 70)
+        .await;
+
+    // Assert
+    assert!(!without_row);
+    assert!(unknown_project.is_err());
+    assert_eq!(
+        projects
+            .load_project_remote(project_id)
+            .await
+            .expect("failed to load"),
+        None
+    );
+}

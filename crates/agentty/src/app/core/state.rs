@@ -1958,7 +1958,10 @@ impl App {
     /// Duplicate requests are coalesced while the same project's sync is
     /// running; syncs of other projects run independently. The immutable sync
     /// context prevents later navigation or a project switch from redirecting
-    /// the Git and review work.
+    /// the Git and review work. The sync pulls from and pushes to the remote
+    /// the user confirmed for the project and refuses to run without one; the
+    /// callers that can ask the user to confirm it do so first, see
+    /// [`Self::request_sync_main`].
     pub(crate) fn start_sync_main(&mut self) {
         let sync_context = self.sync_handle.context_snapshot();
         let session_model = self.sessions.default_session_model();
@@ -1985,19 +1988,53 @@ impl App {
             return;
         }
 
-        let request = self.new_sync_main_request(sync_context, session_model);
         if self.merge_queue.has_work() {
-            self.set_project_sync_status(ProjectSyncStatus {
-                context: request.operation,
-                phase: ProjectSyncPhase::Blocked {
-                    message: "a merge is active or queued; try again after it finishes".to_string(),
-                },
-            });
+            self.block_sync_main(
+                sync_context,
+                session_model,
+                "a merge is active or queued; try again after it finishes".to_string(),
+            );
 
             return;
         }
 
+        let request = self.new_sync_main_request(sync_context, session_model);
         self.dispatch_sync_main_request(request);
+    }
+
+    /// Reports in the status bar that the sync `sync_context` describes
+    /// cannot start, for `message`, as one more sync attempt of its project.
+    pub(in crate::app) fn block_sync_main(
+        &mut self,
+        sync_context: sync::SyncContext,
+        session_model: AgentModel,
+        message: String,
+    ) {
+        let request = self.new_sync_main_request(sync_context, session_model);
+        self.set_project_sync_status(ProjectSyncStatus {
+            context: request.operation,
+            phase: ProjectSyncPhase::Blocked { message },
+        });
+    }
+
+    /// Reports `message` in the status bar for the project that `target`
+    /// names, as a sync status of it that follows no attempt to sync.
+    pub(in crate::app) fn show_project_sync_blocked(
+        &mut self,
+        (project_id, project_name, default_branch): (i64, String, String),
+        message: String,
+    ) {
+        let operation_id = self.next_sync_operation_id;
+        self.next_sync_operation_id = self.next_sync_operation_id.saturating_add(1);
+        self.set_project_sync_status(ProjectSyncStatus {
+            context: ProjectSyncContext {
+                default_branch,
+                operation_id,
+                project_id,
+                project_name,
+            },
+            phase: ProjectSyncPhase::Blocked { message },
+        });
     }
 
     /// Captures one immutable request for the project `sync_context`

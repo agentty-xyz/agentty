@@ -9,7 +9,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::presentation::remote_confirmation::RemoteConfirmation;
+use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::ui::style::palette;
 use crate::ui::{Component, overlay, style};
 
@@ -25,14 +25,14 @@ const TITLE: &str = "Confirm where this project publishes";
 
 /// Centered popup that shows the addresses a session wants to publish to and
 /// the project's confirmed remote, and offers the choices of
-/// [`RemoteConfirmation`].
+/// [`RemotePrompt`].
 pub(crate) struct RemoteConfirmationOverlay<'a> {
-    confirmation: &'a RemoteConfirmation,
+    confirmation: &'a RemotePrompt,
 }
 
 impl<'a> RemoteConfirmationOverlay<'a> {
     /// Creates the popup for `confirmation`.
-    pub(crate) fn new(confirmation: &'a RemoteConfirmation) -> Self {
+    pub(crate) fn new(confirmation: &'a RemotePrompt) -> Self {
         Self { confirmation }
     }
 
@@ -47,7 +47,12 @@ impl<'a> RemoteConfirmationOverlay<'a> {
         match (&confirmation.shown, &confirmation.project) {
             (Some(shown), project) => {
                 paragraphs.push((
-                    "This session will fetch from and push to:".to_string(),
+                    if confirmation.is_for_project {
+                        "This project's branch sync will pull from and push to:"
+                    } else {
+                        "This session will fetch from and push to:"
+                    }
+                    .to_string(),
                     text,
                 ));
                 Self::push_addresses(&mut paragraphs, shown, text);
@@ -62,9 +67,14 @@ impl<'a> RemoteConfirmationOverlay<'a> {
             }
             (None, Some(project)) => {
                 paragraphs.push((
-                    "This session recorded no remote when it started. This project's confirmed \
-                     remote:"
-                        .to_string(),
+                    if confirmation.is_for_project {
+                        "This project's repository has no `origin` remote. This project's \
+                         confirmed remote:"
+                    } else {
+                        "This session recorded no remote when it started. This project's confirmed \
+                         remote:"
+                    }
+                    .to_string(),
                     text,
                 ));
                 Self::push_addresses(&mut paragraphs, project, text);

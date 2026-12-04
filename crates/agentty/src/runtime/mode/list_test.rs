@@ -1504,7 +1504,7 @@ async fn test_handle_question_mark_opens_help_overlay() {
 #[tokio::test]
 async fn test_handle_sync_key_shows_failure_when_upstream_is_missing() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     mock_sync_main_completion(
         &mut app,
         Err(SyncSessionStartError::Other("missing upstream".to_string())),
@@ -1540,7 +1540,7 @@ async fn test_handle_sync_key_shows_failure_when_upstream_is_missing() {
 #[tokio::test]
 async fn test_handle_sync_key_is_case_insensitive() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     mock_sync_main_completion(
         &mut app,
         Err(SyncSessionStartError::Other("missing upstream".to_string())),
@@ -1576,7 +1576,7 @@ async fn test_handle_sync_key_is_case_insensitive() {
 #[tokio::test]
 async fn test_handle_sync_key_coalesces_duplicate_running_requests() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     let mut mock_sync_main_runner = MockSyncMainRunner::new();
     mock_sync_main_runner
         .expect_start_sync_main()
@@ -1611,7 +1611,7 @@ async fn test_handle_sync_key_coalesces_duplicate_running_requests() {
 #[tokio::test]
 async fn test_handle_sync_key_uses_captured_project_name_and_branch() {
     // Arrange
-    let (mut app, base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     mock_sync_main_completion(
         &mut app,
         Err(SyncSessionStartError::MainHasUncommittedChanges {
@@ -1667,7 +1667,7 @@ async fn test_handle_sync_key_uses_captured_project_name_and_branch() {
 #[tokio::test]
 async fn test_handle_sync_key_shows_blocked_status_for_uncommitted_main() {
     // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
     mock_sync_main_completion(
         &mut app,
         Err(SyncSessionStartError::MainHasUncommittedChanges {

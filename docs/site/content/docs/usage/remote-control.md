@@ -173,8 +173,8 @@ its base branch, and names that branch and the changed lines. `Merge` is off for
 session with a pull request, which merges on the forge.
 
 A device cannot confirm a project's remote: while a session's remote is unconfirmed, its
-publish and merge are refused with a message that asks you to confirm in the terminal;
-see
+publish and merge are refused with a message that asks you to confirm in the terminal,
+and so is a sync of the project's branch while `origin` is not the confirmed remote; see
 [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
 
 When this Agentty lets devices publish, `Publish` sits beside `Merge`, or in the `⋯`
