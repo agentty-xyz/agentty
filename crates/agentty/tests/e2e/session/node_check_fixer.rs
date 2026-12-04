@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_session::{CommitIdentity, GraphExecutionRef, SessionNodePublish, TaskWorktreeId};
-use ag_store::{NodePublishIntent, NodePullRequestFound};
+use ag_store::{NodeFollowUpLedger, NodePublishIntent, NodePullRequestFound};
 use ag_worker::{GraphAdmission, GraphEnvLocation};
 use agentty::db::Database;
 use testty::assertion;
@@ -174,7 +174,7 @@ async fn seed_failing_node_draft(env: &BuilderEnv, forge: &FakeForge, seed: Seed
             "case \" $* \" in\n  *\" push \"*) printf '%s\\n' \"$*\" >> '{log}' ;;\nesac\n"
         ))?;
     }
-    seed_open_draft(env, &pushed).await?;
+    seed_open_draft(env, &pushed, seed == Seed::Fixed).await?;
     install_fake_forge_cli(env, forge)?;
 
     install_claude_stub(
@@ -287,8 +287,12 @@ async fn seed_completed_writer(
 
 /// Records draft `#12` of `api`'s branch open on GitHub at `pushed`, the
 /// commit the host pushed, read before the app's pinned clock starts, so
-/// the app's polls of it are newer and their readings are stored.
-async fn seed_open_draft(env: &BuilderEnv, pushed: &str) -> E2eResult {
+/// the app's polls of it are newer and their readings are stored. With
+/// `checks_seen`, an earlier poll already saw the draft's one passing check
+/// at `pushed`, because the host acts on a draft's finished checks only once
+/// two polls in a row show the same ones and the app's next scheduled poll
+/// comes long after the scenario's wait.
+async fn seed_open_draft(env: &BuilderEnv, pushed: &str, checks_seen: bool) -> E2eResult {
     env.close_database().await;
     let database = Database::open_with_busy_timeout_and_timestamp_source(
         &env.agentty_root
@@ -298,7 +302,10 @@ async fn seed_open_draft(env: &BuilderEnv, pushed: &str) -> E2eResult {
         Arc::new(|| common::PINNED_CLOCK_UNIX_SECONDS - 60),
     )
     .await?;
-    let seeded = record_open_draft(&database, pushed).await;
+    let mut seeded = record_open_draft(&database, pushed).await;
+    if seeded.is_ok() && checks_seen {
+        seeded = record_checks_seen(&database, pushed).await;
+    }
     database.pool().close().await;
 
     seeded
@@ -340,6 +347,30 @@ async fn record_open_draft(database: &Database, pushed: &str) -> E2eResult {
             ag_session::NodePullRequestState::Open,
         )
         .await?;
+
+    Ok(())
+}
+
+/// Records in `database` that a poll saw draft `#12`'s one passing check at
+/// `pushed`, as the host notes it for the next poll to act on; see
+/// `settled_key` in the host's follow-up planner.
+async fn record_checks_seen(database: &Database, pushed: &str) -> E2eResult {
+    let worktree = node_worktree();
+    let records = database.node_pull_requests();
+    let previous = records
+        .load_node_follow_up(&worktree, 1)
+        .await?
+        .ok_or("the draft's follow-up ledger")?;
+    let next = NodeFollowUpLedger {
+        handled_keys: vec![format!("settled:{pushed}:1-0-0")],
+        ..previous.clone()
+    };
+    if !records
+        .record_node_follow_up(&worktree, 1, &previous, &next)
+        .await?
+    {
+        return Err("the follow-up ledger moved while seeding".into());
+    }
 
     Ok(())
 }
