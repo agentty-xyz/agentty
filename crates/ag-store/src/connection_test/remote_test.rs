@@ -45,6 +45,21 @@ async fn database_with_sessions(ids: &[&str], remote: &SessionRemote) -> (Databa
     (database, project_id)
 }
 
+/// Stores `remote` as the project's confirmed remote at 40 without touching
+/// any session, as a confirmation from another process leaves it.
+async fn store_project_remote(database: &Database, project_id: i64, remote: &SessionRemote) {
+    sqlx::query(
+        "INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at) VALUES (?, \
+         ?, ?, 40)",
+    )
+    .bind(project_id)
+    .bind(&remote.fetch_url)
+    .bind(remote.push_urls.join("\n"))
+    .execute(database.pool())
+    .await
+    .expect("failed to store project remote");
+}
+
 /// Verifies a record is unconfirmed unless it is recorded with a time.
 #[tokio::test]
 async fn test_record_session_remote_keeps_whether_it_is_confirmed() {
@@ -169,7 +184,7 @@ async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
 
     // Act
     let confirmed_now = sessions
-        .confirm_project_remote("shown", &confirmed(), 50)
+        .confirm_project_remote("shown", (&confirmed(), None), 50)
         .await
         .expect("failed to confirm");
 
@@ -231,11 +246,11 @@ async fn test_confirm_project_remote_refuses_addresses_the_session_does_not_hold
 
     // Act
     let stale = sessions
-        .confirm_project_remote("session-a", &confirmed(), 50)
+        .confirm_project_remote("session-a", (&confirmed(), None), 50)
         .await
         .expect("failed to confirm");
     let missing = sessions
-        .confirm_project_remote("session-b", &hostile(), 50)
+        .confirm_project_remote("session-b", (&hostile(), None), 50)
         .await
         .expect("failed to confirm");
 
@@ -266,7 +281,7 @@ async fn test_confirm_project_remote_replaces_the_row() {
     let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
     let sessions = database.sessions();
     sessions
-        .confirm_project_remote("session-a", &confirmed(), 50)
+        .confirm_project_remote("session-a", (&confirmed(), None), 50)
         .await
         .expect("failed to confirm");
     insert_session_fixture(&database, "session-b", "main", "Review", project_id).await;
@@ -277,7 +292,7 @@ async fn test_confirm_project_remote_replaces_the_row() {
 
     // Act
     let confirmed_now = sessions
-        .confirm_project_remote("session-b", &hostile(), 60)
+        .confirm_project_remote("session-b", (&hostile(), Some(&confirmed())), 60)
         .await
         .expect("failed to confirm");
 
@@ -300,6 +315,94 @@ async fn test_confirm_project_remote_replaces_the_row() {
     );
 }
 
+/// Verifies a confirmation made from a prompt that showed another project
+/// remote than the stored one changes nothing: not the project's row, not the
+/// session, and not the project's other sessions.
+#[tokio::test]
+async fn test_confirm_project_remote_refuses_a_stale_project_remote() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a", "other"], &hostile()).await;
+    let sessions = database.sessions();
+    let newer = SessionRemote {
+        fetch_url: "https://example.com/newer/repo.git".to_string(),
+        push_urls: vec!["https://example.com/newer/repo.git".to_string()],
+    };
+    store_project_remote(&database, project_id, &confirmed()).await;
+
+    // Act
+    let prompt_showed_no_remote = sessions
+        .confirm_project_remote("session-a", (&hostile(), None), 50)
+        .await
+        .expect("failed to confirm");
+    let prompt_showed_another_remote = sessions
+        .confirm_project_remote("session-a", (&hostile(), Some(&newer)), 50)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(!prompt_showed_no_remote);
+    assert!(!prompt_showed_another_remote);
+    let project = database
+        .projects()
+        .load_project_remote(project_id)
+        .await
+        .expect("failed to load")
+        .expect("missing project remote");
+    assert_eq!(project.remote, confirmed());
+    assert_eq!(project.confirmed_at, 40);
+    for id in ["session-a", "other"] {
+        assert_eq!(
+            sessions
+                .load_session_remote_confirmed_at(id)
+                .await
+                .expect("failed to load"),
+            None,
+            "{id}"
+        );
+    }
+}
+
+/// Verifies a confirmation made from a prompt that showed the stored project
+/// remote goes through, so only a changed row is refused.
+#[tokio::test]
+async fn test_confirm_project_remote_accepts_the_project_remote_the_prompt_showed() {
+    // Arrange
+    let (database, project_id) = database_with_sessions(&["session-a"], &hostile()).await;
+    let sessions = database.sessions();
+    store_project_remote(&database, project_id, &confirmed()).await;
+
+    // Act
+    let confirmed_now = sessions
+        .confirm_project_remote("session-a", (&hostile(), Some(&confirmed())), 50)
+        .await
+        .expect("failed to confirm");
+
+    let confirmed_again = sessions
+        .confirm_project_remote("session-a", (&hostile(), Some(&hostile())), 60)
+        .await
+        .expect("failed to confirm");
+
+    // Assert
+    assert!(confirmed_now);
+    assert!(confirmed_again);
+    assert_eq!(
+        database
+            .projects()
+            .load_project_remote(project_id)
+            .await
+            .expect("failed to load")
+            .map(|project| (project.remote, project.confirmed_at)),
+        Some((hostile(), 60))
+    );
+    assert_eq!(
+        sessions
+            .load_session_remote_confirmed_at("session-a")
+            .await
+            .expect("failed to load"),
+        Some(60)
+    );
+}
+
 /// Verifies a session takes the project's confirmed remote only while it holds
 /// the addresses the user saw, the row is the one the user saw, and it has
 /// published nothing.
@@ -309,7 +412,7 @@ async fn test_adopt_project_remote_is_a_compare_and_set_on_both_sides() {
     let (database, project_id) = database_with_sessions(&["confirms"], &confirmed()).await;
     let sessions = database.sessions();
     sessions
-        .confirm_project_remote("confirms", &confirmed(), 50)
+        .confirm_project_remote("confirms", (&confirmed(), None), 50)
         .await
         .expect("failed to confirm");
     for id in ["drifted", "unrecorded", "published"] {
@@ -440,7 +543,7 @@ async fn test_project_remote_disappears_with_its_project() {
     let (database, project_id) = database_with_sessions(&["session-a"], &confirmed()).await;
     database
         .sessions()
-        .confirm_project_remote("session-a", &confirmed(), 50)
+        .confirm_project_remote("session-a", (&confirmed(), None), 50)
         .await
         .expect("failed to confirm");
 

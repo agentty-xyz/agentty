@@ -88,6 +88,49 @@ fn text(rows: &[String]) -> String {
 }
 
 #[test]
+fn a_prompt_that_opened_again_says_so_before_the_addresses() {
+    // Arrange
+    let confirmation = RemoteConfirmation::new(
+        SessionId::from("session-1"),
+        (Some(addresses("https://example.com/team/repo.git")), None),
+        false,
+        RemoteConfirmedAction::Sync,
+    )
+    .with_notice("The remote changed; nothing was confirmed.");
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            RemoteConfirmationOverlay::new(&confirmation).render(frame, area);
+        })
+        .expect("draw");
+
+    // Assert
+    let rows: Vec<String> = terminal
+        .backend()
+        .buffer()
+        .content()
+        .chunks(100)
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
+        .collect();
+    let notice_row = rows
+        .iter()
+        .position(|row| row.contains("The remote changed; nothing was confirmed."))
+        .expect("notice");
+    let fetch_row = rows
+        .iter()
+        .position(|row| row.contains("fetch: https://example.com/team/repo.git"))
+        .expect("address");
+    assert!(notice_row < fetch_row, "{rows:#?}");
+}
+
+#[test]
 fn a_first_confirmation_shows_both_addresses_and_the_warning_about_agents() {
     // Arrange
     let shown = RemoteAddresses {
