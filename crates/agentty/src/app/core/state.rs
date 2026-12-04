@@ -526,7 +526,6 @@ impl App {
                 session_id: session_id.clone(),
             },
             self.services.event_sender(),
-            self.services.git_client(),
             self.services.review_request_client(),
         );
 

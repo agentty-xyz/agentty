@@ -96,14 +96,14 @@ forge CLIs act on reach `origin` only at the addresses Agentty recorded when it 
 session's worktree, before any agent worked in it. Changing `origin`'s address or push
 address later does not move them, and node branches wait while the session's `origin`
 names another address. A local path inside the project or among the sessions' worktrees,
-where other sessions' agents write, is not recorded. A session with no record reads
-`origin` at its first push and refuses an address on your machine at that point, a local
-path or an SSH address on `localhost` or on a loopback or unspecified IP address in any
-spelling, such as `127.1`, `0x7f.1`, or `::ffff:127.0.0.1`, because a push to a
-repository on your machine runs its hooks there. Agentty does not resolve host names or
-list interfaces, so a name that only resolves to loopback, or the address of another of
-your network interfaces, is not recognized. A branch published to a remote other than
-`origin` is not pushed again.
+where other sessions' agents write, is not recorded, and neither is an `origin` Git
+could not read when the session started. Agentty records the addresses only then, never
+from a later read or push, and never takes them from the repository's configuration
+afterwards, because an agent can write it. When nothing is recorded, the session says
+that publishing is unavailable and why, and every push, review request, and node branch
+refuses with that reason. A session that started before Agentty recorded addresses
+refuses the same way. A branch published to a remote other than `origin` is not pushed
+again.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that

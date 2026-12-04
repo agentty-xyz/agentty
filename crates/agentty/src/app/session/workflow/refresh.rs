@@ -375,12 +375,8 @@ impl SessionManager {
         session: &crate::domain::session::Session,
         review_request: Option<&ReviewRequest>,
     ) -> Result<forge::ForgeRemote, SessionError> {
-        if let Ok(repo_url) = crate::app::node_pull_request::session_repo_url(
-            services.db(),
-            services.git_client().as_ref(),
-            &session.id,
-        )
-        .await
+        if let Ok(repo_url) =
+            crate::app::node_pull_request::session_repo_url(services.db(), &session.id).await
         {
             return services
                 .review_request_client()

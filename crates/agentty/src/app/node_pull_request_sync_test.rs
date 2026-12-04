@@ -864,9 +864,6 @@ fn remote_reachable() -> MockGitClient {
     git_client
         .expect_repository_common_dir()
         .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
-    git_client
-        .expect_remote_url()
-        .returning(|_, _| Box::pin(async { Ok("https://github.com/o/r.git".to_string()) }));
 
     git_client
 }
@@ -891,39 +888,40 @@ async fn a_conflict_is_said_as_a_missing_branch_when_the_remote_lacks_one() {
     no_repository
         .expect_repository_common_dir()
         .returning(|_| Box::pin(async { Err(git_failure()) }));
-    let mut no_remote = MockGitClient::new();
-    no_remote
-        .expect_repository_common_dir()
-        .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
-    no_remote
-        .expect_remote_url()
-        .returning(|_, _| Box::pin(async { Err(git_failure()) }));
+    // A session with no recorded remote reads no branch at all.
+    let no_record = remote_reachable();
     let mut unreachable = remote_reachable();
     unreachable
         .expect_remote_branch_head()
         .returning(|_, _, _| Box::pin(async { Err(git_failure()) }));
-    for (git_client, expected, branches_present) in [
+    for (git_client, expected, branches_present, has_record) in [
         (
             remote_holding(&["main", "wt/api"]),
             "conflicts with main",
+            true,
             true,
         ),
         (
             remote_holding(&["wt/api"]),
             "main is not on the remote",
             false,
+            true,
         ),
         (
             remote_holding(&["main"]),
             "its branch is not on the remote",
             false,
+            true,
         ),
-        (no_repository, "conflicts with main", true),
-        (no_remote, "conflicts with main", true),
-        (unreachable, "conflicts with main", true),
+        (no_repository, "conflicts with main", true, true),
+        (no_record, "conflicts with main", true, false),
+        (unreachable, "conflicts with main", true, true),
     ] {
         // Arrange
         let db = store().await;
+        if has_record {
+            crate::test_support::record_test_origin(&db, SESSION).await;
+        }
         seed_open(&db, "api", 1).await;
         let reads = Reads::default();
         let context = context(&db, forge(&reads, open_head(), conflicting()), git_client);

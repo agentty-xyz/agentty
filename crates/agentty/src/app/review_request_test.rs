@@ -212,6 +212,7 @@ async fn generator_uses_published_review_target_and_applies_current_setting() {
         )
         .await
         .expect("session");
+    crate::test_support::record_test_origin(&db, "session").await;
     db.sessions()
         .record_session_published_push("session", "origin/published", PUSHED_COMMIT)
         .await

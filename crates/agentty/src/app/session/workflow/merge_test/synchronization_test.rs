@@ -292,6 +292,7 @@ async fn test_execute_rebase_workflow_adds_follow_up_commit_for_published_sessio
         )
         .await
         .expect("failed to insert session row");
+    crate::test_support::record_test_origin(&db, "session-123").await;
     db.sessions()
         .update_session_title("session-123", "Add login flow")
         .await
@@ -625,6 +626,7 @@ async fn test_finalize_rebase_task_triggers_auto_push_for_published_branch() {
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(&db, "sess-rebase").await;
     db.sessions()
         .record_session_published_push("sess-rebase", "origin/wt/sess-rebase", PUSHED_COMMIT)
         .await
@@ -1746,6 +1748,7 @@ async fn published_session(
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(&db, session_id).await;
     db.sessions()
         .record_session_published_push(session_id, published_upstream_ref, PUSHED_COMMIT)
         .await

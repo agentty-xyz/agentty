@@ -30,10 +30,10 @@ use crate::presentation::execution_graph::{
 };
 use crate::presentation::graph_names::GraphNames;
 
-/// What `v` says when the session recorded no remote and the project's
-/// `origin` cannot be read or is on this machine.
-const UNREADABLE_REMOTE: &str =
-    "Not opened: this session's repository remote cannot be read or is on this machine";
+/// What `v` says when the session has no recorded remote to check the
+/// stored address against.
+const UNREADABLE_REMOTE: &str = "Not opened: this session has no remote recorded from when it \
+                                 started, so its address cannot be checked";
 
 /// What `v` says when the repository's remote is on no supported forge.
 const NO_FORGE: &str = "Not opened: this repository's remote is not on a supported forge";
@@ -214,7 +214,6 @@ impl App {
         };
         let Ok(repo_url) = crate::app::node_pull_request::session_repo_url(
             self.services.db(),
-            self.services.git_client().as_ref(),
             &view.restore.session_id,
         )
         .await

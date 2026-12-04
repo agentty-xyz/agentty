@@ -382,6 +382,7 @@ pub(super) async fn insert_published_rebase_session_with_review_request(db: &App
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess-rebase").await;
     db.sessions()
         .record_session_published_push(
             "sess-rebase",

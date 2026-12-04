@@ -402,6 +402,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
     // Arrange
     let problems = [
         NodePublishProblem::RemoteNotConfigured,
+        NodePublishProblem::RemoteNotRecorded,
         NodePublishProblem::PushUrlDiffers,
         NodePublishProblem::SeveralUrls,
         NodePublishProblem::Mirror,

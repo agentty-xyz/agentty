@@ -573,7 +573,6 @@ impl App {
             .collect::<Vec<_>>();
         let db = self.services.db().clone();
         let event_sender = self.services.event_sender();
-        let git_client = self.services.git_client();
         let review_request = review_request.clone();
         let review_request_client = self.services.review_request_client();
         let session_update_versions = self.services.session_update_versions();
@@ -585,7 +584,6 @@ impl App {
         spawn::spawn_detached(async move {
             let rerun_result = match review_request_remote(
                 (&db, session_id.as_str()),
-                git_client.as_ref(),
                 Some(&review_request),
                 review_request_client.as_ref(),
             )

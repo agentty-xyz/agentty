@@ -525,7 +525,6 @@ impl TaskService {
     pub(super) fn spawn_session_review_comment_snapshot_task(
         task: SessionReviewCommentSnapshotTask,
         app_event_tx: mpsc::UnboundedSender<AppEvent>,
-        git_client: Arc<dyn GitClient>,
         review_request_client: Arc<dyn ReviewRequestClient>,
     ) -> u64 {
         let request_id = NEXT_REVIEW_COMMENT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
@@ -534,7 +533,6 @@ impl TaskService {
                 (&task.repositories, task.session_id.as_str()),
                 task.fallback_repo_url,
                 task.display_id,
-                git_client.as_ref(),
                 review_request_client.as_ref(),
             )
             .await;
@@ -555,10 +553,9 @@ impl TaskService {
         session: (&crate::infra::db::AppRepositories, &str),
         fallback_repo_url: Option<String>,
         display_id: String,
-        git_client: &dyn GitClient,
         review_request_client: &dyn ReviewRequestClient,
     ) -> Result<ReviewCommentSnapshot, String> {
-        let remote = match review_request_remote(session, git_client, review_request_client).await {
+        let remote = match review_request_remote(session, review_request_client).await {
             Ok(remote) => remote,
             Err(remote_error) => {
                 let Some(repo_url) = fallback_repo_url else {
@@ -959,10 +956,9 @@ impl TaskService {
 /// the worktree's configuration.
 async fn review_request_remote(
     (db, session_id): (&crate::infra::db::AppRepositories, &str),
-    git_client: &dyn GitClient,
     review_request_client: &dyn ReviewRequestClient,
 ) -> Result<ForgeRemote, String> {
-    let repo_url = crate::app::node_pull_request::session_repo_url(db, git_client, session_id)
+    let repo_url = crate::app::node_pull_request::session_repo_url(db, session_id)
         .await
         .map_err(|error| format!("Failed to resolve repository remote: {error}"))?;
 

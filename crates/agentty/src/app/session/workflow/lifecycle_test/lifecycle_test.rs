@@ -137,7 +137,7 @@ async fn successful_reservations_report_creation_types() {
         )
         .await
         .expect("draft reservation");
-    manager
+    let fork_id = manager
         .reserve_fork_session(&services, &source_id)
         .await
         .expect("fork reservation");
@@ -160,6 +160,13 @@ async fn successful_reservations_report_creation_types() {
         .collect::<Vec<_>>();
     types.sort_unstable();
     assert_eq!(types, vec!["draft", "fork", "regular"]);
+    // The fork takes what its source holds, here nothing, and never a record
+    // read from the repository's current configuration.
+    assert!(matches!(
+        crate::app::node_pull_request::session_remote_record(&database, &fork_id).await,
+        Ok(crate::app::node_pull_request::SessionRemoteRecord::Unavailable(reason))
+            if reason.contains("forked from")
+    ));
 }
 
 #[tokio::test]
@@ -265,19 +272,9 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
     let folder = PathBuf::from("/tmp/session-worktree");
     let expected_repo_root = repo_root.clone();
     let expected_folder = folder.clone();
+    // The record is read before the worktree exists, so before any agent.
+    let mut order = mockall::Sequence::new();
     let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_create_worktree()
-        .once()
-        .withf(
-            move |candidate_repo_root, candidate_folder, worktree_branch, start_ref| {
-                candidate_repo_root == &expected_repo_root
-                    && candidate_folder == &expected_folder
-                    && worktree_branch == "wt/session-id"
-                    && start_ref == "main"
-            },
-        )
-        .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
     // The user's `origin` is a local path, kept since no agent has worked
     // in the session yet.
     let local_origin = git::RemoteAddresses {
@@ -288,12 +285,26 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
     mock_git_client
         .expect_origin_addresses()
         .once()
+        .in_sequence(&mut order)
         .withf(|candidate_repo_root| candidate_repo_root == Path::new("/tmp/project"))
         .returning(move |_| {
             let found = found.clone();
 
             Box::pin(async move { Ok(Some(found)) })
         });
+    mock_git_client
+        .expect_create_worktree()
+        .once()
+        .in_sequence(&mut order)
+        .withf(
+            move |candidate_repo_root, candidate_folder, worktree_branch, start_ref| {
+                candidate_repo_root == &expected_repo_root
+                    && candidate_folder == &expected_folder
+                    && worktree_branch == "wt/session-id"
+                    && start_ref == "main"
+            },
+        )
+        .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
     let services = test_services_with_fs_client(
         &database,
         Arc::new(crate::infra::clock::RealClock),
@@ -326,6 +337,176 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
             push_urls: local_origin.push_urls,
         })
     );
+}
+
+#[tokio::test]
+async fn test_create_session_worktree_says_why_publishing_is_unavailable_when_no_remote_is_recorded()
+ {
+    for (case, found, expected_reason, expects_notice) in [
+        (
+            "unreadable origin",
+            Err(git::GitError::OutputParse("unreadable".to_string())),
+            "Agentty could not read `origin` when the session started",
+            true,
+        ),
+        (
+            "origin where agents write",
+            Ok(Some(git::RemoteAddresses {
+                fetch_url: "/tmp/project/.git/planted.git".to_string(),
+                push_urls: vec!["/tmp/project/.git/planted.git".to_string()],
+            })),
+            "inside the project or Agentty's session folders",
+            true,
+        ),
+        (
+            "no origin",
+            Ok(None),
+            "the repository has no `origin` remote",
+            false,
+        ),
+    ] {
+        // Arrange
+        let session = test_session("", Status::Draft, None, "");
+        let database = database_with_session(&session).await;
+        let mut mock_git_client = git::MockGitClient::new();
+        mock_git_client
+            .expect_create_worktree()
+            .once()
+            .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
+        let found = std::sync::Mutex::new(Some(found));
+        mock_git_client
+            .expect_origin_addresses()
+            .once()
+            .returning(move |_| {
+                let found = found.lock().expect("lock").take().expect("one read");
+
+                Box::pin(async move { found })
+            });
+        let services = test_services_with_fs_client(
+            &database,
+            Arc::new(crate::infra::clock::RealClock),
+            Arc::new(create_passthrough_mock_fs_client()),
+            Arc::new(mock_git_client),
+            Arc::new(forge::MockReviewRequestClient::new()),
+        );
+
+        // Act
+        let result = SessionManager::create_session_worktree(
+            &services,
+            &session.id,
+            Path::new("/tmp/session-worktree"),
+            Path::new("/tmp/project"),
+            ("wt/session-id", "main"),
+        )
+        .await;
+
+        // Assert
+        assert!(result.is_ok(), "{case}");
+        assert_eq!(
+            database
+                .sessions()
+                .load_session_remote(&session.id)
+                .await
+                .expect("remote record"),
+            None,
+            "{case}"
+        );
+        let reason = database
+            .sessions()
+            .load_session_remote_unavailable(&session.id)
+            .await
+            .expect("reason")
+            .unwrap_or_default();
+        assert!(reason.contains(expected_reason), "{case}: {reason}");
+        let notices = database
+            .sessions()
+            .load_session_messages(&session.id)
+            .await
+            .expect("messages")
+            .into_iter()
+            .filter(|message| message.kind == "workflow_notice")
+            .map(|message| message.content)
+            .collect::<Vec<_>>();
+        assert_eq!(notices.len(), usize::from(expects_notice), "{case}");
+        if let Some(notice) = notices.first() {
+            assert!(
+                notice.starts_with("Publishing is unavailable for this session: ")
+                    && notice.contains(expected_reason),
+                "{case}: {notice}"
+            );
+        }
+        let refusal = crate::app::node_pull_request::session_remote(&database, &session.id)
+            .await
+            .expect_err(case)
+            .to_string();
+        assert!(refusal.contains(expected_reason), "{case}: {refusal}");
+    }
+}
+
+#[tokio::test]
+async fn test_create_session_worktree_leaves_no_notice_when_the_worktree_fails_or_a_remote_is_recorded()
+ {
+    for (case, creates, origin) in [
+        ("worktree fails", false, Err(())),
+        ("recorded", true, Ok(Some(()))),
+    ] {
+        // Arrange
+        let session = test_session("", Status::Draft, None, "");
+        let database = database_with_session(&session).await;
+        let mut mock_git_client = git::MockGitClient::new();
+        mock_git_client
+            .expect_create_worktree()
+            .once()
+            .returning(move |_, _, _, _| {
+                Box::pin(async move {
+                    if creates {
+                        Ok(())
+                    } else {
+                        Err(git::GitError::OutputParse("no worktree".to_string()))
+                    }
+                })
+            });
+        mock_git_client
+            .expect_origin_addresses()
+            .returning(move |_| {
+                Box::pin(async move {
+                    origin
+                        .map(|found| found.map(|()| crate::test_support::test_origin()))
+                        .map_err(|()| git::GitError::OutputParse("unreadable".to_string()))
+                })
+            });
+        let services = test_services_with_fs_client(
+            &database,
+            Arc::new(crate::infra::clock::RealClock),
+            Arc::new(create_passthrough_mock_fs_client()),
+            Arc::new(mock_git_client),
+            Arc::new(forge::MockReviewRequestClient::new()),
+        );
+
+        // Act
+        let result = SessionManager::create_session_worktree(
+            &services,
+            &session.id,
+            Path::new("/tmp/session-worktree"),
+            Path::new("/tmp/project"),
+            ("wt/session-id", "main"),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(result.is_ok(), creates, "{case}");
+        let messages = database
+            .sessions()
+            .load_session_messages(&session.id)
+            .await
+            .expect("messages");
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.kind != "workflow_notice"),
+            "{case}"
+        );
+    }
 }
 
 #[tokio::test]

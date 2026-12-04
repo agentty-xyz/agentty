@@ -19,7 +19,7 @@ use super::session_folder;
 use super::task::is_clean_node_commit_message;
 use crate::app::execution_graph::EnvironmentLease;
 use crate::app::node_pull_request::{
-    NodePublishFound, NodePublishStatus, SessionNodePublishStatus,
+    NodePublishFound, NodePublishStatus, SessionNodePublishStatus, SessionRemoteRecord,
 };
 use crate::app::{AppServices, SessionError, SessionManager};
 use crate::infra::db::{TaskWorktreeRow, TaskWorktreeState};
@@ -109,13 +109,14 @@ impl SessionManager {
     }
 
     /// Goes through the session's stages: the remote must be configured,
-    /// on an admitted forge, one Git pushes to, and allowed by the user.
-    /// Reads the remote's configuration first and the decision last, and
-    /// returns the address the host recorded for the remote, which every
-    /// push and remote read names, the forge repository it names, and the
-    /// identity the decision allows. The forge repository, and so what the
-    /// decision covers, comes from the recorded address, never from the
-    /// configuration an agent can write.
+    /// on an admitted forge, one Git pushes to, and allowed by the user, and
+    /// the host must have recorded it when the session started. Reads the
+    /// remote's configuration first and the decision last, and returns the
+    /// address the host recorded for the remote, which every push and remote
+    /// read names, the forge repository it names, and the identity the decision
+    /// allows. The forge repository, and so what the decision covers, comes
+    /// from the recorded address, never from the configuration an agent can
+    /// write.
     pub(super) async fn session_publish_stage(
         services: &AppServices,
         session_id: &str,
@@ -131,12 +132,17 @@ impl SessionManager {
                 NodePublishProblem::RemoteNotConfigured,
             )));
         }
-        let recorded = crate::app::node_pull_request::session_remote(
-            services.db(),
-            git_client.as_ref(),
-            session_id,
-        )
-        .await?;
+        let recorded =
+            match crate::app::node_pull_request::session_remote_record(services.db(), session_id)
+                .await?
+            {
+                SessionRemoteRecord::Recorded(recorded) => recorded,
+                SessionRemoteRecord::Unavailable(_) | SessionRemoteRecord::Unrecorded => {
+                    return Ok(Err(NodePublishStatus::Problem(
+                        NodePublishProblem::RemoteNotRecorded,
+                    )));
+                }
+            };
         let refusal = refusal.or_else(|| recorded_refusal(&recorded));
         let Ok(remote) = services
             .review_request_client()
