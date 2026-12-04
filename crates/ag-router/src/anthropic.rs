@@ -394,8 +394,10 @@ impl<'spec> AnthropicBackend<'spec> {
         retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
-            let done = events.push(&chunk)?;
+            // A chunk that fails the stream may start its output first.
+            let done = events.push(&chunk);
             self.http.mark_output(retries, !events.blocks.is_empty());
+            let done = done?;
             self.report(events).await;
             if done {
                 return Ok(());

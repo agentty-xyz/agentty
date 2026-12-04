@@ -17,7 +17,9 @@ use crate::lifecycle::{
     ContextSummaryErrorType, ContextSummaryTrigger, LifecycleEmitter, ModelResponseType,
     ToolErrorType, ToolUnavailableReason, TurnErrorType,
 };
-use crate::model::{CompletionMetadata, CompletionUsage, ModelErrorType, ModelMetadata};
+use crate::model::{
+    CompletionMetadata, CompletionUsage, ModelError, ModelErrorType, ModelMetadata,
+};
 use crate::telemetry::request::DURATION_METRIC;
 use crate::telemetry::{ERROR_REPOSITORY_REQUIRED, ERROR_REQUEST, RequestMetrics};
 
@@ -72,7 +74,9 @@ fn record_lifecycle_fixtures(lifecycle: &LifecycleEmitter) {
     lifecycle
         .start_model_request(None, 0, None, Some(denied_turn_id))
         .expect("observer should start a model request")
-        .failed(ModelErrorType::InvalidOutput, None);
+        .failed(&ModelError::InvalidJson {
+            reason: "truncated".to_string(),
+        });
     let mut completed_tool = lifecycle
         .request_tool(
             "completed-call".to_string(),

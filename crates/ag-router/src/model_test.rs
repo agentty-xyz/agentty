@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::model::{
-    CompletionMetadata, ErrorClass, JsonSchemaFormat, ModelError, ModelMessage, ModelRequest,
-    ReasoningEffort, ensure_unique_tool_call_ids,
+    CompletionMetadata, Delivery, ErrorClass, JsonSchemaFormat, ModelError, ModelErrorType,
+    ModelMessage, ModelRequest, ReasoningEffort, ensure_unique_tool_call_ids,
 };
 use crate::schema::{OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
@@ -192,6 +192,48 @@ fn preserves_request_sources_with_and_without_response_metadata() {
 }
 
 #[test]
+fn a_failure_keeps_its_delivery_only_where_a_request_was_sent() {
+    // Arrange
+    let delivery = Delivery {
+        attempts: 3,
+        retry_wait: Duration::from_millis(2_250),
+        time_to_first_output: None,
+    };
+    let classified = || {
+        ModelError::classified_request(
+            ModelErrorType::Transport,
+            None,
+            Box::new(io::Error::other("offline")),
+        )
+    };
+
+    // Act
+    let unsent = classified();
+    let sent = classified().with_delivery(delivery);
+    let charged = classified()
+        .with_metadata(CompletionMetadata::new("error"))
+        .with_delivery(delivery);
+    let foreign = ModelError::request(io::Error::other("offline")).with_delivery(delivery);
+    let undecoded = ModelError::InvalidResponse.with_delivery(delivery);
+
+    // Assert
+    assert_eq!((unsent.attempts(), unsent.retry_wait()), (None, None));
+    for error in [&sent, &charged] {
+        assert_eq!(error.attempts(), Some(3));
+        assert_eq!(error.retry_wait(), Some(Duration::from_millis(2_250)));
+    }
+    assert!(sent.metadata().is_none());
+    assert_eq!(charged.root_cause().attempts(), Some(3));
+    assert_eq!(
+        charged.metadata().and_then(CompletionMetadata::attempts),
+        Some(3)
+    );
+    for error in [&foreign, &undecoded] {
+        assert_eq!((error.attempts(), error.retry_wait()), (None, None));
+    }
+}
+
+#[test]
 fn metadata_records_a_delivery_and_reads_none_where_it_was_not_measured() {
     // Arrange
     let retried = CompletionMetadata::new("stop").with_delivery(
@@ -224,8 +266,8 @@ fn metadata_records_a_delivery_and_reads_none_where_it_was_not_measured() {
             Some(Duration::from_millis(250))
         );
     }
-    // A delivery measures the call, so it is no part of what is compared.
-    assert_eq!(retried, unstreamed);
+    assert_eq!(decoded, retried);
+    assert_ne!(retried, unstreamed);
     assert_eq!(
         encoded["delivery"],
         json!({

@@ -1,7 +1,8 @@
 //! Tests of how a request's delivery is measured for every wire protocol:
 //! its attempts, the waits between them, and the time until the attempt
-//! that answered started its streamed output, on a clock that advances one
-//! step at each reading and retries that never sleep.
+//! that answered started its streamed output, on a clock that advances at
+//! each reading by ever longer steps, so a measured time tells which
+//! readings it lies between, and retries that never sleep.
 
 use std::cell::Cell;
 use std::fmt::Write as _;
@@ -23,8 +24,9 @@ use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::responses::ResponsesBackend;
 use crate::retry::RetryPolicy;
 
-/// Step the fixture clock advances at each reading, so an attempt read once
-/// when it is sent and once when its output starts measures one step.
+/// Unit of the fixture clock, whose reading `n` of a request, counted from
+/// zero, is `n * n` units: a first attempt, read when it is sent and when
+/// its output starts, measures one unit, and a later attempt more.
 const TICK: Duration = Duration::from_millis(250);
 
 /// The default policy's first backoff, one second, spread by its equal
@@ -42,11 +44,19 @@ thread_local! {
     static READINGS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Returns a time one [`TICK`] past the previous reading on this thread.
+/// Returns the time of the next reading on this thread: the square of its
+/// position, in [`TICK`]s.
 fn ticking() -> Instant {
     let readings = READINGS.replace(READINGS.get() + 1);
 
-    *EPOCH + TICK * readings
+    *EPOCH + TICK * readings * readings
+}
+
+/// Returns the time between readings `sent` and `started` of one request:
+/// what an attempt sent at the one measures when its output starts at the
+/// other.
+fn between(sent: u32, started: u32) -> Duration {
+    TICK * (started * started - sent * sent)
 }
 
 /// Returns a transport that measures on the ticking clock, samples jitter
@@ -171,13 +181,56 @@ fn answer(wire: WireProtocol) -> Reply {
     }
 }
 
+/// Returns a whole streamed response in `wire`'s events that announces and
+/// ends a response without any output.
+fn empty_answer(wire: WireProtocol) -> Reply {
+    match wire {
+        WireProtocol::AnthropicMessages => Reply::stream(
+            &[
+                json!({"type": "message_start", "message": {
+                    "id": "msg_1", "type": "message", "role": "assistant", "model": "model",
+                    "content": [], "stop_reason": null,
+                    "usage": {"input_tokens": 1, "output_tokens": 0}
+                }}),
+                json!({"type": "ping"}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                    "usage": {"output_tokens": 0}}),
+                json!({"type": "message_stop"}),
+            ],
+            false,
+        ),
+        WireProtocol::ChatCompletions => Reply::stream(
+            &[
+                json!({"id": "chat_1", "model": "model",
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}),
+                json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+            ],
+            true,
+        ),
+        WireProtocol::Responses => Reply::stream(
+            &[
+                json!({"type": "response.created",
+                    "response": {"id": "resp_1", "status": "in_progress"}}),
+                json!({"type": "response.in_progress",
+                    "response": {"id": "resp_1", "status": "in_progress"}}),
+                json!({"type": "response.completed", "response": {
+                    "id": "resp_1", "model": "model", "output": [], "status": "completed"
+                }}),
+            ],
+            false,
+        ),
+    }
+}
+
 /// Sends a text request over `wire` to the server at `address`, retried
-/// under `policy`, through the backend of that protocol.
+/// under `policy`, through the backend of that protocol, on a clock read
+/// from its first reading.
 async fn generate(
     wire: WireProtocol,
     address: &str,
     policy: RetryPolicy,
 ) -> Result<GeneratedResponse, ModelError> {
+    READINGS.set(0);
     let spec = ProviderSpec::new("custom", wire, format!("http://{address}/v1")).with_retry(policy);
     let request = model::ModelRequest::text_chat(
         "custom/model",
@@ -214,7 +267,8 @@ fn delivery(metadata: &model::CompletionMetadata) -> Delivery {
     )
 }
 
-/// Returns the delivery in the metadata of an answered request.
+/// Returns the delivery in the metadata of the response to an answered
+/// request, also when that response was unusable.
 fn answered(generated: Result<GeneratedResponse, ModelError>) -> Delivery {
     let generated = generated.expect("the request should be answered");
     let (GeneratedResponse::Failed { metadata, .. }
@@ -224,6 +278,16 @@ fn answered(generated: Result<GeneratedResponse, ModelError>) -> Delivery {
     | GeneratedResponse::Truncated { metadata, .. }) = &generated;
 
     delivery(metadata)
+}
+
+/// Returns the attempts and the wait between them a failed request reports.
+fn failed(
+    generated: Result<GeneratedResponse, ModelError>,
+) -> (ModelError, Option<u32>, Option<Duration>) {
+    let error = generated.err().expect("the request should fail");
+    let (attempts, retry_wait) = (error.attempts(), error.retry_wait());
+
+    (error, attempts, retry_wait)
 }
 
 /// Waits for `server` to have answered every scripted connection.
@@ -248,13 +312,75 @@ async fn a_first_attempt_measures_the_start_of_its_output_and_no_retry() {
         let generated = generate(wire, &address, RetryPolicy::default()).await;
         finish(server);
 
-        // Assert
+        // Assert: the clock was read when the request was sent and once
+        // more, when its output started.
         assert_eq!(
             answered(generated),
-            (Some(1), Some(Duration::ZERO), Some(TICK)),
+            (Some(1), Some(Duration::ZERO), Some(between(0, 1))),
             "{wire:?}"
         );
+        assert_eq!(READINGS.get(), 2, "{wire:?}");
     }
+}
+
+#[tokio::test]
+async fn a_stream_without_output_reports_no_first_output() {
+    for wire in [
+        WireProtocol::AnthropicMessages,
+        WireProtocol::ChatCompletions,
+        WireProtocol::Responses,
+    ] {
+        // Arrange
+        let (address, server) = serve(vec![empty_answer(wire)]);
+
+        // Act
+        let generated = generate(wire, &address, RetryPolicy::default()).await;
+        finish(server);
+
+        // Assert: the events announcing and ending a response start none.
+        assert_eq!(
+            answered(generated),
+            (Some(1), Some(Duration::ZERO), None),
+            "{wire:?}"
+        );
+        assert_eq!(READINGS.get(), 1, "{wire:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_response_discarded_after_its_output_started_leaves_the_measure_to_the_next() {
+    // Arrange: a stream its provider fails after a content block started,
+    // then a whole answer.
+    let wire = WireProtocol::AnthropicMessages;
+    let overloaded = Reply::stream(
+        &[
+            json!({"type": "message_start", "message": {
+                "id": "msg_0", "type": "message", "role": "assistant", "model": "model",
+                "content": [], "stop_reason": null,
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            }}),
+            json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "Ad"}}),
+            json!({"type": "error",
+                "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+        ],
+        false,
+    );
+    let (address, server) = serve(vec![overloaded, answer(wire)]);
+
+    // Act
+    let generated = generate(wire, &address, RetryPolicy::default()).await;
+    finish(server);
+
+    // Assert: the discarded response's output started at the second
+    // reading; the answer's is measured from the third to the fourth.
+    assert_eq!(
+        answered(generated),
+        (Some(2), Some(FIRST_BACKOFF), Some(between(2, 3)))
+    );
+    assert_eq!(READINGS.get(), 4);
 }
 
 #[tokio::test]
@@ -270,7 +396,7 @@ async fn a_request_sent_again_after_a_connection_failure_counts_both_attempts() 
         // Assert: the first output is measured from the second attempt.
         assert_eq!(
             answered(generated),
-            (Some(2), Some(FIRST_BACKOFF), Some(TICK)),
+            (Some(2), Some(FIRST_BACKOFF), Some(between(1, 2))),
             "{wire:?}"
         );
     }
@@ -292,7 +418,11 @@ async fn a_rate_limit_waited_out_counts_its_attempt_and_its_wait() {
     let reset_wait = Duration::from_secs(2) + FIRST_BACKOFF;
     assert_eq!(
         answered(generated),
-        (Some(3), Some(reset_wait + FIRST_BACKOFF), Some(TICK))
+        (
+            Some(3),
+            Some(reset_wait + FIRST_BACKOFF),
+            Some(between(2, 3))
+        )
     );
 }
 
@@ -321,10 +451,10 @@ async fn a_response_that_does_not_stream_reports_no_first_output() {
 }
 
 #[tokio::test]
-async fn a_failure_records_its_delivery_only_beside_a_response_it_was_charged_for() {
+async fn a_request_that_fails_reports_its_attempts_and_gains_no_response_metadata() {
     // Arrange: a provider that fails each stream after reporting its usage,
-    // and one that never answers.
-    let failed = || {
+    // one that never answers, and one that rejects the request.
+    let failing_stream = || {
         Reply::stream(
             &[
                 json!({"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 0,
@@ -334,22 +464,34 @@ async fn a_failure_records_its_delivery_only_beside_a_response_it_was_charged_fo
             true,
         )
     };
-    let (failing, failing_server) = serve(vec![failed(), failed()]);
+    let (failing, failing_server) = serve(vec![failing_stream(), failing_stream()]);
     let (silent, silent_server) = serve(vec![Reply::Dropped, Reply::Dropped, Reply::Dropped]);
+    let rejection = Reply::json(400, "", &json!({"error": {"message": "Bad request"}}));
+    let (rejecting, rejecting_server) = serve(vec![rejection]);
     let wire = WireProtocol::ChatCompletions;
 
     // Act
     let charged = generate(wire, &failing, RetryPolicy::default().with_max_attempts(2)).await;
     let unanswered = generate(wire, &silent, RetryPolicy::default()).await;
+    let rejected = generate(wire, &rejecting, RetryPolicy::default()).await;
     finish(failing_server);
     finish(silent_server);
+    finish(rejecting_server);
 
-    // Assert
-    let charged = charged.err().expect("a stream that keeps failing fails");
+    // Assert: the failed response a request was charged for carries the
+    // figures in its metadata too; a failure without a response has none,
+    // so it is not read as a response that reported no usage.
+    let (charged, attempts, retry_wait) = failed(charged);
+    assert_eq!((attempts, retry_wait), (Some(2), Some(FIRST_BACKOFF)));
     assert_eq!(
         charged.metadata().map(delivery),
         Some((Some(2), Some(FIRST_BACKOFF), None))
     );
-    let unanswered = unanswered.err().expect("a silent provider fails");
+    let (unanswered, attempts, retry_wait) = failed(unanswered);
+    assert_eq!((attempts, retry_wait), (Some(3), Some(FIRST_BACKOFF * 2)));
     assert!(unanswered.metadata().is_none(), "{unanswered:?}");
+    let (rejected, attempts, retry_wait) = failed(rejected);
+    assert_eq!((attempts, retry_wait), (Some(1), Some(Duration::ZERO)));
+    assert_eq!(rejected.http_status(), Some(400));
+    assert!(rejected.metadata().is_none(), "{rejected:?}");
 }

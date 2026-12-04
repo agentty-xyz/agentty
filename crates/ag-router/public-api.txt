@@ -283,6 +283,7 @@ pub ag_router::ModelError::WithMetadata
 pub ag_router::ModelError::WithMetadata::metadata: alloc::boxed::Box<ag_router::CompletionMetadata>
 pub ag_router::ModelError::WithMetadata::source: alloc::boxed::Box<ag_router::ModelError>
 impl ag_router::ModelError
+pub fn ag_router::ModelError::attempts(&self) -> core::option::Option<u32>
 pub fn ag_router::ModelError::error_class(&self) -> ag_router::ErrorClass
 pub fn ag_router::ModelError::http_status(&self) -> core::option::Option<u16>
 pub fn ag_router::ModelError::into_source(self) -> alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
@@ -290,6 +291,7 @@ pub fn ag_router::ModelError::is_context_overflow(&self) -> bool
 pub fn ag_router::ModelError::is_quota_exceeded(&self) -> bool
 pub fn ag_router::ModelError::metadata(&self) -> core::option::Option<&ag_router::CompletionMetadata>
 pub fn ag_router::ModelError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_router::ModelError::retry_wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_router::ModelError::root_cause(&self) -> &Self
 impl core::convert::From<ag_router::OutputValidationError> for ag_router::ModelError
 pub fn ag_router::ModelError::from(ag_router::OutputValidationError) -> Self

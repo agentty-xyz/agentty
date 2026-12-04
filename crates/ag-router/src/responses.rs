@@ -196,9 +196,8 @@ impl<'spec> ResponsesBackend<'spec> {
     }
 
     /// Reads `response` into `events` until its terminal event or its end,
-    /// reporting deltas as they arrive. Its first event past the ones that
-    /// only announce the response marks the start of the attempt's output
-    /// in `retries`.
+    /// reporting deltas as they arrive. Its first output item event or
+    /// delta marks the start of the attempt's output in `retries`.
     async fn read(
         &self,
         response: &mut ProviderResponse,
@@ -207,14 +206,14 @@ impl<'spec> ResponsesBackend<'spec> {
     ) -> Result<ResponsesResponse, TransportError> {
         while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
             let terminal = events.push(&chunk)?;
-            self.http.mark_output(retries, events.output_started);
+            self.http.mark_output(retries, events.content_started);
             self.report(events).await;
             if let Some(response) = terminal {
                 return Ok(response);
             }
         }
         let finished = events.finish();
-        self.http.mark_output(retries, events.output_started);
+        self.http.mark_output(retries, events.content_started);
 
         finished
     }
@@ -605,6 +604,9 @@ struct EventStream {
     /// Position among the response's calls of each function call, by its
     /// output index.
     call_indexes: HashMap<u64, usize>,
+    /// An output item or a delta of one arrived: the response carries
+    /// output, which an error or a bare terminal event does not.
+    content_started: bool,
     /// Deltas read but not yet reported.
     deltas: Vec<ResponseDelta>,
     events: SseDecoder,
@@ -659,6 +661,10 @@ impl EventStream {
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
         if !PREAMBLE_EVENTS.contains(&event.kind.as_str()) {
             self.output_started = true;
+        }
+        let is_delta = event.kind.rsplit('.').next() == Some("delta");
+        if is_delta || event.kind.starts_with("response.output_item.") {
+            self.content_started = true;
         }
         if event.kind == "response.output_text.delta"
             && let Some(text) = &event.delta

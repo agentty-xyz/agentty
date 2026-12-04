@@ -96,11 +96,12 @@ dropping the request future stops a pending wait.
 A completion's metadata records how its request was delivered:
 `CompletionMetadata::attempts` counts the times it was sent, `1` when it was not
 retried, `retry_wait` the time waited between them, and `time_to_first_output` the time
-from sending the attempt that answered until its response's first stream event past
-those that only announce it, which starts text, reasoning, or a tool call. A response
-that arrived as one JSON body has no `time_to_first_output`. The metadata of a failed
-response carries the same; a failure without a response has no metadata. These measure
-the call, so comparing two metadata ignores them.
+from sending the attempt that answered until its response's first stream event that
+starts or continues text, reasoning, or a tool call. A response that arrived as one JSON
+body, or a stream that carried no output, has no `time_to_first_output`. The metadata of
+a failed response carries the same. A failure without a response has no metadata:
+`ModelError::attempts` and `ModelError::retry_wait` report how often its request was
+sent, so a request whose retries ran out shows them.
 
 ### Rate limits
 

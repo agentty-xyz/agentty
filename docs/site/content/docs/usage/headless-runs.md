@@ -124,10 +124,14 @@ not record is `null`, never `0`.
 
 `attempts` counts every retry: after a connection failure, after a rate limit or another
 retried status, and after a response that failed mid-stream, which `discarded_responses`
-also lists. `time_to_first_output_ms` ends at the first stream event that starts or
-continues text, reasoning, or a tool call; it is `null` for a response that arrived as
-one body instead of a stream. All three are `null` for turns recorded before Agentty
-measured them.
+lists only when it reported its usage. `time_to_first_output_ms` ends at the first
+stream event that starts or continues text, reasoning, or a tool call; it is `null` for
+a response that arrived as one body instead of a stream, or that carried no output. All
+three are `null` for turns recorded before Agentty measured them.
+
+A request that failed without a response is not listed, so its retries show in the
+failure the turn printed instead: when the request was sent more than once, the notice
+says how many times and how long it waited between the attempts in total.
 
 ## Provider Exchanges
 

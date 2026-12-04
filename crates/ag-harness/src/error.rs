@@ -364,6 +364,19 @@ macro_rules! classified_error_accessors {
                 self.classified.retry_after
             }
 
+            /// Returns how many times the model request that failed was
+            /// sent, the first included, when its provider reported it:
+            /// more than `1` once the provider client's retries ran out.
+            pub fn attempts(&self) -> Option<u32> {
+                self.classified.attempts
+            }
+
+            /// Returns the time the failed model request waited between its
+            /// attempts in total, where [`Self::attempts`] is reported.
+            pub fn retry_wait(&self) -> Option<Duration> {
+                self.classified.retry_wait
+            }
+
             #[doc = $get_ref_doc]
             pub fn get_ref(&self) -> &(dyn Error + Send + Sync + 'static) {
                 self.classified.source.as_ref()
@@ -576,8 +589,10 @@ impl From<ChatGptSignInError> for HarnessError {
 /// Classification stored with the converted error it was derived from.
 #[derive(Debug)]
 struct Classified {
+    attempts: Option<u32>,
     kind: ErrorKind,
     retry_after: Option<Duration>,
+    retry_wait: Option<Duration>,
     source: Box<dyn Error + Send + Sync>,
 }
 
@@ -586,18 +601,23 @@ impl Classified {
         let kind = classification.kind;
 
         Self {
+            attempts: classification.attempts,
             kind,
             retry_after: classification.retry_after.filter(|_| kind.is_retryable()),
+            retry_wait: classification.retry_wait,
             source,
         }
     }
 }
 
-/// Kind and provider retry delay derived from one detailed error.
+/// Kind, provider retry delay, and delivery of the failed model request
+/// derived from one detailed error.
 #[derive(Clone, Copy)]
 struct Classification {
+    attempts: Option<u32>,
     kind: ErrorKind,
     retry_after: Option<Duration>,
+    retry_wait: Option<Duration>,
 }
 
 impl Classification {
@@ -621,15 +641,19 @@ impl Classification {
 
     fn model(error: &ModelError) -> Self {
         Self {
+            attempts: error.attempts(),
             kind: error.kind(),
             retry_after: error.retry_after(),
+            retry_wait: error.retry_wait(),
         }
     }
 
     fn kind(kind: ErrorKind) -> Self {
         Self {
+            attempts: None,
             kind,
             retry_after: None,
+            retry_wait: None,
         }
     }
 }

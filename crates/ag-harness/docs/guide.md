@@ -1052,8 +1052,11 @@ retried, and `ModelRequestActivity::retry_wait` the waits between them, both par
 attempt that answered until its response started streaming text, reasoning, or a tool
 call, and `None` for a response that arrived as one body. All three are read from the
 response's `CompletionMetadata`, which a custom `Model` sets with
-`CompletionMetadata::with_delivery`; they are `None` without it, for a request that
-failed without a response, and in reports stored before they were measured.
+`CompletionMetadata::with_delivery`; they are `None` without it and in reports stored
+before they were measured. A request that failed without a response has no entry in the
+report: its `ModelError::attempts` and `retry_wait`, which `RunError`, `HarnessError`,
+and the `ModelRequestFailed` lifecycle event repeat, say how often a built-in provider
+sent it before its retries ran out.
 
 The provider name, here `azure_openai`, is what telemetry, persisted sessions, and
 provider errors record, and a built-in provider name keeps its built-in

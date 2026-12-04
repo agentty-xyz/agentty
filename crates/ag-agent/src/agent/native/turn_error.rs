@@ -45,7 +45,10 @@ impl NativeTurnError {
             &error,
             error.kind(),
             error.is_retryable(),
-            error.retry_after(),
+            (
+                error.retry_after(),
+                error.attempts().zip(error.retry_wait()),
+            ),
         ))
     }
 
@@ -63,21 +66,37 @@ impl NativeTurnError {
                 &error,
                 error.kind(),
                 error.is_retryable(),
-                error.retry_after(),
+                (
+                    error.retry_after(),
+                    error.attempts().zip(error.retry_wait()),
+                ),
             ))
         }
     }
 
-    /// Formats `error` after `context`, noting when a retryable `kind` may
-    /// succeed later and how long the provider asked to wait.
+    /// Formats `error` after `context`, noting how often its model request
+    /// was sent when the provider client retried it, with the time waited
+    /// between those attempts, when a retryable `kind` may succeed later,
+    /// and how long the provider asked to wait: `(retry_after, sent)`,
+    /// `sent` being the attempts and their wait.
     fn diagnostic(
         context: &str,
         error: &dyn Display,
         kind: ErrorKind,
         retryable: bool,
-        retry_after: Option<Duration>,
+        (retry_after, sent): (Option<Duration>, Option<(u32, Duration)>),
     ) -> String {
-        let diagnostic = format!("{context}: {error}");
+        let resent = sent.filter(|(attempts, _)| *attempts > 1).map_or_else(
+            String::new,
+            |(attempts, waited)| {
+                format!(
+                    "\n\nThe request was sent {attempts} times, waiting {:.1} seconds between the \
+                     attempts in total.",
+                    waited.as_secs_f64()
+                )
+            },
+        );
+        let diagnostic = format!("{context}: {error}{resent}");
         if !retryable {
             return diagnostic;
         }

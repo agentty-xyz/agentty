@@ -522,8 +522,8 @@ impl RetryCount {
     /// Returns `generated`, the outcome of the call this counted, with how
     /// its request was delivered in the metadata of its response: the
     /// attempts sent, the time waited between them, and how long the last
-    /// one took to start its output. A failure without a response's
-    /// metadata records nothing.
+    /// one took to start its output. A request failure keeps the same on
+    /// itself, and gains no metadata for it.
     pub(crate) fn delivered(
         self,
         generated: Result<model::GeneratedResponse, model::ModelError>,

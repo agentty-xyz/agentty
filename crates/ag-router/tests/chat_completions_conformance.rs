@@ -5,6 +5,8 @@
 
 #[path = "support/conformance.rs"]
 mod conformance;
+#[path = "support/delivery.rs"]
+mod delivery;
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -789,8 +791,9 @@ async fn streams_deltas_into_the_completion_an_unstreamed_response_returns()
     let unobserved = Router::new([spec(&streamed)]).execute(request()?).await?;
 
     // Assert
-    assert_eq!(completion, expected);
-    assert_eq!(unobserved, expected);
+    let expected = delivery::delivered_whole(expected);
+    assert_eq!(delivery::delivered_whole(completion), expected);
+    assert_eq!(delivery::delivered_whole(unobserved), expected);
     let deltas = observer.0.lock().map_err(|_| "poisoned")?.clone();
     let arguments = |index: usize, arguments: &str| ResponseDelta::ToolArguments {
         arguments: arguments.to_string(),

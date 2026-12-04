@@ -1729,7 +1729,7 @@ impl Engine<'_> {
             Ok(completion) => completion.into_parts(),
             Err(error) => {
                 if let Some(model_lifecycle) = model_lifecycle {
-                    model_lifecycle.failed(error.error_type(), error.http_status());
+                    model_lifecycle.failed(&error);
                 }
                 // A failure the provider answered keeps that response's
                 // metadata, whose usage the request is charged and reported
@@ -1745,7 +1745,7 @@ impl Engine<'_> {
         };
         if let Err(error) = Self::validate_output(&output, &response) {
             if let Some(model_lifecycle) = model_lifecycle {
-                model_lifecycle.failed(error.error_type(), error.http_status());
+                model_lifecycle.failed(&error);
             }
 
             return Err(RequestFailure::new(
