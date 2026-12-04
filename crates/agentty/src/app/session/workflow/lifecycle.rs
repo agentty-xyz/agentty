@@ -725,6 +725,12 @@ impl SessionManager {
                 &start_ref,
             )
             .await?;
+        crate::app::node_pull_request::inherit_session_remote(
+            services.db(),
+            source_session_id,
+            &session_id,
+        )
+        .await?;
         Self::record_session_creation_activity(services, &session_id).await;
         services.record_session_start(SessionType::Fork, source_agent);
 

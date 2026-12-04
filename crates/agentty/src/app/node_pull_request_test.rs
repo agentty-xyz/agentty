@@ -385,6 +385,121 @@ async fn a_new_worktree_records_a_local_origin_and_says_why_it_recorded_nothing_
     }
 }
 
+#[tokio::test]
+async fn a_session_that_holds_a_record_or_a_reason_is_not_recorded_again() {
+    for (case, recorded) in [("remote", true), ("reason", false)] {
+        // Arrange: a Git client with no expectation fails on any read.
+        let db = session_database().await;
+        if recorded {
+            db.sessions()
+                .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+                .await
+                .expect("record");
+        } else {
+            db.sessions()
+                .record_session_remote_unavailable(SESSION, "no remote")
+                .await
+                .expect("reason");
+        }
+
+        // Act
+        let notice = super::record_session_remote(
+            &db,
+            &ag_git::MockGitClient::new(),
+            SESSION,
+            (
+                std::path::PathBuf::from("/tmp/project"),
+                std::path::Path::new("/tmp/worktrees"),
+            ),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(notice.expect(case), None, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_fork_inherits_what_its_source_holds_and_never_reads_the_configuration() {
+    for (case, source, expected) in [
+        (
+            "remote",
+            Some(Ok(addresses(FORGE_URL))),
+            super::SessionRemoteRecord::Recorded(addresses(FORGE_URL)),
+        ),
+        (
+            "reason",
+            Some(Err("no remote")),
+            super::SessionRemoteRecord::Unavailable("no remote".to_string()),
+        ),
+        (
+            "legacy",
+            None,
+            super::SessionRemoteRecord::Unavailable(
+                "the session it was forked from started before Agentty recorded its remote"
+                    .to_string(),
+            ),
+        ),
+    ] {
+        // Arrange
+        let db = session_database().await;
+        let fork = "fork-session";
+        let project_id = db
+            .projects()
+            .upsert_project("/tmp/project", Some("main".to_string()))
+            .await
+            .expect("project");
+        db.sessions()
+            .insert_session(
+                fork,
+                ag_session::test_support::CODEX_MODEL_ID,
+                "main",
+                "Review",
+                project_id,
+            )
+            .await
+            .expect("fork");
+        match source {
+            Some(Ok(remote)) => {
+                db.sessions()
+                    .record_session_remote(SESSION, &stored(remote))
+                    .await
+                    .expect("record");
+            }
+            Some(Err(reason)) => {
+                db.sessions()
+                    .record_session_remote_unavailable(SESSION, reason)
+                    .await
+                    .expect("reason");
+            }
+            None => {}
+        }
+
+        // Act
+        super::inherit_session_remote(&db, SESSION, fork)
+            .await
+            .expect(case);
+        let notice = super::record_session_remote(
+            &db,
+            &ag_git::MockGitClient::new(),
+            fork,
+            (
+                std::path::PathBuf::from("/tmp/project"),
+                std::path::Path::new("/tmp/worktrees"),
+            ),
+        )
+        .await;
+
+        // Assert
+        assert_eq!(notice.expect(case), None, "{case}");
+        assert_eq!(
+            super::session_remote_record(&db, fork).await.ok(),
+            Some(expected),
+            "{case}"
+        );
+    }
+}
+
 /// An address on a forge Agentty publishes to.
 const FORGE_URL: &str = "https://github.com/owner/repo.git";
 

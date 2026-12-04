@@ -324,7 +324,7 @@ pub(crate) async fn session_remote(
         SessionRemoteRecord::Unavailable(reason) => Err(unavailable(&reason)),
         SessionRemoteRecord::Unrecorded => Err(unavailable(
             "it started before Agentty recorded its remote, and Agentty does not read the \
-             repository's current configuration instead",
+             repository's current configuration instead; start a new session to publish",
         )),
     }
 }
@@ -380,7 +380,9 @@ pub(crate) async fn project_remote(
 /// the remote of `session_id`, as its worktree is made and before any agent
 /// works in it, so a local path the user's configuration names is kept. This
 /// is the only place a session's remote is recorded: no later read or push
-/// writes it.
+/// writes it. A session that holds a record or a reason already, from an
+/// earlier attempt or inherited by [`inherit_session_remote`], keeps it and
+/// reads nothing.
 ///
 /// When nothing is recorded, the reason is stored with the session, so that
 /// every publish path can refuse in its words and the session can show it.
@@ -398,6 +400,9 @@ pub(crate) async fn record_session_remote(
     session_id: &str,
     (repo_root, worktrees): (std::path::PathBuf, &std::path::Path),
 ) -> Result<Option<String>, crate::app::SessionError> {
+    if session_remote_record(db, session_id).await? != SessionRemoteRecord::Unrecorded {
+        return Ok(None);
+    }
     let agent_writable = [repo_root.as_path(), worktrees];
     let (reason, is_failure) = match git_client.origin_addresses(repo_root.clone()).await {
         Ok(Some(found)) if !found.has_local_path_under(&agent_writable) => {
@@ -424,6 +429,44 @@ pub(crate) async fn record_session_remote(
         .await?;
 
     Ok(is_failure.then(|| format!("Publishing is unavailable for this session: {reason}.")))
+}
+
+/// Gives the session `session_id`, forked from `source_session_id`, what the
+/// source holds about its remote: the same addresses, or the same reason it
+/// has none. A fork's worktree is made after the source's agents ran, and
+/// the repository's configuration may have changed since, so a fork never
+/// takes a record from it.
+///
+/// # Errors
+/// Returns an error when the store cannot be read or written.
+pub(crate) async fn inherit_session_remote(
+    db: &crate::infra::db::AppRepositories,
+    source_session_id: &str,
+    session_id: &str,
+) -> Result<(), crate::app::SessionError> {
+    let sessions = db.sessions();
+    match session_remote_record(db, source_session_id).await? {
+        SessionRemoteRecord::Recorded(remote) => {
+            sessions
+                .record_session_remote(session_id, &stored_remote(&remote))
+                .await?;
+        }
+        SessionRemoteRecord::Unavailable(reason) => {
+            sessions
+                .record_session_remote_unavailable(session_id, &reason)
+                .await?;
+        }
+        SessionRemoteRecord::Unrecorded => {
+            sessions
+                .record_session_remote_unavailable(
+                    session_id,
+                    "the session it was forked from started before Agentty recorded its remote",
+                )
+                .await?;
+        }
+    }
+
+    Ok(())
 }
 
 /// The path of the project of `session_id`, the user's own checkout, or an

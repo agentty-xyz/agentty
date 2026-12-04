@@ -137,7 +137,7 @@ async fn successful_reservations_report_creation_types() {
         )
         .await
         .expect("draft reservation");
-    manager
+    let fork_id = manager
         .reserve_fork_session(&services, &source_id)
         .await
         .expect("fork reservation");
@@ -160,6 +160,13 @@ async fn successful_reservations_report_creation_types() {
         .collect::<Vec<_>>();
     types.sort_unstable();
     assert_eq!(types, vec!["draft", "fork", "regular"]);
+    // The fork takes what its source holds, here nothing, and never a record
+    // read from the repository's current configuration.
+    assert!(matches!(
+        crate::app::node_pull_request::session_remote_record(&database, &fork_id).await,
+        Ok(crate::app::node_pull_request::SessionRemoteRecord::Unavailable(reason))
+            if reason.contains("forked from")
+    ));
 }
 
 #[tokio::test]
@@ -265,19 +272,9 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
     let folder = PathBuf::from("/tmp/session-worktree");
     let expected_repo_root = repo_root.clone();
     let expected_folder = folder.clone();
+    // The record is read before the worktree exists, so before any agent.
+    let mut order = mockall::Sequence::new();
     let mut mock_git_client = git::MockGitClient::new();
-    mock_git_client
-        .expect_create_worktree()
-        .once()
-        .withf(
-            move |candidate_repo_root, candidate_folder, worktree_branch, start_ref| {
-                candidate_repo_root == &expected_repo_root
-                    && candidate_folder == &expected_folder
-                    && worktree_branch == "wt/session-id"
-                    && start_ref == "main"
-            },
-        )
-        .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
     // The user's `origin` is a local path, kept since no agent has worked
     // in the session yet.
     let local_origin = git::RemoteAddresses {
@@ -288,12 +285,26 @@ async fn test_create_session_worktree_uses_local_base_branch_ref() {
     mock_git_client
         .expect_origin_addresses()
         .once()
+        .in_sequence(&mut order)
         .withf(|candidate_repo_root| candidate_repo_root == Path::new("/tmp/project"))
         .returning(move |_| {
             let found = found.clone();
 
             Box::pin(async move { Ok(Some(found)) })
         });
+    mock_git_client
+        .expect_create_worktree()
+        .once()
+        .in_sequence(&mut order)
+        .withf(
+            move |candidate_repo_root, candidate_folder, worktree_branch, start_ref| {
+                candidate_repo_root == &expected_repo_root
+                    && candidate_folder == &expected_folder
+                    && worktree_branch == "wt/session-id"
+                    && start_ref == "main"
+            },
+        )
+        .returning(|_, _, _, _| Box::pin(async { Ok(()) }));
     let services = test_services_with_fs_client(
         &database,
         Arc::new(crate::infra::clock::RealClock),
@@ -436,8 +447,8 @@ async fn test_create_session_worktree_says_why_publishing_is_unavailable_when_no
 async fn test_create_session_worktree_leaves_no_notice_when_the_worktree_fails_or_a_remote_is_recorded()
  {
     for (case, creates, origin) in [
-        ("worktree fails", false, None),
-        ("recorded", true, Some(())),
+        ("worktree fails", false, Err(())),
+        ("recorded", true, Ok(Some(()))),
     ] {
         // Arrange
         let session = test_session("", Status::Draft, None, "");
@@ -458,7 +469,11 @@ async fn test_create_session_worktree_leaves_no_notice_when_the_worktree_fails_o
         mock_git_client
             .expect_origin_addresses()
             .returning(move |_| {
-                Box::pin(async move { Ok(origin.map(|()| crate::test_support::test_origin())) })
+                Box::pin(async move {
+                    origin
+                        .map(|found| found.map(|()| crate::test_support::test_origin()))
+                        .map_err(|()| git::GitError::OutputParse("unreadable".to_string()))
+                })
             });
         let services = test_services_with_fs_client(
             &database,
