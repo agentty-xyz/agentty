@@ -266,6 +266,8 @@ async fn seed_slow_merged_review_request_status(
         "ssh://git.invalid/sync-origin.git",
         &sync_origin,
     )?;
+    common::seed_confirmed_project_remote(env, &env.workdir, "ssh://git.invalid/sync-origin.git")
+        .await?;
 
     let gh_path = env.stub_bin.join("gh");
     write_forge_stand_in(

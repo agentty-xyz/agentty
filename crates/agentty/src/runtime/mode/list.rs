@@ -127,7 +127,7 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
                 app.mode = mode;
             }
         }
-        KeyCode::Char(character) if character.eq_ignore_ascii_case(&'s') => sync_list_context(app),
+        KeyCode::Char(character) if character.eq_ignore_ascii_case(&'s') => start_sync(app).await,
         KeyCode::Char('?') => {
             open_list_help_overlay(app);
         }
@@ -323,9 +323,10 @@ async fn apply_settings_action(app: &mut App, action: SettingsAction) {
     }
 }
 
-/// Starts the sync action for the active project.
-fn sync_list_context(app: &mut App) {
-    app.start_sync_main();
+/// Starts the sync action for the active project, which asks first when
+/// its remote is not confirmed.
+async fn start_sync(app: &mut App) {
+    app.request_sync_main().await;
 }
 
 /// Opens the help overlay with list-mode action availability projection.

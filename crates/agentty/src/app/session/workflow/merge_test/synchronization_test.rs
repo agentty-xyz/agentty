@@ -2490,7 +2490,7 @@ async fn test_sync_main_for_project_resolves_conflicts_with_assistance() {
     // Act
     let result = SessionManager::sync_main_for_project_with_assist_client(
         Some("main".to_string()),
-        working_dir,
+        (working_dir, crate::test_support::test_origin()),
         Some(SyncMainEventContext {
             app_event_tx,
             operation: operation.clone(),
@@ -2547,7 +2547,6 @@ async fn test_sync_main_for_project_fails_after_max_assistance_attempts() {
         .expect_list_upstream_commit_titles()
         .times(1)
         .returning(|_| Box::pin(async { Ok(vec!["Upstream patch".to_string()]) }));
-    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .times(1)
@@ -2590,7 +2589,7 @@ async fn test_sync_main_for_project_fails_after_max_assistance_attempts() {
     // Act
     let result = SessionManager::sync_main_for_project_with_assist_client(
         Some("main".to_string()),
-        working_dir,
+        (working_dir, crate::test_support::test_origin()),
         None,
         test_fs_client(),
         (
@@ -2619,7 +2618,7 @@ async fn test_sync_main_for_project_fails_after_max_assistance_attempts() {
 async fn test_sync_main_for_project_reports_git_failures() {
     // Arrange
     enable_tracing_log_fallback();
-    let cases: [(&str, ConfigureGitClient, &str); 6] = [
+    let cases: [(&str, ConfigureGitClient, &str); 4] = [
         (
             "missing repository",
             |git_client| {
@@ -2638,32 +2637,6 @@ async fn test_sync_main_for_project_reports_git_failures() {
                 });
             },
             "status failed",
-        ),
-        (
-            "missing origin",
-            |git_client| {
-                expect_sync_before_pull(git_client);
-                crate::test_support::expect_no_origin(git_client);
-                git_client.expect_pull_rebase().times(0);
-            },
-            "The project's repository has no `origin` remote",
-        ),
-        (
-            "local origin",
-            |git_client| {
-                expect_sync_before_pull(git_client);
-                git_client.expect_origin_addresses().returning(|_| {
-                    Box::pin(async {
-                        Ok(Some(git::RemoteAddresses {
-                            fetch_url: "/tmp/origin.git".to_string(),
-                            push_urls: vec!["/tmp/origin.git".to_string()],
-                        }))
-                    })
-                });
-                git_client.expect_pull_rebase().times(0);
-            },
-            "`origin` names a repository on this machine, which Agentty does not reach for the \
-             project's own branch",
         ),
         (
             "push failure",
@@ -2704,7 +2677,10 @@ async fn test_sync_main_for_project_reports_git_failures() {
         // Act
         let result = SessionManager::sync_main_for_project_with_assist_client(
             Some("main".to_string()),
-            PathBuf::from("/tmp/project"),
+            (
+                PathBuf::from("/tmp/project"),
+                crate::test_support::test_origin(),
+            ),
             None,
             test_fs_client(),
             (
@@ -2731,10 +2707,10 @@ async fn test_sync_main_for_project_reports_a_refused_pull() {
     // Arrange
     let mut mock_git_client = git::MockGitClient::new();
     expect_sync_before_pull(&mut mock_git_client);
-    crate::test_support::expect_test_origin(&mut mock_git_client);
     mock_git_client
         .expect_pull_rebase()
         .once()
+        .withf(|_, fetch_url| fetch_url == crate::test_support::TEST_ORIGIN)
         .returning(|_, _| {
             Box::pin(async { Err(GitError::OutputParse("pull refused".to_string())) })
         });
@@ -2742,7 +2718,10 @@ async fn test_sync_main_for_project_reports_a_refused_pull() {
     // Act
     let result = SessionManager::sync_main_for_project_with_assist_client(
         Some("main".to_string()),
-        PathBuf::from("/tmp/project"),
+        (
+            PathBuf::from("/tmp/project"),
+            crate::test_support::test_origin(),
+        ),
         None,
         test_fs_client(),
         (
@@ -2781,7 +2760,10 @@ async fn test_sync_main_for_project_uses_pre_pull_ahead_count_when_post_pull_loo
     // Act
     let outcome = SessionManager::sync_main_for_project_with_assist_client(
         Some("main".to_string()),
-        PathBuf::from("/tmp/project"),
+        (
+            PathBuf::from("/tmp/project"),
+            crate::test_support::test_origin(),
+        ),
         None,
         test_fs_client(),
         (
@@ -2821,11 +2803,9 @@ fn expect_sync_before_pull(git_client: &mut git::MockGitClient) {
         .returning(|_| Box::pin(async { Ok(Vec::new()) }));
 }
 
-/// Expects a clean checkout, the pre-pull summary, `origin`, and one pull
-/// result.
+/// Expects a clean checkout, the pre-pull summary, and one pull result.
 fn expect_sync_pull(git_client: &mut git::MockGitClient, pull_result: git::PullRebaseResult) {
     expect_sync_before_pull(git_client);
-    crate::test_support::expect_test_origin(git_client);
     git_client
         .expect_pull_rebase()
         .return_once(move |_, _| Box::pin(async move { Ok(pull_result) }));

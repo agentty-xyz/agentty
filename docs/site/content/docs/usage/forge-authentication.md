@@ -140,17 +140,23 @@ address in turn and stops at the first that fails, naming it and the addresses t
 already took it. The remote-tracking branch moves to the pushed commit only from the
 commit it held before the push, so a fetch that moved it meanwhile keeps its commit.
 
-Syncing your project's checked-out branch and the background fetch read `origin`'s
-addresses from the repository's configuration as they start, with its
-`url.<base>.insteadOf` rules applied, and reach only those: the sync pulls the branch of
-the same name from the fetch address and pushes to the branch of the same name at each
-push address. A `pushRemote` or `remote.pushDefault` does not apply. A branch tracking a
+Syncing your project's checked-out branch and the background fetch reach only the
+project's confirmed remote, the one the prompt above makes, and use its addresses
+whatever `origin` names now: the sync pulls the branch of the same name from the
+confirmed fetch address and pushes to the branch of the same name at each confirmed push
+address. A `pushRemote` or `remote.pushDefault` does not apply. A branch tracking a
 branch of another name on `origin` is neither pulled nor pushed, and one tracking
-another remote keeps its upstream. An `origin` on your machine, a local path or an SSH
-address on `localhost` or a loopback IP address, is refused for them, since a push there
-runs that repository's hooks. Agents in the sessions' worktrees share the project's
-configuration and can change `origin`'s address, so check it with `git remote -v` before
-syncing when a session touched it.
+another remote keeps its upstream. `origin` is read only to compare it with the
+confirmed remote. Agents in the sessions' worktrees share the project's configuration
+and can change `origin`'s address, so when the project has no confirmed remote or
+`origin` names other addresses, the background fetch does nothing and the status bar
+says once that `origin` is not confirmed. `s` then asks the question above for the
+project, showing both when the project has a confirmed remote: `y` confirms `origin`'s
+addresses for the project, `k` keeps the confirmed remote and syncs with it, and `n` or
+`Esc` cancels. An `origin` that names a repository inside the project or Agentty's
+session folders, where agents write, is refused instead of asked about, and so is a
+project with no `origin` and no confirmed remote. `agentty run` and a paired device
+never prompt: a sync they start is refused with a message that names the confirmation.
 
 <a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run in a
 new empty directory outside the session's worktree, never in it, and name the repository

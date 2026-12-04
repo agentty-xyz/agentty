@@ -84,22 +84,24 @@ impl PartialEq for SeenInFull {
 
 impl Eq for SeenInFull {}
 
-/// The addresses a session wants to publish to, the project's confirmed
-/// remote when there is one, and the action the prompt holds back.
+/// The addresses a session wants to publish to, or the project's checkout to
+/// sync with, the project's confirmed remote when there is one, and the
+/// choices and keys the prompt offers.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RemoteConfirmation {
-    /// Whether the session may take the project's remote: it published
-    /// nothing, so nothing of it is tied to the addresses it holds.
+pub struct RemotePrompt {
+    /// Whether the project's confirmed remote may be taken instead: for a
+    /// session, when it published nothing, so nothing of it is tied to the
+    /// addresses it holds.
     pub(crate) can_keep_project: bool,
+    /// Whether the prompt is about the project's own checkout, not a
+    /// session.
+    pub(crate) is_for_project: bool,
     /// The remote the user confirmed for the project.
     pub(crate) project: Option<RemoteAddresses>,
-    /// The session whose remote is confirmed.
-    pub(crate) session_id: SessionId,
-    /// The addresses the session recorded, when it recorded any: a session
-    /// from before the record has none.
+    /// The addresses the session or the project's checkout holds, when it
+    /// holds any: a session from before the record has none, and a checkout
+    /// may have lost its `origin`.
     pub(crate) shown: Option<RemoteAddresses>,
-    /// The action that continues once the user confirms.
-    pub(crate) then: RemoteConfirmedAction,
     /// The option the prompt focuses, which starts on cancel.
     focus: usize,
     /// Whether the last frame showed every address and every option. Only
@@ -108,26 +110,77 @@ pub struct RemoteConfirmation {
     fully_shown: SeenInFull,
 }
 
+/// The prompt of a session whose remote is to confirm, and the action it
+/// holds back.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RemoteConfirmation {
+    /// The session whose remote is confirmed.
+    pub(crate) session_id: SessionId,
+    /// The action that continues once the user confirms.
+    pub(crate) then: RemoteConfirmedAction,
+    /// The choices and keys of the prompt.
+    prompt: RemotePrompt,
+}
+
 impl RemoteConfirmation {
     /// Builds the prompt for `session_id`, focused on cancel.
     pub(crate) fn new(
         session_id: SessionId,
-        (shown, project): (Option<RemoteAddresses>, Option<RemoteAddresses>),
+        addresses: (Option<RemoteAddresses>, Option<RemoteAddresses>),
         can_keep_project: bool,
         then: RemoteConfirmedAction,
     ) -> Self {
-        let mut confirmation = Self {
-            can_keep_project,
-            project,
+        Self {
+            prompt: RemotePrompt::new(addresses, can_keep_project, false),
             session_id,
-            shown,
             then,
+        }
+    }
+}
+
+impl std::ops::Deref for RemoteConfirmation {
+    type Target = RemotePrompt;
+
+    fn deref(&self) -> &RemotePrompt {
+        &self.prompt
+    }
+}
+
+impl std::ops::DerefMut for RemoteConfirmation {
+    fn deref_mut(&mut self) -> &mut RemotePrompt {
+        &mut self.prompt
+    }
+}
+
+impl RemotePrompt {
+    /// Builds the prompt for the sync of the project's own checkout, focused
+    /// on cancel, which offers the project's confirmed remote whenever it has
+    /// one.
+    pub(crate) fn for_project(
+        addresses: (Option<RemoteAddresses>, Option<RemoteAddresses>),
+    ) -> Self {
+        let can_keep_project = addresses.1.is_some();
+
+        Self::new(addresses, can_keep_project, true)
+    }
+
+    /// Builds the prompt, focused on cancel.
+    fn new(
+        (shown, project): (Option<RemoteAddresses>, Option<RemoteAddresses>),
+        can_keep_project: bool,
+        is_for_project: bool,
+    ) -> Self {
+        let mut prompt = Self {
+            can_keep_project,
+            is_for_project,
+            project,
+            shown,
             focus: 0,
             fully_shown: SeenInFull::default(),
         };
-        confirmation.focus = confirmation.options().len() - 1;
+        prompt.focus = prompt.options().len() - 1;
 
-        confirmation
+        prompt
     }
 
     /// Records whether the last frame showed every address and option.

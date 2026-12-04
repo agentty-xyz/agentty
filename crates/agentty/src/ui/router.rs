@@ -28,6 +28,7 @@ use crate::presentation::chatgpt_sign_in::{
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::platform::PlatformTabView;
+use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::SettingsScreenSnapshot;
 use crate::ui::component::confirmation_overlay::ConfirmationOverlay;
@@ -431,6 +432,7 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
         | AppMode::SyncProjectPicker { .. }
+        | AppMode::ProjectRemoteConfirmation { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Confirmation { .. } => Surface::List,
         AppMode::Help { context, .. } => surface_for_help_context(context),
@@ -763,11 +765,17 @@ fn render_mode_overlay(
             locked_upstream_ref.as_deref(),
         )
         .render(frame, area),
+        AppMode::ProjectRemoteConfirmation { prompt, .. } => render_prompt(frame, area, prompt),
         AppMode::RemoteConfirmation { confirmation, .. } => {
-            component::remote_confirmation_overlay::RemoteConfirmationOverlay::new(confirmation)
-                .render(frame, area);
+            render_prompt(frame, area, confirmation);
         }
     }
+}
+
+/// Renders the prompt that confirms where a project publishes.
+fn render_prompt(frame: &mut Frame, area: Rect, prompt: &RemotePrompt) {
+    component::remote_confirmation_overlay::RemoteConfirmationOverlay::new(prompt)
+        .render(frame, area);
 }
 
 /// Renders the usage panel: the recorded usage with the session's running

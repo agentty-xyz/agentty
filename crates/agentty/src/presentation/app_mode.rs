@@ -929,6 +929,14 @@ pub enum AppMode {
         /// View state restored after the choice or cancel.
         restore_view: ConfirmationViewMode,
     },
+    /// List popup that asks the user to confirm where the project's own
+    /// branch syncs before it pulls from or pushes to a remote.
+    ProjectRemoteConfirmation {
+        /// Project whose sync the popup holds back.
+        project_id: i64,
+        /// The addresses shown and what the popup offers.
+        prompt: Box<super::remote_confirmation::RemotePrompt>,
+    },
     /// Session chat composer for the first prompt or a follow-up reply.
     Prompt {
         /// Active `@`-mention dropdown state for file and directory lookup.

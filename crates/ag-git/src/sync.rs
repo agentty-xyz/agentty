@@ -1203,16 +1203,20 @@ fn parse_current_branch_remote_output(
 }
 
 /// Returns the current local branch name for `HEAD`.
+///
+/// Git reads the full reference and the name is its part after
+/// `refs/heads/`: an abbreviated name reads `heads/main` instead of `main`
+/// while a tag named `main` exists, which an agent can create.
 async fn current_branch_name(
     repo_path: &Path,
     command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<String, GitError> {
-    let branch_name = run_git_command_with_runner(
+    let reference = run_git_command_with_runner(
         AsyncGitCommand::new(
             repo_path.to_path_buf(),
             vec![
                 "rev-parse".to_string(),
-                "--abbrev-ref".to_string(),
+                "--symbolic-full-name".to_string(),
                 "HEAD".to_string(),
             ],
         ),
@@ -1220,20 +1224,26 @@ async fn current_branch_name(
         command_runner,
     )
     .await?;
-    let branch_name = branch_name.trim().to_string();
-    if branch_name.is_empty() {
+    let reference = reference.trim();
+    if reference.is_empty() {
         return Err(GitError::OutputParse(
             "Failed to resolve current branch name: empty output".to_string(),
         ));
     }
 
-    if branch_name == "HEAD" {
+    if reference == "HEAD" {
         return Err(GitError::OutputParse(
             "Failed to resolve current branch name: detached HEAD".to_string(),
         ));
     }
 
-    Ok(branch_name)
+    let Some(branch_name) = reference.strip_prefix("refs/heads/") else {
+        return Err(GitError::OutputParse(
+            "Failed to resolve current branch name: HEAD is not a local branch".to_string(),
+        ));
+    };
+
+    Ok(branch_name.to_string())
 }
 
 /// Runs one asynchronous git command and retries transient index lock

@@ -67,6 +67,7 @@ impl App {
             | AppMode::ProjectCatalog { .. }
             | AppMode::ProjectSwitcher { .. }
             | AppMode::SyncProjectPicker { .. }
+            | AppMode::ProjectRemoteConfirmation { .. }
             | AppMode::Confirmation { .. }
             | AppMode::SyncBlockedPopup { .. } => {
                 self.list_background_has_tick_driven_ui()

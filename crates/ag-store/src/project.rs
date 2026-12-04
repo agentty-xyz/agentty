@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use crate::DbError;
+use crate::connection::begin_write;
 use crate::timestamp::TimestampSource;
 
 /// Row returned when loading a project from the `project` table.
@@ -81,6 +82,21 @@ pub trait ProjectRepository: Send + Sync {
     /// Loads all configured projects with aggregated session stats.
     async fn load_projects_with_stats(&self) -> Result<Vec<ProjectListRow>, DbError>;
 
+    /// Makes `shown` the project's confirmed remote at `confirmed_at`, only
+    /// while the project's confirmed remote still equals `expected` (`None`
+    /// for a project that has none). Returns whether it did. In the same
+    /// transaction, the project's sessions that hold the same addresses
+    /// unconfirmed are confirmed, and those that hold any other addresses and
+    /// have published nothing take `shown`; a session that published keeps
+    /// its own.
+    async fn replace_project_remote(
+        &self,
+        project_id: i64,
+        expected: Option<crate::SessionRemote>,
+        shown: &crate::SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError>;
+
     /// Marks a project as recently opened at the current Unix timestamp.
     async fn touch_project_last_opened(&self, project_id: i64) -> Result<(), DbError>;
 
@@ -145,6 +161,65 @@ WHERE id = ?
                 push_urls: crate::session::split_push_urls(&row.push_urls),
             },
         }))
+    }
+
+    async fn replace_project_remote(
+        &self,
+        project_id: i64,
+        expected: Option<crate::SessionRemote>,
+        shown: &crate::SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError> {
+        let push_urls = crate::session::join_push_urls(shown);
+        let mut transaction = begin_write(&self.pool, "replace project remote").await?;
+        let replaced = match expected {
+            None => {
+                sqlx::query!(
+                    r"
+INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (project_id) DO NOTHING
+",
+                    project_id,
+                    shown.fetch_url,
+                    push_urls,
+                    confirmed_at
+                )
+                .execute(&mut *transaction)
+                .await?
+            }
+            Some(expected) => {
+                let expected_push_urls = crate::session::join_push_urls(&expected);
+                sqlx::query!(
+                    r"
+UPDATE project_remote
+SET fetch_url = ?, push_urls = ?, confirmed_at = ?
+WHERE project_id = ? AND fetch_url = ? AND push_urls = ?
+",
+                    shown.fetch_url,
+                    push_urls,
+                    confirmed_at,
+                    project_id,
+                    expected.fetch_url,
+                    expected_push_urls
+                )
+                .execute(&mut *transaction)
+                .await?
+            }
+        };
+        if replaced.rows_affected() != 1 {
+            return Ok(false);
+        }
+        crate::session::spread_project_remote(
+            &mut transaction,
+            (project_id, ""),
+            shown,
+            confirmed_at,
+        )
+        .await?;
+        transaction.commit().await?;
+
+        Ok(true)
     }
 
     async fn load_projects_with_stats(&self) -> Result<Vec<ProjectListRow>, DbError> {

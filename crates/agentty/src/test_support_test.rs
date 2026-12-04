@@ -962,6 +962,44 @@ pub(crate) async fn new_git_test_app() -> (App, tempfile::TempDir) {
     new_git_test_app_with_clients(test_app_clients()).await
 }
 
+/// Builds one git-backed app like [`new_git_test_app`] whose repository has
+/// an `origin` the project confirmed, so a sync of its branch goes ahead
+/// without asking; see [`confirm_test_origin`].
+pub(crate) async fn new_git_test_app_with_confirmed_origin() -> (App, tempfile::TempDir) {
+    let (app, base_dir) = new_git_test_app().await;
+    confirm_test_origin(&app, base_dir.path(), app.active_project_id()).await;
+
+    (app, base_dir)
+}
+
+/// Makes an empty bare repository inside the `.git` directory of the
+/// repository at `folder` the `origin` of that repository, the checkout of
+/// the project `project_id`, and the remote that project confirmed, so a
+/// sync or fetch of its branch goes ahead without asking and reaches nothing
+/// beyond the machine.
+pub(crate) async fn confirm_test_origin(app: &App, folder: &Path, project_id: i64) {
+    let origin = folder.join(".git").join("agentty-test-origin.git");
+    let address = origin.to_string_lossy().into_owned();
+    run_fixture_git_command(folder, &["init", "--bare", "--quiet", &address]);
+    run_fixture_git_command(folder, &["remote", "add", "origin", &address]);
+    assert!(
+        app.services
+            .db()
+            .projects()
+            .replace_project_remote(
+                project_id,
+                None,
+                &crate::infra::db::SessionRemote {
+                    fetch_url: address.clone(),
+                    push_urls: vec![address],
+                },
+                1_700_000_000,
+            )
+            .await
+            .expect("confirmed remote")
+    );
+}
+
 /// Builds one git-backed app rooted at a retained temporary directory with a
 /// mocked tmux boundary and app-server override.
 pub(crate) async fn new_git_test_app_with_mock_tmux_client() -> (App, tempfile::TempDir) {
