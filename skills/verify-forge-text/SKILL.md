@@ -23,10 +23,13 @@ cleaned text must do nothing.
   image may point only at `example.com` or the throwaway repository.
 - The tracked fixtures hold stand-in names, never the owner's login, the repository's
   name, or a token. The stand-ins hold two hyphens in a row, which no GitHub login or
-  organization can, so they name nobody. The scripts replace them with the real names
-  when they send the corpus.
-- Run the scripts with `python3 -I`, one clone and one state file per process, and keep
-  clones, state, and snapshots outside the checkout.
+  organization can, so they name nobody. The command replaces them with the real names
+  when it sends the corpus.
+- Run `mise exec -- cargo run -q -p ag-xtask -- forge-text` from the repository root.
+  Its files (the cleaned corpora, one clone and one state file per process) live in one
+  run directory outside the checkout, named by `--dir`. The command checks that names
+  stay plain and files stay inside that directory, and hands every argument to `gh` and
+  `git` as its own entry, never through a shell.
 
 ## Files
 
@@ -42,8 +45,9 @@ cleaned text must do nothing.
   control with none (or an inert one with one), an observation of another input or of
   text the cleaners no longer produce, and a corpus naming a mention, URL, or issue
   outside the stand-ins.
-- `scripts/collect.py` sends the cases and saves what GitHub rendered and did;
-  `scripts/classify.py` turns that into `observed/github.json`.
+- `forge-text collect` (`crates/ag-xtask/src/forge_text/`) sends the cases and saves
+  what GitHub rendered and did; `forge-text classify` turns that into
+  `observed/github.json`.
 
 ## Effects
 
@@ -105,30 +109,40 @@ rendered mention or a timeline entry stands in for one.
    ```
 
    Push the workflow and a `README` to `main` before the first case, from a clone whose
-   `origin` is the repository.
+   `origin` is the repository. Make one such clone per process, named `clone-<slot>` in
+   the run directory. `collect` refuses a clone that is not a repository of its own or
+   whose `origin` is not the repository.
 
-1. Send the cases with `scripts/collect.py`, as one process per clone and state file,
-   with disjoint `--only` lists to run several at once; see its header. About 3 pull
-   requests a minute per process. It resumes after an error, which a rate limit or a
-   push the forge refuses for no reason can cause. A process that finishes also reads
-   the target issues' timelines and the workflow runs.
+1. Send the cases, as one process per slot with disjoint `--only` lists to run several
+   at once. A process uses `<dir>/clone-<slot>` and `<dir>/state-<slot>.json`, and sends
+   the real names from `<dir>/cleaned-real.json`. About 3 pull requests a minute per
+   process. It resumes after an error, which a rate limit or a push the forge refuses
+   for no reason can cause. A process that finishes also reads the target issues'
+   timelines and the workflow runs.
+
+   ```sh
+   mise exec -- cargo run -q -p ag-xtask -- forge-text collect --dir <dir> \
+     --repo <owner>/<name> --slot <slot> [--only <id>,<id>] [--variants cleaned,control] \
+     [--suffix=<suffix>]
+   ```
 
 1. Write the observations:
 
    ```sh
-   python3 -I scripts/classify.py --repo <owner>/<name> --corpus <corpus.json> \
-     --standin <dir>/cleaned.json --date <date> --out <observed/github.json> \
-     --states <every state file>
+   mise exec -- cargo run -q -p ag-xtask -- forge-text classify --dir <dir> \
+     --repo <owner>/<name> --date <date> --slots <slot>,<slot>
    ```
 
+   It reads the stand-in corpus `<dir>/cleaned.json` and writes `observed/github.json`.
    It exits before writing anything when a pull request is missing, unfinished, or was
    sent text other than the stand-in file holds, when the workflow did not run for a
    commit it must run for, when a target issue was closed as a closing case merged, or
    when an event on a target issue belongs to no pull request. Read a cleaned effect
    that is not allowed as a bug in a cleaner, not as noise: fix it, produce the cleaned
    corpus again, and send the cases whose text changed with `--suffix` set so their
-   branches are new; the states of the replaced pull requests stay in `--states`, which
-   accounts for their events.
+   branches are new; the states of the replaced pull requests stay in `--slots`, which
+   accounts for their events. List the slots in order: a case of a later slot replaces
+   the same case of an earlier one.
 
 1. Run `mise exec -- cargo test -p ag-session --test contract forge_text_live`, then
    delete the repository and confirm it is gone.

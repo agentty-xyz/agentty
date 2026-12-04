@@ -13,6 +13,7 @@ mod check_standard;
 mod design_token;
 mod e2e_container;
 mod file_system;
+mod forge_text;
 mod format_changed;
 mod release_gate;
 mod repository;
@@ -79,6 +80,10 @@ enum Command {
     DesignTokens(design_token::Options),
     /// Runs Agentty E2E tests in the pinned image, one local run at a time.
     E2eContainer,
+    /// Runs the live check of the forge text cleaners against a private
+    /// throwaway GitHub repository: `collect` sends the corpus and saves what
+    /// GitHub did, `classify` writes the observations.
+    ForgeText(forge_text::Options),
     /// Formats Rust files changed since the branch fork point.
     Fmt(format_changed::Options),
     /// Writes whether a change moves the workspace version or edits an input
@@ -112,6 +117,7 @@ fn main() -> ExitCode {
         Some(Command::CompareTimings(options)) => timing::run(&options),
         Some(Command::DesignTokens(options)) => design_token::run(&options),
         Some(Command::E2eContainer) => e2e_container::run(),
+        Some(Command::ForgeText(options)) => forge_text::run(&options),
         Some(Command::Fmt(options)) => format_changed::run(&options),
         Some(Command::ReleaseGate(options)) => release_gate::run(&options),
         Some(Command::SemverChecks(options)) => semver_check::run(&options),

@@ -1,0 +1,166 @@
+//! Observation document tests, including a round trip of the tracked one.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use crate::forge_text::corpus::{Cleaned, Corpus};
+use crate::forge_text::observation::{Effects, render};
+use crate::forge_text::state::{Record, Role};
+
+const TRACKED: &str =
+    include_str!("../../../ag-session/tests/contract/forge_text/observed/github.json");
+
+fn corpus(text: &str) -> Result<Corpus, serde_json::Error> {
+    serde_json::from_value(serde_json::json!({
+        "owner": "o--o",
+        "repo": "r--r",
+        "cases": [{ "id": "one", "category": "mention", "text": text }],
+    }))
+}
+
+fn standin() -> Cleaned {
+    BTreeMap::from([(
+        "one".to_string(),
+        BTreeMap::from([
+            ("pr_title".to_string(), Some("t".to_string())),
+            ("pr_body".to_string(), None),
+        ]),
+    )])
+}
+
+#[test]
+fn a_document_lists_effects_by_variant_and_channel_in_order()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut effects = Effects::default();
+    let control = Record::new("one", "control", Role::Body);
+    effects.add(&control, "pr_body", ["mention", "link"]);
+    effects.add(&control, "pr_body", ["link", "image"]);
+
+    // Act
+    let text = render(&corpus("@o--o")?, &standin(), "2026-01-02", &effects)?;
+    let document: Value = serde_json::from_str(&text)?;
+
+    // Assert
+    assert!(text.ends_with("}\n"));
+    assert_eq!(document["forge"], "github");
+    assert_eq!(document["checked"], "2026-01-02");
+    assert_eq!(document["cases"]["one"]["input"], "@o--o");
+    assert_eq!(document["cases"]["one"]["sent"]["pr_body"], Value::Null);
+    assert_eq!(
+        document["cases"]["one"]["control"]["pr_body"],
+        serde_json::json!(["image", "link", "mention"])
+    );
+    assert_eq!(
+        document["cases"]["one"]["cleaned"]["pr_title"],
+        serde_json::json!([])
+    );
+    let keys: Vec<_> = document["cases"]["one"]
+        .as_object()
+        .map_or_else(Vec::new, |map| map.keys().cloned().collect());
+    assert_eq!(keys, ["input", "sent", "cleaned", "control"]);
+
+    Ok(())
+}
+
+#[test]
+fn characters_outside_ascii_are_escaped_with_surrogate_pairs()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Act
+    let text = render(
+        &corpus("a\u{200b}b\u{1f600}")?,
+        &standin(),
+        "d",
+        &Effects::default(),
+    )?;
+
+    // Assert
+    assert!(text.is_ascii());
+    assert!(text.contains("a\\u200bb\\ud83d\\ude00"));
+    let delete = render(&corpus("a\u{7f}")?, &standin(), "d", &Effects::default())?;
+    assert!(delete.contains("a\\u007f"));
+
+    Ok(())
+}
+
+#[test]
+fn a_case_without_cleaned_text_is_an_error() -> Result<(), serde_json::Error> {
+    // Act
+    let result = render(&corpus("x")?, &BTreeMap::new(), "d", &Effects::default());
+
+    // Assert
+    assert!(result.is_err());
+
+    Ok(())
+}
+
+#[test]
+fn the_tracked_document_is_written_byte_for_byte_from_its_own_contents()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let tracked: Value = serde_json::from_str(TRACKED)?;
+    let mut cases = Vec::new();
+    let mut standin = Cleaned::new();
+    let mut effects = Effects::default();
+    for (id, case) in tracked["cases"].as_object().into_iter().flatten() {
+        cases.push(serde_json::json!({ "id": id, "category": "mention", "text": case["input"] }));
+        standin.insert(id.clone(), serde_json::from_value(case["sent"].clone())?);
+        for variant in ["cleaned", "control"] {
+            for (channel, found) in case[variant].as_object().into_iter().flatten() {
+                let record = Record::new(id, variant, Role::Title);
+                let channel = [
+                    "pr_title",
+                    "pr_body",
+                    "squash_subject",
+                    "squash_message",
+                    "commit_message",
+                ]
+                .into_iter()
+                .find(|name| name == channel);
+                let names: Vec<&'static str> = found
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter_map(|name| {
+                        [
+                            "checks_skipped",
+                            "closes_issue",
+                            "diagram",
+                            "draft",
+                            "hidden_text",
+                            "html_element",
+                            "image",
+                            "issue_reference",
+                            "link",
+                            "math",
+                            "mention",
+                        ]
+                        .into_iter()
+                        .find(|known| *known == name)
+                    })
+                    .collect();
+                if let Some(channel) = channel {
+                    effects.add(&record, channel, names);
+                }
+            }
+        }
+    }
+    let corpus: Corpus = serde_json::from_value(serde_json::json!({
+        "owner": "o", "repo": "r", "cases": cases
+    }))?;
+
+    // Act
+    let text = render(
+        &corpus,
+        &standin,
+        tracked["checked"].as_str().unwrap_or_default(),
+        &effects,
+    )?;
+
+    // Assert
+    assert_eq!(text, TRACKED);
+
+    Ok(())
+}
