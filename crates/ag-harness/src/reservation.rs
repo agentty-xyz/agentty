@@ -8,7 +8,7 @@
 //! adapter. Stores only record admission decisions; [`AcquiredTurn`] is the
 //! one place a reservation becomes a lease.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -279,6 +279,11 @@ impl WriteJournal {
 
     pub(crate) async fn record_usage(&self, usage: &TurnUsage) -> Result<(), SessionError> {
         self.database.record_usage(&self.owner, usage).await
+    }
+
+    /// Returns the identifier of every tool call the turn's session holds.
+    pub(crate) async fn load_call_ids(&self) -> Result<HashSet<String>, SessionError> {
+        self.database.load_call_ids(self.owner.session_id()).await
     }
 }
 
@@ -770,6 +775,10 @@ impl StoreBackend for AdmittedStore {
         self.store
             .load_compaction_source(session_id, max_history_bytes)
             .await
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        self.store.load_call_ids(session_id).await
     }
 
     async fn load_request(

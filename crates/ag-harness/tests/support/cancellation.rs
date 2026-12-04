@@ -1,5 +1,6 @@
 //! Public cancellation contract, also run as a source coverage suite.
 
+use std::collections::HashSet;
 use std::future::{Future, IntoFuture as _, pending};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -230,6 +231,10 @@ impl StoreBackend for Gate {
         self.store
             .load_compaction_source(session_id, max_history_bytes)
             .await
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        self.store.load_call_ids(session_id).await
     }
 
     async fn switch_model(&self, id: &str, switch: &ModelSwitch) -> Result<i64, SessionError> {

@@ -10,7 +10,9 @@ use sha2::{Digest as _, Sha256};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct WriteRecord {
-    /// Provider tool-call identifier; unique only within its model response.
+    /// Tool-call identifier, as [`crate::tool::ToolCall::id`] returns it.
+    /// Records written before reused identifiers were numbered may repeat
+    /// one across model responses.
     pub call_id: String,
     /// SHA-256 of the expected file, or `None` for a create operation.
     pub expected_hash: Option<String>,

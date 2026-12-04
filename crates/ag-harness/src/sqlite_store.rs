@@ -1,6 +1,7 @@
 //! SQLite transactional session persistence, built with the `sqlite`
 //! feature.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
@@ -1056,6 +1057,33 @@ WHERE id = ?
         transaction.commit().await.session_context(operation)?;
 
         Ok(CompactionSource { checkpoint, turns })
+    }
+
+    /// Reads the identifiers out of every stored tool-call payload of the
+    /// session, once for each turn that calls a tool, so the cost grows with
+    /// the session. An identifier column written when a call is inserted
+    /// would make this an index read.
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        // Identifiers are read out of the stored payloads, so a payload or
+        // turn that no longer decodes cannot fail the turn that asks.
+        let ids = sqlx::query_scalar!(
+            r#"
+SELECT CAST(json_extract(payload, '$.id') AS TEXT) AS "id?: String"
+FROM session_message
+WHERE session_id = ? AND kind = 'assistant_tool_call'
+UNION
+SELECT CAST(json_extract(call.value, '$.id') AS TEXT)
+FROM session_message, json_each(session_message.payload) AS call
+WHERE session_message.session_id = ? AND session_message.kind = 'assistant_tool_calls'
+"#,
+            session_id,
+            session_id
+        )
+        .fetch_all(&self.pool)
+        .await
+        .session_context("load tool call identifiers")?;
+
+        Ok(ids.into_iter().flatten().collect())
     }
 
     async fn publish_checkpoint(

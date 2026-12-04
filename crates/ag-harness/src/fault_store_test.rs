@@ -31,6 +31,8 @@ pub(crate) enum Fault {
     FinishCommand,
     /// Loads report a provider without its model name.
     IncompleteModel,
+    /// Listing the session's tool-call identifiers fails.
+    LoadCallIds,
     /// Publishing a compaction checkpoint fails.
     PublishCheckpoint,
     /// Storing the automatic-compaction backoff fails.
@@ -221,6 +223,12 @@ impl StoreBackend for FaultStore {
         self.inner
             .load_compaction_source(session_id, max_history_bytes)
             .await
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        self.check(Fault::LoadCallIds, "load tool call identifiers")?;
+
+        self.inner.load_call_ids(session_id).await
     }
 
     async fn load_request(

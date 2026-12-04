@@ -1,7 +1,7 @@
 //! Lifecycle trace tests: span projection for every outcome, context
 //! propagation, repeated tool call events, and bounded attributes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1380,6 +1380,10 @@ impl StoreBackend for TracedWriteStore {
         self.store
             .load_compaction_source(session_id, max_history_bytes)
             .await
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        self.store.load_call_ids(session_id).await
     }
 
     async fn switch_model(&self, id: &str, switch: &ModelSwitch) -> Result<i64, SessionError> {
