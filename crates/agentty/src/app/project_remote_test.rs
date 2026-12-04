@@ -10,8 +10,8 @@ use std::sync::Arc;
 use ag_git::{GitClient, GitError, MockGitClient, RealGitClient, RemoteAddresses};
 
 use super::{
-    NO_CONFIRMED_REMOTE, ProjectRemoteCheck, ProjectSyncGate, check_project_remote,
-    confirm_project_remote, project_sync_gate, project_sync_remote,
+    NO_CONFIRMED_REMOTE, ProjectRemoteCheck, ProjectSyncGate, UNCONFIRMED_ORIGIN,
+    check_project_remote, confirm_project_remote, project_sync_gate, project_sync_remote,
 };
 use crate::app::remote_confirmation::{CONFIRM_ON_THE_HOST, RemoteQuestion, stored_addresses};
 use crate::app::test_support::MockSyncMainRunner;
@@ -641,7 +641,7 @@ async fn an_unconfirmed_background_fetch_says_so_in_the_status_bar() {
     // Assert
     assert!(matches!(
         app.active_project_sync_status().map(|status| &status.phase),
-        Some(ProjectSyncPhase::Blocked { message }) if message.contains("press `s` to confirm")
+        Some(ProjectSyncPhase::Blocked { message }) if message == UNCONFIRMED_ORIGIN
     ));
 }
 
