@@ -1105,11 +1105,14 @@ class Usage(TypedDict):
     accordingly. A count a provider omitted adds zero; a request whose
     provider reported no input or output count is counted in
     `unreported_requests`, so totals with unreported requests are lower
-    bounds. A failed request counts like an answered one when its provider
-    reported usage with the failure, such as a response cut off at its
-    output-token limit. A request that failed without a provider response,
-    such as one rejected as exceeding the context window, and a request in
-    flight when the run was cancelled, are not counted.
+    bounds. A request whose provider reported no reasoning count is counted
+    in `reasoning_unreported_requests`, and `reasoning` is known only while
+    that is zero: a zero `reasoning` alone does not say that no reasoning
+    tokens were used. A failed request counts like an answered one when its
+    provider reported usage with the failure, such as a response cut off at
+    its output-token limit. A request that failed without a provider
+    response, such as one rejected as exceeding the context window, and a
+    request in flight when the run was cancelled, are not counted.
     """
 
     input: int
@@ -1129,10 +1132,19 @@ class Usage(TypedDict):
     """
 
     reasoning: int
-    """Reasoning tokens."""
+    """Reasoning tokens of the requests whose provider reported them; the
+    whole count only when `reasoning_unreported_requests` is zero.
+    """
 
     unreported_requests: int
     """Model requests whose provider reported no input or output count."""
+
+    reasoning_unreported_requests: NotRequired[int]
+    """Model requests whose provider reported no reasoning count, which
+    leaves `reasoning` unknown; of the built-in protocols Anthropic
+    Messages reports none. Zero in usage recorded before this count
+    existed.
+    """
 
 
 class SessionUsage(TypedDict):

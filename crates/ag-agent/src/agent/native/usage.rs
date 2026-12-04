@@ -118,7 +118,9 @@ impl UsageMeter {
             context: Some(ContextFill::of_request(usage.input, window)),
             input_tokens: usage.input,
             output_tokens: usage.output,
-            reasoning_tokens: Some(usage.reasoning),
+            // As with cache writes, the count is known only when every
+            // response to the request reported it.
+            reasoning_tokens: (usage.reasoning_unreported_requests == 0).then_some(usage.reasoning),
             requests: 1,
             ..ModelUsage::new(model)
         };

@@ -23,11 +23,13 @@ fn usage(input: u64, cache_read: u64, output: u64) -> Usage {
     }
 }
 
-/// Returns a request whose provider reported `input` and `output` tokens.
+/// Returns a request whose provider reported `input` and `output` tokens,
+/// none of them reasoning.
 fn request(input: u64, output: u64) -> ModelRequestActivity {
     let usage = CompletionUsage::default()
         .with_input_tokens(Some(input))
-        .with_output_tokens(Some(output));
+        .with_output_tokens(Some(output))
+        .with_reasoning_tokens(Some(0));
 
     ModelRequestActivity::new(
         Some(CompletionMetadata::new("stop").with_usage(Some(usage))),
@@ -354,12 +356,41 @@ fn request_usage_keeps_cache_writes_only_when_every_request_reports_them() {
 }
 
 #[test]
+fn request_usage_counts_the_requests_that_reported_no_reasoning() {
+    // Arrange
+    let reasoned = |reasoning| {
+        Usage::from_request(Some(
+            &CompletionUsage::default()
+                .with_input_tokens(Some(10))
+                .with_output_tokens(Some(8))
+                .with_reasoning_tokens(reasoning),
+        ))
+    };
+    let counts = |usage: Usage| (usage.reasoning, usage.reasoning_unreported_requests);
+
+    // Act
+    let omitted = reasoned(None).saturating_add(reasoned(None));
+    let reported = reasoned(Some(5)).saturating_add(reasoned(Some(3)));
+    let zero = reasoned(Some(0));
+    let mixed = reasoned(Some(5)).saturating_add(reasoned(None));
+    let without_usage = Usage::from_request(None);
+
+    // Assert
+    assert_eq!(counts(omitted), (0, 2));
+    assert_eq!(counts(reported), (8, 0));
+    assert_eq!(counts(zero), (0, 0));
+    assert_eq!(counts(mixed), (5, 1));
+    assert_eq!(counts(without_usage), (0, 1));
+}
+
+#[test]
 fn completion_usage_counts_the_responses_discarded_before_it() {
     // Arrange
     let reported = |input| {
         CompletionUsage::default()
             .with_input_tokens(Some(input))
             .with_output_tokens(Some(1))
+            .with_reasoning_tokens(Some(0))
     };
     let answered = CompletionMetadata::new("stop")
         .with_usage(Some(reported(40)))
@@ -410,8 +441,11 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
 -> Result<(), serde_json::Error> {
     // Arrange
     let golden = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"unreported_requests":0}"#;
+    let current = r#"{"cache_read":200,"cache_write":null,"cost":{"micro_usd":3960,"pricing":"host"},"input":1000,"output":100,"reasoning":40,"reasoning_unreported_requests":0,"unreported_requests":0}"#;
     let mut tokens = usage(1_000, 200, 100);
     tokens.reasoning = 40;
+    let mut unreasoned = usage(1_000, 200, 100);
+    unreasoned.reasoning_unreported_requests = 2;
     let expected = TurnUsage {
         cost: Some(Cost {
             micro_usd: 3_960,
@@ -436,6 +470,10 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
         })
         .collect();
     turns.push(TurnUsage::default());
+    turns.push(TurnUsage {
+        cost: None,
+        usage: unreasoned,
+    });
 
     // Act
     let decoded = TurnUsage::from(serde_json::from_str::<StoredTurnUsage>(golden)?);
@@ -453,7 +491,7 @@ fn stored_usage_decodes_its_golden_record_and_round_trips_every_source()
 
     // Assert
     assert_eq!(decoded, expected, "records written so far keep decoding");
-    assert_eq!(encoded, golden, "the stored record is unchanged");
+    assert_eq!(encoded, current, "the stored record only gains fields");
     assert_eq!(round_trips, turns);
 
     Ok(())
