@@ -1242,7 +1242,11 @@ const UNCOMMITTED_CHANGE_CASES: &[ContractCase] = &[
                 let old_base = repository.observe_git(&["rev-parse", "old-base"]);
                 let node = repository.observe_git(&["rev-parse", "node"]);
                 let moved = RealGitClient
-                    .reset_to_commit(repository.local.clone(), amended.clone())
+                    .reset_to_commit(
+                        repository.local.clone(),
+                        "node".to_string(),
+                        amended.clone(),
+                    )
                     .await;
                 let applied = RealGitClient
                     .apply_commit_uncommitted(repository.local.clone(), old_base, node)
@@ -1276,7 +1280,7 @@ const UNCOMMITTED_CHANGE_CASES: &[ContractCase] = &[
                 let old_base = repository.observe_git(&["rev-parse", "old-base"]);
                 let node = repository.observe_git(&["rev-parse", "node"]);
                 let moved = RealGitClient
-                    .reset_to_commit(repository.local.clone(), amended)
+                    .reset_to_commit(repository.local.clone(), "node".to_string(), amended)
                     .await;
                 let applied = RealGitClient
                     .apply_commit_uncommitted(repository.local.clone(), old_base, node)
@@ -1372,32 +1376,64 @@ const UNCOMMITTED_CHANGE_CASES: &[ContractCase] = &[
             Box::pin(async move {
                 let inner = repository.observe_git(&["rev-parse", "inner"]);
                 let reset = RealGitClient
-                    .reset_to_commit(repository.local.clone(), inner.clone())
+                    .reset_to_commit(repository.local.clone(), "node".to_string(), inner.clone())
                     .await;
                 let head_on_inner = repository.observe_git(&["rev-parse", "HEAD"]) == inner;
                 let branch = repository.observe_git(&["branch", "--show-current"]);
                 let status = repository.observe_git(&["status", "--porcelain"]);
                 let refused = RealGitClient
-                    .reset_to_commit(repository.local.clone(), "inner".to_string())
+                    .reset_to_commit(
+                        repository.local.clone(),
+                        "node".to_string(),
+                        "inner".to_string(),
+                    )
                     .await;
                 let absent = RealGitClient
-                    .reset_to_commit(repository.local.clone(), "1".repeat(40))
+                    .reset_to_commit(repository.local.clone(), "node".to_string(), "1".repeat(40))
                     .await;
+                let option = RealGitClient
+                    .reset_to_commit(repository.local.clone(), "-f".to_string(), inner.clone())
+                    .await;
+                let amended = repository.observe_git(&["rev-parse", "amended"]);
+                let _ = repository.observe_git(&["checkout", "--quiet", "amended"]);
+                let from_other = RealGitClient
+                    .reset_to_commit(repository.local.clone(), "node".to_string(), inner.clone())
+                    .await;
+                let node_moved = repository.observe_git(&["rev-parse", "node"]) == inner;
+                let on_node = repository.observe_git(&["branch", "--show-current"]);
+                let other_kept = repository.observe_git(&["rev-parse", "amended"]) == amended;
+                let _ = repository.observe_git(&["checkout", "--quiet", "--detach"]);
+                let from_detached = RealGitClient
+                    .reset_to_commit(
+                        repository.local.clone(),
+                        "node".to_string(),
+                        amended.clone(),
+                    )
+                    .await;
+                let node_on_amended = repository.observe_git(&["rev-parse", "node"]) == amended;
+                let on_node_again = repository.observe_git(&["branch", "--show-current"]);
 
                 format!(
                     "{reset:?} head_on_inner={head_on_inner} branch={branch} status={status:?} \
-                     ignored_kept={} scratch_gone={}\n{}\n{}",
+                     ignored_kept={} scratch_gone={}\n{}\n{}\n{}\nfrom_other={from_other:?} \
+                     node_moved={node_moved} on_node={on_node} other_kept={other_kept} \
+                     from_detached={from_detached:?} node_on_amended={node_on_amended} \
+                     on_node_again={on_node_again}",
                     repository.local.join("ignored.log").exists(),
                     !repository.local.join("scratch-dir").exists(),
                     render_outcome(refused),
                     render_outcome(absent),
+                    render_outcome(option),
                 )
             })
         },
         expected: "Ok(()) head_on_inner=true branch=node status=\"\" ignored_kept=true \
                    scratch_gone=true\nErr(A pushed or expected commit must be a full, non-zero \
-                   object ID)\nErr(git reset --hard --quiet \
-                   1111111111111111111111111111111111111111: Failed to reset the worktree)",
+                   object ID)\nErr(git checkout --force --quiet -B node \
+                   1111111111111111111111111111111111111111: Failed to reset the \
+                   worktree)\nErr(The branch name is not one Agentty pushes \
+                   to)\nfrom_other=Ok(()) node_moved=true on_node=node other_kept=true \
+                   from_detached=Ok(()) node_on_amended=true on_node_again=node",
     },
     ContractCase {
         operation: "list_conflict_marker_files",

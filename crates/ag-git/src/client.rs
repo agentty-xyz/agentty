@@ -226,13 +226,15 @@ pub trait GitClient: Send + Sync {
     /// commit, leaving it uncommitted in the clean worktree of `repo_path`,
     /// and returns the files whose changes conflict. Both are full object
     /// IDs, and every commit between them is applied at once, as a
-    /// three-way merge with `from_base` as its base. A conflicting file holds
-    /// Git's conflict markers; nothing is staged, so new files are untracked.
+    /// three-way merge with `from_base` as its base. A conflicting text file
+    /// holds Git's conflict markers; one that changed on one side and was
+    /// deleted or is binary on the other holds one side whole, with no
+    /// markers. Nothing is staged, so new files are untracked.
     ///
     /// # Errors
     /// Returns an error, before any change, for a commit that is no full
-    /// object ID and a worktree that is not clean, and when Git cannot merge,
-    /// such as for a commit the repository lacks.
+    /// object ID and a worktree that is not clean, and for a commit the
+    /// repository lacks.
     fn apply_commit_uncommitted(
         &self,
         repo_path: PathBuf,
@@ -240,16 +242,19 @@ pub trait GitClient: Send + Sync {
         commit: String,
     ) -> GitFuture<Result<Vec<String>, GitError>>;
 
-    /// Moves the checked-out branch of `repo_path` to `commit`, a full object
-    /// ID, and discards what the worktree holds beyond it: changes of tracked
-    /// files and files Git does not track, but not ignored files.
+    /// Checks out `branch` in `repo_path` at `commit`, a full object ID,
+    /// whatever the worktree has checked out now, and discards what the
+    /// worktree holds beyond it: changes of tracked files and files Git does
+    /// not track, but not ignored files.
     ///
     /// # Errors
     /// Returns an error, before any change, for a commit that is no full
-    /// object ID, and when Git cannot reset or clean the worktree.
+    /// object ID and a branch name Git could read as an option, and when Git
+    /// cannot check the branch out or clean the worktree.
     fn reset_to_commit(
         &self,
         repo_path: PathBuf,
+        branch: String,
         commit: String,
     ) -> GitFuture<Result<(), GitError>>;
 
@@ -1123,9 +1128,10 @@ impl GitClient for RealGitClient {
     fn reset_to_commit(
         &self,
         repo_path: PathBuf,
+        branch: String,
         commit: String,
     ) -> GitFuture<Result<(), GitError>> {
-        Box::pin(async move { reset_to_commit(repo_path, commit).await })
+        Box::pin(async move { reset_to_commit(repo_path, branch, commit).await })
     }
 
     fn list_conflict_marker_files(

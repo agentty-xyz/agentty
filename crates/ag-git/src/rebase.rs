@@ -8,7 +8,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use super::error::GitError;
-use super::publish::{check_object_id, is_ancestor};
+use super::publish::{check_name, check_object_id, is_ancestor};
 use super::repo::{
     command_output_detail, resolve_git_dir, run_git_command_output_sync,
     run_git_command_output_with_env_sync, run_git_command_sync, spawn_blocking_in_context,
@@ -240,8 +240,10 @@ pub(crate) async fn rebase_onto_start(
 /// one side and `commit` as the other, as for `git read-tree -m`, so every
 /// commit between `from_base` and `commit` is applied at once. It merges file
 /// by file, finding no renames, and runs on any Git version. A file that
-/// conflicts holds Git's conflict markers in its worktree content; a file
-/// that merges cleanly holds the merged content. Nothing is staged, so
+/// conflicts as text holds Git's conflict markers in its worktree content, and
+/// one that changed on one side and was deleted or is binary on the other
+/// holds one side whole, with none; a file that merges cleanly holds the
+/// merged content. Nothing is staged, so
 /// the index is the checked-out commit's and the new files are untracked.
 ///
 /// # Arguments
@@ -312,20 +314,35 @@ pub(crate) async fn apply_commit_uncommitted(
     .await?
 }
 
-/// Moves the checked-out branch to `commit` and discards everything in the
-/// worktree that is not in it: the changes of tracked files and the files
-/// Git does not track, though not those it ignores.
+/// Checks out `branch` at `commit`, whatever the worktree has checked out
+/// now, and discards everything in the worktree that is not in it: the
+/// changes of tracked files and the files Git does not track, though not
+/// those it ignores. Only `branch` moves, never a detached head or another
+/// branch the worktree was left on.
 ///
 /// # Errors
 /// Returns a [`GitError`] before any change for a commit that is no full
-/// object ID, and when Git cannot reset or clean the worktree.
-pub(crate) async fn reset_to_commit(repo_path: PathBuf, commit: String) -> Result<(), GitError> {
+/// object ID and a branch name Git could read as an option, and when Git
+/// cannot check the branch out or clean the worktree.
+pub(crate) async fn reset_to_commit(
+    repo_path: PathBuf,
+    branch: String,
+    commit: String,
+) -> Result<(), GitError> {
     check_object_id(&commit)?;
+    check_name("branch", &branch)?;
 
     spawn_blocking_in_context(move || {
         run_git_command_sync(
             &repo_path,
-            &["reset", "--hard", "--quiet", commit.as_str()],
+            &[
+                "checkout",
+                "--force",
+                "--quiet",
+                "-B",
+                branch.as_str(),
+                commit.as_str(),
+            ],
             "Failed to reset the worktree",
         )?;
         run_git_command_sync(

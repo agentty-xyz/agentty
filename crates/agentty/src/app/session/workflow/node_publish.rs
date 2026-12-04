@@ -236,9 +236,11 @@ impl SessionManager {
         };
         let _lease = EnvironmentLease::reader(gate, services.graph_wake.clone());
         // A fixer node resolves the conflicts of a restack that is still
-        // stored, and nothing is published before it settles.
+        // stored, and nothing is published before it settles. The wait is
+        // no busy gate: the gate is free, so the check would run again at
+        // once; the restack settling and the fixer's pass run it again.
         if row.restack.is_some() {
-            return waiting_on(NodePublishWorktree::Busy);
+            return waiting_on(NodePublishWorktree::StillWorking);
         }
         let graphs = services.db().graphs();
         let Some(progress) = graphs.progress(&owner.graph_id).await? else {

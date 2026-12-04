@@ -323,8 +323,7 @@ pub enum RestackFixer {
     Missing,
     /// The fixer is in the graph and still has to run, or runs.
     Working,
-    /// The fixer's work is done for now: every node in the worktree has run
-    /// or been given up.
+    /// The fixer is no longer to run: it succeeded, failed, or was canceled.
     Settled,
 }
 
@@ -356,9 +355,9 @@ pub enum RestackFixOutcome {
 ///
 /// Waiting holds only while a fixer in the graph has not settled. Once it
 /// has, the restack finishes only for a clean worktree whose branch holds a
-/// commit on the new base and no conflict markers in what it changed;
-/// anything else, as a fixer that failed or was canceled, or one that left
-/// markers, abandons it.
+/// commit on the new base and no conflict markers in what it changed,
+/// however the fixer ended; anything else, as a fixer that left nothing
+/// committed, or one that left markers, abandons it.
 #[must_use]
 pub fn settle_restack_fix(facts: &RestackFixFacts) -> RestackFixOutcome {
     match facts.fixer {

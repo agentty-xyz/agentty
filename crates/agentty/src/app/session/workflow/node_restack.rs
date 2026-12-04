@@ -86,14 +86,11 @@ impl SessionManager {
             }
         };
         let mut finished = false;
-        for (row, restack) in rows
-            .iter()
-            .filter_map(|row| Some((row, row.restack.clone()?)))
-        {
+        for row in rows.iter().filter(|row| row.restack.is_some()) {
             let Some(_lease) = write_lease(services, &row.id) else {
                 continue;
             };
-            match Self::settle_stored_restack(services, row, restack).await {
+            match Self::settle_stored_restack(services, &row.id).await {
                 Ok(is_finished) => finished |= is_finished,
                 Err(error) => warn!(session_id, %error, "Ending a node branch's restack failed"),
             }
@@ -102,21 +99,30 @@ impl SessionManager {
         finished
     }
 
-    /// Settles the stored restack of `row`: a fixer's, as it goes on while the
+    /// Settles the stored restack of `id`: a fixer's, as it goes on while the
     /// fixer works and ends once it settled, or one a crash interrupted, as
-    /// [`recover_restack`] decides. Returns whether it finished.
+    /// [`recover_restack`] decides. Returns whether it finished. The caller
+    /// holds the worktree's Env gate for writing and the row is read under
+    /// it, since another run may have settled the restack since it was listed.
     async fn settle_stored_restack(
         services: &AppServices,
-        row: &TaskWorktreeRow,
-        restack: TaskWorktreeRestack,
+        id: &TaskWorktreeId,
     ) -> Result<bool, SessionError> {
-        if let Some(fix) = Self::restack_fix_of(services, row, restack).await? {
-            let outcome = Self::settle_restack_fix(services, row, &fix).await?;
+        let row = services
+            .db()
+            .task_worktrees()
+            .load_task_worktree(id)
+            .await?;
+        let Some((row, restack)) = row.and_then(|row| Some((row.clone(), row.restack?))) else {
+            return Ok(false);
+        };
+        if let Some(fix) = Self::restack_fix_of(services, &row, restack).await? {
+            let outcome = Self::settle_restack_fix(services, &row, &fix).await?;
 
             return Ok(outcome == RestackFixOutcome::Finish);
         }
 
-        Ok(Self::settle_restack(services, &row.id).await? == Some(RestackRecovery::Finish))
+        Ok(Self::settle_restack(services, id).await? == Some(RestackRecovery::Finish))
     }
 
     /// Plans the restacks of `session_id`'s node branches, once the session

@@ -607,6 +607,25 @@ async fn a_restack_cut_off_before_its_rebase_is_abandoned() {
 }
 
 #[tokio::test]
+async fn a_restack_another_run_settled_since_it_was_listed_is_left_alone() {
+    // Arrange
+    let (fixture, _api, ui) = chain("ui.txt").await;
+    let before = fixture.row(&ui).await;
+    let git_head = head_of(&fixture, &ui);
+
+    // Act
+    let finished = SessionManager::settle_stored_restack(&fixture.services, &ui)
+        .await
+        .expect("settled");
+
+    // Assert
+    assert!(!finished);
+    assert_eq!(fixture.row(&ui).await.base_commit, before.base_commit);
+    assert_eq!(head_of(&fixture, &ui), git_head);
+    assert_eq!(fixture.written_notices(), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn a_restack_cut_off_while_stopped_on_a_conflict_is_aborted_and_abandoned() {
     // Arrange
     let (fixture, api, ui) = chain("shared.txt").await;
@@ -1865,7 +1884,9 @@ pub(in crate::app::session::workflow) fn real_git(instead: &[&str]) -> ag_git::M
     }
     if real("reset_to_commit") {
         git.expect_reset_to_commit()
-            .returning(|folder, commit| RealGitClient.reset_to_commit(folder, commit));
+            .returning(|folder, branch, commit| {
+                RealGitClient.reset_to_commit(folder, branch, commit)
+            });
     }
     if real("apply_commit_uncommitted") {
         git.expect_apply_commit_uncommitted()

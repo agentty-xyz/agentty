@@ -17,7 +17,7 @@ use ag_session::{
 };
 
 use super::super::node_publish::tests::{
-    find, graph_of, publishing, ready_worktree, standalone, use_graph, writer,
+    find, find_after, graph_of, publishing, ready_worktree, standalone, use_graph, writer,
 };
 use super::super::node_restack::tests::{
     amend_api, begin_by_hand, chain, head_of, is_rebasing, latest, ledger, notice, real_git,
@@ -27,6 +27,7 @@ use super::super::task_worktree::tests::{Fixture, SESSION, git_in};
 use super::build_fix_node_conflict_prompt;
 use crate::app::AppEvent;
 use crate::app::node_follow_up::{MAX_FIX_ATTEMPTS, fixer_node_id};
+use crate::app::node_pull_request::SessionNodePublishStatus;
 
 /// What the services' graph repository holds: the graph, the status each
 /// node has, the status of the graph, whether it takes expansions, and what
@@ -318,6 +319,9 @@ async fn nothing_is_published_while_a_fixer_holds_the_restack_and_a_resolved_one
     // Act
     let finished_while_running = recover(&handed.fixture).await;
     let held = find(&handed.fixture).await;
+    let held_gates = find_after(&handed.fixture, &SessionNodePublishStatus::default())
+        .await
+        .busy;
     let pushed_while_held = remote_head(&handed.fixture, &handed.ui);
     handed.write_shared("both\n");
     handed.commit_all("Resolve the conflict");
@@ -332,6 +336,8 @@ async fn nothing_is_published_while_a_fixer_holds_the_restack_and_a_resolved_one
         handed.fixture.row(&handed.ui).await.base_commit.as_deref(),
         Some(handed.new_api.as_str())
     );
+    // A busy gate would run the check again at once, for as long as it waits.
+    assert_eq!(held_gates, Vec::<EnvId>::new());
     drop(held);
     assert!(finished);
     let row = handed.fixture.row(&handed.ui).await;
@@ -497,13 +503,13 @@ fn git_failing_resets_from(first_failing: usize) -> ag_git::MockGitClient {
     let mut git = real_git(&["reset_to_commit"]);
     let calls = std::sync::atomic::AtomicUsize::new(0);
     git.expect_reset_to_commit()
-        .returning(move |folder, commit| {
+        .returning(move |folder, branch, commit| {
             let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if call >= first_failing {
                 return Box::pin(async { Err(ag_git::GitError::OutputParse("no reset".into())) });
             }
 
-            ag_git::RealGitClient.reset_to_commit(folder, commit)
+            ag_git::RealGitClient.reset_to_commit(folder, branch, commit)
         });
 
     git

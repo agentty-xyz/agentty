@@ -9,9 +9,10 @@
 //! asks [`settle_restack_fix`] how the restack goes on: it waits while the
 //! fixer works, finishes when the fixer left a commit on the new base with no
 //! conflict markers, and otherwise puts the branch back on its old commit and
-//! says so. The ledger is stored before the worktree changes, so a crash at
-//! any step leaves a restack that settles as abandoned, with the attempt
-//! spent.
+//! says so. The ledger is stored before the worktree changes, so a crash
+//! before the fixer joined the graph leaves a restack that settles as
+//! abandoned, with the attempt spent; one while the fixer is to run waits for
+//! it as any restack does.
 
 use std::path::Path;
 
@@ -118,7 +119,8 @@ impl SessionManager {
                 warn!(error, "Handing a node's conflicts to a fixer failed");
                 // A branch that cannot be put back stays restacked, which the
                 // next settling abandons, since no fixer holds it.
-                let is_restored = Self::restore_branch(services, &folder, &from_commit).await;
+                let is_restored =
+                    Self::restore_branch(services, &folder, id.branch(), &from_commit).await;
 
                 return Ok(!is_restored);
             }
@@ -237,7 +239,11 @@ impl SessionManager {
         let folder = Self::task_worktree_folder(services.base_path(), &plan.worktree);
         let git_client = services.git_client();
         git_client
-            .reset_to_commit(folder.clone(), plan.onto_commit.clone())
+            .reset_to_commit(
+                folder.clone(),
+                plan.worktree.branch(),
+                plan.onto_commit.clone(),
+            )
             .await
             .map_err(|error| error.to_string())?;
         let files = git_client
@@ -254,10 +260,15 @@ impl SessionManager {
 
     /// Puts the branch of `folder` back on `commit`, discarding what the
     /// worktree holds beyond it, and returns whether it did.
-    async fn restore_branch(services: &AppServices, folder: &Path, commit: &str) -> bool {
+    async fn restore_branch(
+        services: &AppServices,
+        folder: &Path,
+        branch: String,
+        commit: &str,
+    ) -> bool {
         let restored = services
             .git_client()
-            .reset_to_commit(folder.to_path_buf(), commit.to_string())
+            .reset_to_commit(folder.to_path_buf(), branch, commit.to_string())
             .await;
         if let Err(error) = &restored {
             warn!(%error, "Putting a node branch back on its old commit failed");
@@ -367,11 +378,11 @@ impl SessionManager {
                 let folder = Self::task_worktree_folder(services.base_path(), id);
                 services
                     .git_client()
-                    .reset_to_commit(folder, fix.restack.from_commit.clone())
+                    .reset_to_commit(folder, id.branch(), fix.restack.from_commit.clone())
                     .await?;
-                task_worktrees.abandon_task_worktree_restack(id).await?;
                 let wording = restack_fix_failed_wording(node, onto_ref);
                 Self::record_restack_conflict(services, id, &onto, &wording).await?;
+                task_worktrees.abandon_task_worktree_restack(id).await?;
             }
         }
 
