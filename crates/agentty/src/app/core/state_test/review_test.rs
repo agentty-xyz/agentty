@@ -29,7 +29,7 @@ use super::support::{
     seed_completed_review_transient_message, seed_materialized_session,
     seed_persisted_review_session, test_loading_review, test_prompt_mode_snapshot,
     test_pushed_branch_result, test_review_request_summary, test_turn_applied_state,
-    wait_for_app_condition,
+    wait_for_app_condition, wait_for_app_event,
 };
 use crate::app;
 use crate::app::branch_publish::tests::branch_push_failure;
@@ -1179,23 +1179,18 @@ async fn push_action_still_dispatches_through_background_publish_path() {
         scroll_offset: Some(5),
         session_id: session_id.clone().into(),
     };
-    let pending_git_status_event =
-        tokio::time::timeout(Duration::from_secs(1), app.next_app_event())
-            .await
-            .expect("pending git status event should arrive")
-            .expect("app event channel should remain open");
-    assert!(matches!(
-        pending_git_status_event,
-        AppEvent::GitStatusUpdated { .. }
-    ));
+    wait_for_app_event(&mut app, |event| {
+        matches!(event, AppEvent::GitStatusUpdated { .. })
+    })
+    .await;
 
     // Act
     app.start_publish_branch_action(restore_view, &session_id, PublishBranchAction::Push, None)
         .await;
-    let completion_event = tokio::time::timeout(Duration::from_secs(1), app.next_app_event())
-        .await
-        .expect("background branch publish should complete")
-        .expect("app event channel should remain open");
+    let completion_event = wait_for_app_event(&mut app, |event| {
+        matches!(event, AppEvent::BranchPublishActionCompleted { .. })
+    })
+    .await;
     let publish_label = app.sessions.state().sessions()[0]
         .transient_messages
         .get(crate::domain::transient_message::TransientMessageSlot::BranchPublish)
