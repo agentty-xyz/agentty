@@ -12,7 +12,7 @@ use ag_contracts::{
     TurnResult, UsageCheckpoint,
 };
 use ag_protocol::{
-    AgentResponse, ProtocolRequestProfile, TurnPrompt, build_protocol_repair_prompt,
+    AgentResponse, ProtocolRequestProfile, QuestionItem, TurnPrompt, build_protocol_repair_prompt,
 };
 use ag_session::AgentKind;
 use tokio::sync::mpsc;
@@ -348,8 +348,11 @@ impl AgentChannel for CliAgentChannel {
                 }
 
                 let parsed = agent::parse_execution_output(kind, &output);
+                let delivered_steers = steering
+                    .as_ref()
+                    .map_or(0, |steering| steering.inbox().accepted_count());
 
-                complete_cli_turn(kind, parsed, &req, &backend, &events).await
+                complete_cli_turn(kind, parsed, delivered_steers, &req, &backend, &events).await
             };
             let result = tokio::select! {
                 result = execution => result,
@@ -391,24 +394,89 @@ impl AgentChannel for CliAgentChannel {
     }
 }
 
-/// Turns the parsed output of a successful CLI turn into its result: the
-/// answer and follow-up replies, repaired when they miss the protocol, and
-/// the usage of the turn's process and its repairs.
+/// Returns the position, among `contents`, of the result that is the turn's
+/// primary answer: the one that must follow the protocol, repaired when it
+/// does not, for the turn to succeed. Every other result is a follow-up,
+/// kept as plain text when it cannot be repaired.
+///
+/// A run that read steering prompts answers with its first result, as each
+/// later one may answer a prompt. A run that read only the turn's prompt
+/// answers with its newest result that follows the protocol, or its newest
+/// when none does, so prose after a valid answer cannot fail the turn.
+/// Results of turns Claude Code started for a notification are passed over
+/// there, as they answer no prompt, unless the run has no other result.
+fn primary_result_index(
+    kind: AgentKind,
+    parsed: &ParsedResponse,
+    contents: &[&str],
+    delivered_steers: usize,
+    protocol_profile: ProtocolRequestProfile,
+) -> usize {
+    if delivered_steers > 0 || contents.len() == 1 {
+        return 0;
+    }
+
+    let is_notification_turn = |index: usize| {
+        parsed
+            .notification_turns
+            .get(index)
+            .copied()
+            .unwrap_or(false)
+    };
+    let only_notification_turns = (0..contents.len()).all(is_notification_turn);
+    let candidates = contents
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| only_notification_turns || !is_notification_turn(*index))
+        .collect::<Vec<_>>();
+
+    candidates
+        .iter()
+        .rev()
+        .find(|(_, content)| agent::parse_turn_response(kind, content, protocol_profile).is_ok())
+        .or(candidates.last())
+        .map_or(0, |(index, _)| *index)
+}
+
+/// Turns the parsed output of a successful CLI turn into its result: every
+/// result of the run joined in order by [`join_turn_responses`], with the
+/// one [`primary_result_index`] picks repaired when it misses the protocol,
+/// and the usage of the turn's process and its repairs. No result is
+/// dropped: a later one may answer a steering prompt or carry the outcome of
+/// a background task, so only repeated answers and questions are left out.
 ///
 /// # Errors
-/// Returns an error when the answer fails protocol parsing and repair.
+/// Returns an error when the primary answer fails protocol parsing and
+/// repair.
 async fn complete_cli_turn(
     kind: AgentKind,
     parsed: ParsedResponse,
+    delivered_steers: usize,
     req: &TurnRequest,
     backend: &Arc<dyn AgentBackend>,
     events: &mpsc::UnboundedSender<TurnEvent>,
 ) -> Result<TurnResult, AgentError> {
     let mut repairs = Vec::new();
-    let mut assistant_message =
-        parse_or_repair_cli_response(kind, &parsed.content, req, backend, events, &mut repairs)
+    let contents = std::iter::once(&parsed.content)
+        .chain(&parsed.follow_up_contents)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let primary = primary_result_index(
+        kind,
+        &parsed,
+        &contents,
+        delivered_steers,
+        req.request_kind.protocol_profile(),
+    );
+    let primary_content = contents.get(primary).copied().unwrap_or_default();
+    let primary_response =
+        parse_or_repair_cli_response(kind, primary_content, req, backend, events, &mut repairs)
             .await?;
-    for follow_up_content in &parsed.follow_up_contents {
+    let mut responses = vec![(primary, primary_response)];
+    for (index, follow_up_content) in contents.iter().enumerate() {
+        if index == primary {
+            continue;
+        }
         let follow_up = parse_or_keep_follow_up_response(
             kind,
             follow_up_content,
@@ -418,8 +486,11 @@ async fn complete_cli_turn(
             &mut repairs,
         )
         .await;
-        append_follow_up_response(&mut assistant_message, follow_up);
+        responses.push((index, follow_up));
     }
+    responses.sort_by_key(|(index, _)| *index);
+    let assistant_message =
+        join_turn_responses(responses.into_iter().map(|(_, response)| response));
     let runs = std::iter::once(&parsed).chain(&repairs).collect::<Vec<_>>();
 
     Ok(TurnResult {
@@ -464,10 +535,33 @@ async fn parse_or_keep_follow_up_response(
     }
 }
 
+/// Joins the replies of one run, oldest first, into the turn's response.
+///
+/// An answer that repeats an earlier one, compared after trimming, is left
+/// out: Claude Code restates its reply when a background task notifies it
+/// after the turn ended. The rest of each reply is appended as
+/// [`append_follow_up_response`] describes.
+fn join_turn_responses(responses: impl IntoIterator<Item = AgentResponse>) -> AgentResponse {
+    let mut joined = AgentResponse::plain("");
+    let mut kept_answers: Vec<String> = Vec::new();
+    for mut response in responses {
+        let answer = response.answer.trim().to_string();
+        if kept_answers.contains(&answer) {
+            response.answer.clear();
+        } else {
+            kept_answers.push(answer);
+        }
+        append_follow_up_response(&mut joined, response);
+    }
+
+    joined
+}
+
 /// Appends the reply of a follow-up turn the same run answered, such as a
 /// steering prompt Claude read after its turn ended, so neither reply is lost.
 /// The follow-up's graph directives come after the primary's, and the host
-/// bounds the joined list as one response's.
+/// bounds the joined list as one response's. A question the response already
+/// asks, with the same text and options once trimmed, is not asked again.
 fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentResponse) {
     let AgentResponse {
         answer,
@@ -484,10 +578,29 @@ fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentRespo
     }
     response.graph_directives.extend(graph_directives);
     response.notes.extend(notes);
-    response.questions.extend(questions);
+    for question in questions {
+        if !response
+            .questions
+            .iter()
+            .any(|asked| is_same_question(asked, &question))
+        {
+            response.questions.push(question);
+        }
+    }
     response
         .review_comment_outcomes
         .extend(review_comment_outcomes);
+}
+
+/// Returns whether two questions ask the same thing: the same text and the
+/// same options in the same order, compared after trimming.
+fn is_same_question(first: &QuestionItem, second: &QuestionItem) -> bool {
+    first.text.trim() == second.text.trim()
+        && first
+            .options
+            .iter()
+            .map(|option| option.trim())
+            .eq(second.options.iter().map(|option| option.trim()))
 }
 
 /// Parses one CLI turn response strictly, falling back to a single

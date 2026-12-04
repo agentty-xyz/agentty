@@ -139,4 +139,5 @@ async fn accepted_prompts_follow_the_prompt_of_a_restarted_attempt() {
 
     // Assert
     assert_eq!(restarted.text, "original\n\nalso add tests\n\nupdate docs");
+    assert_eq!(inbox.accepted_count(), 2);
 }

@@ -86,6 +86,80 @@ fn test_claude_parse_response_reads_usage_when_result_is_missing() {
     assert_eq!(parsed.usage.output_tokens, 5);
 }
 
+/// One run: its name, its stdout lines, the contents it returns, and
+/// whether each ends a notification's turn.
+type FlaggedRun<'a> = (&'a str, Vec<String>, &'a [&'a str], &'a [bool]);
+
+#[test]
+fn claude_parse_response_keeps_and_flags_results_of_notification_turns() {
+    // Arrange
+    let result = |text: &str, marks: &str| {
+        format!(
+            r#"{{"type":"result","result":"{text}","usage":{{"input_tokens":2,"output_tokens":1}}{marks}}}"#
+        )
+    };
+    let answers = r#","user_message_uuid":"7b0c1f0e-2f4b-4c56-9f55-1f4f6f3f8a01""#;
+    let notified = r#","origin":{"kind":"task-notification"}"#;
+    let typed = r#","origin":{"kind":"human"}"#;
+    let notified_answer = format!("{notified}{answers}");
+    let cases: [FlaggedRun; 5] = [
+        (
+            "a notification's turn is flagged",
+            vec![
+                result("First", answers),
+                result("Outcome", notified),
+                result("Steered", &format!("{typed}{answers}")),
+            ],
+            &["First", "Outcome", "Steered"],
+            &[false, true, false],
+        ),
+        (
+            "a notification's turn that answers a message is not flagged",
+            vec![
+                result("First", answers),
+                result("Steered", &notified_answer),
+            ],
+            &["First", "Steered"],
+            &[false, false],
+        ),
+        (
+            "a notification's turn is flagged in a run that echoes no message id",
+            vec![result("First", ""), result("Second", notified)],
+            &["First", "Second"],
+            &[false, true],
+        ),
+        (
+            "flags follow the results that have content",
+            vec![result("", answers), result("Only", notified)],
+            &["Only"],
+            &[true],
+        ),
+        (
+            "a result with another origin is not flagged",
+            vec![result("First", answers), result("Second", typed)],
+            &["First", "Second"],
+            &[false, false],
+        ),
+    ];
+
+    for (name, lines, expected, expected_flags) in cases {
+        // Act
+        let parsed = parse_claude_response_with_fallback(&lines.join("\n"), "");
+
+        // Assert
+        let contents = std::iter::once(&parsed.content)
+            .chain(&parsed.follow_up_contents)
+            .collect::<Vec<_>>();
+        assert_eq!(contents, expected, "{name}");
+        assert_eq!(parsed.notification_turns, expected_flags, "{name}");
+        assert_eq!(
+            parsed.usage.input_tokens,
+            2 * u64::try_from(lines.len()).expect("line count"),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn test_claude_parse_response_keeps_follow_up_turn_results_and_sums_usage() {
     // Arrange

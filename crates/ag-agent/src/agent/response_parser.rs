@@ -16,9 +16,15 @@ pub(crate) struct ParsedResponse {
     pub billing: Billing,
     /// Final response text from the agent.
     pub content: String,
-    /// Final response texts of later turns the same run answered, in order,
-    /// such as Claude replying to a steering prompt after its turn ended.
+    /// Final response texts of later results the same run reported, in
+    /// order, such as Claude replying to a steering prompt after its turn
+    /// ended or reporting after a background task notified it.
     pub follow_up_contents: Vec<String>,
+    /// Whether each returned content, `content` first and then
+    /// `follow_up_contents`, ends a turn Claude Code started for a
+    /// notification instead of a message Agentty sent. Empty for other
+    /// agents and for runs with one complete payload.
+    pub notification_turns: Vec<bool>,
     /// Claude Code's per-model `modelUsage` totals of the run, which
     /// [`crate::agent::claude_usage::turn_usage`] turns into the turn's own
     /// usage; `None` for other agents and runs that reported none.
@@ -67,6 +73,7 @@ pub(super) fn parse_claude_response_with_fallback(stdout: &str, stderr: &str) ->
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -78,6 +85,7 @@ pub(super) fn parse_codex_response_with_fallback(stdout: &str, stderr: &str) -> 
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -93,6 +101,7 @@ pub(super) fn parse_antigravity_response_with_fallback(
         billing: Billing::Metered,
         content: fallback_response(stdout, stderr),
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage: ModelUsage::unreported("", 1),
     })
@@ -174,6 +183,7 @@ fn parse_antigravity_response(stdout: &str) -> Option<ParsedResponse> {
         billing: Billing::Metered,
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: None,
         usage,
     })
@@ -293,6 +303,11 @@ fn extract_antigravity_usage_stats(payload: &serde_json::Value) -> Option<Antigr
 /// `result` field. A steerable run answers a steering prompt that arrived
 /// after its turn ended in a follow-up turn, so results after the first are
 /// kept in order as `follow_up_contents` and usage is summed across results.
+/// Claude Code also runs a turn of its own when a background task notifies
+/// it, and marks that turn's result with a `task-notification` origin and no
+/// `user_message_uuid`, as the turn answers no message Agentty sent. Such a
+/// result may restate the reply or carry the task's outcome, so its content
+/// is kept and flagged in `notification_turns` for the CLI channel.
 /// When Claude emits neither field (observed in some stream-json runs), this
 /// falls back to the latest assistant stream message content so callers still
 /// receive the assistant reply instead of raw NDJSON.
@@ -312,6 +327,7 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
     // results.
     let mut usage = ClaudeUsageMeter::default();
     let mut latest_stream_message_content: Option<String> = None;
+    let mut notification_turns = Vec::new();
 
     for line in stdout
         .lines()
@@ -326,6 +342,7 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         if let Some(parsed_response) = parse_claude_complete_payload(line) {
             if !parsed_response.content.trim().is_empty() {
                 turn_contents.push(parsed_response.content);
+                notification_turns.push(is_claude_notification_turn_result(&stream_event));
             }
 
             continue;
@@ -345,6 +362,7 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
             billing,
             content,
             follow_up_contents: turn_contents.collect(),
+            notification_turns,
             totals,
             usage,
         });
@@ -359,9 +377,22 @@ fn parse_claude_response(stdout: &str) -> Option<ParsedResponse> {
         billing,
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals,
         usage,
     })
+}
+
+/// Returns whether one Claude result ends a turn Claude Code started for a
+/// delivery without a user prompt, such as a finished background task, and
+/// that picked up no message Agentty sent.
+fn is_claude_notification_turn_result(result: &serde_json::Value) -> bool {
+    result.get("user_message_uuid").is_none()
+        && result
+            .get("origin")
+            .and_then(|origin| origin.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            == Some("task-notification")
 }
 
 /// Parses one complete Claude payload, either a flat result object or a JSON
@@ -440,6 +471,7 @@ fn parse_codex_response(stdout: &str) -> Option<ParsedResponse> {
             billing: Billing::Metered,
             content,
             follow_up_contents: Vec::new(),
+            notification_turns: Vec::new(),
             totals: None,
             usage,
         })
@@ -559,6 +591,7 @@ fn parse_claude_response_payload(stdout: &str) -> Option<ParsedResponse> {
         billing: usage.billing(),
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: usage.totals(),
         usage: usage.usage(),
     })
@@ -607,6 +640,7 @@ fn parse_claude_response_array_payload(stdout: &str) -> Option<ParsedResponse> {
         billing: usage.billing(),
         content,
         follow_up_contents: Vec::new(),
+        notification_turns: Vec::new(),
         totals: usage.totals(),
         usage: usage.usage(),
     })

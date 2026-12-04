@@ -210,6 +210,14 @@ impl TurnSteeringInbox {
         prompt
     }
 
+    /// Returns how many prompts the turn accepted so far.
+    pub(crate) fn accepted_count(&self) -> usize {
+        self.accepted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     /// Stops accepting prompts and rejects every undelivered one.
     pub(crate) fn close(&self) {
         let pending = self
