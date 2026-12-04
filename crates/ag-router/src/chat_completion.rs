@@ -1,10 +1,12 @@
 //! Shared structured-output backend for `OpenAI`-compatible Chat
 //! Completions APIs.
 //!
-//! Requests are streamed: text, `reasoning_content`, and tool-argument
-//! deltas reach an observer as they arrive, and the chunks accumulate into
-//! the same completion an unstreamed response decodes to. A server that
-//! ignores `stream` and answers with one JSON body is read as before.
+//! Requests are streamed: text, reasoning, and tool-argument deltas reach an
+//! observer as they arrive, and the chunks accumulate into the same
+//! completion an unstreamed response decodes to. A server that ignores
+//! `stream` and answers with one JSON body is read as before. Reasoning is
+//! read from `reasoning_content`, or from the `reasoning` field some
+//! gateways send instead.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -772,6 +774,26 @@ fn reasoning_enabled(reasoning_effort: model::ReasoningEffort) -> bool {
     reasoning_effort != model::ReasoningEffort::Low
 }
 
+/// Returns the reasoning one delta or message reports: its
+/// `reasoning_content`, or without text there the `reasoning` some gateways
+/// send instead, so a response carrying the same text in both fields is read
+/// once.
+fn reported_reasoning(
+    reasoning_content: Option<String>,
+    reasoning: Option<String>,
+) -> Option<String> {
+    if reasoning_content
+        .as_deref()
+        .is_some_and(|text| !text.is_empty())
+    {
+        return reasoning_content;
+    }
+
+    reasoning
+        .filter(|text| !text.is_empty())
+        .or(reasoning_content)
+}
+
 /// Provider-independent fields extracted from the first completion choice.
 struct ChatCompletion {
     content: Option<String>,
@@ -1044,7 +1066,9 @@ impl EventReader for ChunkStream {
             self.content.get_or_insert_default().push_str(&text);
             self.report(ResponseDelta::Text(text));
         }
-        if let Some(text) = delta.reasoning_content.filter(|text| !text.is_empty()) {
+        if let Some(text) = reported_reasoning(delta.reasoning_content, delta.reasoning)
+            .filter(|text| !text.is_empty())
+        {
             self.grow(text.len())?;
             self.reasoning_content
                 .get_or_insert_default()
@@ -1274,7 +1298,10 @@ impl ChatCompletionResponse {
         Ok(ChatCompletion {
             content: choice.message.content,
             metadata: metadata(choice.finish_reason),
-            reasoning_content: choice.message.reasoning_content,
+            reasoning_content: reported_reasoning(
+                choice.message.reasoning_content,
+                choice.message.reasoning,
+            ),
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
         })
     }
@@ -1363,6 +1390,10 @@ struct ChunkChoice {
 struct ChunkDelta {
     #[serde(default, deserialize_with = "deserialize_optional")]
     content: Option<String>,
+    /// Reasoning as some gateways name it; one sending another shape, such
+    /// as an object, reads as absent.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    reasoning: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     reasoning_content: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1398,6 +1429,10 @@ struct ChatCompletionChoice {
 #[derive(Deserialize)]
 struct ChatCompletionMessage {
     content: Option<String>,
+    /// Reasoning as some gateways name it; one sending another shape, such
+    /// as an object, reads as absent.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    reasoning: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
     #[serde(default)]
