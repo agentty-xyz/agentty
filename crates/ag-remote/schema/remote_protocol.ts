@@ -147,6 +147,8 @@ export type RemoteGraph = {
   id: string;
   /** Whether the graph is a focused review that Agentty drives. */
   is_focused_review?: boolean;
+  /** Purpose label stored beside the graph, when it has one. */
+  label?: string;
   /** The selected node, absent while the graph has no progress. */
   node?: string;
   /** Every node in declaration order. */
@@ -238,15 +240,35 @@ export type RemoteGraphBudget = {
   max_additional_calls: number;
 };
 
+/** A session orchestrator's use of its provider-call pool. */
+export type RemoteGraphCalls = {
+  /** Provider calls the pool has allotted to graphs. */
+  allotted: number;
+  /** Provider calls the pool holds in all. */
+  limit: number;
+};
+
 /** One graph of a session in a `graphs` response. */
 export type RemoteGraphEntry = {
   /** Graph identity, as `get_session_graphs` accepts it. */
   id: string;
   /** Whether the graph is a focused review that Agentty drives. */
   is_focused_review?: boolean;
+  /** Purpose label stored beside the graph, when it has one. */
+  label?: string;
   /** Current revision. */
   revision: number;
 };
+
+/** Where a graph node works. */
+export type RemoteGraphEnvironment =
+  /** The session's own worktree, which its other nodes share. */
+  | "session"
+  /**
+   * A worktree of its own, where the node's changes can go out as a pull
+   * request.
+   */
+  | "standalone";
 
 /** One node of a graph. */
 export type RemoteGraphNode = {
@@ -266,6 +288,12 @@ export type RemoteGraphNode = {
   awaits_approval?: boolean;
   /** Why the pending node cannot dispatch, each as the terminal says it. */
   blocked?: string[];
+  /**
+   * Where the node works. Absent for a node in the session's own
+   * worktree and from older servers; a client shows a value it does not
+   * know as the text it received.
+   */
+  environment?: RemoteGraphEnvironment;
   /** The latest failure, if any. */
   error?: string;
   /** How the user acts on the node while it waits for them. */
@@ -278,6 +306,17 @@ export type RemoteGraphNode = {
   model: string;
   /** What the node should achieve. */
   objective: string;
+  /**
+   * The top-level node of the same graph this node is a child of, absent
+   * for a top-level node and from older servers. A child works in its
+   * parent's environment and shows under it.
+   */
+  parent?: string;
+  /**
+   * The pull request published for the node's worktree, absent while it
+   * has none and from older servers.
+   */
+  pull_request?: RemoteGraphPullRequest;
   /** Questions from the node's latest settled response. */
   questions?: RemoteQuestion[];
   /** Reasoning effort the node runs with, such as `high`. */
@@ -291,6 +330,11 @@ export type RemoteGraphNode = {
    * line boundary, to keep the response small.
    */
   truncated?: boolean;
+  /**
+   * Whether the node was withdrawn before it started, so it never runs.
+   * Its `status` then reads `cancelled`.
+   */
+  withdrawn?: boolean;
 };
 
 /** Live state of a graph node. */
@@ -393,6 +437,59 @@ export type RemoteGraphProposalPhase =
   /** The model proposed a graph Agentty could not resolve. */
   | "unresolved";
 
+/** The pull request published for a graph node's worktree. */
+export type RemoteGraphPullRequest = {
+  /** Branch the pull request asks to merge into. */
+  base: string;
+  /**
+   * The forge's identity of the pull request, such as `#12`, once it has
+   * one.
+   */
+  display_id?: string;
+  /** Whether the forge last showed it as a draft. */
+  draft?: boolean;
+  /** Forge name, such as `GitHub` or `GitLab`, once it has a pull request. */
+  forge?: string;
+  /**
+   * Number of the stack the forge linked it into, when it names one. The
+   * `text` says where it stands otherwise.
+   */
+  stack?: number;
+  /** Where the pull request stands. */
+  state: RemoteGraphPullRequestState;
+  /**
+   * The pull request in Agentty's words, such as `PR #12 draft`, with
+   * what Agentty last read of it, its stack, and the problem that holds
+   * it, if any. It can carry words from the forge, so a client shows it
+   * as plain text, never as markup.
+   */
+  text: string;
+  /**
+   * Whether the server cut `text`, at a line boundary, to keep the
+   * response small.
+   */
+  truncated?: boolean;
+  /**
+   * Browser URL of the pull request, as Agentty stored it, present only
+   * when it is an `http` or `https` address. Clients check its scheme
+   * again before they link it.
+   */
+  url?: string;
+};
+
+/** Where a node's pull request stands. */
+export type RemoteGraphPullRequestState =
+  /** The forge closed it without merging. */
+  | "closed"
+  /** The forge merged it. */
+  | "merged"
+  /** It is open on the forge. */
+  | "open"
+  /** Agentty is publishing the node's worktree. */
+  | "publishing"
+  /** The branch is pushed and no pull request is known yet. */
+  | "pushed";
+
 /** One dependency of a graph node. */
 export type RemoteGraphRequirement = {
   /** What the dependency waits for, as the terminal's inspector says it. */
@@ -403,6 +500,33 @@ export type RemoteGraphRequirement = {
   node_id: string;
   /** Whether the dependency no longer blocks the node. */
   satisfied?: boolean;
+};
+
+/**
+ * What a session's graphs spend and may do, as the terminal's inspector
+ * header shows it.
+ */
+export type RemoteGraphResources = {
+  /**
+   * Provider calls the session's orchestrator allotted, present while it
+   * is on.
+   */
+  calls?: RemoteGraphCalls;
+  /** Whether the session's orchestrator is on. */
+  orchestrated?: boolean;
+  /**
+   * Whether the user allowed Agentty to publish the session's node
+   * worktrees.
+   */
+  publishing?: boolean;
+  /**
+   * Task worktrees a session may keep, in any state. Sent only with the
+   * rest of the resources, which are left out while the session uses
+   * none of them.
+   */
+  worktrees_limit?: number;
+  /** Task worktrees the session keeps, in any state. */
+  worktrees_used?: number;
 };
 
 /** Live status of a graph. */
@@ -965,8 +1089,19 @@ export type RemoteResponse =
       graph?: RemoteGraph;
       /** Every graph of the session in creation order. */
       graphs?: RemoteGraphEntry[];
+      /**
+       * The pull requests the session's nodes hold that are open, in
+       * every graph of the session, among them any that no listed node
+       * holds. Absent when there are none and from older servers.
+       */
+      open_pull_requests?: RemoteGraphPullRequest[];
       /** The session's latest graph proposal, absent when it has none. */
       proposal?: RemoteGraphProposal;
+      /**
+       * What the session's graphs spend and may do. Absent when there is
+       * nothing to show and from older servers.
+       */
+      resources?: RemoteGraphResources;
       /**
        * Whether the response is the request's `known` version again; it
        * then carries only `version`, and the device keeps what it shows.
@@ -1252,6 +1387,11 @@ export type RemoteSessionGraph = {
    * shows it.
    */
   label: string;
+  /**
+   * Open pull requests the session's nodes hold, in every graph of the
+   * session. Absent when it has none and from older servers.
+   */
+  open_pull_requests?: number;
   /** Where the latest proposal stands. */
   phase: RemoteGraphProposalPhase;
   /** Live status of the approved graph, once Agentty reads it. */

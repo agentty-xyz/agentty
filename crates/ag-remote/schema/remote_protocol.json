@@ -303,6 +303,10 @@
           "type": "boolean",
           "description": "Whether the graph is a focused review that Agentty drives."
         },
+        "label": {
+          "type": "string",
+          "description": "Purpose label stored beside the graph, when it has one."
+        },
         "node": {
           "type": "string",
           "description": "The selected node, absent while the graph has no progress."
@@ -495,6 +499,28 @@
       ],
       "description": "A graph's spent provider-call budget."
     },
+    "RemoteGraphCalls": {
+      "type": "object",
+      "properties": {
+        "allotted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Provider calls the pool has allotted to graphs."
+        },
+        "limit": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Provider calls the pool holds in all."
+        }
+      },
+      "required": [
+        "allotted",
+        "limit"
+      ],
+      "description": "A session orchestrator's use of its provider-call pool."
+    },
     "RemoteGraphEntry": {
       "type": "object",
       "properties": {
@@ -505,6 +531,10 @@
         "is_focused_review": {
           "type": "boolean",
           "description": "Whether the graph is a focused review that Agentty drives."
+        },
+        "label": {
+          "type": "string",
+          "description": "Purpose label stored beside the graph, when it has one."
         },
         "revision": {
           "type": "integer",
@@ -518,6 +548,21 @@
         "revision"
       ],
       "description": "One graph of a session in a `graphs` response."
+    },
+    "RemoteGraphEnvironment": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "session",
+          "description": "The session's own worktree, which its other nodes share."
+        },
+        {
+          "type": "string",
+          "const": "standalone",
+          "description": "A worktree of its own, where the node's changes can go out as a pull\nrequest."
+        }
+      ],
+      "description": "Where a graph node works."
     },
     "RemoteGraphNode": {
       "type": "object",
@@ -554,6 +599,10 @@
           },
           "description": "Why the pending node cannot dispatch, each as the terminal says it."
         },
+        "environment": {
+          "$ref": "#/$defs/RemoteGraphEnvironment",
+          "description": "Where the node works. Absent for a node in the session's own\nworktree and from older servers; a client shows a value it does not\nknow as the text it received."
+        },
         "error": {
           "type": "string",
           "description": "The latest failure, if any."
@@ -577,6 +626,14 @@
         "objective": {
           "type": "string",
           "description": "What the node should achieve."
+        },
+        "parent": {
+          "type": "string",
+          "description": "The top-level node of the same graph this node is a child of, absent\nfor a top-level node and from older servers. A child works in its\nparent's environment and shows under it."
+        },
+        "pull_request": {
+          "description": "The pull request published for the node's worktree, absent while it\nhas none and from older servers.",
+          "$ref": "#/$defs/RemoteGraphPullRequest"
         },
         "questions": {
           "type": "array",
@@ -603,6 +660,10 @@
         "truncated": {
           "type": "boolean",
           "description": "Whether the server cut `objective`, `error`, or a question, at a\nline boundary, to keep the response small."
+        },
+        "withdrawn": {
+          "type": "boolean",
+          "description": "Whether the node was withdrawn before it started, so it never runs.\nIts `status` then reads `cancelled`."
         }
       },
       "required": [
@@ -813,6 +874,85 @@
       ],
       "description": "Where a graph proposal stands."
     },
+    "RemoteGraphPullRequest": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string",
+          "description": "Branch the pull request asks to merge into."
+        },
+        "display_id": {
+          "type": "string",
+          "description": "The forge's identity of the pull request, such as `#12`, once it has\none."
+        },
+        "draft": {
+          "type": "boolean",
+          "description": "Whether the forge last showed it as a draft."
+        },
+        "forge": {
+          "type": "string",
+          "description": "Forge name, such as `GitHub` or `GitLab`, once it has a pull request."
+        },
+        "stack": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Number of the stack the forge linked it into, when it names one. The\n`text` says where it stands otherwise."
+        },
+        "state": {
+          "$ref": "#/$defs/RemoteGraphPullRequestState",
+          "description": "Where the pull request stands."
+        },
+        "text": {
+          "type": "string",
+          "description": "The pull request in Agentty's words, such as `PR #12 draft`, with\nwhat Agentty last read of it, its stack, and the problem that holds\nit, if any. It can carry words from the forge, so a client shows it\nas plain text, never as markup."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether the server cut `text`, at a line boundary, to keep the\nresponse small."
+        },
+        "url": {
+          "type": "string",
+          "description": "Browser URL of the pull request, as Agentty stored it, present only\nwhen it is an `http` or `https` address. Clients check its scheme\nagain before they link it."
+        }
+      },
+      "required": [
+        "base",
+        "state",
+        "text"
+      ],
+      "description": "The pull request published for a graph node's worktree."
+    },
+    "RemoteGraphPullRequestState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "closed",
+          "description": "The forge closed it without merging."
+        },
+        {
+          "type": "string",
+          "const": "merged",
+          "description": "The forge merged it."
+        },
+        {
+          "type": "string",
+          "const": "open",
+          "description": "It is open on the forge."
+        },
+        {
+          "type": "string",
+          "const": "publishing",
+          "description": "Agentty is publishing the node's worktree."
+        },
+        {
+          "type": "string",
+          "const": "pushed",
+          "description": "The branch is pushed and no pull request is known yet."
+        }
+      ],
+      "description": "Where a node's pull request stands."
+    },
     "RemoteGraphRequirement": {
       "type": "object",
       "properties": {
@@ -839,6 +979,36 @@
         "node_id"
       ],
       "description": "One dependency of a graph node."
+    },
+    "RemoteGraphResources": {
+      "type": "object",
+      "properties": {
+        "calls": {
+          "description": "Provider calls the session's orchestrator allotted, present while it\nis on.",
+          "$ref": "#/$defs/RemoteGraphCalls"
+        },
+        "orchestrated": {
+          "type": "boolean",
+          "description": "Whether the session's orchestrator is on."
+        },
+        "publishing": {
+          "type": "boolean",
+          "description": "Whether the user allowed Agentty to publish the session's node\nworktrees."
+        },
+        "worktrees_limit": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Task worktrees a session may keep, in any state. Sent only with the\nrest of the resources, which are left out while the session uses\nnone of them."
+        },
+        "worktrees_used": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Task worktrees the session keeps, in any state."
+        }
+      },
+      "description": "What a session's graphs spend and may do, as the terminal's inspector\nheader shows it."
     },
     "RemoteGraphStatus": {
       "oneOf": [
@@ -1746,9 +1916,20 @@
               },
               "description": "Every graph of the session in creation order."
             },
+            "open_pull_requests": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RemoteGraphPullRequest"
+              },
+              "description": "The pull requests the session's nodes hold that are open, in\nevery graph of the session, among them any that no listed node\nholds. Absent when there are none and from older servers."
+            },
             "proposal": {
               "description": "The session's latest graph proposal, absent when it has none.",
               "$ref": "#/$defs/RemoteGraphProposal"
+            },
+            "resources": {
+              "$ref": "#/$defs/RemoteGraphResources",
+              "description": "What the session's graphs spend and may do. Absent when there is\nnothing to show and from older servers."
             },
             "unchanged": {
               "type": "boolean",
@@ -2235,6 +2416,12 @@
         "label": {
           "type": "string",
           "description": "Line describing `phase`, or `status` once known, as the terminal\nshows it."
+        },
+        "open_pull_requests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Open pull requests the session's nodes hold, in every graph of the\nsession. Absent when it has none and from older servers."
         },
         "phase": {
           "$ref": "#/$defs/RemoteGraphProposalPhase",

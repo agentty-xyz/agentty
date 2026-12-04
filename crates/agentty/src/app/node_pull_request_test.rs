@@ -668,7 +668,7 @@ async fn confirm_project_remote(
         .expect("record");
     assert!(
         db.sessions()
-            .confirm_project_remote("confirming-session", &stored(remote), CONFIRMED_AT)
+            .confirm_project_remote("confirming-session", (&stored(remote), None), CONFIRMED_AT)
             .await
             .expect("confirm")
     );

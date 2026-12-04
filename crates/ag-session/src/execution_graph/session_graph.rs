@@ -7,7 +7,7 @@
 use std::num::NonZeroU64;
 
 use super::{ExecutionGraphStatus, GraphNode, GraphNodeProgress, GraphProposalState, GraphResult};
-use crate::{QuestionItem, ReasoningLevel, SessionId};
+use crate::{NodePullRequestLine, QuestionItem, ReasoningLevel, SessionId};
 
 /// What a frontend shows beside a session's chat about its latest graph
 /// proposal and, once approved, the graph that proposal launched.
@@ -21,6 +21,9 @@ pub struct SessionGraphSummary {
     /// Line describing `phase`, or the launched graph's status, as the host
     /// shows it.
     pub label: String,
+    /// Open pull requests the session's nodes hold, in every graph of the
+    /// session; zero when it has none.
+    pub open_node_pull_requests: usize,
     /// Where the latest proposal stands.
     pub phase: SessionGraphProposalPhase,
     /// Live status of the approved graph, once the host reads it.
@@ -83,8 +86,17 @@ pub struct SessionGraphs {
     pub graph: Option<SessionGraph>,
     /// Every graph of the session in creation order.
     pub graphs: Vec<SessionGraphEntry>,
+    /// The open pull requests the session's nodes hold, in every graph of
+    /// the session in creation order and within one in node order, as the
+    /// lines the graph's own nodes show, then those of nodes no graph lists, in
+    /// the host's order and placed only by the stack number the forge gave
+    /// them; none when it has none.
+    pub open_pull_requests: Vec<NodePullRequestLine>,
     /// The session's latest graph proposal, if any.
     pub proposal: Option<SessionGraphProposal>,
+    /// What the session's graphs spend and may do, as the host's inspector
+    /// header shows it.
+    pub resources: SessionGraphResources,
 }
 
 /// One graph of a session in a [`SessionGraphs`] listing.
@@ -98,6 +110,38 @@ pub struct SessionGraphEntry {
     pub label: Option<String>,
     /// Current immutable revision.
     pub revision: NonZeroU64,
+}
+
+/// What a session's graphs spend and may do, as an inspector's header shows
+/// it. A value the host cannot read is left at its default, which shows
+/// nothing.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionGraphResources {
+    /// Provider calls the session's orchestrator allotted, while it is on;
+    /// `None` while it is off or its state cannot be read.
+    pub calls: Option<SessionGraphCalls>,
+    /// Whether the session's orchestrator is on. It is off for a session
+    /// that never orchestrated its graphs.
+    pub is_orchestrated: bool,
+    /// Whether the user allowed the host to publish the session's node
+    /// worktrees: a decision that allows publishing and names the identity
+    /// the commits go out under. It is `false` while the user has not
+    /// decided and after the user declined; the remote a decision covers is
+    /// checked when the host publishes.
+    pub is_publishing_allowed: bool,
+    /// Task worktrees a session may keep, in any state.
+    pub worktrees_limit: usize,
+    /// Task worktrees the session keeps, in any state.
+    pub worktrees_used: usize,
+}
+
+/// A session orchestrator's use of its provider-call pool.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionGraphCalls {
+    /// Provider calls the pool has allotted to graphs.
+    pub allotted: u64,
+    /// Provider calls the pool holds in all.
+    pub limit: u64,
 }
 
 /// A session's latest graph proposal with its rendered preview.
@@ -173,10 +217,16 @@ pub struct SessionGraphNode {
     /// How the user acts on the node, such as answering its questions in
     /// chat, when it waits for them.
     pub hint: Option<String>,
+    /// Whether the node was withdrawn before it started, so it never runs.
+    pub is_withdrawn: bool,
     /// The node's definition.
     pub node: GraphNode,
     /// The node's live progress, once the host reads it.
     pub progress: Option<GraphNodeProgress>,
+    /// The pull request the host published for the node's worktree, in the
+    /// host's words; `None` for a node without one, such as one whose
+    /// worktree the host has not decided to publish.
+    pub pull_request: Option<NodePullRequestLine>,
     /// Reasoning effort the node runs with.
     pub reasoning_level: ReasoningLevel,
     /// The node's dependencies in declaration order.

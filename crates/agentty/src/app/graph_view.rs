@@ -134,13 +134,39 @@ impl App {
             return BTreeMap::new();
         };
         let records = self
-            .services
+            .session_node_pull_requests(&view.restore.session_id)
+            .await;
+
+        self.node_pull_request_lines(graph, &records)
+            .await
+            .into_iter()
+            .map(|(record, line)| (record.node_id.clone(), line))
+            .collect()
+    }
+
+    /// Every node pull request record of `session_id`; unreadable records
+    /// read as none, since what shows them is informational.
+    pub(crate) async fn session_node_pull_requests(
+        &self,
+        session_id: &str,
+    ) -> Vec<NodePullRequest> {
+        self.services
             .db()
             .node_pull_requests()
-            .list_node_pull_requests(&view.restore.session_id)
+            .list_node_pull_requests(session_id)
             .await
-            .unwrap_or_default();
-        let ordered = records_in_graph_order(graph, &records);
+            .unwrap_or_default()
+    }
+
+    /// The records of `graph`'s nodes among `records`, in the order `graph`
+    /// lists its nodes, each with its line in its place among the graph's
+    /// stacks.
+    pub(crate) async fn node_pull_request_lines<'records>(
+        &self,
+        graph: &ExecutionGraph,
+        records: &'records [NodePullRequest],
+    ) -> Vec<(&'records NodePullRequest, NodePullRequestLine)> {
+        let ordered = records_in_graph_order(graph, records);
         let mut linked_unnumbered = HashSet::new();
         for record in &ordered {
             if record.state == NodePullRequestState::Open
@@ -157,10 +183,7 @@ impl App {
             .map(|record| {
                 let place = places.get(&record.worktree).copied().unwrap_or_default();
 
-                (
-                    record.node_id.clone(),
-                    NodePullRequestLine::of(record, place),
-                )
+                (record, NodePullRequestLine::of(record, place))
             })
             .collect()
     }
@@ -295,7 +318,7 @@ impl App {
     /// when it is off or its state cannot be read, since the count is
     /// informational; and whether it is on, or `None` when the session never
     /// orchestrated, so `O` has nothing to switch.
-    async fn orchestrator_state(
+    pub(super) async fn orchestrator_state(
         db: &AppRepositories,
         session_id: &str,
     ) -> (Option<(u64, u64)>, Option<bool>) {

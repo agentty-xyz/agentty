@@ -24,7 +24,8 @@ const PNG_PREFIX: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0];
 const JPEG_PREFIX: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0];
 use crate::{
     GenerateGraphProposalRequest, ReasoningLevel, SessionDocument, SessionDocumentAuthor,
-    SessionGraphAction, SessionGraphActionRequest, SessionGraphs, SessionGraphsRequest,
+    SessionGraphAction, SessionGraphActionRequest, SessionGraphResources, SessionGraphs,
+    SessionGraphsRequest,
 };
 
 #[tokio::test]
@@ -651,7 +652,9 @@ impl SessionBackend for OptionalBackend {
         Ok(SessionGraphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: SessionGraphResources::default(),
         })
     }
 
@@ -905,7 +908,9 @@ async fn service_delegates_session_graphs_to_supporting_hosts() {
         Ok(SessionGraphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: SessionGraphResources::default(),
         })
     );
     assert_eq!(

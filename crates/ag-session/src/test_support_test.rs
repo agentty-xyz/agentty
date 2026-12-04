@@ -114,10 +114,13 @@ pub fn graph_node(id: &str, session_id: &str) -> crate::GraphNode {
 }
 
 /// Builds what a host reports for `session_id` while its approved graph
-/// `graph` waits for the user: `inspect` succeeded and its validated
-/// `report` waits for acceptance, which `fix` needs before it can run. The
-/// graph offers cancellation and the output acceptance, as a host's
-/// inspector would.
+/// `graph` waits for the user: `inspect` succeeded, holds an open draft pull
+/// request, and its validated `report` waits for acceptance, which `fix`
+/// needs before it can run. The graph offers cancellation and the output
+/// acceptance, as a host's inspector would, and the session's orchestrator
+/// has used 48 of 200 calls, its publishing allowed, and one of ten
+/// worktrees. The graph is labeled `Parser rewrite`; `inspect` works in a
+/// worktree of its own, `fix` is its child, and `retire` was withdrawn.
 #[must_use]
 pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
     let revision = std::num::NonZeroU64::MIN;
@@ -150,7 +153,7 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
             exhausted_budget: None,
             id: "graph".into(),
             is_focused_review: false,
-            label: None,
+            label: Some("Parser rewrite".into()),
             node_id: Some("inspect".into()),
             nodes: vec![
                 crate::SessionGraphNode {
@@ -158,7 +161,8 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
                     awaits_approval: true,
                     blocked: Vec::new(),
                     hint: None,
-                    node: graph_node("inspect", session_id),
+                    is_withdrawn: false,
+                    node: standalone_node("inspect", None, session_id),
                     progress: Some(crate::GraphNodeProgress {
                         blocked: Vec::new(),
                         executions: vec![execution],
@@ -168,11 +172,13 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
                         results: vec![report.clone()],
                         status: crate::GraphNodeStatus::Succeeded,
                     }),
+                    pull_request: Some(draft_pull_request()),
                     reasoning_level: crate::ReasoningLevel::Low,
                     requirements: Vec::new(),
                     status_label: "Awaiting your approval".into(),
                 },
                 waiting_fix_node(session_id),
+                withdrawn_node(session_id),
             ],
             note: None,
             outputs: vec![crate::SessionGraphOutput {
@@ -189,9 +195,10 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
         graphs: vec![crate::SessionGraphEntry {
             id: "graph".into(),
             is_focused_review: false,
-            label: None,
+            label: Some("Parser rewrite".into()),
             revision,
         }],
+        open_pull_requests: vec![draft_pull_request()],
         proposal: Some(crate::SessionGraphProposal {
             hint: None,
             phase: crate::SessionGraphProposalPhase::Approved,
@@ -199,6 +206,100 @@ pub fn session_graphs(session_id: &str) -> crate::SessionGraphs {
             questions: Vec::new(),
             state: proposal,
         }),
+        resources: crate::SessionGraphResources {
+            calls: Some(crate::SessionGraphCalls {
+                allotted: 48,
+                limit: 200,
+            }),
+            is_orchestrated: true,
+            is_publishing_allowed: true,
+            worktrees_limit: crate::TASK_WORKTREE_LIMIT,
+            worktrees_used: 1,
+        },
+    }
+}
+
+/// The open draft pull request of the `inspect` node of [`session_graphs`],
+/// the only one of its session.
+fn draft_pull_request() -> crate::NodePullRequestLine {
+    crate::NodePullRequestLine {
+        base: "main".into(),
+        display_id: Some("#12".into()),
+        forge: Some(crate::ForgeKind::GitHub),
+        is_draft: true,
+        problem: None,
+        stack: crate::NodeStackPlace::Alone,
+        state: crate::NodePullRequestState::Open,
+        text: "PR #12 draft".into(),
+        url: Some("https://github.com/acme/widgets/pull/12".into()),
+    }
+}
+
+/// Builds what [`session_graphs`] reports with nothing but what the first
+/// protocol version carried: no graph label, no node parent, every node in
+/// the session's own worktree, no withdrawn node, no pull request, and a
+/// session that uses none of its resources, whose host still reports the
+/// worktree limit.
+#[must_use]
+pub fn bare_session_graphs(session_id: &str) -> crate::SessionGraphs {
+    let mut graphs = session_graphs(session_id);
+    for entry in &mut graphs.graphs {
+        entry.label = None;
+    }
+    if let Some(graph) = &mut graphs.graph {
+        graph.label = None;
+        graph.nodes.retain(|node| !node.is_withdrawn);
+        for graph_node in &mut graph.nodes {
+            graph_node.node.env_id = crate::EnvId::SessionWorktree(session_id.into());
+            graph_node.node.parent_id = None;
+            graph_node.pull_request = None;
+        }
+    }
+    graphs.open_pull_requests.clear();
+    graphs.resources = crate::SessionGraphResources {
+        worktrees_limit: crate::TASK_WORKTREE_LIMIT,
+        ..crate::SessionGraphResources::default()
+    };
+
+    graphs
+}
+
+/// Builds the node `id` in a worktree of its own, a child of `parent_id`
+/// when it names one, which works in its parent's worktree.
+fn standalone_node(id: &str, parent_id: Option<&str>, session_id: &str) -> crate::GraphNode {
+    let mut node = graph_node(id, session_id);
+    node.env_id = crate::EnvId::TaskWorktree(crate::TaskWorktreeId::for_node(
+        &session_id.into(),
+        "graph",
+        parent_id.unwrap_or(id),
+    ));
+    node.parent_id = parent_id.map(Into::into);
+
+    node
+}
+
+/// The `retire` node of [`session_graphs`], withdrawn before it started.
+fn withdrawn_node(session_id: &str) -> crate::SessionGraphNode {
+    crate::SessionGraphNode {
+        actions: Vec::new(),
+        awaits_approval: false,
+        blocked: Vec::new(),
+        hint: None,
+        is_withdrawn: true,
+        node: graph_node("retire", session_id),
+        progress: Some(crate::GraphNodeProgress {
+            blocked: Vec::new(),
+            executions: Vec::new(),
+            last_error: None,
+            node_id: "retire".into(),
+            questions: Vec::new(),
+            results: Vec::new(),
+            status: crate::GraphNodeStatus::Withdrawn,
+        }),
+        pull_request: None,
+        reasoning_level: crate::ReasoningLevel::Low,
+        requirements: Vec::new(),
+        status_label: "Withdrawn".into(),
     }
 }
 
@@ -208,7 +309,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
     let gate = crate::GraphCompletionGate::ResultAccepted {
         output_name: "report".into(),
     };
-    let mut fix = graph_node("fix", session_id);
+    let mut fix = standalone_node("fix", Some("inspect"), session_id);
     fix.dependencies.push(crate::GraphDependency {
         gate: gate.clone(),
         node_id: "inspect".into(),
@@ -219,6 +320,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
         awaits_approval: false,
         blocked: vec!["inspect: accepted report".into()],
         hint: None,
+        is_withdrawn: false,
         node: fix,
         progress: Some(crate::GraphNodeProgress {
             blocked: vec![crate::GraphBlockedReason::Dependency {
@@ -232,6 +334,7 @@ fn waiting_fix_node(session_id: &str) -> crate::SessionGraphNode {
             results: Vec::new(),
             status: crate::GraphNodeStatus::Pending,
         }),
+        pull_request: None,
         reasoning_level: crate::ReasoningLevel::Low,
         requirements: vec![crate::SessionGraphRequirement {
             gate: "accepted report".into(),
@@ -257,4 +360,94 @@ fn codex_fixture_uses_an_explicit_supported_selection() {
     assert_eq!(CODEX_MODEL_ID, expected_id);
     assert_eq!(selection.model().as_str(), expected_id);
     assert!(selection.supports_fast_mode());
+}
+
+#[test]
+fn seeded_graphs_hold_one_open_draft_pull_request_that_the_session_lists() {
+    // Arrange
+    let graphs = session_graphs("session");
+
+    // Act
+    let graph = graphs.graph.expect("selected graph");
+    let nodes = graph
+        .nodes
+        .iter()
+        .map(|node| node.pull_request.is_some())
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(nodes, [true, false, false]);
+    assert_eq!(
+        graphs.open_pull_requests,
+        [graph.nodes[0].pull_request.clone().expect("draft")]
+    );
+    assert_eq!(
+        graph
+            .nodes
+            .iter()
+            .map(|node| node.is_withdrawn)
+            .collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(graphs.resources.is_publishing_allowed);
+    assert_eq!(graphs.resources.worktrees_used, 1);
+}
+
+#[test]
+fn seeded_graphs_label_the_graph_nest_a_child_and_withdraw_a_node() {
+    // Arrange
+    let graphs = session_graphs("session");
+
+    // Act
+    let graph = graphs.graph.expect("selected graph");
+    let parents = graph
+        .nodes
+        .iter()
+        .map(|node| node.node.parent_id.as_deref())
+        .collect::<Vec<_>>();
+    let standalone = graph
+        .nodes
+        .iter()
+        .map(|node| matches!(node.node.env_id, crate::EnvId::TaskWorktree(_)))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(graph.label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(graphs.graphs[0].label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(parents, [None, Some("inspect"), None]);
+    assert_eq!(standalone, [true, true, false]);
+    assert_eq!(graph.nodes[0].node.env_id, graph.nodes[1].node.env_id);
+}
+
+#[test]
+fn bare_graphs_keep_the_seeded_shape_without_what_later_versions_added() {
+    // Arrange
+    let seeded = session_graphs("session");
+
+    // Act
+    let bare = bare_session_graphs("session");
+
+    // Assert
+    let graph = bare.graph.expect("selected graph");
+    let seeded_graph = seeded.graph.expect("selected graph");
+    assert_eq!(graph.label, None);
+    assert_eq!(bare.graphs[0].label, None);
+    assert_eq!(graph.nodes.len(), 2);
+    assert!(graph.nodes.iter().all(|node| {
+        node.pull_request.is_none()
+            && !node.is_withdrawn
+            && node.node.parent_id.is_none()
+            && node.node.env_id == crate::EnvId::SessionWorktree("session".into())
+    }));
+    assert_eq!(graph.actions, seeded_graph.actions);
+    assert_eq!(graph.snapshot, seeded_graph.snapshot);
+    assert_eq!(bare.open_pull_requests.len(), 0);
+    assert_eq!(
+        bare.resources,
+        crate::SessionGraphResources {
+            worktrees_limit: crate::TASK_WORKTREE_LIMIT,
+            ..crate::SessionGraphResources::default()
+        }
+    );
+    assert_eq!(bare.proposal, seeded.proposal);
 }

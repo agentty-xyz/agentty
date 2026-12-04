@@ -21,13 +21,14 @@
 //! protocol::tests::schema`.
 
 use ag_session::{
-    AgentSelection, AgentSelectionMetadata, CreateSessionMode, ExecutionGraphStatus,
+    AgentSelection, AgentSelectionMetadata, CreateSessionMode, EnvId, ExecutionGraphStatus,
     ExtendGraphBudgetRequest, GraphNodeProgress, GraphNodeStatus, GraphResultState, HostContext,
-    HostProject, HostProjectStatus, HostProjectSync, HostProjectSyncPhase, ProjectScope,
-    QuestionItem, ReviewRequestMerge, ReviewRequestMergeOutcome, ReviewRequestSummary, Session,
-    SessionDiffFile, SessionDiffFileStatus, SessionError, SessionFileEntry, SessionFocusedReview,
-    SessionGraph, SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest,
-    SessionGraphNode, SessionGraphProposal, SessionGraphProposalPhase, SessionGraphSummary,
+    HostProject, HostProjectStatus, HostProjectSync, HostProjectSyncPhase, NodePullRequestLine,
+    NodePullRequestState, NodeStackPlace, ProjectScope, QuestionItem, ReviewRequestMerge,
+    ReviewRequestMergeOutcome, ReviewRequestSummary, Session, SessionDiffFile,
+    SessionDiffFileStatus, SessionError, SessionFileEntry, SessionFocusedReview, SessionGraph,
+    SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphNode,
+    SessionGraphProposal, SessionGraphProposalPhase, SessionGraphResources, SessionGraphSummary,
     SessionGraphs, SessionId, SessionListEntry, SessionMessage, SessionMessageKind, SessionService,
     session_branch,
 };
@@ -784,9 +785,18 @@ pub enum RemoteResponse {
         /// Every graph of the session in creation order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         graphs: Vec<RemoteGraphEntry>,
+        /// The pull requests the session's nodes hold that are open, in
+        /// every graph of the session, among them any that no listed node
+        /// holds. Absent when there are none and from older servers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open_pull_requests: Vec<RemoteGraphPullRequest>,
         /// The session's latest graph proposal, absent when it has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proposal: Option<Box<RemoteGraphProposal>>,
+        /// What the session's graphs spend and may do. Absent when there is
+        /// nothing to show and from older servers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        resources: RemoteGraphResources,
         /// Whether the response is the request's `known` version again; it
         /// then carries only `version`, and the device keeps what it shows.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -965,18 +975,31 @@ impl RemoteResponse {
             .map(|entry| RemoteGraphEntry {
                 id: entry.id,
                 is_focused_review: entry.is_focused_review,
+                label: entry.label,
                 revision: entry.revision.get(),
             })
+            .collect::<Vec<_>>();
+        let mut pull_request_budget = TextBudget(MAX_FILE_RESPONSE_BYTES);
+        let open_pull_requests = graphs
+            .open_pull_requests
+            .into_iter()
+            .map(|line| RemoteGraphPullRequest::new(line, &mut pull_request_budget))
             .collect::<Vec<_>>();
         let proposal = graphs
             .proposal
             .map(|proposal| Box::new(RemoteGraphProposal::from(proposal)));
-        let digest = Sha256::digest(format!("{:?}", (&graph, &entries, &proposal)));
+        let resources = RemoteGraphResources::from(graphs.resources);
+        let digest = Sha256::digest(format!(
+            "{:?}",
+            (&graph, &entries, &open_pull_requests, &proposal, &resources)
+        ));
 
         Self::Graphs {
             graph,
             graphs: entries,
+            open_pull_requests,
             proposal,
+            resources,
             unchanged: false,
             version: hex::encode(&digest[..16]),
         }
@@ -990,7 +1013,9 @@ impl RemoteResponse {
             Self::Graphs { version, .. } if known == Some(version.as_str()) => Self::Graphs {
                 graph: None,
                 graphs: Vec::new(),
+                open_pull_requests: Vec::new(),
                 proposal: None,
+                resources: RemoteGraphResources::default(),
                 unchanged: true,
                 version,
             },
@@ -1067,6 +1092,9 @@ pub struct RemoteGraphEntry {
     /// Whether the graph is a focused review that Agentty drives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_focused_review: bool,
+    /// Purpose label stored beside the graph, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Current revision.
     pub revision: u64,
 }
@@ -1179,6 +1207,9 @@ pub struct RemoteGraph {
     /// Whether the graph is a focused review that Agentty drives.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_focused_review: bool,
+    /// Purpose label stored beside the graph, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// The selected node, absent while the graph has no progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
@@ -1238,6 +1269,7 @@ impl From<SessionGraph> for RemoteGraph {
             }),
             id: graph.id,
             is_focused_review: graph.is_focused_review,
+            label: graph.label,
             node: graph.node_id,
             nodes: graph
                 .nodes
@@ -1314,6 +1346,11 @@ pub struct RemoteGraphNode {
     /// Why the pending node cannot dispatch, each as the terminal says it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<String>,
+    /// Where the node works. Absent for a node in the session's own
+    /// worktree and from older servers; a client shows a value it does not
+    /// know as the text it received.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub environment: RemoteGraphEnvironment,
     /// The latest failure, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -1328,6 +1365,15 @@ pub struct RemoteGraphNode {
     pub model: String,
     /// What the node should achieve.
     pub objective: String,
+    /// The top-level node of the same graph this node is a child of, absent
+    /// for a top-level node and from older servers. A child works in its
+    /// parent's environment and shows under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The pull request published for the node's worktree, absent while it
+    /// has none and from older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<RemoteGraphPullRequest>,
     /// Questions from the node's latest settled response.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<RemoteQuestion>,
@@ -1342,11 +1388,16 @@ pub struct RemoteGraphNode {
     /// line boundary, to keep the response small.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    /// Whether the node was withdrawn before it started, so it never runs.
+    /// Its `status` then reads `cancelled`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
 }
 
 impl RemoteGraphNode {
-    /// Converts `node`, charging its objective, error, and questions to
-    /// `budget`; whatever is cut sets `truncated`.
+    /// Converts `node`, charging its objective, error, questions, and pull
+    /// request text to `budget`; whatever is cut sets `truncated`, or, for
+    /// the pull request, its own `truncated`.
     fn new(node: SessionGraphNode, budget: &mut TextBudget) -> Self {
         let progress = node.progress.unwrap_or_else(|| GraphNodeProgress {
             blocked: Vec::new(),
@@ -1374,6 +1425,9 @@ impl RemoteGraphNode {
                 text: take(&question.text),
             })
             .collect();
+        let pull_request = node
+            .pull_request
+            .map(|line| RemoteGraphPullRequest::new(line, budget));
 
         Self {
             actions: remote_actions(node.actions),
@@ -1382,12 +1436,15 @@ impl RemoteGraphNode {
             attempts: progress.executions.len(),
             awaits_approval: node.awaits_approval,
             blocked: node.blocked,
+            environment: RemoteGraphEnvironment::from(&node.node.env_id),
             error,
             hint: node.hint,
             id: node.node.id,
             label: node.status_label,
             model: node.node.agent.model().as_str().to_string(),
             objective,
+            parent: node.node.parent_id,
+            pull_request,
             questions,
             reasoning: node.reasoning_level.as_str().to_string(),
             requires: node
@@ -1402,8 +1459,185 @@ impl RemoteGraphNode {
                 .collect(),
             status: RemoteGraphNodeStatus::from(progress.status),
             truncated,
+            withdrawn: node.is_withdrawn,
         }
     }
+}
+
+/// Where a graph node works.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteGraphEnvironment {
+    /// The session's own worktree, which its other nodes share.
+    #[default]
+    Session,
+    /// A worktree of its own, where the node's changes can go out as a pull
+    /// request.
+    Standalone,
+}
+
+impl From<&EnvId> for RemoteGraphEnvironment {
+    fn from(env_id: &EnvId) -> Self {
+        match env_id {
+            EnvId::SessionWorktree(_) => Self::Session,
+            EnvId::TaskWorktree(_) => Self::Standalone,
+        }
+    }
+}
+
+/// The pull request published for a graph node's worktree.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub struct RemoteGraphPullRequest {
+    /// Branch the pull request asks to merge into.
+    pub base: String,
+    /// The forge's identity of the pull request, such as `#12`, once it has
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_id: Option<String>,
+    /// Whether the forge last showed it as a draft.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
+    /// Forge name, such as `GitHub` or `GitLab`, once it has a pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
+    /// Number of the stack the forge linked it into, when it names one. The
+    /// `text` says where it stands otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<u64>,
+    /// Where the pull request stands.
+    pub state: RemoteGraphPullRequestState,
+    /// The pull request in Agentty's words, such as `PR #12 draft`, with
+    /// what Agentty last read of it, its stack, and the problem that holds
+    /// it, if any. It can carry words from the forge, so a client shows it
+    /// as plain text, never as markup.
+    pub text: String,
+    /// Whether the server cut `text`, at a line boundary, to keep the
+    /// response small.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// Browser URL of the pull request, as Agentty stored it, present only
+    /// when it is an `http` or `https` address. Clients check its scheme
+    /// again before they link it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// Whether `url` is an `http` or `https` address, the only kind a client may
+/// link.
+fn is_web_url(url: &str) -> bool {
+    let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
+
+    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+}
+
+impl RemoteGraphPullRequest {
+    /// Converts `line`, charging its text to `budget`; a cut sets
+    /// `truncated`.
+    fn new(line: NodePullRequestLine, budget: &mut TextBudget) -> Self {
+        let (text, truncated) = budget.take(&line.text);
+
+        Self {
+            base: line.base,
+            display_id: line.display_id,
+            draft: line.is_draft,
+            forge: line.forge.map(|forge| forge.display_name().to_string()),
+            stack: match line.stack {
+                NodeStackPlace::Stack(number) => Some(number),
+                _ => None,
+            },
+            state: RemoteGraphPullRequestState::from(line.state),
+            text,
+            truncated,
+            url: line.url.filter(|url| is_web_url(url)),
+        }
+    }
+}
+
+/// Where a node's pull request stands.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteGraphPullRequestState {
+    /// The forge closed it without merging.
+    Closed,
+    /// The forge merged it.
+    Merged,
+    /// It is open on the forge.
+    Open,
+    /// Agentty is publishing the node's worktree.
+    Publishing,
+    /// The branch is pushed and no pull request is known yet.
+    Pushed,
+}
+
+impl From<NodePullRequestState> for RemoteGraphPullRequestState {
+    fn from(state: NodePullRequestState) -> Self {
+        match state {
+            NodePullRequestState::Closed => Self::Closed,
+            NodePullRequestState::Merged => Self::Merged,
+            NodePullRequestState::Open => Self::Open,
+            NodePullRequestState::Publishing => Self::Publishing,
+            NodePullRequestState::Pushed => Self::Pushed,
+        }
+    }
+}
+
+/// What a session's graphs spend and may do, as the terminal's inspector
+/// header shows it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub struct RemoteGraphResources {
+    /// Provider calls the session's orchestrator allotted, present while it
+    /// is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<RemoteGraphCalls>,
+    /// Whether the session's orchestrator is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub orchestrated: bool,
+    /// Whether the user allowed Agentty to publish the session's node
+    /// worktrees.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publishing: bool,
+    /// Task worktrees a session may keep, in any state. Sent only with the
+    /// rest of the resources, which are left out while the session uses
+    /// none of them.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub worktrees_limit: usize,
+    /// Task worktrees the session keeps, in any state.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub worktrees_used: usize,
+}
+
+impl From<SessionGraphResources> for RemoteGraphResources {
+    /// Converts `resources`; a session that uses none of them converts to
+    /// the default, whatever limit its host reports, so a frame leaves it out.
+    fn from(resources: SessionGraphResources) -> Self {
+        if resources.calls.is_none()
+            && !resources.is_orchestrated
+            && !resources.is_publishing_allowed
+            && resources.worktrees_used == 0
+        {
+            return Self::default();
+        }
+
+        Self {
+            calls: resources.calls.map(|calls| RemoteGraphCalls {
+                allotted: calls.allotted,
+                limit: calls.limit,
+            }),
+            orchestrated: resources.is_orchestrated,
+            publishing: resources.is_publishing_allowed,
+            worktrees_limit: resources.worktrees_limit,
+            worktrees_used: resources.worktrees_used,
+        }
+    }
+}
+
+/// A session orchestrator's use of its provider-call pool.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+pub struct RemoteGraphCalls {
+    /// Provider calls the pool has allotted to graphs.
+    pub allotted: u64,
+    /// Provider calls the pool holds in all.
+    pub limit: u64,
 }
 
 /// Live state of a graph node.
@@ -1517,6 +1751,10 @@ pub struct RemoteSessionGraph {
     /// Line describing `phase`, or `status` once known, as the terminal
     /// shows it.
     pub label: String,
+    /// Open pull requests the session's nodes hold, in every graph of the
+    /// session. Absent when it has none and from older servers.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub open_pull_requests: usize,
     /// Where the latest proposal stands.
     pub phase: RemoteGraphProposalPhase,
     /// Live status of the approved graph, once Agentty reads it.
@@ -1542,6 +1780,7 @@ impl From<SessionGraphSummary> for RemoteSessionGraph {
                 .collect(),
             done: summary.done,
             label: summary.label,
+            open_pull_requests: summary.open_node_pull_requests,
             phase: RemoteGraphProposalPhase::from(summary.phase),
             status: summary.status.map(RemoteGraphStatus::from),
             total: summary.total,

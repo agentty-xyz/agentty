@@ -3,23 +3,25 @@
 //! rules of the terminal's graph sidebar and inspector, and the session API's
 //! snapshot-bound graph actions, which admit the terminal's own mutations.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ag_protocol::{GraphProposalOutcome, GraphProposalResponse};
 use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, GraphNodeContinuation, GraphNodeStatus,
-    GraphProposalState, GraphProposalVersionOutcome, SessionError, SessionGraph,
-    SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphEntry,
+    GraphProposalState, GraphProposalVersionOutcome, NodePullRequest, NodePullRequestLine,
+    NodePullRequestState, NodeStackPlace, SessionError, SessionGraph, SessionGraphAction,
+    SessionGraphActionKind, SessionGraphActionRequest, SessionGraphCalls, SessionGraphEntry,
     SessionGraphNode, SessionGraphOutput, SessionGraphProposal, SessionGraphProposalPhase,
-    SessionGraphRequirement, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
+    SessionGraphRequirement, SessionGraphResources, SessionGraphSummary, SessionGraphs,
+    SessionGraphsRequest, TASK_WORKTREE_LIMIT,
 };
 
-use crate::app::App;
 use crate::app::command_gateway::SessionMutation;
 use crate::app::graph_view::{
     ACTION_UNAVAILABLE, GRAPH_CHANGED, GraphNodeChoice, GraphSelection, GraphSnapshot,
     GraphViewAction, graph_snapshot_token,
 };
+use crate::app::{App, SessionManager};
 use crate::domain::agent::ReasoningLevel;
 use crate::domain::session::Session;
 use crate::presentation::execution_graph::{
@@ -44,6 +46,9 @@ impl App {
     /// never fails the snapshot: an unreadable proposal leaves no summary,
     /// and unreadable progress leaves the proposal's summary with its status
     /// unavailable, as the sidebar keeps the chat and says so.
+    ///
+    /// It also counts the open pull requests of the session's nodes, which an
+    /// unreadable record set leaves at zero.
     pub(super) async fn api_graph_summary(&self, session_id: &str) -> Option<SessionGraphSummary> {
         let proposal = match self.summarized_proposal(session_id).await {
             Ok(proposal) => proposal?,
@@ -62,7 +67,7 @@ impl App {
             None => Ok(None),
         };
 
-        Some(match progress {
+        let mut summary = match progress {
             Ok(progress) => {
                 let outputs_reachable = match (&proposal.version.approval, &progress) {
                     (Some(approval), Some(progress)) => {
@@ -82,7 +87,15 @@ impl App {
                     ..graph_summary(&proposal, None, true)
                 }
             }
-        })
+        };
+        summary.open_node_pull_requests = self
+            .session_node_pull_requests(session_id)
+            .await
+            .iter()
+            .filter(|record| record.state == NodePullRequestState::Open)
+            .count();
+
+        Some(summary)
     }
 
     /// Whether a chat reply can reach the outputs of `graph_id` awaiting
@@ -175,10 +188,25 @@ impl App {
             .sessions
             .session_for_id(&request.session_id)
             .map_or_default(Session::effective_reasoning_level);
+        let records = self
+            .session_node_pull_requests(request.session_id.as_str())
+            .await;
+        let mut lines = Vec::new();
+        for graph in &snapshot.graphs {
+            lines.push(self.node_pull_request_lines(graph, &records).await);
+        }
+        let pull_requests = lines
+            .get(snapshot.selected_graph)
+            .into_iter()
+            .flatten()
+            .map(|(record, line)| (record.node_id.as_str(), line))
+            .collect::<BTreeMap<_, _>>();
         let graph = snapshot
             .graphs
             .get(snapshot.selected_graph)
-            .map(|graph| api_graph(graph, &snapshot, reasoning_level));
+            .map(|graph| api_graph(graph, &snapshot, &pull_requests, reasoning_level));
+        let open_pull_requests = open_pull_requests(&records, &lines);
+        let resources = self.api_graph_resources(request.session_id.as_str()).await;
 
         Ok(SessionGraphs {
             graph,
@@ -192,8 +220,36 @@ impl App {
                     revision: graph.revision,
                 })
                 .collect(),
+            open_pull_requests,
             proposal: snapshot.proposal.map(api_graph_proposal),
+            resources,
         })
+    }
+
+    /// What the session's graphs spend and may do, as the terminal inspector's
+    /// header shows it. A figure that cannot be read shows nothing, since the
+    /// header only informs.
+    async fn api_graph_resources(&self, session_id: &str) -> SessionGraphResources {
+        let usage = SessionManager::task_worktree_usage(&self.services, session_id).await;
+        let (calls, is_orchestrating) =
+            Self::orchestrator_state(self.services.db(), session_id).await;
+        let decision = self
+            .services
+            .db()
+            .node_pull_requests()
+            .load_session_node_publish(session_id)
+            .await
+            .ok()
+            .flatten();
+
+        SessionGraphResources {
+            calls: calls.map(|(allotted, limit)| SessionGraphCalls { allotted, limit }),
+            is_orchestrated: is_orchestrating == Some(true),
+            is_publishing_allowed: decision
+                .is_some_and(|decision| decision.is_enabled && decision.identity.is_some()),
+            worktrees_limit: TASK_WORKTREE_LIMIT,
+            worktrees_used: usage.used(),
+        }
     }
 
     /// Builds the mutation a session API graph action admits: the one the
@@ -350,12 +406,48 @@ fn api_target<'a>(
     }
 }
 
+/// The open pull requests among `records`, as the lines of the graphs they
+/// belong to show them, `lines` being the records and lines of each graph in
+/// creation order. A record no graph lists a node for, such as one of a node
+/// the graph's current revision no longer holds, follows them in the store's
+/// order and shows only the stack number the forge gave it, since its
+/// graph's stacks are not read.
+fn open_pull_requests(
+    records: &[NodePullRequest],
+    lines: &[Vec<(&NodePullRequest, NodePullRequestLine)>],
+) -> Vec<NodePullRequestLine> {
+    let listed = lines
+        .iter()
+        .flatten()
+        .filter(|(_, line)| line.state == NodePullRequestState::Open)
+        .map(|(_, line)| line.clone());
+    let unlisted = records
+        .iter()
+        .filter(|record| record.state == NodePullRequestState::Open)
+        .filter(|record| {
+            !lines
+                .iter()
+                .flatten()
+                .any(|(listed, _)| std::ptr::eq(*listed, *record))
+        })
+        .map(|record| {
+            let place = record
+                .stack_number
+                .map_or(NodeStackPlace::Alone, NodeStackPlace::Stack);
+
+            NodePullRequestLine::of(record, place)
+        });
+
+    listed.chain(unlisted).collect()
+}
+
 /// The selected `graph` of `snapshot` with what the inspector shows about
 /// each node; task-conversation nodes run with the session's
 /// `reasoning_level`.
 fn api_graph(
     graph: &ExecutionGraph,
     snapshot: &GraphSnapshot,
+    pull_requests: &BTreeMap<&str, &NodePullRequestLine>,
     reasoning_level: ReasoningLevel,
 ) -> SessionGraph {
     let progress = snapshot.progress.as_ref();
@@ -389,8 +481,12 @@ fn api_graph(
                 blocked: state.map_or_default(blocked_reason_labels),
                 hint: (live_status == GraphNodeStatus::AwaitingAnswers)
                     .then_some(QUESTION_REPLY_HINT.to_string()),
+                is_withdrawn: live_status == GraphNodeStatus::Withdrawn,
                 node: node.clone(),
                 progress: state.cloned(),
+                pull_request: pull_requests
+                    .get(node.id.as_str())
+                    .map(|line| (*line).clone()),
                 reasoning_level: node_reasoning_level(node, reasoning_level),
                 requirements: node
                     .dependencies

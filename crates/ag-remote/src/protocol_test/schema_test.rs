@@ -481,6 +481,7 @@ fn full_session() -> RemoteSession {
         }],
         done: 1,
         label: "Running 1/2".to_string(),
+        open_pull_requests: 2,
         phase: RemoteGraphProposalPhase::Approved,
         status: Some(RemoteGraphStatus::Running),
         total: 2,
@@ -572,10 +573,13 @@ fn session_responses() -> Vec<RemoteResponse> {
         RemoteResponse::from_diff(&files, Some("src/new.rs")).expect("the patch should build"),
         graphs.clone().unchanged_since(Some(&version)),
         graphs,
+        RemoteResponse::from_graphs(ag_session::test_support::bare_session_graphs("session-1")),
         RemoteResponse::from_graphs(SessionGraphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: ag_session::SessionGraphResources::default(),
         }),
         RemoteResponse::Session {
             session: Some(Box::new(full_session())),

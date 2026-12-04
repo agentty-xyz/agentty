@@ -104,6 +104,52 @@ pub trait ProjectRepository: Send + Sync {
     async fn upsert_project(&self, path: &str, git_branch: Option<String>) -> Result<i64, DbError>;
 }
 
+/// Makes `shown` the project's confirmed remote at `confirmed_at` in
+/// `connection`, only while the project's confirmed remote still equals
+/// `expected` (`None` for a project that has none). Returns whether it did.
+pub(crate) async fn swap_project_remote(
+    connection: &mut sqlx::SqliteConnection,
+    project_id: i64,
+    expected: Option<&crate::SessionRemote>,
+    (shown, confirmed_at): (&crate::SessionRemote, i64),
+) -> Result<bool, DbError> {
+    let push_urls = crate::session::join_push_urls(shown);
+    let result = if let Some(expected) = expected {
+        let expected_push_urls = crate::session::join_push_urls(expected);
+        sqlx::query!(
+            r"
+UPDATE project_remote
+SET fetch_url = ?, push_urls = ?, confirmed_at = ?
+WHERE project_id = ? AND fetch_url = ? AND push_urls = ?
+",
+            shown.fetch_url,
+            push_urls,
+            confirmed_at,
+            project_id,
+            expected.fetch_url,
+            expected_push_urls
+        )
+        .execute(connection)
+        .await?
+    } else {
+        sqlx::query!(
+            r"
+INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (project_id) DO NOTHING
+",
+            project_id,
+            shown.fetch_url,
+            push_urls,
+            confirmed_at
+        )
+        .execute(connection)
+        .await?
+    };
+
+    Ok(result.rows_affected() == 1)
+}
+
 /// `SQLite` implementation of [`ProjectRepository`].
 #[derive(Clone)]
 pub(crate) struct SqliteProjectRepository {
@@ -170,44 +216,15 @@ WHERE id = ?
         shown: &crate::SessionRemote,
         confirmed_at: i64,
     ) -> Result<bool, DbError> {
-        let push_urls = crate::session::join_push_urls(shown);
         let mut transaction = begin_write(&self.pool, "replace project remote").await?;
-        let replaced = match expected {
-            None => {
-                sqlx::query!(
-                    r"
-INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT (project_id) DO NOTHING
-",
-                    project_id,
-                    shown.fetch_url,
-                    push_urls,
-                    confirmed_at
-                )
-                .execute(&mut *transaction)
-                .await?
-            }
-            Some(expected) => {
-                let expected_push_urls = crate::session::join_push_urls(&expected);
-                sqlx::query!(
-                    r"
-UPDATE project_remote
-SET fetch_url = ?, push_urls = ?, confirmed_at = ?
-WHERE project_id = ? AND fetch_url = ? AND push_urls = ?
-",
-                    shown.fetch_url,
-                    push_urls,
-                    confirmed_at,
-                    project_id,
-                    expected.fetch_url,
-                    expected_push_urls
-                )
-                .execute(&mut *transaction)
-                .await?
-            }
-        };
-        if replaced.rows_affected() != 1 {
+        let replaced = swap_project_remote(
+            &mut transaction,
+            project_id,
+            expected.as_ref(),
+            (shown, confirmed_at),
+        )
+        .await?;
+        if !replaced {
             return Ok(false);
         }
         crate::session::spread_project_remote(

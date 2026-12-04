@@ -96,6 +96,9 @@ pub struct RemotePrompt {
     /// Whether the prompt is about the project's own checkout, not a
     /// session.
     pub(crate) is_for_project: bool,
+    /// What the prompt says first, when it opens again because the remote
+    /// changed while an earlier prompt was open.
+    pub(crate) notice: Option<&'static str>,
     /// The remote the user confirmed for the project.
     pub(crate) project: Option<RemoteAddresses>,
     /// The addresses the session or the project's checkout holds, when it
@@ -136,6 +139,13 @@ impl RemoteConfirmation {
             then,
         }
     }
+
+    /// Has the prompt open with `notice` before its addresses.
+    pub(crate) fn with_notice(mut self, notice: &'static str) -> Self {
+        self.prompt.notice = Some(notice);
+
+        self
+    }
 }
 
 impl std::ops::Deref for RemoteConfirmation {
@@ -173,6 +183,7 @@ impl RemotePrompt {
         let mut prompt = Self {
             can_keep_project,
             is_for_project,
+            notice: None,
             project,
             shown,
             focus: 0,

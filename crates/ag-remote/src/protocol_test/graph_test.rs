@@ -4,16 +4,18 @@
 //! `act_on_session_graph` request.
 
 use ag_session::{
-    ExecutionGraphStatus, ExtendGraphBudgetRequest, GraphNodeStatus, QuestionItem, SessionError,
+    EnvId, ExecutionGraphStatus, ExtendGraphBudgetRequest, ForgeKind, GraphNodeStatus,
+    NodePullRequestLine, NodePullRequestState, NodeStackPlace, QuestionItem, SessionError,
     SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphApproval,
-    SessionGraphProposalPhase, SessionGraphSummary, SessionGraphs, SessionId,
+    SessionGraphProposalPhase, SessionGraphSummary, SessionGraphs, SessionId, TaskWorktreeId,
 };
 use serde_json::json;
 
 use crate::protocol::{
     MAX_FILE_RESPONSE_BYTES, RemoteGraph, RemoteGraphAction, RemoteGraphApproval, RemoteGraphEntry,
-    RemoteGraphNode, RemoteGraphNodeStatus, RemoteGraphOutput, RemoteGraphOutputState,
-    RemoteGraphProposal, RemoteGraphProposalPhase, RemoteGraphRequirement, RemoteGraphStatus,
+    RemoteGraphEnvironment, RemoteGraphNode, RemoteGraphNodeStatus, RemoteGraphOutput,
+    RemoteGraphOutputState, RemoteGraphProposal, RemoteGraphProposalPhase, RemoteGraphPullRequest,
+    RemoteGraphPullRequestState, RemoteGraphRequirement, RemoteGraphResources, RemoteGraphStatus,
     RemoteQuestion, RemoteRequest, RemoteResponse, RemoteSession, RemoteSessionGraph,
 };
 use crate::source_support::session_fixture;
@@ -23,6 +25,7 @@ use crate::source_support::session_fixture;
 struct GraphsParts {
     graph: Option<Box<RemoteGraph>>,
     graphs: Vec<RemoteGraphEntry>,
+    open_pull_requests: Vec<RemoteGraphPullRequest>,
     proposal: Option<Box<RemoteGraphProposal>>,
 }
 
@@ -32,11 +35,13 @@ fn graphs_parts(response: RemoteResponse) -> GraphsParts {
         RemoteResponse::Graphs {
             graph,
             graphs,
+            open_pull_requests,
             proposal,
             ..
         } => GraphsParts {
             graph,
             graphs,
+            open_pull_requests,
             proposal,
         },
         _ => GraphsParts::default(),
@@ -55,6 +60,7 @@ fn session_conversion_carries_the_graph_summary() {
         }],
         done: 1,
         label: "Running".to_string(),
+        open_node_pull_requests: 2,
         phase: SessionGraphProposalPhase::Approved,
         status: Some(ExecutionGraphStatus::Running),
         total: 3,
@@ -79,6 +85,7 @@ fn session_conversion_carries_the_graph_summary() {
             }],
             done: 1,
             label: "Running".to_string(),
+            open_pull_requests: 2,
             phase: RemoteGraphProposalPhase::Approved,
             status: Some(RemoteGraphStatus::Running),
             total: 3,
@@ -95,6 +102,7 @@ fn session_conversion_carries_the_graph_summary() {
             }],
             "done": 1,
             "label": "Running",
+            "open_pull_requests": 2,
             "phase": "approved",
             "status": "running",
             "total": 3,
@@ -112,6 +120,7 @@ fn session_graph_summaries_omit_what_a_pending_proposal_lacks() {
         awaiting_approval: Vec::new(),
         done: 0,
         label: "Generating preview...".to_string(),
+        open_node_pull_requests: 0,
         phase: SessionGraphProposalPhase::Generating,
         status: None,
         total: 0,
@@ -230,13 +239,14 @@ fn graph_versions_follow_the_content_and_an_unchanged_answer_carries_only_its_ve
 #[test]
 fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
     // Arrange
-    let graphs = ag_session::test_support::session_graphs("session-1");
+    let graphs = ag_session::test_support::bare_session_graphs("session-1");
 
     // Act
     let GraphsParts {
         graph,
         graphs: entries,
         proposal,
+        ..
     } = graphs_parts(RemoteResponse::from_graphs(graphs));
 
     // Assert
@@ -245,6 +255,7 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
         [RemoteGraphEntry {
             id: "graph".to_string(),
             is_focused_review: false,
+            label: None,
             revision: 1,
         }]
     );
@@ -278,17 +289,21 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
                 attempts: 1,
                 awaits_approval: true,
                 blocked: Vec::new(),
+                environment: RemoteGraphEnvironment::Session,
                 error: None,
                 hint: None,
                 id: "inspect".to_string(),
                 label: "Awaiting your approval".to_string(),
                 model: "gpt-6.1-sol".to_string(),
                 objective: "Run inspect".to_string(),
+                parent: None,
+                pull_request: None,
                 questions: Vec::new(),
                 reasoning: "low".to_string(),
                 requires: Vec::new(),
                 status: RemoteGraphNodeStatus::Succeeded,
                 truncated: false,
+                withdrawn: false,
             },
             RemoteGraphNode {
                 actions: Vec::new(),
@@ -297,12 +312,15 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
                 attempts: 0,
                 awaits_approval: false,
                 blocked: vec!["inspect: accepted report".to_string()],
+                environment: RemoteGraphEnvironment::Session,
                 error: None,
                 hint: None,
                 id: "fix".to_string(),
                 label: "Waiting".to_string(),
                 model: "gpt-6.1-sol".to_string(),
                 objective: "Run fix".to_string(),
+                parent: None,
+                pull_request: None,
                 questions: Vec::new(),
                 reasoning: "low".to_string(),
                 requires: vec![RemoteGraphRequirement {
@@ -313,11 +331,26 @@ fn graph_frames_carry_the_selected_graph_its_nodes_and_outputs() {
                 }],
                 status: RemoteGraphNodeStatus::Pending,
                 truncated: false,
+                withdrawn: false,
             },
         ]
     );
+}
+
+#[test]
+fn graph_frames_carry_the_selected_nodes_outputs() {
+    // Arrange
+    let graphs = ag_session::test_support::session_graphs("session-1");
+
+    // Act
+    let outputs = graphs_parts(RemoteResponse::from_graphs(graphs))
+        .graph
+        .expect("graph")
+        .outputs;
+
+    // Assert
     assert_eq!(
-        graph.outputs,
+        outputs,
         [RemoteGraphOutput {
             actions: vec![RemoteGraphAction::Accept],
             id: "result".to_string(),
@@ -609,7 +642,9 @@ fn graph_frames_from_an_older_or_empty_host_parse_without_details() {
     let empty = RemoteResponse::from_graphs(SessionGraphs {
         graph: None,
         graphs: Vec::new(),
+        open_pull_requests: Vec::new(),
         proposal: None,
+        resources: ag_session::SessionGraphResources::default(),
     });
 
     // Assert
@@ -618,7 +653,9 @@ fn graph_frames_from_an_older_or_empty_host_parse_without_details() {
         RemoteResponse::Graphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: RemoteGraphResources::default(),
             unchanged: false,
             version: String::new(),
         }
@@ -903,4 +940,392 @@ fn graph_questions_travel_apart_from_the_questions_of_the_turn() {
     assert!(turn_encoded.get("graph_questions").is_none());
     assert!(turn_encoded.get("graph_question_target").is_none());
     assert_eq!(turn_encoded["questions"][0]["text"], json!("Which branch?"));
+}
+
+#[test]
+fn graph_frames_carry_labels_hierarchy_environments_withdrawals_and_pull_requests() {
+    // Arrange
+    let graphs = ag_session::test_support::session_graphs("session-1");
+
+    // Act
+    let response = RemoteResponse::from_graphs(graphs);
+    let encoded = serde_json::to_value(&response).expect("response should encode");
+    let GraphsParts {
+        graph,
+        graphs: entries,
+        ..
+    } = graphs_parts(response.clone());
+    let graph = graph.expect("graph");
+
+    // Assert
+    assert_eq!(graph.label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(entries[0].label.as_deref(), Some("Parser rewrite"));
+    assert_eq!(
+        graph
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.id.as_str(),
+                    node.parent.as_deref(),
+                    node.environment,
+                    node.withdrawn,
+                    node.status,
+                )
+            })
+            .collect::<Vec<_>>(),
+        [
+            (
+                "inspect",
+                None,
+                RemoteGraphEnvironment::Standalone,
+                false,
+                RemoteGraphNodeStatus::Succeeded
+            ),
+            (
+                "fix",
+                Some("inspect"),
+                RemoteGraphEnvironment::Standalone,
+                false,
+                RemoteGraphNodeStatus::Pending
+            ),
+            (
+                "retire",
+                None,
+                RemoteGraphEnvironment::Session,
+                true,
+                RemoteGraphNodeStatus::Cancelled
+            ),
+        ]
+    );
+    let draft = RemoteGraphPullRequest {
+        base: "main".to_string(),
+        display_id: Some("#12".to_string()),
+        draft: true,
+        forge: Some("GitHub".to_string()),
+        stack: None,
+        state: RemoteGraphPullRequestState::Open,
+        text: "PR #12 draft".to_string(),
+        truncated: false,
+        url: Some("https://github.com/acme/widgets/pull/12".to_string()),
+    };
+    assert_eq!(graph.nodes[0].pull_request.as_ref(), Some(&draft));
+    assert_eq!(graph.nodes[1].pull_request, None);
+    assert_eq!(encoded["graph"]["label"], "Parser rewrite");
+    assert_eq!(encoded["graphs"][0]["label"], "Parser rewrite");
+    assert_eq!(encoded["graph"]["nodes"][0]["environment"], "standalone");
+    assert_eq!(encoded["graph"]["nodes"][1]["parent"], "inspect");
+    assert_eq!(encoded["graph"]["nodes"][2]["withdrawn"], true);
+    assert!(encoded["graph"]["nodes"][2].get("environment").is_none());
+    assert_eq!(
+        encoded["graph"]["nodes"][0]["pull_request"],
+        json!({
+            "base": "main",
+            "display_id": "#12",
+            "draft": true,
+            "forge": "GitHub",
+            "state": "open",
+            "text": "PR #12 draft",
+            "url": "https://github.com/acme/widgets/pull/12"
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<RemoteResponse>(encoded).expect("response should decode"),
+        response
+    );
+}
+
+#[test]
+fn graph_frames_list_the_open_pull_requests_and_the_resources_of_the_session() {
+    // Arrange
+    let graphs = ag_session::test_support::session_graphs("session-1");
+
+    // Act
+    let response = RemoteResponse::from_graphs(graphs);
+    let encoded = serde_json::to_value(&response).expect("response should encode");
+
+    // Assert
+    assert_eq!(
+        encoded["open_pull_requests"],
+        json!([{
+            "base": "main",
+            "display_id": "#12",
+            "draft": true,
+            "forge": "GitHub",
+            "state": "open",
+            "text": "PR #12 draft",
+            "url": "https://github.com/acme/widgets/pull/12"
+        }])
+    );
+    assert_eq!(
+        encoded["resources"],
+        json!({
+            "calls": {"allotted": 48, "limit": 200},
+            "orchestrated": true,
+            "publishing": true,
+            "worktrees_limit": ag_session::TASK_WORKTREE_LIMIT,
+            "worktrees_used": 1
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<RemoteResponse>(encoded).expect("response should decode"),
+        response
+    );
+}
+
+#[test]
+fn resources_of_an_idle_session_name_only_what_is_on() {
+    // Arrange
+    let mut graphs = ag_session::test_support::session_graphs("session-1");
+    graphs.resources = ag_session::SessionGraphResources {
+        calls: None,
+        is_orchestrated: false,
+        is_publishing_allowed: false,
+        worktrees_limit: ag_session::TASK_WORKTREE_LIMIT,
+        worktrees_used: 3,
+    };
+
+    // Act
+    let encoded =
+        serde_json::to_value(RemoteResponse::from_graphs(graphs)).expect("response should encode");
+
+    // Assert
+    assert_eq!(
+        encoded["resources"],
+        json!({
+            "worktrees_limit": ag_session::TASK_WORKTREE_LIMIT,
+            "worktrees_used": 3
+        })
+    );
+}
+
+#[test]
+fn every_environment_and_pull_request_state_has_a_snake_case_name() {
+    // Arrange
+    let session_id = SessionId::from("session-1");
+    let environments = [
+        (EnvId::SessionWorktree(session_id.clone()), "session"),
+        (
+            EnvId::TaskWorktree(TaskWorktreeId::for_node(&session_id, "graph", "inspect")),
+            "standalone",
+        ),
+    ];
+    let states = [
+        (NodePullRequestState::Closed, "closed"),
+        (NodePullRequestState::Merged, "merged"),
+        (NodePullRequestState::Open, "open"),
+        (NodePullRequestState::Publishing, "publishing"),
+        (NodePullRequestState::Pushed, "pushed"),
+    ];
+
+    // Act / Assert
+    for (env_id, name) in environments {
+        assert_eq!(json!(RemoteGraphEnvironment::from(&env_id)), json!(name));
+    }
+    for (state, name) in states {
+        assert_eq!(json!(RemoteGraphPullRequestState::from(state)), json!(name));
+    }
+}
+
+#[test]
+fn a_pull_request_names_its_stack_only_when_the_forge_numbered_it() {
+    // Arrange
+    let line = |stack| NodePullRequestLine {
+        base: "feature".to_string(),
+        display_id: Some("!4".to_string()),
+        forge: Some(ForgeKind::GitLab),
+        is_draft: false,
+        problem: None,
+        stack,
+        state: NodePullRequestState::Open,
+        text: "MR !4 · stack 3".to_string(),
+        url: None,
+    };
+    let mut graphs = ag_session::test_support::session_graphs("session-1");
+    graphs.open_pull_requests = vec![
+        line(NodeStackPlace::Stack(3)),
+        line(NodeStackPlace::Unnumbered),
+        line(NodeStackPlace::HandSet),
+    ];
+
+    // Act
+    let response = RemoteResponse::from_graphs(graphs);
+    let encoded = serde_json::to_value(&response).expect("response should encode");
+
+    // Assert
+    assert_eq!(encoded["open_pull_requests"][0]["stack"], 3);
+    assert_eq!(encoded["open_pull_requests"][0]["forge"], "GitLab");
+    assert!(encoded["open_pull_requests"][1].get("stack").is_none());
+    assert!(encoded["open_pull_requests"][2].get("stack").is_none());
+    assert!(encoded["open_pull_requests"][0].get("url").is_none());
+    assert!(encoded["open_pull_requests"][0].get("draft").is_none());
+}
+
+#[test]
+fn pull_request_texts_are_cut_within_their_budgets_and_say_so() {
+    // Arrange
+    let long_text = format!("{}\n", "p".repeat(1023)).repeat(MAX_FILE_RESPONSE_BYTES / 1024 + 4);
+    let mut graphs = ag_session::test_support::session_graphs("session-1");
+    graphs.open_pull_requests.iter_mut().for_each(|line| {
+        line.text.clone_from(&long_text);
+    });
+    graphs
+        .open_pull_requests
+        .push(graphs.open_pull_requests[0].clone());
+    let node = graphs.graph.as_mut().expect("graph").nodes.get_mut(0);
+    node.expect("node")
+        .pull_request
+        .as_mut()
+        .expect("pull request")
+        .text
+        .clone_from(&long_text);
+
+    // Act
+    let GraphsParts {
+        graph,
+        open_pull_requests,
+        ..
+    } = graphs_parts(RemoteResponse::from_graphs(graphs));
+
+    // Assert
+    let node_pull_request = graph.expect("graph").nodes[0]
+        .pull_request
+        .clone()
+        .expect("pull request");
+    assert!(node_pull_request.truncated);
+    assert!(node_pull_request.text.len() <= MAX_FILE_RESPONSE_BYTES);
+    assert_eq!(
+        open_pull_requests
+            .iter()
+            .map(|line| line.truncated)
+            .collect::<Vec<_>>(),
+        [true, true]
+    );
+    assert!(open_pull_requests[0].text.len() <= MAX_FILE_RESPONSE_BYTES);
+    // The open list has a budget of its own, so its first entry keeps what
+    // the node's did.
+    assert!(open_pull_requests[0].text.len() > MAX_FILE_RESPONSE_BYTES - 2 * 1025);
+    assert_eq!(open_pull_requests[0].text, node_pull_request.text);
+    assert!(open_pull_requests[1].text.len() < 1024);
+}
+
+#[test]
+fn the_version_changes_with_a_label_a_pull_request_and_the_resources() {
+    // Arrange
+    let version = |graphs: SessionGraphs| match RemoteResponse::from_graphs(graphs) {
+        RemoteResponse::Graphs { version, .. } => version,
+        _ => String::new(),
+    };
+    let base = ag_session::test_support::session_graphs("session-1");
+    let mut relabeled = base.clone();
+    relabeled.graphs[0].label = Some("Other".to_string());
+    let mut fewer_pull_requests = base.clone();
+    fewer_pull_requests.open_pull_requests.clear();
+    let mut cheaper = base.clone();
+    cheaper.resources.worktrees_used = 2;
+
+    // Act
+    let versions = [
+        version(base.clone()),
+        version(relabeled),
+        version(fewer_pull_requests),
+        version(cheaper),
+    ];
+
+    // Assert
+    let mut distinct = versions.to_vec();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), versions.len());
+    assert_eq!(version(base), versions[0]);
+}
+
+#[test]
+fn a_graph_without_the_newer_fields_encodes_byte_for_byte_as_before_they_existed() {
+    // Arrange
+    let mut response =
+        RemoteResponse::from_graphs(ag_session::test_support::bare_session_graphs("session-1"));
+    if let RemoteResponse::Graphs { version, .. } = &mut response {
+        // The version is an opaque token that changes with the response's
+        // content, so the golden text fixes it.
+        *version = "version".to_string();
+    }
+
+    // Act
+    let encoded = serde_json::to_string(&response).expect("response should encode");
+
+    // Assert
+    assert_eq!(encoded, GOLDEN_BARE_GRAPHS);
+}
+
+/// What an older server sent for the graphs of `bare_session_graphs`, with
+/// the version fixed: none of the labels, parents, environments,
+/// withdrawals, pull requests, or resources the protocol added since.
+const GOLDEN_BARE_GRAPHS: &str = concat!(
+    r####"{"kind":"graphs","graph":{"actions":["cancel"],"id":"graph","node":"inspect","####,
+    r####""nodes":[{"agent":"inspector","agent_kind":"codex","attempts":1,"####,
+    r####""awaits_approval":true,"id":"inspect","label":"Awaiting your approval","####,
+    r####""model":"gpt-6.1-sol","objective":"Run inspect","reasoning":"low","####,
+    r####""status":"succeeded"},{"agent":"inspector","agent_kind":"codex","attempts":0,"####,
+    r####""blocked":["inspect: accepted report"],"id":"fix","label":"Waiting","####,
+    r####""model":"gpt-6.1-sol","objective":"Run fix","reasoning":"low","####,
+    r####""requires":[{"gate":"accepted report","label":"needs report accepted","####,
+    r####""node_id":"inspect"}],"status":"pending"}],"####,
+    r####""outputs":[{"actions":["accept"],"id":"result","name":"report","####,
+    r####""state":"validated","text":"### Findings\n- One issue","version":1}],"####,
+    r####""revision":1,"snapshot":"5eed","status":"blocked","status_label":"Blocked"},"####,
+    r####""graphs":[{"id":"graph","revision":1}],"proposal":{"graph_id":"graph","####,
+    r####""id":"proposal","phase":"approved","preview":"## Graph proposal v1","####,
+    r####""version":1},"version":"version"}"####,
+);
+
+#[test]
+fn a_session_that_uses_no_resources_leaves_them_out_whatever_limit_its_host_reports() {
+    // Arrange
+    let mut graphs = ag_session::test_support::session_graphs("session-1");
+    graphs.resources = ag_session::SessionGraphResources {
+        worktrees_limit: ag_session::TASK_WORKTREE_LIMIT,
+        ..ag_session::SessionGraphResources::default()
+    };
+
+    // Act
+    let encoded =
+        serde_json::to_value(RemoteResponse::from_graphs(graphs)).expect("response should encode");
+
+    // Assert
+    assert!(encoded.get("resources").is_none());
+}
+
+#[test]
+fn only_web_addresses_of_a_pull_request_reach_devices() {
+    // Arrange
+    let urls = [
+        ("https://github.com/acme/widgets/pull/1", true),
+        ("HTTP://example.com/pull/2", true),
+        ("javascript:alert(1)", false),
+        ("data:text/html,x", false),
+        ("//example.com/pull/3", false),
+        ("pull/4", false),
+    ];
+    let mut graphs = ag_session::test_support::session_graphs("session-1");
+    graphs.open_pull_requests = urls
+        .iter()
+        .map(|(url, _)| {
+            let mut line = graphs.open_pull_requests[0].clone();
+            line.url = Some((*url).to_string());
+            line
+        })
+        .collect();
+
+    // Act
+    let shown = graphs_parts(RemoteResponse::from_graphs(graphs)).open_pull_requests;
+
+    // Assert
+    assert_eq!(
+        shown
+            .iter()
+            .map(|line| line.url.is_some())
+            .collect::<Vec<_>>(),
+        urls.iter().map(|(_, is_web)| *is_web).collect::<Vec<_>>()
+    );
 }

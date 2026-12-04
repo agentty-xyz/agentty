@@ -125,9 +125,13 @@ When a session records other addresses than the project's confirmed remote, as w
 agent rewrote `origin` before the session started, the prompt shows both. `y` confirms
 the session's addresses for the project, and `k` keeps the project's remote instead,
 which gives it to a session that has not published yet; a session that already published
-keeps its own addresses and offers only `y` and `n`. A session from before Agentty
-recorded addresses has none to show, so the prompt offers the project's remote, when it
-has one. A session that recorded no address for a reason still refuses with that reason.
+keeps its own addresses and offers only `y` and `n`. A session's choice holds only while
+the project's confirmed remote is still the one the prompt showed, so a prompt left open
+while you confirmed another remote, in a second terminal for example, replaces nothing:
+it opens again with the current addresses and says that the remote changed. A session
+from before Agentty recorded addresses has none to show, so the prompt offers the
+project's remote, when it has one. A session that recorded no address for a reason still
+refuses with that reason.
 
 Only the terminal asks. `agentty run` and a
 [paired device](@/docs/usage/remote-control.md) never prompt: a request to publish or
