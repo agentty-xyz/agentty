@@ -16,8 +16,10 @@ pub(crate) struct ParsedResponse {
     pub billing: Billing,
     /// Final response text from the agent.
     pub content: String,
-    /// Final response texts of later turns the same run answered, in order,
-    /// such as Claude replying to a steering prompt after its turn ended.
+    /// Final response texts of later results the same run reported, in
+    /// order, such as Claude replying to a steering prompt after its turn
+    /// ended or restating its reply after a background task notified it. The
+    /// CLI channel keeps one result per input the run read.
     pub follow_up_contents: Vec<String>,
     /// Claude Code's per-model `modelUsage` totals of the run, which
     /// [`crate::agent::claude_usage::turn_usage`] turns into the turn's own

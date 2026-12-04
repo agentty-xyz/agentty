@@ -12,7 +12,7 @@ use ag_contracts::{
     TurnResult, UsageCheckpoint,
 };
 use ag_protocol::{
-    AgentResponse, ProtocolRequestProfile, TurnPrompt, build_protocol_repair_prompt,
+    AgentResponse, ProtocolRequestProfile, QuestionItem, TurnPrompt, build_protocol_repair_prompt,
 };
 use ag_session::AgentKind;
 use tokio::sync::mpsc;
@@ -348,8 +348,11 @@ impl AgentChannel for CliAgentChannel {
                 }
 
                 let parsed = agent::parse_execution_output(kind, &output);
+                let delivered_steers = steering
+                    .as_ref()
+                    .map_or(0, |steering| steering.inbox().accepted_count());
 
-                complete_cli_turn(kind, parsed, &req, &backend, &events).await
+                complete_cli_turn(kind, parsed, delivered_steers, &req, &backend, &events).await
             };
             let result = tokio::select! {
                 result = execution => result,
@@ -391,24 +394,48 @@ impl AgentChannel for CliAgentChannel {
     }
 }
 
+/// Returns the results of one run that make up the turn's reply, oldest
+/// first: the last `delivered_steers + 1` of them, one per input the run
+/// read.
+///
+/// A run reports one result per input it answers, so results beyond its
+/// inputs answer none: Claude Code reports another result when a background
+/// task notifies it after the turn ended, restating its reply. The latest
+/// results supersede the earlier ones, so those are dropped. Their usage
+/// stays counted, as the parser sums it apart from the contents.
+fn kept_turn_contents(parsed: &ParsedResponse, delivered_steers: usize) -> Vec<&str> {
+    let contents = std::iter::once(&parsed.content)
+        .chain(&parsed.follow_up_contents)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let dropped = contents
+        .len()
+        .saturating_sub(delivered_steers.saturating_add(1));
+
+    contents.into_iter().skip(dropped).collect()
+}
+
 /// Turns the parsed output of a successful CLI turn into its result: the
-/// answer and follow-up replies, repaired when they miss the protocol, and
-/// the usage of the turn's process and its repairs.
+/// answer and follow-up replies [`kept_turn_contents`] keeps, repaired when
+/// they miss the protocol, and the usage of the turn's process and its
+/// repairs.
 ///
 /// # Errors
 /// Returns an error when the answer fails protocol parsing and repair.
 async fn complete_cli_turn(
     kind: AgentKind,
     parsed: ParsedResponse,
+    delivered_steers: usize,
     req: &TurnRequest,
     backend: &Arc<dyn AgentBackend>,
     events: &mpsc::UnboundedSender<TurnEvent>,
 ) -> Result<TurnResult, AgentError> {
     let mut repairs = Vec::new();
+    let mut contents = kept_turn_contents(&parsed, delivered_steers).into_iter();
+    let content = contents.next().unwrap_or_default();
     let mut assistant_message =
-        parse_or_repair_cli_response(kind, &parsed.content, req, backend, events, &mut repairs)
-            .await?;
-    for follow_up_content in &parsed.follow_up_contents {
+        parse_or_repair_cli_response(kind, content, req, backend, events, &mut repairs).await?;
+    for follow_up_content in contents {
         let follow_up = parse_or_keep_follow_up_response(
             kind,
             follow_up_content,
@@ -467,7 +494,8 @@ async fn parse_or_keep_follow_up_response(
 /// Appends the reply of a follow-up turn the same run answered, such as a
 /// steering prompt Claude read after its turn ended, so neither reply is lost.
 /// The follow-up's graph directives come after the primary's, and the host
-/// bounds the joined list as one response's.
+/// bounds the joined list as one response's. A question the response already
+/// asks, with the same text and options once trimmed, is not asked again.
 fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentResponse) {
     let AgentResponse {
         answer,
@@ -484,10 +512,29 @@ fn append_follow_up_response(response: &mut AgentResponse, follow_up: AgentRespo
     }
     response.graph_directives.extend(graph_directives);
     response.notes.extend(notes);
-    response.questions.extend(questions);
+    for question in questions {
+        if !response
+            .questions
+            .iter()
+            .any(|asked| is_same_question(asked, &question))
+        {
+            response.questions.push(question);
+        }
+    }
     response
         .review_comment_outcomes
         .extend(review_comment_outcomes);
+}
+
+/// Returns whether two questions ask the same thing: the same text and the
+/// same options in the same order, compared after trimming.
+fn is_same_question(first: &QuestionItem, second: &QuestionItem) -> bool {
+    first.text.trim() == second.text.trim()
+        && first
+            .options
+            .iter()
+            .map(|option| option.trim())
+            .eq(second.options.iter().map(|option| option.trim()))
 }
 
 /// Parses one CLI turn response strictly, falling back to a single

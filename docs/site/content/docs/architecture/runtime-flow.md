@@ -650,7 +650,11 @@ keeps `stream-json` stdin open until the first turn result so it can write more 
 messages. Closing stdin then lets Claude answer every message it read before exiting;
 when that takes follow-up turns, the turn result appends their answers in order and sums
 their usage. A follow-up answer that fails protocol parsing and repair is kept as plain
-text, so it never fails the turn. A completed Codex turn waits briefly for answers to
+text, so it never fails the turn. Claude Code also reports another result when a
+background task notifies it after the turn ended, so the turn result keeps one result
+per input the run read, the latest ones: the last result alone when no prompt was
+steered in. Usage of every result still counts, and a question an earlier kept answer
+already asks is not asked again. A completed Codex turn waits briefly for answers to
 `turn/steer` requests it already sent, so a prompt Codex applied is not reported as
 rejected. A Codex turn retried after a runtime restart or context compaction resends the
 prompts it already accepted.

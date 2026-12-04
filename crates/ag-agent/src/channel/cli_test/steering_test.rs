@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_contracts::{
-    AgentChannel as _, AgentError, AgentRequestKind, TurnEvent, TurnRequest, TurnResult,
+    AgentChannel as _, AgentError, AgentRequestKind, ModelUsage, TurnEvent, TurnRequest, TurnResult,
 };
 use ag_protocol::{
     AgentResponse, GraphDirectiveItem, QuestionItem, TurnPrompt, TurnPromptAttachment,
@@ -17,8 +17,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::support::make_turn_request;
-use crate::agent::MockAgentBackend;
-use crate::channel::cli::{CliAgentChannel, append_follow_up_response};
+use crate::agent::usage::Billing;
+use crate::agent::{MockAgentBackend, ParsedResponse};
+use crate::channel::cli::{CliAgentChannel, append_follow_up_response, kept_turn_contents};
 
 /// Claude stand-in that answers with the second stdin message it reads,
 /// then waits for stdin to close before exiting.
@@ -202,6 +203,214 @@ async fn claude_session_turn_keeps_primary_answer_when_a_follow_up_reply_is_malf
         (2, 2),
         "the follow-up repair process is charged to the turn"
     );
+}
+
+/// Builds one Claude `result` line answering `answer` and asking
+/// `questions`, with usage of `input_tokens` in and one token out.
+fn result_line(answer: &str, questions: &serde_json::Value, input_tokens: u64) -> String {
+    json!({
+        "type": "result",
+        "result": json!({"answer": answer, "questions": questions}).to_string(),
+        "usage": {"input_tokens": input_tokens, "output_tokens": 1},
+    })
+    .to_string()
+}
+
+/// Builds a channel for `kind` whose turn reads `stdin_reads` stdin
+/// messages, prints `lines`, and waits for stdin to close.
+fn printing_channel(kind: AgentKind, stdin_reads: usize, lines: Vec<String>) -> CliAgentChannel {
+    let mut backend = MockAgentBackend::new();
+    backend.expect_build_command().returning(move |_| {
+        let mut command = std::process::Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!(
+                "{}printf '%s\\n' \"$@\"; cat >/dev/null",
+                "IFS= read -r message; ".repeat(stdin_reads)
+            ))
+            .arg("sh")
+            .args(&lines);
+
+        Ok(command)
+    });
+
+    CliAgentChannel::with_backend(Arc::new(backend), kind)
+}
+
+#[tokio::test]
+async fn claude_session_turn_keeps_only_the_last_result_when_nothing_was_steered() {
+    // Arrange
+    let directory = tempdir().expect("temporary folder");
+    let asked = json!([{"text": "Which parser?", "options": ["Strict"]}]);
+    let channel = printing_channel(
+        AgentKind::Claude,
+        0,
+        vec![
+            result_line("first", &asked, 11),
+            result_line("second", &asked, 5),
+            result_line("third", &asked, 3),
+        ],
+    );
+    let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+    // Act
+    let result = finish_turn(turn).await;
+
+    // Assert
+    assert_eq!(result.assistant_message.answer, "third");
+    assert_eq!(
+        result.assistant_message.questions,
+        [QuestionItem::with_options(
+            "Which parser?",
+            vec!["Strict".to_string()]
+        )]
+    );
+    assert_eq!(
+        (result.usage.input_tokens(), result.usage.output_tokens()),
+        (19, 3),
+        "every result's usage counts once, dropped results included"
+    );
+}
+
+#[tokio::test]
+async fn claude_session_turn_keeps_one_result_per_input_when_a_prompt_was_steered() {
+    // Arrange
+    let directory = tempdir().expect("temporary folder");
+    let channel = printing_channel(
+        AgentKind::Claude,
+        2,
+        vec![
+            result_line("first", &json!([{"text": "Dropped?"}]), 11),
+            result_line(
+                "second",
+                &json!([
+                    {"text": "Which parser?", "options": ["Strict", "Lenient"]},
+                    {"text": "Which schema?"},
+                ]),
+                5,
+            ),
+            result_line(
+                "third",
+                &json!([
+                    {"text": "Which schema?"},
+                    {"text": " Which parser?\n", "options": ["Strict ", " Lenient"]},
+                    {"text": "Which parser?", "options": ["Strict"]},
+                ]),
+                3,
+            ),
+        ],
+    );
+    let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+    // Act
+    let steered = channel
+        .steer_turn("session".into(), "focus on the parser".into())
+        .await;
+    let result = finish_turn(turn).await;
+
+    // Assert
+    assert!(steered.is_ok());
+    assert_eq!(result.assistant_message.answer, "second\n\nthird");
+    assert_eq!(
+        result.assistant_message.questions,
+        [
+            QuestionItem::with_options(
+                "Which parser?",
+                vec!["Strict".to_string(), "Lenient".to_string()]
+            ),
+            QuestionItem::new("Which schema?"),
+            QuestionItem::with_options("Which parser?", vec!["Strict".to_string()]),
+        ]
+    );
+    assert_eq!(
+        (result.usage.input_tokens(), result.usage.output_tokens()),
+        (19, 3)
+    );
+}
+
+#[tokio::test]
+async fn other_cli_backends_keep_their_last_message_and_sum_their_usage() {
+    // Arrange
+    let answer = |answer: &str| json!({"answer": answer, "questions": []}).to_string();
+    let codex_lines = ["first", "second"]
+        .into_iter()
+        .flat_map(|text| {
+            [
+                json!({
+                    "type": "item.completed",
+                    "item": {"type": "agent_message", "text": answer(text)},
+                })
+                .to_string(),
+                json!({
+                    "type": "turn.completed",
+                    "usage": {"input_tokens": 7, "output_tokens": 2},
+                })
+                .to_string(),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let antigravity_lines = ["first", "second"]
+        .into_iter()
+        .map(|text| json!({"response": answer(text)}).to_string())
+        .collect::<Vec<_>>();
+    let cases = [
+        (AgentKind::Codex, codex_lines, Some((14, 4))),
+        (AgentKind::Antigravity, antigravity_lines, None),
+    ];
+
+    for (kind, lines, expected_usage) in cases {
+        let directory = tempdir().expect("temporary folder");
+        let channel = printing_channel(kind, 0, lines);
+        let turn = start_turn(&channel, make_turn_request(directory.path().to_path_buf())).await;
+
+        // Act
+        let result = finish_turn(turn).await;
+
+        // Assert
+        assert_eq!(result.assistant_message.answer, "second", "{kind}");
+        if let Some(expected_usage) = expected_usage {
+            assert_eq!(
+                (result.usage.input_tokens(), result.usage.output_tokens()),
+                expected_usage,
+                "{kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn kept_turn_contents_are_the_latest_results_one_per_input() {
+    // Arrange
+    let parsed = |follow_ups: &[&str]| ParsedResponse {
+        billing: Billing::Metered,
+        content: "first".to_string(),
+        follow_up_contents: follow_ups.iter().map(ToString::to_string).collect(),
+        totals: None,
+        usage: ModelUsage::unreported("", 1),
+    };
+    let cases: [(&[&str], usize, &[&str]); 7] = [
+        (&[], 0, &["first"]),
+        (&[], 2, &["first"]),
+        (&["second"], 0, &["second"]),
+        (&["second"], 1, &["first", "second"]),
+        (&["second", "third"], 0, &["third"]),
+        (&["second", "third"], 1, &["second", "third"]),
+        (
+            &["second", "third"],
+            usize::MAX,
+            &["first", "second", "third"],
+        ),
+    ];
+
+    for (follow_ups, delivered_steers, expected) in cases {
+        let parsed = parsed(follow_ups);
+
+        // Act
+        let kept = kept_turn_contents(&parsed, delivered_steers);
+
+        // Assert
+        assert_eq!(kept, expected);
+    }
 }
 
 #[test]
