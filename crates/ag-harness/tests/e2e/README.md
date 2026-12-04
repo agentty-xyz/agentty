@@ -200,10 +200,14 @@ cargo test --locked -p ag-harness --test e2e features:: -- --test-threads=1 --ig
 
 A failure here can be the model's, so read the `detail` before blaming the loop. A model
 that lists tool support may still answer without calling a tool, with a guessed code
-word or with no content at all: `qwen3:4b` did so in about a third of
-`test_local_tool_round_trip` rounds, and `deepseek-r1:32b` in all of them. The cases
-that inject the first tool call, `test_malformed_tool_arguments` and the injected half
-of `test_repeated_tool_calls`, passed every round on `qwen3:4b`. Set
+word or with no content at all. `qwen3:4b` passed ten of ten
+`test_local_tool_round_trip` rounds, while a single reply still came back as reasoning
+alone, with no content and no call, about one time in seven; the loop asks once more
+after such a reply and fails the round with `model returned no response content` only
+when the next one is empty too. `deepseek-r1:32b` answered without a call in every
+round, under an earlier wording of the schema instruction. The cases that inject the
+first tool call, `test_malformed_tool_arguments` and the injected half of
+`test_repeated_tool_calls`, passed every round on `qwen3:4b`. Set
 `AG_HARNESS_EXCHANGE_DIR` to an absolute directory outside the worktree to record the
 requests and responses of a failing round.
 

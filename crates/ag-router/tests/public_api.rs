@@ -787,7 +787,7 @@ async fn openai_compatible_sends_only_portable_fields_without_a_key()
         body["messages"][0]["content"]
             .as_str()
             .is_some_and(|content| content
-                .starts_with("Call the offered tools whenever you need them.")
+                .starts_with("Before you answer, call any offered tool the task needs:")
                 && content.ends_with(&schema_text))
     );
     assert_eq!(
