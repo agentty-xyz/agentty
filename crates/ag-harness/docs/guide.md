@@ -438,8 +438,8 @@ async fn review(
   `Usage::unreported_discarded_responses` and
   `ModelRequestActivity::unreported_responses`, never as zero tokens. What the request's
   other responses reported stays counted and priced, and the cost is a lower bound while
-  that count is not zero. A request that ended with such a response and no other is
-  counted in `Usage::unreported_requests` instead.
+  that count is not zero. A request that ended with such responses and no other adds no
+  tokens and no unreported request, and a `BudgetLedger` is charged its whole estimate.
 - **Runs stream typed events.** `run.into_parts()` returns an `EventStream` (a
   `futures::Stream` of `RunEvent`) and a `RunHandle`. `EventStream::run_id` returns the
   run ID before the run starts. Each event has the run ID, a gap-free `seq`, and a

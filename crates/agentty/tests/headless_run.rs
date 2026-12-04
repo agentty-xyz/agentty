@@ -1224,21 +1224,96 @@ async fn a_response_cut_off_inside_its_stream_is_listed_and_leaves_the_cost_inco
     assert_eq!(turn[1]["discarded_responses"], json!([]), "{summary}");
     assert_eq!(turn[1]["tokens"]["input"], 30, "{summary}");
     assert_eq!(summary["cost"]["incomplete"], true, "{summary}");
-    // The stopped request counts once beside the request that titled the
-    // session, whose mocked answer reports no usage either.
-    assert_eq!(summary["cost"]["unreported_requests"], 2, "{summary}");
-    // A turn with a request of unknown charge has no charge of its own, and
-    // nothing else was priced.
+    // The stopped response adds no unreported request: only the request
+    // that titled the session, whose mocked answer reports no usage, is.
+    assert_eq!(summary["cost"]["unreported_requests"], 1, "{summary}");
+    // The answered request keeps its known charge in the total.
+    let answered_cost = turn[1]["cost_micro_usd"]
+        .as_u64()
+        .ok_or("the answered request should be priced")?;
+    assert!(answered_cost > 0, "{summary}");
     assert_eq!(
-        summary["cost"]["charge_micro_usd"],
-        Value::Null,
+        summary["cost"]["charge_micro_usd"], answered_cost,
         "{summary}"
     );
-    assert!(
-        turn[1]["cost_micro_usd"]
-            .as_u64()
-            .is_some_and(|cost| cost > 0)
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_request_answered_after_a_failed_stream_keeps_its_charge_in_the_total() -> TestResult {
+    // Arrange: the first response streams some text and then fails inside
+    // its stream without usage, so the request is sent again and answered.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    let partial = json!({"choices": [{"index": 0, "delta": {"content": "Partial"}}]});
+    let failure = json!({"choices": [],
+        "error": {"code": 504, "message": "Upstream idle timeout exceeded"}});
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Fail once"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            format!("data: {partial}\n\ndata: {failure}\n\n"),
+            "text/event-stream",
+        ))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Fail once",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert: the request keeps its tokens and cost beside the discarded
+    // response, and the total is the sum of the requests' costs, marked as
+    // a lower bound.
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    let summary = summary(&json_out)?;
+    let requests = summary["requests"].as_array().expect("requests");
+    assert_eq!(requests.len(), 1, "{summary}");
+    assert_eq!(requests[0]["attempts"], 2, "{summary}");
+    assert_eq!(requests[0]["tokens"]["input"], 30, "{summary}");
+    assert_eq!(requests[0]["unreported_responses"], 1, "{summary}");
+    assert_eq!(
+        requests[0]["discarded_responses"],
+        json!([{
+            "cache_read": null,
+            "cache_write": null,
+            "input": null,
+            "output": null,
+            "output_chars": 7,
+            "reasoning": null
+        }]),
+        "{summary}"
+    );
+    let per_request: u64 = requests
+        .iter()
+        .filter_map(|request| request["cost_micro_usd"].as_u64())
+        .sum();
+    assert!(per_request > 0, "{summary}");
+    assert_eq!(
+        summary["cost"]["charge_micro_usd"], per_request,
+        "{summary}"
+    );
+    assert_eq!(summary["cost"]["incomplete"], true, "{summary}");
+    assert_eq!(summary["cost"]["unreported_requests"], 1, "{summary}");
+    assert_eq!(summary["tokens"]["input"], 30, "{summary}");
 
     Ok(())
 }

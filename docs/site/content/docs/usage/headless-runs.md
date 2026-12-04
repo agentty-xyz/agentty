@@ -140,15 +140,15 @@ output and reported no usage is not listed.
 A provider may charge for a response that reported no usage, so `cost_micro_usd` is a
 lower bound while `unreported_responses` is not `0`. What the request's other responses
 reported stays counted and priced: a request answered with usage after a cut-off
-response keeps its tokens and cost.
+response keeps its tokens and cost, and a request whose only response was cut off leaves
+the cost of the turn's other requests in the total.
 
 In the run's `cost`, `unreported_requests` counts the requests, of turns and of other
-work such as titles, whose answer reported no usage or that ended without one. Each
-counts once, however many of its responses went unreported, and its charge is in no
-figure. `incomplete` is `true` when the figures are lower bounds because usage went
-unreported: `unreported_requests` is not `0`, or a listed request has an unreported
-response. Work without a price does not set it; `charge_micro_usd` is `null` when
-nothing was priced.
+work such as titles, whose answer reported no usage. Each counts once, a discarded
+response without usage adds none, and its charge is in no figure. `incomplete` is `true`
+when the figures are lower bounds because usage went unreported: `unreported_requests`
+is not `0`, or a listed request has an unreported response. Work without a price does
+not set it; `charge_micro_usd` is `null` when nothing was priced.
 
 `attempts` counts every retry: after a connection failure, after a rate limit or another
 retried status, and after a response that failed mid-stream. `time_to_first_output_ms`

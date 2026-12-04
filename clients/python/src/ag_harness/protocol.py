@@ -1163,12 +1163,11 @@ class Usage(TypedDict):
     """
 
     unreported_discarded_responses: NotRequired[int]
-    """Discarded responses that reported no usage, to requests another
-    response of which is counted: while it is not zero, the token totals
-    and the cost of this usage are lower bounds. A request that ended
-    with such a response and no other is counted in
-    `unreported_requests` instead. Zero in usage recorded before this
-    count existed.
+    """Discarded responses that reported no usage: while it is not zero,
+    the token totals and the cost of this usage are lower bounds. Such a
+    response adds no tokens and no unreported request, also when no
+    other response to its request reported usage. Zero in usage recorded
+    before this count existed.
     """
 
 

@@ -452,23 +452,26 @@ fn a_discarded_response_without_usage_counts_as_unreported_never_as_zero() {
     let totals = UsageTotals::from_turns(&[Some(TurnUsage { cost, usage: total })]);
 
     // Assert: the answered request stays reported and priced, with its
-    // cut-off response counted apart; only the request that ended without
-    // any usage is unreported.
+    // cut-off response counted apart, and the request that ended without
+    // any usage adds only its cut-off response.
     assert_eq!(unreported, [1, 1, 0]);
+    let ended = Usage::from_completion(requests[1].completion());
+    assert!(ended.is_only_unreported_discarded());
     let retried = Usage::from_completion(requests[0].completion());
     assert_eq!((retried.input, retried.output), (1_000, 100));
     assert_eq!(retried.unreported_requests, 0);
     assert_eq!(retried.reasoning_unreported_requests, 0);
     assert_eq!(retried.unreported_discarded_responses, 1);
+    assert!(!retried.is_only_unreported_discarded());
     assert_eq!(requests[0].cost().map(|cost| cost.micro_usd), Some(1_200));
     assert_eq!((total.input, total.output), (2_000, 200));
-    assert_eq!(total.unreported_requests, 1);
-    assert_eq!(total.reasoning_unreported_requests, 1);
-    assert_eq!(total.unreported_discarded_responses, 1);
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.reasoning_unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 2);
     assert_eq!(requests[1].cost().map(|cost| cost.micro_usd), Some(0));
     assert_eq!(cost.map(|cost| cost.micro_usd), Some(2_400));
     assert_eq!(totals.cost, cost);
-    assert_eq!(totals.usage.unreported_discarded_responses, 1);
+    assert_eq!(totals.usage.unreported_discarded_responses, 2);
 }
 
 #[test]
@@ -498,10 +501,14 @@ fn a_request_without_an_answer_counts_its_discarded_responses_alone() {
     let silent_answer = counts("stop", vec![cut_off]);
 
     // Assert: what one response reported stays known beside the cut-off
-    // one; without any, the last response stands for the request's own.
+    // one; without any, the request adds only its cut-off responses. An
+    // answer without usage is an unreported request beside them.
     assert_eq!(partly_reported, (30, 0, 1, 1));
-    assert_eq!(never_reported, (0, 1, 1, 2));
+    assert_eq!(never_reported, (0, 0, 2, 2));
     assert_eq!(silent_answer, (0, 1, 1, 2));
+    let unreported_answer = CompletionMetadata::new("stop").with_discarded_responses(vec![cut_off]);
+    assert!(!Usage::from_completion(Some(&unreported_answer)).is_only_unreported_discarded());
+    assert!(!Usage::default().is_only_unreported_discarded());
 }
 
 #[test]

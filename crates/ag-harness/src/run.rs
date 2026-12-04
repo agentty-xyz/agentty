@@ -606,12 +606,11 @@ pub struct Usage {
     /// existed.
     #[serde(default)]
     pub reasoning_unreported_requests: u32,
-    /// Discarded responses that reported no usage, to requests another
-    /// response of which is counted: while it is not zero, the token totals
-    /// and the cost of this usage are lower bounds. A request that ended
-    /// with such a response and no other is counted in
-    /// `unreported_requests` instead. Zero in usage recorded before this
-    /// count existed.
+    /// Discarded responses that reported no usage: while it is not zero,
+    /// the token totals and the cost of this usage are lower bounds. Such a
+    /// response adds no tokens and no unreported request, also when no
+    /// other response to its request reported usage. Zero in usage recorded
+    /// before this count existed.
     #[serde(default)]
     pub unreported_discarded_responses: u32,
 }
@@ -640,8 +639,8 @@ impl Usage {
     /// adds to [`Self::unreported_discarded_responses`], so what the others
     /// reported stays known. A request that failed in the end without a
     /// response of its own, whose metadata exists for its discarded
-    /// responses alone, counts just those; when none of them reported
-    /// usage, the last stands for the request's unreported response.
+    /// responses alone, counts just those: when none of them reported usage
+    /// it adds no request and no tokens, only those responses.
     pub(crate) fn from_completion(completion: Option<&CompletionMetadata>) -> Self {
         let answered = completion.and_then(CompletionMetadata::usage);
         let discarded = completion.map_or_else(Vec::new, CompletionMetadata::discarded_responses);
@@ -654,11 +653,7 @@ impl Usage {
             && !discarded.is_empty()
             && completion
                 .is_some_and(|completion| completion.finish_reason() == STREAM_FAILURE_REASON);
-        let (own, unknown) = match (failed_unanswered, reported.is_empty()) {
-            (true, false) => (None, unknown),
-            (true, true) => (Some(Self::from_request(None)), unknown - 1),
-            (false, _) => (Some(Self::from_request(answered)), unknown),
-        };
+        let own = (!failed_unanswered).then(|| Self::from_request(answered));
         let usage = reported
             .iter()
             .map(|usage| Self::from_request(Some(usage)))
@@ -680,6 +675,16 @@ impl Usage {
         usage
             .unreported_requests
             .saturating_add(usage.unreported_discarded_responses)
+    }
+
+    /// Returns whether this usage of one request holds nothing but
+    /// discarded responses without usage: no response to it reported any,
+    /// so what its provider charged is unknown.
+    pub(crate) fn is_only_unreported_discarded(&self) -> bool {
+        self.unreported_discarded_responses > 0
+            && self.unreported_requests == 0
+            && self.input == 0
+            && self.output == 0
     }
 
     /// Adds `other` to these counts, saturating; `cache_write` stays known

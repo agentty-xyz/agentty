@@ -265,15 +265,14 @@ pub struct CostSummary {
     pub charge_micro_usd: Option<u64>,
     /// Whether the figures are lower bounds because some usage went
     /// unreported: a request counted in `unreported_requests`, a discarded
-    /// response without usage to a request that was answered, or work
-    /// recorded before usage was detailed. Work that had no price does not
-    /// set it; `charge_micro_usd` is `None` when nothing was priced.
+    /// response without usage, such as one cut off inside its stream, or
+    /// work recorded before usage was detailed. Work that had no price does
+    /// not set it; `charge_micro_usd` is `None` when nothing was priced.
     pub incomplete: bool,
     /// Model requests whose backend reported no input or output tokens for
-    /// their answer, or that ended without one, such as a request whose
-    /// only response was cut off inside its stream. Each counts once,
-    /// however many of its responses went unreported. Their charge is
-    /// unknown, not zero, and is in no figure.
+    /// their answer. Each counts once, and a discarded response without
+    /// usage adds none. Their charge is unknown, not zero, and is in no
+    /// figure.
     pub unreported_requests: u64,
     /// Whether a figure is an upper bound because some cache reads were
     /// priced at the input price.

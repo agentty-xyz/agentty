@@ -679,7 +679,8 @@ async fn a_response_stopped_for_repeating_itself_is_reported_with_unknown_usage(
     assert_eq!(reported[1].unreported_responses(), 0);
     let total = Usage::from_report(outcome.report());
     assert_eq!((total.input, total.output), (40, 7));
-    assert_eq!(total.unreported_requests, 1);
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 1);
 }
 
 #[tokio::test]
@@ -714,7 +715,9 @@ async fn a_response_cut_off_after_its_output_started_fails_the_turn_and_is_repor
             .map(CompletionMetadata::discarded_responses),
         Some(vec![DiscardedResponse::new(None, Some(12))])
     );
-    assert_eq!(Usage::from_report(&report).unreported_requests, 1);
+    let total = Usage::from_report(&report);
+    assert_eq!(total.unreported_requests, 0);
+    assert_eq!(total.unreported_discarded_responses, 1);
 }
 
 /// Returns an empty response the provider answered with `usage`.

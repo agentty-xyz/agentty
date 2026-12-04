@@ -138,14 +138,34 @@ fn a_request_answered_after_a_cut_off_response_keeps_its_cost_and_details() {
         }
     }))
     .expect("run event");
+    // A request whose only response was cut off, as the harness reports
+    // it: no tokens, a zero cost, and the cut-off response.
+    let cut_off: RunEventKind = serde_json::from_value(json!({
+        "type": "model_request_completed",
+        "cost": {"micro_usd": 0, "pricing": "built_in"},
+        "model": null,
+        "usage": {
+            "input": 0,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 0,
+            "unreported_discarded_responses": 1
+        }
+    }))
+    .expect("run event");
     let mut meter = meter(key);
 
     // Act
     meter.observe(&resent);
+    let folded_cut_off = meter.observe(&cut_off).is_some();
     meter.observe(&request(&Value::Null, &cost, 400_000, 0));
     let usage = meter.finish();
 
-    // Assert
+    // Assert: the cut-off request folds nothing, so the turn's cost stays
+    // the sum of its other requests' costs.
+    assert!(!folded_cut_off);
     let per_request = cost["micro_usd"].as_u64().expect("request cost");
     assert_eq!(
         usage.models,
