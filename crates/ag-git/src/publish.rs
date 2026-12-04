@@ -443,7 +443,7 @@ async fn tracks_lfs_files_with_environment(
         .prefix("agentty-attributes-")
         .tempdir()?;
     let no_attributes = directory.path().join("no-attributes");
-    std::fs::write(&no_attributes, "")?;
+    tokio::fs::write(&no_attributes, "").await?;
     let quoted = no_attributes
         .to_string_lossy()
         .replace('\\', "\\\\")
