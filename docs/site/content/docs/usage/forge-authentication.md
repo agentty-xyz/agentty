@@ -98,9 +98,11 @@ address later does not move them, and node branches wait while the session's `or
 names another address. A local path inside the project or among the sessions' worktrees,
 where other sessions' agents write, is not recorded. A session with no record reads
 `origin` at its first push and refuses an address on your machine at that point, a local
-path or an SSH address on `localhost`, because a push to a repository on your machine
-runs its hooks there. A branch published to a remote other than `origin` is not pushed
-again.
+path or an SSH address on `localhost` or on a loopback or unspecified IP address in any
+spelling, such as `127.1`, `0x7f.1`, or `::ffff:127.0.0.1`, because a push to a
+repository on your machine runs its hooks there. Agentty does not resolve host names, so
+a name that only resolves to loopback is not recognized. A branch published to a remote
+other than `origin` is not pushed again.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that
@@ -114,7 +116,7 @@ the same name from the fetch address and pushes to the branch of the same name a
 push address. A `pushRemote` or `remote.pushDefault` does not apply. A branch tracking a
 branch of another name on `origin` is neither pulled nor pushed, and one tracking
 another remote keeps its upstream. An `origin` on your machine, a local path or an SSH
-address on `localhost`, is refused for them, since a push there runs that repository's
-hooks. Agents in the sessions' worktrees share the project's configuration and can
-change `origin`'s address, so check it with `git remote -v` before syncing when a
-session touched it.
+address on `localhost` or a loopback IP address, is refused for them, since a push there
+runs that repository's hooks. Agents in the sessions' worktrees share the project's
+configuration and can change `origin`'s address, so check it with `git remote -v` before
+syncing when a session touched it.
