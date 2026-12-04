@@ -549,12 +549,13 @@ async fn run_application<Output>(
     // right after the user quits: keep the exchanges recorded until then.
     ag_worker::flush_exchange_recordings().await;
     if let Some(telemetry) = telemetry {
-        let warnings = telemetry.shutdown().await;
-        if warnings > 0 {
+        let failures = telemetry.failures();
+        telemetry.shutdown().await;
+        if let Some(summary) = failures.summary() {
             let _ = writeln!(
                 io::stderr().lock(),
-                "OTLP export reported {warnings} warnings or failures; some traces or usage \
-                 events may be missing."
+                "OTLP export failed: {summary}; some traces, metrics, or usage events may be \
+                 missing."
             );
         }
     }
