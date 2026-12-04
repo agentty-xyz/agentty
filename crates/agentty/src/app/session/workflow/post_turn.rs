@@ -592,9 +592,57 @@ async fn append_turn_summary(context: &PostTurnContext, activity: &super::activi
     }
 }
 
+/// Returns whether the newest assistant answer `transcript` holds is
+/// `message`, whatever spacing either ends with.
+///
+/// A Harness turn sent again under its host request ID is answered from the
+/// harness's record, and returns no report, as the turn's report was stored
+/// when it ran. When the earlier execution failed only after it appended
+/// the answer, the transcript already ends its answers with it.
+fn is_latest_answer(transcript: &Mutex<SessionTranscript>, message: &str) -> bool {
+    transcript.lock().is_ok_and(|transcript| {
+        transcript
+            .messages()
+            .iter()
+            .rev()
+            .find(|stored| stored.kind == SessionMessageKind::AssistantAnswer)
+            .is_some_and(|stored| stored.content.trim() == message.trim())
+    })
+}
+
+/// Appends the answer of `assistant_message` to the session transcript,
+/// unless the turn was `answered_from_record` and the transcript already ends
+/// its answers with it.
+async fn append_answer(
+    context: &PostTurnContext,
+    assistant_message: &AgentResponse,
+    answered_from_record: bool,
+) {
+    let message = build_assistant_message_content(assistant_message).filter(|message| {
+        !(answered_from_record && is_latest_answer(&context.transcript, message))
+    });
+    if let Some(message) = message {
+        SessionTaskService::append_session_transcript_message(
+            &context.transcript,
+            &context.db,
+            &context.app_event_tx,
+            &context.session_update_versions,
+            &context.session_id,
+            SessionTranscriptMessageAppend {
+                kind: SessionMessageKind::AssistantAnswer,
+                raw_content: message.as_str(),
+            },
+        )
+        .await;
+    }
+}
+
 /// Persists the successful turn payload, emits the reducer projection, and,
 /// unless `branch_effects` withholds them, runs the auto-commit workflow with
 /// the project's fast-model default before returning the next session status.
+///
+/// A Harness turn answered from its record adds its answer to the transcript
+/// only when the transcript does not already end its answers with it.
 async fn apply_successful_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
@@ -611,20 +659,9 @@ async fn apply_successful_turn_result(
     } = result;
 
     append_turn_summary(context, activity).await;
-    if let Some(message) = build_assistant_message_content(&assistant_message) {
-        SessionTaskService::append_session_transcript_message(
-            &context.transcript,
-            &context.db,
-            &context.app_event_tx,
-            &context.session_update_versions,
-            &context.session_id,
-            SessionTranscriptMessageAppend {
-                kind: SessionMessageKind::AssistantAnswer,
-                raw_content: message.as_str(),
-            },
-        )
-        .await;
-    }
+    let answered_from_record =
+        turn_metadata.session_agent.kind() == AgentKind::Harness && harness_report.is_none();
+    append_answer(context, &assistant_message, answered_from_record).await;
     activity.clear_live(&context.app_event_tx, &context.session_id);
     let (orchestrator, pending_directive_batch) =
         check_orchestrator_directives(context, &turn_metadata, &assistant_message).await;

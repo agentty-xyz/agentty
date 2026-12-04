@@ -376,9 +376,10 @@ executed mutating requests are never replayed.
 `SessionRunClient` names each session turn an operation submits with the operation's ID
 and the turn's position in it. A failed or canceled operation with a stable ID can be
 claimed again, and then submits its turns under the same names. A native Harness session
-answers a name it holds a finished turn for with the recorded answer, without another
-model request; a turn that failed, was interrupted, or changed runs again. Other
-backends ignore the name.
+answers a name with the recorded answer, without another model request, while the turn
+it recorded under it is still the session's newest; a turn that failed, was interrupted,
+or changed, and any turn the session has moved on from, runs again. Other backends
+ignore the name.
 
 ### Status Transition Rules
 

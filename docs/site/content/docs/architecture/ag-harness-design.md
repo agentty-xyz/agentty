@@ -642,10 +642,17 @@ sessions start on a harness model only once its provider is configured.
 - Each session turn runs under a host request ID: the ID of the Agentty operation that
   submits it and the turn's position in that operation, which the run worker assigns. A
   turn sent again under the same ID, as when a failed or canceled operation is claimed
-  again after its reply was lost, gets the recorded answer with no model request and no
-  usage. An ID whose turn failed, was interrupted, or recorded a different request runs
-  as the operation's next attempt, under the ID with the attempt's number. Utility runs
-  keep no session and carry no ID.
+  again after its reply was lost, gets the recorded answer with no model request, no
+  usage, and no report, and Agentty adds the answer to its transcript only when it is
+  not there yet. The record answers only while its turn is the session's newest: once
+  the session ran another turn, the turn sent again asks the model. An ID whose turn
+  failed, was interrupted, or recorded a different request also runs as the operation's
+  next attempt, under the ID with the attempt's number. Two cases count as a different
+  request and so ask the model again: the recorded request names every variable its
+  commands receive, so a host restarted from a shell that exports one more or one fewer
+  variable no longer matches it; and a turn that carried the full session contract is
+  sent again without it once Agentty stored that turn's conversation marker. Utility
+  runs keep no session and carry no ID.
 - Deterministic `FeatureTest` coverage uses a scripted provider.
 
 ## Next iterations

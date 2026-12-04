@@ -24,6 +24,7 @@ use ag_contracts::{
     SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
 };
 use ag_harness::provider::{RunningModel, chatgpt_is_signed_in};
+use ag_harness::recovery::HostTurnStatus;
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
@@ -202,7 +203,7 @@ async fn run_session_turn(
     let input_digest = input_digest(&input);
     let offers_bash = options.offers_bash();
     charge_run(req.provider_call_budget.as_ref())?;
-    let (usage, outcome) = NamedRun {
+    let (usage, outcome, recorded) = NamedRun {
         active,
         events: &events,
         host_request_id: host_request_id.as_deref(),
@@ -238,13 +239,23 @@ async fn run_session_turn(
         Some(session_id)
     };
 
+    // The host stored the report of a recorded turn when that turn ran, so
+    // a turn answered from its record carries none to store again.
     Ok(TurnResult {
         assistant_message,
         context_reset: false,
-        harness_report: serde_json::to_string(&outcome.report).ok(),
+        harness_report: unstored_report(recorded, &outcome.report),
         provider_conversation_id,
         usage,
     })
+}
+
+/// Returns the serialized `report` of a turn this call ran, or `None` for a
+/// turn answered from its record, when `recorded`.
+fn unstored_report(recorded: bool, report: &TurnReport) -> Option<String> {
+    (!recorded)
+        .then(|| serde_json::to_string(report).ok())
+        .flatten()
 }
 
 /// One session turn's run request, with the name its host gave the turn.
@@ -260,9 +271,14 @@ struct NamedRun<'a> {
 impl NamedRun<'_> {
     /// Runs the request under the turn's host request ID, registers the run
     /// as its session's started turn, and returns its usage, on a meter
-    /// from `meter`, with its settled outcome. An ID that names an earlier
-    /// attempt, which the harness refuses before it runs anything, makes
-    /// the request run again under the next attempt's ID.
+    /// from `meter`, with its settled outcome and whether that outcome is
+    /// one the session recorded earlier instead of one this call ran.
+    ///
+    /// An ID answers from its record only while the recorded turn is the
+    /// session's newest: once the session moved on, the old answer would
+    /// follow a conversation its model never saw. Such an ID, and one the
+    /// harness refuses before it runs anything because it names an earlier
+    /// attempt, makes the request run under the next attempt's ID.
     ///
     /// # Errors
     /// Returns the cleanup that failed, or [`NativeTurnError::Stopped`]
@@ -270,11 +286,20 @@ impl NamedRun<'_> {
     async fn settle(
         self,
         meter: impl Fn() -> UsageMeter,
-    ) -> Result<(TurnUsage, RunOutcome), NativeTurnError> {
+    ) -> Result<(TurnUsage, RunOutcome, bool), NativeTurnError> {
         let mut attempt = 0;
         loop {
             let host_id = attempt_host_id(self.host_request_id, attempt);
             let named = host_id.is_some();
+            let recorded = match &host_id {
+                Some(host_id) => self.recorded(host_id).await,
+                None => Recorded::Unfinished,
+            };
+            if recorded == Recorded::Superseded {
+                attempt += 1;
+
+                continue;
+            }
             let request = match host_id {
                 Some(host_id) => self.request.clone().host_id(host_id),
                 None => self.request.clone(),
@@ -294,11 +319,46 @@ impl NamedRun<'_> {
             // its outcome first.
             let outcome = outcome.ok_or(NativeTurnError::Stopped)?;
             if !(named && names_an_earlier_attempt(&outcome.result)) {
-                return Ok((usage, outcome));
+                return Ok((usage, outcome, recorded == Recorded::Newest));
             }
             attempt += 1;
         }
     }
+
+    /// Returns what the session recorded under `host_id`. A record or a
+    /// transcript that cannot be read counts as no answer to give, so the
+    /// request runs.
+    async fn recorded(&self, host_id: &str) -> Recorded {
+        let Ok(Some(record)) = self.session.recover(host_id).await else {
+            return Recorded::Unfinished;
+        };
+        if !matches!(record.status, HostTurnStatus::Completed(_)) {
+            return Recorded::Unfinished;
+        }
+        let newest = self.session.transcript(TurnRange::Last(1)).await;
+        let newest = newest
+            .ok()
+            .and_then(|turns| turns.last().map(|turn| turn.turn.get()));
+
+        if newest == u64::try_from(record.turn_position).ok() {
+            Recorded::Newest
+        } else {
+            Recorded::Superseded
+        }
+    }
+}
+
+/// What a session recorded under one host request ID.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Recorded {
+    /// A finished turn that is still the session's newest, whose outcome
+    /// answers the same request sent again.
+    Newest,
+    /// A finished turn the session has run other turns since.
+    Superseded,
+    /// No finished turn: nothing, or a turn that is running or stopped,
+    /// which the harness judges when the request runs.
+    Unfinished,
 }
 
 /// Returns the harness host request ID under which `attempt` runs the turn
