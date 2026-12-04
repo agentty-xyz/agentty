@@ -208,27 +208,34 @@ fn resolved_on_disk(path: &Path) -> PathBuf {
 /// unspecified in any spelling the resolver reads, such as `127.1`,
 /// `0x7f.1`, `2130706433`, or `::ffff:127.0.0.1`.
 ///
+/// A host with a `/` is refused too: no host name has one, and an SSH client
+/// reads a host that starts with `ssh://` as an address of its own. An IPv6
+/// address on the loopback interface's zone is this machine as well.
+///
 /// A name that only resolves to loopback, such as one under a wildcard DNS
-/// service, is not recognized: the host does not resolve names here, since
-/// the address it would check is not the one SSH resolves later.
+/// service, and an address of one of the machine's other network interfaces
+/// are not recognized: the host does not resolve names or list interfaces
+/// here, since the address it would check is not the one SSH resolves later.
 fn is_loopback_host(url: &str) -> bool {
     let host = host_of(url).to_ascii_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host);
 
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") {
+    if host.is_empty() || host.contains('/') || host == "localhost" || host.ends_with(".localhost")
+    {
         return true;
     }
     if host.contains(':') {
-        let address = host
-            .split_once('%')
-            .map_or(host, |(address, _zone)| address);
+        let (address, zone) = host.split_once('%').unwrap_or((host, ""));
+        if zone == "1" || zone.starts_with("lo") {
+            return true;
+        }
 
         return lenient_ipv6(address)
             .parse::<Ipv6Addr>()
             .is_ok_and(|address| address.is_loopback() || is_this_machine_ipv4(address.to_ipv4()));
     }
 
-    is_this_machine_ipv4(inet_aton(host))
+    is_this_machine_ipv4(inet_aton(host)) || is_this_machine_ipv4(decimal_quad(host))
 }
 
 /// Whether `address`, if there is one, is the unspecified address or in
@@ -372,6 +379,22 @@ fn lenient_ipv6(address: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// `host` as the macOS resolver reads a dotted quad of four decimal numbers
+/// with leading zeros, such as `0127.0.0.1`, where `inet_aton` reads octal.
+fn decimal_quad(host: &str) -> Option<Ipv4Addr> {
+    let octets = host
+        .split('.')
+        .map(|part| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| part.parse::<u8>().ok())
+                .flatten()
+        })
+        .collect::<Option<Vec<u8>>>()?;
+
+    <[u8; 4]>::try_from(octets).ok().map(Ipv4Addr::from)
 }
 
 /// `host` as `inet_aton` reads an IPv4 address: one to four parts joined by

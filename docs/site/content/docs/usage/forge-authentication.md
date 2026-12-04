@@ -100,9 +100,10 @@ where other sessions' agents write, is not recorded. A session with no record re
 `origin` at its first push and refuses an address on your machine at that point, a local
 path or an SSH address on `localhost` or on a loopback or unspecified IP address in any
 spelling, such as `127.1`, `0x7f.1`, or `::ffff:127.0.0.1`, because a push to a
-repository on your machine runs its hooks there. Agentty does not resolve host names, so
-a name that only resolves to loopback is not recognized. A branch published to a remote
-other than `origin` is not pushed again.
+repository on your machine runs its hooks there. Agentty does not resolve host names or
+list interfaces, so a name that only resolves to loopback, or the address of another of
+your network interfaces, is not recognized. A branch published to a remote other than
+`origin` is not pushed again.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that

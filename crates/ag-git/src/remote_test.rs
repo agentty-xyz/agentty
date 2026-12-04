@@ -227,6 +227,17 @@ fn every_spelling_of_this_machine_reaches_this_machine() {
         "ssh://[::ffff:000.000.000.000]/r.git",
         "ssh://[::00001]/r.git",
         "ssh://[0:0:0:0:0:0:0:00001]/r.git",
+        "ssh://0127.0.0.1/r.git",
+        "ssh://git@00127.0.0.1:22/r.git",
+        "git@0127.0.0.1:o/r.git",
+        "ssh://127.00.00.001/r.git",
+        // The loopback interface's own link-local address.
+        "ssh://[fe80::1%25lo0]/r.git",
+        "ssh://[fe80::1%251]/r.git",
+        "https://[fe80::1%25lo0]/r.git",
+        // A host the SSH client reads as an address of its own.
+        "ssh://[ssh://127.0.0.1:22/x]/r.git",
+        "ssh://[ssh://example.com/x]/r.git",
     ];
 
     // Act, Assert
@@ -261,6 +272,12 @@ fn other_hosts_do_not_reach_this_machine() {
         "ssh://127.0.0.1:x/r.git",
         "ssh://127.0.0.1:65536/r.git",
         "ssh://127.0.0.1:-5/r.git",
+        "ssh://010.0.0.1/r.git",
+        "ssh://0300.0.0.1/r.git",
+        "ssh://256.0.0.1/r.git",
+        "ssh://+1.0.0.1/r.git",
+        "https://127.example.com/r.git",
+        "ssh://[fe80::1%25en0]/r.git",
         "ssh://127.0.0.1:+/r.git",
         "https://[2001:db8::1]:8443/r.git",
         "ssh://127.0.0.1:22:33/r.git",
