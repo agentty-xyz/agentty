@@ -172,6 +172,11 @@ session to review and keeps its changes; `Merge` asks before it merges the sessi
 its base branch, and names that branch and the changed lines. `Merge` is off for a
 session with a pull request, which merges on the forge.
 
+A device cannot confirm a project's remote: while a session's remote is unconfirmed, its
+publish and merge are refused with a message that asks you to confirm in the terminal;
+see
+[Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
+
 When this Agentty lets devices publish, `Publish` sits beside `Merge`, or in the `⋯`
 sheet on a phone, while the session is in review or works. It asks first and names the
 remote branch: the one the session was published to before, or the session branch the

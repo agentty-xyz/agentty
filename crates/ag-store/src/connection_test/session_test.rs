@@ -394,15 +394,15 @@ async fn test_record_session_remote_keeps_the_first_record() {
 
     // Act
     let first = sessions
-        .record_session_remote("session-a", &recorded)
+        .record_session_remote("session-a", &recorded, None)
         .await
         .expect("failed to record");
     let second = sessions
-        .record_session_remote("session-a", &other)
+        .record_session_remote("session-a", &other, None)
         .await
         .expect("failed to record");
     let missing = sessions
-        .record_session_remote("session-b", &recorded)
+        .record_session_remote("session-b", &recorded, None)
         .await
         .expect("failed to record");
 
@@ -444,11 +444,11 @@ async fn test_record_session_remote_unavailable_is_kept_until_a_remote_is_record
         .await
         .expect("failed to record");
     sessions
-        .record_session_remote("session-a", &recorded)
+        .record_session_remote("session-a", &recorded, None)
         .await
         .expect("failed to record");
     sessions
-        .record_session_remote("session-b", &recorded)
+        .record_session_remote("session-b", &recorded, None)
         .await
         .expect("failed to record");
     sessions

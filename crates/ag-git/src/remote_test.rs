@@ -375,3 +375,28 @@ fn a_local_path_under_a_root_is_found_through_parents_and_links() {
         remote(Path::new("project/planted.git")).has_local_path_under(&[Path::new("./project")])
     );
 }
+
+#[test]
+fn a_displayed_address_hides_credentials_and_control_characters() {
+    // Arrange
+    let long = format!("https://example.com/{}.git", "a".repeat(400));
+
+    // Act
+    let shown = [
+        RemoteAddresses::display_address("https://user:token@example.com/r.git"),
+        RemoteAddresses::display_address("ssh://git@example.com/r.git"),
+        RemoteAddresses::display_address("/srv/\u{1b}[2Jr\n.git"),
+        RemoteAddresses::display_address(&long),
+        RemoteAddresses::display_address("https://example.com/\u{202e}gpj.\u{200b}r\u{feff}.git"),
+    ];
+
+    // Assert
+    assert_eq!(shown[0], "https://<redacted>@example.com/r.git");
+    assert_eq!(shown[1], "ssh://git@example.com/r.git");
+    assert_eq!(shown[2], "/srv/\\u{1b}[2Jr\\u{a}.git");
+    assert_eq!(shown[3], long);
+    assert_eq!(
+        shown[4],
+        "https://example.com/\\u{202e}gpj.\\u{200b}r\\u{feff}.git"
+    );
+}

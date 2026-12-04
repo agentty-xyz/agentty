@@ -339,6 +339,9 @@ pub enum NodePublishProblem {
     /// The host recorded no remote when the session started, and never
     /// takes one from the repository's configuration later.
     RemoteNotRecorded,
+    /// The user has not confirmed the remote the host recorded when the
+    /// session started, so nothing is pushed to it.
+    RemoteNotConfirmed,
     /// The remote pushes to another URL than it is read from.
     PushUrlDiffers,
     /// The remote has several URLs.
@@ -384,6 +387,9 @@ impl NodePublishProblem {
             Self::RemoteNotRecorded => format!(
                 "Agentty did not record the remote `{remote_name}` when the session started"
             ),
+            Self::RemoteNotConfirmed => {
+                format!("the remote `{remote_name}` is not confirmed yet; confirm the remote first")
+            }
             Self::PushUrlDiffers => {
                 format!("the remote `{remote_name}` pushes to another URL than it is read from")
             }

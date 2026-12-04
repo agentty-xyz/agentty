@@ -632,14 +632,61 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
     /// recorded them.
     async fn load_session_remote(&self, id: &str) -> Result<Option<SessionRemote>, DbError>;
 
+    /// Loads when the remote addresses recorded for the session were
+    /// confirmed, in Unix seconds. `None` means they are unconfirmed, or
+    /// that none are recorded.
+    async fn load_session_remote_confirmed_at(&self, id: &str) -> Result<Option<i64>, DbError>;
+
     /// Records `remote` as the session's remote addresses unless they are
-    /// recorded already, and returns the ones the session holds afterwards:
-    /// the first record stands.
+    /// recorded already, confirmed at `confirmed_at` when it is given, and
+    /// returns the addresses the session holds afterwards: the first record
+    /// stands.
     async fn record_session_remote(
         &self,
         id: &str,
         remote: &SessionRemote,
+        confirmed_at: Option<i64>,
     ) -> Result<Option<SessionRemote>, DbError>;
+
+    /// Confirms the session's recorded remote addresses at `confirmed_at`
+    /// only while they still equal `expected`. Returns whether it did.
+    async fn confirm_session_remote(
+        &self,
+        id: &str,
+        expected: &SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError>;
+
+    /// Makes `shown` the confirmed remote of the session's project, at
+    /// `confirmed_at`, and confirms it for the session, only while the
+    /// session's recorded addresses still equal `shown`. Returns whether it
+    /// did. In the same transaction, the project's other sessions that hold
+    /// the same addresses unconfirmed are confirmed, and those that hold any
+    /// other addresses and have published nothing take `shown`, see
+    /// [`Self::session_has_published_work`]; a session that published keeps
+    /// its own.
+    async fn confirm_project_remote(
+        &self,
+        id: &str,
+        shown: &SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError>;
+
+    /// Gives the session the project's confirmed remote, confirmed at
+    /// `confirmed_at`, only while the session's recorded addresses equal
+    /// `expected.0` (`None` for a session that has none), the project's
+    /// confirmed remote equals `expected.1`, and the session has published
+    /// nothing. Returns whether it did.
+    async fn adopt_project_remote(
+        &self,
+        id: &str,
+        expected: (Option<&SessionRemote>, &SessionRemote),
+        confirmed_at: i64,
+    ) -> Result<bool, DbError>;
+
+    /// Returns whether the session published anything to a remote: it holds
+    /// a pushed branch, a review request, or a node pull request.
+    async fn session_has_published_work(&self, id: &str) -> Result<bool, DbError>;
 
     /// Loads why the host recorded no remote for the session when it made
     /// the session's worktree, if it said so.
@@ -2331,36 +2378,210 @@ WHERE id = ? AND repository_common_dir IS NULL
         Ok(row.and_then(|row| {
             Some(SessionRemote {
                 fetch_url: row.remote_fetch_url?,
-                push_urls: row
-                    .remote_push_urls?
-                    .lines()
-                    .filter(|url| !url.is_empty())
-                    .map(str::to_string)
-                    .collect(),
+                push_urls: split_push_urls(&row.remote_push_urls?),
             })
         }))
+    }
+
+    async fn load_session_remote_confirmed_at(&self, id: &str) -> Result<Option<i64>, DbError> {
+        let confirmed_at =
+            sqlx::query_scalar!(r"SELECT remote_confirmed_at FROM session WHERE id = ?", id)
+                .fetch_optional(&self.0)
+                .await?
+                .flatten();
+
+        Ok(confirmed_at)
     }
 
     async fn record_session_remote(
         &self,
         id: &str,
         remote: &SessionRemote,
+        confirmed_at: Option<i64>,
     ) -> Result<Option<SessionRemote>, DbError> {
-        let push_urls = remote.push_urls.join("\n");
+        let push_urls = join_push_urls(remote);
         sqlx::query!(
             r"
 UPDATE session
-SET remote_fetch_url = ?, remote_push_urls = ?
+SET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?
 WHERE id = ? AND remote_fetch_url IS NULL
 ",
             remote.fetch_url,
             push_urls,
+            confirmed_at,
             id
         )
         .execute(&self.0)
         .await?;
 
         self.load_session_remote(id).await
+    }
+
+    async fn confirm_session_remote(
+        &self,
+        id: &str,
+        expected: &SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError> {
+        let push_urls = join_push_urls(expected);
+        let result = sqlx::query!(
+            r"
+UPDATE session
+SET remote_confirmed_at = ?
+WHERE id = ? AND remote_fetch_url = ? AND remote_push_urls = ?
+",
+            confirmed_at,
+            id,
+            expected.fetch_url,
+            push_urls
+        )
+        .execute(&self.0)
+        .await?;
+
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn confirm_project_remote(
+        &self,
+        id: &str,
+        shown: &SessionRemote,
+        confirmed_at: i64,
+    ) -> Result<bool, DbError> {
+        let push_urls = join_push_urls(shown);
+        let mut transaction = begin_write(&self.0, "confirm project remote").await?;
+        let confirmed = sqlx::query!(
+            r#"
+UPDATE session
+SET remote_confirmed_at = ?
+WHERE id = ? AND project_id IS NOT NULL AND remote_fetch_url = ? AND remote_push_urls = ?
+RETURNING project_id AS "project_id!"
+"#,
+            confirmed_at,
+            id,
+            shown.fetch_url,
+            push_urls
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(confirmed) = confirmed else {
+            return Ok(false);
+        };
+        let project_id = confirmed.project_id;
+        sqlx::query!(
+            r"
+INSERT INTO project_remote (project_id, fetch_url, push_urls, confirmed_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT (project_id) DO UPDATE
+SET fetch_url = excluded.fetch_url,
+    push_urls = excluded.push_urls,
+    confirmed_at = excluded.confirmed_at
+",
+            project_id,
+            shown.fetch_url,
+            push_urls,
+            confirmed_at
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query!(
+            r"
+UPDATE session
+SET remote_confirmed_at = ?
+WHERE project_id = ?
+  AND id != ?
+  AND remote_confirmed_at IS NULL
+  AND remote_fetch_url = ?
+  AND remote_push_urls = ?
+",
+            confirmed_at,
+            project_id,
+            id,
+            shown.fetch_url,
+            push_urls
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // A session that published nothing has nothing tied to the addresses
+        // it holds. The conditions are those of `published_work`.
+        sqlx::query!(
+            r"
+UPDATE session
+SET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?
+WHERE project_id = ?
+  AND id != ?
+  AND remote_fetch_url IS NOT NULL
+  AND (remote_fetch_url != ? OR remote_push_urls != ?)
+  AND published_upstream_ref IS NULL
+  AND NOT EXISTS (SELECT 1 FROM session_review_request WHERE session_id = session.id)
+  AND NOT EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = session.id)
+",
+            shown.fetch_url,
+            push_urls,
+            confirmed_at,
+            project_id,
+            id,
+            shown.fetch_url,
+            push_urls
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+
+        Ok(true)
+    }
+
+    async fn adopt_project_remote(
+        &self,
+        id: &str,
+        (expected_session, expected_project): (Option<&SessionRemote>, &SessionRemote),
+        confirmed_at: i64,
+    ) -> Result<bool, DbError> {
+        let session_fetch_url = expected_session.map(|remote| remote.fetch_url.as_str());
+        let session_push_urls = expected_session.map(join_push_urls);
+        let project_push_urls = join_push_urls(expected_project);
+        let mut transaction = begin_write(&self.0, "adopt project remote").await?;
+        let project = sqlx::query!(
+            r#"
+SELECT project_remote.project_id AS "project_id!"
+FROM session
+JOIN project_remote ON project_remote.project_id = session.project_id
+WHERE session.id = ?
+  AND project_remote.fetch_url = ?
+  AND project_remote.push_urls = ?
+"#,
+            id,
+            expected_project.fetch_url,
+            project_push_urls
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if project.is_none() || published_work(&mut transaction, id).await? {
+            return Ok(false);
+        }
+        let result = sqlx::query!(
+            r"
+UPDATE session
+SET remote_fetch_url = ?, remote_push_urls = ?, remote_confirmed_at = ?
+WHERE id = ? AND remote_fetch_url IS ? AND remote_push_urls IS ?
+",
+            expected_project.fetch_url,
+            project_push_urls,
+            confirmed_at,
+            id,
+            session_fetch_url,
+            session_push_urls
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn session_has_published_work(&self, id: &str) -> Result<bool, DbError> {
+        let mut connection = self.0.acquire().await?;
+
+        published_work(&mut connection, id).await
     }
 
     async fn load_session_remote_unavailable(&self, id: &str) -> Result<Option<String>, DbError> {
@@ -3035,6 +3256,40 @@ impl SessionJoinRow {
 
         (metadata, detail)
     }
+}
+
+/// Joins the push addresses of `remote` into the one-per-line form the store
+/// keeps them in.
+fn join_push_urls(remote: &SessionRemote) -> String {
+    remote.push_urls.join("\n")
+}
+
+/// Splits push addresses kept one per line into the addresses.
+pub(crate) fn split_push_urls(stored: &str) -> Vec<String> {
+    stored
+        .lines()
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Returns whether the session `id` published anything to a remote: it holds
+/// a pushed branch, a review request, or a node pull request. The
+/// confirmation of a project's remote sets these conditions against the
+/// sessions it may re-point.
+async fn published_work(connection: &mut SqliteConnection, id: &str) -> Result<bool, DbError> {
+    let published = sqlx::query_scalar!(
+        r#"
+SELECT EXISTS (SELECT 1 FROM session WHERE id = ?1 AND published_upstream_ref IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM session_review_request WHERE session_id = ?1)
+    OR EXISTS (SELECT 1 FROM node_pull_request WHERE session_id = ?1) AS "published!: bool"
+"#,
+        id
+    )
+    .fetch_one(connection)
+    .await?;
+
+    Ok(published)
 }
 
 /// Records one invocation's usage under `purpose`.

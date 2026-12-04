@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT fetch_url, push_urls, confirmed_at FROM project_remote WHERE project_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "fetch_url",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_remote",
+            "name": "fetch_url"
+          }
+        }
+      },
+      {
+        "name": "push_urls",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_remote",
+            "name": "push_urls"
+          }
+        }
+      },
+      {
+        "name": "confirmed_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "project_remote",
+            "name": "confirmed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d7fce3831ba1a02b4f693a2835167bae58faf185d0b3159643b36d085fd1fd57"
+}

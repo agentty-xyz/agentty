@@ -206,6 +206,7 @@ async fn record_session_publishing(database: &Database, seed: Seed) -> E2eResult
                     fetch_url: FORGE_ADDRESS.into(),
                     push_urls: vec![FORGE_ADDRESS.into()],
                 },
+                Some(1_700_000_000),
             )
             .await?;
     }
