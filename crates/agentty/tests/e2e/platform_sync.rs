@@ -348,15 +348,25 @@ async fn platform_sync_conflict_separate_work() -> Result<(), Box<dyn std::error
 }
 
 /// Installs a Claude stub that records the first stdin line of every
-/// invocation, its prompt, in `prompts` under `AGENTTY_TEST_EVIDENCE`, and
-/// answers at once, and makes Claude the session's agent.
+/// invocation, its prompt, in a file of its own under `AGENTTY_TEST_EVIDENCE`,
+/// and answers at once, and makes Claude the session's agent.
+///
+/// Invocations run concurrently, and the shell writes a long line in several
+/// pieces, so each invocation writes its own file: a shared file interleaves
+/// the prompts of the session's turn and of its title. Only the turn, whose
+/// prompt carries the response style, answers "The milestone turn finished".
+/// The title answers a title instead, so that answer on screen proves the turn
+/// ran and its prompt is recorded.
 async fn seed_recording_claude(env: &BuilderEnv) -> E2eResult {
     let script = r#"#!/bin/sh
 if [ "$1" = "update" ]; then exit 0; fi
 if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
 IFS= read -r prompt
-printf '%s\n' "$prompt" >> "$AGENTTY_TEST_EVIDENCE/prompts"
-response='{"answer":"The milestone turn finished"}'
+printf '%s\n' "$prompt" > "$AGENTTY_TEST_EVIDENCE/prompt.$$"
+case "$prompt" in
+  *'# Response Style'*) response='{"answer":"The milestone turn finished"}' ;;
+  *) response='{"answer":"Relay reconnect"}' ;;
+esac
 printf '%s\n' '{"type":"system","subtype":"init"}'
 printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"StructuredOutput","input":%s}]}}\n' "$response"
 printf '{"type":"result","subtype":"success","result":"","structured_output":%s,"usage":{"input_tokens":5,"output_tokens":9}}\n' "$response"
@@ -378,10 +388,13 @@ printf '{"type":"result","subtype":"success","result":"","structured_output":%s,
 /// Returns the user message text of every prompt the Claude stub recorded
 /// in `evidence`.
 fn recorded_prompts(evidence: &Path) -> Vec<String> {
-    std::fs::read_to_string(evidence.join("prompts"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    std::fs::read_dir(evidence)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("prompt."))
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
         .filter_map(|message| message["message"]["content"].as_str().map(str::to_string))
         .collect()
 }
