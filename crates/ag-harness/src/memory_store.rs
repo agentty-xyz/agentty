@@ -1,6 +1,6 @@
 //! Process-local session storage with atomic lifecycle and journal mutations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use tokio::time::Instant;
 
+use crate::call_id::CallIds;
 use crate::context::{self, HistoryLimit, HistoryProjection, HistoryTurn, TurnStop};
 use crate::model::{ModelMessage, ModelMetadata};
 use crate::recovery::{HostRequest, HostTurnRecord, HostTurnStatus};
@@ -325,6 +326,19 @@ impl StoreBackend for MemoryStore {
         session.recover();
 
         Ok(session.compaction_source(max_history_bytes))
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        let state = self.lock();
+
+        Ok(state
+            .sessions
+            .get(session_id)
+            .into_iter()
+            .flat_map(|session| &session.turns)
+            .flat_map(|turn| CallIds::of(&turn.messages))
+            .map(str::to_string)
+            .collect())
     }
 
     async fn publish_checkpoint(

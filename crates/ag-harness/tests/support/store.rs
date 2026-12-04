@@ -1,6 +1,6 @@
 //! Independent, test-only backend implemented exclusively through public APIs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -365,6 +365,28 @@ impl StoreBackend for ExternalStore {
         session.recover();
 
         Ok(session.compaction_source(max_history_bytes))
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        let sessions = self.sessions.lock().expect("sessions");
+        let Some(session) = sessions.get(session_id) else {
+            return Ok(HashSet::new());
+        };
+        let call_ids = session
+            .loaded
+            .turns
+            .iter()
+            .flat_map(|(_, turn)| &turn.messages)
+            .chain(&session.pending)
+            .flat_map(|message| match message {
+                ModelMessage::AssistantToolCall(call) => std::slice::from_ref(call),
+                ModelMessage::AssistantToolCalls(calls) => calls,
+                _ => &[],
+            })
+            .map(|call| call.id().to_string())
+            .collect();
+
+        Ok(call_ids)
     }
 
     async fn publish_checkpoint(

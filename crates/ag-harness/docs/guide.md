@@ -608,6 +608,12 @@ async fn review(
   providers could not replay, such as `container.exec`, is kept with each other
   character replaced by `_`; only an empty name fails the response. Tool metrics record
   these calls with `error.type` `tool_unavailable`.
+- **Reused call identifiers are numbered.** Some providers number the calls of each
+  response from zero, such as `read:0`, so a later response repeats an identifier. A
+  call whose identifier its session already holds, in any stored turn, is recorded and
+  run as that identifier followed by `-` and the next free number, such as `read:0-2`;
+  its result, events, and journal records carry the same identifier. Every other
+  identifier is kept as the provider sent it.
 - **Repeated tool calls are nudged, then stopped.** A call that matches an earlier one
   in tool, arguments, and result is counted within the turn's last 12 calls, including
   reads answered from the earlier result; every call to an unavailable tool counts as

@@ -199,7 +199,9 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 
 - The selected store is canonical. Every request replays projected history; providers
   never hold conversation state. Tool calls are stored and replayed with the argument
-  keys, key order, and values the model sent.
+  keys, key order, and values the model sent. A call whose provider reuses an identifier
+  the session already holds, such as `read:0` in a later response, is recorded as that
+  identifier with a numbered suffix (`read:0-2`), so each result pairs with one call.
 - One active turn per session. Renewable leases fence concurrent processes; expired
   leases mark turns `interrupted`.
 - Failed and interrupted turns re-enter model context with what they recorded and a

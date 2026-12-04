@@ -117,7 +117,8 @@ const READ_NAME: &str = "read";
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
 const MAX_PATH_BYTES: usize = 4 * 1024;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
-const MAX_TOOL_CALL_ID_BYTES: usize = 1024;
+/// Longest tool-call identifier, in UTF-8 bytes.
+pub(crate) const MAX_TOOL_CALL_ID_BYTES: usize = 1024;
 /// Longest value, as JSON text, replayed for a key a tool accepts and
 /// ignores.
 const MAX_IGNORED_ARGUMENT_BYTES: usize = 64;
@@ -707,9 +708,19 @@ impl ToolCall {
         }
     }
 
-    /// Returns the provider-assigned call identifier.
+    /// Returns the call identifier: the one the provider assigned, or, for
+    /// a call whose provider reused an identifier its session already
+    /// holds, that identifier followed by `-` and a number.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Returns this call under `id` in place of the identifier its provider
+    /// assigned.
+    pub(crate) fn with_id(mut self, id: String) -> Self {
+        self.id = id;
+
+        self
     }
 
     /// Returns the requested function name; for an [`UnknownToolCall`] it

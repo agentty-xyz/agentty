@@ -168,6 +168,7 @@ pub mod bash;
 pub mod budget;
 mod builtin_tool;
 mod calibration;
+mod call_id;
 mod cancellation;
 pub mod catalog;
 

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT CAST(json_extract(payload, '$.id') AS TEXT) AS \"id?: String\"\nFROM session_message\nWHERE session_id = ? AND kind = 'assistant_tool_call'\nUNION\nSELECT CAST(json_extract(call.value, '$.id') AS TEXT)\nFROM session_message, json_each(session_message.payload) AS call\nWHERE session_message.session_id = ? AND session_message.kind = 'assistant_tool_calls'\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id?: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "141c9005a05235bc8a7628f3e67a470fdf4d8019e666192f2b7984606f7cc24d"
+}

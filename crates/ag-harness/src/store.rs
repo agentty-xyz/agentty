@@ -7,6 +7,7 @@
 //! The records returned by `Session::writes` and `Session::compact` are also
 //! defined here.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -274,6 +275,14 @@ pub(crate) trait StoreBackend: Send + Sync {
         session_id: &str,
         max_history_bytes: usize,
     ) -> Result<CompactionSource, SessionError>;
+
+    /// Returns the identifier of every tool call the session's turns hold,
+    /// whatever their state: a running, failed, or interrupted turn's calls,
+    /// and those of turns the history projection leaves out or a checkpoint
+    /// covers, which a model switch or a fork can replay again. The harness
+    /// gives a new call that reuses one of them an identifier of its own.
+    /// Only read; never recover expired turns. An unknown session has none.
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError>;
 
     /// Recover expired reservations and return the canonical request outcome
     /// plus its current journal. Never execute a model or tool. Missing host
