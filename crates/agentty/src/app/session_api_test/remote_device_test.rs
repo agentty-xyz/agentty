@@ -17,6 +17,7 @@ use ag_remote::{
     DeviceStore, PROTOCOL_VERSION, RelayStatus, RemoteHost, RemoteRelayConfig, RemoteServerConfig,
     RemoteServerHandle, StaticKeypair,
 };
+use ag_session::SessionDocumentAuthor;
 use futures_util::{SinkExt, StreamExt};
 use tempfile::TempDir;
 use tokio::net::TcpStream;
@@ -163,6 +164,69 @@ async fn a_paired_device_reaches_a_named_listed_project_through_the_real_server(
         Some((third_project_id.to_string(), vec!["third1".to_string()]))
     );
     assert_eq!(app.active_project_id(), third_project_id);
+}
+
+#[tokio::test]
+async fn a_paired_device_reads_the_notes_of_a_listed_session_through_the_real_server() {
+    // Arrange
+    let (mut app, _directory, _project_ids) = Box::pin(three_project_app()).await;
+    app.services
+        .db()
+        .session_documents()
+        .append_session_notes(
+            "other1",
+            &SessionDocumentAuthor::User,
+            &["Use `cargo test`.".to_string()],
+        )
+        .await
+        .expect("note");
+    let server = start_server(&app).await;
+    let (mut client, capabilities) = pair(&server).await;
+    let document = |session_id: &str| RemoteRequest::GetSessionDocument {
+        session_id: session_id.into(),
+    };
+
+    // Act
+    let listed = app
+        .drive_session_request(call(&mut client, 1, document("other1")))
+        .await;
+    let unwritten = app
+        .drive_session_request(call(&mut client, 2, document("third1")))
+        .await;
+    let unlisted = app
+        .drive_session_request(call(&mut client, 3, document("nowhere")))
+        .await;
+    drop(client);
+    server.handle.shutdown().await;
+    server.relay.shutdown().await;
+
+    // Assert
+    assert!(
+        capabilities
+            .iter()
+            .any(|capability| capability == "session_document"),
+        "{capabilities:?}"
+    );
+    assert_eq!(
+        listed,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: "## Note 1 from the user\n\nUse `cargo test`.".to_string(),
+            truncated: false,
+            version: 1,
+        })
+    );
+    assert_eq!(
+        unwritten,
+        RemoteResult::Ok(RemoteResponse::SessionDocument {
+            body: String::new(),
+            truncated: false,
+            version: 0,
+        })
+    );
+    assert_eq!(
+        unlisted,
+        RemoteResult::Error("Session not found".to_string())
+    );
 }
 
 /// Builds an app with the listed projects `home`, `other`, and `third`,

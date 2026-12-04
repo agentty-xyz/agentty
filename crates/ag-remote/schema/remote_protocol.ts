@@ -76,7 +76,8 @@ export type RemoteCapability =
   | "graph_actions"
   | "graph_proposal"
   | "images"
-  | "projects";
+  | "projects"
+  | "session_document";
 
 /** One file a session's diff changes. */
 export type RemoteDiffFile = {
@@ -849,6 +850,17 @@ export type RemoteRequest =
       session_id: string;
     }
   /**
+   * Reads a session's shared notes document: the one text that its graph
+   * nodes, its main chat, and its user add notes to. A session that never
+   * wrote one reads as an empty document at version zero. Offered through
+   * the `session_document` capability.
+   */
+  | {
+      method: "get_session_document";
+      /** Session whose document to read. */
+      session_id: string;
+    }
+  /**
    * Reads a session's graph proposal and execution graphs as the
    * terminal's inspector shows them, without acting on any. Offered
    * through the `graphs` capability.
@@ -1152,6 +1164,31 @@ export type RemoteResponse =
       kind: "session";
       /** Loaded session, boxed to keep other responses small. */
       session: RemoteSession | null;
+    }
+  /**
+   * A session's shared notes document, answering
+   * `get_session_document`.
+   */
+  | {
+      kind: "session_document";
+      /**
+       * The document's current text as Markdown, cut at a line boundary
+       * when it is too large. Its authors are other sessions' agents and
+       * users, so a client renders it as untrusted Markdown: it never
+       * runs the text, and it neither loads images or other resources
+       * the text names nor follows its links without the user's say.
+       */
+      body: string;
+      /**
+       * Whether the server cut the end of `body` to keep the response
+       * small.
+       */
+      truncated?: boolean;
+      /**
+       * Version of the document; zero before its first write. Every
+       * accepted write advances it by one.
+       */
+      version: number;
     }
   /**
    * The files and directories in a session's worktree or the active

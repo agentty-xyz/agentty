@@ -26,11 +26,11 @@ use ag_session::{
     HostProject, HostProjectStatus, HostProjectSync, HostProjectSyncPhase, NodePullRequestLine,
     NodePullRequestState, NodeStackPlace, ProjectScope, QuestionItem, ReviewRequestMerge,
     ReviewRequestMergeOutcome, ReviewRequestSummary, Session, SessionDiffFile,
-    SessionDiffFileStatus, SessionError, SessionFileEntry, SessionFocusedReview, SessionGraph,
-    SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphNode,
-    SessionGraphProposal, SessionGraphProposalPhase, SessionGraphResources, SessionGraphSummary,
-    SessionGraphs, SessionId, SessionListEntry, SessionMessage, SessionMessageKind, SessionService,
-    session_branch,
+    SessionDiffFileStatus, SessionDocument, SessionError, SessionFileEntry, SessionFocusedReview,
+    SessionGraph, SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest,
+    SessionGraphNode, SessionGraphProposal, SessionGraphProposalPhase, SessionGraphResources,
+    SessionGraphSummary, SessionGraphs, SessionId, SessionListEntry, SessionMessage,
+    SessionMessageKind, SessionService, session_branch,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -165,6 +165,14 @@ pub enum RemoteRequest {
     /// Loads one session snapshot.
     GetSession {
         /// Session to load.
+        session_id: RequestedSessionId,
+    },
+    /// Reads a session's shared notes document: the one text that its graph
+    /// nodes, its main chat, and its user add notes to. A session that never
+    /// wrote one reads as an empty document at version zero. Offered through
+    /// the `session_document` capability.
+    GetSessionDocument {
+        /// Session whose document to read.
         session_id: RequestedSessionId,
     },
     /// Reads a session's graph proposal and execution graphs as the
@@ -840,6 +848,23 @@ pub enum RemoteResponse {
         /// Loaded session, boxed to keep other responses small.
         session: Option<Box<RemoteSession>>,
     },
+    /// A session's shared notes document, answering
+    /// `get_session_document`.
+    SessionDocument {
+        /// The document's current text as Markdown, cut at a line boundary
+        /// when it is too large. Its authors are other sessions' agents and
+        /// users, so a client renders it as untrusted Markdown: it never
+        /// runs the text, and it neither loads images or other resources
+        /// the text names nor follows its links without the user's say.
+        body: String,
+        /// Whether the server cut the end of `body` to keep the response
+        /// small.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+        /// Version of the document; zero before its first write. Every
+        /// accepted write advances it by one.
+        version: u64,
+    },
     /// The files and directories in a session's worktree or the active
     /// project's checkout, answering `list_session_files` or
     /// `list_project_files`.
@@ -928,6 +953,22 @@ impl RemoteResponse {
             patch: Some(kept_patch.to_string()),
             truncated,
         })
+    }
+
+    /// Builds the `session_document` response for a session's `document`.
+    ///
+    /// The body stays within [`MAX_FILE_RESPONSE_BYTES`] once encoded, so a
+    /// response stays well under the frame limit; cutting its end sets
+    /// `truncated`. The attributed entries are not sent: the body already
+    /// names each note's author in its heading.
+    pub(crate) fn from_session_document(document: &SessionDocument) -> Self {
+        let (body, truncated) = capped_text(&document.body, MAX_FILE_RESPONSE_BYTES);
+
+        Self::SessionDocument {
+            body: body.to_string(),
+            truncated,
+            version: document.version,
+        }
     }
 
     /// Builds the `session_files` response for the `entries` of a session's
@@ -1025,7 +1066,8 @@ impl RemoteResponse {
 }
 
 /// Most encoded bytes of file entries or patch text that one `diff` or
-/// `session_files` response carries, and, in a `graphs` response, of the
+/// `session_files` response carries, of the body of a `session_document`
+/// response, and, in a `graphs` response, of the
 /// proposal preview, of the output texts together, and of the node texts
 /// together: a quarter of the 1 MiB frame limit each.
 pub(crate) const MAX_FILE_RESPONSE_BYTES: usize = 256 * 1024;

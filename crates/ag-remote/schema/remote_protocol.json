@@ -166,6 +166,10 @@
         {
           "type": "string",
           "const": "projects"
+        },
+        {
+          "type": "string",
+          "const": "session_document"
         }
       ]
     },
@@ -1531,6 +1535,24 @@
           "properties": {
             "method": {
               "type": "string",
+              "const": "get_session_document"
+            },
+            "session_id": {
+              "type": "string",
+              "description": "Session whose document to read."
+            }
+          },
+          "required": [
+            "method",
+            "session_id"
+          ],
+          "description": "Reads a session's shared notes document: the one text that its graph\nnodes, its main chat, and its user add notes to. A session that never\nwrote one reads as an empty document at version zero. Offered through\nthe `session_document` capability."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
               "const": "get_session_graphs"
             },
             "graph_id": {
@@ -2044,6 +2066,35 @@
             "session"
           ],
           "description": "One session snapshot, or `None` when it does not exist."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "session_document"
+            },
+            "body": {
+              "type": "string",
+              "description": "The document's current text as Markdown, cut at a line boundary\nwhen it is too large. Its authors are other sessions' agents and\nusers, so a client renders it as untrusted Markdown: it never\nruns the text, and it neither loads images or other resources\nthe text names nor follows its links without the user's say."
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "Whether the server cut the end of `body` to keep the response\nsmall."
+            },
+            "version": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Version of the document; zero before its first write. Every\naccepted write advances it by one."
+            }
+          },
+          "required": [
+            "kind",
+            "body",
+            "version"
+          ],
+          "description": "A session's shared notes document, answering\n`get_session_document`."
         },
         {
           "type": "object",

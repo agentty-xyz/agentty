@@ -10,6 +10,7 @@ mod greeting;
 mod hosted;
 mod image;
 mod kimi;
+mod local;
 #[path = "../support/model_profile.rs"]
 mod model_profile_fixture;
 mod muse;
