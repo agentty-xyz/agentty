@@ -11,6 +11,7 @@
 //! keeps one only when the user's configuration named it before any agent
 //! worked in the session.
 
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use crate::GitError;
@@ -201,13 +202,69 @@ fn resolved_on_disk(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Whether `url`, an address with a host, names this machine's loopback
-/// host.
+/// Whether `url`, an address with a host, names this machine: an empty host,
+/// which SSH connects to locally, `localhost` or a name under `.localhost`
+/// with or without its trailing dot, or an address that is loopback or
+/// unspecified in any spelling the resolver reads, such as `127.1`,
+/// `0x7f.1`, `2130706433`, or `::ffff:127.0.0.1`.
+///
+/// A host with a `/` is refused too: no host name has one, and an SSH client
+/// reads a host that starts with `ssh://` as an address of its own. An IPv6
+/// address on the loopback interface's zone is this machine as well.
+///
+/// A name that only resolves to loopback, such as one under a wildcard DNS
+/// service, and an address of one of the machine's other network interfaces
+/// are not recognized: the host does not resolve names or list interfaces
+/// here, since the address it would check is not the one SSH resolves later.
 fn is_loopback_host(url: &str) -> bool {
-    let authority = match url.split_once("://") {
-        Some((_, rest)) => rest.split('/').next().unwrap_or_default(),
-        None => url.split(':').next().unwrap_or_default(),
-    };
+    let host = host_of(url).to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+
+    if host.is_empty() || host.contains('/') || host == "localhost" || host.ends_with(".localhost")
+    {
+        return true;
+    }
+    if host.contains(':') {
+        let (address, zone) = host.split_once('%').unwrap_or((host, ""));
+        if zone == "1" || zone.starts_with("lo") {
+            return true;
+        }
+
+        return lenient_ipv6(address)
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|address| address.is_loopback() || is_this_machine_ipv4(address.to_ipv4()));
+    }
+
+    is_this_machine_ipv4(inet_aton(host)) || is_this_machine_ipv4(decimal_quad(host))
+}
+
+/// Whether `address`, if there is one, is the unspecified address or in
+/// `127.0.0.0/8`, both of which a connection reaches this machine at.
+fn is_this_machine_ipv4(address: Option<Ipv4Addr>) -> bool {
+    address.is_some_and(|address| address.is_loopback() || address.is_unspecified())
+}
+
+/// The host a client connects to for `url`: the one curl reads for an HTTP
+/// address, and the one the SSH client receives from Git for every other.
+fn host_of(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest))
+            if ["http", "https"]
+                .iter()
+                .any(|web| scheme.eq_ignore_ascii_case(web)) =>
+        {
+            curl_host(rest)
+        }
+        Some((_, rest)) => ssh_host(&percent_decoded(rest), '/'),
+        None => ssh_host(url, ':'),
+    }
+}
+
+/// The host curl connects to for the part of an HTTP address after its
+/// scheme: the authority ends at the first `/`, `?`, or `#`, and only the
+/// host is percent-decoded, after the authority is split.
+fn curl_host(rest: &str) -> String {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -215,13 +272,178 @@ fn is_loopback_host(url: &str) -> bool {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
         None => host.split(':').next().unwrap_or_default(),
     };
-    let host = host.to_ascii_lowercase();
 
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback() || address.is_unspecified())
+    percent_decoded(host)
+}
+
+/// The host SSH is started with for `address`, which Git reads as it does in
+/// its `connect.c`: `address` is the part of an `ssh://` address after its
+/// scheme, already percent-decoded and ending its host at a `/`, or a whole
+/// scp-like address, ending its host at a `:`. A leading or `@`-led bracket
+/// ends the host at its closing bracket, whatever follows, a numeric port is
+/// dropped from an unbracketed host, and SSH takes the host after the last
+/// `@`.
+fn ssh_host(address: &str, separator: char) -> String {
+    let start = bracket_span(address).map_or(0, |(_, close)| close + 1);
+    let host_and_port = match address.get(start..).and_then(|tail| tail.find(separator)) {
+        Some(offset) => address.get(..start + offset).unwrap_or(address),
+        None => address,
+    };
+    let host = match bracket_span(host_and_port) {
+        Some((open, close)) => format!(
+            "{}{}",
+            host_and_port.get(..open).unwrap_or_default(),
+            host_and_port.get(open + 1..close).unwrap_or_default()
+        ),
+        None => match host_and_port.split_once(':') {
+            Some((name, port)) if port.is_empty() || is_port(port) => name.to_string(),
+            _ => host_and_port.to_string(),
+        },
+    };
+
+    match host.rsplit_once('@') {
+        Some((_, host)) => host.to_string(),
+        None => host,
+    }
+}
+
+/// The byte positions of the `[` and `]` that Git reads as the brackets of
+/// an IPv6 host in `text`: those after the first `@[`, or else at its start.
+fn bracket_span(text: &str) -> Option<(usize, usize)> {
+    let open = text.find("@[").map_or(0, |at| at + 1);
+    let inside = text.get(open..)?.strip_prefix('[')?;
+    let close = open + 1 + inside.find(']')?;
+
+    Some((open, close))
+}
+
+/// Whether `text` is a port as Git reads it with `strtol`: optional leading
+/// white space and sign, then digits only, below 65536.
+fn is_port(text: &str) -> bool {
+    let text = text.trim_start_matches(|character| matches!(character, ' ' | '\t'..='\r'));
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && digits
+            .parse::<u32>()
+            .is_ok_and(|port| port < 65536 && (!negative || port == 0))
+}
+
+/// `text` with each `%XX` escape replaced by its byte, as Git decodes an
+/// `ssh://` address; a malformed escape stays as written.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while let Some(&byte) = bytes.get(index) {
+        let escaped = bytes
+            .get(index + 1..index + 3)
+            .filter(|pair| byte == b'%' && pair.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        if let Some(value) = escaped {
+            decoded.push(value);
+            index += 3;
+        } else {
+            decoded.push(byte);
+            index += 1;
+        }
+    }
+
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// `address`, an IPv6 address, with the leading zeros of each group and of
+/// each part of an embedded IPv4 address removed, so that `Ipv6Addr` reads
+/// the spellings the BSD resolvers accept, such as `::ffff:127.0.0.01` and
+/// `::00001`.
+fn lenient_ipv6(address: &str) -> String {
+    let unpadded = |text: &str| {
+        let trimmed = text.trim_start_matches('0');
+
+        if trimmed.is_empty() { "0" } else { trimmed }.to_string()
+    };
+
+    address
+        .split(':')
+        .map(|group| {
+            if group.is_empty() {
+                String::new()
+            } else {
+                group.split('.').map(unpadded).collect::<Vec<_>>().join(".")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// `host` as the macOS resolver reads a dotted quad of four decimal numbers
+/// with leading zeros, such as `0127.0.0.1`, where `inet_aton` reads octal.
+fn decimal_quad(host: &str) -> Option<Ipv4Addr> {
+    let octets = host
+        .split('.')
+        .map(|part| {
+            part.bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| part.parse::<u8>().ok())
+                .flatten()
+        })
+        .collect::<Option<Vec<u8>>>()?;
+
+    <[u8; 4]>::try_from(octets).ok().map(Ipv4Addr::from)
+}
+
+/// `host` as `inet_aton` reads an IPv4 address: one to four parts joined by
+/// dots, each decimal, octal with a leading `0`, or hexadecimal with `0x`
+/// and possibly no digits, the last one filling all the bytes the others
+/// leave.
+fn inet_aton(host: &str) -> Option<Ipv4Addr> {
+    let numbers = host
+        .split('.')
+        .map(inet_number)
+        .collect::<Option<Vec<u32>>>()?;
+    let (last, leading) = numbers.split_last()?;
+    if leading.len() > 3 {
+        return None;
+    }
+    let mut octets = [0_u8; 4];
+    for (octet, part) in octets.iter_mut().zip(leading) {
+        *octet = u8::try_from(*part).ok()?;
+    }
+    let last = last.to_be_bytes();
+    let (overflow, tail) = last.split_at(leading.len());
+    if overflow.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    octets.get_mut(leading.len()..)?.copy_from_slice(tail);
+
+    Some(Ipv4Addr::from(octets))
+}
+
+/// One part of an address `inet_aton` reads, wrapping at 32 bits as the BSD
+/// resolvers do for an address of one number, so `4294967296` still reads as
+/// the address it wraps to.
+fn inet_number(part: &str) -> Option<u32> {
+    let (digits, radix) = match part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        Some(hexadecimal) => (hexadecimal, 16),
+        None => match part.strip_prefix('0').filter(|octal| !octal.is_empty()) {
+            Some(octal) => (octal, 8),
+            None => (part, 10),
+        },
+    };
+    if digits.is_empty() && radix != 16 {
+        return None;
+    }
+
+    digits.chars().try_fold(0_u32, |number, digit| {
+        let digit = digit.to_digit(radix)?;
+
+        Some(number.wrapping_mul(radix).wrapping_add(digit))
+    })
 }
 
 #[cfg(test)]

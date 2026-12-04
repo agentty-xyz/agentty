@@ -910,6 +910,8 @@ async fn a_green_draft_is_marked_ready_in_the_background_after_its_ledger_and_on
     let read = passed_checks(&head);
 
     // Act
+    let seen = app.follow_up_node_checks(&read).await;
+    let ledger_when_seen = ledger(&app).await;
     let started = app.follow_up_node_checks(&read).await;
     let ledger_while_sent = ledger(&app).await;
     let record_while_sent = record(&app).await;
@@ -921,8 +923,16 @@ async fn a_green_draft_is_marked_ready_in_the_background_after_its_ledger_and_on
     let record_after = record(&app).await;
 
     // Assert
+    assert_eq!(seen, None);
+    assert_eq!(
+        ledger_when_seen,
+        ledger_of(0, &[settled_key(&head, "2-0-0")])
+    );
     assert_eq!(started, None);
-    assert_eq!(ledger_while_sent, ledger_of(0, &[format!("ready:{head}")]));
+    assert_eq!(
+        ledger_while_sent,
+        ledger_of(0, &[settled_key(&head, "2-0-0"), format!("ready:{head}")])
+    );
     assert!(record_while_sent.is_draft);
     assert_eq!(while_sent, None);
     assert!(notice.contains(
@@ -994,6 +1004,7 @@ async fn a_draft_the_forge_cannot_mark_ready_is_said_once_and_not_asked_again() 
 
         // Act
         app.follow_up_node_checks(&read).await;
+        app.follow_up_node_checks(&read).await;
         let notice = written_notice(&mut app).await;
         wait_for_forge_requests(&app).await;
         let again = app.follow_up_node_checks(&read).await;
@@ -1003,7 +1014,10 @@ async fn a_draft_the_forge_cannot_mark_ready_is_said_once_and_not_asked_again() 
         assert!(notice.contains(reason));
         assert_eq!(again, None);
         assert!(record(&app).await.is_draft);
-        assert_eq!(ledger(&app).await, ledger_of(0, &[format!("ready:{head}")]));
+        assert_eq!(
+            ledger(&app).await,
+            ledger_of(0, &[settled_key(&head, "2-0-0"), format!("ready:{head}")])
+        );
     }
 }
 
@@ -1022,17 +1036,22 @@ async fn a_draft_whose_remote_cannot_be_named_is_said_at_once_and_not_asked_agai
     let read = passed_checks(&head);
 
     // Act
+    let seen = app.follow_up_node_checks(&read).await;
     let notice = app.follow_up_node_checks(&read).await;
     let again = app.follow_up_node_checks(&read).await;
 
     // Assert
+    assert_eq!(seen, None);
     assert!(notice.is_some_and(|notice| {
         notice.contains("Could not mark draft #12 for node \"api\" ready for review: ")
             && notice.contains("unknown host")
     }));
     assert_eq!(again, None);
     assert!(!app.node_forge_requests.contains(&worktree()));
-    assert_eq!(ledger(&app).await, ledger_of(0, &[format!("ready:{head}")]));
+    assert_eq!(
+        ledger(&app).await,
+        ledger_of(0, &[settled_key(&head, "2-0-0"), format!("ready:{head}")])
+    );
 }
 
 #[tokio::test]
@@ -1082,6 +1101,7 @@ async fn a_draft_without_a_green_result_says_so_once_and_stays_a_draft() {
             },
             "stays a draft while 1 check is held: deploy (waits for a person)",
             "held",
+            "1-1-0",
         ),
         (
             ReviewRequestAttention {
@@ -1090,14 +1110,16 @@ async fn a_draft_without_a_green_result_says_so_once_and_stays_a_draft() {
             },
             "stays a draft: every check on its head commit was skipped",
             "skipped",
+            "0-0-1",
         ),
         (
             ReviewRequestAttention::default(),
             "stays a draft: no check ran on its head commit",
             "no-checks",
+            "0-0-0",
         ),
     ];
-    for (attention, expected, key) in cases {
+    for (attention, expected, key, shape) in cases {
         let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
         app.services
             .set_review_request_client(Arc::new(MockReviewRequestClient::new()));
@@ -1110,17 +1132,92 @@ async fn a_draft_without_a_green_result_says_so_once_and_stays_a_draft() {
         );
 
         // Act
+        let seen = app.follow_up_node_checks(&read).await;
         let notice = app.follow_up_node_checks(&read).await;
         let again = app.follow_up_node_checks(&read).await;
 
         // Assert
+        assert_eq!(seen, None);
         assert!(notice.is_some_and(|notice| {
             notice.contains(&format!("Draft #12 for node \"api\" {expected}"))
         }));
         assert_eq!(again, None);
-        assert_eq!(ledger(&app).await, ledger_of(0, &[format!("{key}:{head}")]));
+        assert_eq!(
+            ledger(&app).await,
+            ledger_of(0, &[settled_key(&head, shape), format!("{key}:{head}")])
+        );
         assert!(record(&app).await.is_draft);
     }
+}
+
+#[tokio::test]
+async fn a_draft_waits_while_its_check_list_is_still_filling_and_is_marked_ready_once_it_settled() {
+    // Arrange: no forge call is expected until the list is stable.
+    let (mut app, _directory, head) = Box::pin(fixture(0, Driver::None)).await;
+    let mut forge = MockReviewRequestClient::new();
+    forge
+        .expect_detect_remote()
+        .returning(|_| Ok(forge_remote()));
+    forge
+        .expect_mark_ready_for_review()
+        .times(1)
+        .returning(|_, _| Box::pin(async { Ok(()) }));
+    forge
+        .expect_review_request_head()
+        .times(1)
+        .returning(|_, _| Box::pin(async { Ok(forge_head(false)) }));
+    app.services.set_review_request_client(Arc::new(forge));
+    // Right after the push none, then a fast check alone, then a slower
+    // workflow queued, then both finished.
+    let polls = [(0, false), (1, false), (1, true), (2, false)].map(
+        |(succeeded_check_count, has_pending_checks)| {
+            poll(
+                &head,
+                ReviewRequestAttention {
+                    has_pending_checks,
+                    head_commit: head.clone(),
+                    succeeded_check_count,
+                    ..ReviewRequestAttention::default()
+                },
+            )
+        },
+    );
+
+    // Act
+    let mut notices = Vec::new();
+    let mut ledgers = Vec::new();
+    for read in &polls {
+        notices.push(app.follow_up_node_checks(read).await);
+        ledgers.push(ledger(&app).await);
+    }
+    let marked = app.follow_up_node_checks(&polls[3]).await;
+    let notice = written_notice(&mut app).await;
+    wait_for_forge_requests(&app).await;
+
+    // Assert
+    assert_eq!(notices, [None, None, None, None]);
+    assert_eq!(
+        ledgers,
+        [
+            ledger_of(0, &[settled_key(&head, "0-0-0")]),
+            ledger_of(0, &[settled_key(&head, "1-0-0")]),
+            NodeFollowUpLedger::default(),
+            ledger_of(0, &[settled_key(&head, "2-0-0")]),
+        ]
+    );
+    assert_eq!(marked, None);
+    assert!(notice.contains("passed its checks and is ready for review"));
+    assert_eq!(
+        ledger(&app).await,
+        ledger_of(0, &[settled_key(&head, "2-0-0"), format!("ready:{head}")])
+    );
+    assert!(!record(&app).await.is_draft);
+}
+
+/// The key noting that a poll saw the finished checks of `head` as `shape`:
+/// succeeded, held, and skipped-only.
+fn settled_key(head: &str, shape: &str) -> String {
+    format!("settled:{head}:{shape}")
 }
 
 /// The forge remote of `acme/repo` on GitHub.

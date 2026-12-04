@@ -221,8 +221,9 @@ pub(crate) struct NodeFollowUpPlan {
     pub action: Option<NodeFollowUp>,
     /// What the host remembers after `action` started. Without an action it
     /// differs from the ledger read only by keys dropped for commits that
-    /// were replaced and by the progress of a rerun, which the host stores
-    /// whenever it changed.
+    /// were replaced, by the progress of a rerun, and by the note that a
+    /// draft's finished checks were seen once, which the host stores whenever
+    /// it changed.
     pub ledger: NodeFollowUpLedger,
 }
 
@@ -250,8 +251,10 @@ pub(crate) struct NodeFollowUpPlan {
 /// - A draft whose checks all finished without a failure or a conflict is
 ///   marked ready for review when a check succeeded and none is held, and is
 ///   otherwise reported once as held, skipped, or without checks; see
-///   [`NodeFollowUp::MarkReady`]. A pull request that is not a draft is left
-///   alone.
+///   [`NodeFollowUp::MarkReady`]. It waits until two polls in a row saw the
+///   same finished checks at the head commit, because the forge lists the
+///   checks of a new head over some time. A pull request that is not a draft is
+///   left alone.
 ///
 /// A ledger or action whose keys the store would refuse, such as those of a
 /// head commit of unusual length, is never returned: nothing happens.
@@ -304,14 +307,18 @@ pub(crate) fn plan_node_follow_up(
 ///
 /// Only a draft at a settled head is acted on: no check failed, none is
 /// running, no fixer of the node is still to commit, and the forge reports no
-/// conflict the planner heeds. Then, in this order:
+/// conflict the planner heeds. Then, once a poll before saw the same finished
+/// checks at this head (see [`settled_key`]), in this order:
 ///
 /// - held checks, cancelled or waiting for a person, are reported;
 /// - a succeeded check marks the draft ready for review, which is green by the
 ///   forge's own facts: skipped and neutral checks beside it change nothing;
 /// - checks that were all skipped, or the lack of any check, are reported.
 ///
-/// Each result is attempted once per head commit.
+/// Each result is attempted once per head commit. The first poll that shows
+/// finished checks only records them; a later poll that shows the same ones
+/// acts, so a poll right after a push never reports that no check ran, and a
+/// fast check never marks the draft ready before slower workflows are listed.
 fn plan_draft_outcome(
     attention: &ReviewRequestAttention,
     facts: &NodeFollowUpFacts<'_>,
@@ -319,9 +326,7 @@ fn plan_draft_outcome(
 ) -> Option<NodeFollowUp> {
     if facts.review_stage != ReviewStage::Draft
         || facts.fixer_unsettled
-        || attention.has_merge_conflict
-        || attention.has_pending_checks
-        || !attention.failed_checks.is_empty()
+        || !checks_finished(attention)
     {
         return None;
     }
@@ -354,9 +359,23 @@ fn plan_draft_outcome(
     if next.handled_keys.contains(&key) {
         return None;
     }
+    let settled = settled_key(attention);
+    if !next.handled_keys.contains(&settled) {
+        next.handled_keys.push(settled);
+
+        return None;
+    }
     next.handled_keys.push(key);
 
     Some(action)
+}
+
+/// Whether no check of `attention`'s head commit fails or runs and the forge
+/// reports no conflict, so its finished checks can be read as a result.
+fn checks_finished(attention: &ReviewRequestAttention) -> bool {
+    !attention.has_merge_conflict
+        && !attention.has_pending_checks
+        && attention.failed_checks.is_empty()
 }
 
 /// Turns the planned review follow-up into a node action and records it in
@@ -445,6 +464,22 @@ pub(crate) fn resume_key(head_commit: &str) -> String {
     format!("fix-resume:{head_commit}")
 }
 
+/// Key noting that a poll saw the finished checks of `attention`'s head commit
+/// as they are now: how many succeeded, how many are held, and whether all
+/// were skipped. The next poll that sees the same ones acts on them.
+///
+/// The key is kept only while the checks stay finished, so a check that is
+/// queued or fails in between, or one that joins the list, restarts the wait.
+fn settled_key(attention: &ReviewRequestAttention) -> String {
+    format!(
+        "settled:{}:{}-{}-{}",
+        attention.head_commit,
+        attention.succeeded_check_count,
+        attention.held_checks.len(),
+        u8::from(attention.has_only_skipped_checks),
+    )
+}
+
 /// Key of the one request to mark the draft at `head_commit` ready for review.
 fn ready_key(head_commit: &str) -> String {
     format!("ready:{head_commit}")
@@ -468,6 +503,8 @@ fn no_checks_key(head_commit: &str) -> String {
 
 /// Returns the keys of `handled_keys` that still describe `attention`, and
 /// the restack's conflict key, which the restack owns and replaces itself.
+/// The settled key is among them only while it describes the checks of
+/// `attention` exactly.
 fn retain_current_node_keys(
     handled_keys: &[String],
     attention: &ReviewRequestAttention,
@@ -481,6 +518,7 @@ fn retain_current_node_keys(
         skipped_key(head_commit),
         no_checks_key(head_commit),
     ];
+    let settled = checks_finished(attention).then(|| settled_key(attention));
 
     handled_keys
         .iter()
@@ -488,6 +526,7 @@ fn retain_current_node_keys(
             key.starts_with(RESTACK_CONFLICT_KEY_PREFIX)
                 || current.contains(key)
                 || node_keys.contains(key)
+                || settled.as_ref() == Some(key)
         })
         .cloned()
         .collect()
