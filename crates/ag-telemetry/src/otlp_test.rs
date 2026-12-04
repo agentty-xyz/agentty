@@ -1,12 +1,13 @@
 //! OTLP export tests for initialization, endpoint handling, trace, metric,
 //! and event log export, and diagnostics.
 
+use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::pin::pin;
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-use std::{future, io};
+use std::{future, io, thread};
 
 use async_trait::async_trait;
 use opentelemetry::global;
@@ -124,8 +125,8 @@ fn answered_outcome(signal: Signal, status: u16, body: &[u8]) -> Option<(Failure
 #[test]
 fn observed_client_classifies_statuses_and_transport_errors_by_kind() {
     // Arrange
-    let timed_out: HttpError = Box::new(io::Error::from(io::ErrorKind::TimedOut));
     let reset: HttpError = Box::new(io::Error::from(io::ErrorKind::ConnectionReset));
+    let wrapped: HttpError = Box::new(io::Error::other("http://collector.invalid/private"));
     let unknown: HttpError = "http://collector.invalid/private".into();
 
     // Act
@@ -133,8 +134,8 @@ fn observed_client_classifies_statuses_and_transport_errors_by_kind() {
         answered_outcome(Signal::Logs, 404, b"private body"),
         answered_outcome(Signal::Traces, 503, b""),
         answered_outcome(Signal::Metrics, 301, b""),
-        scripted_outcome(Signal::Traces, Err(timed_out)),
         scripted_outcome(Signal::Traces, Err(reset)),
+        scripted_outcome(Signal::Traces, Err(wrapped)),
         scripted_outcome(Signal::Traces, Err(unknown)),
         answered_outcome(Signal::Traces, 200, b""),
         answered_outcome(Signal::Logs, 202, b"not protobuf"),
@@ -147,7 +148,7 @@ fn observed_client_classifies_statuses_and_transport_errors_by_kind() {
             Some((FailureReason::HttpStatus(404), 0)),
             Some((FailureReason::HttpStatus(503), 0)),
             Some((FailureReason::HttpStatus(301), 0)),
-            Some((FailureReason::Timeout, 0)),
+            Some((FailureReason::Other, 0)),
             Some((FailureReason::Other, 0)),
             Some((FailureReason::Other, 0)),
             None,
@@ -221,7 +222,9 @@ fn observed_client_reads_only_the_count_of_a_partial_success() {
 fn observed_client_tells_a_refused_connection_from_a_timeout() {
     // Arrange
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // The host's proxy settings must not reroute the local requests.
     let client = reqwest::blocking::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_millis(50))
         .build()
         .expect("client");
@@ -234,15 +237,33 @@ fn observed_client_tells_a_refused_connection_from_a_timeout() {
 
         format!("http://{}/v1/logs", closed.local_addr().expect("address"))
     };
+    // This collector answers with headers and then withholds the body until
+    // the test releases it.
+    let stalling = TcpListener::bind("127.0.0.1:0").expect("stalling listener");
+    let stalling_url = format!("http://{}/v1/logs", stalling.local_addr().expect("address"));
+    let (release, released) = mpsc::channel::<()>();
+    let collector = thread::spawn(move || {
+        let (mut stream, _) = stalling.accept().expect("connection");
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request).expect("request");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 16\r\n\r\n")
+            .expect("headers");
+        let _ = released.recv();
+    });
 
     // Act
     let refused = observed_outcome(Signal::Logs, client.clone(), &refused_url);
     let unsupported = observed_outcome(Signal::Logs, client.clone(), "ftp://127.0.0.1/v1/logs");
+    let stalled = observed_outcome(Signal::Logs, client.clone(), &stalling_url);
     let timed_out = observed_outcome(Signal::Logs, client, &silent_url);
+    drop(release);
+    collector.join().expect("collector");
 
     // Assert
     assert_eq!(refused, Some((FailureReason::Connection, 0)));
     assert_eq!(unsupported, Some((FailureReason::Other, 0)));
+    assert_eq!(stalled, Some((FailureReason::Timeout, 0)));
     assert_eq!(timed_out, Some((FailureReason::Timeout, 0)));
 }
 
@@ -350,7 +371,18 @@ async fn partial_success_and_rejected_metrics_are_each_recorded_once() {
         .add(1, &[]);
     let mut span = export.provider.tracer("failure-test").start("session.turn");
     span.end();
+    let mut subscription = failures.subscribe();
     let warnings = export.shutdown().await;
+    // The subscription ends after the failures of the final flush.
+    let mut delivered = Vec::new();
+    while let Some(failure) = subscription.recv().await {
+        delivered.push(failure);
+    }
+    let mut late = failures.subscribe();
+    let mut replayed = Vec::new();
+    while let Some(failure) = late.recv().await {
+        replayed.push(failure);
+    }
 
     // Assert
     assert_eq!(warnings, 2);
@@ -361,6 +393,13 @@ async fn partial_success_and_rejected_metrics_are_each_recorded_once() {
             failure(Signal::Traces, FailureReason::PartialSuccess, 1, 3),
         ]
     );
+    assert_eq!(delivered.len(), 2);
+    assert!(
+        delivered
+            .iter()
+            .all(|failure| failures.snapshot().contains(failure))
+    );
+    assert_eq!(replayed, failures.snapshot());
     assert_eq!(
         failures.summary().as_deref(),
         Some("metrics (HTTP 400) ×1, traces (partial success, 3 rejected) ×1")

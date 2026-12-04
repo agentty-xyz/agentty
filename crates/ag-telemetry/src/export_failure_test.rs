@@ -153,6 +153,35 @@ fn full_or_replaced_subscription_never_blocks_recording() {
 }
 
 #[test]
+fn closing_ends_the_subscription_and_keeps_the_records_readable() {
+    // Arrange
+    let failures = ExportFailures::new();
+    let mut subscription = failures.subscribe();
+    failures.record(Signal::Traces, FailureReason::Timeout, 0);
+
+    // Act
+    failures.close();
+    failures.record(Signal::Logs, FailureReason::Other, 0);
+    let delivered = [subscription.try_recv(), subscription.try_recv()];
+    let mut late = failures.subscribe();
+    let replayed = [late.try_recv(), late.try_recv(), late.try_recv()];
+
+    // Assert
+    let timeout = failure(Signal::Traces, FailureReason::Timeout, 1, 0);
+    let other = failure(Signal::Logs, FailureReason::Other, 1, 0);
+    assert_eq!(delivered, [Ok(timeout), Err(TryRecvError::Disconnected)]);
+    assert_eq!(
+        replayed,
+        [Ok(other), Ok(timeout), Err(TryRecvError::Disconnected)]
+    );
+    assert_eq!(failures.snapshot(), [other, timeout]);
+    assert_eq!(
+        failures.summary().as_deref(),
+        Some("logs (other) ×1, traces (timeout) ×1")
+    );
+}
+
+#[test]
 fn recording_survives_a_poisoned_ledger() {
     // Arrange
     let failures = ExportFailures::new();

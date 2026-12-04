@@ -108,14 +108,15 @@ impl ExportFailures {
     /// count that [`Self::snapshot`] reports. The queue is bounded; a failure
     /// that does not fit is dropped from the subscription and stays in the
     /// snapshot. A later subscription replaces this one and closes its
-    /// receiver.
+    /// receiver. The receiver ends after the failures of the export's
+    /// shutdown; a subscription made after that replays the records and ends.
     pub fn subscribe(&self) -> mpsc::Receiver<ExportFailure> {
         let (sender, receiver) = mpsc::channel(Self::SUBSCRIPTION_CAPACITY);
         let mut ledger = self.ledger();
         for failure in ledger.failures() {
             let _ = sender.try_send(failure);
         }
-        ledger.subscriber = Some(sender);
+        ledger.subscriber = (!ledger.closed).then_some(sender);
 
         receiver
     }
@@ -167,6 +168,14 @@ impl ExportFailures {
         }
     }
 
+    /// Ends the current subscription and every later one once the export
+    /// has shut down. Records stay readable and countable.
+    pub(crate) fn close(&self) {
+        let mut ledger = self.ledger();
+        ledger.closed = true;
+        ledger.subscriber = None;
+    }
+
     pub(crate) fn record_unattributed(&self) {
         self.ledger().unattributed += 1;
     }
@@ -198,6 +207,7 @@ impl ExportFailures {
 
 #[derive(Debug, Default)]
 struct Ledger {
+    closed: bool,
     records: BTreeMap<(Signal, FailureReason), Tally>,
     subscriber: Option<mpsc::Sender<ExportFailure>>,
     unattributed: u64,

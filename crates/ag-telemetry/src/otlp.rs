@@ -181,7 +181,8 @@ impl OtlpExport {
     /// export batches and partial successes, plus one per signal provider
     /// whose shutdown failed, plus the other SDK warnings and errors described
     /// on [`Self::install`]. Each failure is counted once; zero means every
-    /// export succeeded. [`Self::failures`] names their signals and reasons.
+    /// export succeeded. [`Self::failures`] names their signals and reasons;
+    /// its subscription ends once the final flush has been recorded.
     pub async fn shutdown(self) -> u64 {
         let provider = self.provider;
         let traces = tokio::task::spawn_blocking(move || {
@@ -211,6 +212,10 @@ impl OtlpExport {
                 Self::record_shutdown(&failures, Signal::Metrics, shutdown);
             }
         }
+
+        // Every failure of the final flush is recorded by now, so a reader
+        // of the subscription drains them and then sees it end.
+        failures.close();
 
         failures.total()
     }
@@ -562,14 +567,17 @@ impl<Client> ObservedClient<Client> {
     }
 
     /// Classifies a transport error by its kind alone; its text can name the
-    /// endpoint and is never read.
+    /// endpoint and is never read. A failure while reading the response body,
+    /// such as a collector that stalls after its headers, arrives as an I/O
+    /// error wrapping the client's own.
     fn transport_reason(error: &HttpError) -> FailureReason {
-        let transport = error.downcast_ref::<reqwest::Error>();
-        let timed_out = transport.is_some_and(reqwest::Error::is_timeout)
-            || error
+        let transport = error.downcast_ref::<reqwest::Error>().or_else(|| {
+            error
                 .downcast_ref::<io::Error>()
-                .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut);
-        if timed_out {
+                .and_then(io::Error::get_ref)
+                .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+        });
+        if transport.is_some_and(reqwest::Error::is_timeout) {
             return FailureReason::Timeout;
         }
         if transport.is_some_and(reqwest::Error::is_connect) {
