@@ -231,6 +231,10 @@ pub(crate) struct StoredTurnUsage {
     input: u64,
     output: u64,
     reasoning: u64,
+    /// Absent from turns recorded before requests without a reasoning count
+    /// were counted.
+    #[serde(default)]
+    reasoning_unreported_requests: u32,
     unreported_requests: u32,
 }
 
@@ -270,6 +274,7 @@ impl From<&TurnUsage> for StoredTurnUsage {
             input: usage.input,
             output: usage.output,
             reasoning: usage.reasoning,
+            reasoning_unreported_requests: usage.reasoning_unreported_requests,
             unreported_requests: usage.unreported_requests,
         }
     }
@@ -294,6 +299,7 @@ impl From<StoredTurnUsage> for TurnUsage {
                 cache_write: stored.cache_write,
                 reasoning: stored.reasoning,
                 unreported_requests: stored.unreported_requests,
+                reasoning_unreported_requests: stored.reasoning_unreported_requests,
             },
         }
     }

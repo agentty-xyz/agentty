@@ -411,12 +411,14 @@ async fn review(
   `catalog::PricingSource`, from the `Pricing` of the model's catalog entry: built-in
   list prices, `CatalogBuilder::pricing`, or `ModelSpec::with_pricing` for a host model.
   `Usage` counts overlap: `cache_read` and a known `cache_write` are part of `input`,
-  and `reasoning` is part of `output`. Uncached input, cache reads, cache writes, and
-  output bill at their own prices, and cache reads and writes fall back to the input
-  price when no cache price is declared; built-in prices declare each provider's
-  published cache-hit price, and a cache-write price where the provider charges one.
-  Each request's exact cost rounds to the nearest micro-USD, halves up, and sums
-  saturate at `u64::MAX`. Models without prices, such as models set with
+  and `reasoning` is part of `output`. `reasoning` is known only while
+  `reasoning_unreported_requests`, the requests whose provider reported no reasoning
+  count, is zero; otherwise a zero does not mean none were used. Uncached input, cache
+  reads, cache writes, and output bill at their own prices, and cache reads and writes
+  fall back to the input price when no cache price is declared; built-in prices declare
+  each provider's published cache-hit price, and a cache-write price where the provider
+  charges one. Each request's exact cost rounds to the nearest micro-USD, halves up, and
+  sums saturate at `u64::MAX`. Models without prices, such as models set with
   `HarnessBuilder::model` or `switch_model`, OpenAI-compatible servers, and plan-billed
   ChatGPT models, report no cost, with one exception: a request to such a model costs
   what its Chat Completions endpoint reports it charged, as OpenRouter does in

@@ -933,7 +933,7 @@
       ]
     },
     "Usage": {
-      "description": "Provider-reported tokens, summed over a run's model requests.\n\nThe counts overlap: `cache_read` and a known `cache_write` are part of\n`input`, and `reasoning` is part of `output`; [`crate::Cost`] prices them\naccordingly. A count a provider omitted adds zero; a request whose\nprovider reported no input or output count is counted in\n`unreported_requests`, so totals with unreported requests are lower\nbounds. A failed request counts like an answered one when its provider\nreported usage with the failure, such as a response cut off at its\noutput-token limit. A request that failed without a provider response,\nsuch as one rejected as exceeding the context window, and a request in\nflight when the run was cancelled, are not counted.",
+      "description": "Provider-reported tokens, summed over a run's model requests.\n\nThe counts overlap: `cache_read` and a known `cache_write` are part of\n`input`, and `reasoning` is part of `output`; [`crate::Cost`] prices them\naccordingly. A count a provider omitted adds zero; a request whose\nprovider reported no input or output count is counted in\n`unreported_requests`, so totals with unreported requests are lower\nbounds. A request whose provider reported no reasoning count is counted\nin `reasoning_unreported_requests`, and `reasoning` is known only while\nthat is zero: a zero `reasoning` alone does not say that no reasoning\ntokens were used. A failed request counts like an answered one when its\nprovider reported usage with the failure, such as a response cut off at\nits output-token limit. A request that failed without a provider\nresponse, such as one rejected as exceeding the context window, and a\nrequest in flight when the run was cancelled, are not counted.",
       "type": "object",
       "properties": {
         "input": {
@@ -964,7 +964,7 @@
           "minimum": 0
         },
         "reasoning": {
-          "description": "Reasoning tokens.",
+          "description": "Reasoning tokens of the requests whose provider reported them; the\nwhole count only when `reasoning_unreported_requests` is zero.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -974,6 +974,13 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "reasoning_unreported_requests": {
+          "description": "Model requests whose provider reported no reasoning count, which\nleaves `reasoning` unknown; of the built-in protocols Anthropic\nMessages reports none. Zero in usage recorded before this count\nexisted.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
         }
       },
       "required": [

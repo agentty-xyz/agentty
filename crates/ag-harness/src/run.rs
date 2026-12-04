@@ -537,11 +537,14 @@ impl fmt::Debug for Unsettled {
 /// accordingly. A count a provider omitted adds zero; a request whose
 /// provider reported no input or output count is counted in
 /// `unreported_requests`, so totals with unreported requests are lower
-/// bounds. A failed request counts like an answered one when its provider
-/// reported usage with the failure, such as a response cut off at its
-/// output-token limit. A request that failed without a provider response,
-/// such as one rejected as exceeding the context window, and a request in
-/// flight when the run was cancelled, are not counted.
+/// bounds. A request whose provider reported no reasoning count is counted
+/// in `reasoning_unreported_requests`, and `reasoning` is known only while
+/// that is zero: a zero `reasoning` alone does not say that no reasoning
+/// tokens were used. A failed request counts like an answered one when its
+/// provider reported usage with the failure, such as a response cut off at
+/// its output-token limit. A request that failed without a provider
+/// response, such as one rejected as exceeding the context window, and a
+/// request in flight when the run was cancelled, are not counted.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Usage {
@@ -556,10 +559,17 @@ pub struct Usage {
     /// reports them, and the `OpenAI` Responses API does for models from
     /// GPT-5.6 on.
     pub cache_write: Option<u64>,
-    /// Reasoning tokens.
+    /// Reasoning tokens of the requests whose provider reported them; the
+    /// whole count only when `reasoning_unreported_requests` is zero.
     pub reasoning: u64,
     /// Model requests whose provider reported no input or output count.
     pub unreported_requests: u32,
+    /// Model requests whose provider reported no reasoning count, which
+    /// leaves `reasoning` unknown; of the built-in protocols Anthropic
+    /// Messages reports none. Zero in usage recorded before this count
+    /// existed.
+    #[serde(default)]
+    pub reasoning_unreported_requests: u32,
 }
 
 impl Usage {
@@ -619,6 +629,9 @@ impl Usage {
             unreported_requests: self
                 .unreported_requests
                 .saturating_add(other.unreported_requests),
+            reasoning_unreported_requests: self
+                .reasoning_unreported_requests
+                .saturating_add(other.reasoning_unreported_requests),
         }
     }
 
@@ -627,14 +640,16 @@ impl Usage {
         let count = |tokens: fn(CompletionUsage) -> Option<u64>| usage.copied().and_then(tokens);
         let input = count(CompletionUsage::input_tokens);
         let output = count(CompletionUsage::output_tokens);
+        let reasoning = count(CompletionUsage::reasoning_tokens);
 
         Self {
             input: input.unwrap_or(0),
             output: output.unwrap_or(0),
             cache_read: count(CompletionUsage::cache_hit_tokens).unwrap_or(0),
             cache_write: count(CompletionUsage::cache_write_tokens),
-            reasoning: count(CompletionUsage::reasoning_tokens).unwrap_or(0),
+            reasoning: reasoning.unwrap_or(0),
             unreported_requests: u32::from(input.is_none() || output.is_none()),
+            reasoning_unreported_requests: u32::from(reasoning.is_none()),
         }
     }
 }

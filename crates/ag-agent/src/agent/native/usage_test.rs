@@ -276,6 +276,52 @@ fn unreported_requests_keep_only_reported_counts_and_stay_unpriced() {
 }
 
 #[test]
+/// A turn's reasoning count is known only when the provider reported one
+/// for every request, an explicit zero included; otherwise it is unknown
+/// rather than zero.
+fn reasoning_is_known_only_when_every_request_reported_it() {
+    // Arrange
+    let key = "anthropic/claude-opus-5-5";
+    let reasoned = |reasoning: u64, reasoning_unreported_requests: u32| -> RunEventKind {
+        serde_json::from_value(json!({
+            "type": "model_request_completed",
+            "cost": null,
+            "model": null,
+            "usage": {
+                "input": 1_000,
+                "output": 100,
+                "cache_read": 0,
+                "cache_write": null,
+                "reasoning": reasoning,
+                "unreported_requests": 0,
+                "reasoning_unreported_requests": reasoning_unreported_requests
+            }
+        }))
+        .expect("run event")
+    };
+    let cases = [
+        ("no request reported", [(0, 1), (0, 1)], None),
+        ("every request reported", [(5, 0), (3, 0)], Some(8)),
+        ("an explicit zero", [(0, 0), (0, 0)], Some(0)),
+        ("one request omitted", [(5, 0), (0, 1)], None),
+    ];
+
+    for (name, requests, expected) in cases {
+        let mut meter = meter(key);
+
+        // Act
+        for (reasoning, unreported) in requests {
+            meter.observe(&reasoned(reasoning, unreported));
+        }
+        let usage = meter.finish();
+
+        // Assert
+        assert_eq!(usage.models[0].reasoning_tokens, expected, "{name}");
+        assert_eq!(usage.models[0].requests, 2, "{name}");
+    }
+}
+
+#[test]
 fn chatgpt_plan_requests_carry_the_api_equivalent_of_their_openai_twin() {
     // Arrange
     let mut twinned = meter("chatgpt/gpt-6.1-sol");
