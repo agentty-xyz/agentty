@@ -572,6 +572,11 @@ const STREAM_FAILURE_STATUSES: [(&str, u16); 16] = [
     ("timeout_error", 504),
 ];
 
+/// What a failure says when its provider ended the response for
+/// [`model::STREAM_FAILURE_REASON`] and reported no error.
+const UNEXPLAINED_FAILURE_MESSAGE: &str =
+    "the provider ended the response with an error and gave no detail";
+
 /// Returns the HTTP status that the `code` of a failure reported inside a
 /// stream stands for, or its `kind`, the error's `type`, when it has no
 /// code, or `None` when that names no transient failure. A code always
@@ -751,6 +756,20 @@ impl TransportError {
     /// carry keys.
     pub(crate) fn reqwest(error: reqwest::Error) -> Self {
         Self::transport(error.without_url())
+    }
+
+    /// Returns the failure of a response its provider ended for
+    /// [`model::STREAM_FAILURE_REASON`] without reporting an error, with the
+    /// `usage` reported for it: nothing says what failed, so it is retried
+    /// and classified as the server error it most likely is.
+    pub(crate) fn unexplained_failure(usage: Option<model::CompletionUsage>) -> Self {
+        Self::StreamFailed {
+            code: Some(model::STREAM_FAILURE_REASON.to_string()),
+            kind: None,
+            message: Some(UNEXPLAINED_FAILURE_MESSAGE.to_string()),
+            status: Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+            usage: usage.map(Box::new),
+        }
     }
 
     /// Returns the usage of the response this failure discards when its

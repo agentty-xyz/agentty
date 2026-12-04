@@ -497,28 +497,29 @@ responses, and streams that drop before any output, with jittered backoff and a 
 `Retry-After` as delta-seconds or an HTTP date; a spent quota (`402`, or a `429`
 reporting an exhausted quota), a timed-out request, and a stream that drops after it
 delivered output are not retried. A transient failure a provider reports inside a stream
-is retried as the status it stands for, even after output: the response is discarded
-before anything of it is journaled or run, and its reported usage is charged to the
-request. A rate-limit `429` is waited out until the reset its headers or error body
-report. One request waits on rate limits for at most fifteen minutes in total, five of
-them when no reset is reported, and fails at once when a reported reset lies past what
-is left of that total. The router's transport reports each retry before waiting, and the
-engine scopes the run's event sink around every model request, so a streamed run emits
-it as `Retrying`; cancelling the run drops the request future and its wait. Responses,
-Chat Completions, and Anthropic Messages requests stream under a 30-minute bound and a
-5-minute idle timeout. For each turn request the engine also scopes a per-response item
-tracker, so a built-in client reports the router's deltas as `ItemDelta` events. They
-are awaited sends under the stream's lossless backpressure, into reasoning, message, and
-tool-call items opened at their first fragment. After the response, the engine completes
-those same items instead of starting new ones. Summary and compaction requests do not
-stream into items. The harness `ErrorKind`, exposed through `RunError` and
-`HarnessError`, maps these failures to `RateLimited`, `Overloaded`, `QuotaExceeded`,
-`Auth`, and `InvalidRequest` with a retryable flag and the capped `Retry-After`.
-Provider context-overflow rejections map to `ErrorClass::ContextOverflow` so the engine
-can refit. Invalid final output is re-requested a bounded number of times with
-request-only feedback, and tool calls with undecodable arguments are answered with a
-rejected result instead of failing the response. Diagnostics never include model
-content.
+is retried as the status it stands for, even after output, and so is a Chat Completions
+response that ends with an error it gives no detail for, as a server error: the response
+is discarded before anything of it is journaled or run, and its reported usage is
+charged to the request. A rate-limit `429` is waited out until the reset its headers or
+error body report. One request waits on rate limits for at most fifteen minutes in
+total, five of them when no reset is reported, and fails at once when a reported reset
+lies past what is left of that total. The router's transport reports each retry before
+waiting, and the engine scopes the run's event sink around every model request, so a
+streamed run emits it as `Retrying`; cancelling the run drops the request future and its
+wait. Responses, Chat Completions, and Anthropic Messages requests stream under a
+30-minute bound and a 5-minute idle timeout. For each turn request the engine also
+scopes a per-response item tracker, so a built-in client reports the router's deltas as
+`ItemDelta` events. They are awaited sends under the stream's lossless backpressure,
+into reasoning, message, and tool-call items opened at their first fragment. After the
+response, the engine completes those same items instead of starting new ones. Summary
+and compaction requests do not stream into items. The harness `ErrorKind`, exposed
+through `RunError` and `HarnessError`, maps these failures to `RateLimited`,
+`Overloaded`, `QuotaExceeded`, `Auth`, and `InvalidRequest` with a retryable flag and
+the capped `Retry-After`. Provider context-overflow rejections map to
+`ErrorClass::ContextOverflow` so the engine can refit. Invalid final output is
+re-requested a bounded number of times with request-only feedback, and tool calls with
+undecodable arguments are answered with a rejected result instead of failing the
+response. Diagnostics never include model content.
 
 ## Input and output
 

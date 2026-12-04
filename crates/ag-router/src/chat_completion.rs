@@ -580,7 +580,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// dropping, or that its provider fails with an error inside it, even
     /// after content, is sent again as [`HttpTransport::retry_stream`]
     /// decides; the failed response is discarded, and the usage it reported
-    /// is added to `discarded`.
+    /// is added to `discarded`. So is a response, streamed or not, whose
+    /// choice finished for [`model::STREAM_FAILURE_REASON`] with no error
+    /// reported.
     async fn create(
         &self,
         request: &ProviderRequest,
@@ -591,22 +593,27 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let reported_cost = self.policy.reported_cost == ReportedCost::Read;
         loop {
             let mut response = self.http.send(request, &mut retries).await?;
-            if !stream::is_event_stream(&response) {
+            let (finished, before_content) = if stream::is_event_stream(&response) {
+                let mut chunks = ChunkStream::new(self.deltas.is_some())
+                    .with_output_tool(output_tool)
+                    .with_reported_cost(reported_cost);
+                let read = self.read(&mut response, &mut chunks).await;
+                let before_content = chunks.content_bytes == 0;
+                // A failure the provider reported outranks whatever ended
+                // the reading after it.
+                let finished = match chunks.take_failure(&self.policy.overflow_markers) {
+                    Some(failure) => Err(failure),
+                    None => read.and_then(|()| chunks.finish()),
+                };
+
+                (finished.map(Ok), before_content)
+            } else {
                 let response =
                     http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
+                let finished =
+                    response.into_completion(reported_cost, &self.policy.overflow_markers);
 
-                return Ok(response.into_completion(reported_cost));
-            }
-            let mut chunks = ChunkStream::new(self.deltas.is_some())
-                .with_output_tool(output_tool)
-                .with_reported_cost(reported_cost);
-            let read = self.read(&mut response, &mut chunks).await;
-            let before_content = chunks.content_bytes == 0;
-            // A failure the provider reported outranks whatever ended the
-            // reading after it.
-            let finished = match chunks.take_failure(&self.policy.overflow_markers) {
-                Some(failure) => Err(failure),
-                None => read.and_then(|()| chunks.finish()),
+                (finished, false)
             };
             match finished {
                 Err(failure)
@@ -617,14 +624,14 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 {
                     discarded.extend(failure.discarded_usage());
                 }
-                finished => return finished.map(Ok),
+                finished => return finished,
             }
         }
     }
 
     /// Reads `response` into `chunks` until its `[DONE]` or its end,
     /// reporting deltas as they arrive and a lone answering call's
-    /// arguments once it ends. Once the provider reported a failure, the
+    /// arguments once it ends. Once the provider failed the response, the
     /// stream is read on only for [`HttpTransport::stream_failure_grace`],
     /// for the usage that may follow.
     async fn read(
@@ -652,7 +659,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 return Ok(());
             }
             self.report(chunks).await;
-            if chunks.failure.is_some() && grace.is_none() {
+            if chunks.failed() && grace.is_none() {
                 grace = Some(Box::pin(self.http.stream_failure_grace()));
             }
         }
@@ -884,16 +891,31 @@ impl ChunkStream {
 
     /// Takes the failure the provider reported inside the stream, if any,
     /// classified against the provider's `overflow_markers` and with the
-    /// usage reported for the failed response.
+    /// usage reported for the failed response. A choice finished for
+    /// [`model::STREAM_FAILURE_REASON`] without a reported error is a
+    /// failure too, which [`TransportError::unexplained_failure`] describes.
     fn take_failure(&mut self, overflow_markers: &[String]) -> Option<TransportError> {
-        let failure = self.failure.take()?;
+        if !self.failed() {
+            return None;
+        }
         let reported_cost = self.reported_cost;
         let usage = self
             .usage
             .take()
             .map(|usage| usage.into_usage(reported_cost));
 
-        Some(failure.into_transport_error(overflow_markers, usage))
+        Some(match self.failure.take() {
+            Some(failure) => failure.into_transport_error(overflow_markers, usage),
+            None => TransportError::unexplained_failure(usage),
+        })
+    }
+
+    /// Returns whether the provider failed the response: it reported an
+    /// error, or finished the choice for [`model::STREAM_FAILURE_REASON`]
+    /// without one.
+    fn failed(&self) -> bool {
+        self.failure.is_some()
+            || self.finish_reason.as_deref() == Some(model::STREAM_FAILURE_REASON)
     }
 
     /// Returns the completion, failing when no choice finished.
@@ -1010,9 +1032,9 @@ impl ChunkStream {
     }
 
     /// Keeps `delta` for the observer, when there is one; nothing read
-    /// after the provider reported a failure is part of a response.
+    /// after the provider failed the response is part of a response.
     fn report(&mut self, delta: ResponseDelta) {
-        if self.observed && self.failure.is_none() {
+        if self.observed && !self.failed() {
             self.deltas.push(delta);
         }
     }
@@ -1030,7 +1052,7 @@ impl EventReader for ChunkStream {
         }
         let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
             .map_err(TransportError::InvalidResponse)?;
-        if let Some(error) = chunk.error {
+        if let Some(error) = chunk.error.and_then(ChunkError::reported) {
             self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
@@ -1051,6 +1073,9 @@ impl EventReader for ChunkStream {
         // choice instead.
         if self.usage.is_none() {
             self.usage = choice.usage;
+        }
+        if let Some(error) = choice.error.and_then(ChunkError::reported) {
+            self.failure.get_or_insert(error);
         }
         if choice.finish_reason.is_some() {
             self.finish_reason = choice.finish_reason;
@@ -1258,6 +1283,9 @@ struct ChatCompletionFunction<'a> {
 #[derive(Deserialize)]
 struct ChatCompletionResponse {
     choices: Vec<ChatCompletionChoice>,
+    /// Failure a gateway reports in a body it answers with `200`.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
@@ -1272,30 +1300,52 @@ impl ChatCompletionResponse {
     /// Returns the first choice as a completion, or, for a response without
     /// choices, the metadata it still reports, finished for
     /// [`model::STREAM_FAILURE_REASON`]; its usage carries a cost only with
-    /// `reported_cost`.
+    /// `reported_cost`. A response that reports an error, on its first
+    /// choice or beside its choices, fails with it as a stream reporting it
+    /// does, classified against the provider's `overflow_markers`; one
+    /// whose choice finished for [`model::STREAM_FAILURE_REASON`] without
+    /// an error fails as [`TransportError::unexplained_failure`] describes.
+    /// Either failure carries the usage the response reported.
     fn into_completion(
         self,
         reported_cost: bool,
-    ) -> Result<ChatCompletion, Box<model::CompletionMetadata>> {
+        overflow_markers: &[String],
+    ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
         let Self {
             choices,
+            error,
             id,
             model: response_model,
             system_fingerprint,
             usage,
         } = self;
+        let usage = usage.map(|usage| usage.into_usage(reported_cost));
+        let mut choice = choices.into_iter().next();
+        let on_choice = choice.as_mut().and_then(|choice| choice.error.take());
+        let reported = [on_choice, error]
+            .into_iter()
+            .flatten()
+            .find_map(ChunkError::reported);
+        if let Some(error) = reported {
+            return Err(error.into_transport_error(overflow_markers, usage));
+        }
         let metadata = |finish_reason: String| {
             model::CompletionMetadata::new(finish_reason)
                 .with_response_id(id)
                 .with_response_model(response_model)
                 .with_system_fingerprint(system_fingerprint)
-                .with_usage(usage.map(|usage| usage.into_usage(reported_cost)))
+                .with_usage(usage)
         };
-        let Some(choice) = choices.into_iter().next() else {
-            return Err(Box::new(metadata(model::STREAM_FAILURE_REASON.to_string())));
+        let Some(choice) = choice else {
+            return Ok(Err(Box::new(metadata(
+                model::STREAM_FAILURE_REASON.to_string(),
+            ))));
         };
+        if choice.finish_reason == model::STREAM_FAILURE_REASON {
+            return Err(TransportError::unexplained_failure(usage));
+        }
 
-        Ok(ChatCompletion {
+        Ok(Ok(ChatCompletion {
             content: choice.message.content,
             metadata: metadata(choice.finish_reason),
             reasoning_content: reported_reasoning(
@@ -1303,7 +1353,7 @@ impl ChatCompletionResponse {
                 choice.message.reasoning,
             ),
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
-        })
+        }))
     }
 }
 
@@ -1324,7 +1374,9 @@ struct ChatCompletionChunk {
     usage: Option<ChatCompletionUsage>,
 }
 
-/// A failure a provider reported inside its stream.
+/// A failure a provider reported inside a response it answered with `200`:
+/// on a chunk of its stream, on a choice, or beside the choices of one JSON
+/// body.
 #[derive(Deserialize)]
 struct ChunkError {
     /// Error code: a name, or a number such as the HTTP status a gateway
@@ -1338,6 +1390,15 @@ struct ChunkError {
 }
 
 impl ChunkError {
+    /// Returns this failure when it says anything: an `error` that carries
+    /// no code, type, or message, such as an empty object some servers send
+    /// with every response, reports none, wherever it is read.
+    fn reported(self) -> Option<Self> {
+        let coded = matches!(self.code, Value::String(_) | Value::Number(_));
+
+        (coded || self.kind.is_some() || self.message.is_some()).then_some(self)
+    }
+
     /// Returns this failure with the `usage` reported for its response and
     /// the HTTP status its code, or without a code its type, stands for
     /// when that names a transient failure, so it is retried and classified
@@ -1378,6 +1439,10 @@ impl ChunkError {
 struct ChunkChoice {
     #[serde(default, deserialize_with = "deserialize_optional")]
     delta: Option<ChunkDelta>,
+    /// Failure that ended the choice, when the provider reports it here
+    /// instead of on the chunk.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     finish_reason: Option<String>,
     #[serde(default)]
@@ -1422,6 +1487,10 @@ struct ChunkFunction {
 
 #[derive(Deserialize)]
 struct ChatCompletionChoice {
+    /// Failure that ended the choice, as gateways such as `OpenRouter`
+    /// report it beside the partial message.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    error: Option<ChunkError>,
     finish_reason: String,
     message: ChatCompletionMessage,
 }

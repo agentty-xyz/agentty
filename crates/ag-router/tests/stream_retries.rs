@@ -622,6 +622,107 @@ async fn fails_as_the_status_a_stream_failure_stands_for_once_retries_run_out()
     Ok(())
 }
 
+/// Returns a Chat Completions stream that streams text and a tool call and
+/// then finishes for `error` without reporting one, with `prompt_tokens` of
+/// usage in its last chunk.
+fn unexplained_chat_failure(prompt_tokens: u64) -> String {
+    let mut body = sse(&[
+        json!({"id": "chat_0", "model": "model",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Partial"}}]}),
+        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": 0, "id": "call_0", "type": "function",
+            "function": {"name": "bash", "arguments": "{\"command\":\"ls\"}"}
+        }]}}]}),
+        json!({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}]}),
+        json!({"choices": [], "usage": {
+            "prompt_tokens": prompt_tokens, "completion_tokens": 9,
+            "total_tokens": prompt_tokens + 9
+        }}),
+    ]);
+    body.push_str("data: [DONE]\n\n");
+
+    body
+}
+
+#[tokio::test]
+async fn resends_a_stream_that_finishes_for_an_error_it_does_not_report()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let protocol = Protocol::chat_completions();
+    let server = ScriptedServer::start(vec![
+        (unexplained_chat_failure(30), Ending::Closed),
+        (protocol.whole_stream(), Ending::Closed),
+    ])?;
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+
+    // Assert
+    let Completion::Text { text, metadata, .. } = completion else {
+        return Err("the retried response should answer in text".into());
+    };
+    assert_eq!(text, "Ada");
+    assert_eq!(metadata.finish_reason(), "stop");
+    assert_eq!(discarded_input_tokens(&metadata), vec![Some(30)]);
+    assert_eq!(server.accepted(), 2);
+    let notices = recorder.notices()?;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, RetryKind::ServerError);
+    assert_eq!(notices[0].status, Some(500));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn fails_a_stream_that_keeps_finishing_for_an_unreported_error_once_retries_run_out()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = ScriptedServer::start(vec![
+        (unexplained_chat_failure(30), Ending::Closed),
+        (unexplained_chat_failure(31), Ending::Closed),
+        (Protocol::chat_completions().whole_stream(), Ending::Closed),
+    ])?;
+    let policy = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_max_attempts(2);
+    let router = Router::new([ProviderSpec::new(
+        "custom",
+        WireProtocol::ChatCompletions,
+        format!("http://{}/v1", server.address),
+    )
+    .with_retry(policy)]);
+    let recorder = Arc::new(Recorder::default());
+
+    // Act
+    let failure = execute(&router, &recorder)
+        .await
+        .err()
+        .ok_or("a stream that keeps failing should fail the request")?;
+
+    // Assert
+    assert_eq!(server.accepted(), 2);
+    assert_eq!(recorder.notices()?.len(), 1);
+    assert_eq!(failure.error_class(), ErrorClass::Provider);
+    assert_eq!(failure.http_status(), Some(500));
+    assert!(
+        failure.to_string().contains(
+            "response failed with `error`: the provider ended the response with an error and gave \
+             no detail"
+        ),
+        "{failure}"
+    );
+    let metadata = failure.metadata().ok_or("the failure keeps its usage")?;
+    assert_eq!(metadata.finish_reason(), "error");
+    assert_eq!(
+        metadata.usage().and_then(|usage| usage.input_tokens()),
+        Some(31)
+    );
+    assert_eq!(discarded_input_tokens(metadata), vec![Some(30)]);
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn resends_an_anthropic_stream_that_reports_an_overload_after_output()
 -> Result<(), Box<dyn Error>> {

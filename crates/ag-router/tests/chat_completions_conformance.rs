@@ -9,11 +9,12 @@ mod conformance;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ag_router::ReasoningEffort::{High, Low, Max, Medium};
 use ag_router::{
     Auth, Completion, DeltaObserver, ErrorClass, InstructionPlacement, MaxTokensField, ModelError,
-    ProviderSpec, ResponseDelta, Router, StructuredOutputMode, WireProtocol, preset,
+    ProviderSpec, ResponseDelta, RetryPolicy, Router, StructuredOutputMode, WireProtocol, preset,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -1107,6 +1108,211 @@ async fn keeps_the_usage_of_a_response_without_choices() -> Result<(), Box<dyn E
     let usage = metadata.usage().ok_or("usage")?;
     assert_eq!(usage.input_tokens(), Some(120));
     assert_eq!(usage.cost_micro_usd(), Some(12));
+
+    Ok(())
+}
+
+/// Returns an unstreamed completion whose choice finished for `error` after
+/// partial text, reporting `error` on the choice.
+fn failed_choice(error: &Value) -> String {
+    json!({
+        "id": "chatcmpl-9",
+        "choices": [{"index": 0, "finish_reason": "error", "error": error,
+            "message": {"role": "assistant", "content": "Partial"}}],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 3}
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn never_resends_a_response_whose_choice_reports_an_error_that_is_not_transient()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(
+        200,
+        &failed_choice(&json!({"code": 402, "message": "insufficient credits"})),
+    )
+    .await;
+    let policy = RetryPolicy::default().with_base_delay(Duration::from_millis(1));
+    let request = conformance::golden_request(
+        "custom/llama3.3",
+        false,
+        conformance::options(None, false, None),
+    )?;
+
+    // Act
+    let error = Router::new([custom(&server).with_retry(policy)])
+        .execute(request)
+        .await
+        .err()
+        .ok_or("a choice that reports an error should fail the request")?;
+
+    // Assert
+    conformance::only_request(&server).await?;
+    assert_eq!(error.error_class(), ErrorClass::Provider);
+    assert!(
+        conformance::error_chain(&error)
+            .contains("custom response failed with `402`: insufficient credits"),
+        "{error}"
+    );
+    let metadata = error.metadata().ok_or("metadata")?;
+    assert_eq!(
+        metadata.usage().and_then(|usage| usage.input_tokens()),
+        Some(120)
+    );
+    assert_eq!(metadata.discarded_usage().len(), 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn classifies_an_error_reported_on_a_choice_or_beside_the_choices()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let too_long = json!({"code": 400, "message": "too long",
+        "metadata": {"error_type": "context_length_exceeded"}});
+    let named = json!({"code": "context_length_exceeded", "message": "too long"});
+    let unstreamed = server(200, &failed_choice(&named)).await;
+    let without_choices = server(200, &json!({"choices": [], "error": named}).to_string()).await;
+    let streamed = stream_server(&[
+        json!({"choices": [{"index": 0, "delta": {"content": "partial"}}]}),
+        json!({"choices": [{"index": 0, "delta": {"content": ""},
+            "finish_reason": "error", "error": named}]}),
+    ])
+    .await;
+    let unnamed = server(200, &failed_choice(&too_long)).await;
+
+    for (server, class) in [
+        (&unstreamed, ErrorClass::ContextOverflow),
+        (&without_choices, ErrorClass::ContextOverflow),
+        (&streamed, ErrorClass::ContextOverflow),
+        (&unnamed, ErrorClass::Provider),
+    ] {
+        let request = conformance::golden_request(
+            "custom/llama3.3",
+            false,
+            conformance::options(None, false, None),
+        )?;
+
+        // Act
+        let error = Router::new([custom(server)])
+            .execute(request)
+            .await
+            .err()
+            .ok_or("a reported error should fail the request")?;
+
+        // Assert
+        conformance::only_request(server).await?;
+        assert_eq!(error.error_class(), class, "{error}");
+        assert!(
+            conformance::error_chain(&error).contains("too long"),
+            "{error}"
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_a_finished_response_whose_error_field_reports_nothing() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let nothing = [
+        Value::Null,
+        json!("none"),
+        json!({}),
+        json!({"code": null, "type": null, "message": null}),
+    ];
+
+    let answer = "{\"name\":\"Ada\"}";
+
+    for error in nothing {
+        let message = json!({"role": "assistant", "content": answer});
+        let on_choice = json!({"choices": [{"index": 0, "finish_reason": "stop",
+            "error": error, "message": message}]});
+        let on_body = json!({"error": error, "choices": [{"index": 0,
+            "finish_reason": "stop", "message": message}]});
+        let finished = json!({"index": 0, "delta": {"content": answer},
+            "finish_reason": "stop"});
+        let mut failed_choice = finished.clone();
+        failed_choice["error"] = error.clone();
+        let servers = [
+            server(200, &on_choice.to_string()).await,
+            server(200, &on_body.to_string()).await,
+            stream_server(&[json!({"choices": [failed_choice]})]).await,
+            stream_server(&[json!({"error": error, "choices": [finished]})]).await,
+        ];
+
+        for server in servers {
+            let request = conformance::golden_request(
+                "custom/llama3.3",
+                false,
+                conformance::options(None, false, None),
+            )?;
+
+            // Act
+            let completion = Router::new([custom(&server)]).execute(request).await;
+
+            // Assert
+            assert!(
+                matches!(&completion, Ok(Completion::Output { value, .. })
+                    if *value == json!({"name": "Ada"})),
+                "{error}: {completion:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn resends_an_unstreamed_response_that_finishes_for_an_unreported_error()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(
+        200,
+        &json!({
+            "id": "chatcmpl-9",
+            "choices": [{"index": 0, "finish_reason": "error",
+                "message": {"role": "assistant", "content": "Partial"}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 3}
+        })
+        .to_string(),
+    )
+    .await;
+    let policy = RetryPolicy::default()
+        .with_base_delay(Duration::from_millis(1))
+        .with_max_attempts(2);
+    let request = conformance::golden_request(
+        "custom/llama3.3",
+        false,
+        conformance::options(None, false, None),
+    )?;
+
+    // Act
+    let error = Router::new([custom(&server).with_retry(policy)])
+        .execute(request)
+        .await
+        .err()
+        .ok_or("a response that keeps ending with an error should fail")?;
+
+    // Assert
+    let requests = server.received_requests().await.ok_or("requests")?;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(error.error_class(), ErrorClass::Provider);
+    assert_eq!(error.http_status(), Some(500));
+    assert!(
+        error
+            .to_string()
+            .contains("the provider ended the response with an error and gave no detail"),
+        "{error}"
+    );
+    let metadata = error.metadata().ok_or("metadata")?;
+    assert_eq!(
+        metadata.usage().and_then(|usage| usage.input_tokens()),
+        Some(120)
+    );
+    assert_eq!(metadata.discarded_usage().len(), 1);
 
     Ok(())
 }
