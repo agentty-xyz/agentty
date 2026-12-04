@@ -155,13 +155,17 @@ they carry, and the model's output: name one that nothing the model runs can wri
 On Unix the directories are created with mode `0700` and the files with `0600`, and a
 `directory` that exists and that other users can access is refused instead of changed.
 Every file is created anew without following a link, so a name that exists ends the
-recording.
+recording. A `directory` with a `..` component is refused: its target depends on links
+the path does not show.
 
 Recording never fails or blocks a request: a writer thread takes the records from a
 bounded queue. A file that cannot be written, or a full queue, ends the recording for
 the process, which is reported once: on standard error, or to the function
-`Router::with_reported_exchange_recording` takes, for a host that owns the terminal. A
-process that exits right after a response may leave its last records unwritten.
+`Router::with_reported_exchange_recording` takes, for a host that owns the terminal. The
+process keeps its recorders until it exits, so nothing waits for the writer on its own:
+a process that exits right after a response calls `flush_exchange_recordings(timeout)`
+first, which blocks until the records queued so far are written, the recording ended, or
+the timeout passed, and returns whether none is left.
 
 ## OpenAI-compatible servers
 

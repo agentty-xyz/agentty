@@ -1,7 +1,7 @@
 //! Exchange recording tests: the files of unstreamed, streamed, retried,
 //! and unanswered exchanges, what is withheld from them, who may access
-//! them, names that exist already, and a recording that ends because it
-//! cannot be written or kept up with.
+//! them, names that exist already, a recording that ends because it cannot
+//! be written or kept up with, and waiting for what is queued.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,7 +9,6 @@ use std::net::TcpListener;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -18,7 +17,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{ExchangeRecorder, Recording, Reporter, report_to_stderr};
+use super::{ExchangeRecorder, Recording, Reporter, flush_exchange_recordings, report_to_stderr};
 use crate::http::{HttpTransport, ProviderRequest, RetryCount, TransportError};
 use crate::retry::RetryPolicy;
 
@@ -529,27 +528,109 @@ async fn ends_the_recording_when_writing_falls_behind_without_failing_the_reques
     let (reporter, reports) = reporter();
     // A queue of one record that nothing drains: the request fills it.
     let (queue, records) = mpsc::sync_channel(1);
-    let recording = Arc::new(Recording {
-        directory: scratch.path().to_path_buf(),
-        has_failed: AtomicBool::new(false),
-        report: reporter,
-    });
-    let recorder = ExchangeRecorder::queueing(queue, recording, None);
-    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::new(recorder));
+    let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
+    let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
     let request = secret_request(&server.uri());
 
     // Act
     let first = exchange(&transport, &request).await;
     let second = exchange(&transport, &request).await;
+    // An ended recording leaves nothing to wait for.
+    let is_flushed = recorder.flush(Duration::from_secs(3_600));
     drop(transport);
 
     // Assert
     assert_eq!(first.expect("first request"), br#"{"answer":"Ada"}"#);
     assert_eq!(second.expect("second request"), br#"{"answer":"Ada"}"#);
+    assert!(is_flushed);
     let reports = reports.lock().expect("reports lock");
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(reports[0].contains("fell behind"), "{reports:?}");
     assert_eq!(records.try_iter().count(), 1);
+    assert_eq!(fs::read_dir(scratch.path()).expect("directory").count(), 0);
+}
+
+#[tokio::test]
+async fn flush_waits_until_the_last_exchange_is_written() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let (reporter, reports) = reporter();
+    let recorder = Arc::new(ExchangeRecorder::new(
+        scratch.path().to_path_buf(),
+        RUN,
+        reporter,
+    ));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
+    let request = secret_request(&server.uri());
+    exchange(&transport, &request)
+        .await
+        .expect("first request should succeed");
+    exchange(&transport, &request)
+        .await
+        .expect("last request should succeed");
+
+    // Act
+    let is_flushed = recorder.flush(Duration::from_secs(60));
+    // Read while the recorder and its writer thread are alive.
+    let files = recorded(&scratch.path().join(RUN));
+    let is_flushed_again = recorder.flush(Duration::ZERO);
+
+    // Assert
+    assert!(is_flushed);
+    assert!(is_flushed_again);
+    assert_eq!(files.len(), 8, "{files:?}");
+    assert_eq!(files["0002-response.json"], r#"{"answer":"Ada"}"#);
+    assert!(reports.lock().expect("reports lock").is_empty());
+}
+
+#[tokio::test]
+async fn flush_stops_waiting_for_a_writer_that_does_not_write() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let (reporter, reports) = reporter();
+    // A queue with room for the exchange that nothing drains.
+    let (queue, records) = mpsc::sync_channel(64);
+    let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
+    let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
+    let body = exchange(&transport, &secret_request(&server.uri())).await;
+
+    // Act
+    let is_flushed = recorder.flush(Duration::from_millis(50));
+
+    // Assert
+    assert!(!is_flushed);
+    assert_eq!(
+        body.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    assert!(records.try_iter().count() > 1);
+    assert!(reports.lock().expect("reports lock").is_empty());
+}
+
+#[tokio::test]
+async fn refuses_a_directory_named_through_its_parent() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let directory = scratch.path().join("missing").join("..").join("exchanges");
+    let (transport, reports) = recording_into(&directory, RUN);
+
+    // Act
+    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    drop(transport);
+
+    // Assert
+    assert_eq!(
+        body.expect("request should succeed"),
+        br#"{"answer":"Ada"}"#
+    );
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("`..`"), "{reports:?}");
     assert_eq!(fs::read_dir(scratch.path()).expect("directory").count(), 0);
 }
 
@@ -565,7 +646,10 @@ fn shares_one_recorder_for_a_directory() {
     let second = ExchangeRecorder::shared(scratch.path().to_path_buf(), second_reporter);
     let other = ExchangeRecorder::shared(scratch.path().join("other"), Arc::new(report_to_stderr));
 
+    let is_flushed = flush_exchange_recordings(Duration::from_secs(60));
+
     // Assert
     assert!(Arc::ptr_eq(&first, &second));
     assert!(!Arc::ptr_eq(&first, &other));
+    assert!(is_flushed, "recorders nothing was queued for are flushed");
 }

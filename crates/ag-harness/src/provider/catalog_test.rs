@@ -817,15 +817,15 @@ async fn exchange_directory_records_each_provider_exchange_without_the_key() {
     // Assert
     // A writer thread writes the files after each request returned, into
     // one directory of its own.
-    let run = || Some(std::fs::read_dir(&directory).ok()?.next()?.ok()?.path());
-    wait_until(|| {
-        run().is_some_and(|run| {
-            std::fs::read_to_string(run.join("0002-response.json"))
-                .is_ok_and(|text| text.contains("Ada"))
-        })
-    })
-    .await;
-    let run = run().expect("a run directory should be recorded");
+    assert!(crate::model::flush_exchange_recordings(
+        std::time::Duration::from_secs(60)
+    ));
+    let run = std::fs::read_dir(&directory)
+        .expect("recording directory should exist")
+        .next()
+        .expect("a run directory should be recorded")
+        .expect("directory entry should read")
+        .path();
     let mut names = Vec::new();
     for entry in std::fs::read_dir(&run).expect("run directory should read") {
         let entry = entry.expect("directory entry should read");

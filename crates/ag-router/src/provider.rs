@@ -111,9 +111,11 @@ impl Router {
     /// A request only queues what is recorded, and one thread writes it. So
     /// recording never fails or blocks a request: the first failure, to
     /// write or to keep up with the requests, is reported once on standard
-    /// error and ends the recording for the process, and a process that
-    /// exits right after a response may leave the end of it unwritten. A
-    /// relative `directory` is resolved against the working directory.
+    /// error and ends the recording for the process. A process that exits
+    /// right after a response calls [`crate::flush_exchange_recordings`]
+    /// first, or may leave the end of it unwritten. A relative `directory`
+    /// is resolved against the working directory, and one named through
+    /// `..` is refused.
     #[must_use]
     pub fn with_exchange_recording(self, directory: impl Into<PathBuf>) -> Self {
         self.with_reported_exchange_recording(directory, exchange::report_to_stderr)

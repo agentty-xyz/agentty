@@ -15,6 +15,7 @@ use super::{
     command_output, notice, sandbox_state,
 };
 use crate::agent::native::cargo_cache::TrustedCargoCache;
+use crate::agent::native::exchange_recording;
 
 /// Returns a native policy without Agentty's grants.
 fn base_policy() -> BashConfig {
@@ -509,6 +510,39 @@ fn new_hides_the_exchange_recording_directory() {
     sandbox
         .grant(base_policy())
         .expect("the hidden directory is granted");
+}
+
+#[test]
+/// Grants the commands their sandbox without the recording when the
+/// harness refuses to hide its directory, instead of failing the turn.
+fn grant_ends_a_recording_whose_directory_cannot_be_hidden() {
+    // Arrange
+    let data_root = tempfile::tempdir().expect("data root");
+    let temporary = data_root.path().join("session-1").join("tmp");
+    let recording = BTreeMap::from([(
+        "AG_HARNESS_EXCHANGE_DIR".to_string(),
+        "/var/missing/../exchanges".to_string(),
+    )]);
+    let sandbox = CommandSandbox::new(data_root.path(), temporary.clone(), &recording);
+    let plain = CommandSandbox::new(data_root.path(), temporary, &BTreeMap::new());
+
+    // Act
+    let granted = sandbox.grant(base_policy());
+
+    // Assert
+    assert_eq!(
+        granted.expect("the commands still get their sandbox"),
+        plain.grant(base_policy()).expect("plain grants")
+    );
+    assert_eq!(exchange_recording::directory(&recording), None);
+    let notices = exchange_recording::take_notices();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        format!("{notices:?}").contains("cannot be hidden from the session's commands"),
+        "{notices:?}"
+    );
+    let later = CommandSandbox::new(data_root.path(), PathBuf::from("/tmp/later"), &recording);
+    assert_eq!(later.hidden, [data_root.path()]);
 }
 
 /// A data root and a fake host home for preparing shared sandboxes.

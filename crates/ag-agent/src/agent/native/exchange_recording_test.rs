@@ -8,7 +8,7 @@ use std::path::Path;
 use ag_contracts::TurnNotice;
 use ag_harness::provider::EXCHANGE_DIRECTORY_ENV;
 
-use super::{directory, report, take_notices, vet};
+use super::{directory, report, take_notices, turn_off, vet};
 
 /// Returns an environment asking exchanges to be recorded to `directory`.
 fn recording_to(directory: &Path) -> BTreeMap<String, String> {
@@ -116,6 +116,74 @@ async fn vet_keeps_a_directory_outside_the_reserved_ones_and_creates_it_for_the_
         assert_eq!(mode & 0o777, 0o700, "{}", created.display());
     }
     assert_eq!(take_notices(), []);
+}
+
+#[tokio::test]
+async fn vet_refuses_a_directory_named_through_a_parent_directory() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree");
+    let elsewhere = tempfile::tempdir().expect("another directory");
+    let reserved = [worktree.path()];
+    // Outside the worktree, but a path the command sandbox cannot hide.
+    let beside = elsewhere.path().join("..").join("captures");
+    // Reads as outside the worktree and leads into it: the part before
+    // `..` does not exist, so no link can be resolved past it.
+    let inside = elsewhere
+        .path()
+        .join("missing")
+        .join("..")
+        .join("..")
+        .join(worktree.path().file_name().expect("worktree name"))
+        .join("captures");
+    let mut through_parent = recording_to(&beside);
+    let mut into_worktree = recording_to(&inside);
+
+    // Act
+    vet(&mut through_parent, &reserved).await;
+    vet(&mut into_worktree, &reserved).await;
+    let notices = take_notices();
+
+    // Assert
+    for environment in [through_parent, into_worktree] {
+        assert_eq!(environment.keys().collect::<Vec<_>>(), ["PATH"]);
+    }
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let reason = format!("{notices:?}");
+    assert!(reason.contains("is named through `..`"), "{reason}");
+    assert!(!worktree.path().join("captures").exists());
+    assert!(!beside.exists());
+    assert_eq!(
+        std::fs::read_dir(elsewhere.path())
+            .expect("directory")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn turning_recording_off_ends_it_for_the_process_and_reports_why_once() {
+    // Arrange
+    let environment = recording_to(Path::new("/var/exchanges"));
+    let before = directory(&environment);
+
+    // Act
+    turn_off(Path::new("/var/exchanges"));
+    turn_off(Path::new("/var/exchanges"));
+    let after = directory(&environment);
+    let notices = take_notices();
+
+    // Assert
+    assert_eq!(before.as_deref(), Some(Path::new("/var/exchanges")));
+    assert_eq!(after, None);
+    assert_eq!(
+        notices,
+        [TurnNotice::ExchangeRecordingOff {
+            reason: "Provider exchanges are not recorded: `/var/exchanges`, which \
+                     AG_HARNESS_EXCHANGE_DIR names, cannot be hidden from the session's commands. \
+                     Name another directory."
+                .to_string()
+        }]
+    );
 }
 
 #[test]

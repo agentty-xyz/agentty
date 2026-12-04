@@ -1920,6 +1920,7 @@ pub fn ag_harness::model::ModelClient::supports_text_output(&self) -> bool
 pub fn ag_harness::model::ModelClient::validate_generation(&self, &ag_harness::GenerationParams) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_input(&self, &ag_harness::TurnInput) -> core::result::Result<(), ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::validate_schema(&self, &ag_router::schema::OutputSchema) -> core::result::Result<(), ag_harness::model::ModelError>
+pub fn ag_harness::model::flush_exchange_recordings(core::time::Duration) -> bool
 pub mod ag_harness::provider
 pub use ag_harness::provider::ChatGptAuth
 pub use ag_harness::provider::ChatGptAuthError

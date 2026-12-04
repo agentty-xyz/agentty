@@ -143,8 +143,9 @@ Where the directory may be:
 
 - **Outside the project and Agentty's data.** A directory that overlaps the session's
   worktree, the `--project` checkout of a run without one, or Agentty's data directory
-  is refused. The commands a session runs get neither the variable nor access to the
-  directory.
+  is refused, and so is any path with a `..` component. The commands a session runs get
+  neither the variable nor access to the directory; a directory that cannot be hidden
+  from them turns the recording off.
 - **Yours alone.** Directories and files are created for your user only (modes `0700`
   and `0600`). A directory that exists must already be closed to other users
   (`chmod 700`), or it is refused. Files are only ever created, never overwritten or
@@ -152,6 +153,7 @@ Where the directory may be:
 
 A refused directory, and a recording that ends because a file cannot be written or
 writing falls behind the requests, is reported once as a `[Diagnostics Warning]` notice
-in the session, and the run goes on without recording. The variable also applies to the
-terminal UI's harness sessions. Agent CLIs send their own requests, so `--agent claude`,
-`codex`, and `antigravity` runs record nothing.
+in the session, and the run goes on without recording. Files are written shortly after
+each request; before it exits, Agentty waits up to five seconds for the last ones. The
+variable also applies to the terminal UI's harness sessions. Agent CLIs send their own
+requests, so `--agent claude`, `codex`, and `antigravity` runs record nothing.

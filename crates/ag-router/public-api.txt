@@ -837,6 +837,7 @@ pub trait ag_router::RetryObserver: core::marker::Send + core::marker::Sync
 pub fn ag_router::RetryObserver::retrying<'life0, 'async_trait>(&'life0 self, ag_router::RetryNotice) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_router::bounded_diagnostic(impl core::fmt::Display) -> alloc::string::String
 pub fn ag_router::ensure_content_size(&str) -> core::result::Result<(), ag_router::OutputValidationError>
+pub fn ag_router::flush_exchange_recordings(core::time::Duration) -> bool
 pub fn ag_router::is_valid_function_name(&str) -> bool
 pub fn ag_router::reasoning_view(&str) -> ag_router::ReasoningView<'_>
 pub fn ag_router::replayable_function_name(&str) -> core::option::Option<alloc::string::String>

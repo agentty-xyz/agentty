@@ -12,12 +12,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
@@ -71,8 +71,10 @@ pub(crate) type Reporter = Arc<dyn Fn(&str) + Send + Sync>;
 ///
 /// The first failure, to write or to keep up, is reported once and ends the
 /// recording, so a directory that cannot be written costs each later
-/// request nothing. Dropping the recorder waits for its writer to finish
-/// what is queued.
+/// request nothing. Records are written some time after they are queued:
+/// [`Self::flush`] waits for them. A process keeps the recorders it shares
+/// until it exits, so only a recorder built on its own is ever dropped,
+/// which waits for its writer to finish what is queued.
 pub(crate) struct ExchangeRecorder {
     /// Number of the next exchange.
     next: AtomicU64,
@@ -105,11 +107,7 @@ impl ExchangeRecorder {
     /// directory `run` of `directory` and that reports its end to `report`.
     pub(crate) fn new(directory: PathBuf, run: &str, report: Reporter) -> Self {
         let (queue, records) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let recording = Arc::new(Recording {
-            directory,
-            has_failed: AtomicBool::new(false),
-            report,
-        });
+        let recording = Arc::new(Recording::new(directory, report));
         let writer = Writer {
             bodies: HashMap::new(),
             directory: recording.directory.join(run),
@@ -180,11 +178,55 @@ impl ExchangeRecorder {
             .queue
             .as_ref()
             .is_some_and(|queue| queue.try_send(record()).is_ok());
-        if !is_queued {
+        if is_queued {
+            self.recording.queued.fetch_add(1, Ordering::Relaxed);
+        } else {
             self.recording
                 .fail(&"writing fell behind the requests being recorded");
         }
     }
+
+    /// Waits until every record queued so far is written, the recording
+    /// ended, or `timeout` passed. Returns whether nothing queued so far is
+    /// left to write.
+    pub(crate) fn flush(&self, timeout: Duration) -> bool {
+        let queued = self.recording.queued.load(Ordering::Relaxed);
+        let written = self.recording.lock_written();
+        let is_pending = |written: &mut u64| {
+            *written < queued && !self.recording.has_failed.load(Ordering::Relaxed)
+        };
+        let (_written, wait) = self
+            .recording
+            .has_written
+            .wait_timeout_while(written, timeout, is_pending)
+            .unwrap_or_else(PoisonError::into_inner);
+
+        !wait.timed_out()
+    }
+}
+
+/// Waits until every recorder of this process wrote the exchanges recorded
+/// so far, for at most `timeout` in all. Returns whether they all did, or
+/// ended their recording; a process that asked for no recording has nothing
+/// to wait for.
+///
+/// Records are written by a thread of their own after the request they
+/// belong to returned, so a process that exits right after its last
+/// response calls this first to keep that exchange. The wait blocks the
+/// calling thread.
+pub fn flush_exchange_recordings(timeout: Duration) -> bool {
+    let started = Instant::now();
+    let recorders = RECORDERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+
+    // The first recorder left behind has used up the time of the others.
+    recorders
+        .iter()
+        .all(|recorder| recorder.flush(timeout.saturating_sub(started.elapsed())))
 }
 
 impl Drop for ExchangeRecorder {
@@ -203,10 +245,28 @@ struct Recording {
     /// Directory the recording was asked into, which holds the writer's own.
     directory: PathBuf,
     has_failed: AtomicBool,
+    /// Signalled when [`Self::written`] grows or the recording ends.
+    has_written: Condvar,
+    /// Records queued so far.
+    queued: AtomicU64,
     report: Reporter,
+    /// Records the writer is done with, written or not.
+    written: Mutex<u64>,
 }
 
 impl Recording {
+    /// Returns a recording into `directory` that nothing was queued for.
+    fn new(directory: PathBuf, report: Reporter) -> Self {
+        Self {
+            directory,
+            has_failed: AtomicBool::new(false),
+            has_written: Condvar::new(),
+            queued: AtomicU64::new(0),
+            report,
+            written: Mutex::new(0),
+        }
+    }
+
     /// Ends the recording for `reason`, reporting it unless the recording
     /// had ended already.
     fn fail(&self, reason: &dyn Display) {
@@ -216,6 +276,21 @@ impl Recording {
             self.directory.display()
         );
         is_first.then(|| (self.report)(&message));
+        // Held so that a flush about to wait cannot miss the end.
+        let _written = self.lock_written();
+        self.has_written.notify_all();
+    }
+
+    /// Counts one more record the writer is done with.
+    fn advance(&self) {
+        *self.lock_written() += 1;
+        self.has_written.notify_all();
+    }
+
+    /// Locks the count of written records, which a panicking holder cannot
+    /// leave broken.
+    fn lock_written(&self) -> MutexGuard<'_, u64> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -302,7 +377,12 @@ impl Writer {
     /// which ends the recording: what is queued after it is dropped with
     /// the queue, and the open response bodies are closed.
     fn run(mut self, records: &Receiver<Record>) {
-        let failure = records.iter().find_map(|record| self.write(record).err());
+        let failure = records.iter().find_map(|record| {
+            let failure = self.write(record).err();
+            self.recording.advance();
+
+            failure
+        });
         if let Some(error) = failure {
             self.recording.fail(&error);
         }
@@ -345,10 +425,21 @@ impl Writer {
     /// Creates, before the first file, the directory the recording was
     /// asked into, unless it exists, and this writer's own directory in it,
     /// which must be new. Both are created for the user alone, and a
-    /// directory other users can access is refused.
+    /// directory other users can access is refused, as is a path through
+    /// `..`, which names another directory than it reads as.
     fn prepare(&mut self) -> io::Result<()> {
         if self.is_prepared {
             return Ok(());
+        }
+        let directory = &self.recording.directory;
+        if directory
+            .components()
+            .any(|part| part == Component::ParentDir)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the directory is named through `..`; name it by its own path",
+            ));
         }
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]

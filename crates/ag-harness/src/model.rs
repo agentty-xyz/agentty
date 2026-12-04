@@ -230,6 +230,23 @@ pub trait Model: Send + Sync {
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError>;
 }
 
+/// Waits until the provider exchanges this process recorded so far are
+/// written, for at most `timeout`, blocking the calling thread. Returns
+/// whether none is left to write; a process that records none returns at
+/// once.
+///
+/// A recording asked for with [`ModelClient::with_exchange_recording`] is
+/// written by a thread of its own after each request returned, so a
+/// process that exits right after its last response calls this first.
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub fn flush_exchange_recordings(timeout: Duration) -> bool {
+    ag_router::flush_exchange_recordings(timeout)
+}
+
 /// Application-facing client for provider-neutral model requests.
 ///
 /// Provider request execution remains private so every request passes through
@@ -474,6 +491,10 @@ impl ModelClient {
     /// possibly from another thread, for a host that owns the terminal. A
     /// process has one recording per `directory`: when one was asked for
     /// earlier, it keeps reporting where it did.
+    ///
+    /// The files are written by a thread of their own: a process that exits
+    /// right after its last response calls [`flush_exchange_recordings`]
+    /// first.
     #[must_use]
     pub fn with_reported_exchange_recording(
         mut self,

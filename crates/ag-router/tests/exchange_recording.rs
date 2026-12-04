@@ -277,6 +277,33 @@ async fn numbers_the_exchanges_of_every_router_recording_into_one_directory()
 }
 
 #[tokio::test]
+async fn flushing_leaves_the_last_exchange_on_disk() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let [(wire, _, whole), ..] = protocols();
+    let server = MockServer::start().await;
+    mount(&server, &sse(&whole), 1).await;
+    let directory = scratch()?;
+    let router = router(wire, &server).with_exchange_recording(directory.path());
+    ask(&router).await?;
+
+    // Act
+    let is_flushed = ag_router::flush_exchange_recordings(Duration::from_secs(60));
+
+    // Assert
+    assert!(is_flushed);
+    let run = fs::read_dir(directory.path())?
+        .next()
+        .ok_or("nothing was recorded")??
+        .path();
+    assert_eq!(
+        fs::read_to_string(run.join("0001-response.sse"))?,
+        sse(&whole)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn tells_a_host_reporter_once_why_the_recording_ended() -> Result<(), Box<dyn Error>> {
     // Arrange
     let [(wire, _, whole), ..] = protocols();

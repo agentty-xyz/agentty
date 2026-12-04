@@ -108,8 +108,12 @@ enum CargoCacheSource {
 pub(crate) struct CommandSandbox {
     /// Where the sandbox `CARGO_HOME` keeps its caches this turn.
     cargo: CargoCacheSource,
+    /// The one of the hidden paths that provider exchanges are recorded to,
+    /// if any; recording ends when it cannot be hidden.
+    exchange_directory: Option<PathBuf>,
     /// Paths hidden from commands: the harness histories, the `ChatGPT`
-    /// sign-in, and Agentty's private directories.
+    /// sign-in, the recorded provider exchanges, and Agentty's private
+    /// directories.
     hidden: Vec<PathBuf>,
     /// The host's dependency cache directories commands share.
     host_cache_directories: Vec<PathBuf>,
@@ -244,15 +248,17 @@ impl CommandSandbox {
         let agentty_files = agentty_home(environment)
             .into_iter()
             .flat_map(|home| AGENTTY_PRIVATE_DIRECTORIES.map(|directory| home.join(directory)));
+        let exchange_directory = exchange_recording::directory(environment);
         let hidden = std::iter::once(data_root.to_path_buf())
             .chain(chatgpt_auth_file(environment))
-            .chain(exchange_recording::directory(environment))
+            .chain(exchange_directory.clone())
             .chain(agentty_files)
             .filter_map(|path| std::path::absolute(path).ok())
             .collect();
 
         Self {
             cargo: CargoCacheSource::PerSession,
+            exchange_directory,
             hidden,
             host_cache_directories: Vec::new(),
             host_cache_files: Vec::new(),
@@ -272,6 +278,9 @@ impl CommandSandbox {
     /// Commands inside the sandbox, and only they, also get
     /// [`SANDBOX_MARKER`].
     ///
+    /// A directory of recorded provider exchanges the harness refuses to
+    /// hide ends the recording for the process instead of failing.
+    ///
     /// # Errors
     /// Returns the grant the harness rejects.
     pub(crate) fn grant(&self, config: BashConfig) -> Result<BashConfig, BashError> {
@@ -283,7 +292,16 @@ impl CommandSandbox {
             .with_temporary_directory(self.temporary_directory.clone())?
             .with_sandbox_environment(name.to_string(), value.to_string())?;
         for path in &self.hidden {
-            config = config.with_hidden_path(path.clone())?;
+            let hidden = config.clone().with_hidden_path(path.clone());
+            config = match hidden {
+                // Commands run without the recording instead of failing.
+                Err(_) if self.exchange_directory.as_ref() == Some(path) => {
+                    exchange_recording::turn_off(path);
+
+                    config
+                }
+                hidden => hidden?,
+            };
         }
         for path in &self.host_cache_directories {
             config = config.with_host_cache_directory(path.clone())?;

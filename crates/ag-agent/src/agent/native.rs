@@ -26,6 +26,7 @@ pub(crate) use config::{
     HarnessContext, ModelSelection, RunOptions, failure, harness_models, output_schema,
     process_environment, repository, running_model, system_prompt,
 };
+pub use exchange_recording::flush_exchange_recordings;
 pub(crate) use exchange_recording::take_notices as take_exchange_recording_notices;
 pub(crate) use run_projector::RunProjector;
 pub(crate) use sandbox::SESSION_SANDBOX;

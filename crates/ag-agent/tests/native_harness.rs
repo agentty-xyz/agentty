@@ -3922,21 +3922,73 @@ async fn session_turn_records_provider_exchanges_to_the_directory_the_environmen
     assert_eq!(result.assistant_message.answer, "Recorded answer");
     assert_eq!(recording_notices(&events), [""; 0]);
     // A writer thread writes the files after the request returned, into a
-    // directory of its own.
+    // directory of its own; a host waits for it before it exits.
+    ag_agent::flush_exchange_recordings().await;
     let run = || Some(std::fs::read_dir(&directory).ok()?.next()?.ok()?.path());
     let read = |name: &str| std::fs::read_to_string(run()?.join(name)).ok();
-    for _ in 0..1_000 {
-        if read("0001-response.json").is_some_and(|text| text.contains("Recorded answer")) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
     let request = read("0001-request.json").expect("the request should be recorded");
     assert!(request.contains("Recorded question"), "{request}");
     let head = read("0001-request-head.json").expect("the request head should be recorded");
     assert!(!head.contains("muse-key"), "{head}");
     let response = read("0001-response.json").expect("the response should be recorded");
     assert!(response.contains("Recorded answer"), "{response}");
+}
+
+#[tokio::test]
+async fn session_turn_runs_bash_when_the_recording_directory_is_named_through_its_parent() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, r#""tool_call_id":"call-bash""#, answer("Done"), 1).await;
+    respond(
+        &server,
+        "Count files",
+        tool_call(
+            "call-bash",
+            "bash",
+            &json!({"command": "echo ran-$((1 + 1))"}),
+        ),
+        2,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let scratch = tempfile::tempdir().expect("scratch");
+    // The path reads as outside the worktree and leads into it.
+    let inside = scratch
+        .path()
+        .join("missing")
+        .join("..")
+        .join("..")
+        .join(worktree.path().file_name().expect("worktree name"))
+        .join("captures");
+    let config = config(data_root.path(), recording_environment(&server, &inside));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+
+    // Act
+    let (result, events) = run_turn(
+        &channel,
+        "session-parent",
+        turn_request(worktree.path(), MUSE_MODEL, "Count files"),
+    )
+    .await;
+
+    // Assert
+    let result = result.expect("the turn should not fail");
+    assert_eq!(result.assistant_message.answer, "Done");
+    let bodies = request_bodies(&server).await;
+    let bash_result = bodies
+        .iter()
+        .find(|body| body.contains(r#""tool_call_id":"call-bash""#))
+        .expect("bash result should reach the model");
+    assert!(bash_result.contains("ran-2"), "{bash_result}");
+    let notices = recording_notices(&events);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("named through `..`"), "{notices:?}");
+    assert!(!worktree.path().join("captures").exists());
+    assert_eq!(
+        std::fs::read_dir(scratch.path()).expect("scratch").count(),
+        0
+    );
 }
 
 #[tokio::test]
