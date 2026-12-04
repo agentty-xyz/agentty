@@ -9,7 +9,7 @@ use crate::lifecycle::{
     LifecycleEmitter, LifecycleEvent, ModelResponseType, ToolErrorType, ToolUnavailableReason,
     TurnErrorType,
 };
-use crate::model::ModelErrorType;
+use crate::model::{ModelError, ModelErrorType, ProviderStatus};
 
 /// One correlator fed by an emitter, with the facts its events resolved to.
 struct CorrelatedStream {
@@ -133,7 +133,11 @@ fn is_empty_after_a_failed_lifecycle() {
         .emitter
         .start_model_request(None, 0, None, Some(turn_id))
         .expect("model request should start")
-        .failed(ModelErrorType::Transport, None);
+        .failed(&ModelError::classified_request(
+            ModelErrorType::Transport,
+            ProviderStatus::default(),
+            std::io::Error::other("offline").into(),
+        ));
     let mut tool = stream
         .emitter
         .request_tool("call-1".to_string(), "read".to_string(), Some(turn_id))

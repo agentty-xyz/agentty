@@ -1231,10 +1231,12 @@ pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestCompleted::model_call
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestCompleted::response_type: ag_harness::lifecycle::ModelResponseType
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestCompleted::turn_id: core::option::Option<ag_harness::lifecycle::LifecycleId>
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed
+pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::attempts: core::option::Option<u32>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::duration: core::time::Duration
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::error_type: ag_harness::model::ModelErrorType
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::http_status: core::option::Option<u16>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::model_call_id: ag_harness::lifecycle::LifecycleId
+pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::retry_wait: core::option::Option<core::time::Duration>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::turn_id: core::option::Option<ag_harness::lifecycle::LifecycleId>
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::model: core::option::Option<ag_harness::model::ModelMetadata>
@@ -1516,6 +1518,7 @@ pub ag_harness::model::ModelError::WithMetadata
 pub ag_harness::model::ModelError::WithMetadata::metadata: alloc::boxed::Box<ag_router::model::CompletionMetadata>
 pub ag_harness::model::ModelError::WithMetadata::source: alloc::boxed::Box<ag_harness::model::ModelError>
 impl ag_harness::model::ModelError
+pub fn ag_harness::model::ModelError::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::model::ModelError::context_overflow(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::ModelErrorType
 pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option<u16>
@@ -1527,6 +1530,7 @@ pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::t
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::model::ModelError::retry_wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::model::ModelError::root_cause(&self) -> &Self
 pub fn ag_harness::model::ModelError::with_metadata(self, ag_router::model::CompletionMetadata) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::RunError
@@ -3482,6 +3486,7 @@ impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::HistoryActivity
 pub fn ag_harness::turn::HistoryActivity::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub struct ag_harness::turn::ModelRequestActivity
 impl ag_harness::turn::ModelRequestActivity
+pub fn ag_harness::turn::ModelRequestActivity::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::turn::ModelRequestActivity::budget_weight(&self) -> u64
 pub fn ag_harness::turn::ModelRequestActivity::calibrated_weight(&self) -> core::option::Option<u64>
 pub fn ag_harness::turn::ModelRequestActivity::completion(&self) -> core::option::Option<&ag_router::model::CompletionMetadata>
@@ -3493,7 +3498,9 @@ pub fn ag_harness::turn::ModelRequestActivity::model(&self) -> core::option::Opt
 pub fn ag_harness::turn::ModelRequestActivity::purpose(&self) -> ag_harness::turn::ModelRequestPurpose
 pub fn ag_harness::turn::ModelRequestActivity::rejected_output(&self) -> bool
 pub fn ag_harness::turn::ModelRequestActivity::response_type(&self) -> ag_harness::lifecycle::ModelResponseType
+pub fn ag_harness::turn::ModelRequestActivity::retry_wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::turn::ModelRequestActivity::structured_output(&self) -> core::option::Option<ag_harness::StructuredOutputMode>
+pub fn ag_harness::turn::ModelRequestActivity::time_to_first_output(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::turn::ModelRequestActivity::unreduced_weight(&self) -> u64
 impl core::clone::Clone for ag_harness::turn::ModelRequestActivity
 pub fn ag_harness::turn::ModelRequestActivity::clone(&self) -> Self
@@ -3840,6 +3847,7 @@ pub ag_harness::ModelError::WithMetadata
 pub ag_harness::ModelError::WithMetadata::metadata: alloc::boxed::Box<ag_router::model::CompletionMetadata>
 pub ag_harness::ModelError::WithMetadata::source: alloc::boxed::Box<ag_harness::model::ModelError>
 impl ag_harness::model::ModelError
+pub fn ag_harness::model::ModelError::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::model::ModelError::context_overflow(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::error_type(&self) -> ag_harness::model::ModelErrorType
 pub fn ag_harness::model::ModelError::http_status(&self) -> core::option::Option<u16>
@@ -3851,6 +3859,7 @@ pub fn ag_harness::model::ModelError::provider(u16, core::option::Option<core::t
 pub fn ag_harness::model::ModelError::quota_exceeded(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::request(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::model::ModelError::retry_wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ag_harness::model::ModelError::root_cause(&self) -> &Self
 pub fn ag_harness::model::ModelError::with_metadata(self, ag_router::model::CompletionMetadata) -> Self
 impl core::convert::From<ag_harness::model::ModelError> for ag_harness::RunError
@@ -4407,11 +4416,13 @@ pub fn ag_harness::HarnessBuilder::summary_model_selector(self, impl core::conve
 pub fn ag_harness::HarnessBuilder::tools(self, ag_harness::ToolSet) -> Self
 pub struct ag_harness::HarnessError
 impl ag_harness::HarnessError
+pub fn ag_harness::HarnessError::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::HarnessError::get_ref(&self) -> &(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)
 pub fn ag_harness::HarnessError::into_inner(self) -> alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub fn ag_harness::HarnessError::is_retryable(&self) -> bool
 pub fn ag_harness::HarnessError::kind(&self) -> ag_harness::ErrorKind
 pub fn ag_harness::HarnessError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::HarnessError::retry_wait(&self) -> core::option::Option<core::time::Duration>
 impl core::convert::From<ag_harness::ComparisonBaseError> for ag_harness::HarnessError
 pub fn ag_harness::HarnessError::from(ag_harness::ComparisonBaseError) -> Self
 impl core::convert::From<ag_harness::HarnessBuildError> for ag_harness::HarnessError
@@ -4533,11 +4544,13 @@ pub type ag_harness::Run::Output = ag_harness::RunOutcome
 pub fn ag_harness::Run::into_future(self) -> Self::IntoFuture
 pub struct ag_harness::RunError
 impl ag_harness::RunError
+pub fn ag_harness::RunError::attempts(&self) -> core::option::Option<u32>
 pub fn ag_harness::RunError::get_ref(&self) -> &(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)
 pub fn ag_harness::RunError::into_inner(self) -> alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub fn ag_harness::RunError::is_retryable(&self) -> bool
 pub fn ag_harness::RunError::kind(&self) -> ag_harness::ErrorKind
 pub fn ag_harness::RunError::retry_after(&self) -> core::option::Option<core::time::Duration>
+pub fn ag_harness::RunError::retry_wait(&self) -> core::option::Option<core::time::Duration>
 impl core::convert::From<&ag_harness::RunError> for ag_harness::event::RunFailure
 pub fn ag_harness::event::RunFailure::from(&ag_harness::RunError) -> Self
 impl core::convert::From<ag_harness::SessionError> for ag_harness::RunError

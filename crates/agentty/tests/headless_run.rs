@@ -688,6 +688,8 @@ async fn a_failed_turn_lists_the_requests_it_made_before_it_failed() -> TestResu
     );
     assert_eq!(requests[0]["discarded_responses"], json!([]));
     assert!(requests[0]["duration_ms"].is_u64(), "{summary}");
+    assert_eq!(requests[0]["attempts"], 1, "{summary}");
+    assert_eq!(requests[0]["retry_wait_ms"], 0, "{summary}");
     assert_eq!(summary["rejected_tool_calls"][0]["kind"], "ReadRejected");
 
     Ok(())

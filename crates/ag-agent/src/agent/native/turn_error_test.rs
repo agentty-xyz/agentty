@@ -2,7 +2,7 @@ use std::io;
 use std::time::Duration;
 
 use ag_contracts::{AgentError, OneShotError};
-use ag_harness::{ModelError, SessionError, TurnError};
+use ag_harness::{ErrorKind, ModelError, SessionError, TurnError};
 
 use super::NativeTurnError;
 
@@ -62,6 +62,38 @@ fn provider_failures_note_retryability_and_the_requested_wait() {
             "{status}: {error:?}"
         );
     }
+}
+
+#[test]
+fn a_request_sent_again_notes_its_attempts_and_their_wait() {
+    // Arrange
+    let exhausted = Some((3, Duration::from_millis(2_500)));
+    let diagnostic = |retryable, sent| {
+        NativeTurnError::diagnostic(
+            "Harness turn failed",
+            &"connection reset",
+            ErrorKind::Transport,
+            retryable,
+            (None, sent),
+        )
+    };
+
+    // Act
+    let retried = diagnostic(true, exhausted);
+    let rejected = diagnostic(false, exhausted);
+    let unretried = diagnostic(false, Some((1, Duration::ZERO)));
+    let unmeasured = diagnostic(false, None);
+
+    // Assert
+    let note = "Harness turn failed: connection reset\n\nThe request was sent 3 times, waiting \
+                2.5 seconds between the attempts in total.";
+    assert_eq!(
+        retried,
+        format!("{note}\n\nThis failure may be temporary (transport); retrying later may succeed.")
+    );
+    assert_eq!(rejected, note);
+    assert_eq!(unretried, "Harness turn failed: connection reset");
+    assert_eq!(unmeasured, unretried);
 }
 
 #[test]

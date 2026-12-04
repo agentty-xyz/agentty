@@ -1,12 +1,13 @@
 //! Model request, reasoning-effort, and error-classification unit tests.
 
 use std::io;
+use std::time::Duration;
 
 use serde_json::json;
 
 use crate::model::{
-    ErrorClass, JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, ReasoningEffort,
-    ensure_unique_tool_call_ids,
+    CompletionMetadata, Delivery, ErrorClass, JsonSchemaFormat, ModelError, ModelErrorType,
+    ModelMessage, ModelRequest, ReasoningEffort, ensure_unique_tool_call_ids,
 };
 use crate::schema::{OutputSchema, OutputValidationError};
 use crate::tool::{ToolCall, ToolDefinition};
@@ -170,8 +171,7 @@ fn maps_output_validation_failures_to_model_errors() {
 fn preserves_request_sources_with_and_without_response_metadata() {
     // Arrange
     let request = ModelError::request(io::Error::other("offline"));
-    let wrapped =
-        ModelError::InvalidResponse.with_metadata(crate::model::CompletionMetadata::new("stop"));
+    let wrapped = ModelError::InvalidResponse.with_metadata(CompletionMetadata::new("stop"));
 
     // Act
     let request_source = request.into_source();
@@ -188,6 +188,104 @@ fn preserves_request_sources_with_and_without_response_metadata() {
     assert_eq!(
         plain_source.to_string(),
         "model returned no response content"
+    );
+}
+
+#[test]
+fn a_failure_keeps_its_delivery_only_where_a_request_was_sent() {
+    // Arrange
+    let delivery = Delivery {
+        attempts: 3,
+        retry_wait: Duration::from_millis(2_250),
+        time_to_first_output: None,
+    };
+    let classified = || {
+        ModelError::classified_request(
+            ModelErrorType::Transport,
+            None,
+            Box::new(io::Error::other("offline")),
+        )
+    };
+
+    // Act
+    let unsent = classified();
+    let sent = classified().with_delivery(delivery);
+    let charged = classified()
+        .with_metadata(CompletionMetadata::new("error"))
+        .with_delivery(delivery);
+    let foreign = ModelError::request(io::Error::other("offline")).with_delivery(delivery);
+    let undecoded = ModelError::InvalidResponse.with_delivery(delivery);
+
+    // Assert
+    assert_eq!((unsent.attempts(), unsent.retry_wait()), (None, None));
+    for error in [&sent, &charged] {
+        assert_eq!(error.attempts(), Some(3));
+        assert_eq!(error.retry_wait(), Some(Duration::from_millis(2_250)));
+    }
+    assert!(sent.metadata().is_none());
+    assert_eq!(charged.root_cause().attempts(), Some(3));
+    assert_eq!(
+        charged.metadata().and_then(CompletionMetadata::attempts),
+        Some(3)
+    );
+    for error in [&foreign, &undecoded] {
+        assert_eq!((error.attempts(), error.retry_wait()), (None, None));
+    }
+}
+
+#[test]
+fn metadata_records_a_delivery_and_reads_none_where_it_was_not_measured() {
+    // Arrange
+    let retried = CompletionMetadata::new("stop").with_delivery(
+        3,
+        Duration::from_millis(1_500),
+        Some(Duration::from_millis(250)),
+    );
+    let unstreamed = CompletionMetadata::new("stop").with_delivery(1, Duration::ZERO, None);
+    let recorded_before = json!({
+        "finish_reason": "stop",
+        "response_id": null,
+        "response_model": null,
+        "system_fingerprint": null,
+        "usage": null
+    });
+
+    // Act
+    let encoded = serde_json::to_value(&retried).expect("metadata encodes");
+    let decoded: CompletionMetadata =
+        serde_json::from_value(encoded.clone()).expect("metadata decodes");
+    let unmeasured: CompletionMetadata =
+        serde_json::from_value(recorded_before.clone()).expect("earlier metadata decodes");
+
+    // Assert
+    for measured in [&retried, &decoded] {
+        assert_eq!(measured.attempts(), Some(3));
+        assert_eq!(measured.retry_wait(), Some(Duration::from_millis(1_500)));
+        assert_eq!(
+            measured.time_to_first_output(),
+            Some(Duration::from_millis(250))
+        );
+    }
+    assert_eq!(decoded, retried);
+    assert_ne!(retried, unstreamed);
+    assert_eq!(
+        encoded["delivery"],
+        json!({
+            "attempts": 3,
+            "retry_wait": {"secs": 1, "nanos": 500_000_000},
+            "time_to_first_output": {"secs": 0, "nanos": 250_000_000}
+        })
+    );
+    assert_eq!(unstreamed.attempts(), Some(1));
+    assert_eq!(unstreamed.retry_wait(), Some(Duration::ZERO));
+    assert_eq!(unstreamed.time_to_first_output(), None);
+    assert_eq!(unmeasured, CompletionMetadata::new("stop"));
+    assert_eq!(unmeasured.attempts(), None);
+    assert_eq!(unmeasured.retry_wait(), None);
+    assert_eq!(unmeasured.time_to_first_output(), None);
+    assert_eq!(
+        serde_json::to_value(&unmeasured).expect("metadata encodes"),
+        recorded_before
     );
 }
 

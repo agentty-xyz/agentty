@@ -110,9 +110,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// [`OUTPUT_TOOL_NAME`] tool, whose arguments are the answer; nothing
     /// forces it, so a text answer is read too. A request without tools is
     /// constrained by the `json_schema` response format instead.
+    ///
+    /// The request's attempts are counted in `retries`.
     pub(crate) async fn generate(
         &self,
         request: &model::ModelRequest,
+        retries: &mut RetryCount,
     ) -> Result<GeneratedResponse, model::ModelError> {
         let mut tools: Vec<_> = request
             .tools()
@@ -177,7 +180,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
         .with_retry(self.policy.retry, self.observer.clone());
         let mut discarded = Vec::new();
         let created = self
-            .create(&request_body, output_tool.is_some(), &mut discarded)
+            .create(
+                &request_body,
+                output_tool.is_some(),
+                &mut discarded,
+                retries,
+            )
             .await
             .map_err(|error| self.map_completion_error(error));
         let mut completion = match created {
@@ -589,16 +597,16 @@ impl<'spec> ChatCompletionBackend<'spec> {
         request: &ProviderRequest,
         output_tool: bool,
         discarded: &mut Vec<model::CompletionUsage>,
+        retries: &mut RetryCount,
     ) -> Result<Result<ChatCompletion, Box<model::CompletionMetadata>>, TransportError> {
-        let mut retries = RetryCount::default();
         let reported_cost = self.policy.reported_cost == ReportedCost::Read;
         loop {
-            let mut response = self.http.send(request, &mut retries).await?;
+            let mut response = self.http.send(request, retries).await?;
             let (finished, before_content) = if stream::is_event_stream(&response) {
                 let mut chunks = ChunkStream::new(self.deltas.is_some())
                     .with_output_tool(output_tool)
                     .with_reported_cost(reported_cost);
-                let read = self.read(&mut response, &mut chunks).await;
+                let read = self.read(&mut response, &mut chunks, retries).await;
                 let before_content = chunks.content_bytes == 0;
                 // A failure the provider reported outranks whatever ended
                 // the reading after it.
@@ -620,7 +628,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 Err(failure)
                     if self
                         .http
-                        .retry_stream(request, &failure, before_content, &mut retries)
+                        .retry_stream(request, &failure, before_content, retries)
                         .await =>
                 {
                     discarded.extend(failure.discarded_usage());
@@ -634,11 +642,14 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// reporting deltas as they arrive and a lone answering call's
     /// arguments once it ends. Once the provider failed the response, the
     /// stream is read on only for [`HttpTransport::stream_failure_grace`],
-    /// for the usage that may follow.
+    /// for the usage that may follow. The first chunk carrying content,
+    /// reasoning, or part of a call marks the start of the attempt's output
+    /// in `retries`.
     async fn read(
         &self,
         response: &mut ProviderResponse,
         chunks: &mut ChunkStream,
+        retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
         let mut grace = None;
         loop {
@@ -653,7 +664,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
             let Some(chunk) = next.map_err(TransportError::reqwest)? else {
                 break;
             };
-            if chunks.push(&chunk)? {
+            let done = chunks.push(&chunk)?;
+            self.http.mark_output(retries, chunks.content_bytes > 0);
+            if done {
                 chunks.release_answer();
                 self.report(chunks).await;
 
@@ -665,6 +678,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             }
         }
         chunks.close()?;
+        self.http.mark_output(retries, chunks.content_bytes > 0);
         chunks.release_answer();
         self.report(chunks).await;
 

@@ -880,6 +880,8 @@ async fn client_observes_classified_failure() {
     assert_eq!(error.error_type(), ModelErrorType::Provider);
     assert_eq!(error.retry_after(), Some(Duration::from_secs(7)));
     assert!(!error.is_quota_exceeded());
+    assert_eq!(error.attempts(), Some(1));
+    assert_eq!(error.retry_wait(), Some(Duration::ZERO));
     let events = events
         .lock()
         .expect("event recorder should not be poisoned");
@@ -887,11 +889,45 @@ async fn client_observes_classified_failure() {
     assert!(matches!(
         events[1].kind(),
         LifecycleEventKind::ModelRequestFailed {
+            attempts: Some(1),
             error_type: ModelErrorType::Provider,
             http_status: Some(503),
+            retry_wait: Some(Duration::ZERO),
             ..
         }
     ));
+}
+
+#[test]
+fn a_failure_reports_the_attempts_of_its_request_or_of_its_response() {
+    // Arrange
+    let exhausted = ModelError::classified_request(
+        ModelErrorType::Transport,
+        ProviderStatus {
+            attempts: Some(3),
+            retry_wait: Some(Duration::from_millis(2_250)),
+            ..ProviderStatus::default()
+        },
+        io::Error::other("connection reset").into(),
+    );
+    let answered = ModelError::InvalidResponse.with_metadata(
+        CompletionMetadata::new("stop").with_delivery(2, Duration::from_millis(750), None),
+    );
+    let custom = ModelError::request(io::Error::other("offline"));
+
+    // Act
+    let delivery = |error: &ModelError| (error.attempts(), error.retry_wait());
+
+    // Assert
+    assert_eq!(
+        delivery(&exhausted),
+        (Some(3), Some(Duration::from_millis(2_250)))
+    );
+    assert_eq!(
+        delivery(&answered),
+        (Some(2), Some(Duration::from_millis(750)))
+    );
+    assert_eq!(delivery(&custom), (None, None));
 }
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]

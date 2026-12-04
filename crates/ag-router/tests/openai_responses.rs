@@ -2,6 +2,9 @@
 //! Responses API: stateless streamed requests, parallel calls, reasoning
 //! replay, usage, and failure classification.
 
+#[path = "support/delivery.rs"]
+mod delivery;
+
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
@@ -1024,7 +1027,8 @@ async fn reports_deltas_as_they_stream_and_returns_the_completed_items()
         .await?;
 
     // Assert
-    assert_eq!(streamed, unobserved);
+    let streamed = delivery::delivered_whole(streamed);
+    assert_eq!(streamed, delivery::delivered_whole(unobserved));
     let Completion::ToolCalls { calls, .. } = streamed else {
         return Err("expected tool calls".into());
     };

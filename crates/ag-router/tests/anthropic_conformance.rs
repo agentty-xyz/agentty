@@ -8,6 +8,8 @@
 
 #[path = "support/conformance.rs"]
 mod conformance;
+#[path = "support/delivery.rs"]
+mod delivery;
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -449,7 +451,13 @@ async fn a_rejected_thinking_binding_is_sent_once_more_dropping_invalidated_bloc
         .await;
 
     // Assert
-    assert!(retried.is_ok(), "{retried:?}");
+    assert!(
+        matches!(
+            &retried,
+            Ok(Completion::Output { metadata, .. }) if metadata.attempts() == Some(2)
+        ),
+        "{retried:?}"
+    );
     let requests = rejecting
         .received_requests()
         .await
@@ -1045,7 +1053,9 @@ type SpecFor = fn(&MockServer) -> ProviderSpec;
 type Outcome = Result<Completion, (String, ErrorClass, Option<u16>)>;
 
 fn outcome(result: Result<Completion, ModelError>) -> Outcome {
-    result.map_err(|error| (error.to_string(), error.error_class(), error.http_status()))
+    result
+        .map(delivery::delivered_whole)
+        .map_err(|error| (error.to_string(), error.error_class(), error.http_status()))
 }
 
 #[tokio::test]

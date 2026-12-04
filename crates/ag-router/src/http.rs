@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
@@ -227,7 +227,9 @@ impl HttpTransport {
     /// bounds, and fails carrying the reset it reported in full.
     ///
     /// `retries` counts the call's retries so far, so a stream sent again
-    /// after [`Self::retry_stream`] keeps spending one budget. A timed-out
+    /// after [`Self::retry_stream`] keeps spending one budget, and keeps
+    /// when the latest attempt was sent, which
+    /// [`Self::mark_output`] measures from. A timed-out
     /// request is reported without a retry, since a reasoning model that ran
     /// out the bound would likely run it out again. Dropping the returned
     /// future, as cancellation does, stops a pending wait.
@@ -241,6 +243,8 @@ impl HttpTransport {
     ) -> Result<ProviderResponse, TransportError> {
         let policy = &request.retry;
         loop {
+            retries.first_output = None;
+            retries.sent_at = Some((self.clock.instant)());
             let exchange = self.recorder.as_ref().and_then(|recorder| {
                 recorder.begin(
                     request.endpoint(),
@@ -359,11 +363,23 @@ impl HttpTransport {
         }
     }
 
+    /// Records, once `started` holds, when the output of the response to
+    /// the latest attempt of the call counted by `retries` started: the
+    /// time since that attempt was sent, kept from the first report on.
+    pub(crate) fn mark_output(&self, retries: &mut RetryCount, started: bool) {
+        if started && retries.first_output.is_none() {
+            retries.first_output = retries
+                .sent_at
+                .map(|sent_at| (self.clock.instant)().saturating_duration_since(sent_at));
+        }
+    }
+
     /// Counts one more connection retry of `request`, then reports and
     /// waits it out.
     async fn wait_connection_retry(&self, request: &ProviderRequest, retries: &mut RetryCount) {
         retries.connection += 1;
         let delay = request.retry.connection_delay((self.clock.jitter)());
+        retries.wait += delay;
 
         self.wait(request, retries.total(), delay, RetryKind::Connection, None)
             .await;
@@ -386,6 +402,7 @@ impl HttpTransport {
         let Some(delay) = retries.spend_status(&request.retry, kind, retry_after, sample) else {
             return false;
         };
+        retries.wait += delay;
         self.wait(request, retries.total(), delay, kind, Some(status.as_u16()))
             .await;
 
@@ -475,10 +492,17 @@ impl ProviderResponse {
 }
 
 /// Retries one call has spent so far: a request and every time its stream
-/// is sent again spend one budget.
+/// is sent again spend one budget. It also measures how the call's request
+/// is delivered, which [`Self::delivered`] records.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RetryCount {
     connection: u32,
+    /// Attempts of the call's earlier requests, which spent budgets of
+    /// their own.
+    earlier_attempts: u32,
+    /// Time from sending the latest attempt until its response's output
+    /// started, once it did.
+    first_output: Option<Duration>,
     /// Rate-limit retries, which wait on their own budget.
     rate_limit: u32,
     /// Time waited on rate limits whose backoff set the wait: they
@@ -486,11 +510,47 @@ pub(crate) struct RetryCount {
     rate_limit_backoff_wait: Duration,
     /// Time waited on rate limits so far, with or without a reported reset.
     rate_limit_wait: Duration,
+    /// When the latest attempt was sent, once one was.
+    sent_at: Option<Instant>,
     /// Retries of server errors and overloads.
     status: u32,
+    /// Time waited before retries of every kind.
+    wait: Duration,
 }
 
 impl RetryCount {
+    /// Returns `generated`, the outcome of the call this counted, with how
+    /// its request was delivered in the metadata of its response: the
+    /// attempts sent, the time waited between them, and how long the last
+    /// one took to start its output. A request failure keeps the same on
+    /// itself, and gains no metadata for it.
+    pub(crate) fn delivered(
+        self,
+        generated: Result<model::GeneratedResponse, model::ModelError>,
+    ) -> Result<model::GeneratedResponse, model::ModelError> {
+        let delivery = model::Delivery {
+            attempts: self.earlier_attempts + self.total() + 1,
+            retry_wait: self.wait,
+            time_to_first_output: self.first_output,
+        };
+
+        match generated {
+            Ok(response) => Ok(response.with_delivery(delivery)),
+            Err(error) => Err(error.with_delivery(delivery)),
+        }
+    }
+
+    /// Returns the count of the same call sending another request in place
+    /// of the one counted so far: its retry budgets start over, and the
+    /// attempts and waits spent so far stay counted as the call's.
+    pub(crate) fn resent(self) -> Self {
+        Self {
+            earlier_attempts: self.earlier_attempts + self.total() + 1,
+            wait: self.wait,
+            ..Self::default()
+        }
+    }
+
     /// Returns whether `policy` allows one more retry of `kind`.
     fn allows(self, policy: &RetryPolicy, kind: RetryKind) -> bool {
         policy.allows(kind, self.status, self.connection)
@@ -538,9 +598,12 @@ impl RetryCount {
 }
 
 /// Time and randomness a transport's retries read: an injected boundary,
-/// so tests wait and jitter deterministically.
+/// so tests wait, jitter, and measure deterministically.
 #[derive(Clone, Copy)]
 pub(crate) struct RetryClock {
+    /// Returns the monotonic time an attempt's first output is measured
+    /// against.
+    pub(crate) instant: fn() -> Instant,
     /// Returns a jitter sample in `[0, 1)`.
     pub(crate) jitter: fn() -> f64,
     /// Returns the wall-clock time an HTTP-date `Retry-After` is read
@@ -554,6 +617,7 @@ impl RetryClock {
     /// Returns the system clock, Tokio's timer, and a fast random source.
     pub(crate) fn system() -> Self {
         Self {
+            instant: Instant::now,
             jitter: fastrand::f64,
             now: SystemTime::now,
             sleep: tokio::time::sleep,
@@ -957,6 +1021,10 @@ mod tests;
 #[cfg(test)]
 #[path = "http_retry_test.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "http_delivery_test.rs"]
+mod delivery_tests;
 
 #[cfg(test)]
 #[path = "http_support_test.rs"]

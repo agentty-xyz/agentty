@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use reqwest::header::HeaderMap;
+
 use crate::anthropic::AnthropicBackend;
 use crate::chat_completion::ChatCompletionBackend;
 use crate::exchange::{self, ExchangeRecorder};
-use crate::http::HttpTransport;
+use crate::http::{HttpTransport, RetryCount};
 use crate::model::{
     Completion, GeneratedResponse, GenerationOptions, ModelError, ModelErrorType, ModelRequest,
 };
@@ -31,9 +33,47 @@ pub struct Router {
 }
 
 /// Observers of one request's retries and streamed deltas.
-struct Observers {
+#[derive(Default)]
+pub(crate) struct Observers {
     deltas: Option<Arc<dyn DeltaObserver>>,
     retries: Option<Arc<dyn RetryObserver>>,
+}
+
+/// Generates the response to `request` from `spec`'s provider through the
+/// backend of its wire protocol, sending the `(model, headers)` over `http`.
+/// The metadata of the response, and a request failure, record how the
+/// request was delivered: see [`crate::CompletionMetadata::attempts`].
+pub(crate) async fn generate(
+    spec: &ProviderSpec,
+    (model, headers): (String, HeaderMap),
+    http: Arc<HttpTransport>,
+    observers: Observers,
+    request: &ModelRequest,
+) -> Result<GeneratedResponse, ModelError> {
+    let mut retries = RetryCount::default();
+    let Observers {
+        deltas,
+        retries: observer,
+    } = observers;
+    let generated = match spec.protocol {
+        WireProtocol::AnthropicMessages => {
+            AnthropicBackend::new(spec, model, headers, http, observer, deltas)
+                .generate(request, &mut retries)
+                .await
+        }
+        WireProtocol::ChatCompletions => {
+            ChatCompletionBackend::new(spec, model, headers, http, observer, deltas)
+                .generate(request, &mut retries)
+                .await
+        }
+        WireProtocol::Responses => {
+            ResponsesBackend::new(spec, model, headers, http, observer, deltas)
+                .generate(request, &mut retries)
+                .await
+        }
+    };
+
+    retries.delivered(generated)
 }
 
 impl Router {
@@ -320,46 +360,16 @@ impl Router {
             Auth::None | Auth::Bearer(_) | Auth::Header { .. } => None,
         };
         let headers = spec.request_headers(bearer.as_deref())?;
-        let response = match spec.protocol {
-            WireProtocol::AnthropicMessages => {
-                AnthropicBackend::new(
-                    spec,
-                    model.to_string(),
-                    headers,
-                    Arc::clone(&self.streaming),
-                    observers.retries,
-                    observers.deltas,
-                )
-                .generate(&request)
-                .await?
-            }
-            WireProtocol::ChatCompletions => {
-                ChatCompletionBackend::new(
-                    spec,
-                    model.to_string(),
-                    headers,
-                    Arc::clone(&self.streaming),
-                    observers.retries,
-                    observers.deltas,
-                )
-                .generate(&request)
-                .await?
-            }
-            WireProtocol::Responses => {
-                ResponsesBackend::new(
-                    spec,
-                    model.to_string(),
-                    headers,
-                    Arc::clone(&self.streaming),
-                    observers.retries,
-                    observers.deltas,
-                )
-                .generate(&request)
-                .await?
-            }
-        };
+        let http = Arc::clone(&self.streaming);
+        let response = generate(
+            spec,
+            (model.to_string(), headers),
+            http,
+            observers,
+            &request,
+        );
 
-        Self::complete(&request, response)
+        Self::complete(&request, response.await?)
     }
 
     /// Resolves a `provider/model` identifier to its configured, valid

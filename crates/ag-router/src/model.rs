@@ -244,6 +244,11 @@ impl ModelRequest {
 /// Provider response metadata.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct CompletionMetadata {
+    /// How the request reached its response, `None` when it was not
+    /// measured; absent from metadata recorded before it was. Boxed so that
+    /// metadata stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery: Option<Box<Delivery>>,
     /// Usage of the request's discarded responses, `None` without any;
     /// absent from metadata recorded before they were counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +266,7 @@ impl CompletionMetadata {
     /// without identifiers or usage; the `with_` setters add them.
     pub fn new(finish_reason: impl Into<String>) -> Self {
         Self {
+            delivery: None,
             discarded_usage: None,
             finish_reason: finish_reason.into(),
             response_id: None,
@@ -312,6 +318,57 @@ impl CompletionMetadata {
         self
     }
 
+    /// Returns this metadata with how the request reached its response,
+    /// read by [`Self::attempts`], [`Self::retry_wait`], and
+    /// [`Self::time_to_first_output`]: the times it was sent, the first
+    /// included, the time waited between them, and how long the attempt
+    /// that answered took to start its streamed output, if it streamed.
+    #[must_use]
+    pub fn with_delivery(
+        mut self,
+        attempts: u32,
+        retry_wait: Duration,
+        time_to_first_output: Option<Duration>,
+    ) -> Self {
+        self.set_delivery(Delivery {
+            attempts,
+            retry_wait,
+            time_to_first_output,
+        });
+
+        self
+    }
+
+    /// Returns how many times the request was sent until this response,
+    /// the first included: `1` for a request that was not retried. Every
+    /// retried failure counts, whether its connection failed, its provider
+    /// answered with a retried status such as a rate limit, or its response
+    /// was discarded. `None` when it was not measured, as in metadata
+    /// recorded before it was.
+    pub fn attempts(&self) -> Option<u32> {
+        self.delivery.as_ref().map(|delivery| delivery.attempts)
+    }
+
+    /// Returns the time the request waited between its attempts in total,
+    /// on rate-limit resets and retry backoff; zero for a request that was
+    /// not retried. `None` when it was not measured.
+    pub fn retry_wait(&self) -> Option<Duration> {
+        self.delivery.as_ref().map(|delivery| delivery.retry_wait)
+    }
+
+    /// Returns the time from sending the attempt that answered until its
+    /// response's output started streaming: its first stream event that
+    /// starts or continues text, reasoning, or a tool call, past the events
+    /// that only announce the response. Earlier attempts and the waits
+    /// between them are not part of it. `None` for a response that did not
+    /// stream, such as the one JSON body of a server that ignores `stream`,
+    /// for a stream that carried no output, and when it was not measured.
+    pub fn time_to_first_output(&self) -> Option<Duration> {
+        self.delivery
+            .as_ref()
+            .and_then(|delivery| delivery.time_to_first_output)
+    }
+
     /// Returns the usage of each earlier response to the same request that
     /// its provider failed inside the stream and that was discarded and sent
     /// again, in order. [`Self::usage`] counts none of it, so a request's
@@ -344,6 +401,23 @@ impl CompletionMetadata {
     pub fn usage(&self) -> Option<&CompletionUsage> {
         self.usage.as_deref()
     }
+
+    /// Records how the request reached its response.
+    pub(crate) fn set_delivery(&mut self, delivery: Delivery) {
+        self.delivery = Some(Box::new(delivery));
+    }
+}
+
+/// How one request reached its response, as the transport measured it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub(crate) struct Delivery {
+    /// Times the request was sent, the first included.
+    pub(crate) attempts: u32,
+    /// Time waited between the attempts in total.
+    pub(crate) retry_wait: Duration,
+    /// Time from sending the attempt that answered until its streamed
+    /// output started, or `None` when it did not stream any.
+    pub(crate) time_to_first_output: Option<Duration>,
 }
 
 /// Provider-reported token counts, with the amount the endpoint charged
@@ -641,6 +715,22 @@ impl ModelError {
             .and_then(|rejection| rejection.retry_after)
     }
 
+    /// Returns how many times the failed request was sent, the first
+    /// included, so a request that failed once its retries ran out reports
+    /// more than `1`. `None` for a failure before anything was sent, such
+    /// as an invalid model identifier, and for one that is neither a
+    /// request failure nor carries a response's metadata.
+    pub fn attempts(&self) -> Option<u32> {
+        self.delivery().map(|delivery| delivery.attempts)
+    }
+
+    /// Returns the time the failed request waited between its attempts in
+    /// total, on rate-limit resets and retry backoff. `None` where
+    /// [`Self::attempts`] is.
+    pub fn retry_wait(&self) -> Option<Duration> {
+        self.delivery().map(|delivery| delivery.retry_wait)
+    }
+
     /// Returns whether the provider reported a spent quota or credit
     /// balance, which waiting does not fix: an HTTP `402`, or a `429` whose
     /// body carries a known quota marker.
@@ -703,6 +793,17 @@ impl ModelError {
         }
     }
 
+    /// Returns this failure with how its request was delivered: in the
+    /// metadata of the response it carries, if any, and on the request
+    /// failure itself, read by [`Self::attempts`]. A failure without a
+    /// response gains no metadata, so it is not read as a response that
+    /// reported no usage.
+    pub(crate) fn with_delivery(mut self, delivery: Delivery) -> Self {
+        self.set_delivery(delivery);
+
+        self
+    }
+
     pub(crate) fn request(error: impl Error + Send + Sync + 'static) -> Self {
         Self::Request(Box::new(error))
     }
@@ -717,6 +818,7 @@ impl ModelError {
         Self::Request(Box::new(ProviderRequestError {
             provider: provider.to_string(),
             body,
+            delivery: None,
             rejection,
             source,
             status,
@@ -736,6 +838,7 @@ impl ModelError {
         };
         Self::Request(Box::new(ClassifiedRequestError {
             class,
+            delivery: None,
             http_status,
             rejection: None,
             source,
@@ -757,10 +860,43 @@ impl ModelError {
 
         Self::Request(Box::new(ClassifiedRequestError {
             class,
+            delivery: None,
             http_status: Some(http_status),
             rejection: Some(rejection),
             source,
         }))
+    }
+
+    /// Records how the request was delivered wherever this failure keeps it.
+    fn set_delivery(&mut self, delivery: Delivery) {
+        match self {
+            Self::WithMetadata { metadata, source } => {
+                metadata.set_delivery(delivery);
+                source.set_delivery(delivery);
+            }
+            Self::Request(source) => {
+                if let Some(error) = source.downcast_mut::<ProviderRequestError>() {
+                    error.delivery = Some(delivery);
+                } else if let Some(error) = source.downcast_mut::<ClassifiedRequestError>() {
+                    error.delivery = Some(delivery);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Returns how the failed request was delivered, when it was sent.
+    fn delivery(&self) -> Option<Delivery> {
+        match self {
+            Self::WithMetadata { metadata, .. } => metadata.delivery.as_deref().copied(),
+            Self::Request(source) => match source.downcast_ref::<ProviderRequestError>() {
+                Some(error) => error.delivery,
+                None => source
+                    .downcast_ref::<ClassifiedRequestError>()
+                    .and_then(|error| error.delivery),
+            },
+            _ => None,
+        }
     }
 
     fn provider_rejection(&self) -> Option<&ProviderRejection> {
@@ -861,6 +997,19 @@ impl GeneratedResponse {
             Self::ToolCalls { calls, metadata }
         }
     }
+
+    /// Returns this response with how its request was delivered in its
+    /// metadata.
+    pub(crate) fn with_delivery(mut self, delivery: Delivery) -> Self {
+        let (Self::Failed { metadata, .. }
+        | Self::Output { metadata, .. }
+        | Self::ToolCall { metadata, .. }
+        | Self::ToolCalls { metadata, .. }
+        | Self::Truncated { metadata, .. }) = &mut self;
+        metadata.set_delivery(delivery);
+
+        self
+    }
 }
 
 /// Classification of an unsuccessful provider HTTP response, read from its
@@ -885,6 +1034,8 @@ pub(crate) struct ProviderRejection {
 struct ProviderRequestError {
     provider: String,
     body: String,
+    /// How the rejected request was delivered, once its call ended.
+    delivery: Option<Delivery>,
     rejection: ProviderRejection,
     #[source]
     source: reqwest::Error,
@@ -918,6 +1069,8 @@ impl ProviderRequestError {
 #[error("{source}")]
 struct ClassifiedRequestError {
     class: ErrorClass,
+    /// How the failed request was delivered, once its call ended.
+    delivery: Option<Delivery>,
     http_status: Option<u16>,
     /// Classification of a streamed failure that names an HTTP status.
     rejection: Option<ProviderRejection>,

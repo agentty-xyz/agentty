@@ -582,7 +582,7 @@ impl ModelClient {
                     completion.metadata.clone(),
                     completion.response.response_type(),
                 ),
-                Err(error) => lifecycle.failed(error.error_type(), error.http_status()),
+                Err(error) => lifecycle.failed(error),
             }
         }
 
@@ -844,9 +844,11 @@ impl ModelClient {
             ag_router::ErrorClass::InvalidToolCall => ModelErrorType::InvalidToolCall,
         };
         let status = ProviderStatus {
+            attempts: error.attempts(),
             http_status: error.http_status(),
             quota_exceeded: error.is_quota_exceeded(),
             retry_after: error.retry_after(),
+            retry_wait: error.retry_wait(),
         };
         match error {
             ag_router::ModelError::WithMetadata { metadata, source } => {
@@ -1995,8 +1997,8 @@ impl ModelError {
             ModelErrorType::Provider,
             ProviderStatus {
                 http_status: Some(http_status),
-                quota_exceeded: false,
                 retry_after,
+                ..ProviderStatus::default()
             },
             Box::new(error),
         )
@@ -2009,9 +2011,8 @@ impl ModelError {
         Self::classified_request(
             ModelErrorType::Provider,
             ProviderStatus {
-                http_status: None,
                 quota_exceeded: true,
-                retry_after: None,
+                ..ProviderStatus::default()
             },
             Box::new(error),
         )
@@ -2128,6 +2129,26 @@ impl ModelError {
         self.provider_status().and_then(|status| status.retry_after)
     }
 
+    /// Returns how many times the failed request was sent, the first
+    /// included, when a built-in provider reported it: more than `1` for a
+    /// request that failed once its retries ran out. `None` for a failure
+    /// before anything was sent and for one a custom [`Model`] reported
+    /// without a response's metadata.
+    pub fn attempts(&self) -> Option<u32> {
+        self.provider_status()
+            .and_then(|status| status.attempts)
+            .or_else(|| self.metadata().and_then(CompletionMetadata::attempts))
+    }
+
+    /// Returns the time the failed request waited between its attempts in
+    /// total, on rate-limit resets and retry backoff. `None` where
+    /// [`Self::attempts`] is.
+    pub fn retry_wait(&self) -> Option<Duration> {
+        self.provider_status()
+            .and_then(|status| status.retry_wait)
+            .or_else(|| self.metadata().and_then(CompletionMetadata::retry_wait))
+    }
+
     /// Returns whether the provider reported a spent quota or credit
     /// balance, which waiting does not fix.
     pub fn is_quota_exceeded(&self) -> bool {
@@ -2186,12 +2207,16 @@ impl ModelError {
 /// Provider response details retained with a classified request failure.
 #[derive(Debug, Default)]
 pub(crate) struct ProviderStatus {
+    /// Times the failed request was sent, the first included.
+    pub(crate) attempts: Option<u32>,
     /// HTTP status of the unsuccessful provider response.
     pub(crate) http_status: Option<u16>,
     /// The provider reported a spent quota or credit balance.
     pub(crate) quota_exceeded: bool,
     /// Provider-declared `Retry-After` delay.
     pub(crate) retry_after: Option<Duration>,
+    /// Time the failed request waited between its attempts in total.
+    pub(crate) retry_wait: Option<Duration>,
 }
 
 /// Stable, low-cardinality classification for a [`ModelError`].

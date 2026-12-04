@@ -37,7 +37,7 @@ use crate::limit::LimitKind;
 use crate::memory_store::MemoryStore;
 use crate::model::{
     CompletionMetadata, CompletionUsage, Model, ModelCompletion, ModelError, ModelErrorType,
-    ModelMessage, ModelMetadata, ModelRequest, ModelResponse,
+    ModelMessage, ModelMetadata, ModelRequest, ModelResponse, ProviderStatus,
 };
 use crate::recovery::HostTurnRecord;
 use crate::repository::Repository;
@@ -210,19 +210,31 @@ fn project_successes(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     first_interleaved_turn.completed();
 }
 
+/// Returns a model request failure of `error_type` with `http_status`.
+fn model_failure(error_type: ModelErrorType, http_status: Option<u16>) -> ModelError {
+    ModelError::classified_request(
+        error_type,
+        ProviderStatus {
+            http_status,
+            ..ProviderStatus::default()
+        },
+        io::Error::other("failed").into(),
+    )
+}
+
 fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     let failed_turn = emitter.start_turn().expect("observer should enable turns");
     let failed_turn_id = failed_turn.id();
     emitter
         .start_model_request(Some(metadata.clone()), 0, None, Some(failed_turn_id))
         .expect("observer should enable model calls")
-        .failed(ModelErrorType::ContextOverflow, Some(400));
+        .failed(&model_failure(ModelErrorType::ContextOverflow, Some(400)));
     emitter.context_overflow_retried(1, 900, 600, Some(failed_turn_id));
     emitter.context_overflow_retried(1, 900, 600, None);
     emitter
         .start_model_request(Some(metadata.clone()), 1, None, Some(failed_turn_id))
         .expect("observer should enable model calls")
-        .failed(ModelErrorType::Transport, None);
+        .failed(&model_failure(ModelErrorType::Transport, None));
     failed_turn.failed(
         TurnErrorType::Model(ModelErrorType::Transport),
         ErrorKind::Transport,
@@ -234,7 +246,7 @@ fn project_failures(emitter: &LifecycleEmitter, metadata: &ModelMetadata) {
     emitter
         .start_model_request(Some(metadata.clone()), 0, None, None)
         .expect("observer should enable standalone calls")
-        .failed(ModelErrorType::Provider, Some(429));
+        .failed(&model_failure(ModelErrorType::Provider, Some(429)));
 
     let denied_turn = emitter.start_turn().expect("observer should enable turns");
     let denied_turn_id = denied_turn.id();
@@ -990,7 +1002,7 @@ async fn records_structured_output_modes_and_fallbacks_on_their_spans() {
             Some(turn_id),
         )
         .expect("observer should enable model calls")
-        .failed(ModelErrorType::InvalidOutput, None);
+        .failed(&model_failure(ModelErrorType::InvalidOutput, None));
     for turn_id in [Some(turn_id), None] {
         emitter.structured_output_fell_back(
             StructuredOutputMode::JsonSchema,

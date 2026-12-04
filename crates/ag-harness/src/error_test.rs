@@ -108,6 +108,7 @@ fn provider_error(
             http_status,
             quota_exceeded,
             retry_after,
+            ..ProviderStatus::default()
         },
         io::Error::other("provider rejected the request").into(),
     )
@@ -751,6 +752,41 @@ fn turn_model_failure_keeps_the_provider_retry_delay() {
         run_error.source().map(ToString::to_string).as_deref(),
         Some("provider rejected the request")
     );
+}
+
+#[test]
+fn a_failed_model_request_keeps_its_attempts_and_their_wait() {
+    // Arrange
+    let exhausted = || {
+        TurnError::Model(ModelError::classified_request(
+            ModelErrorType::Transport,
+            ProviderStatus {
+                attempts: Some(3),
+                retry_wait: Some(Duration::from_millis(2_250)),
+                ..ProviderStatus::default()
+            },
+            io::Error::other("connection reset").into(),
+        ))
+    };
+
+    // Act
+    let run_error = RunError::from(exhausted());
+    let harness_error = HarnessError::from(SessionError::Turn(exhausted()));
+    let unsent = RunError::from(TurnError::Cancelled);
+    let unopened = HarnessError::from(store_failure());
+
+    // Assert
+    let wait = Some(Duration::from_millis(2_250));
+    assert_eq!(
+        (run_error.attempts(), run_error.retry_wait()),
+        (Some(3), wait)
+    );
+    assert_eq!(
+        (harness_error.attempts(), harness_error.retry_wait()),
+        (Some(3), wait)
+    );
+    assert_eq!((unsent.attempts(), unsent.retry_wait()), (None, None));
+    assert_eq!((unopened.attempts(), unopened.retry_wait()), (None, None));
 }
 
 #[test]

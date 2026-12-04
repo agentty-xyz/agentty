@@ -23,7 +23,7 @@ use crate::bash::CommandExit;
 use crate::catalog::Pricing;
 use crate::error::ErrorKind;
 use crate::limit::LimitKind;
-use crate::model::{CompletionMetadata, ModelErrorType, ModelMetadata};
+use crate::model::{CompletionMetadata, ModelError, ModelErrorType, ModelMetadata};
 use crate::request_option::StructuredOutputMode;
 use crate::run::Usage;
 #[cfg(feature = "otel")]
@@ -140,6 +140,10 @@ pub enum LifecycleEventKind {
     /// One provider-neutral model request failed.
     #[non_exhaustive]
     ModelRequestFailed {
+        /// Times the request was sent, the first included, when the model
+        /// reported it: more than `1` for a request that failed once its
+        /// retries ran out.
+        attempts: Option<u32>,
         /// Elapsed model-request time.
         duration: Duration,
         /// Stable failure classification.
@@ -148,6 +152,9 @@ pub enum LifecycleEventKind {
         http_status: Option<u16>,
         /// Identifier shared by this request's lifecycle events.
         model_call_id: LifecycleId,
+        /// Time the request waited between its attempts in total, where
+        /// `attempts` is reported.
+        retry_wait: Option<Duration>,
         /// Owning turn, or `None` for a standalone model request.
         turn_id: Option<LifecycleId>,
     },
@@ -1076,13 +1083,16 @@ impl ModelRequestLifecycle {
             });
     }
 
-    pub(crate) fn failed(mut self, error_type: ModelErrorType, http_status: Option<u16>) {
+    /// Reports that the request failed with `error`.
+    pub(crate) fn failed(mut self, error: &ModelError) {
         self.active = false;
         self.emitter.emit(LifecycleEventKind::ModelRequestFailed {
+            attempts: error.attempts(),
             duration: self.started_at.elapsed(),
-            error_type,
-            http_status,
+            error_type: error.error_type(),
+            http_status: error.http_status(),
             model_call_id: self.model_call_id,
+            retry_wait: error.retry_wait(),
             turn_id: self.turn_id,
         });
     }

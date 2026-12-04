@@ -15,7 +15,9 @@ use super::{
 use crate::catalog::Pricing;
 use crate::error::ErrorKind;
 use crate::limit::LimitKind;
-use crate::model::{CompletionMetadata, CompletionUsage, ModelErrorType};
+use crate::model::{
+    CompletionMetadata, CompletionUsage, ModelError, ModelErrorType, ProviderStatus,
+};
 
 fn completion_metadata() -> CompletionMetadata {
     CompletionMetadata::new("stop")
@@ -312,7 +314,16 @@ fn emits_ordered_terminal_events_for_every_operation() {
     emitter
         .start_model_request(None, 1, None, Some(turn_id))
         .expect("model request should be observed")
-        .failed(ModelErrorType::Provider, Some(503));
+        .failed(&ModelError::classified_request(
+            ModelErrorType::Provider,
+            ProviderStatus {
+                attempts: Some(3),
+                http_status: Some(503),
+                retry_wait: Some(Duration::from_millis(2_250)),
+                ..ProviderStatus::default()
+            },
+            std::io::Error::other("unavailable").into(),
+        ));
     drop(
         emitter
             .start_model_request(None, 2, None, Some(turn_id))
@@ -347,6 +358,16 @@ fn emits_ordered_terminal_events_for_every_operation() {
             error_type: TurnErrorType::Cancelled,
             ..
         }
+    ));
+    assert!(matches!(
+        events[9].kind(),
+        LifecycleEventKind::ModelRequestFailed {
+            attempts: Some(3),
+            error_type: ModelErrorType::Provider,
+            http_status: Some(503),
+            retry_wait: Some(wait),
+            ..
+        } if *wait == Duration::from_millis(2_250)
     ));
     assert!(matches!(
         events[11].kind(),

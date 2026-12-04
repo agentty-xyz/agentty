@@ -620,6 +620,17 @@ pub struct ModelRequestActivity {
 }
 
 impl ModelRequestActivity {
+    /// Returns how many times the request was sent until its response, the
+    /// first included: `1` for a request that was not retried. A retry
+    /// after a connection failure or a rate limit counts as one after a
+    /// discarded response does. `None` when the model did not report it
+    /// with the response's [`Self::completion`], as for a request that
+    /// failed without a response, and for reports recorded before this
+    /// field existed.
+    pub fn attempts(&self) -> Option<u32> {
+        self.completion().and_then(CompletionMetadata::attempts)
+    }
+
     /// Returns the calibrated capacity the request was fitted into, without
     /// reserved output, in [`crate::model::ContextBudget`] units. Zero for
     /// summary requests, which are not fitted, and for reports recorded
@@ -697,6 +708,14 @@ impl ModelRequestActivity {
         self.response_type
     }
 
+    /// Returns the time the request waited between its attempts in total,
+    /// on rate-limit resets and retry backoff, which is part of
+    /// [`Self::duration`]; zero for a request that was not retried. `None`
+    /// where [`Self::attempts`] is.
+    pub fn retry_wait(&self) -> Option<Duration> {
+        self.completion().and_then(CompletionMetadata::retry_wait)
+    }
+
     /// Returns how the request asked for output matching its schema, so the
     /// mode that produced the turn's answer is its last request's; `None`
     /// for a request without a schema, for a model that does not declare
@@ -704,6 +723,18 @@ impl ModelRequestActivity {
     /// recorded before this field existed.
     pub fn structured_output(&self) -> Option<StructuredOutputMode> {
         self.structured_output
+    }
+
+    /// Returns the time from sending the attempt that answered until its
+    /// response started streaming output: the first stream event that
+    /// starts or continues text, reasoning, or a tool call. Earlier
+    /// attempts and the waits between them are not part of it. `None` for a
+    /// response that did not stream, such as one JSON body, where
+    /// [`Self::attempts`] is `None`, and for reports recorded before this
+    /// field existed.
+    pub fn time_to_first_output(&self) -> Option<Duration> {
+        self.completion()
+            .and_then(CompletionMetadata::time_to_first_output)
     }
 
     /// Returns what the request would have weighed with no context
@@ -1594,12 +1625,19 @@ impl TurnError {
 }
 
 pub(crate) fn sanitized_completion_metadata(metadata: &CompletionMetadata) -> CompletionMetadata {
-    CompletionMetadata::new(sanitize_report_text(metadata.finish_reason()))
+    let sanitized = CompletionMetadata::new(sanitize_report_text(metadata.finish_reason()))
         .with_discarded_usage(metadata.discarded_usage().to_vec())
         .with_response_id(metadata.response_id().map(sanitize_report_text))
         .with_response_model(metadata.response_model().map(sanitize_report_text))
         .with_system_fingerprint(metadata.system_fingerprint().map(sanitize_report_text))
-        .with_usage(metadata.usage().copied())
+        .with_usage(metadata.usage().copied());
+
+    match (metadata.attempts(), metadata.retry_wait()) {
+        (Some(attempts), Some(retry_wait)) => {
+            sanitized.with_delivery(attempts, retry_wait, metadata.time_to_first_output())
+        }
+        _ => sanitized,
+    }
 }
 
 pub(crate) fn sanitize_report_text(text: &str) -> String {
