@@ -1060,6 +1060,8 @@ pub(super) fn turn_event_consumer(
 /// - [`TurnEvent::UsageUpdated`]: publishes the turn's cumulative live usage
 ///   through `live_usage` and keeps it on the activity; the final usage is
 ///   persisted from the turn's result, or a failed turn's from the activity.
+/// - [`TurnEvent::HarnessReport`]: keeps the report of a harness turn that did
+///   not complete on the activity, from which the session turn persists it.
 /// - [`TurnEvent::Failed`]: reserved; ignored here because completion is
 ///   signalled by `run_turn`'s return value.
 ///
@@ -1144,6 +1146,7 @@ impl TurnEventConsumer<'_> {
                 activity.observe_usage(usage.clone());
                 self.live_usage.publish(usage);
             }
+            TurnEvent::HarnessReport(report) => activity.observe_harness_report(report),
             TurnEvent::ThoughtDelta(_) | TurnEvent::Failed(_) => {
                 // Completion arrives with run_turn's return value.
             }

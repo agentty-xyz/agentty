@@ -23,6 +23,9 @@ pub(super) struct TurnActivity {
     calls: ActivityState,
     /// Unix milliseconds when the turn's events ended.
     finished_at: Option<u64>,
+    /// The harness report of a turn that did not complete, which no turn
+    /// result carries.
+    harness_report: Option<String>,
     /// Transcript notices the turn reported, in order.
     notices: Vec<String>,
     /// Unix milliseconds when the turn's events started.
@@ -154,6 +157,17 @@ impl TurnActivity {
     /// backend reported none while it ran.
     pub(super) fn usage(&self) -> Option<&TurnUsage> {
         self.usage.as_ref()
+    }
+
+    /// Keeps `report`, the harness report of a turn that did not complete.
+    pub(super) fn observe_harness_report(&mut self, report: String) {
+        self.harness_report = Some(report);
+    }
+
+    /// Returns the harness report of a turn that did not complete, or
+    /// `None` when its backend sent none.
+    pub(super) fn harness_report(&self) -> Option<&str> {
+        self.harness_report.as_deref()
     }
 
     /// Settles calls lacking a terminal provider event when the stream

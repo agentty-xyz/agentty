@@ -528,6 +528,75 @@ async fn test_persist_session_turn_metadata_keeps_harness_turn_report_after_sess
     );
 }
 
+/// Verifies the report of a harness turn that did not complete is listed
+/// after the session's earlier reports, and that a session the store does
+/// not hold records none.
+#[tokio::test]
+async fn test_record_harness_turn_report_lists_a_failed_turn_after_earlier_ones() {
+    // Arrange
+    let database = Database::in_memory()
+        .await
+        .expect("failed to open in-memory db");
+    let project_id = database
+        .projects()
+        .upsert_project("/tmp/project", Some("main".to_string()))
+        .await
+        .expect("failed to insert project");
+    database
+        .sessions()
+        .insert_session("session-a", "muse-spark-1.3", "main", "Review", project_id)
+        .await
+        .expect("failed to insert session");
+    let completed = r#"{"model_requests":[]}"#;
+    let failed = r#"{"model_requests":[{"purpose":"Turn"}]}"#;
+    database
+        .sessions()
+        .persist_session_turn_metadata(
+            "session-a",
+            &SessionTurnMetadata {
+                orchestrator: None,
+                harness_turn_report: Some(completed.to_string()),
+                instruction_conversation_id: None,
+                model: "muse-spark-1.3".to_string(),
+                provider_conversation_id: None,
+                questions_json: String::new(),
+                review_comment_resolutions: Vec::new(),
+                usage: token_usage("muse-spark-1.3", 30, 7),
+            },
+        )
+        .await
+        .expect("failed to persist turn metadata");
+
+    // Act
+    database
+        .usage()
+        .record_harness_turn_report("session-a", "muse-spark-1.3", failed)
+        .await
+        .expect("failed to record the failed turn's report");
+    let missing = database
+        .usage()
+        .record_harness_turn_report("missing", "muse-spark-1.3", failed)
+        .await;
+
+    // Assert
+    assert!(missing.is_err());
+    assert_eq!(
+        load_harness_turn_reports(&database).await,
+        [
+            (
+                Some("session-a".to_string()),
+                "muse-spark-1.3".to_string(),
+                completed.to_string()
+            ),
+            (
+                Some("session-a".to_string()),
+                "muse-spark-1.3".to_string(),
+                failed.to_string()
+            ),
+        ]
+    );
+}
+
 /// Loads every stored harness turn report as `(session_id, model, report)`.
 async fn load_harness_turn_reports(database: &Database) -> Vec<(Option<String>, String, String)> {
     sqlx::query_as("SELECT session_id, model, report FROM harness_turn_report ORDER BY id")

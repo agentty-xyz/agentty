@@ -529,9 +529,9 @@ a key or sign-in is never chosen as the default.
 - History is stored per session under `~/.agentty/harness/` and removed with the
   session. Pasted images are not supported yet; such prompts fail before reaching the
   model.
-- A content-free report of each completed turn (token usage, context fitting,
-  corrections, and tool activity) is kept in the `harness_turn_report` database table,
-  including after the session is deleted.
+- A content-free report of each session turn, also one that failed or was stopped (token
+  usage, context fitting, corrections, and tool activity), is kept in the
+  `harness_turn_report` database table, including after the session is deleted.
 - A session can switch models between turns. A model from another provider sees earlier
   reasoning as short notes of at most 1 KiB each, and switching back restores it.
 - <a id="backends-harness-compaction"></a> Long sessions compact automatically: once

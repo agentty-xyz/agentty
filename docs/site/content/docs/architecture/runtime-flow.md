@@ -244,26 +244,28 @@ requests, Codex `thread/tokenUsage/updated` notifications, and Claude Code assis
 messages), the runtime sends `TurnEvent::UsageUpdated` with the turn's cumulative usage;
 the final `TurnResult.usage` supersedes it. Post-turn handling persists the final usage
 per model under the session-turn purpose and records the latest context fill on the
-session. An agent whose usage totals run across a resumed session, such as Claude Code,
-also returns an opaque checkpoint with the folder it ran in. Chat turns, task turns, and
-utility runs share the session's worktree, whose most recent conversation the next
-resumed turn continues, so the session keeps one checkpoint and passes it back with the
-next continuation of either kind. Every session turn replaces it; a utility run replaces
-it only when it ran in that same folder. Utility runs record their usage through the Run
-Worker: a `RunScope` names the session and the purpose (title, commit assistance,
-review, rebase assistance, or other), and the worker's run repository records each
-successful run under it. No model call is added: usage is a consequence of the turns
-that run. The turn-event consumer forwards each update as
-`AppEvent::SessionUsageUpdated`, keyed by the running turn: the session turn, a rebase
-assist, or a task or graph attempt, so concurrent attempts stay separate. Each turn
-sends `AppEvent::SessionUsageRecorded` once its usage is stored, or when it ends without
-it, and the reducer drops that turn's live usage. Utility runs report their stored usage
-the same way through the Run Worker's run repository. The usage panel folds live usage
-into the recorded rows and reloads them on every `SessionUsageRecorded` for its session.
-The live usage readout in the turn status line does the same: the runtime loop loads a
-session's recorded usage the first time the session is visible, which restores session
-totals after a restart, and the reducer reloads it on every `SessionUsageRecorded` for
-that session.
+session. A native harness turn that failed or was stopped returns no result, so it sends
+its report as `TurnEvent::HarnessReport`, which the session turn stores as it stores a
+completed turn's `TurnResult.harness_report`. An agent whose usage totals run across a
+resumed session, such as Claude Code, also returns an opaque checkpoint with the folder
+it ran in. Chat turns, task turns, and utility runs share the session's worktree, whose
+most recent conversation the next resumed turn continues, so the session keeps one
+checkpoint and passes it back with the next continuation of either kind. Every session
+turn replaces it; a utility run replaces it only when it ran in that same folder.
+Utility runs record their usage through the Run Worker: a `RunScope` names the session
+and the purpose (title, commit assistance, review, rebase assistance, or other), and the
+worker's run repository records each successful run under it. No model call is added:
+usage is a consequence of the turns that run. The turn-event consumer forwards each
+update as `AppEvent::SessionUsageUpdated`, keyed by the running turn: the session turn,
+a rebase assist, or a task or graph attempt, so concurrent attempts stay separate. Each
+turn sends `AppEvent::SessionUsageRecorded` once its usage is stored, or when it ends
+without it, and the reducer drops that turn's live usage. Utility runs report their
+stored usage the same way through the Run Worker's run repository. The usage panel folds
+live usage into the recorded rows and reloads them on every `SessionUsageRecorded` for
+its session. The live usage readout in the turn status line does the same: the runtime
+loop loads a session's recorded usage the first time the session is visible, which
+restores session totals after a restart, and the reducer reloads it on every
+`SessionUsageRecorded` for that session.
 
 Sandbox notices travel the same path as `TurnEvent::Notice`. Session turns, sync
 assistance turns, and execution-graph and task turns relay the turn's events before the

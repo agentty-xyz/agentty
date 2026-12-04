@@ -46,6 +46,15 @@ impl UsageRepository for FailingUsageRepository {
         Ok(Vec::new())
     }
 
+    async fn record_harness_turn_report(
+        &self,
+        _session_id: &str,
+        _model: &str,
+        _report: &str,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
+
     async fn upsert_session_usage(
         &self,
         _session_id: &str,

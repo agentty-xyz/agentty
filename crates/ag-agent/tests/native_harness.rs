@@ -396,7 +396,7 @@ async fn session_turn_whose_question_options_stay_unusable_fails_after_its_corre
     let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
 
     // Act
-    let (result, _events) = run_turn(
+    let (result, events) = run_turn(
         &channel,
         "session-unusable-options",
         turn_request(worktree.path(), MUSE_MODEL, "Design question"),
@@ -409,6 +409,16 @@ async fn session_turn_whose_question_options_stay_unusable_fails_after_its_corre
     let bodies = request_bodies(&server).await;
     assert_eq!(bodies.len(), 3);
     assert!(bodies[2].contains("/questions/0/options/1"));
+    // No result carries the failed turn's report, so an event does.
+    let report = events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::HarnessReport(report) => Some(report.as_str()),
+            _ => None,
+        })
+        .expect("the failed turn should send its report");
+    let report: Value = serde_json::from_str(report).expect("report is JSON");
+    assert_eq!(report["model_requests"].as_array().map(Vec::len), Some(3));
 }
 
 #[tokio::test]

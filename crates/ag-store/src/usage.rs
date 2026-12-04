@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 
 use crate::DbError;
 use crate::connection::begin_write;
-use crate::session::persist_turn_usage;
+use crate::session::{persist_harness_turn_report, persist_turn_usage};
 use crate::timestamp::TimestampSource;
 
 /// Row returned when loading per-model and per-purpose token usage from the
@@ -98,10 +98,21 @@ pub trait UsageRepository: Send + Sync {
         session_id: &str,
     ) -> Result<SessionUsageContextRow, DbError>;
 
-    /// Loads the content-free reports of a session's completed in-process
-    /// harness turns as recorded JSON, oldest first; other agents and failed
-    /// turns record none.
+    /// Loads the content-free reports of a session's in-process harness
+    /// turns as recorded JSON, oldest first: completed turns and the failed
+    /// or stopped ones recorded with [`Self::record_harness_turn_report`].
+    /// Other agents record none.
     async fn load_harness_turn_reports(&self, session_id: &str) -> Result<Vec<String>, DbError>;
+
+    /// Records the content-free `report` of an in-process harness turn of
+    /// `session_id` that ran `model` and did not complete; a completed turn
+    /// records its report with the rest of its result.
+    async fn record_harness_turn_report(
+        &self,
+        session_id: &str,
+        model: &str,
+        report: &str,
+    ) -> Result<(), DbError>;
 
     /// Records one invocation's usage of every model under `purpose`, and
     /// adds its tokens to the session's totals.
@@ -196,6 +207,20 @@ ORDER BY id
         .await?;
 
         Ok(reports)
+    }
+
+    async fn record_harness_turn_report(
+        &self,
+        session_id: &str,
+        model: &str,
+        report: &str,
+    ) -> Result<(), DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let mut transaction = begin_write(&self.pool, "record harness turn report").await?;
+        persist_harness_turn_report(&mut transaction, session_id, model, now, Some(report)).await?;
+        transaction.commit().await?;
+
+        Ok(())
     }
 
     async fn upsert_session_usage(

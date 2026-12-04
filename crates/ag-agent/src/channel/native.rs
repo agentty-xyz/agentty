@@ -24,7 +24,8 @@ use ag_harness::provider::{RunningModel, chatgpt_is_signed_in};
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
     ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
-    RunEventKind, RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord, Unsettled,
+    RunError, RunEventKind, RunOutcome, RunOutput, Session, SessionError, TurnRange, TurnRecord,
+    TurnReport, Unsettled,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::AgentKind;
@@ -209,7 +210,7 @@ async fn run_session_turn(
     if offers_bash && outcome.result.is_ok() && outcome.report.sandbox_warning().is_none() {
         let _ = events.send(TurnEvent::Notice(TurnNotice::SandboxAvailable));
     }
-    let output = outcome.result.map_err(NativeTurnError::from_run)?;
+    let output = finished_output(&events, &outcome.report, outcome.result)?;
     if matches!(output, RunOutput::Incomplete(_)) {
         let _ = events.send(TurnEvent::Notice(TurnNotice::OutputIncomplete));
     }
@@ -353,6 +354,26 @@ async fn forward_output(
     }
 
     meter.finish()
+}
+
+/// Returns the output of a turn that ended with `result`. A turn that did
+/// not complete first sends its `report` as [`TurnEvent::HarnessReport`],
+/// since no turn result carries its requests.
+///
+/// # Errors
+/// Returns the classified error of a turn that failed or was cancelled.
+fn finished_output(
+    events: &mpsc::UnboundedSender<TurnEvent>,
+    report: &TurnReport,
+    result: Result<RunOutput, RunError>,
+) -> Result<RunOutput, NativeTurnError> {
+    result.map_err(|error| {
+        // A closed event channel has no host left to keep the report.
+        let _ = serde_json::to_string(report)
+            .map(|report| events.send(TurnEvent::HarnessReport(report)).is_ok());
+
+        NativeTurnError::from_run(error)
+    })
 }
 
 /// One session's started run, shared by its turn and a concurrent shutdown.

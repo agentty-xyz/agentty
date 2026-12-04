@@ -320,6 +320,9 @@ impl TurnPersistence<'_> {
 /// [`BranchEffects::Withheld`] persists a successful response, including its
 /// questions, without auto-commit, review-comment replies, or auto-push.
 /// An automatic orchestrator turn always runs with its effects withheld.
+///
+/// A harness turn that did not complete first stores the report its backend
+/// sent while it ran, as a completed turn stores its result's.
 pub(super) async fn apply_turn_result(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
@@ -329,6 +332,14 @@ pub(super) async fn apply_turn_result(
 ) -> Result<Status, SessionError> {
     let automatic_batch = turn_metadata.automatic_batch().map(str::to_string);
     let branch_effects = super::turn::branch_effects_of(&turn_metadata, branch_effects);
+    let session_model = turn_metadata.session_agent.model();
+    persist_failed_turn_report(
+        &context.db,
+        &context.session_id,
+        session_model.as_str(),
+        activity,
+    )
+    .await;
     let result = apply_turn_outcome(
         context,
         turn_metadata,
@@ -409,6 +420,32 @@ pub(super) async fn persist_failed_turn_usage(
         return;
     };
     persist_unstored_usage(db, session_id, UsagePurpose::Turn, usage).await;
+}
+
+/// Stores the harness report the backend of a turn sent because the turn
+/// failed or was stopped, under the session `model`, so the requests of such
+/// a turn are recorded like a completed turn's; any other turn's `activity`
+/// holds none. A store failure is logged, as the turn already failed.
+async fn persist_failed_turn_report(
+    db: &AppRepositories,
+    session_id: &SessionId,
+    model: &str,
+    activity: &super::activity::TurnActivity,
+) {
+    let Some(report) = activity.harness_report() else {
+        return;
+    };
+    if let Err(error) = db
+        .usage()
+        .record_harness_turn_report(session_id, model, report)
+        .await
+    {
+        warn!(
+            session_id = %session_id,
+            error = %error,
+            "failed to persist the harness report of a failed turn"
+        );
+    }
 }
 
 /// Stores `usage` under `purpose` for a turn that failed without storing
