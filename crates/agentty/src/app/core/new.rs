@@ -71,7 +71,7 @@ impl App {
         repositories: impl Into<AppRepositories>,
     ) -> Result<Self, AppError> {
         let repositories = repositories.into();
-        let clients = AppClients::new()
+        let clients = AppClients::new(&agentty_root)
             .with_harness_data_root(agentty_root.join(super::AGENTTY_HARNESS_DIR))
             .with_trusted_cargo_cache(&agentty_root)
             .with_max_concurrent_subagents(

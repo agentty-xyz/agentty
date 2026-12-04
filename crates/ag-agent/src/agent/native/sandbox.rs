@@ -80,7 +80,7 @@ const CACHE_ENVIRONMENT: [(&str, &str); 6] = [
 /// Directories of Agentty's data directory hidden from commands: the stored
 /// provider API keys and sign-ins, the application database, with every
 /// session's transcript and the remote-control identity, and the pasted
-/// images of every session.
+/// images of every session and the scratch directories the forge CLIs run in.
 const AGENTTY_PRIVATE_DIRECTORIES: [&str; 3] = ["auth", "db", "tmp"];
 /// Name the harness's user-facing remedies use for the host application.
 const APPLICATION: &str = "the application";

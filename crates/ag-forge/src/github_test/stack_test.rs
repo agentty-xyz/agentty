@@ -48,6 +48,7 @@ fn expected_link_command() -> ForgeCommand {
         environment: vec![
             ("CLICOLOR".to_string(), "0".to_string()),
             ("NO_COLOR".to_string(), "1".to_string()),
+            ("GH_HOST".to_string(), "github.com".to_string()),
             (
                 "GH_REPO".to_string(),
                 "github.com/agentty-xyz/agentty".to_string(),
