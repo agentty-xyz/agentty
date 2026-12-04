@@ -434,6 +434,52 @@ async fn a_reason_that_cannot_be_stored_still_keeps_the_worktree() {
     assert!(fixture.folder(&api).exists());
 }
 
+#[tokio::test]
+async fn a_reason_for_a_record_that_is_no_longer_the_latest_is_not_kept() {
+    // Arrange: the forge cannot be read, and the store skips the update as
+    // it does for a record a newer generation replaced.
+    let (mut fixture, api, _) = merged_api(true).await;
+    forge(&mut fixture, &Reads::default(), [Answer::Fails]);
+    sqlx::query(
+        "CREATE TRIGGER skip_problem BEFORE UPDATE ON node_pull_request BEGIN SELECT \
+         RAISE(IGNORE); END",
+    )
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    // Act
+    let freed = reconcile(&fixture, false).await;
+
+    // Assert
+    assert_eq!(freed, 0);
+    assert_eq!(latest(&fixture, &api).await.problem, None);
+    assert!(fixture.folder(&api).exists());
+}
+
+#[tokio::test]
+async fn a_removal_that_fails_leaves_the_merged_record_as_it_was() {
+    // Arrange: the forge shows the merge, and the store refuses to forget
+    // the worktree once it is removed.
+    let (mut fixture, api, head) = merged_api(true).await;
+    forge(&mut fixture, &Reads::default(), [merged_at(&head)]);
+    sqlx::query(
+        "CREATE TRIGGER refuse_forgetting BEFORE DELETE ON task_worktree BEGIN SELECT \
+         RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    // Act
+    let freed = reconcile(&fixture, false).await;
+
+    // Assert
+    assert_eq!(freed, 0);
+    assert_eq!(latest(&fixture, &api).await.problem, None);
+    assert_eq!(fixture.written_notices(), Vec::<String>::new());
+}
+
 #[test]
 fn a_removal_that_leaves_the_worktree_says_why_in_the_words_the_graph_shows() {
     // Arrange

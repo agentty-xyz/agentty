@@ -575,6 +575,13 @@ fn count_text(count: usize, outcome: &str) -> String {
     format!("{count} {noun} {outcome}")
 }
 
+/// The host's words for the checks of a pull request into `base_branch` that
+/// has just been marked ready for review, which a poll of it would write:
+/// `ready for review, checks passed` once a check succeeded.
+pub(crate) fn ready_status_text(checks: &ReviewRequestAttention, base_branch: &str) -> String {
+    status_text(&check_facts(checks, base_branch, None), false)
+}
+
 /// Joins `facts`, after `ready for review` when the pull request is not a
 /// draft, cut to what the store keeps.
 fn status_text(facts: &[String], is_draft: bool) -> String {

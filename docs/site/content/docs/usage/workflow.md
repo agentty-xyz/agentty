@@ -836,6 +836,16 @@ the graph. When the graph was canceled, its worktree is gone, or the session's g
 already hold 32 nodes still to run, one line says no fixer is added. A conflict with the
 base branch is said once per commit.
 
+<a id="usage-node-pull-request-ready"></a> When a draft's checks have all finished on
+the commit Agentty pushed, with none failed, running, cancelled, or waiting for a
+person, at least one succeeded, and no conflict, Agentty marks the draft ready for
+review once per commit and says so, such as
+`Draft #12 for node "api" passed its checks and is ready for review. Merge it on GitHub.`
+Agentty never merges: that stays with you. A draft whose checks are held, all skipped,
+or missing stays a draft with one line saying why, and you can mark it ready yourself.
+When the forge refuses or still shows a draft, one line says so and Agentty does not ask
+again for that commit.
+
 <a id="usage-node-pull-request-stacks"></a> A pull request of a node built on another
 node's work targets that node's branch. Once both are open, Agentty links the line they
 form into a GitHub stack with `gh stack link`, and again whenever another node's pull

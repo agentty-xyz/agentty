@@ -77,22 +77,22 @@ stateDiagram-v2
 
 ## Decisions Around the Records
 
-| Item                                                                                           | Crate                  | Decides                                                                                              |
-| ---------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| `ExecutionGraph::worktree_settled`                                                             | `ag-session`           | Whether the owner succeeded and no node of the worktree waits or runs                                |
-| `NodePublishCheck`                                                                             | `ag-session`           | The first wait or problem, in the stages below                                                       |
-| `NodePublishStep::next`, `NodePushNext::after_remote_read`                                     | `ag-session`           | The next step from the record, the local head, a push, and the remote's head                         |
-| `NodePullRequestChoice::choose`                                                                | `ag-session`           | Whether a lookup's pull requests are adopted, final, or leave a create to make                       |
-| `reword_plan`, `GitClient::reword_commits`                                                     | `ag-session`, `ag-git` | Which commits of a branch are rebuilt with cleaned messages, and the rebuild in one compare-and-set  |
-| `NodePullRequestText::compose`                                                                 | `ag-session`           | The title and body: host lines, then the cleaned commit message                                      |
-| `node_stacks`, `plan_restacks`, `recover_restack`                                              | `ag-session`           | Which pull requests form a stack, which branches move onto a new base, and how a crash ends one      |
-| `plan_node_follow_up`, `fixer_node`                                                            | `agentty`              | What the host does about a pull request's checks, and the fixer node it starts                       |
-| `GitClient::push_commit_with_lease`, `remote_refusal`, `remote_branch_head`                    | `ag-git`               | One exact commit pushed against an explicit expected value, and which remotes qualify                |
-| `GitClient::is_ancestor`                                                                       | `ag-git`               | Whether a restacked branch's history reaches its new base, for restack recovery                      |
-| `GitClient::read_commit_range`, `fetch_branch_tip`, `object_store_refusal`, `tracks_lfs_files` | `ag-git`               | A worktree's history as a push would send it, the target branch's tip, the object store, and LFS use |
-| `GitClient::commit_node_changes`, `global_commit_identity`                                     | `ag-git`               | The identity node commits are written and committed under                                            |
-| `AppServices::check_node_publishing`                                                           | `agentty`              | Runs the stages for one session in the background, keeps what it found in memory, and acts           |
-| `App::follow_up_node_checks`                                                                   | `agentty`              | Stores a poll's follow-up ledger, then adds the fixer, asks for the rerun, or writes the notice      |
+| Item                                                                                           | Crate                  | Decides                                                                                                  |
+| ---------------------------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ExecutionGraph::worktree_settled`                                                             | `ag-session`           | Whether the owner succeeded and no node of the worktree waits or runs                                    |
+| `NodePublishCheck`                                                                             | `ag-session`           | The first wait or problem, in the stages below                                                           |
+| `NodePublishStep::next`, `NodePushNext::after_remote_read`                                     | `ag-session`           | The next step from the record, the local head, a push, and the remote's head                             |
+| `NodePullRequestChoice::choose`                                                                | `ag-session`           | Whether a lookup's pull requests are adopted, final, or leave a create to make                           |
+| `reword_plan`, `GitClient::reword_commits`                                                     | `ag-session`, `ag-git` | Which commits of a branch are rebuilt with cleaned messages, and the rebuild in one compare-and-set      |
+| `NodePullRequestText::compose`                                                                 | `ag-session`           | The title and body: host lines, then the cleaned commit message                                          |
+| `node_stacks`, `plan_restacks`, `recover_restack`                                              | `ag-session`           | Which pull requests form a stack, which branches move onto a new base, and how a crash ends one          |
+| `plan_node_follow_up`, `fixer_node`                                                            | `agentty`              | What the host does about a pull request's checks, and the fixer node it starts                           |
+| `GitClient::push_commit_with_lease`, `remote_refusal`, `remote_branch_head`                    | `ag-git`               | One exact commit pushed against an explicit expected value, and which remotes qualify                    |
+| `GitClient::is_ancestor`                                                                       | `ag-git`               | Whether a restacked branch's history reaches its new base, for restack recovery                          |
+| `GitClient::read_commit_range`, `fetch_branch_tip`, `object_store_refusal`, `tracks_lfs_files` | `ag-git`               | A worktree's history as a push would send it, the target branch's tip, the object store, and LFS use     |
+| `GitClient::commit_node_changes`, `global_commit_identity`                                     | `ag-git`               | The identity node commits are written and committed under                                                |
+| `AppServices::check_node_publishing`                                                           | `agentty`              | Runs the stages for one session in the background, keeps what it found in memory, and acts               |
+| `App::follow_up_node_checks`                                                                   | `agentty`              | Stores a poll's follow-up ledger, then adds the fixer, asks for the rerun or ready, or writes the notice |
 
 `NodePublishCheck` goes through its stages in one order, each reached only through the
 one before: an admitted forge (GitHub only in this version), a remote Git pushes to,
@@ -397,6 +397,13 @@ are one commit, and never about review threads.
   characters, which waits for its owner alone. It refuses a fixer the graph already
   holds, so one started before a crash is not added twice, and an identity another
   owner's node uses.
+- A draft whose checks all finished, with no failure, no conflict the plan heeds, and no
+  fixer still to commit, is green when a check succeeded and none is held, cancelled or
+  waiting for a person; skipped and neutral checks beside a success change nothing. A
+  green draft is marked ready for review once per head commit. Held checks, checks that
+  were all skipped, and a head without checks each get one notice instead, and the draft
+  stays a draft. A pull request that is not a draft is left alone. The host never
+  merges.
 
 After the reducer stores a poll, `App::follow_up_node_checks` plans from it, the graph's
 progress as the host projects it, so a graph without a live driver reads as paused, and
@@ -419,8 +426,15 @@ the worktree's own head.
   request, whose next poll reads the new checks.
 - A rerun asks the forge in the background; the worktree's checks are not planned for
   until it is asked, and a refusal is one notice.
+- Marking ready also runs in the background, under the stored `ready:<commit>` key. The
+  task asks the forge to mark the draft ready, reads the draft flag back, stores the
+  status a poll would write, and writes one notice, or one notice of the failure,
+  including a forge that still shows a draft. A host that stops after storing the key
+  and before asking leaves the draft for the user, who sees the passed checks in its
+  row; the request is never repeated for the same commit.
 - Each action is one `[Pull Request]` notice in the forge's words, such as
-  `Fixing 1 failing check: test of draft #12 for node "api" with node "fix-…"`.
+  `Fixing 1 failing check: test of draft #12 for node "api" with node "fix-…"`, or
+  `Draft #12 for node "api" passed its checks and is ready for review. Merge it on GitHub.`
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#standalone-worktrees) for
 why the host pushes, restacks, and follows up the way it does.
