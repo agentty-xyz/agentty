@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use ag_worker::HEARTBEAT_STALL_WINDOW;
 pub use ag_worker::{OperationRepository, SessionOperationRow};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -9,7 +10,38 @@ use sqlx::SqlitePool;
 use crate::timestamp::TimestampSource;
 use crate::{DbError, DbResultExt, status};
 
-/// `SQLite` implementation of [`OperationRepository`].
+/// A running session operation whose heartbeat is overdue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StalledOperationRow {
+    /// Last liveness timestamp in Unix seconds.
+    pub heartbeat_at: i64,
+    /// Stable operation identifier.
+    pub id: String,
+    /// Persisted operation-kind discriminator.
+    pub kind: String,
+    /// Seconds since `heartbeat_at`, by the clock that wrote it.
+    pub silent_seconds: i64,
+}
+
+/// Judges whether running session operations still report liveness.
+#[async_trait]
+pub trait OperationLivenessRepository: Send + Sync {
+    /// Loads the running operations of `session_id` that reported no
+    /// heartbeat for [`HEARTBEAT_STALL_WINDOW`], longest silent first.
+    ///
+    /// The store compares each heartbeat with its own timestamp source, the
+    /// clock that wrote it, so the verdict never mixes clocks. It measures
+    /// silence only: an operation that keeps reporting is never listed,
+    /// however long it runs. Operations that never heartbeat by design, such
+    /// as graph leases, are listed too; callers leave those out.
+    async fn load_stalled_session_operations(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<StalledOperationRow>, DbError>;
+}
+
+/// `SQLite` implementation of [`OperationRepository`] and
+/// [`OperationLivenessRepository`].
 #[derive(Clone)]
 pub(crate) struct SqliteOperationRepository {
     pool: SqlitePool,
@@ -320,6 +352,38 @@ WHERE session_id = ?
         .await?;
 
         Ok(())
+    }
+}
+
+#[async_trait]
+impl OperationLivenessRepository for SqliteOperationRepository {
+    async fn load_stalled_session_operations(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<StalledOperationRow>, DbError> {
+        let now = self.timestamp_source.now_timestamp_seconds();
+        let window = i64::try_from(HEARTBEAT_STALL_WINDOW.as_secs()).unwrap_or(i64::MAX);
+
+        let rows = sqlx::query_as!(
+            StalledOperationRow,
+            r#"
+SELECT id AS "id!", kind AS "kind!", heartbeat_at AS "heartbeat_at!",
+       ? - heartbeat_at AS "silent_seconds!: i64"
+FROM session_operation
+WHERE session_id = ?
+  AND status = 'running'
+  AND ? - heartbeat_at >= ?
+ORDER BY heartbeat_at ASC, id ASC
+"#,
+            now,
+            session_id,
+            now,
+            window
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows)
     }
 }
 

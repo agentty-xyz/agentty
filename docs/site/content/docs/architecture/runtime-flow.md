@@ -69,7 +69,11 @@ replaces the terminal loop with its own foreground consumer. It reduces app even
 session commands and refreshes sessions on a tick as the terminal loop does, and drives
 its session through the session API. It treats a message as settled only when the stored
 status is Review or Question, no progress line or queued work remains, and no focused
-review is preparing or running.
+review is preparing or running. It stops waiting for a running operation only when that
+operation [stopped reporting](@/docs/usage/headless-runs.md#stalled-work): the store
+judges its heartbeat overdue on the clock that writes heartbeats, and the run then
+watches the same heartbeat stay unchanged before it gives up, so neither a long turn nor
+a clock jump ends a run. Graph leases record no heartbeats and are never judged.
 
 <a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` builds no `App`:
 it takes the Agentty root and opens the database, then runs the device sign-in that the

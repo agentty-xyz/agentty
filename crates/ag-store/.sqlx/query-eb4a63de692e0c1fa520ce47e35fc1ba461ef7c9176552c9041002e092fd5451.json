@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT id AS \"id!\", kind AS \"kind!\", heartbeat_at AS \"heartbeat_at!\",\n       ? - heartbeat_at AS \"silent_seconds!: i64\"\nFROM session_operation\nWHERE session_id = ?\n  AND status = 'running'\n  AND ? - heartbeat_at >= ?\nORDER BY heartbeat_at ASC, id ASC\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_operation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_operation",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "heartbeat_at!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_operation",
+            "name": "heartbeat_at"
+          }
+        }
+      },
+      {
+        "name": "silent_seconds!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "eb4a63de692e0c1fa520ce47e35fc1ba461ef7c9176552c9041002e092fd5451"
+}

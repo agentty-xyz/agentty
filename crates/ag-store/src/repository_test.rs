@@ -190,6 +190,7 @@ async fn repository_parts_support_focused_adapter_injection() {
             graph_proposal: Arc::clone(&baseline.repositories.graph_proposal),
             node_pull_request: Arc::clone(&baseline.repositories.node_pull_request),
             operation: Arc::new(operation),
+            operation_liveness: Arc::clone(&baseline.repositories.operation_liveness),
             platform_task: Arc::clone(&baseline.repositories.platform_task),
             project: Arc::clone(&baseline.repositories.project),
             remote_device: Arc::clone(&baseline.repositories.remote_device),

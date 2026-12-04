@@ -27,6 +27,16 @@ use crate::infra::db::GRAPH_NODE_ACTIVITY_OPERATION_KIND;
 /// Session operation kind recorded while a graph lease is held.
 pub(crate) const GRAPH_ACTIVITY_OPERATION_KIND: &str = "graph_activity";
 
+/// Returns whether `operation_kind` is a graph lease's operation, which
+/// stays running for as long as the lease is held without a worker
+/// executing it, so it never reports a heartbeat.
+pub(crate) fn is_graph_lease_kind(operation_kind: &str) -> bool {
+    matches!(
+        operation_kind,
+        GRAPH_ACTIVITY_OPERATION_KIND | GRAPH_NODE_ACTIVITY_OPERATION_KIND
+    )
+}
+
 /// Live graph leases per session, shared by leases and worker turn
 /// transitions.
 #[derive(Clone, Default)]

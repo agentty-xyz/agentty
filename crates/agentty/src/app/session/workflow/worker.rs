@@ -37,7 +37,7 @@ use crate::app::branch_publish::{
     run_branch_publish_action,
 };
 use crate::app::cargo_cache::CargoCacheWarmer;
-use crate::app::graph_activity::{GRAPH_ACTIVITY_OPERATION_KIND, GraphActivityRegistry};
+use crate::app::graph_activity::{GraphActivityRegistry, is_graph_lease_kind};
 use crate::app::orchestrator_brief::{OrchestratorScope, TurnOrchestration};
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
@@ -52,8 +52,8 @@ use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnLabels, GeneratedTurnUpdate};
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
-    AppRepositories, AutomaticTurnRelease, GRAPH_NODE_ACTIVITY_OPERATION_KIND,
-    ORCHESTRATOR_TURN_OPERATION_KIND, OperationRepository, SessionOperationRow,
+    AppRepositories, AutomaticTurnRelease, ORCHESTRATOR_TURN_OPERATION_KIND, OperationRepository,
+    SessionOperationRow,
 };
 use crate::infra::fs::FsClient;
 
@@ -1336,12 +1336,8 @@ impl SessionWorkerService {
                     // `InProgress` and ends in `Review`, so interrupted graph
                     // work alone undoes just that and leaves every other
                     // status as the lease found it.
-                    let is_graph_lease = |operation: &&SessionOperationRow| {
-                        matches!(
-                            operation.kind.as_str(),
-                            GRAPH_ACTIVITY_OPERATION_KIND | GRAPH_NODE_ACTIVITY_OPERATION_KIND
-                        )
-                    };
+                    let is_graph_lease =
+                        |operation: &&SessionOperationRow| is_graph_lease_kind(&operation.kind);
                     let is_graph_activity_only = session_operations.iter().any(is_graph_lease)
                         && session_operations.iter().all(|operation| {
                             operation.started_at.is_none() || is_graph_lease(operation)

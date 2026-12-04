@@ -32,7 +32,9 @@ pub use graph::{
     GraphExecutionRecord, GraphExecutor, GraphInputValue, GraphNodeRunner, GraphPass,
     GraphResources, GraphRunRequest, GraphUtilityRunner, GraphWriterUse,
 };
-pub use lifecycle::{Clock, HeartbeatClock, execute, recover};
+pub use lifecycle::{
+    Clock, HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW, HeartbeatClock, execute, recover,
+};
 #[cfg(any(test, feature = "test-utils"))]
 pub use mailbox::test_session_worker_handle;
 pub use mailbox::{SessionWorkerHandle, SessionWorkerPause, SessionWorkerTask};

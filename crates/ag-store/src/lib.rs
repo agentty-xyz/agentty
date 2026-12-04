@@ -50,7 +50,9 @@ pub use node_pull_request::{
     NODE_PULL_REQUEST_URL_MAX_CHARS, NodeFollowUpLedger, NodePublishIntent, NodePublishTransition,
     NodePullRequestFound, NodePullRequestRepository, NodePullRequestStatus,
 };
-pub use operation::{OperationRepository, SessionOperationRow};
+pub use operation::{
+    OperationLivenessRepository, OperationRepository, SessionOperationRow, StalledOperationRow,
+};
 pub use platform_task::{
     NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRepository, PlatformTaskRow,
     PlatformTaskState, SettledPlatformTask,

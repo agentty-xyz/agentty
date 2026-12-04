@@ -8,6 +8,16 @@ use async_trait::async_trait;
 
 use crate::{OperationRepository, SessionOperationRow};
 
+/// How often [`execute`] reports that a running operation is alive, on
+/// [`HeartbeatClock`]. The report follows this timer alone, so an operation
+/// waiting on a model response or a long command keeps reporting.
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long a running operation may go without a heartbeat before it counts
+/// as stalled: ten missed reports. It bounds silence, never how long the
+/// operation runs.
+pub const HEARTBEAT_STALL_WINDOW: Duration = HEARTBEAT_INTERVAL.saturating_mul(10);
+
 /// Injected monotonic wait boundary for run heartbeats.
 #[async_trait]
 pub trait Clock: Send + Sync {
@@ -21,7 +31,7 @@ pub struct HeartbeatClock;
 #[async_trait]
 impl Clock for HeartbeatClock {
     async fn wait(&self) {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
     }
 }
 

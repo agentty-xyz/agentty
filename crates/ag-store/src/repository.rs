@@ -48,6 +48,11 @@ impl AppRepositories {
         self.repositories.operation.as_ref()
     }
 
+    /// Returns which running session operations stopped reporting liveness.
+    pub fn operation_liveness(&self) -> &dyn operation::OperationLivenessRepository {
+        self.repositories.operation_liveness.as_ref()
+    }
+
     /// Returns the tasks a platform's Sync holds for sessions.
     pub fn platform_tasks(&self) -> &dyn platform_task::PlatformTaskRepository {
         self.repositories.platform_task.as_ref()
@@ -123,6 +128,10 @@ impl AppRepositories {
             pool.clone(),
             Arc::clone(&timestamp_source),
         ));
+        let operation = Arc::new(operation::SqliteOperationRepository::new(
+            pool.clone(),
+            Arc::clone(&timestamp_source),
+        ));
 
         Self {
             repositories: Arc::new(RepositorySet {
@@ -136,10 +145,8 @@ impl AppRepositories {
                         Arc::clone(&timestamp_source),
                     ),
                 ),
-                operation: Arc::new(operation::SqliteOperationRepository::new(
-                    pool.clone(),
-                    Arc::clone(&timestamp_source),
-                )),
+                operation: operation.clone(),
+                operation_liveness: operation,
                 platform_task: Arc::new(platform_task::SqlitePlatformTaskRepository::new(
                     pool.clone(),
                 )),
@@ -199,6 +206,7 @@ struct RepositorySet {
     graph_proposal: Arc<dyn crate::GraphProposalRepository>,
     node_pull_request: Arc<dyn crate::NodePullRequestRepository>,
     operation: Arc<dyn operation::OperationRepository<crate::DbError>>,
+    operation_liveness: Arc<dyn operation::OperationLivenessRepository>,
     platform_task: Arc<dyn platform_task::PlatformTaskRepository>,
     project: Arc<dyn project::ProjectRepository>,
     remote_device: Arc<dyn remote_device::RemoteDeviceRepository>,
