@@ -63,11 +63,11 @@ fn score_code_search(run: &RunOutcome) -> Result<(), String> {
     expect_outcome(run, 0, "review")?;
     expect_unchanged(run)?;
     let answer = run.summary["answer"].as_str().unwrap_or_default();
-    let expected_texts = answer::load()?
-        .remove("code_search")
-        .ok_or("the answers file has no entry for `code_search`")?;
-    for expected in expected_texts {
-        if !answer.contains(&expected) {
+    let expected = answer::load()?
+        .and_then(|mut answers| answers.remove("code_search"))
+        .ok_or("this checkout has no expected answer for `code_search`")?;
+    for expected in expected.distinctive.iter().chain(&expected.common) {
+        if !answer.contains(expected.as_str()) {
             return Err(format!("the answer does not name `{expected}`"));
         }
     }

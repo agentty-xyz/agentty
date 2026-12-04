@@ -7,13 +7,19 @@ mod answer;
 #[path = "live_benchmark/clone.rs"]
 mod clone;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
 
-use crate::clone::{BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, clone_repository, git};
+use crate::clone::{
+    BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, UNPROTECTED_REVISION_VARIABLE,
+    clone_repository, git, git_in_environment,
+};
 
+/// Date of the fixture repository's commits.
+const FIXTURE_DATE: &str = "2001-02-03T04:05:06+07:00";
 /// Text of the hidden file in the fixture repository.
 const HIDDEN_TEXT: &str = "the expected answer";
 
@@ -24,49 +30,27 @@ fn scratch_clone_holds_no_hidden_file_in_its_checkout_or_history() -> Result<(),
     let source = directory.path().canonicalize()?.join("source");
     let project = directory.path().join("project");
     let hidden_path = HIDDEN_PATHS[0];
-    let hidden_file = source.join(hidden_path);
-    fs::create_dir_all(hidden_file.parent().ok_or("hidden path has no parent")?)?;
-    git(&source, &["init", "-q", "-b", "main"])?;
-    for contents in ["an earlier answer", HIDDEN_TEXT] {
-        fs::write(&hidden_file, contents)?;
-        fs::write(source.join("kept.txt"), format!("beside {contents}"))?;
-        git(&source, &["add", "--all"])?;
-        git(
-            &source,
-            &[
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@agentty.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "commit",
-                "-q",
-                "-m",
-                "Fixture",
-            ],
-        )?;
-    }
+    fixture_repository(&source, &["kept.txt", hidden_path])?;
     let hidden_blob = git(&source, &["rev-parse", &format!("HEAD:{hidden_path}")])?;
     let kept_blob = git(&source, &["rev-parse", "HEAD:kept.txt"])?;
 
     // Act
-    clone_repository(&source, "HEAD", &project)?;
+    let clone = clone_repository(&source, "HEAD", &project, false)?;
+    let repeated = clone_repository(&source, "HEAD", &directory.path().join("repeated"), false)?;
 
     // Assert
     assert_eq!(
         fs::read_to_string(project.join("kept.txt"))?,
-        format!("beside {HIDDEN_TEXT}")
+        format!("kept.txt: {HIDDEN_TEXT}")
     );
     assert!(!project.join(hidden_path).exists());
     assert_eq!(git(&project, &["status", "--porcelain"])?, "");
     assert_eq!(git(&project, &["branch", "--show-current"])?, BASE_BRANCH);
     assert_eq!(
         git(&project, &["rev-parse", ORIGIN_MAIN_REF])?,
-        git(&project, &["rev-parse", "HEAD"])?
+        clone.revision
     );
+    assert_eq!(git(&project, &["rev-parse", "HEAD"])?, clone.revision);
     assert_eq!(git(&project, &["remote"])?, "");
     assert_eq!(git(&project, &["rev-list", "--count", "--all"])?, "1");
     let objects = git(
@@ -76,6 +60,36 @@ fn scratch_clone_holds_no_hidden_file_in_its_checkout_or_history() -> Result<(),
     assert!(objects.contains(&kept_blob), "{objects}");
     assert!(!objects.contains(&hidden_blob), "{objects}");
     assert!(git(&project, &["show", &format!("HEAD:{hidden_path}")]).is_err());
+    assert!(clone.protected);
+    assert_eq!(
+        git(&project, &["show", "-s", "--format=%aI %cI", "HEAD"])?,
+        format!("{FIXTURE_DATE} {FIXTURE_DATE}")
+    );
+    assert_eq!(repeated.revision, clone.revision);
+
+    Ok(())
+}
+
+#[test]
+fn revision_without_hidden_answers_is_cloned_only_when_allowed() -> Result<(), DynError> {
+    // Arrange
+    let directory = tempdir()?;
+    let source = directory.path().canonicalize()?.join("source");
+    fixture_repository(&source, &["kept.txt"])?;
+
+    // Act
+    let refused = clone_repository(&source, "HEAD", &directory.path().join("refused"), false);
+    let allowed = clone_repository(&source, "HEAD", &directory.path().join("allowed"), true)?;
+
+    // Assert
+    let refusal = refused.err().map(|error| error.to_string());
+    assert!(
+        refusal
+            .as_deref()
+            .is_some_and(|refusal| refusal.contains(UNPROTECTED_REVISION_VARIABLE)),
+        "{refusal:?}"
+    );
+    assert!(!allowed.protected);
 
     Ok(())
 }
@@ -84,7 +98,10 @@ fn scratch_clone_holds_no_hidden_file_in_its_checkout_or_history() -> Result<(),
 fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(), DynError> {
     // Arrange
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let answers = answer::load()?;
+    let Some(answers) = answer::load()? else {
+        // A scratch clone holds no expected answers to look for.
+        return Ok(());
+    };
     let listed = git(
         &repository,
         &[
@@ -99,17 +116,33 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
 
     // Act
     let mut leaks = Vec::new();
+    let mut found_common = BTreeSet::new();
     for path in exposed {
         // A binary file or one deleted from the working tree holds no text.
         let Ok(contents) = fs::read_to_string(repository.join(path)) else {
             continue;
         };
-        for (case, texts) in &answers {
-            if texts.iter().all(|text| contents.contains(text.as_str())) {
+        for (case, answer) in &answers {
+            if answer
+                .distinctive
+                .iter()
+                .any(|text| contents.contains(text.as_str()))
+            {
                 leaks.push(format!("{path} gives away the answer of `{case}`"));
             }
+            found_common.extend(
+                answer
+                    .common
+                    .iter()
+                    .filter(|text| contents.contains(text.as_str())),
+            );
         }
     }
+    let mislabeled = answers
+        .values()
+        .flat_map(|answer| &answer.common)
+        .filter(|text| !found_common.contains(text))
+        .collect::<Vec<_>>();
 
     // Assert
     assert!(
@@ -117,6 +150,48 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
         "no hidden file is listed"
     );
     assert_eq!(leaks, Vec::<String>::new());
+    assert!(
+        mislabeled.is_empty(),
+        "common texts no exposed file contains are distinctive: {mislabeled:?}"
+    );
+
+    Ok(())
+}
+
+/// Creates a repository at `source` with two commits on [`FIXTURE_DATE`]
+/// that each write every path of `files`.
+fn fixture_repository(source: &Path, files: &[&str]) -> Result<(), DynError> {
+    fs::create_dir_all(source)?;
+    git(source, &["init", "-q", "-b", "main"])?;
+    for contents in ["an earlier answer", HIDDEN_TEXT] {
+        for file in files {
+            let path = source.join(file);
+            fs::create_dir_all(path.parent().ok_or("fixture file has no parent")?)?;
+            fs::write(path, format!("{file}: {contents}"))?;
+        }
+        git(source, &["add", "--all"])?;
+        git_in_environment(
+            source,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@agentty.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-q",
+                "-m",
+                "Fixture",
+            ],
+            &[
+                ("GIT_AUTHOR_DATE", FIXTURE_DATE),
+                ("GIT_COMMITTER_DATE", FIXTURE_DATE),
+            ],
+        )?;
+    }
 
     Ok(())
 }

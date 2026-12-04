@@ -1,3 +1,6 @@
 {
-  "code_search": ["base_branch.rs", "verify"]
+  "code_search": {
+    "distinctive": ["base_branch.rs"],
+    "common": ["verify"]
+  }
 }

@@ -19,23 +19,30 @@ under test, so every model call of a run goes to one provider.
 
 | Case              | Task                                                                      | Passes when                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names the file and function listed in `answers.json`.                          |
+| `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names the expected file and function.                                          |
 | `design_question` | Propose ways to cap a session's model spending, then ask which to pursue. | Exit 5 with `--answer-questions fail`, no changed files, and a question with two or more options.                       |
 | `edit_and_test`   | Add `ReasoningLevel::is_at_least` to `ag-contracts` with a unit test.     | Exit 0, both files contain the method, and `cargo test -p ag-contracts --lib reasoning` passes in the session worktree. |
 
 ### Expected answers
 
 A session can read every file of its clone, so the text a case scores an answer against
-is written only in `answers.json`, by case name. The clone leaves that file out: its one
-commit is written without it and has no parent, so neither the checkout nor Git history
-holds it. `answers.json` names the current location of the `code_search` failure; update
-it when the code moves.
+is written in one answers file only, by case name; `answer.rs` holds its location. The
+clone leaves that file out: its one commit is written without it and has no parent, so
+neither the checkout nor Git history holds it. The file names the current location of
+the `code_search` failure; update it when the code moves.
 
-Keep expected answer text out of every other file, including this one and `case.rs`. The
-`live_benchmark_clone` test, which runs with the ordinary tests and calls no model,
-fails when another file of the repository contains every answer text of a case, and
-checks that a prepared clone holds no object of a left-out file. A case whose prompt
-already states what is scored, such as `edit_and_test`, needs no entry.
+Each entry lists its texts as `distinctive`, which occur in no other file of the
+repository, or `common`, such as an ordinary word. Keep distinctive text out of every
+other file, including this one and `case.rs`. The `live_benchmark_clone` test, which
+runs with the ordinary tests and calls no model, fails when another file contains one
+distinctive text or when no file contains a common one, and checks that a prepared clone
+holds no object of a left-out file. A case whose prompt already states what is scored,
+such as `edit_and_test`, needs no entry.
+
+This protects the clone only. A session may read files anywhere on the machine, so the
+source checkout, its Git history, and the answers of earlier runs in the results file
+stay within its reach. When a result matters, read the run's log for reads outside its
+clone.
 
 ## Providers
 
@@ -83,6 +90,10 @@ Leave both unset to run every case on every configured harness provider. Other s
   `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider.
 - `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection.
 - `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
+- `AGENTTY_BENCHMARK_UNPROTECTED_REVISION=1` allows a revision from before the expected
+  answers were hidden, which otherwise fails: its clone spells them out, and today's
+  answers score its older code. Each run prints `WARN` and records
+  `clone_protected: false`.
 - `AGENTTY_BENCHMARK_OTLP_ENDPOINT` exports each run's traces through `--otlp-endpoint`.
 - `AGENTTY_BENCHMARK_EXCHANGES=1` records each harness run's provider requests and
   responses under a `.exchanges` directory beside its log, through
@@ -98,7 +109,11 @@ Leave both unset to run every case on every configured harness provider. Other s
 Each run prints `RESULT` with one JSON object and appends it to the results file. The
 object holds `provider`, the backend as `agent` (`harness`, `claude`, or `codex`),
 `model`, `case`, `repetition`, `revision`, `passed`, the failed check as `detail`,
-`exit_code`, and the path of the run's `log`, which holds its streamed output. It also
+`exit_code`, and the path of the run's `log`, which holds its streamed output.
+`revision` is the commit of this repository; the clone does not hold it.
+`clone_revision` is the clone's own commit, the same for every run of one revision:
+compare a kept session's work with `git diff <clone_revision>` in its worktree.
+`clone_protected` tells whether the clone left the expected answers out. The object also
 holds every field of the run's
 [JSON summary](../../../../docs/site/content/docs/usage/headless-runs.md#json-summary),
 such as `outcome`, `answer`, `questions`, `failure`, `requests` with their

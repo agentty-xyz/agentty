@@ -3,28 +3,52 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
+
+use serde::Deserialize;
 
 /// Repository path of the file holding every case's expected answer texts,
 /// which the scratch clone leaves out.
 pub(crate) const ANSWERS_PATH: &str = "crates/agentty/tests/live_benchmark/answers.json";
 
-/// Reads the expected answer texts of every case that scores an answer, by
-/// case name, from this checkout.
-pub(crate) fn load() -> Result<BTreeMap<String, Vec<String>>, String> {
+/// Texts the answer of one case must contain.
+#[derive(Deserialize)]
+pub(crate) struct Answer {
+    /// Texts that also occur elsewhere in the repository, such as an
+    /// ordinary word, so finding one gives nothing away.
+    #[serde(default)]
+    pub(crate) common: Vec<String>,
+    /// Texts that occur nowhere else in the repository's files, so one of
+    /// them in a file a session can read gives the answer away.
+    pub(crate) distinctive: Vec<String>,
+}
+
+/// Reads the expected answer of every case that scores one, by case name,
+/// from this checkout; `None` in a checkout without them, such as a scratch
+/// clone.
+pub(crate) fn load() -> Result<Option<BTreeMap<String, Answer>>, String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(ANSWERS_PATH);
-    let contents = fs::read_to_string(&path)
-        .map_err(|error| format!("cannot read {ANSWERS_PATH}: {error}"))?;
-    let answers = serde_json::from_str::<BTreeMap<String, Vec<String>>>(&contents)
-        .map_err(|error| format!("cannot parse {ANSWERS_PATH}: {error}"))?;
-    let incomplete = answers
-        .iter()
-        .any(|(_, texts)| texts.is_empty() || texts.iter().any(String::is_empty));
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read the expected answers: {error}")),
+    };
+    let answers = serde_json::from_str::<BTreeMap<String, Answer>>(&contents)
+        .map_err(|error| format!("cannot parse the expected answers: {error}"))?;
+    let incomplete = answers.values().any(|answer| {
+        answer.distinctive.is_empty()
+            || answer
+                .distinctive
+                .iter()
+                .chain(&answer.common)
+                .any(String::is_empty)
+    });
     if answers.is_empty() || incomplete {
-        return Err(format!("{ANSWERS_PATH} holds a case without answer texts"));
+        return Err("a case has no distinctive expected answer text, or an empty one".to_string());
     }
 
-    Ok(answers)
+    Ok(Some(answers))
 }

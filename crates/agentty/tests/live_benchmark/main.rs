@@ -21,7 +21,7 @@ use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
-use crate::clone::{BASE_BRANCH, DynError, clone_repository, git};
+use crate::clone::{BASE_BRANCH, DynError, UNPROTECTED_REVISION_VARIABLE, clone_repository, git};
 use crate::provider::Provider;
 
 /// Settings that pick the agent and model of work besides the session's own
@@ -84,6 +84,9 @@ async fn main() -> Result<(), DynError> {
 
 /// What the benchmark runs, read from the environment.
 struct Config {
+    /// Whether a revision from before the expected answers were hidden may
+    /// run, although its clone spells them out.
+    allow_unprotected: bool,
     cases: Vec<&'static Case>,
     /// Whether scratch directories stay for the terminal UI to open.
     keep: bool,
@@ -169,6 +172,7 @@ impl Config {
         )?;
 
         Ok(Self {
+            allow_unprotected: env::var_os(UNPROTECTED_REVISION_VARIABLE).is_some(),
             cases,
             keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
@@ -201,7 +205,20 @@ async fn run_case(
         .tempdir()?;
     let project = scratch.path().canonicalize()?.join("project");
     let agentty_root = scratch.path().join("root");
-    clone_repository(&config.source, &config.revision, &project)?;
+    let clone = clone_repository(
+        &config.source,
+        &config.revision,
+        &project,
+        config.allow_unprotected,
+    )?;
+    if !clone.protected {
+        writeln!(
+            io::stderr().lock(),
+            "WARN revision {} predates the hidden expected answers: the session can read them in \
+             its clone, and they are scored against today's",
+            config.revision
+        )?;
+    }
     let agent = provider.agent().to_string();
     let model = provider.model();
     seed_settings(&agentty_root, &project, &agent, &model).await?;
@@ -260,6 +277,8 @@ async fn run_case(
         json!({
             "agent": agent,
             "case": case.name,
+            "clone_protected": clone.protected,
+            "clone_revision": clone.revision,
             "detail": detail,
             "exit_code": status.code(),
             "log": log_path,

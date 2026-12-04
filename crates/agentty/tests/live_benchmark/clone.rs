@@ -15,10 +15,31 @@ pub(crate) const HIDDEN_PATHS: [&str; 1] = [ANSWERS_PATH];
 /// Remote-tracking ref of the scratch clone that this repository's checks
 /// resolve their comparison base from.
 pub(crate) const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
+/// Variable that lets the benchmark clone a revision from before the
+/// expected answers moved into [`HIDDEN_PATHS`].
+pub(crate) const UNPROTECTED_REVISION_VARIABLE: &str = "AGENTTY_BENCHMARK_UNPROTECTED_REVISION";
 
-/// Identity of the scratch clone's commits.
+/// Identity of the scratch clone's commit.
 const USER_NAME: &str = "Agentty Benchmark";
 const USER_EMAIL: &str = "benchmark@agentty.invalid";
+/// Variables of a surrounding Git command, such as a hook, that would point
+/// `git` at another repository than its working directory.
+const REPOSITORY_VARIABLES: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_WORK_TREE",
+];
+
+/// A prepared scratch clone.
+pub(crate) struct ScratchClone {
+    /// Whether the cloned revision keeps its expected answers in
+    /// [`HIDDEN_PATHS`], so the clone holds none of them.
+    pub(crate) protected: bool,
+    /// The clone's one commit, which differs from the source revision and
+    /// is the same for every clone of that revision.
+    pub(crate) revision: String,
+}
 
 /// Clones `revision` of `source` into `project` as one parentless commit on
 /// [`BASE_BRANCH`] without [`HIDDEN_PATHS`], the source's hooks, or its
@@ -27,7 +48,12 @@ const USER_EMAIL: &str = "benchmark@agentty.invalid";
 /// The commit is written in a staging repository that is deleted afterwards,
 /// and `project` fetches only that commit, so no object of a hidden file
 /// reaches the clone: neither its checkout nor `git show`, `git log -p`, or
-/// an unreachable object can return one.
+/// an unreachable object can return one. The commit takes its dates from
+/// the source revision and a fixed identity, so one revision always gives
+/// the same commit.
+///
+/// A revision without the hidden paths predates them and spells its answers
+/// out in files the clone keeps, so it fails unless `allow_unprotected`.
 ///
 /// [`ORIGIN_MAIN_REF`] names the same commit, because this repository's
 /// checks compare a session's work with `origin/main`. The clone has no
@@ -37,7 +63,8 @@ pub(crate) fn clone_repository(
     source: &Path,
     revision: &str,
     project: &Path,
-) -> Result<(), DynError> {
+    allow_unprotected: bool,
+) -> Result<ScratchClone, DynError> {
     let staging = tempfile::Builder::new()
         .prefix("agentty-benchmark-staging-")
         .tempdir()?;
@@ -49,21 +76,38 @@ pub(crate) fn clone_repository(
     ] {
         git(staging.path(), arguments)?;
     }
+    let protected = HIDDEN_PATHS.iter().all(|path| {
+        git(
+            staging.path(),
+            &["cat-file", "-e", &format!("FETCH_HEAD:{path}")],
+        )
+        .is_ok()
+    });
+    if !protected && !allow_unprotected {
+        return Err(format!(
+            "revision {revision} predates the hidden expected answers, so its clone would spell \
+             them out to the session; set {UNPROTECTED_REVISION_VARIABLE}=1 to run it anyway"
+        )
+        .into());
+    }
     let mut remove = vec!["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"];
     remove.extend(HIDDEN_PATHS);
     git(staging.path(), &remove)?;
     let tree = git(staging.path(), &["write-tree"])?;
-    let commit = git(
+    let date = git(
         staging.path(),
+        &["show", "-s", "--format=%cI", "FETCH_HEAD"],
+    )?;
+    let commit = git_in_environment(
+        staging.path(),
+        &["commit-tree", "-m", "Benchmark base", &tree],
         &[
-            "-c",
-            &format!("user.name={USER_NAME}"),
-            "-c",
-            &format!("user.email={USER_EMAIL}"),
-            "commit-tree",
-            "-m",
-            "Benchmark base",
-            &tree,
+            ("GIT_AUTHOR_DATE", &date),
+            ("GIT_AUTHOR_EMAIL", USER_EMAIL),
+            ("GIT_AUTHOR_NAME", USER_NAME),
+            ("GIT_COMMITTER_DATE", &date),
+            ("GIT_COMMITTER_EMAIL", USER_EMAIL),
+            ("GIT_COMMITTER_NAME", USER_NAME),
         ],
     )?;
     git(
@@ -84,14 +128,33 @@ pub(crate) fn clone_repository(
         git(project, arguments)?;
     }
 
-    Ok(())
+    Ok(ScratchClone {
+        protected,
+        revision: commit,
+    })
 }
 
 /// Runs `git` with `arguments` in `directory` and returns its trimmed
 /// output.
 pub(crate) fn git(directory: &Path, arguments: &[&str]) -> Result<String, DynError> {
-    let output = Command::new("git")
+    git_in_environment(directory, arguments, &[])
+}
+
+/// Runs `git` with `arguments` and the variables `environment` in
+/// `directory`, whatever repository a surrounding Git command selected, and
+/// returns its trimmed output.
+pub(crate) fn git_in_environment(
+    directory: &Path,
+    arguments: &[&str],
+    environment: &[(&str, &str)],
+) -> Result<String, DynError> {
+    let mut command = Command::new("git");
+    for variable in REPOSITORY_VARIABLES {
+        command.env_remove(variable);
+    }
+    let output = command
         .args(arguments)
+        .envs(environment.iter().copied())
         .current_dir(directory)
         .output()?;
     if !output.status.success() {
