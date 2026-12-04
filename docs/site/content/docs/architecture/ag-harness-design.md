@@ -629,16 +629,20 @@ sessions start on a harness model only once its provider is configured.
   twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
 - Each session's database lives under the Agentty data root, outside the session
   worktree; session deletion removes it.
+- Session turns compact automatically with `ContextPolicy::auto_compact()`, summarizing
+  on the project's Default Fast Model when it is a Harness model and otherwise on the
+  session's own model.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
   settled worktree.
 - Deterministic `FeatureTest` coverage uses a scripted provider.
 
 ## Next iterations
 
-Planned: a comparison base pinned to the session's base commit, idempotent host request
-IDs for Agentty operations, running Agentty's `bash` through the native sandbox,
-automatic compaction in Agentty, and one correlator shared by `LifecycleTraceObserver`
-and `LifecycleMetrics`.
+Planned: Agentty pinning the harness's comparison base to the session's base commit,
+Agentty passing the harness's idempotent host request IDs for its operations, and one
+correlator shared by `LifecycleTraceObserver` and `LifecycleMetrics`. The harness
+already provides the comparison base and host request IDs; Agentty does not use them
+yet.
 
 ### Proposed: Agentty as the meta-harness
 
