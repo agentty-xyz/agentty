@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::model_profile_fixture::unbounded_model_profile;
-use crate::{DynError, vision};
+use crate::{DynError, local, vision};
 
 const MODEL_API_BASE_URL: &str = "https://api.meta.ai/v1";
 const GIT_EXECUTABLE: &str = "/opt/homebrew/bin/git";
@@ -50,22 +50,28 @@ pub(crate) enum Provider {
     Qwen,
     Anthropic,
     OpenAi,
+    /// A local OpenAI-compatible server, such as Ollama, which needs no key.
+    Local,
 }
 
 impl Provider {
     /// Every provider `AG_LIVE_PROVIDERS` can name.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Kimi,
         Self::Muse,
         Self::Qwen,
         Self::Anthropic,
         Self::OpenAi,
+        Self::Local,
     ];
     /// Providers a run selects when `AG_LIVE_PROVIDERS` is unset; hosted
-    /// Anthropic and `OpenAI` models run only when named.
+    /// Anthropic and `OpenAI` models and the local server run only when
+    /// named.
     const DEFAULT: [Self; 3] = [Self::Kimi, Self::Muse, Self::Qwen];
 
-    fn selected() -> Vec<Self> {
+    /// Providers `AG_LIVE_PROVIDERS` names, before [`Report::providers`]
+    /// leaves the local entry out of a case it does not run.
+    pub(crate) fn selected() -> Vec<Self> {
         let filter = std::env::var("AG_LIVE_PROVIDERS").unwrap_or_default();
         if filter.is_empty() {
             return Self::DEFAULT.to_vec();
@@ -85,11 +91,13 @@ impl Provider {
             Self::Qwen => "qwen",
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
+            Self::Local => "local",
         }
     }
 
     /// Model the provider's checks run on: `ANTHROPIC_MODEL` and
-    /// `OPENAI_MODEL` replace the cheap hosted defaults.
+    /// `OPENAI_MODEL` replace the cheap hosted defaults, and
+    /// `OPENAI_COMPATIBLE_MODEL` the local one.
     pub(crate) fn model(self) -> String {
         match self {
             Self::Kimi => std::env::var("KIMI_MODEL").unwrap_or_else(|_| "kimi-k2.6".into()),
@@ -99,6 +107,9 @@ impl Provider {
                 std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| CLAUDE_HAIKU_5_5.into())
             }
             Self::OpenAi => std::env::var("OPENAI_MODEL").unwrap_or_else(|_| GPT_6_LUNA.into()),
+            Self::Local => {
+                std::env::var(local::MODEL_ENV).unwrap_or_else(|_| local::DEFAULT_MODEL.into())
+            }
         }
     }
 
@@ -125,6 +136,8 @@ impl Provider {
                 .client_from_environment(|name| std::env::var(name))?,
             Self::OpenAi => ModelConfiguration::new(ModelProvider::OpenAi, model)
                 .client_from_environment(|name| std::env::var(name))?,
+            Self::Local => ModelConfiguration::new(ModelProvider::OpenAiCompatible, model)
+                .client_from_environment(|name| std::env::var(name))?,
         };
 
         Ok(client)
@@ -135,7 +148,7 @@ impl Provider {
     fn reasoning_allowance(self) -> u64 {
         match self {
             Self::Kimi | Self::Anthropic | Self::OpenAi => 1000,
-            Self::Muse | Self::Qwen => 0,
+            Self::Muse | Self::Qwen | Self::Local => 0,
         }
     }
 
@@ -249,6 +262,31 @@ impl Report {
         }
     }
 
+    /// Providers `AG_LIVE_PROVIDERS` selects for this case. The local entry
+    /// is left out, with a printed reason, of a case it does not run and
+    /// when no server answers its probe or serves its model.
+    pub(crate) async fn providers(&self) -> Result<Vec<Provider>, DynError> {
+        let mut providers = Provider::selected();
+        if providers.contains(&Provider::Local)
+            && let Some(reason) = local::skip_reason(self.case).await?
+        {
+            self.skip(Provider::Local, &reason);
+            providers.retain(|provider| *provider != Provider::Local);
+        }
+
+        Ok(providers)
+    }
+
+    /// Prints that `provider` sits this case out and why.
+    pub(crate) fn skip(&self, provider: Provider, reason: &str) {
+        let _ = writeln!(
+            io::stdout().lock(),
+            "LIVE case={} provider={} result=skipped detail={reason}",
+            self.case,
+            provider.name()
+        );
+    }
+
     pub(crate) fn finish(self) -> Result<(), DynError> {
         if self.failures.is_empty() {
             return Ok(());
@@ -350,8 +388,8 @@ async fn switch_roundtrip(from: Provider, to: Provider) -> Result<String, DynErr
 #[ignore = "requires live provider credentials"]
 async fn test_model_switch_roundtrip() -> Result<(), DynError> {
     // Arrange
-    let providers = Provider::selected();
     let mut report = Report::new("model_switch");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
@@ -583,10 +621,11 @@ async fn reject_oversized(session: &mut Session, budget: u64) -> Result<Duration
 async fn test_context_budget_projection() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("context_budget");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -615,7 +654,7 @@ impl Provider {
     fn compaction_budget(self, weight: u64) -> u64 {
         let percent = match self {
             Self::Anthropic => 140,
-            Self::Kimi | Self::Muse | Self::Qwen | Self::OpenAi => 100,
+            Self::Kimi | Self::Muse | Self::Qwen | Self::OpenAi | Self::Local => 100,
         };
 
         weight * percent / 100
@@ -787,10 +826,11 @@ async fn advance_checkpoint(
 async fn test_compaction_checkpoint() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("compaction");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -950,10 +990,11 @@ async fn git_workspace() -> Result<(tempfile::TempDir, PathBuf), DynError> {
 async fn test_long_tool_loop_refit() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("long_tool_loop");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -1076,6 +1117,7 @@ async fn malformed_tool_arguments(
 async fn test_malformed_tool_arguments() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("malformed_tool_arguments");
+    let providers = report.providers().await?;
     let cases = [
         ("not_json", r#"{"path src/": "notes.txt""#),
         ("unknown_field", r#"{"path src/": "notes.txt"}"#),
@@ -1083,7 +1125,7 @@ async fn test_malformed_tool_arguments() -> Result<(), DynError> {
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             for (case, raw) in cases {
                 let started = Instant::now();
                 report.record(
@@ -1115,6 +1157,7 @@ impl Provider {
             Self::Kimi => 1024 * 1024,
             Self::Anthropic | Self::OpenAi => 4 * 1024 * 1024,
             Self::Muse | Self::Qwen => 6 * 1024 * 1024,
+            Self::Local => unreachable!("the local entry runs no overflow case"),
         }
     }
 }
@@ -1162,10 +1205,11 @@ async fn context_overflow(provider: Provider) -> Result<String, DynError> {
 async fn test_context_overflow_classification() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("context_overflow_classification");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -1309,10 +1353,11 @@ async fn requested_repetition(provider: Provider) -> Result<String, DynError> {
 async fn test_repeated_tool_calls() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("repeated_tool_calls");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 &format!("{}/injected", provider.name()),
@@ -1353,6 +1398,7 @@ impl Provider {
             Self::Muse => 1_048_576,
             Self::Qwen | Self::Anthropic => 1_000_000,
             Self::OpenAi => 922_000,
+            Self::Local => unreachable!("the local entry runs no overflow case"),
         }
     }
 
@@ -1495,10 +1541,11 @@ async fn context_overflow_recovery(provider: Provider) -> Result<String, DynErro
 async fn test_context_overflow_recovery() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("context_overflow_recovery");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -1653,10 +1700,11 @@ async fn estimate_margin_near_window(provider: Provider) -> Result<String, DynEr
 async fn test_estimate_margin_near_window() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("estimate_margin_near_window");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -1917,10 +1965,11 @@ async fn bash_workspace(provider: Provider, executor: Executor) -> Result<String
 async fn test_bash_native_sandbox() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("bash_native");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -1940,10 +1989,11 @@ async fn test_bash_native_sandbox() -> Result<(), DynError> {
 async fn test_bash_unsandboxed_executor() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("bash_unsandboxed");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),
@@ -2036,10 +2086,11 @@ async fn image_host_request(provider: Provider) -> Result<String, DynError> {
 async fn test_image_host_request_recovery() -> Result<(), DynError> {
     // Arrange
     let mut report = Report::new("image_recovery");
+    let providers = report.providers().await?;
 
     // Act
     for round in 1..=rounds() {
-        for provider in Provider::selected() {
+        for &provider in &providers {
             let started = Instant::now();
             report.record(
                 provider.name(),

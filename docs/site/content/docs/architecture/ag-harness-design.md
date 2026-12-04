@@ -730,13 +730,16 @@ Open questions:
 
 ### Proposed: testing without paid model calls
 
-Not decided or shipped. Options, cheapest first:
+Not decided or shipped, except where an option says so. Options, cheapest first:
 
 - **(recommended)** Scripted and replayed providers for harness mechanics such as prefix
   stability, reductions, and notices: deterministic, free, and safe for CI.
-- **(recommended)** An OpenAI-compatible local provider (Ollama, llama.cpp) for
-  live-loop smoke tests on small open models. It checks behavior, not model quality, and
-  needs a model that supports tool calls.
+- **(shipped for the harness live checks)** An OpenAI-compatible local provider (Ollama,
+  llama.cpp) for live-loop smoke tests on small open models. It checks behavior, not
+  model quality, and needs a model that supports tool calls. The manual `ag-harness`
+  live checks run it when `AG_LIVE_PROVIDERS` names `local`, skip when no server serves
+  the model, and leave out the cases that need a strong model, a large window, or image
+  input; `crates/ag-harness/tests/e2e/README.md` lists them.
 - Cheaper API models, such as Muse's contributor tier, with a hard spend limit in the
   benchmark.
 - Subscription-backed vendor CLIs, such as Codex signed in with ChatGPT, as benchmark

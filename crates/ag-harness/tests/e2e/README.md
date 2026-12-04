@@ -51,7 +51,8 @@ another Qwen model.
 call and its error result, the model must re-issue a valid read, and a second durable
 turn must replay the stored malformed call. Like the other feature checks, it runs Git
 from `/opt/homebrew/bin/git` and uses the provider variables above; `AG_LIVE_PROVIDERS`
-selects providers, by default Kimi, Muse, and Qwen:
+selects providers, by default Kimi, Muse, and Qwen (see [Local server](#local-server)
+for runs without a key):
 
 ```sh
 AG_LIVE_PROVIDERS=muse,qwen \
@@ -147,6 +148,52 @@ cargo test --locked -p ag-harness --test e2e features::test_bash_native_sandbox 
 
 `image::test_anthropic_images` and `image::test_openai_images` run the image checks on
 the selected models.
+
+## Local server
+
+The `local` entry runs the loop checks on a local OpenAI-compatible server, such as
+Ollama, so they need no key and no paid call. It runs only when `AG_LIVE_PROVIDERS`
+names `local`; otherwise it sends nothing. `OPENAI_COMPATIBLE_BASE_URL` defaults to
+Ollama's `http://127.0.0.1:11434/v1`, and `OPENAI_COMPATIBLE_MODEL` to `qwen3:4b`, a
+small model that supports tool calls (`ollama pull qwen3:4b`).
+
+Each case first lists the server's models. When no server answers, it does not serve the
+model, or it reports that the model cannot call tools, the case prints a
+`LIVE ... provider=local result=skipped` line with the reason and passes.
+
+`local::test_local_plain_answer` requests one validated structured answer, and
+`local::test_local_tool_round_trip` requires a `read` call whose result reaches the
+answer:
+
+```sh
+AG_LIVE_PROVIDERS=local AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e local:: -- --test-threads=1 --ignored --nocapture
+```
+
+These feature checks also run on `local`, since they assert what the loop does:
+`test_malformed_tool_arguments`, `test_repeated_tool_calls`, `test_bash_native_sandbox`,
+`test_bash_unsandboxed_executor`, and `test_model_switch_roundtrip` when another
+provider is named beside it. The rest print a skipped line, because they check more than
+a small local model promises:
+
+- `test_context_budget_projection`: its two-turn budget is sized to hosted token counts
+  and needs exact recall.
+- `test_compaction_checkpoint`: the model's summary must keep every fact.
+- `test_long_tool_loop_refit`: nine ordered reads must be recalled through elided
+  results.
+- `test_context_overflow_classification` and `test_context_overflow_recovery`: a local
+  server may truncate oversized input instead of rejecting it.
+- `test_estimate_margin_near_window`: it measures a fitted estimator against a hosted
+  model's declared window.
+- `test_image_host_request_recovery`: it requires image input.
+
+```sh
+AG_LIVE_PROVIDERS=local AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features:: -- --test-threads=1 --ignored --nocapture
+```
+
+A failure here can be the model's: some models list tool support and still answer in
+prose instead of calling a tool.
 
 Run all live-provider checks together only when every provider credential is configured:
 
