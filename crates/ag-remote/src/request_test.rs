@@ -9,10 +9,10 @@ use super::{capabilities, execute};
 use crate::connection::{MessageOutcome, handle_incoming};
 use crate::protocol::{
     ClientFrame, RemoteDiffFile, RemoteDiffFileStatus, RemoteFileEntry, RemoteGraphAction,
-    RemoteGraphActionRequest, RemoteImage, RemoteModeModel, RemoteModelOption, RemoteProject,
-    RemoteProjectSync, RemoteProjectSyncPhase, RemoteQuestionAnswer, RemoteRequest, RemoteResponse,
-    RemoteResult, RemoteReviewRequestMergeOutcome, RemoteSession, RemoteSessionMode,
-    RemoteSessionSummary,
+    RemoteGraphActionRequest, RemoteGraphResources, RemoteImage, RemoteModeModel,
+    RemoteModelOption, RemoteProject, RemoteProjectSync, RemoteProjectSyncPhase,
+    RemoteQuestionAnswer, RemoteRequest, RemoteResponse, RemoteResult,
+    RemoteReviewRequestMergeOutcome, RemoteSession, RemoteSessionMode, RemoteSessionSummary,
 };
 use crate::server::{MAX_MESSAGE_SIZE, ServerState};
 use crate::source_support::{
@@ -578,7 +578,9 @@ async fn session_graphs_answer_unchanged_only_for_the_version_the_device_shows()
         RemoteResult::Ok(RemoteResponse::Graphs {
             graph: None,
             graphs: Vec::new(),
+            open_pull_requests: Vec::new(),
             proposal: None,
+            resources: RemoteGraphResources::default(),
             unchanged: true,
             version,
         })

@@ -152,6 +152,13 @@ it through `SessionService::supports`. A request with an unknown `method` gets
 newer page hides what an older server lacks. `PROTOCOL_VERSION` changes only when a
 frame changes meaning or loses a field.
 
+The graph read grew this way: a graph's label, a node's parent, environment, withdrawn
+flag, and pull request, the session's open pull requests and resources, and the open
+pull request count of a session's graph summary are fields with defaults that a frame
+leaves out while there is nothing to show, so a frame for a graph without them is the
+same bytes an older server sends, apart from its opaque `version`. A browser client
+shows an unknown environment or pull request state as the text it received.
+
 ### Remote devices may create, merge, and publish
 
 **Context.** Remote control started as a way to follow sessions and reply to them, and

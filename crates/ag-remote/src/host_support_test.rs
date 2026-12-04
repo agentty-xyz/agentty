@@ -158,6 +158,9 @@ pub struct RecordingBackend {
     /// that reads the sessions and the status apart can.
     is_next_listing_unnamed: Mutex<bool>,
     released: watch::Sender<bool>,
+    /// Whether the graphs it reads carry only what the first protocol
+    /// version did.
+    serves_bare_graphs: bool,
     /// Whether the backend serves [`SessionOperation::Projects`].
     serves_projects: bool,
     /// Ids of the projects a sync was requested for.
@@ -165,6 +168,17 @@ pub struct RecordingBackend {
 }
 
 impl RecordingBackend {
+    /// Creates a backend whose graphs carry no label, parent, environment,
+    /// withdrawn node, pull request, or resources, as a host that predates
+    /// them reports a graph.
+    #[must_use]
+    pub fn with_bare_graphs() -> Self {
+        Self {
+            serves_bare_graphs: true,
+            ..Self::default()
+        }
+    }
+
     /// Creates a backend that also lists both seeded projects and serves
     /// requests for either.
     #[must_use]
@@ -427,7 +441,14 @@ impl SessionBackend for RecordingBackend {
             .collect();
         let is_answered = calls.iter().any(|call| call.starts_with(&answered));
 
-        Ok(Some(session(session_id, sent, is_answered)))
+        let mut session = session(session_id, sent, is_answered);
+        if self.serves_bare_graphs
+            && let Some(graph) = &mut session.graph
+        {
+            graph.open_node_pull_requests = 0;
+        }
+
+        Ok(Some(session))
     }
 
     // Every diff adds one line to `a.rs`.
@@ -466,9 +487,13 @@ impl SessionBackend for RecordingBackend {
             ));
         }
 
-        Ok(ag_session::test_support::session_graphs(
-            request.session_id.as_str(),
-        ))
+        let session_id = request.session_id.as_str();
+
+        Ok(if self.serves_bare_graphs {
+            ag_session::test_support::bare_session_graphs(session_id)
+        } else {
+            ag_session::test_support::session_graphs(session_id)
+        })
     }
 
     // Every graph action on a snapshot other than `5eed`, the snapshot of

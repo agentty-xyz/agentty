@@ -319,8 +319,13 @@ projects and the sessions their lists show, it can:
 - read a session's diff against its base branch, which shows the repository content the
   session changed;
 - read a session's graph proposals and execution graphs: the proposal preview with the
-  captured request and each proposed node's captured instructions, and each node's
-  status, objective, errors, questions, and outputs;
+  captured request and each proposed node's captured instructions; each graph's label;
+  and each node's status, objective, errors, questions, outputs, parent, whether it
+  works in the session's worktree or one of its own, whether it was withdrawn, and its
+  pull request with its state, whether it is a draft, its base branch, and its stack;
+- see what a session's graphs spend and may do, the worktrees they use, the
+  orchestrator's provider calls, and whether publishing is allowed, and the pull
+  requests its nodes hold that are open, which its summary counts;
 - list the names of the files and directories in a session's worktree, as `@` lookup in
   the terminal does, without reading their contents;
 - list the projects and how many active sessions each has;
