@@ -84,9 +84,10 @@ turn left in the transcript.
 ### Requests
 
 `requests` lists every model request of the session's turns in order, including those of
-a turn that failed. The requests of a turn that was stopped while it ran are not listed,
-and neither is a request the provider rejected without a response, such as one with a
-rejected key. A figure the harness did not record is `null`, never `0`.
+a turn that failed. The requests of a turn that was stopped while it ran, or whose
+record Agentty could not store, are not listed, and neither is a request the provider
+rejected without a response, such as one with a rejected key. A figure the harness did
+not record is `null`, never `0`.
 
 | Field                 | Meaning                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------- |

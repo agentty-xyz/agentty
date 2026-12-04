@@ -722,7 +722,8 @@ async fn test_run_channel_turn_saves_the_summary_before_a_failed_turn_notice() {
 #[tokio::test]
 /// Verifies a stopped or failed turn stores the latest cumulative usage its
 /// backend reported, such as a request cut off at its output-token limit,
-/// and the harness report it sent, once, since no turn result carries them.
+/// since no turn result carries it, and a failed turn the harness report it
+/// sent, once; a stopped turn sends none.
 async fn test_run_channel_turn_stores_the_usage_and_report_a_failed_turn_sent() {
     for stopped in [true, false] {
         // Arrange
@@ -740,15 +741,16 @@ async fn test_run_channel_turn_stores_the_usage_and_report_a_failed_turn_sent() 
                             .send(TurnEvent::UsageUpdated(usage))
                             .expect("turn event");
                     }
+                    if stopped {
+                        return Err(AgentError::InterruptedByUser("stopped".to_string()));
+                    }
                     events
                         .send(TurnEvent::HarnessReport("failed-report".to_string()))
                         .expect("turn event");
 
-                    Err(if stopped {
-                        AgentError::InterruptedByUser("stopped".to_string())
-                    } else {
-                        AgentError::Backend("model response is incomplete: max_tokens".to_string())
-                    })
+                    Err(AgentError::Backend(
+                        "model response is incomplete: max_tokens".to_string(),
+                    ))
                 })
             });
         let (context, db, _queued_messages, _directory) =
@@ -782,7 +784,12 @@ async fn test_run_channel_turn_stores_the_usage_and_report_a_failed_turn_sent() 
             .map(|row| (row.model.as_str(), row.input_tokens, row.output_tokens))
             .collect::<Vec<_>>();
         assert_eq!(stored, [("model", 2_000, 4_196)], "{stopped}");
-        assert_eq!(reports, ["failed-report"], "{stopped}");
+        let expected_reports = if stopped {
+            Vec::new()
+        } else {
+            vec!["failed-report"]
+        };
+        assert_eq!(reports, expected_reports, "{stopped}");
     }
 }
 

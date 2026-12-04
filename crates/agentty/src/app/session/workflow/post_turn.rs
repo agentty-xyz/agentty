@@ -631,12 +631,21 @@ async fn apply_successful_turn_result(
     // Review-comment replies cite the commit the withheld effects never make.
     let review_comment_resolutions =
         if assistant_message.questions.is_empty() && branch_effects == BranchEffects::Run {
-            prepare_review_comment_resolutions(
+            let prepared = prepare_review_comment_resolutions(
                 context,
                 &turn_metadata.review_comment_thread_ids,
                 &assistant_message.review_comment_outcomes,
             )
-            .await?
+            .await;
+            match prepared {
+                Ok(resolutions) => resolutions,
+                Err(error) => {
+                    let report = harness_report.as_deref();
+                    persist_unapplied_result(context, &turn_metadata, &usage, report).await;
+
+                    return Err(error);
+                }
+            }
         } else {
             Vec::new()
         };
@@ -746,6 +755,26 @@ pub(super) async fn apply_successful_turn_effects(
         .await?;
     }
     Ok(())
+}
+
+/// Stores the `usage` and harness `report` of a completed turn whose result
+/// is not persisted because its review-comment replies could not be
+/// prepared, which no later step stores.
+async fn persist_unapplied_result(
+    context: &PostTurnContext,
+    turn_metadata: &TurnMetadata,
+    usage: &TurnUsage,
+    report: Option<&str>,
+) {
+    let session_model = turn_metadata.session_agent.model();
+    persist_unstored_usage(&context.db, &context.session_id, UsagePurpose::Turn, usage).await;
+    persist_unstored_report(
+        &context.db,
+        &context.session_id,
+        session_model.as_str(),
+        report,
+    )
+    .await;
 }
 
 /// Builds durable operations for accepted review-comment outcomes.

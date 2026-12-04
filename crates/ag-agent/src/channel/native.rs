@@ -355,9 +355,10 @@ async fn forward_output(
 
 /// Returns the response of a turn whose run ended with `result`, telling the
 /// host when its output was cut off. A turn that returns no response, because
-/// its run failed or was cancelled or its output is not a `profile` response,
-/// first sends its `report` as [`TurnEvent::HarnessReport`], since no turn
-/// result carries its requests; a turn that returns one never sends it.
+/// its run failed or its output is not a `profile` response, first sends its
+/// `report` as [`TurnEvent::HarnessReport`], since no turn result carries its
+/// requests; a turn that returns one never sends it. A turn stopped while it
+/// ran is dropped before its run settles, so it never gets here.
 ///
 /// # Errors
 /// Returns the classified error of the run, or why its output is not a
