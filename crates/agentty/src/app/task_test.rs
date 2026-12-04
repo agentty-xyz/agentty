@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,10 +23,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep};
 
 use super::{
-    MockVersionTaskRunner, REVIEW_DEADLINE, RealVersionTaskRunner, ReviewAssistLaunch,
-    ReviewAssistTaskInput, SessionDiffTaskInput, SessionDiffTaskSource, TaskService,
-    VERSION_CHECK_INTERVAL, VersionTaskRunner, review_comment_anchor_side_order,
-    sorted_review_comment_snapshot,
+    MAX_UPDATE_RETRY_DELAY, MockVersionTaskRunner, REVIEW_DEADLINE, RealVersionTaskRunner,
+    ReviewAssistLaunch, ReviewAssistTaskInput, SessionDiffTaskInput, SessionDiffTaskSource,
+    TaskService, UpdateBackoff, VERSION_CHECK_INTERVAL, VersionTaskRunner,
+    review_comment_anchor_side_order, sorted_review_comment_snapshot,
 };
 use crate::app::error::AppError;
 use crate::app::review_graph::test_support::{ReviewGraphFixture, SESSION_ID};
@@ -997,50 +998,191 @@ async fn version_check_task_does_not_repeat_successful_update() {
     );
 }
 
-#[tokio::test]
-/// Ensures a failed install remains eligible for the next hourly lookup.
-async fn version_check_task_retries_failed_update() {
+#[test]
+/// Ensures consecutive failures double the retry wait up to one day.
+fn update_backoff_doubles_wait_up_to_one_day() {
     // Arrange
-    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    let mut version_task_runner = MockVersionTaskRunner::new();
-    version_task_runner
-        .expect_latest_version_tag()
-        .return_const(Some("v999.0.0".to_string()));
-    version_task_runner
-        .expect_run_update()
-        .times(2)
-        .returning(|| Err(VersionError::UnknownInstallation));
+    let start = Instant::now();
+    let mut backoff = UpdateBackoff::new(VERSION_CHECK_INTERVAL);
+    let mut waits = Vec::new();
 
     // Act
-    let _task = TaskService::spawn_version_check_task_with_interval(
-        &app_event_tx,
-        true,
-        Duration::from_millis(10),
-        Arc::new(version_task_runner),
-    );
-    let mut events = Vec::new();
-    for _ in 0..6 {
-        events.push(
-            tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
-                .await
-                .expect("timed out waiting for failed update event")
-                .expect("version-check task should emit an event"),
-        );
+    for _ in 0..7 {
+        backoff.record_attempt("v2.0.0", false, start);
+        waits.push(backoff.retry_not_before.expect("failure schedules a retry") - start);
     }
 
     // Assert
-    let failed_event = AppEvent::UpdateStatusChanged {
-        update_status: UpdateStatus::Failed {
-            version: "v999.0.0".to_string(),
-        },
-    };
+    assert_eq!(waits, [1, 2, 4, 8, 16, 24, 24].map(Duration::from_hours));
+}
+
+#[test]
+/// Ensures long failure streaks clamp the shift and stay at the one-day cap.
+fn update_backoff_caps_very_long_failure_streaks() {
+    // Arrange
+    let start = Instant::now();
+    let mut backoff = UpdateBackoff::new(VERSION_CHECK_INTERVAL);
+
+    // Act
+    for _ in 0..100 {
+        backoff.record_attempt("v2.0.0", false, start);
+    }
+
+    // Assert
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| **event == failed_event)
-            .count(),
-        2
+        backoff.retry_not_before,
+        Some(start + MAX_UPDATE_RETRY_DELAY)
     );
+}
+
+#[test]
+/// Ensures attempts wait until the scheduled instant for the same version.
+fn update_backoff_blocks_attempts_until_the_wait_elapses() {
+    // Arrange
+    let start = Instant::now();
+    let mut backoff = UpdateBackoff::new(VERSION_CHECK_INTERVAL);
+    backoff.record_attempt("v2.0.0", false, start);
+
+    // Act
+    let before = backoff.may_attempt("v2.0.0", start + Duration::from_mins(59));
+    let at = backoff.may_attempt("v2.0.0", start + VERSION_CHECK_INTERVAL);
+
+    // Assert
+    assert!(!before);
+    assert!(at);
+}
+
+#[test]
+/// Ensures a completed update clears the recorded failures.
+fn update_backoff_resets_after_completed_update() {
+    // Arrange
+    let start = Instant::now();
+    let mut backoff = UpdateBackoff::new(VERSION_CHECK_INTERVAL);
+    backoff.record_attempt("v2.0.0", false, start);
+    backoff.record_attempt("v2.0.0", false, start);
+
+    // Act
+    backoff.record_attempt("v2.0.0", true, start);
+    backoff.record_attempt("v2.0.0", false, start);
+
+    // Assert
+    assert_eq!(backoff.consecutive_failures, 1);
+    assert_eq!(
+        backoff.retry_not_before,
+        Some(start + VERSION_CHECK_INTERVAL)
+    );
+}
+
+#[test]
+/// Ensures a newer version may be attempted immediately and restarts the wait.
+fn update_backoff_resets_for_a_new_version() {
+    // Arrange
+    let start = Instant::now();
+    let mut backoff = UpdateBackoff::new(VERSION_CHECK_INTERVAL);
+    backoff.record_attempt("v2.0.0", false, start);
+    backoff.record_attempt("v2.0.0", false, start);
+
+    // Act
+    let may_attempt = backoff.may_attempt("v2.0.1", start);
+    backoff.record_attempt("v2.0.1", false, start);
+
+    // Assert
+    assert!(may_attempt);
+    assert_eq!(backoff.consecutive_failures, 1);
+    assert_eq!(
+        backoff.retry_not_before,
+        Some(start + VERSION_CHECK_INTERVAL)
+    );
+}
+
+/// Builds a task over a fake clock whose lookups return the version in
+/// `latest_version` and whose updates always fail, counting each attempt.
+fn failing_update_task(
+    latest_version: &Arc<Mutex<String>>,
+    attempts: &Arc<AtomicUsize>,
+) -> (
+    mpsc::UnboundedReceiver<AppEvent>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (app_event_tx, app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    let lookup_version = Arc::clone(latest_version);
+    version_task_runner
+        .expect_latest_version_tag()
+        .returning(move || Some(lookup_version.lock().expect("version lock").clone()));
+    let update_attempts = Arc::clone(attempts);
+    version_task_runner.expect_run_update().returning(move || {
+        update_attempts.fetch_add(1, Ordering::SeqCst);
+
+        Err(VersionError::UnknownInstallation)
+    });
+    let task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        VERSION_CHECK_INTERVAL,
+        Arc::new(version_task_runner),
+    );
+
+    (app_event_rx, task)
+}
+
+/// Moves the fake clock forward and lets the task finish the woken work.
+async fn advance_fake_clock(duration: Duration) {
+    tokio::time::advance(duration).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+/// Ensures repeated failures space automatic attempts further apart while
+/// version checks keep their hourly cadence.
+async fn version_check_task_backs_off_failed_updates() {
+    // Arrange
+    let latest_version = Arc::new(Mutex::new("v999.0.0".to_string()));
+    let attempts = Arc::new(AtomicUsize::new(0));
+
+    // Act
+    let (mut app_event_rx, task) = failing_update_task(&latest_version, &attempts);
+    advance_fake_clock(Duration::ZERO).await;
+    let mut attempts_by_hour = vec![attempts.load(Ordering::SeqCst)];
+    for _ in 0..8 {
+        advance_fake_clock(VERSION_CHECK_INTERVAL).await;
+        attempts_by_hour.push(attempts.load(Ordering::SeqCst));
+    }
+    task.abort();
+    let mut version_events = 0;
+    while let Ok(app_event) = app_event_rx.try_recv() {
+        if matches!(app_event, AppEvent::VersionAvailabilityUpdated { .. }) {
+            version_events += 1;
+        }
+    }
+
+    // Assert
+    assert_eq!(attempts_by_hour, [1, 2, 2, 3, 3, 3, 3, 4, 4]);
+    assert_eq!(version_events, 9);
+}
+
+#[tokio::test(start_paused = true)]
+/// Ensures a newer release is attempted at the next check even while the
+/// previous version is backing off until the third hour.
+async fn version_check_task_attempts_a_new_version_during_backoff() {
+    // Arrange
+    let latest_version = Arc::new(Mutex::new("v999.0.0".to_string()));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let (_app_event_rx, task) = failing_update_task(&latest_version, &attempts);
+    advance_fake_clock(Duration::ZERO).await;
+    advance_fake_clock(VERSION_CHECK_INTERVAL).await;
+    let attempts_before_new_version = attempts.load(Ordering::SeqCst);
+
+    // Act
+    *latest_version.lock().expect("version lock") = "v999.0.1".to_string();
+    advance_fake_clock(VERSION_CHECK_INTERVAL).await;
+    task.abort();
+
+    // Assert
+    assert_eq!(attempts_before_new_version, 2);
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]

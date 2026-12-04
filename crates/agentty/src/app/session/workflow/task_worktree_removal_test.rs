@@ -715,7 +715,7 @@ fn reconciliation_drops_a_canceled_owners_changes_only_for_a_confirmed_cancel() 
     ];
     let reasons = decisions
         .iter()
-        .map(|decision| decision.as_ref().map(|(reason, _)| *reason))
+        .map(|decision| decision.as_ref().map(|(reason, _)| reason.clone()))
         .collect::<Vec<_>>();
 
     // Assert
@@ -794,7 +794,9 @@ pub(in crate::app::session::workflow) async fn claim(
 }
 
 /// The session operation of `dispatch`'s task attempt.
-fn operation_id(dispatch: &ag_worker::GraphDispatch) -> String {
+pub(in crate::app::session::workflow) fn operation_id(
+    dispatch: &ag_worker::GraphDispatch,
+) -> String {
     match &dispatch.record.execution {
         GraphExecutionRef::TaskAttempt { operation_id, .. } => Some(operation_id.clone()),
         GraphExecutionRef::UtilityRun { .. } => None,
@@ -822,7 +824,7 @@ pub(in crate::app::session::workflow) fn discarded(confirmed: bool) -> TaskWorkt
 }
 
 /// Commits a new file `name` in the worktree `folder`.
-fn commit(folder: &Path, name: &str) {
+pub(in crate::app::session::workflow) fn commit(folder: &Path, name: &str) {
     std::fs::write(folder.join(name), name).expect("change");
     git_in(folder, &["add", "."]);
     git_in(folder, &["commit", "-m", "Add work"]);
@@ -830,7 +832,7 @@ fn commit(folder: &Path, name: &str) {
 
 /// Asserts that the folder, branch, Git record, and record of `id` are
 /// gone, without printing the names derived from its identifier.
-async fn assert_gone(fixture: &Fixture, id: &TaskWorktreeId) {
+pub(in crate::app::session::workflow) async fn assert_gone(fixture: &Fixture, id: &TaskWorktreeId) {
     let folder = fixture.folder(id);
     assert!(!folder.exists() && !folder.is_symlink(), "folder gone");
     assert!(
@@ -1368,7 +1370,7 @@ impl crate::infra::fs::FsClient for ShellCommitFs {
 }
 
 /// Claims node `node_id` of `graph`, whose worktree exists already.
-async fn claim_in(
+pub(in crate::app::session::workflow) async fn claim_in(
     fixture: &Fixture,
     graph: &ExecutionGraph,
     node_id: &str,

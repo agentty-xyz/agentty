@@ -139,6 +139,10 @@ follow-up ledger first, then appends a fixer node to the owner's graph and conti
 or sends a rerun, or the request to mark a green draft ready for review, to the forge
 from a detached task, as
 [Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up)
+describes. After it records a merge, it starts a reconcile of the session in a tracked
+task, which frees the merged node's worktree when the merge proves nothing in it is
+missing, as
+[Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree)
 describes.
 
 <a id="architecture-runtime-flow-remote-control"></a> The
@@ -447,7 +451,7 @@ work; it does not submit an empty reply.
 | Work                                | Trigger                                               |
 | ----------------------------------- | ----------------------------------------------------- |
 | Project status and forge refresh    | Startup, project switch, periodic refresh             |
-| Agentty update                      | Startup and hourly                                    |
+| Agentty update                      | Startup and hourly, failures back off up to a day     |
 | Agent CLI discovery and update      | Startup                                               |
 | Harness model listing               | Session picker or `ag-harness` `/model`               |
 | `ChatGPT` plan sign-in              | Composer sign-in popup                                |

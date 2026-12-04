@@ -185,7 +185,8 @@ was compared with.
 
 - A record already on the worktree's head reaches no remote.
 - Otherwise its head must store no file through LFS (`tracks_lfs_files`, by the
-  attributes of the commit pushed), and the branch its pull request targets must be on
+  `.gitattributes` files of the commit pushed alone, never the repository's own
+  attribute files or configuration), and the branch its pull request targets must be on
   the remote with a tip that reaches its base commit through objects the host hashed: an
   absent branch or one too far ahead waits, and a tip that does not reach the base is a
   problem.
@@ -271,14 +272,42 @@ request after each push.
   `<base> is not on the remote` or `its branch is not on the remote` when the remote
   lacks one of them.
 
+## Freeing a Merged Worktree
+
+A merge is the one proof that lets Agentty delete a node's commits. The reducer starts a
+reconcile of the session after it records a merge; reconciliation also runs after nodes
+settle and at startup, so a worktree kept for now is tried again. For each ready
+worktree whose latest record is merged, `SessionManager::merged_node` decides in this
+order, and keeps the worktree, storing the reason as the record's problem, at the first
+step that fails:
+
+1. The owner node has stopped: succeeded, failed, canceled, or withdrawn. An ended
+   session or a worktree recorded without an owner skips this step; an owner no graph
+   shows keeps the worktree. A worktree its node still works in costs no forge read.
+1. The forge shows the pull request merged, read by its stored display id, and its head
+   is the commit the host pushed last; a merge from a commit the host did not push is
+   kept, and so is a failed read.
+1. Under the cleanup lane and both Env gates, `Integrated { merged_head }` finds the
+   branch at `merged_head`, the checkout on that branch, and the folder clean, and
+   retirement finds no node working in or still to run in the worktree. Clean means no
+   tracked or untracked change; ignored files, such as build output, go with the folder
+   as with every removal.
+
+Then the worktree and its branch go and one `[Worktree]` notice says
+`Removed the worktree of node "api": draft #12 was merged`, with the display id as
+stored. The record outlives the worktree and its reason clears; the remote branch and
+the pull request are never touched. A worktree the proof does not cover falls back to
+the ordinary reasons, which remove it only when it holds nothing.
+
 ## Inspector Row
 
 The graph inspector draws each record as a row under its node. `NodePullRequestLine::of`
 is a pure projection of one record and its place among the graph's stacks, see
 [Pull Request Stacks](#pull-request-stacks), in the host's words: the forge's short noun
 and display identifier, its state, what the host last read of an open one, its stack,
-and the stored problem, never the forge's title. A worktree without a record has no
-line. The row is not a node, so selection and the node list's scrolling treat it
+and the stored problem, never the forge's title. On a merged record the stored problem
+is why the worktree was kept, shown after `worktree kept:`. A worktree without a record
+has no line. The row is not a node, so selection and the node list's scrolling treat it
 separately. `v` opens the stored address only when it equals
 `ForgeRemote::review_request_url` for the repository's `origin` remote and the stored
 display identifier; the record is not trusted on its own. Discarding a worktree or

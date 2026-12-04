@@ -38,6 +38,7 @@ mod steering;
 pub(super) mod task;
 mod task_turn;
 pub(super) mod task_worktree;
+mod task_worktree_integration;
 pub(super) mod task_worktree_reclaim;
 pub(super) mod task_worktree_removal;
 pub(super) mod task_worktree_space;
