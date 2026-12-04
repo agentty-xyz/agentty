@@ -12,7 +12,9 @@ use std::fmt::Display;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use ag_contracts::{ReasoningLevel, TranscriptTurn, TranscriptTurnStatus};
+use ag_contracts::{
+    ReasoningLevel, SandboxEscapeRequest, SandboxEscapeScope, TranscriptTurn, TranscriptTurnStatus,
+};
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, QuestionAnswer, Session,
@@ -75,7 +77,9 @@ pub struct HeadlessRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, clap::ValueEnum)]
 pub enum QuestionPolicy {
     /// Answers every question with its first option, which the model
-    /// lists as its recommendation, when each question offers one.
+    /// lists as its recommendation, when each question offers one. A
+    /// question that asks to approve a command is answered with its
+    /// declining option instead, and stops the run when it has none.
     First,
     /// Stops at the first question.
     #[default]
@@ -701,7 +705,7 @@ impl HeadlessRun {
                     break;
                 }
                 write_questions(output, &session.questions);
-                let Some(answers) = first_option_answers(request.answer_questions, &session) else {
+                let Some(answers) = automatic_answers(request.answer_questions, &session) else {
                     return Ok((HeadlessOutcome::Question, None, session));
                 };
                 app.drive_session_request(self.service.answer_questions(
@@ -1034,9 +1038,14 @@ fn turn_failure(turns: &[TranscriptTurn], messages: &[&SessionMessage]) -> Optio
     }
 }
 
-/// Returns each question of `session` answered with its first option, or
-/// `None` when the policy stops at questions or a question offers none.
-fn first_option_answers(policy: QuestionPolicy, session: &Session) -> Option<Vec<QuestionAnswer>> {
+/// Returns each question of `session` answered without a user, or `None`
+/// when the policy stops at questions or a question has no such answer.
+///
+/// An ordinary question takes its first option. A question that asks to
+/// approve a command, recognized exactly as the session API recognizes it
+/// when it records approvals, takes its first option that approves
+/// nothing, so an automatic answer never grants an approval.
+fn automatic_answers(policy: QuestionPolicy, session: &Session) -> Option<Vec<QuestionAnswer>> {
     if policy == QuestionPolicy::Fail {
         return None;
     }
@@ -1045,8 +1054,13 @@ fn first_option_answers(policy: QuestionPolicy, session: &Session) -> Option<Vec
         .questions
         .iter()
         .map(|question| {
+            let asks_approval = SandboxEscapeRequest::from_question(&question.text).is_some();
+            let answer = question.options.iter().find(|option| {
+                !asks_approval || SandboxEscapeScope::from_answer(option).is_none()
+            })?;
+
             Some(QuestionAnswer {
-                answer: question.options.first()?.clone(),
+                answer: answer.clone(),
                 question: question.text.clone(),
             })
         })
