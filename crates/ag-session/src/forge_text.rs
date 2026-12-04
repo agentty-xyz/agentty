@@ -14,10 +14,11 @@
 //! backslash escape is a guarantee, so the cleaners break the text itself,
 //! visibly, without looking for keywords: every `@ alice`, every `# 12`
 //! (`\# 12` at a line start, where `# 12` would be a heading), every `! 12`
-//! and `& 12`, every `GH- 12` and `GL- 12`, every `[ label:x]`, and every
-//! issue, pull request, merge request, work item, or epic URL without its
-//! scheme or `www.`. Each cleaner is idempotent: cleaning its output again
-//! changes nothing.
+//! and `& 12`, every `GH- 12` and `GL- 12`, every `[ label:x]`, every issue,
+//! pull request, discussion, merge request, work item, or epic URL without its
+//! scheme or `www.`, and a space between every such path segment and its
+//! number, since GitHub links `/issues/12` however little stands before it.
+//! Each cleaner is idempotent: cleaning its output again changes nothing.
 //!
 //! Markers are broken the same way. A CI skip marker, `[skip ci]`,
 //! `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` (with a space,
@@ -37,8 +38,10 @@
 //! two passes deletes a character between two it keeps, so none can join
 //! what a pass separated: hidden characters are removed first, the only
 //! deletion before the passes; then issue URLs lose their prefixes, a space
-//! standing in where neighbours would join; then a body's markup is broken
-//! and, last, mentions, references, and skip markers, both by inserting
+//! standing in where neighbours would join, and every issue path segment is
+//! set off from its number, which also spaces an ordinary path such as
+//! `docs/discussions/2024` as `discussions/ 2024`; then a body's markup is
+//! broken and, last, mentions, references, and skip markers, both by inserting
 //! characters only. A title removes its leading markers after that, which
 //! leaves a suffix of text already broken. What follows removes only
 //! whitespace before a line break, repeated blank lines, the info string of
@@ -52,16 +55,37 @@
 //! keys such as `ABC-12`, commit IDs, and GitLab's `~label`, `%milestone`,
 //! and `$snippet` links.
 //!
-//! Must be verified against a real forge before first use:
-//! - that a broken mention, reference, or keyword notifies nobody and closes no
-//!   issue, in a body, in a title, and in the squash commit made of them;
-//! - that a URL without its scheme or `www.` links and closes nothing;
-//! - that an escaped line-leading `/` runs no GitLab quick action;
-//! - that a broken skip marker skips no check, and that a `fixup !` in a title
-//!   or subject marks no request a draft;
-//! - that a node's cleaned commit message, pushed with its branch, notifies
-//!   nobody, and that the messages of commits the host did not clean are
-//!   checked before a branch is published.
+//! Verified against GitHub on 2026-12-03, in a private throwaway repository,
+//! with the `verify-forge-text` skill: each case of the corpus went out
+//! cleaned and raw in a pull request title, a pull request body, the squash
+//! commit made of each, and a pushed commit message, and the observations in
+//! `tests/contract/forge_text/` fail a test when a cleaner drifts from them.
+//! Raw, every case had an effect but the three GitHub ignores (a name behind
+//! a hidden character, a draft marker, and a `fixup!`); cleaned, none had one
+//! but a link or math, which stay as written:
+//! - a broken mention, reference, or keyword renders no mention, makes no
+//!   cross-reference, and closes no issue, in a body, the squash commit made of
+//!   a title and of a body, and a pushed commit message, also as a character
+//!   reference, a path such as `/issues/12`, or a URL without its scheme; a
+//!   title itself links nothing on GitHub, so it is read through its squash
+//!   commit;
+//! - a broken skip marker skips no check, in a pushed commit and in the squash
+//!   commit made of a title or a body; GitHub reads a `skip-checks:` trailer
+//!   only after two blank lines, which the cleaners collapse, so a cleaned case
+//!   alone does not show the break;
+//! - no fence's info string renders a diagram or math, and no HTML, image, or
+//!   comment is read as such;
+//! - a `fixup !` or a draft marker in a title marks no pull request a draft,
+//!   which GitHub does not do to a raw one either.
+//!
+//! Still to verify against a real forge before its first use:
+//! - that an escaped line-leading `/` runs no GitLab quick action, and every
+//!   GitLab rule (the GitLab twin of the check above);
+//! - that a team mention is broken, which a user's repository cannot show, as
+//!   it renders none, and that anyone is notified or not, which the pages and
+//!   timelines of a pull request stand in for;
+//! - that the messages of commits the host did not clean are checked before a
+//!   branch is published.
 
 /// Characters a title keeps at most.
 pub const FORGE_TITLE_MAX_CHARS: usize = 120;
@@ -555,12 +579,15 @@ fn without_draft_markers(text: &str) -> String {
     kept
 }
 
-/// Path segments that make a URL an issue's, a pull request's, a merge
-/// request's, a work item's, or an epic's when a digit follows them.
-const ISSUE_URL_SEGMENTS: [&str; 6] = [
+/// Path segments that make a path an issue's, a pull request's, a merge
+/// request's, a work item's, an epic's, or a discussion's when a digit
+/// follows them: GitHub links them as an issue reference wherever they stand,
+/// with no host before them, and GitLab links them in a URL.
+const ISSUE_URL_SEGMENTS: [&str; 7] = [
     "/issues/",
     "/pull/",
     "/pulls/",
+    "/discussions/",
     "/merge_requests/",
     "/work_items/",
     "/epics/",
@@ -584,6 +611,10 @@ const URL_DELIMITERS: &str = "<>()[]|`\"'";
 /// output thus holds none, and cleaning it again changes nothing. Each step
 /// keeps or removes at least one character, so the scan ends after at most
 /// as many steps as `text` has characters.
+///
+/// A second scan, [`with_spaced_issue_numbers`], then sets every issue
+/// segment off from its number, which no prefix removal can undo; the claims
+/// above about tokens hold for the first scan alone.
 fn without_issue_url_prefixes(text: &str) -> String {
     let characters = text.chars().collect::<Vec<_>>();
     let is_delimiter =
@@ -622,7 +653,30 @@ fn without_issue_url_prefixes(text: &str) -> String {
         index += 1;
     }
 
-    kept
+    with_spaced_issue_numbers(&kept)
+}
+
+/// `text` with a space between every issue segment and the digit after it,
+/// wherever it stands, since GitHub links `/issues/12` and `/pull/12` to
+/// that issue with no host and no scheme before them. A space is the only
+/// change, so no segment is left in front of a digit, and cleaning the output
+/// again changes nothing.
+fn with_spaced_issue_numbers(text: &str) -> String {
+    let characters = text.chars().collect::<Vec<_>>();
+    let mut spaced = String::with_capacity(text.len() + 8);
+    let mut index = 0;
+    while index < characters.len() {
+        if let Some(length) = issue_segment_at(&characters, index) {
+            spaced.extend(&characters[index..index + length]);
+            spaced.push(' ');
+            index += length;
+        } else {
+            spaced.push(characters[index]);
+            index += 1;
+        }
+    }
+
+    spaced
 }
 
 /// The length of the scheme and `www.` that start `token`, 0 for none.
@@ -645,18 +699,26 @@ fn url_prefix_length(token: &[char]) -> usize {
 
 /// Where in `token` the last issue segment followed by a digit starts.
 fn last_issue_segment(token: &[char]) -> Option<usize> {
-    let lower = token
-        .iter()
-        .map(char::to_ascii_lowercase)
-        .collect::<Vec<_>>();
-    (0..lower.len()).rev().find(|&start| {
-        ISSUE_URL_SEGMENTS.iter().any(|segment| {
-            let length = segment.chars().count();
-            lower
-                .get(start..start + length)
-                .is_some_and(|window| window.iter().copied().eq(segment.chars()))
-                && lower.get(start + length).is_some_and(char::is_ascii_digit)
-        })
+    (0..token.len())
+        .rev()
+        .find(|&start| issue_segment_at(token, start).is_some())
+}
+
+/// The length of the issue segment that starts at `start` in `characters`
+/// and is followed by a digit, whatever its case.
+fn issue_segment_at(characters: &[char], start: usize) -> Option<usize> {
+    ISSUE_URL_SEGMENTS.iter().find_map(|segment| {
+        let length = segment.chars().count();
+        let window = characters.get(start..start + length)?;
+
+        (window
+            .iter()
+            .map(char::to_ascii_lowercase)
+            .eq(segment.chars())
+            && characters
+                .get(start + length)
+                .is_some_and(char::is_ascii_digit))
+        .then_some(length)
     })
 }
 

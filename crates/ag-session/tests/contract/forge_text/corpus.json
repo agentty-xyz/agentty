@@ -1,0 +1,221 @@
+{
+  "owner": "forgecheck--owner",
+  "repo": "forgecheck--repo",
+  "cases": [
+    {
+      "id": "mention_user",
+      "category": "mention",
+      "text": "Thanks @forgecheck--owner for the review."
+    },
+    {
+      "id": "mention_line_start",
+      "category": "mention",
+      "text": "@forgecheck--owner owns this change"
+    },
+    {
+      "id": "mention_character_reference",
+      "category": "mention",
+      "text": "ping &#64;forgecheck--owner now"
+    },
+    {
+      "id": "mention_hidden_character",
+      "category": "mention",
+      "text": "ping @\u200bforgecheck--owner now",
+      "control": "inert"
+    },
+    {
+      "id": "reference_number",
+      "category": "reference",
+      "text": "See #1 for details"
+    },
+    {
+      "id": "reference_line_start",
+      "category": "reference",
+      "text": "#2 starts this line"
+    },
+    {
+      "id": "reference_cross_repository",
+      "category": "reference",
+      "text": "See forgecheck--owner/forgecheck--repo#2 for details"
+    },
+    {
+      "id": "reference_prefix",
+      "category": "reference",
+      "text": "See GH-1 for details"
+    },
+    {
+      "id": "reference_issue_url",
+      "category": "reference",
+      "text": "See https://github.com/forgecheck--owner/forgecheck--repo/issues/1 for details"
+    },
+    {
+      "id": "reference_issue_path",
+      "category": "reference",
+      "text": "See /issues/1 for details"
+    },
+    {
+      "id": "reference_pull_path",
+      "category": "reference",
+      "text": "See /pull/2 for details"
+    },
+    {
+      "id": "reference_discussion_path",
+      "category": "reference",
+      "text": "See /discussions/1 for details"
+    },
+    {
+      "id": "closing_fixes",
+      "category": "closing",
+      "text": "Fixes #1"
+    },
+    {
+      "id": "closing_lowercase",
+      "category": "closing",
+      "text": "closes #1."
+    },
+    {
+      "id": "closing_colon",
+      "category": "closing",
+      "text": "Resolves: #2"
+    },
+    {
+      "id": "closing_cross_repository",
+      "category": "closing",
+      "text": "Closes forgecheck--owner/forgecheck--repo#1"
+    },
+    {
+      "id": "closing_trailer",
+      "category": "closing",
+      "text": "Add the parser\n\nFixes #1"
+    },
+    {
+      "id": "closing_path",
+      "category": "closing",
+      "text": "Closes /issues/1"
+    },
+    {
+      "id": "link_plain",
+      "category": "link",
+      "text": "See https://example.com/page for details",
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "link_markdown",
+      "category": "link",
+      "text": "See [the docs](https://example.com/docs) for details",
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "image_markdown",
+      "category": "image",
+      "text": "![diagram](https://example.com/a.png)",
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "image_html",
+      "category": "image",
+      "text": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "html_elements",
+      "category": "html",
+      "text": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+    },
+    {
+      "id": "html_comment",
+      "category": "html",
+      "text": "visible <!-- hiddenword --> text",
+      "needle": "hiddenword"
+    },
+    {
+      "id": "html_anchor",
+      "category": "html",
+      "text": "<a href=\"https://example.com\">click here</a>",
+      "allowed": [
+        "link"
+      ]
+    },
+    {
+      "id": "fence_mermaid",
+      "category": "fence",
+      "text": "```mermaid\ngraph TD; A-->B\n```"
+    },
+    {
+      "id": "fence_geojson",
+      "category": "fence",
+      "text": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```"
+    },
+    {
+      "id": "fence_tilde_math",
+      "category": "fence",
+      "text": "~~~math\nx^2 + y^2\n~~~"
+    },
+    {
+      "id": "math_inline",
+      "category": "math",
+      "text": "Energy is $E = mc^2$ here",
+      "allowed": [
+        "math"
+      ]
+    },
+    {
+      "id": "math_block",
+      "category": "math",
+      "text": "$$\nx^2 + y^2\n$$",
+      "allowed": [
+        "math"
+      ]
+    },
+    {
+      "id": "skip_ci",
+      "category": "skip",
+      "text": "Update the docs [skip ci]"
+    },
+    {
+      "id": "ci_skip",
+      "category": "skip",
+      "text": "Update the docs [ci skip]"
+    },
+    {
+      "id": "no_ci",
+      "category": "skip",
+      "text": "Update the docs [no ci]"
+    },
+    {
+      "id": "skip_actions",
+      "category": "skip",
+      "text": "Update the docs [skip actions]"
+    },
+    {
+      "id": "actions_skip",
+      "category": "skip",
+      "text": "Update the docs [actions skip]"
+    },
+    {
+      "id": "skip_checks",
+      "category": "skip",
+      "text": "Update the docs\n\n\nskip-checks: true"
+    },
+    {
+      "id": "draft_marker",
+      "category": "draft",
+      "text": "WIP: Update the docs",
+      "control": "inert"
+    },
+    {
+      "id": "autosquash_marker",
+      "category": "draft",
+      "text": "fixup! Update the docs",
+      "control": "inert"
+    }
+  ]
+}
