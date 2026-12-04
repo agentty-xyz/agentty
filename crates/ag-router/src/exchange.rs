@@ -186,19 +186,20 @@ impl ExchangeRecorder {
         }
     }
 
-    /// Waits until every record queued so far is written, the recording
-    /// ended, or `timeout` passed. Returns whether nothing queued so far is
-    /// left to write.
+    /// Waits until every record queued so far is written, the writer ended,
+    /// or `timeout` passed. Returns whether nothing queued so far is left
+    /// to write. A recording that ended because writing fell behind still
+    /// has its queued records written, so only the writer's own end stops
+    /// the wait.
     pub(crate) fn flush(&self, timeout: Duration) -> bool {
         let queued = self.recording.queued.load(Ordering::Relaxed);
-        let written = self.recording.lock_written();
-        let is_pending = |written: &mut u64| {
-            *written < queued && !self.recording.has_failed.load(Ordering::Relaxed)
-        };
-        let (_written, wait) = self
+        let progress = self.recording.lock_progress();
+        let is_pending =
+            |progress: &mut Progress| progress.written < queued && !progress.is_writer_done;
+        let (_progress, wait) = self
             .recording
-            .has_written
-            .wait_timeout_while(written, timeout, is_pending)
+            .has_progressed
+            .wait_timeout_while(progress, timeout, is_pending)
             .unwrap_or_else(PoisonError::into_inner);
 
         !wait.timed_out()
@@ -207,8 +208,8 @@ impl ExchangeRecorder {
 
 /// Waits until every recorder of this process wrote the exchanges recorded
 /// so far, for at most `timeout` in all. Returns whether they all did, or
-/// ended their recording; a process that asked for no recording has nothing
-/// to wait for.
+/// stopped because they could not write; a process that asked for no
+/// recording has nothing to wait for.
 ///
 /// Records are written by a thread of their own after the request they
 /// belong to returned, so a process that exits right after its last
@@ -245,13 +246,22 @@ struct Recording {
     /// Directory the recording was asked into, which holds the writer's own.
     directory: PathBuf,
     has_failed: AtomicBool,
-    /// Signalled when [`Self::written`] grows or the recording ends.
-    has_written: Condvar,
+    /// Signalled when [`Self::progress`] changes.
+    has_progressed: Condvar,
+    /// How far the writer is.
+    progress: Mutex<Progress>,
     /// Records queued so far.
     queued: AtomicU64,
     report: Reporter,
+}
+
+/// How far a recording's writer is.
+#[derive(Default)]
+struct Progress {
+    /// Whether the writer ended, so that it writes nothing more.
+    is_writer_done: bool,
     /// Records the writer is done with, written or not.
-    written: Mutex<u64>,
+    written: u64,
 }
 
 impl Recording {
@@ -260,10 +270,10 @@ impl Recording {
         Self {
             directory,
             has_failed: AtomicBool::new(false),
-            has_written: Condvar::new(),
+            has_progressed: Condvar::new(),
+            progress: Mutex::default(),
             queued: AtomicU64::new(0),
             report,
-            written: Mutex::new(0),
         }
     }
 
@@ -276,21 +286,24 @@ impl Recording {
             self.directory.display()
         );
         is_first.then(|| (self.report)(&message));
-        // Held so that a flush about to wait cannot miss the end.
-        let _written = self.lock_written();
-        self.has_written.notify_all();
     }
 
     /// Counts one more record the writer is done with.
     fn advance(&self) {
-        *self.lock_written() += 1;
-        self.has_written.notify_all();
+        self.lock_progress().written += 1;
+        self.has_progressed.notify_all();
     }
 
-    /// Locks the count of written records, which a panicking holder cannot
-    /// leave broken.
-    fn lock_written(&self) -> MutexGuard<'_, u64> {
-        self.written.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Marks the writer as ended.
+    fn finish(&self) {
+        self.lock_progress().is_writer_done = true;
+        self.has_progressed.notify_all();
+    }
+
+    /// Locks the writer's progress, which a panicking holder cannot leave
+    /// broken.
+    fn lock_progress(&self) -> MutexGuard<'_, Progress> {
+        self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -386,6 +399,7 @@ impl Writer {
         if let Some(error) = failure {
             self.recording.fail(&error);
         }
+        self.recording.finish();
     }
 
     fn write(&mut self, record: Record) -> io::Result<()> {

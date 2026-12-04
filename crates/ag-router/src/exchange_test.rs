@@ -3,7 +3,7 @@
 //! them, names that exist already, a recording that ends because it cannot
 //! be written or kept up with, and waiting for what is queued.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::net::TcpListener;
 #[cfg(unix)]
@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{ExchangeRecorder, Recording, Reporter, flush_exchange_recordings, report_to_stderr};
+use super::{
+    ExchangeRecorder, Recording, Reporter, Writer, flush_exchange_recordings, report_to_stderr,
+};
 use crate::http::{HttpTransport, ProviderRequest, RetryCount, TransportError};
 use crate::retry::RetryPolicy;
 
@@ -536,19 +538,98 @@ async fn ends_the_recording_when_writing_falls_behind_without_failing_the_reques
     // Act
     let first = exchange(&transport, &request).await;
     let second = exchange(&transport, &request).await;
-    // An ended recording leaves nothing to wait for.
-    let is_flushed = recorder.flush(Duration::from_secs(3_600));
-    drop(transport);
+    drop((transport, recorder));
 
     // Assert
     assert_eq!(first.expect("first request"), br#"{"answer":"Ada"}"#);
     assert_eq!(second.expect("second request"), br#"{"answer":"Ada"}"#);
-    assert!(is_flushed);
     let reports = reports.lock().expect("reports lock");
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(reports[0].contains("fell behind"), "{reports:?}");
     assert_eq!(records.try_iter().count(), 1);
     assert_eq!(fs::read_dir(scratch.path()).expect("directory").count(), 0);
+}
+
+/// Returns a writer of `recording` into its directory [`RUN`].
+fn writer(recording: &Arc<Recording>) -> Writer {
+    Writer {
+        bodies: HashMap::new(),
+        directory: recording.directory.join(RUN),
+        is_prepared: false,
+        recording: Arc::clone(recording),
+    }
+}
+
+#[tokio::test]
+async fn flush_waits_for_the_records_queued_before_writing_fell_behind() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let (reporter, reports) = reporter();
+    // Room for the request, the response head, and its body, but not for
+    // the end of the exchange, which ends the recording.
+    let (queue, records) = mpsc::sync_channel(3);
+    let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
+    let writer = writer(&recording);
+    let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
+    let request = secret_request(&server.uri());
+    exchange(&transport, &request)
+        .await
+        .expect("request should succeed");
+    let fell_behind = reports.lock().expect("reports lock").clone();
+    // The writer starts only now, with the ended recording's queue full.
+    let writing = std::thread::spawn(move || writer.run(&records));
+
+    // Act
+    let is_flushed = recorder.flush(Duration::from_secs(3_600));
+    // Read while the writer still waits for records.
+    let files = recorded(&scratch.path().join(RUN));
+    drop((transport, recorder));
+    writing.join().expect("writer should end");
+
+    // Assert
+    assert!(is_flushed);
+    assert_eq!(fell_behind.len(), 1, "{fell_behind:?}");
+    assert!(fell_behind[0].contains("fell behind"), "{fell_behind:?}");
+    assert_eq!(
+        files["0001-request.json"],
+        serde_json::to_string(request.payload()).expect("payload should serialize")
+    );
+    assert_eq!(files["0001-response.json"], r#"{"answer":"Ada"}"#);
+    assert_eq!(reports.lock().expect("reports lock").len(), 1);
+}
+
+#[tokio::test]
+async fn flush_returns_at_once_when_the_writer_ended() {
+    // Arrange
+    let server = server(answer()).await;
+    let scratch = scratch();
+    let occupied = scratch.path().join("occupied");
+    fs::write(&occupied, "a file, not a directory").expect("file should write");
+    let (reporter, reports) = reporter();
+    let (queue, records) = mpsc::sync_channel(64);
+    let recording = Arc::new(Recording::new(occupied, reporter));
+    let writer = writer(&recording);
+    let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
+    let transport = HttpTransport::new(Duration::from_secs(30)).recording(Arc::clone(&recorder));
+    exchange(&transport, &secret_request(&server.uri()))
+        .await
+        .expect("request should succeed");
+    // The writer cannot write the first of the queued records, and ends
+    // with the others unwritten.
+    std::thread::spawn(move || writer.run(&records))
+        .join()
+        .expect("writer should end");
+
+    // Act
+    let is_flushed = recorder.flush(Duration::from_secs(3_600));
+
+    // Assert
+    assert!(is_flushed);
+    let reports = reports.lock().expect("reports lock");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("stopped"), "{reports:?}");
 }
 
 #[tokio::test]

@@ -164,8 +164,8 @@ the process, which is reported once: on standard error, or to the function
 `Router::with_reported_exchange_recording` takes, for a host that owns the terminal. The
 process keeps its recorders until it exits, so nothing waits for the writer on its own:
 a process that exits right after a response calls `flush_exchange_recordings(timeout)`
-first, which blocks until the records queued so far are written, the recording ended, or
-the timeout passed, and returns whether none is left.
+first, which blocks until the records queued so far are written, the writer stopped
+because it could not write, or the timeout passed, and returns whether none is left.
 
 ## OpenAI-compatible servers
 
