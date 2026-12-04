@@ -922,14 +922,17 @@ async fn handle_review_request_merge_confirmation(
     let Some(session_id) = confirmation_session_id else {
         return EventResult::Continue;
     };
-    if let Some(restore_view) = &restore_view
-        && !app
-            .confirm_remote_before(
-                restore_view,
-                &session_id,
-                RemoteConfirmedAction::MergeReviewRequest { bypass },
-            )
-            .await
+    let ask_from = restore_view.unwrap_or_else(|| ConfirmationViewMode {
+        scroll_offset: None,
+        session_id: session_id.clone(),
+    });
+    if !app
+        .confirm_remote_before(
+            &ask_from,
+            &session_id,
+            RemoteConfirmedAction::MergeReviewRequest { bypass },
+        )
+        .await
     {
         return EventResult::Continue;
     }

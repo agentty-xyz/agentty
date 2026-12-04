@@ -1,12 +1,15 @@
 //! Rendering of the prompt that confirms where a project publishes.
 
 use ag_git::RemoteAddresses;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::RemoteConfirmationOverlay;
 use crate::domain::session::SessionId;
-use crate::presentation::remote_confirmation::{RemoteConfirmation, RemoteConfirmedAction};
+use crate::presentation::remote_confirmation::{
+    RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
+};
 use crate::ui::Component;
 
 /// Addresses fetched from and pushed to `url`.
@@ -195,4 +198,60 @@ fn a_prompt_without_any_address_still_warns_about_agents_and_offers_cancel() {
     // Assert
     assert!(text.contains("Agents can change `origin`"), "{text}");
     assert!(text.contains(" n Cancel "), "{text}");
+}
+
+#[test]
+fn a_terminal_too_small_for_the_addresses_asks_for_a_larger_one_and_offers_only_cancel() {
+    // Arrange
+    let confirmation = RemoteConfirmation::new(
+        SessionId::from("session-1"),
+        (
+            Some(addresses(&format!(
+                "https://example.com/{}.git",
+                "a".repeat(400)
+            ))),
+            None,
+        ),
+        false,
+        RemoteConfirmedAction::Sync,
+    );
+    let mut terminal = Terminal::new(TestBackend::new(60, 14)).expect("terminal");
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            RemoteConfirmationOverlay::new(&confirmation).render(frame, area);
+        })
+        .expect("draw");
+    let small = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    let small_decision = confirmation
+        .clone()
+        .handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let mut roomy = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+    roomy
+        .draw(|frame| {
+            let area = frame.area();
+            RemoteConfirmationOverlay::new(&confirmation).render(frame, area);
+        })
+        .expect("draw");
+    let roomy_decision = confirmation
+        .clone()
+        .handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+
+    // Assert
+    assert!(small.contains("Enlarge the terminal"), "{small}");
+    assert!(small.contains(" n Cancel "), "{small}");
+    assert!(!small.contains(" y Use "), "{small}");
+    assert_eq!(small_decision, RemoteConfirmationDecision::Stay);
+    assert_eq!(
+        roomy_decision,
+        RemoteConfirmationDecision::Choose(RemoteChoice::UseShown)
+    );
 }

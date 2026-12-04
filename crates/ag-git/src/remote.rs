@@ -33,13 +33,21 @@ pub struct RemoteAddresses {
 
 impl RemoteAddresses {
     /// `url`, one address, as a screen shows it whole: without the user name
-    /// or token it carries, and without the control characters a
-    /// repository's configuration could use to rewrite the screen.
+    /// or token it carries, and with each control or invisible format
+    /// character a repository's configuration could use to rewrite the
+    /// screen or reorder what it shows written out as `\u{..}`, so two
+    /// addresses that differ only in such characters look different.
     #[must_use]
     pub fn display_address(url: &str) -> String {
         crate::network::redacted_url(url)
             .chars()
-            .filter(|character| !character.is_control())
+            .map(|character| {
+                if character.is_control() || is_invisible_format(character) {
+                    character.escape_unicode().to_string()
+                } else {
+                    character.to_string()
+                }
+            })
             .collect()
     }
 
@@ -455,6 +463,21 @@ fn inet_number(part: &str) -> Option<u32> {
 
         Some(number.wrapping_mul(radix).wrapping_add(digit))
     })
+}
+
+/// Whether `character` is a format character that draws nothing but changes
+/// how the text around it reads: a zero-width character, a direction mark,
+/// an embedding or override, an isolate, or the byte-order mark.
+fn is_invisible_format(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+    )
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Options, focus, and key handling of the remote confirmation prompt.
 
 use ag_git::RemoteAddresses;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
 use super::{RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction};
 use crate::domain::session::SessionId;
@@ -20,12 +20,15 @@ fn prompt(
     project: Option<&str>,
     can_keep_project: bool,
 ) -> RemoteConfirmation {
-    RemoteConfirmation::new(
+    let prompt = RemoteConfirmation::new(
         SessionId::from("session-1"),
         (shown.map(addresses), project.map(addresses)),
         can_keep_project,
         RemoteConfirmedAction::Sync,
-    )
+    );
+    prompt.mark_shown(true);
+
+    prompt
 }
 
 /// A key press without modifiers.
@@ -177,4 +180,71 @@ fn enter_picks_the_focused_option_which_starts_on_cancel() {
         RemoteConfirmationDecision::Choose(RemoteChoice::KeepProject)
     );
     assert_eq!(back_focus, 2);
+}
+
+#[test]
+fn a_held_down_repeated_or_modified_key_confirms_nothing() {
+    // Arrange
+    let mut prompt = prompt(Some("https://example.com/r.git"), None, false);
+    let event = |modifiers, kind| KeyEvent {
+        code: KeyCode::Char('y'),
+        modifiers,
+        kind,
+        state: KeyEventState::NONE,
+    };
+
+    // Act
+    let results = [
+        prompt.handle_key(event(KeyModifiers::NONE, KeyEventKind::Repeat)),
+        prompt.handle_key(event(KeyModifiers::NONE, KeyEventKind::Release)),
+        prompt.handle_key(event(KeyModifiers::CONTROL, KeyEventKind::Press)),
+        prompt.handle_key(event(KeyModifiers::ALT, KeyEventKind::Press)),
+        prompt.handle_key(event(KeyModifiers::SHIFT, KeyEventKind::Press)),
+    ];
+
+    // Assert
+    assert_eq!(
+        results,
+        [
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Choose(RemoteChoice::UseShown),
+        ]
+    );
+}
+
+#[test]
+fn until_a_frame_showed_everything_only_cancel_works() {
+    // Arrange
+    let unseen = || {
+        let prompt = prompt(Some("https://example.com/r.git"), None, false);
+        prompt.mark_shown(false);
+
+        prompt
+    };
+
+    // Act
+    let results = [
+        unseen().handle_key(key(KeyCode::Char('y'))),
+        unseen().handle_key(key(KeyCode::Enter)),
+        unseen().handle_key(key(KeyCode::Tab)),
+        unseen().handle_key(key(KeyCode::Char('n'))),
+        unseen().handle_key(key(KeyCode::Char('N'))),
+        unseen().handle_key(key(KeyCode::Esc)),
+    ];
+
+    // Assert
+    assert_eq!(
+        results,
+        [
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Stay,
+            RemoteConfirmationDecision::Cancel,
+            RemoteConfirmationDecision::Cancel,
+            RemoteConfirmationDecision::Cancel,
+        ]
+    );
 }

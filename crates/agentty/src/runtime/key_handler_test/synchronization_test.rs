@@ -351,3 +351,42 @@ async fn confirmed_pull_request_merge_of_an_unconfirmed_remote_asks_before_mergi
                 && restore_view.scroll_offset == Some(3)
     ));
 }
+
+#[tokio::test]
+async fn confirmed_pull_request_merge_without_a_view_still_asks_about_an_unconfirmed_remote() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_mock_tmux_client().await;
+    let session_id = app.create_session().await.expect("session");
+    app.services
+        .db()
+        .sessions()
+        .record_session_remote(
+            &session_id,
+            &crate::infra::db::SessionRemote {
+                fetch_url: "https://example.com/r.git".to_string(),
+                push_urls: vec!["https://example.com/r.git".to_string()],
+            },
+            None,
+        )
+        .await
+        .expect("unconfirmed remote");
+    app.mode = AppMode::Confirmation {
+        confirmation_intent: ConfirmationIntent::MergeReviewRequest { bypass: false },
+        confirmation_message: "Merge pull request #42 into `main`?".to_string(),
+        confirmation_title: "Confirm Merge".to_string(),
+        restore_view: None,
+        session_id: Some(session_id.clone().into()),
+        selected_confirmation_index: 0,
+    };
+
+    // Act
+    let event_result = handle_confirmation_decision(&mut app, ConfirmationDecision::Confirm).await;
+
+    // Assert
+    assert!(matches!(event_result, Ok(EventResult::Continue)));
+    assert!(matches!(
+        &app.mode,
+        AppMode::RemoteConfirmation { restore_view, .. }
+            if restore_view.scroll_offset.is_none() && restore_view.session_id == session_id
+    ));
+}

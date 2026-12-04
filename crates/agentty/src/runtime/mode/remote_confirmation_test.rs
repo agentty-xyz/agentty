@@ -15,19 +15,22 @@ const SHOWN_URL: &str = "https://example.com/team/repo.git";
 
 /// The prompt over a session with `shown` recorded, holding back a sync.
 fn confirmation_mode(session_id: &str) -> AppMode {
+    let confirmation = RemoteConfirmation::new(
+        SessionId::from(session_id),
+        (
+            Some(RemoteAddresses {
+                fetch_url: SHOWN_URL.to_string(),
+                push_urls: vec![SHOWN_URL.to_string()],
+            }),
+            None,
+        ),
+        false,
+        RemoteConfirmedAction::Sync,
+    );
+    confirmation.mark_shown(true);
+
     AppMode::RemoteConfirmation {
-        confirmation: Box::new(RemoteConfirmation::new(
-            SessionId::from(session_id),
-            (
-                Some(RemoteAddresses {
-                    fetch_url: SHOWN_URL.to_string(),
-                    push_urls: vec![SHOWN_URL.to_string()],
-                }),
-                None,
-            ),
-            false,
-            RemoteConfirmedAction::Sync,
-        )),
+        confirmation: Box::new(confirmation),
         restore_view: ConfirmationViewMode {
             scroll_offset: Some(2),
             session_id: SessionId::from(session_id),

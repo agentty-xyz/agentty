@@ -1,8 +1,10 @@
 //! The prompt that asks the user to confirm where a project's sessions
 //! publish: which addresses it shows, what it offers, and what its keys do.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ag_git::RemoteAddresses;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::domain::session::SessionId;
 
@@ -63,6 +65,25 @@ pub(crate) enum RemoteConfirmationDecision {
     Stay,
 }
 
+/// Whether a frame showed the whole prompt, set while drawing from a shared
+/// reference.
+#[derive(Debug, Default)]
+struct SeenInFull(AtomicBool);
+
+impl Clone for SeenInFull {
+    fn clone(&self) -> Self {
+        Self(AtomicBool::new(self.0.load(Ordering::Relaxed)))
+    }
+}
+
+impl PartialEq for SeenInFull {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.load(Ordering::Relaxed) == other.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Eq for SeenInFull {}
+
 /// The addresses a session wants to publish to, the project's confirmed
 /// remote when there is one, and the action the prompt holds back.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,6 +102,10 @@ pub struct RemoteConfirmation {
     pub(crate) then: RemoteConfirmedAction,
     /// The option the prompt focuses, which starts on cancel.
     focus: usize,
+    /// Whether the last frame showed every address and every option. Only
+    /// cancel works until one did, so nothing is confirmed unseen, and a key
+    /// typed ahead of the first frame confirms nothing.
+    fully_shown: SeenInFull,
 }
 
 impl RemoteConfirmation {
@@ -98,10 +123,16 @@ impl RemoteConfirmation {
             shown,
             then,
             focus: 0,
+            fully_shown: SeenInFull::default(),
         };
         confirmation.focus = confirmation.options().len() - 1;
 
         confirmation
+    }
+
+    /// Records whether the last frame showed every address and option.
+    pub(crate) fn mark_shown(&self, fully_shown: bool) {
+        self.fully_shown.0.store(fully_shown, Ordering::Relaxed);
     }
 
     /// The index of the focused option.
@@ -149,9 +180,28 @@ impl RemoteConfirmation {
         }
     }
 
-    /// Applies one key: a letter picks its option, `Esc` cancels, the arrows
-    /// and `Tab` move the focus, and `Enter` picks the focused option.
+    /// Applies one key press: a letter picks its option, `Esc` cancels, the
+    /// arrows and `Tab` move the focus, and `Enter` picks the focused
+    /// option. A release, a repeat of a held key, and a letter held with
+    /// `Ctrl` or `Alt` do nothing, so a key held down or a shortcut meant
+    /// for another mode cannot confirm an address.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> RemoteConfirmationDecision {
+        if key.kind != KeyEventKind::Press
+            || key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return RemoteConfirmationDecision::Stay;
+        }
+        if !self.fully_shown.0.load(Ordering::Relaxed) {
+            return match key.code {
+                KeyCode::Esc => RemoteConfirmationDecision::Cancel,
+                KeyCode::Char(character) if character.eq_ignore_ascii_case(&'n') => {
+                    RemoteConfirmationDecision::Cancel
+                }
+                _ => RemoteConfirmationDecision::Stay,
+            };
+        }
         let options = self.options();
         let picked = |option: Option<&RemoteOption>| {
             option.map_or(RemoteConfirmationDecision::Stay, |option| {

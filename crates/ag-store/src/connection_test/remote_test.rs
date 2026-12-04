@@ -130,7 +130,14 @@ async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
     // Arrange
     let (database, project_id) = database_with_sessions(&["shown"], &confirmed()).await;
     let sessions = database.sessions();
-    for id in ["same", "same-published", "other", "pushed", "reviewed"] {
+    for id in [
+        "same",
+        "same-published",
+        "other",
+        "pushed",
+        "reviewed",
+        "node",
+    ] {
         insert_session_fixture(&database, id, "main", "Review", project_id).await;
     }
     for id in ["same", "same-published"] {
@@ -139,7 +146,7 @@ async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
             .await
             .expect("failed to record");
     }
-    for id in ["other", "pushed", "reviewed"] {
+    for id in ["other", "pushed", "reviewed", "node"] {
         sessions
             .record_session_remote(id, &hostile(), None)
             .await
@@ -158,6 +165,7 @@ async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
         .update_session_review_request("reviewed", Some(review_request_fixture()))
         .await
         .expect("failed to link review request");
+    insert_node_pull_request(&database, "node").await;
 
     // Act
     let confirmed_now = sessions
@@ -193,7 +201,7 @@ async fn test_confirm_project_remote_adopts_unpublished_sessions_only() {
             "{id}"
         );
     }
-    for id in ["pushed", "reviewed"] {
+    for id in ["pushed", "reviewed", "node"] {
         assert_eq!(
             sessions
                 .load_session_remote(id)
@@ -378,6 +386,19 @@ async fn test_adopt_project_remote_is_a_compare_and_set_on_both_sides() {
     );
 }
 
+/// Gives `session_id` a node pull request, as a published graph node does.
+async fn insert_node_pull_request(database: &Database, session_id: &str) {
+    sqlx::query(
+        "INSERT INTO node_pull_request (session_id, worktree_id, generation, graph_id, node_id, \
+         state, remote_name, head_branch, base_branch, created_at, updated_at) VALUES (?, \
+         'wt-node', 1, 'graph', 'node', 'pushed', 'origin', 'node-branch', 'main', 1, 1)",
+    )
+    .bind(session_id)
+    .execute(database.pool())
+    .await
+    .expect("failed to insert node pull request");
+}
+
 /// Verifies a session counts as having published once it holds a pushed
 /// branch, a review request, or a node pull request.
 #[tokio::test]
@@ -386,6 +407,8 @@ async fn test_session_has_published_work_reads_every_publication() {
     let (database, project_id) = database_with_sessions(&["idle", "pushed"], &confirmed()).await;
     let sessions = database.sessions();
     insert_session_fixture(&database, "reviewed", "main", "Review", project_id).await;
+    insert_session_fixture(&database, "node", "main", "Review", project_id).await;
+    insert_node_pull_request(&database, "node").await;
     sessions
         .record_session_published_push("pushed", "origin/wt/pushed", "abc")
         .await
@@ -401,12 +424,13 @@ async fn test_session_has_published_work_reads_every_publication() {
         sessions.session_has_published_work("idle").await,
         sessions.session_has_published_work("pushed").await,
         sessions.session_has_published_work("reviewed").await,
+        sessions.session_has_published_work("node").await,
         sessions.session_has_published_work("missing").await,
     ];
 
     // Assert
     let results = results.map(|result| result.expect("failed to read"));
-    assert_eq!(results, [false, true, true, false]);
+    assert_eq!(results, [false, true, true, true, false]);
 }
 
 /// Verifies a project's confirmed remote goes with the project.

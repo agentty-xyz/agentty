@@ -296,30 +296,48 @@ pub(crate) async fn session_remote_record(
     db: &crate::infra::db::AppRepositories,
     session_id: &str,
 ) -> Result<SessionRemoteRecord, crate::app::SessionError> {
+    Ok(session_remote_confirmation(db, session_id).await?.0)
+}
+
+/// Reads the record of `session_id` like [`session_remote_record`], with the
+/// time its addresses were confirmed when it is `Recorded`.
+///
+/// The addresses and their confirmation are two reads: a confirmation that
+/// re-points the session between them changes the second, so the addresses
+/// count as confirmed only when both reads of the confirmation agree.
+async fn session_remote_confirmation(
+    db: &crate::infra::db::AppRepositories,
+    session_id: &str,
+) -> Result<(SessionRemoteRecord, Option<i64>), crate::app::SessionError> {
     let sessions = db.sessions();
+    let confirmed_before = sessions
+        .load_session_remote_confirmed_at(session_id)
+        .await?;
     if let Some(recorded) = sessions.load_session_remote(session_id).await? {
         let addresses = remote_addresses(recorded);
+        let confirmed_after = sessions
+            .load_session_remote_confirmed_at(session_id)
+            .await?;
 
         return Ok(
-            if sessions
-                .load_session_remote_confirmed_at(session_id)
-                .await?
-                .is_some()
-            {
-                SessionRemoteRecord::Recorded(addresses)
+            if confirmed_before.is_some() && confirmed_before == confirmed_after {
+                (SessionRemoteRecord::Recorded(addresses), confirmed_before)
             } else {
-                SessionRemoteRecord::Unconfirmed(addresses)
+                (SessionRemoteRecord::Unconfirmed(addresses), None)
             },
         );
     }
 
-    Ok(sessions
-        .load_session_remote_unavailable(session_id)
-        .await?
-        .map_or(
-            SessionRemoteRecord::Unrecorded,
-            SessionRemoteRecord::Unavailable,
-        ))
+    Ok((
+        sessions
+            .load_session_remote_unavailable(session_id)
+            .await?
+            .map_or(
+                SessionRemoteRecord::Unrecorded,
+                SessionRemoteRecord::Unavailable,
+            ),
+        None,
+    ))
 }
 
 /// Returns the addresses of the `origin` remote the host recorded for
@@ -480,11 +498,9 @@ pub(crate) async fn inherit_session_remote(
     session_id: &str,
 ) -> Result<(), crate::app::SessionError> {
     let sessions = db.sessions();
-    match session_remote_record(db, source_session_id).await? {
+    let (record, confirmed_at) = session_remote_confirmation(db, source_session_id).await?;
+    match record {
         SessionRemoteRecord::Recorded(remote) => {
-            let confirmed_at = sessions
-                .load_session_remote_confirmed_at(source_session_id)
-                .await?;
             sessions
                 .record_session_remote(session_id, &stored_remote(&remote), confirmed_at)
                 .await?;

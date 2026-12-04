@@ -17,7 +17,7 @@ use crate::presentation::app_mode::{AppMode, ConfirmationViewMode};
 use crate::presentation::remote_confirmation::{
     RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
 };
-use crate::test_support::{new_git_test_app, new_test_app};
+use crate::test_support::new_git_test_app;
 
 /// The time every confirmation of these tests is stamped with.
 const NOW: i64 = 1_700_000_000;
@@ -524,16 +524,28 @@ async fn confirming_goes_on_with_the_action_the_prompt_held_back() {
             "{case}"
         );
         match case {
-            "push" | "sync" => assert!(
-                matches!(
-                    app.mode,
-                    AppMode::View {
-                        scroll_offset: Some(3),
-                        ..
-                    }
-                ),
-                "{case}"
-            ),
+            "push" => {
+                let label = app.sessions.state().sessions()[0]
+                    .transient_messages
+                    .get(crate::domain::transient_message::TransientMessageSlot::BranchPublish)
+                    .map(|message| message.body.text());
+                assert_eq!(label, Some("Pushing branch..."), "{case}");
+            }
+            "sync" => {
+                let output = app
+                    .services
+                    .db()
+                    .sessions()
+                    .load_session_messages(&session_id)
+                    .await
+                    .expect("transcript");
+                assert!(
+                    output
+                        .iter()
+                        .any(|message| message.content.contains("[Sync Error]")),
+                    "{case}: the sync ran and its refusal is in the transcript"
+                );
+            }
             "review request" => assert!(
                 matches!(app.mode, AppMode::Confirmation { .. }),
                 "{case}: the watch question follows"
@@ -703,29 +715,49 @@ async fn callers_that_cannot_ask_the_user_are_refused_until_the_host_confirmed()
 }
 
 #[tokio::test]
-async fn the_terminal_is_not_refused_by_the_admission_check_and_asks_itself() {
+async fn the_terminal_is_not_refused_by_the_admission_check_and_confirmed_sessions_are_not_either()
+{
     // Arrange
-    let (mut app, _directory) = new_test_app().await;
-    let session = SessionId::from("missing-session");
-    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+    let (mut app, _directory) = new_git_test_app().await;
+    let unconfirmed = unconfirmed_session(&mut app).await;
+    let confirmed = app.create_session().await.expect("session");
+    app.services
+        .db()
+        .sessions()
+        .record_session_remote(&confirmed, &stored(HOSTILE_URL), Some(NOW))
+        .await
+        .expect("confirmed record");
+    let refused = Err(SessionError::Operation(CONFIRM_ON_THE_HOST.to_string()));
+    let mut answers = Vec::new();
 
     // Act
-    let delivered = admitted_as(
-        &mut app,
-        CommandInitiator::SessionView,
-        CommandDelivery::Review {
-            request: ReviewRequestCommand::new(session, None),
-            response_tx: Some(response_tx),
-        },
-    )
-    .await;
+    for (initiator, session_id) in [
+        (CommandInitiator::SessionView, &unconfirmed),
+        (CommandInitiator::Remote, &confirmed),
+        (CommandInitiator::SessionApi, &confirmed),
+    ] {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        let delivered = admitted_as(
+            &mut app,
+            initiator,
+            CommandDelivery::Review {
+                request: ReviewRequestCommand::new(SessionId::from(session_id.as_str()), None),
+                response_tx: Some(response_tx),
+            },
+        )
+        .await;
+        answers.push(delivered);
+        answers.push(
+            response_rx
+                .await
+                .map_or(Ok(()), |answer| answer.map(|_| ())),
+        );
+    }
 
     // Assert
-    assert_eq!(delivered, Err(SessionError::NotFound));
-    assert_eq!(
-        response_rx.await.expect("answered"),
-        Err(SessionError::NotFound)
-    );
+    for answer in answers {
+        assert_ne!(answer, refused);
+    }
 }
 
 /// Runs `git` in `directory` as the tests' author, ignoring every global and
@@ -898,18 +930,29 @@ async fn keeping_the_projects_remote_pushes_to_it_and_never_runs_the_planted_hoo
 }
 
 #[tokio::test]
-async fn cancelling_pushes_nothing_anywhere() {
+async fn cancelling_the_question_pushes_nothing_anywhere() {
     // Arrange
+    let (mut app, _directory) = new_git_test_app().await;
     let poisoning = Poisoning::start().await;
     let question = remote_question(&poisoning.db, "session-b", NOW)
         .await
         .expect("read");
+    let held = RemoteConfirmedAction::Push {
+        remote_branch_name: None,
+    };
 
     // Act
+    app.apply_remote_confirmation_decision(
+        RemoteConfirmationDecision::Cancel,
+        prompt("session-b", held),
+        restore_view("session-b"),
+    )
+    .await;
     let pushed = poisoning.push_session_b().await;
 
     // Assert
     assert!(question.is_some_and(|question| question.can_keep_project));
+    assert!(matches!(app.mode, AppMode::View { .. }));
     assert!(pushed.is_err());
     assert_eq!(poisoning.branches(&poisoning.good).trim(), "");
     assert_eq!(poisoning.branches(&poisoning.evil).trim(), "");

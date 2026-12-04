@@ -16,6 +16,8 @@ use crate::ui::{Component, overlay, style};
 const AGENT_WARNING: &str = "Agents can change `origin`; confirm only an address you recognize.";
 const LOCAL_WARNING: &str =
     "A push to a local path or loopback address runs that repository's hooks on this machine.";
+const ENLARGE_NOTICE: &str =
+    "Enlarge the terminal to see every address before you confirm; until then you can only cancel.";
 const MIN_OVERLAY_HEIGHT: u16 = 12;
 const MIN_OVERLAY_WIDTH: u16 = 50;
 const OVERLAY_WIDTH_PERCENT: u16 = 72;
@@ -116,11 +118,18 @@ impl<'a> RemoteConfirmationOverlay<'a> {
         }
     }
 
-    /// The row of options, the focused one highlighted.
-    fn options_line(&self) -> Line<'static> {
+    /// The row of options, the focused one highlighted; only cancel when
+    /// `cancel_only`.
+    fn options_line(&self, cancel_only: bool) -> Line<'static> {
         let mut spans = Vec::new();
-        for (index, option) in self.confirmation.options().iter().enumerate() {
-            if index > 0 {
+        let shown = self
+            .confirmation
+            .options()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, option)| !cancel_only || option.choice.is_none());
+        for (index, option) in shown {
+            if !spans.is_empty() {
                 spans.push(Span::raw("   "));
             }
             let option_style = if index == self.confirmation.focus() {
@@ -148,7 +157,20 @@ impl Component for RemoteConfirmationOverlay<'_> {
         let body_width = overlay::overlay_content_width(width);
         let mut lines = self.body_lines(body_width);
         lines.push(Line::from(""));
-        lines.push(self.options_line());
+        lines.push(self.options_line(false));
+        // The user confirms only what is on screen: when the addresses do not
+        // fit, the prompt asks for a larger terminal and offers only cancel.
+        let fits = area.width >= MIN_OVERLAY_WIDTH
+            && overlay::overlay_required_height(lines.len()) <= area.height;
+        self.confirmation.mark_shown(fits);
+        if !fits {
+            lines = wrap_lines_breaking_long_words(ENLARGE_NOTICE, body_width)
+                .into_iter()
+                .map(|line| Line::from(Span::styled(line.to_string(), Style::default())))
+                .collect();
+            lines.push(Line::from(""));
+            lines.push(self.options_line(true));
+        }
         let height = overlay::overlay_required_height(lines.len())
             .max(MIN_OVERLAY_HEIGHT)
             .min(area.height);
