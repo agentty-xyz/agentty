@@ -254,48 +254,79 @@ pub(crate) async fn session_common_dir(
     Ok(recorded.map_or(derived, std::path::PathBuf::from))
 }
 
+/// What the host holds about the remote of a session, read without writing
+/// anything.
+///
+/// The record is made once, when the session's worktree is made and before
+/// any agent works in it; see [`record_session_remote`]. A session that
+/// holds none never takes one later from the repository's configuration,
+/// which an agent can write. Letting the user confirm a remote for such a
+/// session goes through the store's `record_session_remote`, which accepts
+/// a session in either state without a record and keeps the first record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SessionRemoteRecord {
+    /// The addresses recorded when the session started.
+    Recorded(ag_git::RemoteAddresses),
+    /// The host recorded when the session started why it had no remote to
+    /// keep.
+    Unavailable(String),
+    /// A session older than the record, which has neither a remote nor a
+    /// reason.
+    Unrecorded,
+}
+
+/// Reads what the host recorded about the remote of `session_id`. This
+/// never writes: the only record is the one made at the session's start.
+///
+/// # Errors
+/// Returns an error when the store cannot be read.
+pub(crate) async fn session_remote_record(
+    db: &crate::infra::db::AppRepositories,
+    session_id: &str,
+) -> Result<SessionRemoteRecord, crate::app::SessionError> {
+    let sessions = db.sessions();
+    if let Some(recorded) = sessions.load_session_remote(session_id).await? {
+        return Ok(SessionRemoteRecord::Recorded(remote_addresses(recorded)));
+    }
+
+    Ok(sessions
+        .load_session_remote_unavailable(session_id)
+        .await?
+        .map_or(
+            SessionRemoteRecord::Unrecorded,
+            SessionRemoteRecord::Unavailable,
+        ))
+}
+
 /// Returns the addresses of the `origin` remote the host recorded for
 /// `session_id`, the only ones its pushes and remote reads reach, whatever
 /// the repository's configuration names later: an agent can write that
 /// configuration. They are recorded when the session's worktree is made,
-/// before any agent works in it; see [`record_session_remote`]. A session
-/// without that record takes it from the project's path at its first use,
-/// and a local path is refused then, since an agent may already have named
-/// it and a push to it runs that repository's hooks on this machine.
+/// before any agent works in it; see [`record_session_remote`]. This only
+/// reads: a session without that record is refused, and no address is taken
+/// from the project's configuration instead.
 ///
 /// # Errors
-/// Returns an error when the store cannot be read or written, the project's
-/// repository has no `origin` or Git cannot read its addresses, or, without
-/// a record, one of them is a local path.
+/// Returns an error when the store cannot be read, or the session has no
+/// record, with the reason in its words.
 pub(crate) async fn session_remote(
     db: &crate::infra::db::AppRepositories,
-    git_client: &dyn ag_git::GitClient,
     session_id: &str,
 ) -> Result<ag_git::RemoteAddresses, crate::app::SessionError> {
-    let sessions = db.sessions();
-    if let Some(recorded) = sessions.load_session_remote(session_id).await? {
-        return Ok(remote_addresses(recorded));
-    }
-    let Some(found) = git_client
-        .origin_addresses(session_project_path(db, session_id).await?)
-        .await?
-    else {
-        return Err(crate::app::SessionError::Workflow(
-            "The session's repository has no `origin` remote".to_string(),
-        ));
+    let unavailable = |reason: &str| {
+        crate::app::SessionError::Workflow(format!(
+            "Publishing is unavailable for this session: {reason}"
+        ))
     };
-    if found.reaches_this_machine() {
-        return Err(crate::app::SessionError::Workflow(
-            "`origin` names a repository on this machine that the session did not record when it \
-             started, so Agentty does not reach it"
-                .to_string(),
-        ));
-    }
-    let recorded = sessions
-        .record_session_remote(session_id, &stored_remote(&found))
-        .await?;
 
-    Ok(recorded.map_or(found, remote_addresses))
+    match session_remote_record(db, session_id).await? {
+        SessionRemoteRecord::Recorded(remote) => Ok(remote),
+        SessionRemoteRecord::Unavailable(reason) => Err(unavailable(&reason)),
+        SessionRemoteRecord::Unrecorded => Err(unavailable(
+            "it started before Agentty recorded its remote, and Agentty does not read the \
+             repository's current configuration instead",
+        )),
+    }
 }
 
 /// Returns the forge repository address of `session_id`, derived from the
@@ -307,10 +338,9 @@ pub(crate) async fn session_remote(
 /// Returns what [`session_remote`] returns.
 pub(crate) async fn session_repo_url(
     db: &crate::infra::db::AppRepositories,
-    git_client: &dyn ag_git::GitClient,
     session_id: &str,
 ) -> Result<String, crate::app::SessionError> {
-    let remote = session_remote(db, git_client, session_id).await?;
+    let remote = session_remote(db, session_id).await?;
 
     Ok(ag_git::normalize_repo_url(&remote.fetch_url))
 }
@@ -348,11 +378,17 @@ pub(crate) async fn project_remote(
 
 /// Records the addresses of `origin` in the repository at `repo_root` as
 /// the remote of `session_id`, as its worktree is made and before any agent
-/// works in it, so a local path the user's configuration names is kept. A
-/// repository without a readable `origin` records nothing, and neither does
-/// one whose `origin` is a local path inside `repo_root` or under
-/// `worktrees`, where agents of other sessions write; the session's first
-/// remote use reads it then, as [`session_remote`] describes.
+/// works in it, so a local path the user's configuration names is kept. This
+/// is the only place a session's remote is recorded: no later read or push
+/// writes it.
+///
+/// When nothing is recorded, the reason is stored with the session, so that
+/// every publish path can refuse in its words and the session can show it.
+/// That is the case for a repository without an `origin`, one whose `origin`
+/// is a local path inside `repo_root` or under `worktrees`, where agents of
+/// other sessions write, and one whose `origin` Git could not read. The
+/// first returns `None`, which is no failure; the others return the notice
+/// the session shows.
 ///
 /// # Errors
 /// Returns an error when the store cannot be written.
@@ -361,19 +397,33 @@ pub(crate) async fn record_session_remote(
     git_client: &dyn ag_git::GitClient,
     session_id: &str,
     (repo_root, worktrees): (std::path::PathBuf, &std::path::Path),
-) -> Result<(), crate::app::SessionError> {
+) -> Result<Option<String>, crate::app::SessionError> {
     let agent_writable = [repo_root.as_path(), worktrees];
-    let Ok(Some(found)) = git_client.origin_addresses(repo_root.clone()).await else {
-        return Ok(());
+    let (reason, is_failure) = match git_client.origin_addresses(repo_root.clone()).await {
+        Ok(Some(found)) if !found.has_local_path_under(&agent_writable) => {
+            db.sessions()
+                .record_session_remote(session_id, &stored_remote(&found))
+                .await?;
+
+            return Ok(None);
+        }
+        Ok(Some(_)) => (
+            "`origin` names a repository inside the project or Agentty's session folders, where \
+             agents write"
+                .to_string(),
+            true,
+        ),
+        Ok(None) => ("the repository has no `origin` remote".to_string(), false),
+        Err(error) => (
+            format!("Agentty could not read `origin` when the session started: {error}"),
+            true,
+        ),
     };
-    if found.has_local_path_under(&agent_writable) {
-        return Ok(());
-    }
     db.sessions()
-        .record_session_remote(session_id, &stored_remote(&found))
+        .record_session_remote_unavailable(session_id, &reason)
         .await?;
 
-    Ok(())
+    Ok(is_failure.then(|| format!("Publishing is unavailable for this session: {reason}.")))
 }
 
 /// The path of the project of `session_id`, the user's own checkout, or an

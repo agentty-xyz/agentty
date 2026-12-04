@@ -1986,7 +1986,6 @@ async fn sync_review_request_status(
     let remote = review_request_remote(
         (db, target.session_id.as_str()),
         folder.clone(),
-        git_client,
         target.linked_review_request.as_ref(),
         review_request_client,
     )
@@ -2050,11 +2049,10 @@ async fn sync_review_request_status(
 pub(crate) async fn review_request_remote(
     (db, session_id): (&AppRepositories, &str),
     folder: PathBuf,
-    git_client: &dyn GitClient,
     linked_review_request: Option<&crate::domain::session::ReviewRequest>,
     review_request_client: &dyn ReviewRequestClient,
 ) -> Result<ag_forge::ForgeRemote, String> {
-    match crate::app::node_pull_request::session_repo_url(db, git_client, session_id).await {
+    match crate::app::node_pull_request::session_repo_url(db, session_id).await {
         Ok(repo_url) => review_request_client
             .detect_remote(repo_url)
             .map(|remote| remote.with_command_working_directory(folder))

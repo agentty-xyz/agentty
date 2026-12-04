@@ -1915,8 +1915,7 @@ impl SessionManager {
         };
         let common_dir =
             crate::app::node_pull_request::session_common_dir(db, git_client, session_id).await?;
-        let remote =
-            crate::app::node_pull_request::session_remote(db, git_client, session_id).await?;
+        let remote = crate::app::node_pull_request::session_remote(db, session_id).await?;
         let tip = git_client
             .fetch_tracking_branch(
                 folder.to_path_buf(),

@@ -279,6 +279,18 @@ async fn install_queued_review_request_stubs(
             "https://github.com/agentty-xyz/agentty.git",
         ],
     )?;
+    // As Agentty records it when it makes the session's worktree.
+    common::open_database(env)
+        .await?
+        .sessions()
+        .record_session_remote(
+            "review-shortcut-0001",
+            &agentty::infra::db::SessionRemote {
+                fetch_url: "https://github.com/agentty-xyz/agentty.git".to_string(),
+                push_urls: vec!["https://github.com/agentty-xyz/agentty.git".to_string()],
+            },
+        )
+        .await?;
 
     let claude_path = env.stub_bin.join("claude");
     let claude_script = format!(

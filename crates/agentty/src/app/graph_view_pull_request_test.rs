@@ -5,7 +5,6 @@
 use std::sync::{Arc, Mutex};
 
 use ag_forge::RealReviewRequestClient;
-use ag_git::{GitError, MockGitClient};
 use ag_session::{ForgeKind, NodePullRequestState, NodeStackPlace, STACK_LINK_KEY, TaskWorktreeId};
 use ag_store::{
     NodeFollowUpLedger, NodePublishIntent, NodePullRequestFound, NodePullRequestStatus,
@@ -27,11 +26,12 @@ use crate::ui::page::execution_graph::render;
 const COMMIT: &str = "1111111111111111111111111111111111111111";
 const GITHUB: &str = "https://github.com/acme/repo";
 
-/// Where the remote of `sess` points, or why it cannot be read.
+/// Where the remote `sess` recorded when it started points, or that it
+/// recorded none.
 #[derive(Clone)]
 enum Origin {
     At(&'static str),
-    Unreadable,
+    NoRecord,
 }
 
 /// An app whose browser records the addresses it opens, with `sess` and
@@ -116,23 +116,23 @@ async fn publish(
     }
 }
 
-/// Makes the project's `origin`, which `sess` records at its first remote
-/// use, `origin`.
-fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
-    let mut git = MockGitClient::new();
-    git.expect_origin_addresses().returning(move |_| {
-        let origin = origin.clone();
-        Box::pin(async move {
-            match origin {
-                Origin::At(url) => Ok(Some(ag_git::RemoteAddresses {
+/// Gives `sess` the remote `origin` names as the one recorded when it
+/// started, or none.
+async fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
+    if let Origin::At(url) = origin {
+        app.services
+            .db()
+            .sessions()
+            .record_session_remote(
+                "sess",
+                &crate::infra::db::SessionRemote {
                     fetch_url: url.to_string(),
                     push_urls: vec![url.to_string()],
-                })),
-                Origin::Unreadable => Err(GitError::OutputParse("no origin".into())),
-            }
-        })
-    });
-    app.services.set_git_client(Arc::new(git));
+                },
+            )
+            .await
+            .expect("remote");
+    }
     app.services
         .set_review_request_client(Arc::new(RealReviewRequestClient::default()));
 }
@@ -141,7 +141,7 @@ fn point_remote_at(app: &mut crate::app::App, origin: Origin) {
 /// returning the notice. The view is loaded before the remote is swapped,
 /// since loading reads the worktree through Git.
 async fn press_v(app: &mut crate::app::App, view: &GraphView, origin: Origin) -> String {
-    point_remote_at(app, origin);
+    point_remote_at(app, origin).await;
     app.mode = AppMode::ExecutionGraph(Box::new(view.clone()));
     press(app, KeyCode::Char('v')).await;
 
@@ -406,15 +406,16 @@ async fn v_refuses_an_address_another_repository_or_forge_owns() {
 }
 
 #[tokio::test]
-async fn v_refuses_a_remote_it_cannot_read_or_that_is_on_no_forge() {
+async fn v_refuses_a_session_without_a_recorded_remote_or_one_on_no_forge() {
     for (origin, expected) in [
         (
-            Origin::Unreadable,
-            "Not opened: this session's repository remote cannot be read or is on this machine",
+            Origin::NoRecord,
+            "Not opened: this session has no remote recorded from when it started, so its address \
+             cannot be checked",
         ),
         (
             Origin::At("/srv/acme/repo.git"),
-            "Not opened: this session's repository remote cannot be read or is on this machine",
+            "Not opened: this repository's remote is not on a supported forge",
         ),
         (
             Origin::At("https://example.com/acme/repo.git"),
@@ -433,11 +434,20 @@ async fn v_refuses_a_remote_it_cannot_read_or_that_is_on_no_forge() {
         let view = inspector(&app).await;
 
         // Act
+        let has_record = !matches!(origin, Origin::NoRecord);
         let notice = press_v(&mut app, &view, origin).await;
 
         // Assert
         assert_eq!(notice, expected);
         assert!(opened.lock().expect("opened").is_empty());
+        let recorded = app
+            .services
+            .db()
+            .sessions()
+            .load_session_remote("sess")
+            .await
+            .expect("record read");
+        assert_eq!(recorded.is_some(), has_record);
     }
 }
 

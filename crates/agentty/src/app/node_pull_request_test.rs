@@ -72,6 +72,7 @@ fn a_run_that_unwinds_leaves_a_failed_read_and_the_session_free() {
 async fn requests_during_a_run_make_exactly_one_more_run() {
     // Arrange: each run reads the remote's address once.
     let (mut app, _directory) = new_test_app().await;
+    record_unsupported_remote(&app).await;
     app.services.set_git_client(Arc::new(remote_read_times(2)));
     app.services.set_review_request_client(Arc::new(forge()));
 
@@ -91,9 +92,69 @@ async fn requests_during_a_run_make_exactly_one_more_run() {
 }
 
 #[tokio::test]
+async fn a_publishing_check_of_a_session_without_a_record_stops_and_records_nothing() {
+    // Arrange: the session started before the record, or recorded why it has
+    // none.
+    for (case, reason) in [
+        ("legacy", None),
+        ("failed", Some("could not read `origin`")),
+    ] {
+        let (mut app, _directory) = new_test_app().await;
+        let db = app.services.db();
+        let project_id = db
+            .projects()
+            .upsert_project("/tmp/project", Some("main".to_string()))
+            .await
+            .expect("project");
+        db.sessions()
+            .insert_session(
+                SESSION,
+                ag_session::test_support::CODEX_MODEL_ID,
+                "main",
+                "Review",
+                project_id,
+            )
+            .await
+            .expect("session");
+        if let Some(reason) = reason {
+            db.sessions()
+                .record_session_remote_unavailable(SESSION, reason)
+                .await
+                .expect("reason");
+        }
+        app.services.set_git_client(Arc::new(remote_read_times(1)));
+        app.services.set_review_request_client(Arc::new(forge()));
+
+        // Act
+        app.services.check_node_publishing(SESSION);
+        app.services.wait_for_cleanup_tasks(None).await;
+
+        // Assert
+        assert_eq!(
+            app.services.node_publish_statuses.found(SESSION),
+            Some(SessionNodePublishStatus::Session(
+                NodePublishStatus::Problem(ag_session::NodePublishProblem::RemoteNotRecorded)
+            )),
+            "{case}"
+        );
+        assert_eq!(
+            app.services
+                .db()
+                .sessions()
+                .load_session_remote(SESSION)
+                .await
+                .expect("record read"),
+            None,
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_pass_starts_a_run_only_for_a_graph_with_a_worktree_of_its_own() {
     // Arrange
     let (mut app, _directory) = new_test_app().await;
+    record_unsupported_remote(&app).await;
     app.services.set_git_client(Arc::new(remote_read_times(1)));
     app.services.set_review_request_client(Arc::new(forge()));
     let shared = ag_session::test_support::graph_node("survey", SESSION);
@@ -122,61 +183,60 @@ async fn a_pass_starts_a_run_only_for_a_graph_with_a_worktree_of_its_own() {
 }
 
 #[tokio::test]
-async fn a_session_without_a_record_records_its_origin_at_first_use_and_keeps_it() {
-    // Arrange: Git is read once; the second use finds the record.
+async fn a_recorded_remote_is_read_without_asking_git_and_names_the_forge_repository() {
+    // Arrange: a Git client with no expectation fails on any read.
     let db = session_database().await;
-    let mut git_client = ag_git::MockGitClient::new();
-    git_client
-        .expect_origin_addresses()
-        .once()
-        .withf(|path| path == std::path::Path::new("/tmp/project"))
-        .returning(|_| Box::pin(async { Ok(Some(addresses(FORGE_URL))) }));
+    db.sessions()
+        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+        .await
+        .expect("record");
 
     // Act
-    let first = super::session_remote(&db, &git_client, SESSION).await;
-    let second = super::session_remote(&db, &git_client, SESSION).await;
+    let remote = super::session_remote(&db, SESSION).await;
+    let repo_url = super::session_repo_url(&db, SESSION).await;
 
     // Assert
-    assert_eq!(first.ok(), Some(addresses(FORGE_URL)));
-    assert_eq!(second.ok(), Some(addresses(FORGE_URL)));
+    assert_eq!(remote.ok(), Some(addresses(FORGE_URL)));
+    assert_eq!(
+        repo_url.ok().as_deref(),
+        Some("https://github.com/owner/repo")
+    );
 }
 
 #[tokio::test]
-async fn a_session_without_a_record_refuses_this_machine_a_missing_origin_or_a_failed_read() {
-    for (case, found) in [
-        ("local path", Ok(Some(addresses("/srv/origin.git")))),
+async fn a_session_without_a_record_is_refused_with_its_reason_and_never_takes_one() {
+    for (case, reason, expected) in [
         (
-            "loopback host",
-            Ok(Some(addresses("ssh://git@localhost/r.git"))),
+            "legacy",
+            None,
+            "Publishing is unavailable for this session: it started before Agentty recorded its \
+             remote",
         ),
-        ("no origin", Ok(None)),
         (
-            "failed read",
-            Err(ag_git::GitError::OutputParse("unreadable".to_string())),
+            "failed at creation",
+            Some("Agentty could not read `origin` when the session started: unreadable"),
+            "Publishing is unavailable for this session: Agentty could not read `origin` when the \
+             session started: unreadable",
         ),
     ] {
         // Arrange
         let db = session_database().await;
-        let mut git_client = ag_git::MockGitClient::new();
-        let found = std::sync::Mutex::new(Some(found));
-        git_client
-            .expect_origin_addresses()
-            .once()
-            .returning(move |_| {
-                let found = found
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .expect("one read");
-
-                Box::pin(async move { found })
-            });
+        if let Some(reason) = reason {
+            db.sessions()
+                .record_session_remote_unavailable(SESSION, reason)
+                .await
+                .expect("reason");
+        }
 
         // Act
-        let result = super::session_remote(&db, &git_client, SESSION).await;
+        let remote = super::session_remote(&db, SESSION).await;
+        let repo_url = super::session_repo_url(&db, SESSION).await;
 
         // Assert
-        assert!(result.is_err(), "{case}");
+        for result in [remote.map(|_| ()), repo_url.map(|_| ())] {
+            let message = result.expect_err(case).to_string();
+            assert!(message.contains(expected), "{case}: {message}");
+        }
         assert_eq!(
             db.sessions().load_session_remote(SESSION).await.ok(),
             Some(None),
@@ -186,34 +246,79 @@ async fn a_session_without_a_record_refuses_this_machine_a_missing_origin_or_a_f
 }
 
 #[tokio::test]
-async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_unreadable_or_agent_writable_one()
- {
-    for (case, found, expected) in [
+async fn a_session_without_a_record_can_still_be_given_one_by_a_later_confirmation() {
+    // Arrange
+    let db = session_database().await;
+    db.sessions()
+        .record_session_remote_unavailable(SESSION, "no remote")
+        .await
+        .expect("reason");
+    let before = super::session_remote_record(&db, SESSION).await.ok();
+
+    // Act
+    db.sessions()
+        .record_session_remote(SESSION, &stored(addresses(FORGE_URL)))
+        .await
+        .expect("record");
+    let after = super::session_remote_record(&db, SESSION).await.ok();
+
+    // Assert
+    assert_eq!(
+        before,
+        Some(super::SessionRemoteRecord::Unavailable(
+            "no remote".to_string()
+        ))
+    );
+    assert_eq!(
+        after,
+        Some(super::SessionRemoteRecord::Recorded(addresses(FORGE_URL)))
+    );
+}
+
+#[tokio::test]
+async fn a_new_worktree_records_a_local_origin_and_says_why_it_recorded_nothing_otherwise() {
+    for (case, found, expected, reason, notice) in [
         (
             "local path",
             Ok(Some(addresses("/srv/origin.git"))),
             Some(addresses("/srv/origin.git")),
+            None,
+            false,
         ),
-        ("no origin", Ok(None), None),
+        (
+            "no origin",
+            Ok(None),
+            None,
+            Some("the repository has no `origin` remote"),
+            false,
+        ),
         (
             "failed read",
             Err(ag_git::GitError::OutputParse("unreadable".to_string())),
             None,
+            Some("Agentty could not read `origin` when the session started"),
+            true,
         ),
         (
             "inside the project",
             Ok(Some(addresses("/tmp/project/.git/planted.git"))),
             None,
+            Some("inside the project or Agentty's session folders"),
+            true,
         ),
         (
             "among the worktrees",
             Ok(Some(addresses("/tmp/worktrees/other/planted.git"))),
             None,
+            Some("inside the project or Agentty's session folders"),
+            true,
         ),
         (
             "into the project through a parent",
             Ok(Some(addresses("/srv/../tmp/project/planted.git"))),
             None,
+            Some("inside the project or Agentty's session folders"),
+            true,
         ),
     ] {
         // Arrange
@@ -246,22 +351,50 @@ async fn a_new_worktree_records_a_local_origin_and_skips_a_missing_unreadable_or
         .await;
 
         // Assert
-        assert!(result.is_ok(), "{case}");
+        let shown = result.expect(case);
         let recorded = db
             .sessions()
             .load_session_remote(SESSION)
             .await
             .expect("record read");
+        let stored_reason = db
+            .sessions()
+            .load_session_remote_unavailable(SESSION)
+            .await
+            .expect("reason read");
         assert_eq!(
             recorded.map(|remote| addresses(&remote.fetch_url)),
             expected,
             "{case}"
         );
+        assert_eq!(
+            stored_reason
+                .as_deref()
+                .map(|stored| reason.is_some_and(|reason| stored.contains(reason))),
+            reason.map(|_| true),
+            "{case}: {stored_reason:?}"
+        );
+        assert_eq!(shown.is_some(), notice, "{case}");
+        if let Some(shown) = shown {
+            assert!(
+                shown.starts_with("Publishing is unavailable for this session: ")
+                    && shown.contains(reason.unwrap_or_default()),
+                "{case}: {shown}"
+            );
+        }
     }
 }
 
 /// An address on a forge Agentty publishes to.
 const FORGE_URL: &str = "https://github.com/owner/repo.git";
+
+/// `remote` as the store keeps it.
+fn stored(remote: ag_git::RemoteAddresses) -> crate::infra::db::SessionRemote {
+    crate::infra::db::SessionRemote {
+        fetch_url: remote.fetch_url,
+        push_urls: remote.push_urls,
+    }
+}
 
 /// The addresses of an `origin` fetched and pushed at `url`.
 fn addresses(url: &str) -> ag_git::RemoteAddresses {
@@ -296,24 +429,41 @@ async fn session_database() -> crate::infra::db::AppRepositories {
     db
 }
 
-/// Git whose `origin` is on no forge Agentty publishes to, its refusal
-/// read `times` times.
+/// Records [`SESSION`] in `app`'s store with a remote on no forge Agentty
+/// publishes to, as it was when the session started.
+async fn record_unsupported_remote(app: &crate::app::App) {
+    let db = app.services.db();
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project", Some("main".to_string()))
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session(
+            SESSION,
+            ag_session::test_support::CODEX_MODEL_ID,
+            "main",
+            "Review",
+            project_id,
+        )
+        .await
+        .expect("session");
+    db.sessions()
+        .record_session_remote(
+            SESSION,
+            &stored(addresses("https://git.example.com/owner/repo.git")),
+        )
+        .await
+        .expect("remote");
+}
+
+/// Git whose `origin` is configured, its refusal read `times` times.
 fn remote_read_times(times: usize) -> ag_git::MockGitClient {
     let mut git_client = ag_git::MockGitClient::new();
     git_client
         .expect_remote_refusal()
         .times(times)
         .returning(|_, _| Box::pin(async { Ok(None) }));
-    git_client.expect_origin_addresses().returning(|_| {
-        Box::pin(async {
-            let url = "https://git.example.com/owner/repo.git".to_string();
-
-            Ok(Some(ag_git::RemoteAddresses {
-                fetch_url: url.clone(),
-                push_urls: vec![url],
-            }))
-        })
-    });
 
     git_client
 }

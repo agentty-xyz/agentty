@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT remote_unavailable FROM session WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "remote_unavailable",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session",
+            "name": "remote_unavailable"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "cd6301fc495aecfded72fa128641b1e35140a97cc4cb403bd2f1c225c255976c"
+}

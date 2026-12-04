@@ -49,6 +49,7 @@ async fn in_progress_session_database() -> AppRepositories {
         )
         .await
         .expect("session");
+    crate::test_support::record_test_origin(&db, "session-id").await;
 
     db
 }

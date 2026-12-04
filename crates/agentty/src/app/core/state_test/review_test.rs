@@ -142,20 +142,12 @@ async fn push_session_branch_succeeds_without_review_request_link_for_unsupporte
     mock_git_client
         .expect_repository_common_dir()
         .returning(|_| Box::pin(async { Ok(PathBuf::from("/tmp/project/.git")) }));
-    mock_git_client.expect_origin_addresses().returning({
-        let unsupported = unsupported.clone();
-        move |_| {
-            let unsupported = unsupported.clone();
-
-            Box::pin(async move { Ok(Some(unsupported)) })
-        }
-    });
     mock_git_client
         .expect_push_session_branch()
         .with(
             mockall::predicate::eq(PathBuf::from("/tmp/review-session")),
             mockall::predicate::always(),
-            mockall::predicate::eq(unsupported),
+            mockall::predicate::eq(unsupported.clone()),
             mockall::predicate::eq(session::session_branch("session-1")),
             mockall::predicate::eq(ag_git::SessionPushExpectation::Unknown),
         )
@@ -172,9 +164,8 @@ async fn push_session_branch_succeeds_without_review_request_link_for_unsupporte
             })
         });
     let git_client: Arc<dyn ag_git::GitClient> = Arc::new(mock_git_client);
-    let database = crate::infra::db::AppRepositories::in_memory()
-        .await
-        .expect("db should open");
+    let database =
+        crate::test_support::database_with_session("session-1", Some(unsupported.clone())).await;
 
     // Act
     let result = push_session_branch(

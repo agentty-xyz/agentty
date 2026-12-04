@@ -102,6 +102,7 @@ pub(super) async fn insert_in_progress_test_session(db: &AppRepositories) -> i64
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
 
     project_id
 }
@@ -128,6 +129,7 @@ pub(super) async fn seed_recovery_test_operation(
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
     db.operations()
         .insert_session_operation("op-1", "sess1", operation_kind)
         .await
@@ -701,6 +703,7 @@ pub(super) async fn insert_in_progress_session_with_review_request(db: &AppRepos
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(db, "sess1").await;
     db.reviews()
         .update_session_review_request("sess1", Some(linked_github_review_request()))
         .await
@@ -1458,6 +1461,7 @@ pub(super) async fn queue_test_context(
         )
         .await
         .expect("failed to insert session");
+    crate::test_support::record_test_origin(&db, "sess1").await;
 
     let mut mock_git_client = MockGitClient::new();
     let main_repo_root = base_dir.path().join("main");

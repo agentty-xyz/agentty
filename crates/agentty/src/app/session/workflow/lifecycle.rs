@@ -829,7 +829,10 @@ impl SessionManager {
     /// pass the source session branch so the new worktree preserves the source
     /// branch state at fork time. The addresses of the repository's `origin`
     /// are recorded for `session_id` first, before any agent works in the
-    /// session; see [`crate::app::node_pull_request::record_session_remote`].
+    /// session, and nowhere else; see
+    /// [`crate::app::node_pull_request::record_session_remote`]. When that
+    /// fails, the session's transcript says publishing is unavailable and
+    /// why.
     ///
     /// # Errors
     /// Returns an error if the remote's record cannot be written or git
@@ -841,7 +844,7 @@ impl SessionManager {
         repo_root: &Path,
         (worktree_branch, start_ref): (&str, &str),
     ) -> Result<(), SessionError> {
-        crate::app::node_pull_request::record_session_remote(
+        let publishing_notice = crate::app::node_pull_request::record_session_remote(
             services.db(),
             services.git_client().as_ref(),
             session_id,
@@ -849,24 +852,34 @@ impl SessionManager {
         )
         .await?;
         let span = ag_telemetry::Span::child("workspace.prepare");
-        span.run(
-            async {
-                services
-                    .git_client()
-                    .create_worktree(
-                        repo_root.to_path_buf(),
-                        folder.to_path_buf(),
-                        worktree_branch.to_string(),
-                        start_ref.to_string(),
-                    )
-                    .await
-                    .map_err(|error| {
-                        SessionError::Workflow(format!("Failed to create git worktree: {error}"))
-                    })
-            },
-            |_| ag_telemetry::Outcome::Failed,
-        )
-        .await
+        let created = span
+            .run(
+                async {
+                    services
+                        .git_client()
+                        .create_worktree(
+                            repo_root.to_path_buf(),
+                            folder.to_path_buf(),
+                            worktree_branch.to_string(),
+                            start_ref.to_string(),
+                        )
+                        .await
+                        .map_err(|error| {
+                            SessionError::Workflow(format!(
+                                "Failed to create git worktree: {error}"
+                            ))
+                        })
+                },
+                |_| ag_telemetry::Outcome::Failed,
+            )
+            .await;
+        if created.is_ok()
+            && let Some(notice) = publishing_notice
+        {
+            SessionTaskService::persist_workflow_notice(services.db(), session_id, &notice).await;
+        }
+
+        created
     }
 
     /// Ensures a draft session has a usable worktree and backend setup before

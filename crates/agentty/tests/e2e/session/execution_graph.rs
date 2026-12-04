@@ -3500,8 +3500,8 @@ async fn seed_published_nodes_graph(env: &BuilderEnv) -> E2eResult {
 
 /// The inspector lists each published node's pull request under it, shows
 /// its address and base in the details, and refuses to open an address the
-/// repository's remote does not vouch for, which this fixture's has none
-/// for.
+/// repository's remote does not vouch for, which this fixture's session
+/// recorded none for.
 #[tokio::test]
 async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() -> E2eResult {
     // Arrange
@@ -3546,7 +3546,7 @@ async fn graph_nodes_show_their_pull_requests_and_open_only_the_remotes_own() ->
                     let full = Region::full(refused.cols(), refused.rows());
                     assertion::assert_text_in_region(
                         &refused,
-                        "Not opened: this session's repository remote cannot be read",
+                        "Not opened: this session has no remote recorded from when it started",
                         &full,
                     );
                     let ui = common::frame_from_capture(&report.captures[2]);
@@ -3630,6 +3630,17 @@ async fn seed_unlinkable_node_stack(env: &BuilderEnv) -> E2eResult {
             "https://github.com/acme/repo.git",
         ],
     )?;
+    // As Agentty records it when it makes the session's worktree.
+    database
+        .sessions()
+        .record_session_remote(
+            SESSION,
+            &agentty::infra::db::SessionRemote {
+                fetch_url: "https://github.com/acme/repo.git".to_string(),
+                push_urls: vec!["https://github.com/acme/repo.git".to_string()],
+            },
+        )
+        .await?;
     let graph = standalone_graph("stack-graph", &["api", "ui"])?;
     launch_restored_calls(&database, &graph).await?;
     database

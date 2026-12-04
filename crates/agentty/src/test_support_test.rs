@@ -384,6 +384,63 @@ pub(crate) fn test_origin() -> git::RemoteAddresses {
     }
 }
 
+/// Records [`test_origin`] as the remote of the session `session_id`, as the
+/// host does when it makes the session's worktree.
+pub(crate) async fn record_test_origin(db: &crate::infra::db::AppRepositories, session_id: &str) {
+    let origin = test_origin();
+    db.sessions()
+        .record_session_remote(
+            session_id,
+            &crate::infra::db::SessionRemote {
+                fetch_url: origin.fetch_url,
+                push_urls: origin.push_urls,
+            },
+        )
+        .await
+        .expect("remote");
+}
+
+/// A store holding the session `session_id` in the project at
+/// `/tmp/project`, with `remote` recorded as the session's remote when it is
+/// given and none recorded otherwise, as a session older than the record is.
+pub(crate) async fn database_with_session(
+    session_id: &str,
+    remote: Option<git::RemoteAddresses>,
+) -> crate::infra::db::AppRepositories {
+    let db = crate::infra::db::AppRepositories::in_memory()
+        .await
+        .expect("database");
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project", Some("main".to_string()))
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session(
+            session_id,
+            ag_session::test_support::CODEX_MODEL_ID,
+            "main",
+            "Review",
+            project_id,
+        )
+        .await
+        .expect("session");
+    if let Some(remote) = remote {
+        db.sessions()
+            .record_session_remote(
+                session_id,
+                &crate::infra::db::SessionRemote {
+                    fetch_url: remote.fetch_url,
+                    push_urls: remote.push_urls,
+                },
+            )
+            .await
+            .expect("remote");
+    }
+
+    db
+}
+
 /// Starts an in-process relay on a free loopback port, for remote control
 /// to register with.
 pub(crate) async fn start_relay() -> ag_relay::RelayHandle {

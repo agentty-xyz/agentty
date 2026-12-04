@@ -528,7 +528,6 @@ impl App {
                 working_dir,
             },
             self.services.event_sender(),
-            self.services.git_client(),
             self.services.review_request_client(),
         );
 
