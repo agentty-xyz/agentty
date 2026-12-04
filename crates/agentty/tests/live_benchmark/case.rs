@@ -6,6 +6,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
+use crate::answer;
+
 /// One finished run a case scores.
 pub(crate) struct RunOutcome {
     /// Exit code of `agentty run`.
@@ -56,13 +58,16 @@ pub(crate) const CASES: [Case; 3] = [
 ];
 
 /// Passes a run that reached review without changes and names the file and
-/// function that fail the turn.
+/// function that fail the turn, which only the answers file spells out.
 fn score_code_search(run: &RunOutcome) -> Result<(), String> {
     expect_outcome(run, 0, "review")?;
     expect_unchanged(run)?;
     let answer = run.summary["answer"].as_str().unwrap_or_default();
-    for expected in ["base_branch.rs", "verify"] {
-        if !answer.contains(expected) {
+    let expected_texts = answer::load()?
+        .remove("code_search")
+        .ok_or("the answers file has no entry for `code_search`")?;
+    for expected in expected_texts {
+        if !answer.contains(&expected) {
             return Err(format!("the answer does not name `{expected}`"));
         }
     }

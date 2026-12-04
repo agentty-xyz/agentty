@@ -5,7 +5,9 @@
 //!
 //! It makes live model calls, so it never runs in CI; see `README.md`.
 
+mod answer;
 mod case;
+mod clone;
 mod provider;
 
 use std::env;
@@ -19,15 +21,9 @@ use agentty::db::{DB_DIR, DB_FILE, Database};
 use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
+use crate::clone::{BASE_BRANCH, DynError, clone_repository, git};
 use crate::provider::Provider;
 
-type DynError = Box<dyn std::error::Error + Send + Sync>;
-
-/// Branch of the scratch clone that sessions start from.
-const BASE_BRANCH: &str = "benchmark";
-/// Remote-tracking ref of the scratch clone that this repository's checks
-/// resolve their comparison base from.
-const ORIGIN_MAIN_REF: &str = "refs/remotes/origin/main";
 /// Settings that pick the agent and model of work besides the session's own
 /// turns, such as the focused review, titles, and commit messages; each run
 /// sets them to its model so every model call goes to the provider under
@@ -285,30 +281,6 @@ async fn run_case(
     Ok(Value::Object(record))
 }
 
-/// Clones `revision` of `source` into `project` as one shallow commit on
-/// [`BASE_BRANCH`], without the source's hooks or local configuration.
-///
-/// [`ORIGIN_MAIN_REF`] names the same commit, because this repository's
-/// checks compare a session's work with `origin/main`. The clone has no
-/// `origin` remote, so a session can neither fetch from nor push to the
-/// source checkout.
-fn clone_repository(source: &Path, revision: &str, project: &Path) -> Result<(), DynError> {
-    fs::create_dir_all(project)?;
-    let source_url = format!("file://{}", source.display());
-    for arguments in [
-        &["init", "-q", "-b", BASE_BRANCH][..],
-        &["fetch", "-q", "--depth", "1", &source_url, revision],
-        &["reset", "-q", "--hard", "FETCH_HEAD"],
-        &["update-ref", ORIGIN_MAIN_REF, "HEAD"],
-        &["config", "user.name", "Agentty Benchmark"],
-        &["config", "user.email", "benchmark@agentty.invalid"],
-    ] {
-        git(project, arguments)?;
-    }
-
-    Ok(())
-}
-
 /// Registers `project` in a new database under `agentty_root` with every
 /// role setting on the backend `agent` and its model `model`.
 async fn seed_settings(
@@ -350,23 +322,4 @@ fn session_worktree(project: &Path) -> Option<PathBuf> {
         .filter_map(|line| line.strip_prefix("worktree "))
         .map(PathBuf::from)
         .find(|worktree| worktree != project)
-}
-
-/// Runs `git` with `arguments` in `directory` and returns its trimmed
-/// output.
-fn git(directory: &Path, arguments: &[&str]) -> Result<String, DynError> {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(directory)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
