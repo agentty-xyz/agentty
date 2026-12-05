@@ -16,7 +16,7 @@ use crate::forge_text::github::Github;
 use crate::forge_text::host::Host;
 use crate::forge_text::html;
 use crate::forge_text::observation::{self, Effects};
-use crate::forge_text::state::{CommitSnapshot, Record, Role, Variant};
+use crate::forge_text::state::{CommitSnapshot, Record, Role, Sent, Variant};
 use crate::forge_text::timeline::{self, Events, Landed, Ledger, Merged};
 use crate::validation::error_text;
 
@@ -102,7 +102,6 @@ fn landed<'record>(
 /// finished, and was sent the text the stand-in file says, with the real names
 /// put back.
 fn check_records(job: &Job, records: &[&Record]) -> Result<(), String> {
-    let mut problems = Vec::new();
     let found: Vec<(&str, &str, &str)> = records
         .iter()
         .map(|record| {
@@ -113,24 +112,9 @@ fn check_records(job: &Job, records: &[&Record]) -> Result<(), String> {
             )
         })
         .collect();
-    let missing = job
-        .corpus
-        .cases
-        .iter()
-        .flat_map(|case| {
-            Variant::ALL.into_iter().flat_map(move |variant| {
-                Role::ALL.map(move |role| (case.id.as_str(), variant, role))
-            })
-        })
-        .filter(|(id, variant, role)| !found.contains(&(*id, variant.name(), role.code())))
-        .count();
-    let total = job.corpus.cases.len() * Variant::ALL.len() * Role::ALL.len();
-    let unknown = (found.len() + missing).saturating_sub(total);
-    if missing + unknown > 0 {
-        problems.push(format!(
-            "{missing} pull requests missing, {unknown} unknown"
-        ));
-    }
+    let mut problems: Vec<String> = missing_problem(&job.corpus, &found, "pull requests")
+        .into_iter()
+        .collect();
     problems.extend(
         records
             .iter()
@@ -153,19 +137,54 @@ fn record_problem(job: &Job, record: &Record) -> Option<String> {
         return None;
     }
     let wanted = job.standin.get(&record.id)?;
-    let sent = record.sent.clone().unwrap_or_default();
-    let repository = &job.repository;
-    let differs = wanted.iter().any(|(channel, text)| {
-        let want = job.corpus.real(
+    let differs = sent_other_text(&job.corpus, &job.repository, wanted, record.sent.as_ref());
+
+    differs.then(|| format!("{key} was sent text other than the stand-in file holds"))
+}
+
+/// Names the requests a run lacks or does not know: every case in every
+/// variant and role must be among `found`, each as `(case, variant, role)`.
+pub(super) fn missing_problem(
+    corpus: &Corpus,
+    found: &[(&str, &str, &str)],
+    noun: &str,
+) -> Option<String> {
+    let missing = corpus
+        .cases
+        .iter()
+        .flat_map(|case| {
+            Variant::ALL.into_iter().flat_map(move |variant| {
+                Role::ALL.map(move |role| (case.id.as_str(), variant, role))
+            })
+        })
+        .filter(|(id, variant, role)| !found.contains(&(*id, variant.name(), role.code())))
+        .count();
+    let total = corpus.cases.len() * Variant::ALL.len() * Role::ALL.len();
+    let unknown = (found.len() + missing).saturating_sub(total);
+
+    (missing + unknown > 0).then(|| format!("{missing} {noun} missing, {unknown} unknown"))
+}
+
+/// Whether `sent` differs from what the stand-in file holds in `wanted`, with
+/// the real names put back.
+pub(super) fn sent_other_text(
+    corpus: &Corpus,
+    repository: &Repository,
+    wanted: &Sent,
+    sent: Option<&Sent>,
+) -> bool {
+    let empty = Sent::default();
+    let sent = sent.unwrap_or(&empty);
+
+    wanted.iter().any(|(channel, text)| {
+        let want = corpus.real(
             text.as_deref().unwrap_or_default(),
             repository.owner(),
             repository.name(),
         );
 
         sent.get(channel).cloned().flatten().unwrap_or_default() != want
-    });
-
-    differs.then(|| format!("{key} was sent text other than the stand-in file holds"))
+    })
 }
 
 /// When each pull request of the repository merged.

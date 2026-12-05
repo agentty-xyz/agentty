@@ -1,6 +1,6 @@
 //! Effect reading tests over fragments shaped like GitHub's rendered HTML.
 
-use crate::forge_text::html::effects;
+use crate::forge_text::html::{effects, gitlab_effects};
 
 /// No effects.
 const NONE: [&str; 0] = [];
@@ -187,5 +187,161 @@ fn character_references_in_attribute_values_are_decoded() {
     assert_eq!(
         found("<a href=\"/x?a=1&b=2&bogus;&#x110000;&#xZZ;&lt;&gt;&quot;&apos;\">x</a>"),
         ["link"]
+    );
+}
+
+fn found_on_gitlab(html: &str) -> Vec<&'static str> {
+    gitlab_effects(html, 5, None).into_iter().collect()
+}
+
+#[test]
+fn gitlab_users_and_groups_are_mentions() {
+    // Assert
+    assert_eq!(
+        found_on_gitlab(
+            "<a class=\"gfm gfm-project_member\" data-reference-type=\"user\" href=\"/u\">@u</a>"
+        ),
+        ["mention"]
+    );
+    assert_eq!(
+        found_on_gitlab("<a data-reference-type=\"group\" href=\"/g\">@g</a>"),
+        ["mention"]
+    );
+}
+
+#[test]
+fn gitlab_references_are_effects_unless_they_point_at_the_fragments_own_merge_request() {
+    // Assert
+    assert_eq!(
+        found_on_gitlab(
+            "<a data-reference-type=\"merge_request\" data-iid=\"5\" href=\"x\">!5</a>"
+        ),
+        NONE
+    );
+    assert_eq!(
+        found_on_gitlab(
+            "<a data-reference-type=\"merge_request\" data-iid=\"6\" href=\"x\">!6</a>"
+        ),
+        ["issue_reference"]
+    );
+    assert_eq!(
+        found_on_gitlab(
+            "<a data-reference-type=\"merge_request\" data-iid=\"x\" href=\"x\">!x</a>"
+        ),
+        ["issue_reference"]
+    );
+    assert_eq!(
+        found_on_gitlab("<a data-reference-type=\"merge_request\" href=\"x\">!</a>"),
+        ["issue_reference"]
+    );
+    assert_eq!(
+        found_on_gitlab("<a data-reference-type=\"issue\" data-iid=\"5\" href=\"x\">#5</a>"),
+        ["issue_reference"]
+    );
+    assert_eq!(
+        found_on_gitlab("<a data-reference-type=\"commit\" href=\"x\">abc</a>"),
+        ["issue_reference"]
+    );
+}
+
+#[test]
+fn gitlab_labels_milestones_and_snippets_only_link() {
+    // Assert
+    for kind in ["label", "milestone", "snippet"] {
+        assert_eq!(
+            found_on_gitlab(&format!(
+                "<a data-reference-type=\"{kind}\" href=\"x\">~x</a>"
+            )),
+            NONE,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn gitlab_plain_anchors_are_links_only_when_they_go_somewhere() {
+    // Assert
+    assert_eq!(
+        found_on_gitlab("<a href=\"https://example.com\">x</a>"),
+        ["link"]
+    );
+    assert_eq!(found_on_gitlab("<a href=\"\">x</a>"), NONE);
+    assert_eq!(found_on_gitlab("<a name=\"x\">x</a>"), NONE);
+    assert_eq!(
+        found_on_gitlab("<a class=\"anchor\" href=\"#x\"></a>"),
+        NONE
+    );
+}
+
+#[test]
+fn gitlab_images_and_raw_html_are_effects_but_emoji_are_not() {
+    // Assert
+    assert_eq!(found_on_gitlab("<img src=\"x\">"), ["image"]);
+    assert_eq!(found_on_gitlab("<img class=\"emoji\" src=\"x\">"), NONE);
+    assert_eq!(found_on_gitlab("<b>x</b><kbd>y</kbd>"), ["html_element"]);
+    assert_eq!(found_on_gitlab("<p><em>x</em><code>y</code></p>"), NONE);
+}
+
+#[test]
+fn gitlab_math_and_diagram_blocks_are_read_from_their_markers() {
+    // Assert
+    assert_eq!(
+        found_on_gitlab("<span data-math-style=\"inline\">x</span>"),
+        ["math"]
+    );
+    assert_eq!(
+        found_on_gitlab("<pre lang=\"math\"><code>x</code></pre>"),
+        ["math"]
+    );
+    for language in [
+        "mermaid",
+        "PlantUML",
+        "graphviz",
+        "ditaa",
+        "json:table",
+        "nomnoml",
+    ] {
+        assert_eq!(
+            found_on_gitlab(&format!("<pre lang=\"{language}\"><code>x</code></pre>")),
+            ["diagram"],
+            "{language}"
+        );
+    }
+    assert_eq!(
+        found_on_gitlab("<pre lang=\"rust\"><code>x</code></pre>"),
+        NONE
+    );
+    assert_eq!(found_on_gitlab("<code lang=\"mermaid\">x</code>"), NONE);
+    assert_eq!(
+        found_on_gitlab("<pre data-canonical-lang=\"mermaid\" lang=\"text\"><code>x</code></pre>"),
+        ["diagram"]
+    );
+    assert_eq!(
+        found_on_gitlab("<pre data-canonical-lang=\"math\"><code>x</code></pre>"),
+        ["math"]
+    );
+    assert_eq!(found_on_gitlab("<pre>x</pre>"), NONE);
+}
+
+#[test]
+fn gitlab_text_that_must_stay_visible_is_checked_against_the_html() {
+    // Assert
+    assert_eq!(
+        gitlab_effects("<p>kept</p>", 5, Some("kept"))
+            .into_iter()
+            .collect::<Vec<_>>(),
+        NONE
+    );
+    assert_eq!(
+        gitlab_effects("<p>x</p>", 5, Some("kept"))
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["hidden_text"]
+    );
+    assert_eq!(
+        gitlab_effects("<p>x</p>", 5, Some(""))
+            .into_iter()
+            .collect::<Vec<_>>(),
+        NONE
     );
 }

@@ -9,19 +9,46 @@ use crate::forge_text::confine::{self, Directory, Repository};
 use crate::forge_text::corpus::{self, Corpus};
 use crate::forge_text::host::{Host, ProcessHost};
 use crate::forge_text::state::Variant;
-use crate::forge_text::{classify, collect};
+use crate::forge_text::{classify, collect, gitlab};
 
 /// The corpus, relative to the repository root.
 const CORPUS: &str = "crates/ag-session/tests/contract/forge_text/corpus.json";
 
-/// The observations, relative to the repository root.
-const OBSERVED: &str = "crates/ag-session/tests/contract/forge_text/observed/github.json";
+/// The directory of the observations, relative to the repository root.
+const OBSERVED: &str = "crates/ag-session/tests/contract/forge_text/observed";
 
 /// The cleaned corpus with the stand-in names, in the run directory.
 const STANDIN: &str = "cleaned.json";
 
 /// The cleaned corpus with the real names, in the run directory.
 const REAL: &str = "cleaned-real.json";
+
+/// The forges the live check runs against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, clap::ValueEnum)]
+pub(super) enum Forge {
+    /// A private throwaway repository, through `gh`.
+    #[default]
+    Github,
+    /// A private throwaway project, through `glab`.
+    Gitlab,
+}
+
+impl Forge {
+    /// The name the forge's corpus filter and observations use.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+            Self::Gitlab => "gitlab",
+        }
+    }
+
+    fn repository(self, text: &str) -> Result<Repository, String> {
+        match self {
+            Self::Github => Repository::parse(text),
+            Self::Gitlab => Repository::parse_gitlab(text),
+        }
+    }
+}
 
 /// Arguments of `forge-text`.
 #[derive(Args)]
@@ -33,12 +60,15 @@ pub(crate) struct Options {
 /// The steps of the live check.
 #[derive(Subcommand)]
 enum Step {
-    /// Sends the corpus through a private throwaway repository and saves
-    /// what GitHub rendered and did.
+    /// Sends the corpus through a private throwaway repository or project and
+    /// saves what the forge rendered and did.
     Collect(CollectOptions),
     /// Turns the saved snapshots into the observations the fixture test
     /// reads.
     Classify(ClassifyOptions),
+    /// Opens the GitLab merge request the owner edits by hand, or reads the
+    /// edit.
+    Rich(RichOptions),
 }
 
 /// Arguments of `forge-text collect`.
@@ -48,6 +78,9 @@ struct CollectOptions {
     /// state files; keep it outside the checkout.
     #[arg(long)]
     dir: PathBuf,
+    /// The forge to send to.
+    #[arg(long, value_enum, default_value = "github")]
+    forge: Forge,
     /// Case ids to send; all when omitted. Runs that go at once need
     /// disjoint lists.
     #[arg(long, value_delimiter = ',')]
@@ -77,12 +110,30 @@ struct ClassifyOptions {
     /// names, and its state files.
     #[arg(long)]
     dir: PathBuf,
+    /// The forge whose run is classified.
+    #[arg(long, value_enum, default_value = "github")]
+    forge: Forge,
     /// The throwaway repository, `owner/name`.
     #[arg(long)]
     repo: String,
     /// Slots of every run, the ones that replace earlier cases last.
     #[arg(long, value_delimiter = ',', required = true)]
     slots: Vec<String>,
+}
+
+/// Arguments of `forge-text rich`.
+#[derive(Args)]
+struct RichOptions {
+    /// Directory holding the run's `cleaned-real.json`, its clones, and its
+    /// state files.
+    #[arg(long)]
+    dir: PathBuf,
+    /// The throwaway project, `owner/name`.
+    #[arg(long)]
+    repo: String,
+    /// Name of the process whose clone and state the step uses.
+    #[arg(long)]
+    slot: String,
 }
 
 /// Runs one step of the live check from the repository root.
@@ -98,29 +149,55 @@ fn execute(options: &Options, host: &dyn Host, root: &Path) -> Result<(), String
     match &options.step {
         Step::Collect(options) => collect_step(options, host, root),
         Step::Classify(options) => classify_step(options, host, root),
+        Step::Rich(options) => rich_step(options, host, root),
     }
 }
 
+/// The corpus, kept to the cases that run on `forge`.
+fn corpus_of(root: &Path, forge: Forge) -> Result<Corpus, String> {
+    Ok(Corpus::load(&root.join(CORPUS))?.for_forge(forge.name()))
+}
+
 fn collect_step(options: &CollectOptions, host: &dyn Host, root: &Path) -> Result<(), String> {
-    let repository = Repository::parse(&options.repo)?;
+    let repository = options.forge.repository(&options.repo)?;
     confine::word("slot", &options.slot, &['-', '_'])?;
     let directory = Directory::open(&options.dir)?;
-    let job = collect::Job {
-        cleaned: corpus::load_cleaned(&directory.join(REAL)?)?,
-        clone: directory.join(&format!("clone-{}", options.slot))?,
-        corpus: Corpus::load(&root.join(CORPUS))?,
-        only: options.only.clone(),
-        repository,
-        state: directory.join(&format!("state-{}.json", options.slot))?,
-        suffix: options.suffix.clone(),
-        variants: options.variants.clone(),
-    };
-
-    collect::collect(host, &job)
+    let cleaned = corpus::load_cleaned(&directory.join(REAL)?)?;
+    let clone = directory.join(&format!("clone-{}", options.slot))?;
+    let corpus = corpus_of(root, options.forge)?;
+    let state = directory.join(&format!("state-{}.json", options.slot))?;
+    match options.forge {
+        Forge::Github => collect::collect(
+            host,
+            &collect::Job {
+                cleaned,
+                clone,
+                corpus,
+                only: options.only.clone(),
+                repository,
+                state,
+                suffix: options.suffix.clone(),
+                variants: options.variants.clone(),
+            },
+        ),
+        Forge::Gitlab => gitlab::collect(
+            host,
+            &gitlab::CollectJob {
+                cleaned,
+                clone,
+                corpus,
+                only: options.only.clone(),
+                repository,
+                state,
+                suffix: options.suffix.clone(),
+                variants: options.variants.clone(),
+            },
+        ),
+    }
 }
 
 fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Result<(), String> {
-    let repository = Repository::parse(&options.repo)?;
+    let repository = options.forge.repository(&options.repo)?;
     confine::date(&options.date)?;
     let directory = Directory::open(&options.dir)?;
     let mut states = Vec::new();
@@ -128,16 +205,50 @@ fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Res
         confine::word("slot", slot, &['-', '_'])?;
         states.push(directory.join(&format!("state-{slot}.json"))?);
     }
-    let job = classify::Job {
-        corpus: Corpus::load(&root.join(CORPUS))?,
-        date: options.date.clone(),
-        out: root.join(OBSERVED),
+    let corpus = corpus_of(root, options.forge)?;
+    let out = root
+        .join(OBSERVED)
+        .join(format!("{}.json", options.forge.name()));
+    let standin = corpus::load_cleaned(&directory.join(STANDIN)?)?;
+    match options.forge {
+        Forge::Github => classify::classify(
+            host,
+            &classify::Job {
+                corpus,
+                date: options.date.clone(),
+                out,
+                repository,
+                standin,
+                states,
+            },
+        ),
+        Forge::Gitlab => gitlab::classify(
+            host,
+            &gitlab::ClassifyJob {
+                corpus,
+                date: options.date.clone(),
+                out,
+                repository,
+                standin,
+                states,
+            },
+        ),
+    }
+}
+
+fn rich_step(options: &RichOptions, host: &dyn Host, root: &Path) -> Result<(), String> {
+    let repository = Repository::parse_gitlab(&options.repo)?;
+    confine::word("slot", &options.slot, &['-', '_'])?;
+    let directory = Directory::open(&options.dir)?;
+    let job = gitlab::RichJob {
+        cleaned: corpus::load_cleaned(&directory.join(REAL)?)?,
+        clone: directory.join(&format!("clone-{}", options.slot))?,
+        corpus: corpus_of(root, Forge::Gitlab)?,
         repository,
-        standin: corpus::load_cleaned(&directory.join(STANDIN)?)?,
-        states,
+        state: directory.join(&format!("state-{}.json", options.slot))?,
     };
 
-    classify::classify(host, &job)
+    gitlab::rich(host, &job)
 }
 
 #[cfg(test)]

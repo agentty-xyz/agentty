@@ -25,6 +25,20 @@ fn roles_name_their_letters_methods_and_channels() -> Result<(), String> {
 }
 
 #[test]
+fn roles_name_the_channels_gitlab_reads_them_through() {
+    // Assert
+    assert_eq!(
+        Role::Title.gitlab_channels(),
+        ("mr_title", "squash_subject")
+    );
+    assert_eq!(Role::Body.gitlab_channels(), ("mr_body", "squash_message"));
+    assert_eq!(
+        Role::Commit.gitlab_channels(),
+        ("commit_message", "commit_message")
+    );
+}
+
+#[test]
 fn a_missing_state_file_is_an_empty_state() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let directory = tempfile::tempdir()?;

@@ -721,6 +721,19 @@ fn a_commit_message_with_nothing_left_says_so() {
 /// One of the forge text cleaners.
 type Cleaner = fn(&str) -> Option<String>;
 
+/// The kinds of a bracketed GitLab reference a cleaner must break.
+const BRACKETED_KINDS: [&str; 9] = [
+    "label",
+    "issue",
+    "work_item",
+    "epic",
+    "cadence",
+    "vulnerability",
+    "feature_flag",
+    "contact",
+    "wiki_page",
+];
+
 /// Whether `text` still holds a mention, an issue reference, a `GH-` or
 /// `GL-` reference, a label reference, or an issue path, which a forge links
 /// with or without a scheme, `www.`, or host before it.
@@ -733,6 +746,7 @@ fn holds_a_reference(text: &str) -> bool {
         let rest = &lower[byte..];
         let issue_path = [
             "/issues/",
+            "/issues/incident/",
             "/pull/",
             "/pulls/",
             "/discussions/",
@@ -757,10 +771,11 @@ fn holds_a_reference(text: &str) -> bool {
             || (characters[index] == '#' && next.is_some_and(|next| next.is_ascii_digit()))
             || (matches!(characters[index], '!' | '&')
                 && next.is_some_and(|next| next.is_ascii_digit()))
-            || (!after_word
-                && (rest.starts_with("gh-") || rest.starts_with("gl-"))
+            || ((rest.starts_with("gl-") || (!after_word && rest.starts_with("gh-")))
                 && rest[3..].starts_with(|first: char| first.is_ascii_digit()))
-            || rest.starts_with("[label:")
+            || BRACKETED_KINDS
+                .iter()
+                .any(|kind| rest.starts_with(&format!("[{kind}:")))
             || issue_path
     })
 }
@@ -1089,9 +1104,9 @@ fn bang_ampersand_and_gl_references_are_broken_wherever_they_stand() {
         ),
         (
             "AGL-1 GL-x GL- !x & ! &",
-            "AGL-1 GL-x GL- !x & ! &",
-            "AGL-1 GL-x GL- !x & ! &",
-            "AGL-1 GL-x GL- !x & ! &",
+            "AGL- 1 GL-x GL- !x & ! &",
+            "AGL- 1 GL-x GL- !x & ! &",
+            "AGL- 1 GL-x GL- !x & ! &",
         ),
         ("(GL-5)[!6]", "(GL- 5)[! 6]", "(GL- 5)[! 6]", "(GL- 5)[! 6]"),
     ];
@@ -1153,6 +1168,63 @@ fn label_references_are_broken_in_any_case_and_through_escapes() {
             "[labels:x] [label x] label:x [lab]",
             "[labels:x] [label x] label:x [lab]",
             "[labels:x] [label x] label:x [lab]",
+        ),
+    ];
+
+    // Act, Assert
+    assert_rule(&cases);
+}
+
+#[test]
+fn bracketed_gitlab_references_are_broken_in_any_case_and_through_escapes() {
+    // Arrange: every kind, so a forge links no issue, work item, or epic and
+    // a closing keyword closes none, and text that names no kind.
+    let cases: [RuleCase; 4] = [
+        (
+            "Closes [issue:1] [WORK_ITEM:2] \\[Epic:3]",
+            "Closes [ issue:1] [ WORK_ITEM:2] \\[ Epic:3]",
+            "Closes [ issue:1] [ WORK_ITEM:2] \\[ Epic:3]",
+            "Closes [ issue:1] [ WORK_ITEM:2] \\[ Epic:3]",
+        ),
+        (
+            "[cadence:4] [vulnerability:5] [feature_flag:6] [contact:a@b.c] [wiki_page:Home]",
+            "[ cadence:4] [ vulnerability:5] [ feature_flag:6] [ contact:a@ b.c] [ wiki_page:Home]",
+            "[ cadence:4] [ vulnerability:5] [ feature_flag:6] [ contact:a@ b.c] [ wiki_page:Home]",
+            "[ cadence:4] [ vulnerability:5] [ feature_flag:6] [ contact:a@ b.c] [ wiki_page:Home]",
+        ),
+        (
+            "[[issue:7]]",
+            "[[ issue:7]]",
+            "[[ issue:7]]",
+            "[[ issue:7]]",
+        ),
+        (
+            "[issues:8] [issue 9] issue:10 [work_items:11] [note:12]",
+            "[issues:8] [issue 9] issue:10 [work_items:11] [note:12]",
+            "[issues:8] [issue 9] issue:10 [work_items:11] [note:12]",
+            "[issues:8] [issue 9] issue:10 [work_items:11] [note:12]",
+        ),
+    ];
+
+    // Act, Assert
+    assert_rule(&cases);
+}
+
+#[test]
+fn gitlab_incident_links_lose_their_scheme_and_their_number_is_set_off() {
+    // Arrange
+    let cases: [RuleCase; 2] = [
+        (
+            "https://gitlab.com/g/p/-/issues/incident/1 and /issues/incident/2",
+            "gitlab.com/g/p/-/issues/incident/ 1 and /issues/incident/ 2",
+            "gitlab.com/g/p/-/issues/incident/ 1 and /issues/incident/ 2",
+            "gitlab.com/g/p/-/issues/incident/ 1 and /issues/incident/ 2",
+        ),
+        (
+            "https://gitlab.com/g/p/-/issues/incident/new",
+            "https://gitlab.com/g/p/-/issues/incident/new",
+            "https://gitlab.com/g/p/-/issues/incident/new",
+            "https://gitlab.com/g/p/-/issues/incident/new",
         ),
     ];
 

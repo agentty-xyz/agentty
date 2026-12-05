@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,6 +44,16 @@ impl Role {
             .into_iter()
             .find(|role| role.code() == code)
             .ok_or_else(|| format!("Unknown role `{code}`"))
+    }
+
+    /// The channels a text is read through on GitLab, before the merge and
+    /// after it.
+    pub(super) fn gitlab_channels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Title => ("mr_title", "squash_subject"),
+            Self::Body => ("mr_body", "squash_message"),
+            Self::Commit => ("commit_message", "commit_message"),
+        }
     }
 
     /// How the pull request is merged.
@@ -109,11 +120,7 @@ impl State {
     /// # Errors
     /// Returns an error when the file exists and cannot be read or parsed.
     pub(super) fn load(path: &Path) -> Result<Self, String> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-
-        serde_json::from_str(&fs::read_to_string(path).map_err(error_text)?).map_err(error_text)
+        read_state(path)
     }
 
     /// Writes the state next to `path` and renames it over, so an interrupted
@@ -122,12 +129,36 @@ impl State {
     /// # Errors
     /// Returns an error when the file cannot be written.
     pub(super) fn save(&self, path: &Path) -> Result<(), String> {
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, serde_json::to_string(self).map_err(error_text)?)
-            .map_err(error_text)?;
-
-        fs::rename(&temporary, path).map_err(error_text)
+        write_state(self, path)
     }
+}
+
+/// Reads a state file; a missing one is an empty state.
+///
+/// # Errors
+/// Returns an error when the file exists and cannot be read or parsed.
+pub(super) fn read_state<Saved: DeserializeOwned + Default>(path: &Path) -> Result<Saved, String> {
+    if !path.exists() {
+        return Ok(Saved::default());
+    }
+
+    serde_json::from_str(&fs::read_to_string(path).map_err(error_text)?).map_err(error_text)
+}
+
+/// Writes a state next to `path` and renames it over, so an interrupted write
+/// never leaves half a file.
+///
+/// # Errors
+/// Returns an error when the file cannot be written.
+pub(super) fn write_state<Saved: Serialize>(state: &Saved, path: &Path) -> Result<(), String> {
+    let temporary = path.with_extension("json.tmp");
+    fs::write(
+        &temporary,
+        serde_json::to_string(state).map_err(error_text)?,
+    )
+    .map_err(error_text)?;
+
+    fs::rename(&temporary, path).map_err(error_text)
 }
 
 /// One pull request of a case, in one variant and one role, and how far its

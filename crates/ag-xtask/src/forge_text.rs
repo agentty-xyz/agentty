@@ -8,11 +8,13 @@
 //! API path, or a process. Processes receive their arguments one by one, never
 //! through a shell.
 
+mod checkout;
 mod classify;
 mod collect;
 mod confine;
 mod corpus;
 mod github;
+mod gitlab;
 mod host;
 mod html;
 mod observation;

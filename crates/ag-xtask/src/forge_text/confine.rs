@@ -5,23 +5,36 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::validation::error_text;
 
-/// A GitHub repository, `owner/name`, with names no API path can be built
-/// wrongly from.
+/// A repository, `owner/name`, with names no API path can be built wrongly
+/// from.
 pub(super) struct Repository {
     name: String,
     owner: String,
 }
 
 impl Repository {
-    /// Parses `owner/name`.
+    /// Parses `owner/name` of a GitHub repository.
     ///
     /// # Errors
     /// Returns an error unless both parts are non-empty GitHub names.
     pub(super) fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_with(text, &['-'])
+    }
+
+    /// Parses `owner/name` of a GitLab project, whose namespace may hold
+    /// underscores and dots.
+    ///
+    /// # Errors
+    /// Returns an error unless both parts are non-empty plain names.
+    pub(super) fn parse_gitlab(text: &str) -> Result<Self, String> {
+        Self::parse_with(text, &['-', '_', '.'])
+    }
+
+    fn parse_with(text: &str, owner_extras: &[char]) -> Result<Self, String> {
         let (owner, name) = text
             .split_once('/')
             .ok_or_else(|| format!("Repository `{text}` must be `owner/name`"))?;
-        word("repository owner", owner, &['-'])?;
+        word("repository owner", owner, owner_extras)?;
         word("repository name", name, &['-', '_', '.'])?;
 
         Ok(Self {

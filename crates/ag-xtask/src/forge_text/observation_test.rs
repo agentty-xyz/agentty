@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::forge_text::corpus::{Cleaned, Corpus};
-use crate::forge_text::observation::{Effects, render};
-use crate::forge_text::state::{Record, Role};
+use crate::forge_text::observation::{Effects, Extras, GITLAB_CHANNELS, render, render_gitlab};
+use crate::forge_text::state::{Record, Role, Variant};
 
 const TRACKED: &str =
     include_str!("../../../ag-session/tests/contract/forge_text/observed/github.json");
@@ -80,6 +80,114 @@ fn characters_outside_ascii_are_escaped_with_surrogate_pairs()
     assert!(text.contains("a\\u200bb\\ud83d\\ude00"));
     let delete = render(&corpus("a\u{7f}")?, &standin(), "d", &Effects::default())?;
     assert!(delete.contains("a\\u007f"));
+
+    Ok(())
+}
+
+#[test]
+fn a_gitlab_document_names_its_channels_and_carries_facts_and_versions()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut effects = Effects::default();
+    effects.add_for("one", "control", "mr_body", ["mention", "link"]);
+    effects.add_for("one", "control", "mr_body", ["link"]);
+    let extras = Extras {
+        facts: BTreeMap::from([
+            ("a_fact".to_string(), serde_json::json!(true)),
+            ("a_number".to_string(), serde_json::json!(3)),
+        ]),
+        versions: BTreeMap::from([("glab".to_string(), "1.2.3".to_string())]),
+    };
+
+    // Act
+    let text = render_gitlab(
+        &corpus("@o--o")?,
+        &standin(),
+        "2026-01-02",
+        &effects,
+        &extras,
+    )?;
+    let document: Value = serde_json::from_str(&text)?;
+
+    // Assert
+    assert!(text.ends_with("}\n"));
+    assert_eq!(document["forge"], "gitlab");
+    assert_eq!(document["checked"], "2026-01-02");
+    assert_eq!(
+        document["cases"]["one"]["control"]["mr_body"],
+        serde_json::json!(["link", "mention"])
+    );
+    let channels: Vec<_> = document["cases"]["one"]["cleaned"]
+        .as_object()
+        .map_or_else(Vec::new, |map| map.keys().cloned().collect());
+    assert_eq!(
+        channels,
+        [
+            "mr_title",
+            "mr_body",
+            "squash_subject",
+            "squash_message",
+            "commit_message"
+        ]
+    );
+    assert_eq!(document["facts"]["a_fact"], true);
+    assert_eq!(document["facts"]["a_number"], 3);
+    assert_eq!(document["versions"]["glab"], "1.2.3");
+    assert_eq!(GITLAB_CHANNELS.len(), 5);
+
+    Ok(())
+}
+
+#[test]
+fn a_github_document_has_neither_facts_nor_versions() -> Result<(), Box<dyn std::error::Error>> {
+    // Act
+    let text = render(&corpus("x")?, &standin(), "d", &Effects::default())?;
+    let document: Value = serde_json::from_str(&text)?;
+
+    // Assert
+    assert!(document.get("facts").is_none());
+    assert!(document.get("versions").is_none());
+
+    Ok(())
+}
+
+#[test]
+fn effects_read_back_by_case_variant_and_channel() {
+    // Arrange
+    let mut effects = Effects::default();
+    effects.add_for("one", "cleaned", "mr_title", ["image"]);
+
+    // Assert
+    assert_eq!(effects.of("one", Variant::Cleaned, "mr_title"), ["image"]);
+    assert_eq!(
+        effects.of("one", Variant::Control, "mr_title"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        effects.of("two", Variant::Cleaned, "mr_title"),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn a_gitlab_case_without_cleaned_text_is_an_error() -> Result<(), serde_json::Error> {
+    // Arrange
+    let extras = Extras {
+        facts: BTreeMap::new(),
+        versions: BTreeMap::new(),
+    };
+
+    // Act
+    let result = render_gitlab(
+        &corpus("x")?,
+        &BTreeMap::new(),
+        "d",
+        &Effects::default(),
+        &extras,
+    );
+
+    // Assert
+    assert!(result.is_err());
 
     Ok(())
 }

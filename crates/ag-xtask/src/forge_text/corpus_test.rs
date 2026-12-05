@@ -58,3 +58,63 @@ fn cleaned_texts_load_with_missing_channels_as_none() -> Result<(), Box<dyn std:
 
     Ok(())
 }
+
+fn forge_corpus() -> Result<Corpus, serde_json::Error> {
+    serde_json::from_value(serde_json::json!({
+        "owner": "so--o",
+        "repo": "sr--r",
+        "cases": [
+            { "id": "everywhere", "category": "mention", "text": "a" },
+            { "id": "github_only", "category": "mention", "text": "b", "forges": ["github"] },
+            { "id": "gitlab_only", "category": "mention", "text": "c", "forges": ["gitlab"] },
+            { "id": "both", "category": "mention", "text": "d", "forges": ["github", "gitlab"] },
+            { "id": "none", "category": "mention", "text": "e", "forges": [] },
+        ],
+    }))
+}
+
+#[test]
+fn a_forge_keeps_the_cases_that_run_on_it() -> Result<(), serde_json::Error> {
+    // Arrange
+    let ids = |corpus: Corpus| {
+        corpus
+            .cases
+            .into_iter()
+            .map(|case| case.id)
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let github = ids(forge_corpus()?.for_forge("github"));
+    let gitlab = ids(forge_corpus()?.for_forge("gitlab"));
+
+    // Assert
+    assert_eq!(github, ["everywhere", "github_only", "both"]);
+    assert_eq!(gitlab, ["everywhere", "gitlab_only", "both"]);
+
+    Ok(())
+}
+
+#[test]
+fn control_texts_are_the_raw_text_with_the_title_on_one_line() -> Result<(), serde_json::Error> {
+    // Arrange
+    let corpus: Corpus = serde_json::from_value(serde_json::json!({
+        "owner": "so--o",
+        "repo": "sr--r",
+        "cases": [
+            { "id": "multi", "category": "mention", "text": "@so--o\nin  sr--r\u{1f}done\t " },
+        ],
+    }))?;
+
+    // Act
+    let texts = corpus.control_texts(&corpus.cases[0], "me", "mine");
+
+    // Assert
+    let raw = "@me\nin  mine\u{1f}done\t ";
+    assert_eq!(texts["commit_message"].as_deref(), Some(raw));
+    assert_eq!(texts["pr_body"].as_deref(), Some(raw));
+    assert_eq!(texts["pr_title"].as_deref(), Some("@me in mine done"));
+    assert_eq!(texts.len(), 3);
+
+    Ok(())
+}
