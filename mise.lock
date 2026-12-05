@@ -194,9 +194,12 @@ url = "https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.51
 url_api = "https://api.github.com/repos/obi1kenobi/cargo-semver-checks/releases/assets/608677271"
 
 [[tools."github:rustsec/rustsec"]]
-version = "cargo-audit/v0.23.0"
+version = "0.23.0"
 backend = "github:rustsec/rustsec"
-specifiers = ["cargo-audit/v0.23.0"]
+specifiers = ["0.23.0"]
+
+[tools."github:rustsec/rustsec".options]
+version_prefix = "cargo-audit/v"
 
 [tools."github:rustsec/rustsec"."platforms.linux-arm64"]
 checksum = "sha256:00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8"

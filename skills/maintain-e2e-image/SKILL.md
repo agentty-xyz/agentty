@@ -20,7 +20,9 @@ versions, URLs, and checksums for each platform. To change one, edit `mise.toml`
 `mise lock`, and publish a new image; the Containerfile's `ARG`s stay as they are. Raise
 the `mise` `ARG`s only with a release that satisfies `min_version` in `mise.toml`: take
 the checksums from the release's `SHASUMS256.txt`. `rustup`, `ttyd`, `vhs`, and the
-nightly stay pinned in the Containerfile because `mise.toml` does not pin them.
+nightly stay pinned in the Containerfile because `mise.toml` does not pin them. Renovate
+does not read the Containerfile: every pin in it carries per-architecture checksums that
+no tool can derive from a new version, so a maintainer moves them.
 
 The build context is the repository root, not `container/`, so the Containerfile can
 copy `mise.toml` and `mise.lock`; `.containerignore` leaves only those two files in the

@@ -1,9 +1,9 @@
 //! Version pins of the actions that the generated release workflow uses.
 //!
-//! Dependabot updates `uses: <action>@<ref> # <version>` lines in the
-//! committed workflow, so generation reuses the pin it finds there for each
-//! action and falls back to a default pin only for an action the file does
-//! not use yet.
+//! A dependency update tool such as Renovate updates `uses: <action>@<ref> #
+//! <version>` lines in the committed workflow, so generation reuses the pin it
+//! finds there for each action and falls back to a default pin only for an
+//! action the file does not use yet.
 
 /// Default pin of each action: its name, commit, and version comment.
 const DEFAULT_PINS: [(&str, &str, &str); 5] = [

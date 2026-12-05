@@ -1,0 +1,160 @@
+// Renovate keeps dependencies and pinned tools current. Routine updates are weekly,
+// wait until their release is a week old, and are grouped; security fixes use
+// Renovate's `vulnerabilityAlerts` defaults instead: no schedule, no wait, one pull
+// request each. Validate this file with
+// `prek run renovate-config-validator --files .github/renovate.json5`.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    // New action references are pinned to a commit with a `# <version>` comment.
+    "helpers:pinGitHubActionDigests",
+    // Pull-request titles follow the repository's plain imperative style.
+    ":semanticCommitsDisabled",
+  ],
+  timezone: "UTC",
+  schedule: ["before 6am on monday"],
+  minimumReleaseAge: "7 days",
+  // Hold a branch until its release is old enough, instead of opening it early.
+  internalChecksFilter: "strict",
+  prHourlyLimit: 0,
+  prConcurrentLimit: 10,
+  // Pull requests go to the owners in `.github/CODEOWNERS`, as Dependabot's did.
+  assigneesFromCodeOwners: true,
+  // Only what the repository pins itself: the Cargo workspace, the Actions, the hook
+  // catalog, the Rust toolchain, and the `mise` tools, including the `mise` version
+  // that `jdx/mise-action` installs. The Containerfile, the published E2E image, the
+  // runner images, and the Node.js versions of the generated release workflow are
+  // updated by hand.
+  enabledManagers: [
+    "cargo",
+    "github-actions",
+    "pre-commit",
+    "rust-toolchain",
+    "mise",
+  ],
+  "pre-commit": { enabled: true },
+  packageRules: [
+    {
+      description: "Runner images are not updated",
+      matchManagers: ["github-actions"],
+      matchDatasources: ["github-runners"],
+      enabled: false,
+    },
+    {
+      // The E2E image is published by a maintainer, who moves its digest together with
+      // the re-recorded features (`skills/maintain-e2e-image/SKILL.md`).
+      description: "Container images are not updated",
+      matchManagers: ["github-actions"],
+      matchDatasources: ["docker"],
+      enabled: false,
+    },
+    {
+      description: "Node.js versions are not updated",
+      matchManagers: ["github-actions"],
+      matchDepNames: ["node"],
+      enabled: false,
+    },
+    {
+      description: "Rust crates",
+      matchManagers: ["cargo"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "Rust crates",
+    },
+    {
+      description: "Rust crates, breaking releases",
+      matchManagers: ["cargo"],
+      matchUpdateTypes: ["major"],
+      groupName: "Rust crates (major)",
+    },
+    {
+      description: "GitHub Actions",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["minor", "patch", "digest", "pin", "pinDigest"],
+      groupName: "GitHub Actions",
+    },
+    {
+      description: "GitHub Actions, breaking releases",
+      matchManagers: ["github-actions"],
+      matchUpdateTypes: ["major"],
+      groupName: "GitHub Actions (major)",
+    },
+    {
+      description: "Hook catalog",
+      matchManagers: ["pre-commit"],
+      groupName: "Hook catalog",
+    },
+    {
+      // A `cargo-semver-checks` or `cargo-public-api` release supports a range of
+      // rustdoc JSON formats that the pinned nightly produces, so they move together.
+      description: "Pinned nightly and the rustdoc JSON tools",
+      matchDepNames: [
+        "github:obi1kenobi/cargo-semver-checks",
+        "cargo:cargo-public-api",
+      ],
+      groupName: "Nightly and rustdoc JSON tools",
+    },
+    {
+      description: "Pinned nightly",
+      matchManagers: ["rust-toolchain"],
+      groupName: "Nightly and rustdoc JSON tools",
+    },
+    {
+      description: "Contributor and CI tools pinned in `mise.toml`",
+      matchManagers: ["mise"],
+      matchUpdateTypes: ["minor", "patch"],
+      matchDepNames: [
+        "!github:obi1kenobi/cargo-semver-checks",
+        "!cargo:cargo-public-api",
+      ],
+      groupName: "mise tools",
+    },
+    {
+      description: "Contributor and CI tools pinned in `mise.toml`, breaking releases",
+      matchManagers: ["mise"],
+      matchUpdateTypes: ["major"],
+      matchDepNames: [
+        "!github:obi1kenobi/cargo-semver-checks",
+        "!cargo:cargo-public-api",
+      ],
+      groupName: "mise tools (major)",
+    },
+    {
+      // `jdx/mise-action` installs the `mise` release its `version` input names, and
+      // verifies it against the release's signed attestation. `min_version` in
+      // `mise.toml` is raised by hand, only when a newer mise feature is needed.
+      description: "The `mise` binary the workflows install",
+      matchManagers: ["github-actions"],
+      matchDepNames: ["jdx/mise"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "mise tools",
+    },
+    {
+      // The `github:` backend lists release tags with their leading `v`, while
+      // `mise.toml` pins the bare version.
+      description: "`mise` tools released from GitHub tags",
+      matchManagers: ["mise"],
+      matchDepNames: ["/^github:/"],
+      extractVersion: "^v?(?<version>.+)$",
+    },
+    {
+      // The aqua registry names a release `cargo-nextest-0.9.152`, and the same
+      // repository tags its other crates and prereleases: keep only the stable ones.
+      description: "`cargo-nextest` tags",
+      matchManagers: ["mise"],
+      matchDepNames: ["aqua:nextest-rs/nextest/cargo-nextest"],
+      extractVersion: "^cargo-nextest-(?<version>\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
+      // The workspace hosts several crates and names a release after its crate, such
+      // as `cargo-audit/v0.23.0`. `mise.toml` pins the bare version with a
+      // `version_prefix`; the rule repeats what Renovate derives from it. GitHub's
+      // latest release is another crate's, so ignore it when picking the newest.
+      description: "`cargo-audit` tags",
+      matchManagers: ["mise"],
+      matchDepNames: ["github:rustsec/rustsec"],
+      extractVersion: "^cargo-audit/v(?<version>.+)$",
+      respectLatest: false,
+    },
+  ],
+}
