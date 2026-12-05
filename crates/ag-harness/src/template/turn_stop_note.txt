@@ -1,0 +1,1 @@
+[harness] The turn above {{ ending }}{{ reason }} before completing and shows only what it recorded.{% if !writes.is_empty() %} Writes with unknown outcome: {{ writes }}.{% endif %}{% if !commands.is_empty() %} Commands with unknown outcome: {{ commands }}.{% endif %}

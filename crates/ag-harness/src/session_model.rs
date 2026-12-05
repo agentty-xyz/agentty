@@ -11,26 +11,26 @@ use crate::SessionError;
 use crate::context::{CLEARED_REASONING, HistoryTurn};
 use crate::model::{ModelCapabilities, ModelMessage, ModelMetadata};
 use crate::recovery::ExecutionIdentity;
+use crate::template_text::without_final_newline;
 use crate::tool::ToolCall;
 
 /// Leads plain-text reasoning that a model of another reasoning family
 /// wrote, carried as one JSON string so the text cannot pass for harness
 /// notes or end the note early.
-const CARRIED_TEXT_HEADING: &str =
-    "[harness] Reasoning an earlier model wrote at this step (JSON string):\n";
+const CARRIED_TEXT_HEADING: &str = include_str!("template/reasoning_carried_text_heading.txt");
 
 /// Leads the summary of encrypted `Responses` reasoning, carried like
 /// [`CARRIED_TEXT_HEADING`].
 const CARRIED_SUMMARY_HEADING: &str =
-    "[harness] Summary of reasoning an earlier model wrote at this step (JSON string):\n";
+    include_str!("template/reasoning_carried_summary_heading.txt");
 
 /// Replaces encrypted reasoning without a summary.
 const OMITTED_REASONING_NOTE: &str =
-    "[harness] An earlier model reasoned at this step; that reasoning is encrypted and not shown.";
+    without_final_newline(include_str!("template/reasoning_omitted_note.txt"));
 
 /// Replaces a reasoning note the context window had no room for.
-const CLEARED_REASONING_NOTE: &str = "[harness] An earlier model reasoned at this step; that \
-                                      reasoning was cleared to fit the context window.";
+const CLEARED_REASONING_NOTE: &str =
+    without_final_newline(include_str!("template/reasoning_cleared_note.txt"));
 
 /// Most reasoning bytes one note carries, so a note stays short rather than
 /// replaying a whole reasoning trace.
@@ -38,7 +38,8 @@ const MAX_NOTE_REASONING_BYTES: usize = 1_024;
 
 /// Follows the JSON string of a note whose reasoning was cut to
 /// [`MAX_NOTE_REASONING_BYTES`].
-const CUT_REASONING_SUFFIX: &str = "\n[harness] The rest of this reasoning was cut.";
+const CUT_REASONING_SUFFIX: &str =
+    without_final_newline(include_str!("template/reasoning_cut_suffix.txt"));
 
 /// Separates a projected note from the assistant text of its tool call.
 const NOTE_SEPARATOR: &str = "\n\n";

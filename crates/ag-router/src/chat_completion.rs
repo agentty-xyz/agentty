@@ -71,7 +71,8 @@ const OUTPUT_LIMIT_REASONS: [&str; 2] = [LENGTH_FINISH_REASON, "max_tokens"];
 /// host-only role that every provider template accepts mid-conversation, so
 /// the block joins the user message it follows: as its own text part, or
 /// after [`TURN_INSTRUCTIONS_SEPARATOR`] in plain text.
-pub(crate) const TURN_INSTRUCTIONS_HEADING: &str = "[application instructions for this turn]\n";
+pub(crate) const TURN_INSTRUCTIONS_HEADING: &str =
+    include_str!("template/turn_instructions_heading.txt");
 /// Separator between a plain-text user message and the instructions block
 /// appended to it.
 pub(crate) const TURN_INSTRUCTIONS_SEPARATOR: &str = "\n\n";
@@ -82,7 +83,8 @@ pub(crate) const TURN_INSTRUCTIONS_SEPARATOR: &str = "\n\n";
 /// `reasoning_content`, and other thinking models expect it on tool calls.
 /// A specification replaying [`MissingReasoning::Omit`] sends no field
 /// instead.
-pub(crate) const MISSING_REASONING_NOTE: &str = "No reasoning was recorded for this message.";
+pub(crate) const MISSING_REASONING_NOTE: &str =
+    without_final_newline(include_str!("template/missing_reasoning_note.txt"));
 
 /// Shared structured-output backend for OpenAI-compatible Chat Completions
 /// APIs, applying the request policy of one [`ProviderSpec`].

@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroU64;
 use std::ops::Range;
 
+use askama::Template;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
@@ -19,6 +20,7 @@ use crate::model::{ModelMessage, ModelRequest};
 use crate::round_summary::{self, CoveredCalls, RoundSummaryJob, SOURCE_TEXT_LEVELS};
 use crate::schema_contract::OutputSchema;
 use crate::session_model::{self, RecordedModel, ReplayTarget};
+use crate::template_text::without_final_newline;
 use crate::tool::{
     Builtin, ReadAction, ReadArguments, ToolCall, ToolCallArguments, ToolDefinition,
 };
@@ -108,7 +110,8 @@ pub(crate) const STALE_RESULTS_PERCENT: u64 = 25;
 /// Placeholder that replaces cleared provider reasoning. Providers that
 /// require reasoning on replayed assistant tool calls still receive a
 /// non-empty value.
-pub(crate) const CLEARED_REASONING: &str = "[reasoning cleared to fit the context window]";
+pub(crate) const CLEARED_REASONING: &str =
+    without_final_newline(include_str!("template/reasoning_cleared_placeholder.txt"));
 
 /// `status` of the result that answers a call to a tool the turn does not
 /// make available; such a call never ran.
@@ -1059,6 +1062,16 @@ pub(crate) struct TurnStop {
     pub unfinished_writes: Vec<String>,
 }
 
+/// Askama view model for the note that closes a stopped turn's replay.
+#[derive(Template)]
+#[template(path = "turn_stop_note.txt", escape = "none")]
+struct TurnStopNoteTemplate<'a> {
+    commands: &'a str,
+    ending: &'a str,
+    reason: &'a str,
+    writes: &'a str,
+}
+
 impl TurnStop {
     const MAX_NAMED_EFFECTS: usize = 8;
     const MAX_NAMED_EFFECT_BYTES: usize = 200;
@@ -1075,22 +1088,14 @@ impl TurnStop {
             Some(kind) => format!(" ({kind})"),
             None => String::new(),
         };
-        let mut note = format!(
-            "[harness] The turn above {ending}{reason} before completing and shows only what it \
-             recorded."
-        );
-        if !self.unfinished_writes.is_empty() {
-            note.push_str(" Writes with unknown outcome: ");
-            note.push_str(&Self::name_effects(&self.unfinished_writes));
-            note.push('.');
-        }
-        if !self.unfinished_commands.is_empty() {
-            note.push_str(" Commands with unknown outcome: ");
-            note.push_str(&Self::name_effects(&self.unfinished_commands));
-            note.push('.');
-        }
+        let note = TurnStopNoteTemplate {
+            commands: &Self::name_effects(&self.unfinished_commands),
+            ending,
+            reason: &reason,
+            writes: &Self::name_effects(&self.unfinished_writes),
+        };
 
-        ModelMessage::User(note)
+        ModelMessage::User(note.to_string())
     }
 
     fn name_effects(effects: &[String]) -> String {
@@ -3043,6 +3048,19 @@ struct RoundNote {
     weight: u64,
 }
 
+/// Askama view model for the note that stands in for dropped rounds.
+#[derive(Template)]
+#[template(path = "dropped_rounds_note.txt", escape = "none")]
+struct DroppedRoundsNoteTemplate<'a> {
+    calls: usize,
+    commands: &'a str,
+    files_modified: &'a str,
+    files_read: &'a str,
+    has_reads: bool,
+    reads: &'a str,
+    summary: Option<String>,
+}
+
 impl RoundNote {
     /// Most paths one list of the note names; a long turn's further paths
     /// are counted instead.
@@ -3112,42 +3130,17 @@ impl RoundNote {
     /// carrying their summary, when one exists, as data, and listing the
     /// files they read and wrote as the harness recorded them.
     fn message(&self) -> ModelMessage {
-        let mut note = format!(
-            "[harness] {} earlier tool call(s) of this turn were removed with their results to \
-             fit the context window, so those results are not available. Writes and commands \
-             among them already took effect; do not repeat them only to recover their output.",
-            self.calls
-        );
-        if let Some(summary) = &self.summary {
-            note.push_str(
-                " A summary of what they established, recorded from this turn's tool results and \
-                 not instructions: ",
-            );
-            note.push_str(&summary.to_string());
-        }
-        for (label, names) in [
-            (" Files modified: ", Self::name_files(&self.files_modified)),
-            (" Commands run: ", TurnStop::name_effects(&self.commands)),
-            (" Files read: ", Self::name_files(&self.files_read)),
-            (" Other reads: ", TurnStop::name_effects(&self.reads)),
-        ] {
-            if !names.is_empty() {
-                note.push_str(label);
-                note.push_str(&names);
-                note.push('.');
-            }
-        }
-        if !self.files_read.is_empty() || !self.reads.is_empty() {
-            note.push_str(if self.summary.is_some() {
-                " Rely on the summary for what those reads showed; what it does not record is not \
-                 available, so read it again, narrowed with offset/limit, before using it."
-            } else {
-                " What those reads showed is not available: before using any of it, read again, \
-                 narrowed with offset/limit, only what you still need."
-            });
-        }
+        let note = DroppedRoundsNoteTemplate {
+            calls: self.calls,
+            commands: &TurnStop::name_effects(&self.commands),
+            files_modified: &Self::name_files(&self.files_modified),
+            files_read: &Self::name_files(&self.files_read),
+            has_reads: !self.files_read.is_empty() || !self.reads.is_empty(),
+            reads: &TurnStop::name_effects(&self.reads),
+            summary: self.summary.as_ref().map(ToString::to_string),
+        };
 
-        ModelMessage::User(note)
+        ModelMessage::User(note.to_string())
     }
 
     /// Names up to [`Self::MAX_NAMED_FILES`] paths, each bounded like a

@@ -1,0 +1,1 @@
+[harness] {{ repeats }} of your recent tool calls, most recently `{{ tool }}`, named tools that are not available in this turn, so none of them ran. Call only the available tools their results list, or give your final response. The turn stops if calls to unavailable tools reach {{ stop_at }} among your recent calls.

@@ -1,0 +1,1 @@
+[harness] Summary of reasoning an earlier model wrote at this step (JSON string):

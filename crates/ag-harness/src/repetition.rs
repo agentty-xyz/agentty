@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
+use askama::Template;
+
 use crate::tool::ToolCall;
 
 /// Recent handled calls of a turn among which identical calls are counted.
@@ -285,37 +287,56 @@ pub(crate) fn result_digest(content: &str) -> u64 {
 /// Renders the request-only feedback that asks the model to stop repeating
 /// `tool` after `repeats` identical calls.
 pub(crate) fn repetition_feedback(tool: &str, repeats: usize) -> String {
-    format!(
-        "[harness] You have called `{tool}` {repeats} times among your recent tool calls with the \
-         same arguments, and it returned the same result each time. Repeating it will not return \
-         anything new. Use the results you already have, try a different approach, or give your \
-         final response. The turn stops if the same call reaches {REPETITION_STOP_AT} repeats."
-    )
+    RepetitionFeedbackTemplate {
+        repeats,
+        stop_at: REPETITION_STOP_AT,
+        tool,
+    }
+    .to_string()
+}
+
+/// Askama view model for [`repetition_feedback`].
+#[derive(Template)]
+#[template(path = "repetition_feedback.txt", escape = "none")]
+struct RepetitionFeedbackTemplate<'a> {
+    repeats: usize,
+    stop_at: usize,
+    tool: &'a str,
 }
 
 /// Renders the request-only feedback that asks the model to stop calling
 /// unavailable tools after `repeats` such calls, the latest to `tool`.
 pub(crate) fn unavailable_repetition_feedback(tool: &str, repeats: usize) -> String {
-    format!(
-        "[harness] {repeats} of your recent tool calls, most recently `{tool}`, named tools that \
-         are not available in this turn, so none of them ran. Call only the available tools their \
-         results list, or give your final response. The turn stops if calls to unavailable tools \
-         reach {REPETITION_STOP_AT} among your recent calls."
-    )
+    UnavailableRepetitionFeedbackTemplate {
+        repeats,
+        stop_at: REPETITION_STOP_AT,
+        tool,
+    }
+    .to_string()
+}
+
+/// Askama view model for [`unavailable_repetition_feedback`].
+#[derive(Template)]
+#[template(path = "unavailable_repetition_feedback.txt", escape = "none")]
+struct UnavailableRepetitionFeedbackTemplate<'a> {
+    repeats: usize,
+    stop_at: usize,
+    tool: &'a str,
 }
 
 /// Renders the request-only feedback that tells the model to stop fetching
 /// results the context window cannot keep, after `fetches` fetches of one
 /// identical `tool` result.
 pub(crate) fn refetch_feedback(tool: &str, fetches: usize) -> String {
-    format!(
-        "[harness] You have called `{tool}` with the same arguments {fetches} times in this turn \
-         and it returned the same result each time, because every earlier copy had to be removed \
-         to fit the context window. These results cannot all be kept, so fetching them again only \
-         removes them again. Work from the notes and results you still have, read only the narrow \
-         line ranges or specific searches you still need, and give your final response with what \
-         you know. The turn stops if this continues."
-    )
+    RefetchFeedbackTemplate { fetches, tool }.to_string()
+}
+
+/// Askama view model for [`refetch_feedback`].
+#[derive(Template)]
+#[template(path = "refetch_feedback.txt", escape = "none")]
+struct RefetchFeedbackTemplate<'a> {
+    fetches: usize,
+    tool: &'a str,
 }
 
 #[cfg(test)]

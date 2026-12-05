@@ -1,14 +1,14 @@
 # ag-evaluation
 
-Records, fingerprints, claim-aware phrase grading, and baseline comparison for live
-prompt evaluations. Agentty's `prompt_evaluation` uses it, and so can any program that
-embeds `ag-harness` to evaluate its own prompts.
+Records, fingerprints, claim-aware phrase grading, baseline comparison, and the
+instruction inventory check for live prompt evaluations. Agentty's `prompt_evaluation`
+uses it, and so can any program that embeds `ag-harness` to evaluate its own prompts.
 
 ## Boundaries
 
 - Keep the crate free of Agentty types, model calls, and async runtimes. Callers run the
-  cases and grade the answers; the crate only grades phrases, stores records, and
-  compares runs.
+  cases and grade the answers; the crate only grades phrases, stores records, compares
+  runs, and checks an inventory against instructions the caller discovered.
 - Treat the stored record as a file format: results are committed under
   `evaluations/results/` and read back as a baseline. Add a field as optional and
   defaulted so older files still load, and never reuse or retype a field.

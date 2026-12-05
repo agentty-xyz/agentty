@@ -1,0 +1,1 @@
+[harness] Your previous final response was rejected ({{ diagnostic }}). Respond with only a single JSON value that matches the output schema, with no prose or Markdown around it.

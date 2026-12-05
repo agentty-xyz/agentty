@@ -35,6 +35,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/prompt_inventory.rs"]
+mod prompt_inventory;
 #[path = "support/sleep_fixture.rs"]
 mod sleep_fixture;
 
@@ -4754,5 +4756,164 @@ async fn switching_models_replays_foreign_reasoning_as_a_quoted_note_through_the
         !bodies[2]
             .to_string()
             .contains("[harness] Reasoning an earlier model")
+    );
+}
+
+/// Returns the repository root, two directories above this package.
+fn repository_root() -> std::io::Result<std::path::PathBuf> {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+}
+
+#[test]
+fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
+    // Arrange
+    let root = repository_root().expect("repository root");
+    let text = std::fs::read_to_string(root.join("evaluations/inventory.toml"))
+        .expect("evaluations/inventory.toml");
+    let inventory = ag_evaluation::inventory::parse(&text).expect("a valid inventory");
+    let discovered = prompt_inventory::discover(&root).expect("instruction files");
+    let mut cases = cases();
+    cases.extend(bash_cases());
+    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
+
+    // Act
+    let report = ag_evaluation::inventory::check(&inventory, &discovered, &names);
+
+    // Assert
+    assert_eq!(
+        report.problems,
+        Vec::<String>::new(),
+        "fix evaluations/inventory.toml; {} of its {} instructions still have no case",
+        report.pending,
+        inventory.entries.len()
+    );
+}
+
+#[test]
+fn no_note_to_a_model_is_written_inline_in_rust_code() {
+    // Arrange
+    let root = repository_root().expect("repository root");
+
+    // Act
+    let inline = prompt_inventory::inline_notes(&root).expect("Rust sources");
+
+    // Assert
+    assert_eq!(
+        inline,
+        Vec::<String>::new(),
+        "move these notes into `template` files so the inventory covers them"
+    );
+}
+
+#[test]
+fn discovery_finds_each_kind_of_instruction_and_skips_the_rest() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    let instructions = [
+        "AGENTS.md",
+        "crates/ag-protocol/src/template/policy.md",
+        "crates/agentty/src/app/template/title.txt",
+        "crates/agentty/src/app/template/nested/more.md",
+        "crates/ag-session/src/agents/planner/agent.md",
+        "crates/ag-harness/src/harness_test/builtin_definitions.json",
+        "skills/validate/SKILL.md",
+        "crates/ag-protocol/AGENTS.md",
+    ];
+    let others = [
+        "README.md",
+        "crates/ag-release/src/template/release_note.md.j2",
+        "crates/ag-protocol/src/lib.rs",
+        "crates/ag-session/src/agents/planner/notes.md",
+        "skills/validate/references/more.md",
+        "crates/ag-protocol/template/outside_src.md",
+        "ignored/AGENTS.md",
+        ".hidden/AGENTS.md",
+    ];
+    for relative in instructions.iter().chain(&others) {
+        let path = root.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, relative).expect("file");
+    }
+    std::fs::write(root.path().join(".gitignore"), "ignored/\n").expect("ignore file");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        root.path().join("skills/validate"),
+        root.path().join("skills/linked"),
+    )
+    .expect("symlink");
+
+    // Act
+    let found = prompt_inventory::discover(root.path()).expect("instruction files");
+
+    // Assert
+    let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
+    let mut expected = instructions.to_vec();
+    expected.sort_unstable();
+    assert_eq!(sources, expected);
+    assert_eq!(
+        found[0].sha256,
+        ag_evaluation::inventory::digest(b"AGENTS.md")
+    );
+}
+
+#[test]
+fn inline_note_detection_reads_production_sources_only() {
+    // Arrange
+    let root = tempfile::tempdir().expect("temporary directory");
+    let sources = [
+        (
+            "crates/ag-harness/src/note.rs",
+            "const A: &str = \"[harness] x\";",
+        ),
+        (
+            "crates/ag-harness/src/cut.rs",
+            "const A: &str = \"\\n\\n[harness] x\";",
+        ),
+        (
+            "crates/ag-harness/src/joined.rs",
+            "let a = format!(\"{x} [harness] y\");",
+        ),
+        (
+            "crates/ag-router/src/head.rs",
+            "const A: &str = \"[application instructions\";",
+        ),
+        (
+            "crates/ag-harness/src/note_test.rs",
+            "const A: &str = \"[harness] x\";",
+        ),
+        (
+            "crates/ag-harness/src/harness_test/note.rs",
+            "const A: &str = \"[harness] x\";",
+        ),
+        (
+            "crates/ag-harness/tests/note.rs",
+            "const A: &str = \"[harness] x\";",
+        ),
+        (
+            "crates/ag-harness/src/doc.rs",
+            "/// A `[harness]` note.\nconst A: &str = \"x\";",
+        ),
+        ("crates/ag-harness/src/template/note.txt", "\"[harness] x"),
+    ];
+    for (relative, text) in sources {
+        let path = root.path().join(relative);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+        std::fs::write(path, text).expect("file");
+    }
+
+    // Act
+    let inline = prompt_inventory::inline_notes(root.path()).expect("Rust sources");
+
+    // Assert
+    assert_eq!(
+        inline,
+        [
+            "crates/ag-harness/src/cut.rs",
+            "crates/ag-harness/src/joined.rs",
+            "crates/ag-harness/src/note.rs",
+            "crates/ag-router/src/head.rs",
+        ]
     );
 }

@@ -50,7 +50,8 @@ pub(crate) static ROUND_SUMMARY_INSTRUCTIONS: LazyLock<String> = LazyLock::new(|
 
 /// Leading bytes of the instruction that continues a turn's last request
 /// to ask for a summary of its earlier rounds.
-pub(crate) const CONTINUED_SUMMARY_PREFIX: &str = "[harness] Context summary request";
+pub(crate) const CONTINUED_SUMMARY_PREFIX: &str =
+    without_final_newline(include_str!("template/continued_summary_prefix.txt"));
 
 /// Longest text, in bytes, one rendered message keeps at each successively
 /// tighter level tried until the summary request fits the context budget;
