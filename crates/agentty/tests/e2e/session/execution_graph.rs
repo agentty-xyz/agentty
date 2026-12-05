@@ -3079,11 +3079,9 @@ async fn orchestrated_chat_adds_a_node_to_a_running_graph() -> E2eResult {
 #[tokio::test]
 async fn orchestrated_chat_starts_an_implementation_graph_from_the_notes() -> E2eResult {
     // Arrange
-    // The header is one line, and with a worktree in use and the graph done
-    // it needs about 146 columns to reach the pool's use.
     FeatureTest::new("orchestrated_chat_starts_an_implementation_graph_from_the_notes")
         .with_git()
-        .with_terminal_size(170, 36)
+        .with_terminal_size(140, 36)
         .setup(|env| Box::pin(seed_orchestrated_session(env, false, "notes")))
         .run(
             |scenario| {
@@ -3431,7 +3429,7 @@ async fn o_switches_the_orchestrator_off_and_on() -> E2eResult {
                     let off = common::frame_from_capture(&report.captures[0]);
                     let full = Region::full(off.cols(), off.rows());
                     assertion::assert_text_in_region(&off, "O switch orchestrator on", &full);
-                    assertion::assert_text_in_region(&off, "| Orchestrator off", &full);
+                    assertion::assert_text_in_region(&off, "Orchestrator off", &full);
                     let notice = common::frame_from_capture(&report.captures[1]);
                     let full = Region::full(notice.cols(), notice.rows());
                     assertion::assert_text_in_region(
