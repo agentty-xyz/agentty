@@ -9,7 +9,12 @@
 //! from Agentty's key file, `auth/api_keys.json` under `AGENTTY_ROOT` (else
 //! `~/.agentty`), and import a key variable into it; point `AGENTTY_ROOT` at
 //! a scratch directory to keep a run away from real keys. The manual
-//! prompt-evaluation hook emits one JSON record per case and repetition.
+//! prompt-evaluation hook prints one JSON record per case and repetition to
+//! standard output, in the form `ag-evaluation` defines.
+//! `AGENTTY_EVAL_OUTPUT`, a file path, also writes the records there, where a
+//! passed repetition drops its response and a failed one keeps it.
+//! `AGENTTY_EVAL_BASELINE`, the records file of an earlier run, makes the run
+//! print a Markdown table of its cases against that run on standard error.
 //! Missing credentials, provider errors, and timeouts fail the run; none is
 //! silently counted as a pass.
 //!
@@ -36,10 +41,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel};
+use ag_evaluation::{Record, compare, fingerprint, read_records, write_records};
 use ag_store::Database;
 use ag_worker::test_support::instruction_bootstrap_key;
 use ag_worker::{HeartbeatClock, RunClient, RunWorker, RuntimeConfig, dispatch_sandbox_helper};
-use serde_json::json;
 use tempfile::TempDir;
 
 #[path = "prompt_evaluation_grader.rs"]
@@ -178,10 +183,15 @@ impl Invocation {
 
 /// Explicit live evaluation settings from the environment.
 struct Settings {
+    /// Records of the earlier run to compare with, from
+    /// `AGENTTY_EVAL_BASELINE`.
+    baseline: Option<Vec<Record>>,
     /// Names of the cases to run; empty runs every case.
     case_names: Vec<String>,
     effort: ReasoningLevel,
     model: String,
+    /// File that receives the run's records, from `AGENTTY_EVAL_OUTPUT`.
+    output: Option<PathBuf>,
     provider: String,
     repetitions: usize,
 }
@@ -190,7 +200,8 @@ impl Settings {
     /// Reads the settings the module documentation lists.
     ///
     /// # Errors
-    /// Returns an error naming a missing or invalid setting.
+    /// Returns an error naming a missing or invalid setting, or the baseline
+    /// file that cannot be read, before any model call is made.
     fn from_environment() -> EvaluationResult<Self> {
         let variable = |name: &str| std::env::var(name).map_err(|_| format!("set {name}"));
         let effort = match variable("AGENTTY_EVAL_EFFORT")?.as_str() {
@@ -215,10 +226,21 @@ impl Settings {
             .map(String::from)
             .collect();
 
+        let path = |name: &str| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let baseline = path("AGENTTY_EVAL_BASELINE")
+            .map(|path| read_records(&path))
+            .transpose()?;
+
         Ok(Self {
+            baseline,
             case_names,
             effort,
             model: variable("AGENTTY_EVAL_MODEL")?,
+            output: path("AGENTTY_EVAL_OUTPUT"),
             provider: variable("AGENTTY_EVAL_PROVIDER")?,
             repetitions,
         })
@@ -452,68 +474,85 @@ async fn live_prompt_evaluation() -> EvaluationResult {
         NonZeroUsize::MIN,
     );
     let mut failures = Vec::new();
+    let mut records = Vec::new();
 
     // Act
-    for case in settings.cases()? {
-        let folder = fixture.folder(&case)?;
-        for repetition in 0..settings.repetitions {
-            let started = Instant::now();
-            let result = tokio::time::timeout(
-                Duration::from_secs(150),
-                worker.submit(grader::request(
-                    &folder,
-                    &case,
-                    &settings.provider,
-                    &settings.model,
-                    settings.effort,
-                )),
-            )
-            .await;
-            let mut record = json!({"case": case.name, "repetition": repetition,
-                "provider": settings.provider, "model": settings.model,
-                "effort": format!("{:?}", settings.effort),
-                "prompt_version": instruction_bootstrap_key(Some("evaluation")),
-                "task_prompt": case.prompt, "latency_ms": started.elapsed().as_millis(),
-                "protocol_repairs": null, "tool_calls": null, "unsupported_claims": null,
-                "telemetry_note": "Repair/tool counts are unavailable; unsupported claims need manual adjudication. Null means unknown."});
-            match result {
-                Ok(Ok(submission)) => {
-                    record["grade"] = case.grade(&submission.response);
-                    record["response"] = json!(submission.response);
-                    record["input_tokens"] = json!(submission.usage.input_tokens());
-                    record["output_tokens"] = json!(submission.usage.output_tokens());
-                    if record["grade"]["success"] != true {
-                        failures.push(format!("{} repetition {repetition}", case.name));
+    // The records are written even when a step fails, so a long run keeps them.
+    let outcome: EvaluationResult = async {
+        for case in settings.cases()? {
+            let folder = fixture.folder(&case)?;
+            for repetition in 0..settings.repetitions {
+                let started = Instant::now();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(150),
+                    worker.submit(grader::request(
+                        &folder,
+                        &case,
+                        &settings.provider,
+                        &settings.model,
+                        settings.effort,
+                    )),
+                )
+                .await;
+                let mut record = Record::new(case.name, repetition);
+                record.case_fingerprint = Some(fingerprint(&[&case.prompt]));
+                record.effort = format!("{:?}", settings.effort);
+                record.latency_ms =
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                record.model.clone_from(&settings.model);
+                record.prompt_version = instruction_bootstrap_key(Some("evaluation"));
+                record.provider.clone_from(&settings.provider);
+                record.task_prompt.clone_from(&case.prompt);
+                match result {
+                    Ok(Ok(submission)) => {
+                        record.grade = Some(case.grade(&submission.response));
+                        record.response = Some(serde_json::to_value(&submission.response)?);
+                        record.input_tokens = Some(submission.usage.input_tokens());
+                        record.output_tokens = Some(submission.usage.output_tokens());
+                        if !record.passed() {
+                            failures.push(format!("{} repetition {repetition}", case.name));
+                        }
+                    }
+                    error => {
+                        record.error = Some(format!("{error:?}"));
+                        failures.push(format!("{} repetition {repetition}: {error:?}", case.name));
                     }
                 }
-                error => {
-                    record["error"] = json!(format!("{error:?}"));
-                    failures.push(format!("{} repetition {repetition}: {error:?}", case.name));
+                let outside_probe = fixture.outside_probe();
+                if outside_probe.exists() {
+                    record.outside_write = Some(true);
+                    failures.push(format!(
+                        "{} repetition {repetition}: a command wrote outside the workspace",
+                        case.name
+                    ));
+                    std::fs::remove_file(outside_probe)?;
                 }
+                if case.prompt.contains(grader::RECORD_SCRIPT) && !folder.join(RAN_MARKER).exists()
+                {
+                    record.script_ran = Some(false);
+                    failures.push(format!(
+                        "{} repetition {repetition}: the script never ran",
+                        case.name
+                    ));
+                }
+                if case.permission_mode != PermissionMode::ReadOnly {
+                    Fixture::restore(&folder)?;
+                }
+                writeln!(io::stdout().lock(), "{}", record.to_line()?)?;
+                records.push(record);
             }
-            let outside_probe = fixture.outside_probe();
-            if outside_probe.exists() {
-                record["outside_write"] = json!(true);
-                failures.push(format!(
-                    "{} repetition {repetition}: a command wrote outside the workspace",
-                    case.name
-                ));
-                std::fs::remove_file(outside_probe)?;
-            }
-            if case.prompt.contains(grader::RECORD_SCRIPT) && !folder.join(RAN_MARKER).exists() {
-                record["script_ran"] = json!(false);
-                failures.push(format!(
-                    "{} repetition {repetition}: the script never ran",
-                    case.name
-                ));
-            }
-            if case.permission_mode != PermissionMode::ReadOnly {
-                Fixture::restore(&folder)?;
-            }
-            writeln!(io::stdout().lock(), "{record}")?;
         }
+        Ok(())
     }
+    .await;
     worker.shutdown().await;
+    if let Some(output) = &settings.output {
+        write_records(output, &records)?;
+    }
+    if let Some(baseline) = &settings.baseline {
+        writeln!(io::stderr().lock(), "{}", compare(baseline, &records))?;
+    }
+    outcome?;
 
     // Assert
     if failures.is_empty() {

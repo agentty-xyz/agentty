@@ -1,0 +1,24 @@
+[package]
+name = "ag-evaluation"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+# Programs that evaluate their own prompts depend on it from this repository;
+# it has no crates.io release.
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
