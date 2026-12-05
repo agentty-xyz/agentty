@@ -221,7 +221,11 @@ fn kimi_k3_1_pro_maps_efforts_and_asks_for_json_schema_output() {
     assert!(k3_1_pro.image_input);
     assert!(k3_1_pro.replay.reasoning_text && k3_1_pro.replay.tool_result_name);
     assert!(k3_1_pro.prompt_cache_key);
-    assert_eq!(k3_1_pro.max_tokens_field, Some(MaxTokensField::MaxTokens));
+    assert_eq!(
+        k3_1_pro.max_tokens_field,
+        Some(MaxTokensField::MaxCompletionTokens)
+    );
+    assert_eq!(k3.max_tokens_field, Some(MaxTokensField::MaxTokens));
 }
 
 #[test]
