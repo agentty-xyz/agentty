@@ -4,7 +4,8 @@
 use serde_json::json;
 
 use super::{
-    GPT_5_3_CODEX, GPT_5_6_TERRA, GPT_6_1_SOL, GPT_6_ASTRA, GPT_6_LUNA, OpenAiConfig, profile,
+    GPT_5_3_CODEX, GPT_5_6_TERRA, GPT_6_1_SOL, GPT_6_2_ASTRA, GPT_6_2_SOL, GPT_6_ASTRA, GPT_6_LUNA,
+    OpenAiConfig, profile,
 };
 use crate::model::{Model, ModelClient};
 use crate::schema_contract::OutputSchema;
@@ -13,7 +14,14 @@ use crate::store_fixture::image_input;
 #[test]
 fn profiles_keep_requests_under_each_documented_input_limit() {
     // Arrange
-    let large = [GPT_6_1_SOL, GPT_6_ASTRA, GPT_6_LUNA, GPT_5_6_TERRA];
+    let large = [
+        GPT_6_2_SOL,
+        GPT_6_2_ASTRA,
+        GPT_6_1_SOL,
+        GPT_6_ASTRA,
+        GPT_6_LUNA,
+        GPT_5_6_TERRA,
+    ];
 
     // Act
     let codex = profile(GPT_5_3_CODEX).expect("GPT-5.3-Codex is cataloged");

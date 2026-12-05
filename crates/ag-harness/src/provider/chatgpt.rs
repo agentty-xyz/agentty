@@ -18,6 +18,10 @@ pub(crate) const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub const CHATGPT_AUTH_FILE_ENV: &str = "CHATGPT_AUTH_FILE";
 pub(crate) const CHATGPT_BASE_URL_ENV: &str = "CHATGPT_BASE_URL";
 
+/// GPT-6.2 Sol on a `ChatGPT` plan.
+pub const CHATGPT_GPT_6_2_SOL: &str = "gpt-6.2-sol";
+/// GPT-6.2 Astra on a `ChatGPT` plan.
+pub const CHATGPT_GPT_6_2_ASTRA: &str = "gpt-6.2-astra";
 /// GPT-6.1 Sol on a `ChatGPT` plan.
 pub const CHATGPT_GPT_6_1_SOL: &str = "gpt-6.1-sol";
 /// GPT-6.1 Terra on a `ChatGPT` plan.
@@ -42,7 +46,8 @@ const MAX_OUTPUT_TOKENS: u64 = 128_000;
 /// The Responses API renders the `json_schema` text format into the prompt.
 const ESTIMATOR: HeuristicContextEstimator =
     HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt();
-/// GPT-6.1 models: 500,000-token window, as the plan's model list reports.
+/// GPT-6.2 Sol and GPT-6.1 models: 500,000-token window, as the plan's
+/// model list reports.
 const GPT_6_1_PROFILE: ModelProfile = ModelProfile::new(500_000)
     .with_estimate_margin(MAX_OUTPUT_TOKENS, ESTIMATE_UNDER_COUNT_PERCENT)
     .with_estimator(ESTIMATOR);
@@ -121,8 +126,9 @@ pub fn is_signed_in(auth_file: &Path) -> bool {
 /// model this catalog does not list.
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
     match model {
-        CHATGPT_GPT_6_1_SOL | CHATGPT_GPT_6_1_TERRA => Some(GPT_6_1_PROFILE),
-        CHATGPT_GPT_6_ASTRA
+        CHATGPT_GPT_6_2_SOL | CHATGPT_GPT_6_1_SOL | CHATGPT_GPT_6_1_TERRA => Some(GPT_6_1_PROFILE),
+        CHATGPT_GPT_6_2_ASTRA
+        | CHATGPT_GPT_6_ASTRA
         | CHATGPT_GPT_6_SOL
         | CHATGPT_GPT_6_LUNA
         | CHATGPT_GPT_5_6_SOL

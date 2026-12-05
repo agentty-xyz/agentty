@@ -2350,6 +2350,8 @@ pub const ag_harness::provider::CHATGPT_GPT_5_6_SOL: &str
 pub const ag_harness::provider::CHATGPT_GPT_5_6_TERRA: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_1_SOL: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_1_TERRA: &str
+pub const ag_harness::provider::CHATGPT_GPT_6_2_ASTRA: &str
+pub const ag_harness::provider::CHATGPT_GPT_6_2_SOL: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_ASTRA: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_LUNA: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_SOL: &str
@@ -2364,6 +2366,8 @@ pub const ag_harness::provider::EXCHANGE_DIRECTORY_ENV: &str
 pub const ag_harness::provider::GPT_5_3_CODEX: &str
 pub const ag_harness::provider::GPT_5_6_TERRA: &str
 pub const ag_harness::provider::GPT_6_1_SOL: &str
+pub const ag_harness::provider::GPT_6_2_ASTRA: &str
+pub const ag_harness::provider::GPT_6_2_SOL: &str
 pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
 pub const ag_harness::provider::KIMI_K2_6: &str

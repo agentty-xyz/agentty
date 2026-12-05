@@ -153,7 +153,8 @@ pub(crate) use chatgpt::profile as chatgpt_profile;
 pub use chatgpt::{
     AuthFileUnavailable, CHATGPT_AUTH_FILE_ENV, CHATGPT_CREDENTIAL_FILE, CHATGPT_GPT_5_6_LUNA,
     CHATGPT_GPT_5_6_SOL, CHATGPT_GPT_5_6_TERRA, CHATGPT_GPT_6_1_SOL, CHATGPT_GPT_6_1_TERRA,
-    CHATGPT_GPT_6_ASTRA, CHATGPT_GPT_6_LUNA, CHATGPT_GPT_6_SOL,
+    CHATGPT_GPT_6_2_ASTRA, CHATGPT_GPT_6_2_SOL, CHATGPT_GPT_6_ASTRA, CHATGPT_GPT_6_LUNA,
+    CHATGPT_GPT_6_SOL,
 };
 #[cfg(feature = "providers-openai")]
 pub use chatgpt::{
@@ -192,7 +193,9 @@ pub(crate) use openai::profile as openai_profile;
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
-pub use openai::{GPT_5_3_CODEX, GPT_5_6_TERRA, GPT_6_1_SOL, GPT_6_ASTRA, GPT_6_LUNA};
+pub use openai::{
+    GPT_5_3_CODEX, GPT_5_6_TERRA, GPT_6_1_SOL, GPT_6_2_ASTRA, GPT_6_2_SOL, GPT_6_ASTRA, GPT_6_LUNA,
+};
 #[cfg(feature = "providers-compat")]
 pub use openai_compatible::OpenAiCompatibleConfig;
 #[cfg(any(
