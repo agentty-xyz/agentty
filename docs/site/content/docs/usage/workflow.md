@@ -1330,13 +1330,18 @@ sum by (agent, model) (count_over_time({service_name="agentty"} |= "agentty_turn
 ### Export Failures
 
 OTLP export never changes a session's result. Failures are shown while Agentty runs: the
-first time the collector does not accept a signal for a reason, the terminal UI adds a
-notice to its status bar, and `agentty run` prints the same line to standard error,
-leaving its standard output unchanged. Each signal and reason is shown once:
+first time the collector does not accept a signal for a reason, `agentty run` prints a
+line to standard error, leaving its standard output unchanged. Each signal and reason is
+shown once:
 
 ```text
 Telemetry: logs are not being exported (HTTP 404)
 ```
+
+The terminal UI shows one status-bar notice for all failures, grouping signals by
+reason, such as `Telemetry: logs (HTTP 404), traces (timeout) are not being exported`.
+When that does not fit beside the help hint, it shortens to a count, such as
+`Telemetry: 3 export failures`.
 
 On exit, Agentty also prints one line to standard error that names each signal, the
 reason, and how often it happened:

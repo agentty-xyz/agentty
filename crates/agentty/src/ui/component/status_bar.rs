@@ -11,11 +11,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
-use crate::domain::export_failure_notice::ExportFailureNotice;
+use crate::domain::export_failure_notice::{self, ExportFailureNotice};
 use crate::ui::{Component, help_format, style};
 
 /// Minimum columns a shortened project name keeps before it is omitted.
 const MIN_TRUNCATED_PROJECT_NAME_WIDTH: usize = 4;
+
+/// Text between the version and each status notice.
+const NOTICE_SEPARATOR: &str = " | ";
 
 /// Top status bar showing current version, update progress, availability, the
 /// centered active project name, and a right-aligned `?: help` hint.
@@ -44,8 +47,8 @@ impl StatusBar {
         }
     }
 
-    /// Sets the OTLP export failures shown after the other notices, one per
-    /// signal and reason.
+    /// Sets the OTLP export failures, one per signal and reason, shown as one
+    /// notice after the other notices.
     #[must_use]
     pub(crate) fn export_failure_notices(mut self, notices: Vec<ExportFailureNotice>) -> Self {
         self.export_failure_notices = notices;
@@ -103,6 +106,30 @@ impl StatusBar {
             )),
             Some(UpdateStatus::Failed { .. }) | None => None,
         }
+    }
+
+    /// Builds the single telemetry notice for all export failures, or `None`
+    /// when there are none.
+    ///
+    /// The grouped line is used when it fits after `used_width` columns of
+    /// earlier notices within `available_width`, which leaves room for the
+    /// help hint; otherwise the short count keeps the hint visible.
+    fn export_failure_text(&self, used_width: usize, available_width: usize) -> Option<String> {
+        if self.export_failure_notices.is_empty() {
+            return None;
+        }
+
+        let grouped = export_failure_notice::grouped_text(&self.export_failure_notices);
+        let grouped_width = used_width
+            .saturating_add(Line::raw(NOTICE_SEPARATOR).width())
+            .saturating_add(Line::raw(grouped.as_str()).width());
+        if grouped_width <= available_width {
+            return Some(grouped);
+        }
+
+        Some(export_failure_notice::short_text(
+            self.export_failure_notices.len(),
+        ))
     }
 
     /// Builds the highest-priority project-sync status text and color.
@@ -230,10 +257,14 @@ impl Component for StatusBar {
             ));
         }
 
-        for notice in &self.export_failure_notices {
-            version_spans.push(Span::raw(" | "));
+        let help_hint = help_hint_line();
+        if let Some(text) = self.export_failure_text(
+            version_spans.iter().map(Span::width).sum(),
+            usize::from(area.width).saturating_sub(help_hint.width()),
+        ) {
+            version_spans.push(Span::raw(NOTICE_SEPARATOR));
             version_spans.push(Span::styled(
-                notice.to_string(),
+                text,
                 Style::default()
                     .fg(style::palette::warning())
                     .add_modifier(Modifier::BOLD),
@@ -244,7 +275,6 @@ impl Component for StatusBar {
             .bg(style::palette::surface())
             .fg(style::palette::text());
         let status_line = Line::from(version_spans);
-        let help_hint = help_hint_line();
         let status_width = status_line.width();
         let required_width = status_width.saturating_add(help_hint.width());
         if required_width > usize::from(area.width) {

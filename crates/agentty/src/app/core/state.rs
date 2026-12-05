@@ -399,8 +399,8 @@ pub struct App {
     pub(super) tmux_client: Arc<dyn TmuxClient>,
     /// Stores the current auto-update progress state when an update is running.
     pub(crate) update_status: Option<UpdateStatus>,
-    /// OTLP export failures shown in the status bar, one per signal and
-    /// reason, in the order they first happened.
+    /// OTLP export failures, one per signal and reason, in the order they
+    /// first happened; the status bar shows them as one notice.
     pub(crate) export_failure_notices:
         Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
 }
