@@ -3,7 +3,7 @@
 //! time. It keeps what it found in memory; the push is in each worktree's
 //! record.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ag_session::{EnvId, ExecutionGraph, NodePublishProblem, NodePublishWait, TaskWorktreeId};
@@ -11,6 +11,9 @@ use ag_session::{EnvId, ExecutionGraph, NodePublishProblem, NodePublishWait, Tas
 use crate::app::session::SessionTaskService;
 use crate::app::{AppServices, SessionManager, spawn};
 use crate::domain::session::SessionId;
+
+/// The remote node branches are pushed to.
+pub(crate) const NODE_PUBLISH_REMOTE: &str = "origin";
 
 /// Why a session whose recorded remote is unconfirmed neither pushes nor
 /// fetches.
@@ -73,10 +76,33 @@ struct SessionRun {
 /// The publishing checks of every session, and what each found.
 #[derive(Clone, Default)]
 pub(crate) struct NodePublishStatuses {
+    /// Sessions whose user was asked to allow publishing since the process
+    /// started, whatever the answer.
+    asked: Arc<Mutex<HashSet<String>>>,
     sessions: Arc<Mutex<HashMap<String, SessionRun>>>,
 }
 
 impl NodePublishStatuses {
+    /// What holds every node worktree of `session_id` back, when the last
+    /// run found one thing that does, such as a decision it waits for.
+    pub(crate) fn session_wait(&self, session_id: &str) -> Option<NodePublishWait> {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+
+        match &sessions.get(session_id)?.found {
+            SessionNodePublishStatus::Session(NodePublishStatus::Wait(wait)) => Some(wait.clone()),
+            SessionNodePublishStatus::Session(_) | SessionNodePublishStatus::Worktrees(_) => None,
+        }
+    }
+
+    /// Notes that the user of `session_id` is asked now, and returns whether
+    /// this is the first time since the process started.
+    pub(crate) fn mark_asked(&self, session_id: &str) -> bool {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(session_id.to_string())
+    }
+
     /// Starts a run of `session_id` and returns what the last one found, or
     /// returns `None` and has the run in progress go once more.
     fn begin(&self, session_id: &str) -> Option<SessionNodePublishStatus> {

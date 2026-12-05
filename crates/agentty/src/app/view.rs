@@ -174,6 +174,7 @@ pub(super) fn visible_review_session_id(mode: &AppMode) -> Option<&str> {
         | AppMode::ViewInfoPopup { restore_view, .. } => Some(&restore_view.session_id),
         AppMode::ChatGptSignIn { dialog } => Some(dialog.session_id()),
         AppMode::ApiKeyInput { dialog } => Some(dialog.session_id()),
+        AppMode::NodePublishConsent { restore, .. } => Some(restore.session_id()),
         AppMode::Usage(panel) => Some(panel.restore.session_id()),
         AppMode::SessionDocument(panel) => match &panel.restore {
             SessionDocumentRestore::View(view) => Some(&view.session_id),

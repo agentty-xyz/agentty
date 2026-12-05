@@ -383,6 +383,21 @@ async fn test_session_review_comment_result_ignores_stale_pages_and_surfaces_err
 }
 
 #[tokio::test]
+async fn the_publish_question_is_viewing_its_session() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    app.mode = crate::test_support::node_publish_consent_mode("consent-session");
+
+    // Act
+    let is_its_session_visible = app.is_viewing_session("consent-session");
+    let is_other_session_visible = app.is_viewing_session("other-session");
+
+    // Assert
+    assert!(is_its_session_visible);
+    assert!(!is_other_session_visible);
+}
+
+#[tokio::test]
 async fn chatgpt_sign_in_popup_is_viewing_its_composer_session() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
@@ -395,6 +410,27 @@ async fn chatgpt_sign_in_popup_is_viewing_its_composer_session() {
     // Assert
     assert!(is_composer_session_visible);
     assert!(!is_other_session_visible);
+}
+
+#[tokio::test]
+async fn an_agent_question_waits_behind_the_question_about_publishing() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    app.mode = crate::test_support::node_publish_consent_mode("consent-session");
+    let turn_applied_state = TurnAppliedState {
+        follow_up_tasks: Vec::new(),
+        questions: vec![crate::domain::question::QuestionItem::new("Which project?")],
+    };
+
+    // Act
+    app.apply_app_events(AppEvent::AgentResponseReceived {
+        session_id: SessionId::from("consent-session"),
+        turn_applied_state,
+    })
+    .await;
+
+    // Assert
+    assert!(matches!(app.mode, AppMode::NodePublishConsent { .. }));
 }
 
 #[tokio::test]

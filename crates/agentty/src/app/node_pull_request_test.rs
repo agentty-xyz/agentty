@@ -5,7 +5,7 @@
 use std::num::NonZeroU64;
 use std::sync::{Arc, PoisonError};
 
-use ag_session::{EnvId, ExecutionGraph, NodePublishWait, TaskWorktreeId};
+use ag_session::{EnvId, ExecutionGraph, NodePublishProblem, NodePublishWait, TaskWorktreeId};
 
 use super::{NodePublishStatus, NodePublishStatuses, RunEnd, SessionNodePublishStatus};
 use crate::test_support::new_test_app;
@@ -13,6 +13,16 @@ use crate::test_support::new_test_app;
 const SESSION: &str = "a1b2c3d4-session";
 
 impl NodePublishStatuses {
+    /// Stores `wait` as what the last run found for every worktree of
+    /// `session_id`, as a run that stopped at the user's decision does.
+    pub(crate) fn hold_session(&self, session_id: &str, wait: NodePublishWait) {
+        self.begin(session_id);
+        self.finish(
+            session_id,
+            SessionNodePublishStatus::Session(NodePublishStatus::Wait(wait)),
+        );
+    }
+
     /// Returns what the runs of `session_id` found.
     pub(crate) fn found(&self, session_id: &str) -> Option<SessionNodePublishStatus> {
         self.sessions
@@ -66,6 +76,48 @@ fn a_run_that_unwinds_leaves_a_failed_read_and_the_session_free() {
             NodePublishWait::ReadFailed
         )))
     );
+}
+
+#[test]
+fn only_a_wait_that_holds_the_whole_session_back_is_its_wait() {
+    // Arrange
+    let statuses = NodePublishStatuses::default();
+    statuses.hold_session("waiting", NodePublishWait::AwaitingConsent);
+    statuses.begin("problem");
+    statuses.finish(
+        "problem",
+        SessionNodePublishStatus::Session(NodePublishStatus::Problem(
+            NodePublishProblem::RemoteNotRecorded,
+        )),
+    );
+    statuses.begin("worktrees");
+    statuses.finish(
+        "worktrees",
+        SessionNodePublishStatus::Worktrees(std::collections::HashMap::new()),
+    );
+
+    // Act
+    let found = ["waiting", "problem", "worktrees", "unknown"].map(|id| statuses.session_wait(id));
+
+    // Assert
+    assert_eq!(
+        found,
+        [Some(NodePublishWait::AwaitingConsent), None, None, None]
+    );
+}
+
+#[test]
+fn the_user_is_asked_once_per_session_and_process() {
+    // Arrange
+    let statuses = NodePublishStatuses::default();
+
+    // Act
+    let first = statuses.mark_asked("sess");
+    let again = statuses.mark_asked("sess");
+    let other = statuses.mark_asked("other");
+
+    // Assert
+    assert_eq!((first, again, other), (true, false, true));
 }
 
 #[tokio::test]

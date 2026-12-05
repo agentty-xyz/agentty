@@ -56,6 +56,10 @@ pub struct GraphView {
     pub(crate) progress: Option<ExecutionGraphProgress>,
     /// Latest retained proposal, shown read-only; chat replies act on it.
     pub(crate) proposal: Option<GraphProposalState>,
+    /// What holds the session's node worktrees back while they wait for the
+    /// user's decision to publish, with the key that opens it, such as
+    /// `waits for your OK to publish (P)`.
+    pub(crate) publish_hold: Option<String>,
     /// The pull requests of the selected graph's standalone nodes the host
     /// published, by node id. A node with none has no entry.
     pub(crate) pull_requests: BTreeMap<String, NodePullRequestLine>,
@@ -106,6 +110,7 @@ impl GraphView {
             outputs: Vec::new(),
             progress: None,
             proposal: None,
+            publish_hold: None,
             pull_requests: BTreeMap::new(),
             reclaim_loading: false,
             reclaim_offer: None,
@@ -208,6 +213,21 @@ impl GraphView {
     /// The pull request of node `node_id`, once the host published it.
     pub(crate) fn pull_request_of(&self, node_id: &str) -> Option<&NodePullRequestLine> {
         self.pull_requests.get(node_id)
+    }
+
+    /// What the inspector says under node `node_id` in its list: its pull
+    /// request, or, for a node with a worktree of its own that no pull
+    /// request exists for yet, what holds publishing back while it waits for
+    /// the user.
+    pub(crate) fn row_note_of(&self, node_id: &str) -> Option<&str> {
+        if let Some(line) = self.pull_request_of(node_id) {
+            return Some(&line.text);
+        }
+        let node = self.graph()?.nodes.iter().find(|node| node.id == node_id)?;
+
+        matches!(node.env_id, EnvId::TaskWorktree(_))
+            .then_some(self.publish_hold.as_deref())
+            .flatten()
     }
 
     /// The pull request of the selected node.

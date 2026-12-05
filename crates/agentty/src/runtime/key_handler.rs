@@ -60,6 +60,9 @@ where
         AppMode::RemoteConfirmation { .. } | AppMode::ProjectRemoteConfirmation { .. } => {
             Ok(mode::remote_confirmation::handle(app, key).await)
         }
+        AppMode::NodePublishConsent { .. } => {
+            Ok(mode::node_publish_consent::handle(app, key).await)
+        }
         AppMode::ExecutionGraph(_) => Ok(mode::execution_graph::handle(app, key).await),
         AppMode::List => mode::list::handle(app, key).await,
         AppMode::ProjectCatalog { .. } => Ok(mode::project_catalog::handle(app, key).await),

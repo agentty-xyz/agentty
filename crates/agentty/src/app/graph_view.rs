@@ -6,10 +6,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
     ExecutionGraphProgress, ExtendGraphBudgetRequest, ForgeKind, GraphControlRequest, GraphNode,
-    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState, NodePullRequest,
-    NodePullRequestLine, NodePullRequestState, NodeStackPlace, ResumeExecutionGraphRequest,
-    STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX, WithdrawGraphNodeRequest, node_stack_places,
-    records_in_graph_order,
+    GraphNodeContinuation, GraphNodeProgress, GraphNodeStatus, GraphProposalState, NodePublishWait,
+    NodePullRequest, NodePullRequestLine, NodePullRequestState, NodeStackPlace,
+    ResumeExecutionGraphRequest, STACK_LINK_KEY, STACK_UNAVAILABLE_KEY_PREFIX,
+    WithdrawGraphNodeRequest, node_stack_places, records_in_graph_order,
 };
 use uuid::Uuid;
 
@@ -37,6 +37,19 @@ const UNREADABLE_REMOTE: &str = "Not opened: this session has no remote recorded
 
 /// What `v` says when the repository's remote is on no supported forge.
 const NO_FORGE: &str = "Not opened: this repository's remote is not on a supported forge";
+
+/// What the inspector says of node worktrees held back by `wait`, with the
+/// key that asks about publishing, when the user's decision holds them.
+pub(crate) fn publish_hold_text(wait: &NodePublishWait) -> Option<String> {
+    let wording = match wait {
+        NodePublishWait::AwaitingConsent => "waits for your OK to publish",
+        NodePublishWait::Declined => "publishing is off",
+        NodePublishWait::NotConsented => "waits for your OK for the new remote",
+        _ => return None,
+    };
+
+    Some(format!("{wording} (P)"))
+}
 
 impl App {
     pub(crate) async fn open_graph_view(&mut self, restore: ConfirmationViewMode) {
@@ -84,9 +97,21 @@ impl App {
         view.outputs = snapshot.outputs;
         view.kept_worktree = self.selected_kept_worktree(view).await;
         view.pull_requests = self.graph_pull_requests(view).await;
+        view.publish_hold = self.publish_hold(&view.restore.session_id);
         view.commits = Self::graph_commits(&self.services, view);
 
         Ok(())
+    }
+
+    /// What holds the node worktrees of `session_id` back while they wait
+    /// for the user's decision to publish them, with the key that opens it.
+    fn publish_hold(&self, session_id: &SessionId) -> Option<String> {
+        publish_hold_text(
+            &self
+                .services
+                .node_publish_statuses
+                .session_wait(session_id.as_str())?,
+        )
     }
 
     /// Whether the forge linked `record`'s pull request into a stack without
@@ -982,4 +1007,4 @@ pub(crate) fn graph_snapshot_token(
 
 #[cfg(test)]
 #[path = "graph_view_test.rs"]
-mod tests;
+pub(crate) mod tests;

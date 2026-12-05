@@ -68,7 +68,7 @@ pub(crate) enum RemoteConfirmationDecision {
 /// Whether a frame showed the whole prompt, set while drawing from a shared
 /// reference.
 #[derive(Debug, Default)]
-struct SeenInFull(AtomicBool);
+pub(super) struct SeenInFull(pub(super) AtomicBool);
 
 impl Clone for SeenInFull {
     fn clone(&self) -> Self {

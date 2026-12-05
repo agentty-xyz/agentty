@@ -39,8 +39,15 @@ impl RemoteAddresses {
     /// addresses that differ only in such characters look different.
     #[must_use]
     pub fn display_address(url: &str) -> String {
-        crate::network::redacted_url(url)
-            .chars()
+        Self::display_text(&crate::network::redacted_url(url))
+    }
+
+    /// `text` as a screen shows it whole: each control or invisible format
+    /// character written out as `\u{..}`, so text that differs only in such
+    /// characters looks different and none of it rewrites the screen.
+    #[must_use]
+    pub fn display_text(text: &str) -> String {
+        text.chars()
             .map(|character| {
                 if character.is_control() || is_invisible_format(character) {
                     character.escape_unicode().to_string()
@@ -467,16 +474,20 @@ fn inet_number(part: &str) -> Option<u32> {
 
 /// Whether `character` is a format character that draws nothing but changes
 /// how the text around it reads: a zero-width character, a direction mark,
-/// an embedding or override, an isolate, or the byte-order mark.
+/// an embedding or override, an isolate, a soft hyphen, a line or paragraph
+/// separator, a tag character, or the byte-order mark.
 fn is_invisible_format(character: char) -> bool {
     matches!(
         character,
-        '\u{61c}'
+        '\u{ad}'
+            | '\u{61c}'
             | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{2029}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{206f}'
             | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}'
     )
 }
 

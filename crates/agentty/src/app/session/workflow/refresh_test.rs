@@ -633,6 +633,18 @@ fn mode_session_id_uses_view_info_popup_restore_view() {
 }
 
 #[test]
+fn mode_session_id_uses_the_session_the_publish_question_is_about() {
+    // Arrange
+    let mode = crate::test_support::node_publish_consent_mode("consent-session");
+
+    // Act
+    let session_id = SessionManager::mode_session_id(&mode);
+
+    // Assert
+    assert_eq!(session_id.map(SessionId::as_str), Some("consent-session"));
+}
+
+#[test]
 fn mode_session_id_uses_chatgpt_sign_in_composer() {
     // Arrange
     let mode = crate::test_support::chatgpt_sign_in_mode("sign-in-session");

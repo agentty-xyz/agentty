@@ -965,7 +965,9 @@ fn discard(confirmed: bool) -> GraphViewAction {
 }
 
 /// The inspector of `sess`, loaded.
-async fn inspector(app: &crate::app::App) -> crate::presentation::execution_graph::GraphView {
+pub(crate) async fn inspector(
+    app: &crate::app::App,
+) -> crate::presentation::execution_graph::GraphView {
     let mut view = crate::presentation::execution_graph::GraphView::new(
         crate::presentation::app_mode::ConfirmationViewMode {
             scroll_offset: None,
@@ -977,7 +979,7 @@ async fn inspector(app: &crate::app::App) -> crate::presentation::execution_grap
     view
 }
 
-fn session_transcript(
+pub(crate) fn session_transcript(
     app: &crate::app::App,
 ) -> std::sync::Arc<std::sync::Mutex<crate::domain::session_message::SessionTranscript>> {
     std::sync::Arc::clone(
@@ -988,7 +990,7 @@ fn session_transcript(
     )
 }
 
-fn replay(
+pub(crate) fn replay(
     transcript: &std::sync::Mutex<crate::domain::session_message::SessionTranscript>,
 ) -> String {
     transcript
@@ -1002,7 +1004,7 @@ fn replay(
 /// `graph` whose standalone `first` failed in its ready worktree, which
 /// standalone `second` starts from. Returns the repository, that worktree,
 /// and the graph.
-async fn seed_parked_owner(
+pub(crate) async fn seed_parked_owner(
     app: &mut crate::app::App,
     directory: &std::path::Path,
 ) -> (
@@ -1345,7 +1347,7 @@ async fn the_inspector_lists_what_it_would_free_and_frees_it_once_confirmed() {
 }
 
 /// Presses `code` in the inspector of `app`.
-async fn press(app: &mut crate::app::App, code: crossterm::event::KeyCode) {
+pub(crate) async fn press(app: &mut crate::app::App, code: crossterm::event::KeyCode) {
     crate::runtime::mode::execution_graph::handle(
         app,
         crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE),
@@ -1374,7 +1376,7 @@ async fn apply_reclaim_offer_event(app: &mut crate::app::App) {
 }
 
 /// Draws the inspector of `app` as the terminal would, returning its text.
-fn render_inspector(app: &crate::app::App) -> String {
+pub(crate) fn render_inspector(app: &crate::app::App) -> String {
     let crate::presentation::app_mode::AppMode::ExecutionGraph(view) = &app.mode else {
         return String::new();
     };
@@ -1397,7 +1399,7 @@ fn render_inspector(app: &crate::app::App) -> String {
 }
 
 /// The inspector's notice in `app`'s mode.
-fn inspector_notice(app: &crate::app::App) -> String {
+pub(crate) fn inspector_notice(app: &crate::app::App) -> String {
     match &app.mode {
         crate::presentation::app_mode::AppMode::ExecutionGraph(view) => view.notice.clone(),
         _ => String::new(),
