@@ -24,7 +24,7 @@ ast-grep = "0.51.1"
 # Rust tooling. A release supports a range of rustdoc JSON formats, so bump
 # `cargo-semver-checks` and `cargo-public-api` together with the pinned nightly.
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
-"aqua:taiki-e/cargo-llvm-cov" = "0.9.2"
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.3"
 # The workspace hosts several crates; its release tags name the one built, as
 # `cargo-audit/v0.23.0`, so the prefix keeps the version bare for Renovate and `mise`.
 "github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
