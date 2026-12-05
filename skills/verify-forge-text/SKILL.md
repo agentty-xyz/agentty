@@ -167,10 +167,10 @@ rendered mention or a timeline entry stands in for one.
 
 Seen on 2026-12-04 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
 
-- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same versions:
-  it hid its line in a pull request body, which the body cleaner already escapes, and
-  hid nothing in the squash commit or a pushed commit message, which GitHub does not
-  render as Markdown; the cleaned cases showed nothing hidden and no link.
+- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool
+  versions: it hid its line in a pull request body, which the body cleaner already
+  escapes, and hid nothing in the squash commit or a pushed commit message, which GitHub
+  does not render as Markdown; the cleaned cases showed nothing hidden and no link.
 
 - Rendering: a mention in a pull request title is plain text, but the squash commit made
   of it links it; `&#64;name` is a mention in a body and not in a commit message; a name
@@ -293,11 +293,12 @@ reference forms, merge templates, draft and autosquash markers) run only here.
   adopts the merge request already open on the branch instead of opening one: it reads
   the edit from what GitLab holds now, and only when the first line of the description
   is the posted line with exactly one letter added.
-- `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,...`
+- `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,... [--only <id>,...]`
   writes `observed/gitlab.json`. It refuses before writing when a merge request is
   unfinished, was sent other text than the stand-in file holds, has no pipeline for a
   commit it must have one for (a pipeline listed as `skipped` counts), or when the edit
-  has not been read.
+  has not been read; with `--only` it needs no edit and keeps the earlier facts and
+  versions.
 
 ### Recorded behavior of GitLab
 
@@ -322,7 +323,8 @@ Seen on 2026-12-04 with GitLab 19.7.0-pre, `glab` 1.133.0, and Git 2.54.
   message as Markdown: a title or a commit message kept as written showed an image, an
   HTML element, or math in a merge commit's description. The cleaners now break that
   markup in titles and commit messages, and both forges were seen again with it.
-- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same versions: a
+- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool and
+  GitLab versions, checked by hand since a partial run does not rewrite them: a
   description, the squash commit, and the merge commit rendered nothing for a line that
   was one, even a subject, and linked a later `[x]` to `dest`. A title and a commit
   message now break every `]:` as `] :`, and the cleaned cases showed no hidden text and

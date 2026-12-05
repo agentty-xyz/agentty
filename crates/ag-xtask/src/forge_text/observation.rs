@@ -134,10 +134,14 @@ pub(super) struct Kept {
 /// belong to no case, stay as they were, and the date is that of the run.
 ///
 /// # Errors
-/// Returns an error when a document is not JSON, or when a case of the corpus
+/// Returns an error when a document is not JSON, the earlier one not an object,
+/// or when a case of the corpus
 /// has an observation in neither document.
 pub(super) fn merge(kept: &Kept, fresh: &str, date: &str) -> Result<String, String> {
     let mut document: Value = serde_json::from_str(&kept.previous).map_err(error_text)?;
+    if !document.is_object() {
+        return Err("The earlier document is not a JSON object".to_string());
+    }
     let observed: Value = serde_json::from_str(fresh).map_err(error_text)?;
     let mut cases = Map::new();
     for id in &kept.ids {

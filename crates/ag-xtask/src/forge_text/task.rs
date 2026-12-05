@@ -222,7 +222,8 @@ fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Res
         (corpus, None)
     } else {
         let (corpus, ids) = corpus.only(&options.only)?;
-        let previous = fs::read_to_string(&out).map_err(error_text)?;
+        let previous = fs::read_to_string(&out)
+            .map_err(|error| format!("Cannot read {}: {}", out.display(), error_text(error)))?;
 
         (corpus, Some(Kept { ids, previous }))
     };

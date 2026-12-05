@@ -355,6 +355,7 @@ fn a_partial_run_needs_an_observation_of_every_case_and_documents_that_parse()
         "d",
     );
     let bad_fresh = merge(&kept(&missing), "not json", "d");
+    let array = merge(&kept(&serde_json::json!([])), &fresh, "d");
 
     // Assert
     assert_eq!(
@@ -363,6 +364,10 @@ fn a_partial_run_needs_an_observation_of_every_case_and_documents_that_parse()
     );
     assert!(bad_previous.is_err());
     assert!(bad_fresh.is_err());
+    assert_eq!(
+        array,
+        Err("The earlier document is not a JSON object".to_string())
+    );
 
     Ok(())
 }

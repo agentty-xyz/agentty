@@ -428,7 +428,9 @@ fn classify_of_some_cases_refuses_what_a_partial_run_cannot_account_for()
             .err()
             .is_some_and(|message| message.contains("closer is a closing case"))
     );
-    assert!(results[2].is_err());
+    assert!(results[2].as_ref().err().is_some_and(
+        |message| message.starts_with("Cannot read ") && message.contains("gitlab.json")
+    ));
 
     Ok(())
 }
