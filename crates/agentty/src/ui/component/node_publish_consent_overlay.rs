@@ -7,7 +7,6 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
 
 use crate::presentation::node_publish_consent::NodePublishConsentPrompt;
 use crate::ui::style::palette;
@@ -16,8 +15,6 @@ use crate::ui::{Component, overlay, style};
 const ENLARGE_NOTICE: &str = "Enlarge the terminal to see the whole question before you answer; \
                               until then you can only close it.";
 const MIN_OVERLAY_HEIGHT: u16 = 10;
-const MIN_OVERLAY_WIDTH: u16 = 50;
-const OVERLAY_WIDTH_PERCENT: u16 = 72;
 
 /// Centered popup of [`NodePublishConsentPrompt`]: its question, what
 /// allowing does, and the two options with the declining one focused first.
@@ -77,37 +74,21 @@ impl<'a> NodePublishConsentOverlay<'a> {
 
 impl Component for NodePublishConsentOverlay<'_> {
     fn render(&self, frame: &mut Frame, area: Rect) {
-        let width = (area.width * OVERLAY_WIDTH_PERCENT / 100)
-            .max(MIN_OVERLAY_WIDTH)
-            .min(area.width);
-        let body_width = overlay::overlay_content_width(width);
-        let mut lines = self.body_lines(body_width);
-        lines.push(Line::from(""));
-        lines.push(self.options_line(false));
-        // The user answers only what is on screen: when the question does
-        // not fit, the prompt asks for a larger terminal and can only close.
-        let fits = area.width >= MIN_OVERLAY_WIDTH
-            && overlay::overlay_required_height(lines.len()) <= area.height;
-        self.prompt.mark_shown(fits);
-        if !fits {
-            lines = wrap_lines_breaking_long_words(ENLARGE_NOTICE, body_width)
-                .into_iter()
-                .map(|line| Line::from(Span::styled(line.to_string(), Style::default())))
-                .collect();
-            lines.push(Line::from(""));
-            lines.push(self.options_line(true));
-        }
-        let height = overlay::overlay_required_height(lines.len())
-            .max(MIN_OVERLAY_HEIGHT)
-            .min(area.height);
-        let popup_area =
-            overlay::centered_popup_area(area, OVERLAY_WIDTH_PERCENT, 0, width, height);
         let title = self.prompt.title();
-        let paragraph =
-            Paragraph::new(lines).block(overlay::overlay_block(&title, palette::warning()));
+        let popup = overlay::AnswerPopup {
+            title: &title,
+            enlarge_notice: ENLARGE_NOTICE,
+            min_height: MIN_OVERLAY_HEIGHT,
+        };
 
-        overlay::clear_popup_area(frame, popup_area);
-        frame.render_widget(paragraph, popup_area);
+        overlay::render_answer_popup(
+            frame,
+            area,
+            &popup,
+            |width| self.body_lines(width),
+            |close_only| self.options_line(close_only),
+            |fits| self.prompt.mark_shown(fits),
+        );
     }
 }
 

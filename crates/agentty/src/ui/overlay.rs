@@ -1,15 +1,18 @@
 //! Overlay popup geometry and compositing helpers.
 
+use ag_tui_text::text_util::wrap_lines_breaking_long_words;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 
 use crate::ui::style::palette;
 
 const OVERLAY_HORIZONTAL_PADDING: u16 = 2;
 const OVERLAY_VERTICAL_PADDING: u16 = 1;
+const ANSWER_POPUP_MIN_WIDTH: u16 = 50;
+const ANSWER_POPUP_WIDTH_PERCENT: u16 = 72;
 
 /// Percentage and minimum-size constraints for a centered overlay popup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,6 +136,58 @@ pub(crate) fn overlay_block(title: &str, border_color: Color) -> Block<'static> 
         ))
         .title(Span::styled(title_text, overlay_title_style(border_color)))
         .title_alignment(Alignment::Center)
+}
+
+/// What [`render_answer_popup`] lays out around the body a question supplies.
+pub(crate) struct AnswerPopup<'a> {
+    /// Frame title.
+    pub(crate) title: &'a str,
+    /// Text shown in place of the question when it does not fit.
+    pub(crate) enlarge_notice: &'a str,
+    /// Smallest popup height.
+    pub(crate) min_height: u16,
+}
+
+/// Renders a question the user answers only while all of it is on screen.
+///
+/// `body_lines` wraps the question to the given width; `options_line` builds
+/// the row of options, given `true` for the only way out. `mark_shown`
+/// receives whether the whole question fits. When it does not, the popup asks
+/// for a larger terminal and offers only the way out.
+pub(crate) fn render_answer_popup(
+    frame: &mut Frame,
+    area: Rect,
+    popup: &AnswerPopup<'_>,
+    body_lines: impl FnOnce(usize) -> Vec<Line<'static>>,
+    options_line: impl Fn(bool) -> Line<'static>,
+    mark_shown: impl FnOnce(bool),
+) {
+    let width = (area.width * ANSWER_POPUP_WIDTH_PERCENT / 100)
+        .max(ANSWER_POPUP_MIN_WIDTH)
+        .min(area.width);
+    let body_width = overlay_content_width(width);
+    let mut lines = body_lines(body_width);
+    lines.push(Line::from(""));
+    lines.push(options_line(false));
+    let fits =
+        area.width >= ANSWER_POPUP_MIN_WIDTH && overlay_required_height(lines.len()) <= area.height;
+    mark_shown(fits);
+    if !fits {
+        lines = wrap_lines_breaking_long_words(popup.enlarge_notice, body_width)
+            .into_iter()
+            .map(|line| Line::from(Span::styled(line.to_string(), Style::default())))
+            .collect();
+        lines.push(Line::from(""));
+        lines.push(options_line(true));
+    }
+    let height = overlay_required_height(lines.len())
+        .max(popup.min_height)
+        .min(area.height);
+    let popup_area = centered_popup_area(area, ANSWER_POPUP_WIDTH_PERCENT, 0, width, height);
+    let paragraph = Paragraph::new(lines).block(overlay_block(popup.title, palette::warning()));
+
+    clear_popup_area(frame, popup_area);
+    frame.render_widget(paragraph, popup_area);
 }
 
 /// Returns the shared title text style for overlay frame headers.
