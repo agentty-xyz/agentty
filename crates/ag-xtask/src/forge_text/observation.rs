@@ -119,6 +119,50 @@ pub(super) fn render_gitlab(
     )
 }
 
+/// An earlier document whose other cases a run that observed only some of them
+/// keeps.
+pub(super) struct Kept {
+    /// Every case of the corpus the run belongs to, in document order.
+    pub(super) ids: Vec<String>,
+    /// The earlier document's text.
+    pub(super) previous: String,
+}
+
+/// Puts the cases of `fresh`, the document of a run that observed only some,
+/// into the earlier document in `kept`: the cases of `fresh` replace their
+/// earlier observations, every other case, and the facts and versions that
+/// belong to no case, stay as they were, and the date is that of the run.
+///
+/// # Errors
+/// Returns an error when a document is not JSON, the earlier one not an object,
+/// or when a case of the corpus
+/// has an observation in neither document.
+pub(super) fn merge(kept: &Kept, fresh: &str, date: &str) -> Result<String, String> {
+    let mut document: Value = serde_json::from_str(&kept.previous).map_err(error_text)?;
+    if !document.is_object() {
+        return Err("The earlier document is not a JSON object".to_string());
+    }
+    let observed: Value = serde_json::from_str(fresh).map_err(error_text)?;
+    let mut cases = Map::new();
+    for id in &kept.ids {
+        let entry = observed["cases"]
+            .get(id)
+            .or_else(|| document["cases"].get(id))
+            .ok_or_else(|| format!("No observation of {id}, new or earlier"))?;
+        cases.insert(id.clone(), entry.clone());
+    }
+    document["cases"] = Value::Object(cases);
+    document["checked"] = json!(date);
+
+    render_value(&document)
+}
+
+fn render_value(document: &Value) -> Result<String, String> {
+    let text = serde_json::to_string_pretty(document).map_err(error_text)?;
+
+    Ok(format!("{}\n", escape_non_ascii(&text)))
+}
+
 fn document(
     corpus: &Corpus,
     standin: &Cleaned,
@@ -148,9 +192,7 @@ fn document(
         document["facts"] = json!(extras.facts);
         document["versions"] = json!(extras.versions);
     }
-    let text = serde_json::to_string_pretty(&document).map_err(error_text)?;
-
-    Ok(format!("{}\n", escape_non_ascii(&text)))
+    render_value(&document)
 }
 
 fn by_channel(effects: &Effects, id: &str, variant: Variant, channels: &[&'static str]) -> Value {

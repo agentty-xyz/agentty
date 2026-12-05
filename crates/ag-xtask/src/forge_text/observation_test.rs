@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::forge_text::corpus::{Cleaned, Corpus};
-use crate::forge_text::observation::{Effects, Extras, GITLAB_CHANNELS, render, render_gitlab};
+use crate::forge_text::observation::{
+    Effects, Extras, GITLAB_CHANNELS, Kept, merge, render, render_gitlab,
+};
 use crate::forge_text::state::{Record, Role, Variant};
 
 const TRACKED: &str =
@@ -269,6 +271,103 @@ fn the_tracked_document_is_written_byte_for_byte_from_its_own_contents()
 
     // Assert
     assert_eq!(text, TRACKED);
+
+    Ok(())
+}
+
+fn kept(previous: &Value) -> Kept {
+    Kept {
+        ids: ["old", "one", "other"].map(ToString::to_string).to_vec(),
+        previous: previous.to_string(),
+    }
+}
+
+#[test]
+fn a_partial_run_replaces_its_cases_and_keeps_the_rest_of_the_earlier_document()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let previous = serde_json::json!({
+        "forge": "gitlab",
+        "checked": "2026-01-01",
+        "cases": {
+            "old": { "input": "kept\u{200b}" },
+            "one": { "input": "stale" },
+            "gone": { "input": "no longer in the corpus" },
+            "other": { "input": "also kept" },
+        },
+        "facts": { "a_fact": true },
+        "versions": { "glab": "1.2.3" },
+    });
+    let mut effects = Effects::default();
+    effects.add_for("one", "control", "mr_body", ["link"]);
+    let fresh = render_gitlab(
+        &corpus("@o--o")?,
+        &standin(),
+        "2026-02-03",
+        &effects,
+        &Extras {
+            facts: BTreeMap::new(),
+            versions: BTreeMap::new(),
+        },
+    )?;
+
+    // Act
+    let text = merge(&kept(&previous), &fresh, "2026-02-03")?;
+    let document: Value = serde_json::from_str(&text)?;
+
+    // Assert
+    assert!(text.ends_with("}\n"));
+    assert!(text.contains("kept\\u200b"));
+    assert_eq!(document["checked"], "2026-02-03");
+    assert_eq!(document["cases"]["one"]["input"], "@o--o");
+    assert_eq!(
+        document["cases"]["one"]["control"]["mr_body"],
+        serde_json::json!(["link"])
+    );
+    assert_eq!(document["cases"]["old"], previous["cases"]["old"]);
+    assert_eq!(document["cases"]["other"]["input"], "also kept");
+    assert!(document["cases"].get("gone").is_none());
+    let order: Vec<_> = document["cases"]
+        .as_object()
+        .map_or_else(Vec::new, |map| map.keys().cloned().collect());
+    assert_eq!(order, ["old", "one", "other"]);
+    assert_eq!(document["facts"], previous["facts"]);
+    assert_eq!(document["versions"], previous["versions"]);
+
+    Ok(())
+}
+
+#[test]
+fn a_partial_run_needs_an_observation_of_every_case_and_documents_that_parse()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let fresh = render(&corpus("x")?, &standin(), "d", &Effects::default())?;
+    let missing = serde_json::json!({ "cases": { "old": {}, "one": {} } });
+
+    // Act
+    let absent = merge(&kept(&missing), &fresh, "d");
+    let bad_previous = merge(
+        &Kept {
+            ids: vec!["one".to_string()],
+            previous: "not json".to_string(),
+        },
+        &fresh,
+        "d",
+    );
+    let bad_fresh = merge(&kept(&missing), "not json", "d");
+    let array = merge(&kept(&serde_json::json!([])), &fresh, "d");
+
+    // Assert
+    assert_eq!(
+        absent,
+        Err("No observation of other, new or earlier".to_string())
+    );
+    assert!(bad_previous.is_err());
+    assert!(bad_fresh.is_err());
+    assert_eq!(
+        array,
+        Err("The earlier document is not a JSON object".to_string())
+    );
 
     Ok(())
 }

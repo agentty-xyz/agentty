@@ -9,6 +9,7 @@ use tempfile::TempDir;
 use crate::forge_text::classify::{Job, classify};
 use crate::forge_text::confine::Repository;
 use crate::forge_text::corpus::{Cleaned, Corpus};
+use crate::forge_text::observation::Kept;
 use crate::forge_text::scripted_test::{ScriptedHost, failed, ok};
 use crate::forge_text::state::{Record, Role, Sent, State, Variant, WorkflowRun};
 
@@ -165,6 +166,7 @@ impl Fixture {
             repository: Repository::parse("me/check")?,
             standin: standin(),
             states: paths,
+            kept: None,
         };
 
         Ok(Self { directory, job })
@@ -545,6 +547,52 @@ fn an_unfinished_collection_a_failing_listing_and_an_unwritable_output_are_error
     );
     assert!(classify(&host(), &unwritable.job).is_err());
     assert!(!unwritable.job.out.exists());
+
+    Ok(())
+}
+
+#[test]
+fn a_run_of_some_cases_keeps_the_other_observations_and_accounts_for_no_timeline()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: the earlier document came from the whole corpus; the new run
+    // holds the pull requests of one case, and the events of the target issues
+    // that it cannot attribute.
+    let whole = Fixture::new(&[state()?])?;
+    classify(&host(), &whole.job)?;
+    let previous = std::fs::read_to_string(&whole.job.out)?;
+    let mention = key(&record("m", Variant::Control, Role::Title)?);
+    let mut partial = state()?;
+    if let Some(pre) = partial
+        .prs
+        .get_mut(&mention)
+        .and_then(|record| record.pre.as_mut())
+    {
+        pre.title_html = "<img src=\"u\">".to_string();
+    }
+    let mut fixture = Fixture::new(&[partial])?;
+    fixture.job.corpus = serde_json::from_value(json!({
+        "owner": "so--o", "repo": "sr--r",
+        "cases": [{ "id": "m", "category": "mention", "text": "x so--o", "needle": "n" }],
+    }))?;
+    fixture.job.date = "2026-03-04".to_string();
+    fixture.job.kept = Some(Kept {
+        ids: CASES.iter().map(|(id, _)| id.to_string()).collect(),
+        previous,
+    });
+
+    // Act
+    classify(&host(), &fixture.job)?;
+
+    // Assert
+    let observed = fixture.observed()?;
+    let earlier: Value = serde_json::from_str(&std::fs::read_to_string(&whole.job.out)?)?;
+    assert_eq!(observed["checked"], "2026-03-04");
+    assert_eq!(
+        observed["cases"]["m"]["control"]["pr_title"],
+        json!(["hidden_text", "image"])
+    );
+    assert_eq!(observed["cases"]["c"], earlier["cases"]["c"]);
+    assert_eq!(observed["cases"]["s"], earlier["cases"]["s"]);
 
     Ok(())
 }

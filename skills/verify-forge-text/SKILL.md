@@ -151,12 +151,26 @@ rendered mention or a timeline entry stands in for one.
    accounts for their events. List the slots in order: a case of a later slot replaces
    the same case of an earlier one.
 
+   A change that adds or alters only cases whose effects are read from rendered text
+   (categories `definition`, `fence`, `html`, `image`, `link`, and `math`) needs no run
+   of the whole corpus: send those cases with `collect --only`, then give `classify` the
+   same ids with `--only`. It replaces just those cases in the existing observation file
+   and keeps every other case, and the facts and versions that belong to no case;
+   `checked` becomes the date of that run, so the rest was last seen on the date before
+   it. It reads neither the target issues' timelines nor the workflow runs, so it
+   refuses a case of any other category.
+
 1. Run `mise exec -- cargo test -p ag-session --test contract forge_text_live`, then
    delete the repository and confirm it is gone.
 
 ## Recorded behavior of GitHub
 
 Seen on 2026-12-04 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
+
+- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool
+  versions: it hid its line in a pull request body, which the body cleaner already
+  escapes, and hid nothing in the squash commit or a pushed commit message, which GitHub
+  does not render as Markdown; the cleaned cases showed nothing hidden and no link.
 
 - Rendering: a mention in a pull request title is plain text, but the squash commit made
   of it links it; `&#64;name` is a mention in a body and not in a commit message; a name
@@ -279,11 +293,12 @@ reference forms, merge templates, draft and autosquash markers) run only here.
   adopts the merge request already open on the branch instead of opening one: it reads
   the edit from what GitLab holds now, and only when the first line of the description
   is the posted line with exactly one letter added.
-- `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,...`
+- `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,... [--only <id>,...]`
   writes `observed/gitlab.json`. It refuses before writing when a merge request is
   unfinished, was sent other text than the stand-in file holds, has no pipeline for a
   commit it must have one for (a pipeline listed as `skipped` counts), or when the edit
-  has not been read.
+  has not been read; with `--only` it needs no edit and keeps the earlier facts and
+  versions.
 
 ### Recorded behavior of GitLab
 
@@ -308,6 +323,13 @@ Seen on 2026-12-04 with GitLab 19.7.0-pre, `glab` 1.133.0, and Git 2.54.
   message as Markdown: a title or a commit message kept as written showed an image, an
   HTML element, or math in a merge commit's description. The cleaners now break that
   markup in titles and commit messages, and both forges were seen again with it.
+- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool and
+  GitLab versions, checked by hand since a partial run does not rewrite them: a
+  description, the squash commit, and the merge commit rendered nothing for a line that
+  was one, even a subject, and linked a later `[x]` to `dest`. A title and a commit
+  message now break every `]:` as `] :`, and the cleaned cases showed no hidden text and
+  no link on GitLab. GitHub hid the line only in a pull request body, which already
+  escapes it, and rendered no commit message or squash commit as Markdown.
 - A skipped pipeline is listed, with status `skipped` and source `push` or
   `merge_request_event`, for `[skip ci]` and `[ci skip]` in any case, on the first or a
   later line of a commit message or in a merge request title, and for the push option

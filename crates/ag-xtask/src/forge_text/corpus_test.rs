@@ -118,3 +118,46 @@ fn control_texts_are_the_raw_text_with_the_title_on_one_line() -> Result<(), ser
 
     Ok(())
 }
+
+fn rendered_corpus() -> Result<Corpus, serde_json::Error> {
+    serde_json::from_value(serde_json::json!({
+        "owner": "o--o",
+        "repo": "r--r",
+        "cases": [
+            { "id": "a", "category": "image", "text": "x" },
+            { "id": "b", "category": "closing", "text": "y" },
+            { "id": "c", "category": "definition", "text": "z" },
+        ],
+    }))
+}
+
+#[test]
+fn a_corpus_keeps_only_the_named_cases_and_remembers_every_id()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Act
+    let (corpus, ids) = rendered_corpus()?.only(&["c".to_string(), "a".to_string()])?;
+
+    // Assert
+    let kept: Vec<_> = corpus.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(kept, ["a", "c"]);
+    assert_eq!(ids, ["a", "b", "c"]);
+
+    Ok(())
+}
+
+#[test]
+fn a_corpus_refuses_an_unknown_case_and_one_read_from_timelines()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Act
+    let unknown = rendered_corpus()?.only(&["none".to_string()]).err();
+    let closing = rendered_corpus()?.only(&["b".to_string()]).err();
+
+    // Assert
+    assert_eq!(
+        unknown,
+        Some("none is not a case of the corpus".to_string())
+    );
+    assert!(closing.is_some_and(|message| message.starts_with("b is a closing case")));
+
+    Ok(())
+}

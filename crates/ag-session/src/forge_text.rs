@@ -43,8 +43,10 @@
 //! (a body writes `!\[`), a title turns every run of three or more tildes into
 //! apostrophes, as it does backticks, and a commit message drops the info
 //! string of every line that looks like a fence, open fence or not, since a
-//! forge reads it after text of its own. Other markup, such as a link or `$x$`,
-//! stays.
+//! forge reads it after text of its own. A space also follows every `]` before
+//! a `:` (a body writes `]\:`), so no line, a subject least of all, reads as a
+//! link reference definition, `[x]: dest`, which renders nothing and turns a
+//! later `[x]` into a link. Other markup, such as a link or `$x$`, stays.
 //!
 //! Every cleaner runs its steps in one order, and no step after the first
 //! two passes deletes a character between two it keeps, so none can join
@@ -89,7 +91,12 @@
 //! - no fence's info string renders a diagram or math, and no HTML, image, or
 //!   comment is read as such;
 //! - a `fixup !` or a draft marker in a title marks no pull request a draft,
-//!   which GitHub does not do to a raw one either.
+//!   which GitHub does not do to a raw one either;
+//! - a link reference definition, seen again on 2026-12-05 for the two cases
+//!   that hold one: raw, it hid its line in a pull request body (and linked a
+//!   later `[x]`), and GitHub showed no commit message or squash commit as
+//!   Markdown, so it hid nothing there; cleaned, nothing is hidden and nothing
+//!   linked in any channel.
 //!
 //! Verified against GitLab on 2026-12-04 (GitLab 19.7.0-pre, `glab` 1.133.0),
 //! in a private throwaway project, the same way: each case went out cleaned and
@@ -115,7 +122,11 @@
 //! - no image, HTML element, or diagram or math fence shows in a title, a
 //!   description, or the squash or merge commit made of them, though GitLab
 //!   renders that commit's message as Markdown; a link and `$x$` math stay as
-//!   written.
+//!   written;
+//! - a link reference definition, seen again on 2026-12-05 for the two cases
+//!   that hold one: raw, it hid its line in a description, the squash commit,
+//!   and the merge commit, and linked a later `[x]` there; cleaned, the broken
+//!   text shows as written in a title, a description, and the commits.
 //!
 //! Still to verify against a real forge before its first use:
 //! - that a team mention is broken, which a user's repository cannot show, as
@@ -158,10 +169,11 @@ const SKIP_MARKER_WORDS: [(&str, &str); 5] = [
 /// markers removed, with every `fixup!` or `squash!` broken. A title is
 /// plain text, but a squash merge copies it into a commit subject that GitLab
 /// renders as Markdown, so every `<` that could start an HTML tag or comment
-/// and every `![` is followed by a space, and a run of three or more tildes,
-/// which could open a fence, becomes apostrophes, as backticks do. Other
-/// markup, such as a link, is kept as written. Returns `None` when nothing is
-/// left, and the caller supplies host text instead.
+/// and every `![` is followed by a space, every `]:` is broken as `] :` so no
+/// link reference definition hides the subject, and a run of three or more
+/// tildes, which could open a fence, becomes apostrophes, as backticks do.
+/// Other markup, such as a link, is kept as written. Returns `None` when
+/// nothing is left, and the caller supplies host text instead.
 #[must_use]
 pub fn clean_forge_title(raw: &str) -> Option<String> {
     let flat = input(raw, FORGE_TITLE_MAX_CHARS)
@@ -234,15 +246,15 @@ pub fn clean_forge_markdown(raw: &str) -> Option<String> {
 /// line dropped; then a blank line and the body as plain text, tabs turned
 /// into spaces, hidden characters removed, mentions, issue references, and
 /// CI skip markers broken, every `<` that could start an HTML tag or comment
-/// and every `![` followed by a space, the info string of every code fence
-/// dropped, a line-leading `/` escaped, trailing whitespace and repeated blank
-/// lines removed. Subject, blank line, and body together are at most
-/// [`FORGE_MARKDOWN_MAX_CHARS`] characters, cut mid-line when longer. Git
-/// does not render Markdown but GitLab does render the message of a merge
-/// commit, so those are the markup that shows an image, an HTML element, a
-/// diagram, or math there; nothing else is changed. Returns `None` when
-/// nothing is left, which includes a subject of draft markers alone, and the
-/// caller supplies host text instead.
+/// and every `![` followed by a space, every `]:` broken as `] :`, the info
+/// string of every code fence dropped, a line-leading `/` escaped, trailing
+/// whitespace and repeated blank lines removed. Subject, blank line, and body
+/// together are at most [`FORGE_MARKDOWN_MAX_CHARS`] characters, cut mid-line
+/// when longer. Git does not render Markdown but GitLab does render the message
+/// of a merge commit, so those are the markup that shows an image, an HTML
+/// element, a diagram, or math there; nothing else is changed. Returns `None`
+/// when nothing is left, which includes a subject of draft markers alone, and
+/// the caller supplies host text instead.
 ///
 /// The output is a fixed point: cleaning it again returns it unchanged. A
 /// history check compares a stored message against this with the host's
@@ -340,8 +352,10 @@ fn without_markup(text: &str) -> String {
 }
 
 /// `text` with a space after every `<` that could start an HTML tag or
-/// comment and after every `!` of an image, `![`, so a forge that renders
-/// the text as Markdown shows neither an element nor an image. Only spaces are
+/// comment, after every `!` of an image, `![`, and after every `]` before a
+/// `:`, so a forge that renders the text as Markdown shows neither an element
+/// nor an image and reads no link reference definition, `[x]: dest`, which
+/// would hide its line and turn a later `[x]` into a link. Only spaces are
 /// inserted, and a space starts no match, so a second pass finds none.
 fn without_inline_markup(text: &str) -> String {
     let characters = text.chars().collect::<Vec<_>>();
@@ -351,6 +365,7 @@ fn without_inline_markup(text: &str) -> String {
         kept.push(*character);
         if (*character == '<' && next.is_some_and(starts_tag))
             || (*character == '!' && next == Some('['))
+            || (*character == ']' && next == Some(':'))
         {
             kept.push(' ');
         }

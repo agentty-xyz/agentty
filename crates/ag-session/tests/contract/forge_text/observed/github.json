@@ -1,6 +1,6 @@
 {
   "forge": "github",
-  "checked": "2026-12-04",
+  "checked": "2026-12-05",
   "cases": {
     "mention_user": {
       "input": "Thanks @forgecheck--owner for the review.",
@@ -969,6 +969,54 @@
         "pr_title": [],
         "pr_body": [
           "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "definition_subject": {
+      "input": "[linkword]: dest",
+      "sent": {
+        "commit_message": "[linkword] : dest",
+        "pr_body": "[linkword]\\: dest",
+        "pr_title": "[linkword] : dest"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "hidden_text"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "definition_subject_and_body": {
+      "input": "[linkword]: dest\n\nSee [linkword] here\n\n[linkword]: other",
+      "sent": {
+        "commit_message": "[linkword] : dest\n\nSee [linkword] here\n\n[linkword] : other",
+        "pr_body": "[linkword]\\: dest\n\nSee [linkword] here\n\n[linkword]\\: other",
+        "pr_title": "[linkword] : dest See [linkword] here [linkword] : other"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
         ],
         "squash_subject": [],
         "squash_message": [],

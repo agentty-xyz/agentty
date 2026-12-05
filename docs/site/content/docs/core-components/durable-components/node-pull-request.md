@@ -145,11 +145,14 @@ names one (`GitClient::global_commit_identity`), never the repository's, which a
 can write; a commit made without one waits at the check.
 
 `clean_forge_title` removes hidden characters and breaks mentions, issue references, and
-CI skip markers, keeping a title's markup as plain text, within 120 characters; it also
-drops leading draft markers such as `Draft:` and `[WIP]`. `clean_forge_markdown` also
-breaks or escapes markup that could hide text, within 4,000: HTML, images, definitions,
-and quick actions, with the info string of every code fence dropped. The header of
-`forge_text.rs` lists every rule and what they leave uncovered.
+CI skip markers, keeping a title's markup as plain text, within 120 characters, except
+that a space follows every `<` that could start a tag, every `![`, and every `]` before
+a `:`, so GitLab's Markdown rendering of the squash commit shows no element, image, or
+link-reference definition; it also drops leading draft markers such as `Draft:` and
+`[WIP]`. `clean_forge_markdown` also breaks or escapes markup that could hide text,
+within 4,000: HTML, images, definitions, and quick actions, with the info string of
+every code fence dropped. The header of `forge_text.rs` lists every rule and what they
+leave uncovered.
 
 ## Rewording
 
