@@ -66,6 +66,12 @@ runs:
     # another run saved.
     - name: Install tools with `mise`
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      env:
+        # With `sccache` configured, mise requires it installed before it builds
+        # a Cargo tool and would put it on `PATH`, where `.cargo/rustc-wrapper.sh`
+        # then routes every workspace build through it. CI keeps no compiler
+        # cache, so leave it out.
+        MISE_DISABLE_TOOLS: sccache
       with:
         version: 2026.11.14
         sha256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
