@@ -90,7 +90,7 @@ runs:
           ${{ inputs['cargo-public-api'] == 'true' && 'cargo:cargo-public-api' || '' }}
           ${{ inputs['cargo-semver-checks'] == 'true' && 'github:obi1kenobi/cargo-semver-checks' || '' }}
           ${{ inputs.zola == 'true' && 'zola' || '' }}
-        cache_save: ${{ github.ref == 'refs/heads/main' }}
+        cache_save: "true"
 
     - name: Restore Rust cache
       id: rust-cache
