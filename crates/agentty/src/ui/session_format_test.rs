@@ -5,8 +5,9 @@ use ag_session::test_support as model_fixture;
 use ratatui::style::Modifier;
 
 use super::{
-    STEER_HINT_TEXT, prompt_session_status, session_header_lines, session_output_queued_lines,
-    session_output_status_icon, session_output_status_lines, session_output_steer_hint_line,
+    HELD_QUEUE_HINT_TEXT, STEER_HINT_TEXT, prompt_session_status, session_header_lines,
+    session_output_held_queue_hint_line, session_output_queued_lines, session_output_status_icon,
+    session_output_status_lines, session_output_steer_hint_line,
     session_output_transient_loading_lines, session_output_uses_tachyon_loader,
     session_speed_display, session_started_label,
 };
@@ -57,6 +58,16 @@ fn steer_hint_truncates_to_terminal_columns() {
     assert_eq!(narrow.width(), 12);
     assert!(narrow.to_string().ends_with("..."));
     assert!(zero_width.is_none());
+}
+
+#[test]
+fn held_queue_hint_names_how_restored_messages_run_or_leave() {
+    // Arrange / Act
+    let hint = session_output_held_queue_hint_line(120).expect("hint");
+
+    // Assert
+    assert_eq!(hint.to_string(), HELD_QUEUE_HINT_TEXT);
+    assert_eq!(hint.style.fg, Some(style::palette::text_subtle()));
 }
 
 fn session_with_review_request(url: &str) -> Session {

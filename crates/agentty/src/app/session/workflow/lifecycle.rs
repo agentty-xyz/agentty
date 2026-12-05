@@ -1847,11 +1847,13 @@ impl SessionManager {
         // is the correct choice per CLAUDE.md §"Mutex Selection".
         let order = handles.next_queued_work_order();
         let queued_messages = Arc::clone(&handles.queued_messages);
-        let queued_message_store =
-            QueuedMessageStore::for_handles(services.db(), session_id, handles);
+        let queued_message_store = QueuedMessageStore::for_handles(services, session_id, handles);
         if let Ok(mut guard) = queued_messages.lock() {
             self.worker_service_mut()
                 .trace_queued_message(session_id, order);
+            // The user's message releases prompts restored from an earlier
+            // run, which then run ahead of it.
+            guard.iter_mut().for_each(QueuedMessage::release);
             guard.push_back(QueuedMessage::new(order, prompt).with_steering(harness_steers));
         }
         queued_message_store.spawn_save(services);
@@ -1923,7 +1925,7 @@ impl SessionManager {
     ) -> Option<QueuedMessage> {
         let handles = self.session_handles().get(session_id)?;
         let message = handles.queued_messages.lock().ok()?.pop_back()?;
-        QueuedMessageStore::for_handles(services.db(), session_id, handles).spawn_save(services);
+        QueuedMessageStore::for_handles(services, session_id, handles).spawn_save(services);
         self.worker_service
             .discard_message_trace(session_id, message.order());
         self.state.sync_session_from_handle(session_id);
@@ -3915,7 +3917,7 @@ impl SessionManager {
         if let Ok(mut queued_messages) = handles.queued_messages.lock() {
             queued_messages.clear();
         }
-        QueuedMessageStore::for_handles(services.db(), session_id, handles)
+        QueuedMessageStore::for_handles(services, session_id, handles)
             .save()
             .await;
         handles.clear_queued_actions();

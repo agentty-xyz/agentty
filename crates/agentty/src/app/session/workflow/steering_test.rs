@@ -69,6 +69,7 @@ impl SteeringFixture {
             message_traces: Arc::clone(&self.message_traces),
             queued_message_store: QueuedMessageStore::new(
                 &db,
+                &mpsc::unbounded_channel().0,
                 &self.session_id,
                 &self.queued_messages,
                 &Arc::default(),

@@ -152,8 +152,10 @@ During **InProgress**, `Ctrl+C` removes the newest queued message; with none lef
 stops the turn and cancels queued branch actions. Rebases cannot be interrupted. Queued
 chat survives project switching and an Agentty restart, planned or not. A restart that
 interrupts the turn leaves the session in **Review** with its queued messages still
-listed; they do not start on their own. They run, in order, ahead of the next work you
-start in that session, such as your next message, which queues behind them.
+listed. They never start on their own, also not after a sync or a review request: your
+next message in that session runs them first, in order, and then itself. Until then,
+`Ctrl+C` removes the newest of them. If saving the queue fails, the session shows a
+notice, because a restart could then lose a queued message or send one again.
 
 Harnesses that accept input mid-turn, currently Claude and Codex, show `Ctrl+s` below
 queued chat. It sends the queued messages into the running turn, oldest first, so the
@@ -172,8 +174,8 @@ While composing, `Tab` focuses chat for scrolling; from there, `d` previews chan
 `q` returns to the list with the draft kept. Unsent drafts, with their cursor position,
 also survive a restart or a crash: Agentty saves them about once a second while they
 change and again when it exits, and reopening the session reopens its composer with the
-draft. Pasted images are not kept with a saved draft; their placeholders stay as text.
-Sending, emptying, or canceling a draft removes it.
+draft. Pasted images are not kept with a saved draft: after a restart their placeholders
+read `[image 1 not kept]` and so on. Sending, emptying, or canceling a draft removes it.
 
 In Diff mode, add file, line, or range comments and press `s` to submit them with the
 draft and images. Leaving Diff mode with unsent comments asks whether to submit them;

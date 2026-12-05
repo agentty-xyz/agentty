@@ -1194,6 +1194,8 @@ pub enum HelpContext {
         can_merge_session_branch: bool,
         /// Whether the session worktree may be opened externally.
         can_open_worktree: bool,
+        /// Whether `Ctrl+c` removes queued prompts restored after a restart.
+        can_remove_held_queued_messages: bool,
         /// Whether a staged draft session may begin its first turn.
         can_start_staged_session: bool,
         /// Whether queued chat messages may join the running turn now.
@@ -1256,6 +1258,7 @@ impl HelpContext {
                 can_fork_session,
                 can_merge_session_branch,
                 can_open_worktree,
+                can_remove_held_queued_messages,
                 can_start_staged_session,
                 can_steer_queued_messages,
                 can_view_review_comments,
@@ -1272,6 +1275,9 @@ impl HelpContext {
                         *can_merge_session_branch,
                     ),
                     can_open_worktree: ViewActionAvailability::from_bool(*can_open_worktree),
+                    can_remove_held_queued_messages: ViewActionAvailability::from_bool(
+                        *can_remove_held_queued_messages,
+                    ),
                     can_start_staged_session: ViewActionAvailability::from_bool(
                         *can_start_staged_session,
                     ),

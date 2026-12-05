@@ -46,7 +46,8 @@ use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, AppServices, SessionManager, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection};
 use crate::domain::session::{
-    PublishBranchAction, QueuedMessage, ReviewRequest, SessionHandles, SessionId, Status,
+    PublishBranchAction, QueuedMessage, QueuedMessageSaveState, ReviewRequest, SessionHandles,
+    SessionId, Status,
 };
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
@@ -818,7 +819,7 @@ pub(super) struct SessionWorkerContext {
     /// user submits a chat message during a running turn.
     pub(super) queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
     /// Shared with [`SessionHandles::queued_message_save_lock`].
-    pub(super) queued_message_save_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(super) queued_message_save_lock: Arc<tokio::sync::Mutex<QueuedMessageSaveState>>,
     pub(super) review_request_client: Arc<dyn forge::ReviewRequestClient>,
     /// Agent provider and model selected for this session.
     pub(super) session_agent: AgentSelection,
@@ -977,22 +978,30 @@ impl SessionWorkerContext {
         }
     }
 
-    /// Returns the submission order of the next queued chat prompt.
+    /// Returns the submission order of the next queued chat prompt, or
+    /// `None` while a restored prompt holds the queue for the user's next
+    /// message.
     fn next_queued_message_order(&self) -> Option<u64> {
-        self.queued_messages
-            .lock()
-            .ok()
-            .and_then(|guard| guard.front().map(QueuedMessage::order))
+        self.queued_messages.lock().ok().and_then(|guard| {
+            guard
+                .front()
+                .filter(|message| !message.is_held())
+                .map(QueuedMessage::order)
+        })
     }
 
-    /// Pops the next queued chat message for dispatch as a follow-up turn.
+    /// Pops the next queued chat message for dispatch as a follow-up turn,
+    /// leaving a held restored prompt queued.
     fn pop_queued_message(&self) -> Option<QueuedMessage> {
         // Sync critical section (single pop, no `.await`); `std::sync::Mutex`
         // is the correct choice per CLAUDE.md §"Mutex Selection".
-        self.queued_messages
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.pop_front())
+        self.queued_messages.lock().ok().and_then(|mut guard| {
+            if guard.front().is_some_and(QueuedMessage::is_held) {
+                return None;
+            }
+
+            guard.pop_front()
+        })
     }
 
     /// Removes every queued prompt without dispatching it, also from the
@@ -1011,6 +1020,7 @@ impl SessionWorkerContext {
     fn queued_message_store(&self) -> QueuedMessageStore {
         QueuedMessageStore::new(
             &self.db,
+            &self.app_event_tx,
             &self.session_id,
             &self.queued_messages,
             &self.queued_message_save_lock,
@@ -1360,7 +1370,7 @@ pub(super) struct SessionWorkerRuntime {
     child_pid: Arc<Mutex<Option<u32>>>,
     folder: PathBuf,
     queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
-    queued_message_save_lock: Arc<tokio::sync::Mutex<()>>,
+    queued_message_save_lock: Arc<tokio::sync::Mutex<QueuedMessageSaveState>>,
     queued_work_sequence: Arc<AtomicU64>,
     review_request_client: Arc<dyn forge::ReviewRequestClient>,
     /// Agent provider and model selected for this session.
@@ -1774,11 +1784,7 @@ impl SessionWorkerService {
             db: services.db().clone(),
             delivery,
             message_traces: Arc::clone(&self.message_traces),
-            queued_message_store: QueuedMessageStore::for_handles(
-                services.db(),
-                session_id,
-                handles,
-            ),
+            queued_message_store: QueuedMessageStore::for_handles(services, session_id, handles),
             queued_messages: Arc::clone(&handles.queued_messages),
             session_id: SessionId::from(session_id),
             session_run: live_run.session_run.clone(),

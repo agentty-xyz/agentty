@@ -364,6 +364,30 @@ fn steerable_queued_messages_end_with_a_send_now_hint() {
 }
 
 #[test]
+fn restored_queued_messages_end_with_how_they_run_or_leave() {
+    // Arrange
+    let mut lines = OutputLines::default();
+    let queued_messages = vec![crate::domain::session::QueuedMessage::restored(
+        0,
+        crate::domain::turn_prompt::TurnPrompt::from_text("restored".to_string()),
+    )];
+
+    // Act
+    append_queued_entries(&mut lines, &[], &queued_messages, false, 120);
+
+    // Assert
+    assert_eq!(
+        lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "",
+            "≡ queued › restored",
+            session_format::HELD_QUEUE_HINT_TEXT,
+            ""
+        ]
+    );
+}
+
+#[test]
 fn test_empty_preparation_marker_preserves_draft_output_rows() {
     for messages in [
         vec![],

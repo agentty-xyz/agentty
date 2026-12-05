@@ -837,7 +837,9 @@ fn append_transcript_message(
 
 /// Appends queued actions and chat prompts in submission order, followed by
 /// the send-now hint when `can_steer` reports that queued chat can join the
-/// running turn. Returns the pulsing queued-row indices.
+/// running turn, and the restored-queue hint while prompts restored after a
+/// restart wait for the user's next message. Returns the pulsing queued-row
+/// indices.
 fn append_queued_entries(
     lines: &mut OutputLines,
     transient_messages: &[TransientMessage],
@@ -878,6 +880,11 @@ fn append_queued_entries(
     if has_rendered_message {
         if can_steer {
             lines.extend(session_format::session_output_steer_hint_line(inner_width));
+        }
+        if queued_messages.iter().any(QueuedMessage::is_held) {
+            lines.extend(session_format::session_output_held_queue_hint_line(
+                inner_width,
+            ));
         }
         lines.push(Line::from(""));
     }

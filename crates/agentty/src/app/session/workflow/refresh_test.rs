@@ -676,6 +676,7 @@ fn mode_session_id_uses_view_help_context() {
             can_fork_session: false,
             can_merge_session_branch: false,
             can_open_worktree: false,
+            can_remove_held_queued_messages: false,
             can_start_staged_session: false,
             can_steer_queued_messages: false,
             can_view_review_comments: false,

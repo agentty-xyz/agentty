@@ -342,15 +342,31 @@ pub(crate) fn session_output_queued_lines(
 /// Shortcut hint shown below queued chat that can join the running turn.
 pub(crate) const STEER_HINT_TEXT: &str = "  Ctrl+s sends queued messages now";
 
+/// Hint shown below queued chat restored after a restart, which waits for
+/// the user's next message.
+pub(crate) const HELD_QUEUE_HINT_TEXT: &str =
+    "  Restored after a restart: your next message runs them first; Ctrl+c removes the newest";
+
+/// Builds the hint row below queued chat restored after a restart, clipped
+/// to display width.
+pub(crate) fn session_output_held_queue_hint_line(inner_width: usize) -> Option<Line<'static>> {
+    queue_hint_line(HELD_QUEUE_HINT_TEXT, inner_width)
+}
+
 /// Builds the hint row offering to send queued chat into the running turn,
 /// clipped to display width.
 pub(crate) fn session_output_steer_hint_line(inner_width: usize) -> Option<Line<'static>> {
+    queue_hint_line(STEER_HINT_TEXT, inner_width)
+}
+
+/// Builds one subtle hint row below queued chat, clipped to display width.
+fn queue_hint_line(text: &'static str, inner_width: usize) -> Option<Line<'static>> {
     if inner_width == 0 {
         return None;
     }
 
     Some(Line::styled(
-        text_util::truncate_with_ellipsis(STEER_HINT_TEXT, inner_width),
+        text_util::truncate_with_ellipsis(text, inner_width),
         Style::default().fg(style::palette::text_subtle()),
     ))
 }

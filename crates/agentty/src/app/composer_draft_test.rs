@@ -23,7 +23,7 @@ async fn drafts_survive_a_restart_with_their_cursor() {
     app.save_prompt_progress(prompt_mode_snapshot("saved", "later"));
 
     // Act
-    app.flush_composer_drafts().await;
+    flush_and_wait(&mut app).await;
     let restarted = app_on(&database, &base_dir).await;
 
     // Assert
@@ -77,10 +77,13 @@ async fn saves_wait_for_the_interval_since_the_last_check() {
     app.composer_drafts.checked_at = Some(now + Duration::from_secs(3600));
 
     // Act
-    app.save_composer_drafts().await;
+    app.save_composer_drafts();
+    app.services.wait_for_cleanup_tasks(None).await;
     let before_interval = saved_drafts(&database).await;
     app.composer_drafts.checked_at = now.checked_sub(COMPOSER_DRAFT_SAVE_INTERVAL);
-    app.save_composer_drafts().await;
+    app.save_composer_drafts();
+    app.composer_drafts.writer = None;
+    app.services.wait_for_cleanup_tasks(None).await;
 
     // Assert
     assert_eq!(before_interval, Vec::<ag_store::ComposerDraftRow>::new());
@@ -103,14 +106,15 @@ async fn sent_emptied_and_deleted_drafts_leave_the_store() {
     app.mode = prompt_mode_snapshot("sent", "send me").into_prompt_mode();
     app.save_prompt_progress(prompt_mode_snapshot("deleted", "delete me"));
     app.save_prompt_progress(prompt_mode_snapshot("kept", "keep me"));
-    app.flush_composer_drafts().await;
+    app.flush_composer_drafts();
 
     // Act
     if let AppMode::Prompt { input, .. } = &mut app.mode {
         *input = InputState::default();
     }
     app.discard_prompt_progress("deleted").await;
-    app.flush_composer_drafts().await;
+    // This writer starts before the first one ends, so it must wait for it.
+    flush_and_wait(&mut app).await;
 
     // Assert
     let saved = saved_drafts(&database).await;
@@ -131,7 +135,7 @@ async fn failed_reads_and_writes_leave_the_app_running() {
     app.mode = prompt_mode_snapshot("missing", "no session").into_prompt_mode();
 
     // Act
-    app.flush_composer_drafts().await;
+    flush_and_wait(&mut app).await;
     sqlx::query("DROP TABLE session_composer_draft")
         .execute(database.pool())
         .await
@@ -140,6 +144,59 @@ async fn failed_reads_and_writes_leave_the_app_running() {
 
     // Assert
     assert!(restarted.prompt_progress.is_empty());
+}
+
+#[tokio::test]
+async fn restored_image_placeholders_read_as_not_kept_and_the_cursor_follows() {
+    // Arrange
+    let (database, base_dir) = database_and_base_dir().await;
+    let app = app_on(&database, &base_dir).await;
+    insert_sessions(&app, &["session"]).await;
+    database
+        .pending_inputs()
+        .save_composer_draft("session", "see [Image #1] and [Image #2] now", 12)
+        .await
+        .expect("saved draft");
+
+    // Act
+    let restarted = app_on(&database, &base_dir).await;
+
+    // Assert
+    let input = &restarted
+        .prompt_progress
+        .get("session")
+        .expect("restored composer")
+        .input;
+    assert_eq!(
+        input.text(),
+        "see [image 1 not kept] and [image 2 not kept] now"
+    );
+    // The cursor sat inside the first placeholder, so it lands after it.
+    assert_eq!(input.cursor, 22);
+}
+
+#[test]
+fn not_kept_images_move_the_cursor_with_the_text_before_it() {
+    // Arrange
+    let text = "[Image #3] tail";
+
+    // Act
+    let before = super::mark_images_not_kept(text, 0);
+    let after = super::mark_images_not_kept(text, 12);
+    let past_end = super::mark_images_not_kept(text, 99);
+    let plain = super::mark_images_not_kept("[Image #] text", 4);
+
+    // Assert
+    assert_eq!(before, ("[image 3 not kept] tail".to_string(), 0));
+    assert_eq!(after, ("[image 3 not kept] tail".to_string(), 20));
+    assert_eq!(past_end, ("[image 3 not kept] tail".to_string(), 23));
+    assert_eq!(plain, ("[Image #] text".to_string(), 4));
+}
+
+/// Hands the changed drafts to the writer and waits until it wrote them.
+async fn flush_and_wait(app: &mut App) {
+    app.flush_composer_drafts();
+    app.services.wait_for_cleanup_tasks(None).await;
 }
 
 /// Opens one shared in-memory store and the base directory both launches use.
