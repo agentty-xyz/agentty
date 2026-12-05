@@ -8,9 +8,51 @@ use serde_json::json;
 
 use super::{EventStream, ResponsesBackend, replayed_reasoning};
 use crate::http::{HttpTransport, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::model::{ModelMessage, ModelRequest};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::reasoning::{ReasoningView, reasoning_view};
 use crate::stream::ResponseDelta;
+use crate::tool::ToolCall;
+
+#[test]
+fn sends_a_call_identifier_over_the_limit_within_it_in_its_call_and_result() {
+    // Arrange
+    let long = "x".repeat(100);
+    let call = |id: &str| {
+        ToolCall::from_json(id.to_string(), "read", "{}", None).expect("the call should decode")
+    };
+    let result = |id: &str| ModelMessage::ToolResult {
+        call_id: id.to_string(),
+        content: "ok".to_string(),
+        name: "read".to_string(),
+    };
+    let messages = vec![
+        ModelMessage::AssistantToolCalls(vec![call(&long), call("read:0")]),
+        result(&long),
+        result("read:0"),
+    ];
+    let request = ModelRequest::text_chat("openai/gpt", messages, Vec::new());
+
+    // Act
+    let input = serde_json::to_value(ResponsesBackend::input(&request))
+        .expect("the input should serialize");
+    let again = serde_json::to_value(ResponsesBackend::input(&request))
+        .expect("the input should serialize");
+
+    // Assert
+    let ids: Vec<&str> = input
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["call_id"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 4);
+    assert!(ids[0].len() <= 64, "{ids:?}");
+    assert_eq!(ids[0], ids[2]);
+    assert_eq!(ids[1], "read:0");
+    assert_eq!(ids[3], "read:0");
+    assert_eq!(input, again);
+}
 
 #[test]
 fn sends_a_header_safe_cache_key_as_the_session_id_where_the_spec_asks() {

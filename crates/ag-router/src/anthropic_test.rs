@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 
 use super::{AnthropicBackend, MessagesResponse, reasoning_view, replayed_turn};
-use crate::model::{GeneratedResponse, ModelError};
+use crate::call_id::{CallIdRule, SentCallIds};
+use crate::model::{GeneratedResponse, ModelError, ModelMessage, ModelRequest};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::default_transport;
 use crate::tool::ToolCall;
@@ -71,6 +72,105 @@ fn call(id: &str, arguments: &str) -> ToolCall {
     ToolCall::from_json(id.to_string(), "read", arguments, None).expect("the call should decode")
 }
 
+/// Returns the identifiers of a request that holds no call.
+fn unmapped() -> SentCallIds {
+    SentCallIds::new(&[], CallIdRule::Anthropic)
+}
+
+/// Returns the result of the call under `call_id`.
+fn result(call_id: &str) -> ModelMessage {
+    ModelMessage::ToolResult {
+        call_id: call_id.to_string(),
+        content: "ok".to_string(),
+        name: "read".to_string(),
+    }
+}
+
+/// Returns the `tool_use` identifiers and the `tool_result` identifiers the
+/// messages of `messages` send, each in order.
+fn sent_call_ids(messages: Vec<ModelMessage>) -> (Vec<String>, Vec<String>) {
+    let request = ModelRequest::text_chat("anthropic/claude", messages, Vec::new());
+    let (_, payload) = AnthropicBackend::messages(&request);
+    let blocks: Vec<Value> = payload
+        .iter()
+        .flat_map(|message| message.content.iter().cloned())
+        .collect();
+    let field = |kind: &str, field: &str| -> Vec<String> {
+        blocks
+            .iter()
+            .filter(|block| block["type"] == kind)
+            .map(|block| block[field].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+
+    (field("tool_use", "id"), field("tool_result", "tool_use_id"))
+}
+
+#[test]
+fn sends_foreign_call_identifiers_in_a_form_the_api_accepts() {
+    // Arrange
+    let messages = vec![
+        ModelMessage::AssistantToolCall(call("read:0", "{}")),
+        result("read:0"),
+        ModelMessage::AssistantToolCalls(vec![call("read:0-2", "{}"), call("toolu_1", "{}")]),
+        result("read:0-2"),
+        result("toolu_1"),
+    ];
+
+    // Act
+    let (calls, results) = sent_call_ids(messages.clone());
+    let again = sent_call_ids(messages);
+
+    // Assert
+    assert_eq!(calls, results);
+    assert_eq!(calls[2], "toolu_1");
+    assert_ne!(calls[0], calls[1]);
+    assert!(
+        calls.iter().all(|id| {
+            !id.is_empty()
+                && id
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || "_-".contains(character))
+        }),
+        "{calls:?}"
+    );
+    assert_eq!(again, (calls, results));
+}
+
+#[test]
+fn places_a_mapped_call_where_its_marker_stands_among_thinking_blocks() {
+    // Arrange
+    let first_thinking = json!({"type": "thinking", "thinking": "a", "signature": "one"});
+    let second_thinking = json!({"type": "thinking", "thinking": "b", "signature": "two"});
+    let record = json!([
+        first_thinking,
+        {"type": "tool_use", "id": "read:0"},
+        second_thinking,
+        {"type": "tool_use", "id": "read:1"}
+    ])
+    .to_string();
+    let calls = [call("read:0-2", "{}"), call("read:1", "{}")];
+    let ids = SentCallIds::new(
+        &[ModelMessage::AssistantToolCalls(calls.to_vec())],
+        CallIdRule::Anthropic,
+    );
+
+    // Act
+    let blocks = replayed_turn(Some(&record), None, &calls, &ids);
+
+    // Assert
+    assert_eq!(
+        blocks,
+        [
+            first_thinking,
+            json!({"type": "tool_use", "id": ids.sent("read:0-2"), "name": "read", "input": {}}),
+            second_thinking,
+            json!({"type": "tool_use", "id": ids.sent("read:1"), "name": "read", "input": {}}),
+        ]
+    );
+    assert_ne!(ids.sent("read:1"), "read:1");
+}
+
 #[test]
 fn reads_only_thinking_records_as_anthropic_reasoning() {
     // Arrange
@@ -95,7 +195,7 @@ fn replays_text_before_calls_without_a_thinking_record() {
     let calls = [call("toolu_1", r#"{"path":"a.txt"}"#)];
 
     // Act
-    let blocks = replayed_turn(Some("cleared"), Some("Reading."), &calls);
+    let blocks = replayed_turn(Some("cleared"), Some("Reading."), &calls, &unmapped());
 
     // Assert
     assert_eq!(
@@ -118,7 +218,7 @@ fn replays_unplaced_text_and_calls_after_the_recorded_blocks() {
     let calls = [call("toolu_1", "{}"), call("toolu_2", "not json")];
 
     // Act
-    let blocks = replayed_turn(Some(&record), Some("Late text."), &calls);
+    let blocks = replayed_turn(Some(&record), Some("Late text."), &calls, &unmapped());
 
     // Assert
     assert_eq!(
@@ -160,7 +260,7 @@ fn replays_calls_the_caller_renamed_where_their_markers_stand() {
     ];
 
     // Act
-    let blocks = replayed_turn(Some(&record), Some("Done."), &calls);
+    let blocks = replayed_turn(Some(&record), Some("Done."), &calls, &unmapped());
 
     // Assert
     assert_eq!(
@@ -190,7 +290,7 @@ fn leaves_the_place_of_a_missing_call_to_no_call_another_marker_names() {
     let calls = [call("toolu_1", "{}")];
 
     // Act
-    let blocks = replayed_turn(Some(&record), None, &calls);
+    let blocks = replayed_turn(Some(&record), None, &calls, &unmapped());
 
     // Assert
     assert_eq!(
@@ -212,7 +312,7 @@ fn leaves_out_blank_recorded_text() {
     .to_string();
 
     // Act
-    let blocks = replayed_turn(Some(&record), Some("  "), &[]);
+    let blocks = replayed_turn(Some(&record), Some("  "), &[], &unmapped());
 
     // Assert
     assert_eq!(

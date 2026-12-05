@@ -9,7 +9,10 @@
 //! first call or output, and are replayed before that assistant turn; other
 //! reasoning content, such as text the caller cleared to save context or
 //! another provider's reasoning, is omitted. A provider that routes by the
-//! `session-id` header also receives the prompt cache key there.
+//! `session-id` header also receives the prompt cache key there. A call
+//! identifier longer than the API's 64 characters, such as one another
+//! provider issued, is sent in the form [`SentCallIds`] maps it to, in its
+//! call and its result alike.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -19,6 +22,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::call_id::{CallIdRule, SentCallIds};
 use crate::http::{
     self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
     TransportError, deserialize_optional,
@@ -225,7 +229,11 @@ impl<'spec> ResponsesBackend<'spec> {
         }
     }
 
+    /// Returns the input items of `request`, each call identifier the API
+    /// rejects sent in its mapped form, in its call and its result alike.
+    /// Reasoning items name no call, so they replay unchanged.
     fn input(request: &model::ModelRequest) -> Vec<InputItem> {
+        let ids = SentCallIds::new(request.messages(), CallIdRule::Responses);
         let mut items = Vec::with_capacity(request.messages().len());
         for message in request.messages() {
             match message {
@@ -240,10 +248,10 @@ impl<'spec> ResponsesBackend<'spec> {
                     items.push(InputItem::message("assistant", content));
                 }
                 model::ModelMessage::AssistantToolCall(call) => {
-                    items.extend(Self::tool_call_items(std::slice::from_ref(call)));
+                    items.extend(Self::tool_call_items(std::slice::from_ref(call), &ids));
                 }
                 model::ModelMessage::AssistantToolCalls(calls) => {
-                    items.extend(Self::tool_call_items(calls));
+                    items.extend(Self::tool_call_items(calls, &ids));
                 }
                 model::ModelMessage::Instructions(content)
                 | model::ModelMessage::System(content) => {
@@ -252,7 +260,7 @@ impl<'spec> ResponsesBackend<'spec> {
                 model::ModelMessage::ToolResult {
                     call_id, content, ..
                 } => items.push(InputItem::FunctionCallOutput {
-                    call_id: call_id.clone(),
+                    call_id: ids.sent(call_id).to_string(),
                     kind: "function_call_output",
                     output: content.clone(),
                 }),
@@ -294,8 +302,8 @@ impl<'spec> ResponsesBackend<'spec> {
     }
 
     /// Replays one assistant turn of calls: its reasoning, its text, then
-    /// each call in order.
-    fn tool_call_items(calls: &[tool::ToolCall]) -> Vec<InputItem> {
+    /// each call in order under its identifier in `ids`.
+    fn tool_call_items(calls: &[tool::ToolCall], ids: &SentCallIds) -> Vec<InputItem> {
         let first = calls.first();
         let mut items = replayed_reasoning(first.and_then(tool::ToolCall::reasoning_content));
         if let Some(text) = first.and_then(tool::ToolCall::assistant_text) {
@@ -303,7 +311,7 @@ impl<'spec> ResponsesBackend<'spec> {
         }
         items.extend(calls.iter().map(|call| InputItem::FunctionCall {
             arguments: call.wire_arguments(),
-            call_id: call.id().to_string(),
+            call_id: ids.sent(call.id()).to_string(),
             kind: "function_call",
             name: call.name().to_string(),
         }));

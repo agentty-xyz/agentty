@@ -35,6 +35,11 @@
 //! given another identifier. Other reasoning content, such as text
 //! the caller cleared to save context or another provider's reasoning, is
 //! omitted.
+//!
+//! A call identifier the API rejects, which must match `^[a-zA-Z0-9_-]+$`,
+//! such as another provider's `read:0`, is sent in the form
+//! [`SentCallIds`] maps it to, in its call and its result alike. Markers
+//! still place calls by the identifiers they are stored under.
 
 use std::sync::Arc;
 
@@ -43,6 +48,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::call_id::{CallIdRule, SentCallIds};
 use crate::chat_completion::TURN_INSTRUCTIONS_HEADING;
 use crate::http::{
     self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
@@ -408,6 +414,7 @@ impl<'spec> AnthropicBackend<'spec> {
 
     /// Returns the `system` blocks and the messages of `request`.
     fn messages(request: &model::ModelRequest) -> (Vec<Value>, Vec<MessagePayload>) {
+        let ids = SentCallIds::new(request.messages(), CallIdRule::Anthropic);
         let mut system = Vec::new();
         let mut messages = Vec::with_capacity(request.messages().len());
         for message in request.messages() {
@@ -420,7 +427,7 @@ impl<'spec> AnthropicBackend<'spec> {
                     reasoning_content,
                 } => (
                     "assistant",
-                    replayed_turn(Some(reasoning_content), Some(content), &[]),
+                    replayed_turn(Some(reasoning_content), Some(content), &[], &ids),
                 ),
                 model::ModelMessage::AssistantToolCall(call) => (
                     "assistant",
@@ -428,6 +435,7 @@ impl<'spec> AnthropicBackend<'spec> {
                         call.reasoning_content(),
                         call.assistant_text(),
                         std::slice::from_ref(call),
+                        &ids,
                     ),
                 ),
                 model::ModelMessage::AssistantToolCalls(calls) => {
@@ -438,6 +446,7 @@ impl<'spec> AnthropicBackend<'spec> {
                             first.and_then(tool::ToolCall::reasoning_content),
                             first.and_then(tool::ToolCall::assistant_text),
                             calls,
+                            &ids,
                         ),
                     )
                 }
@@ -458,7 +467,7 @@ impl<'spec> AnthropicBackend<'spec> {
                     "user",
                     vec![json!({
                         "type": "tool_result",
-                        "tool_use_id": call_id,
+                        "tool_use_id": ids.sent(call_id),
                         "content": content,
                     })],
                 ),
@@ -535,12 +544,16 @@ pub(crate) fn reasoning_view(reasoning_content: &str) -> Option<ReasoningView<'s
 /// A marker places the call carrying its identifier. A caller may have given
 /// a call another identifier since the response, as one does for an
 /// identifier a provider reuses, so a marker no call carries places the next
-/// call no marker names: markers are recorded in call order.
+/// call no marker names: markers are recorded in call order. Markers match
+/// the identifiers the calls are stored under, and each placed call is then
+/// sent under its identifier in `ids`.
 fn replayed_turn(
     reasoning_content: Option<&str>,
     text: Option<&str>,
     calls: &[tool::ToolCall],
+    ids: &SentCallIds,
 ) -> Vec<Value> {
+    let call_block = |call: &tool::ToolCall| tool_use_block(call, ids);
     let mut text = text.and_then(text_block);
     let mut calls: Vec<Option<&tool::ToolCall>> = calls.iter().map(Some).collect();
     let mut blocks = Vec::new();
@@ -570,14 +583,14 @@ fn replayed_turn(
                     place
                         .and_then(|place| calls.get_mut(place))
                         .and_then(Option::take)
-                        .map(tool_use_block),
+                        .map(call_block),
                 );
             }
             _ => blocks.push(marker),
         }
     }
     blocks.extend(text);
-    blocks.extend(calls.into_iter().flatten().map(tool_use_block));
+    blocks.extend(calls.into_iter().flatten().map(call_block));
 
     blocks
 }
@@ -682,14 +695,15 @@ fn text_block(text: &str) -> Option<Value> {
     (!text.trim().is_empty()).then(|| json!({"type": "text", "text": text}))
 }
 
-/// Returns the `tool_use` block replaying `call`; malformed arguments are
-/// wrapped in an object, since the API accepts only object input.
-fn tool_use_block(call: &tool::ToolCall) -> Value {
+/// Returns the `tool_use` block replaying `call` under its identifier in
+/// `ids`; malformed arguments are wrapped in an object, since the API
+/// accepts only object input.
+fn tool_use_block(call: &tool::ToolCall, ids: &SentCallIds) -> Value {
     let input = serde_json::from_str::<Value>(&call.wire_arguments()).unwrap_or_default();
 
     json!({
         "type": "tool_use",
-        "id": call.id(),
+        "id": ids.sent(call.id()),
         "name": call.name(),
         "input": input,
     })
