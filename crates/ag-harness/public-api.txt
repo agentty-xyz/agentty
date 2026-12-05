@@ -3643,6 +3643,7 @@ pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
 pub fn ag_harness::turn::TurnReport::tool_calls(&self) -> &[ag_harness::turn::ToolActivity]
+pub fn ag_harness::turn::TurnReport::truncated_tool_call_responses(&self) -> usize
 impl core::clone::Clone for ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::turn::TurnReport
@@ -4815,6 +4816,7 @@ pub fn ag_harness::turn::TurnReport::repetition_nudges(&self) -> usize
 pub fn ag_harness::turn::TurnReport::sandbox_warning(&self) -> core::option::Option<&ag_harness::sandbox::SandboxWarning>
 pub fn ag_harness::turn::TurnReport::structured_output_fallbacks(&self) -> &[ag_harness::turn::StructuredOutputFallback]
 pub fn ag_harness::turn::TurnReport::tool_calls(&self) -> &[ag_harness::turn::ToolActivity]
+pub fn ag_harness::turn::TurnReport::truncated_tool_call_responses(&self) -> usize
 impl core::clone::Clone for ag_harness::turn::TurnReport
 pub fn ag_harness::turn::TurnReport::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::turn::TurnReport

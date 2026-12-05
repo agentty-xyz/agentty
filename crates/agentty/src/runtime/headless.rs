@@ -229,6 +229,12 @@ pub struct HeadlessReport {
     pub session_id: String,
     /// Tokens of the session's model work, utilities included.
     pub tokens: TokenSummary,
+    /// Model responses of the session's harness turns that the provider
+    /// cut off at their output limit inside a tool call, so none of their
+    /// calls ran, as each turn's report records them; `0` on an agent CLI
+    /// backend. Calls with malformed arguments are not counted here: they
+    /// are in `rejected_tool_calls`.
+    pub truncated_tool_call_responses: u64,
     /// Every harness turn of the session, in order; empty on an agent CLI
     /// backend.
     pub turns: Vec<TurnSummary>,
@@ -967,7 +973,8 @@ impl HeadlessRun {
             .await
             .map_err(workflow_error)?
             .unwrap_or_default();
-        let (requests, rejected_tool_calls, repaired_tool_calls) = report_activity(&reports);
+        let (requests, rejected_tool_calls, repaired_tool_calls, truncated_tool_call_responses) =
+            report_activity(&reports);
         let answer = session
             .messages
             .iter()
@@ -995,6 +1002,7 @@ impl HeadlessRun {
             requests,
             session_id: self.session_id.to_string(),
             tokens: TokenSummary::of(&usage_rows),
+            truncated_tool_call_responses,
             turns: turns.iter().map(TurnSummary::of).collect(),
             wall_ms: u64::try_from(wall.as_millis()).unwrap_or(u64::MAX),
         })
@@ -1214,13 +1222,20 @@ fn write_questions(output: &mut dyn Write, questions: &[QuestionItem]) {
 
 /// Returns the model requests, the rejected tool calls, and the tool calls
 /// with repaired arguments that the recorded harness turn reports describe,
-/// each in order.
-fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<Value>) {
+/// each in order, and how many responses they record as cut off inside a
+/// tool call.
+fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<Value>, u64) {
     let mut requests = Vec::new();
     let mut rejected_tool_calls = Vec::new();
     let mut repaired_tool_calls = Vec::new();
+    let mut truncated_tool_call_responses = 0_u64;
     for report in reports {
         let report = serde_json::from_str::<Value>(report).unwrap_or_default();
+        truncated_tool_call_responses = truncated_tool_call_responses.saturating_add(
+            report["truncated_tool_call_responses"]
+                .as_u64()
+                .unwrap_or_default(),
+        );
         let model_requests = report["model_requests"].as_array().into_iter().flatten();
         requests.extend(model_requests.map(RequestSummary::of));
         let tool_calls = report["tool_calls"].as_array().into_iter().flatten();
@@ -1232,7 +1247,12 @@ fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<
         repaired_tool_calls.extend(repaired.filter_map(repaired_tool_call));
     }
 
-    (requests, rejected_tool_calls, repaired_tool_calls)
+    (
+        requests,
+        rejected_tool_calls,
+        repaired_tool_calls,
+        truncated_tool_call_responses,
+    )
 }
 
 /// Returns a JSON string's text.

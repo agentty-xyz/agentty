@@ -885,18 +885,23 @@ fn reports_yield_stop_reasons_and_only_the_rejected_and_repaired_tool_calls() {
             {"call_index": 1, "repairs": ["converted_scalar"], "tool": "read"},
             {"call_index": 4, "repairs": ["decoded_string", "dropped_placeholder"], "tool": "h"},
             "not a repaired call"
-        ]
+        ],
+        "truncated_tool_call_responses": 2
     });
     let unrepaired = json!({"model_requests": [], "tool_calls": []});
+    let cut_off =
+        json!({"model_requests": [], "tool_calls": [], "truncated_tool_call_responses": 1});
 
     // Act
-    let (requests, rejected, repaired) = report_activity(&[
+    let (requests, rejected, repaired, truncated) = report_activity(&[
         report.to_string(),
         "not json".to_string(),
         unrepaired.to_string(),
+        cut_off.to_string(),
     ]);
 
     // Assert
+    assert_eq!(truncated, 3);
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].finish_reason.as_deref(), Some("tool_calls"));
     assert_eq!(requests[0].response_type.as_deref(), Some("tool_call"));

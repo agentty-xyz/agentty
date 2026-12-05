@@ -242,6 +242,10 @@ pub struct TurnReport {
     #[serde(default, skip_serializing_if = "crate::tool::is_default")]
     output_incomplete: bool,
     /// Absent from reports recorded before this field existed and from
+    /// turns with no response cut off inside a tool call.
+    #[serde(default, skip_serializing_if = "crate::tool::is_default")]
+    truncated_tool_call_responses: usize,
+    /// Absent from reports recorded before this field existed and from
     /// turns that repaired no call's arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repaired_tool_calls: Vec<RepairedToolCall>,
@@ -363,6 +367,17 @@ impl TurnReport {
         self.output_incomplete
     }
 
+    /// Returns how many responses the provider stopped at their
+    /// output-token limit inside a tool call, so none of their calls ran:
+    /// those the turn continued, each call answered with an error result
+    /// asking to resend it smaller, and one the turn ended with as
+    /// incomplete. Unlike [`Self::malformed_tool_calls`], which counts
+    /// complete calls whose arguments did not decode, it counts responses,
+    /// not calls. Reports recorded before this field existed report none.
+    pub fn truncated_tool_call_responses(&self) -> usize {
+        self.truncated_tool_call_responses
+    }
+
     /// Returns successful repository tool activity without file contents.
     pub fn tool_calls(&self) -> &[ToolActivity] {
         &self.tool_calls
@@ -386,6 +401,7 @@ impl TurnReport {
             structured_output_fallbacks: Vec::new(),
             output_continuations: 0,
             output_incomplete: false,
+            truncated_tool_call_responses: 0,
             repaired_tool_calls: Vec::new(),
             tool_calls,
         }
@@ -442,6 +458,12 @@ impl TurnReport {
     ) -> Self {
         self.output_continuations = continuations;
         self.output_incomplete = incomplete;
+
+        self
+    }
+
+    pub(crate) fn with_truncated_tool_call_responses(mut self, responses: usize) -> Self {
+        self.truncated_tool_call_responses = responses;
 
         self
     }

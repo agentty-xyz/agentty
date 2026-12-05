@@ -434,6 +434,7 @@ async fn a_run_streams_each_turn_and_summarizes_the_session_in_review() -> TestR
     assert!(summary["requests"][2]["duration_ms"].is_u64(), "{summary}");
     assert_eq!(summary["rejected_tool_calls"][0]["kind"], "ReadRejected");
     assert_eq!(summary["rejected_tool_calls"][0]["path"], "missing.txt");
+    assert_eq!(summary["truncated_tool_call_responses"], 0);
     assert_eq!(
         summary["diff"],
         json!({"added_lines": 1, "deleted_lines": 0, "files": 1})
@@ -799,6 +800,7 @@ async fn a_run_on_an_agent_cli_summarizes_its_session_without_harness_turns() ->
     assert_eq!(summary["requests"], json!([]));
     assert_eq!(summary["rejected_tool_calls"], json!([]));
     assert_eq!(summary["repaired_tool_calls"], json!([]));
+    assert_eq!(summary["truncated_tool_call_responses"], 0);
     assert_eq!(
         summary["diff"],
         json!({"added_lines": 1, "deleted_lines": 0, "files": 1})

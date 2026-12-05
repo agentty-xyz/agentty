@@ -71,6 +71,7 @@ async fn calls_a_gateway_cut_off_at_the_output_limit_continue_the_turn_instead_o
     let report = outcome.report();
     assert_eq!(report.output_continuations(), 2);
     assert!(report.output_incomplete());
+    assert_eq!(report.truncated_tool_call_responses(), 3);
     assert_eq!(report.malformed_tool_calls(), 0);
     assert_eq!(report.tool_calls(), []);
     let answered = tool_results(&server, 2).await;

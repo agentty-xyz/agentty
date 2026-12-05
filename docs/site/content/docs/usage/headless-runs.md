@@ -97,11 +97,15 @@ branch. `tokens` holds `input`, `output`, and, when the backend reports them,
 the harness answered with an error instead of running. `repaired_tool_calls` lists the
 calls whose arguments the harness repaired before the tool read them, each with its
 `tool` and the kinds of `repairs` (`decoded_string`, `converted_scalar`, or
-`dropped_placeholder`), never the arguments.
+`dropped_placeholder`), never the arguments. `truncated_tool_call_responses` counts the
+responses the provider cut off at their output limit inside a tool call, whose calls
+never ran; a call with malformed arguments is not counted there but listed in
+`rejected_tool_calls`, so a high count points to an output limit that is too small
+rather than to a model that writes invalid arguments.
 
-Agentty reads `turns`, `requests`, `rejected_tool_calls`, and `repaired_tool_calls` from
-the harness, so they are empty on an agent CLI, where `failure` is the notice the failed
-turn left in the transcript.
+Agentty reads `turns`, `requests`, `rejected_tool_calls`, `repaired_tool_calls`, and
+`truncated_tool_call_responses` from the harness, so they are empty or `0` on an agent
+CLI, where `failure` is the notice the failed turn left in the transcript.
 
 ### Requests
 
