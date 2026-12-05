@@ -12,7 +12,7 @@
 # only there. Build with the repository root as the context, as
 # `skills/maintain-e2e-image/SKILL.md` shows: `.containerignore` limits it to
 # those two files.
-FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS tool-downloads
+FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS tool-downloads
 
 ARG TARGETARCH
 
@@ -99,7 +99,7 @@ RUN mise trust \
     && install -m 0755 "$(mise which prek)" /prek \
     && install -m 0755 "$(mise which cargo-nextest)" /cargo-nextest
 
-FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818
+FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 
 LABEL org.opencontainers.image.source="https://github.com/agentty-xyz/agentty"
 
