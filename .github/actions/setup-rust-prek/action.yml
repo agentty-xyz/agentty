@@ -1,5 +1,5 @@
 name: Setup Rust Prek Workspace
-description: Install the shared Rust, `prek`, and Bun CI tooling after checkout.
+description: Install the shared Rust toolchain and the `mise` tools CI needs after checkout.
 
 inputs:
   cargo-audit:
@@ -26,6 +26,10 @@ inputs:
     description: Install the Rust `llvm-tools-preview` component for coverage-producing jobs.
     required: false
     default: "false"
+  zola:
+    description: Install Zola for jobs that build or check the docs site.
+    required: false
+    default: "false"
 
 outputs:
   exact-cache-hit:
@@ -35,34 +39,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Setup `uv`
-      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      with:
-        # This Rust workspace uses `uv` only to install `prek`, so there is no
-        # Python dependency manifest that can safely invalidate the `uv` cache.
-        enable-cache: "false"
-
-    - name: Install `prek`
-      shell: bash
-      env:
-        UV_TOOL_BIN_DIR: /tmp/agentty-uv-tools/bin
-      # Pin `prek`, require wheels so CI does not run package build hooks, and
-      # expose the installed executable from a fixed trusted path to workflow
-      # steps that run hooks.
-      run: |
-        mkdir -p "$UV_TOOL_BIN_DIR"
-        uv tool install --no-build prek==0.4.14
-        echo "/tmp/agentty-uv-tools/bin" >> "$GITHUB_PATH"
-
-    # Bun runs the hooks' JavaScript: the timing collector, the design gallery
-    # check, and the docs site's script tests. Pinned to an exact release, with
-    # the binary cache off so no job restores a Bun that another run saved.
-    - name: Setup Bun
-      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      with:
-        bun-version: 1.4.5
-        no-cache: "true"
-
     - name: Install pinned Rust nightly toolchain
       shell: bash
       run: rustup toolchain install --profile minimal --no-self-update
@@ -76,44 +52,36 @@ runs:
       shell: bash
       run: rustup component add llvm-tools-preview
 
-    - name: Install `cargo-llvm-cov`
-      if: ${{ inputs['cargo-llvm-cov'] == 'true' }}
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+    # Every tool comes from `mise.toml` and `mise.lock`, which pin the version
+    # and checksum of each one. Installing it after Rust matters:
+    # `cargo-public-api` publishes no binary, so mise builds it with the pinned
+    # toolchain's Cargo. `install_args` names only the tools this job needs.
+    # `prek` and `uv` run the hooks, `ast-grep` serves the hooks that call it,
+    # Bun runs their JavaScript (the timing collector, the design gallery
+    # check, and the docs site's script tests), and nextest runs the tests. `version` and `sha256` pin the `mise` binary
+    # itself for the Linux x64 runners; change them together, taking the
+    # checksum from the release's `SHASUMS256.txt` entry for
+    # `mise-v<version>-linux-x64`. Only `main` saves the tool cache, as it does
+    # for the Rust cache below, so no pull request run restores tools that
+    # another run saved.
+    - name: Install tools with `mise`
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:
-        tool: cargo-llvm-cov
-
-    - name: Install `cargo-audit`
-      if: ${{ inputs['cargo-audit'] == 'true' }}
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-      with:
-        tool: cargo-audit
-
-    - name: Install `cargo-machete`
-      if: ${{ inputs['cargo-machete'] == 'true' }}
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-      with:
-        tool: cargo-machete
-
-    # Pinned: each release supports a range of rustdoc JSON formats, so a
-    # toolchain bump can require a newer version.
-    - name: Install `cargo-semver-checks`
-      if: ${{ inputs['cargo-semver-checks'] == 'true' }}
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-      with:
-        tool: cargo-semver-checks@0.51.0
-
-    # Pinned like `cargo-semver-checks`: it reads the pinned nightly's
-    # rustdoc JSON, so a toolchain bump can require a newer version.
-    - name: Install `cargo-public-api`
-      if: ${{ inputs['cargo-public-api'] == 'true' }}
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-      with:
-        tool: cargo-public-api@0.52.0
-
-    - name: Install `cargo-nextest`
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-      with:
-        tool: nextest
+        version: 2026.11.14
+        sha256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+        install_args: >-
+          prek
+          uv
+          bun
+          ast-grep
+          aqua:nextest-rs/nextest/cargo-nextest
+          ${{ inputs['cargo-audit'] == 'true' && 'github:rustsec/rustsec' || '' }}
+          ${{ inputs['cargo-llvm-cov'] == 'true' && 'aqua:taiki-e/cargo-llvm-cov' || '' }}
+          ${{ inputs['cargo-machete'] == 'true' && 'aqua:bnjbvr/cargo-machete' || '' }}
+          ${{ inputs['cargo-public-api'] == 'true' && 'cargo:cargo-public-api' || '' }}
+          ${{ inputs['cargo-semver-checks'] == 'true' && 'github:obi1kenobi/cargo-semver-checks' || '' }}
+          ${{ inputs.zola == 'true' && 'zola' || '' }}
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
 
     - name: Restore Rust cache
       id: rust-cache

@@ -19,6 +19,8 @@ const CHECK_INPUTS: &[&str] = &[
     ".pre-commit-config.yaml",
     "crates/ag-xtask/src/release_gate.rs",
     "crates/ag-xtask/src/semver_check.rs",
+    "mise.lock",
+    "mise.toml",
     "rust-toolchain.toml",
 ];
 
