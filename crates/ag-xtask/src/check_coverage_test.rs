@@ -131,6 +131,97 @@ fn complete_reports_pass_when_one_instantiation_covers_each_definition() {
     );
 }
 
+/// One section for `source` with the given `DA` lines and a single function
+/// starting at `start` whose instantiation ran `calls` times, as
+/// `llvm-cov export` writes it.
+fn section(source: &str, lines: &[(u64, u64)], start: u64, calls: u64) -> String {
+    let mut records = vec![
+        source.to_string(),
+        format!("FN:{start},crate::f"),
+        format!("FNDA:{calls},crate::f"),
+        "FNF:1".to_string(),
+        format!("FNH:{}", u64::from(calls > 0)),
+    ];
+    records.extend(
+        lines
+            .iter()
+            .map(|(line, count)| format!("DA:{line},{count}")),
+    );
+    records.push(format!("LF:{}", lines.len()));
+    records.push(format!(
+        "LH:{}",
+        lines.iter().filter(|(_, count)| *count > 0).count()
+    ));
+    records.push("end_of_record".to_string());
+    let records: Vec<&str> = records.iter().map(String::as_str).collect();
+
+    text(&records)
+}
+
+#[test]
+fn relative_and_absolute_records_of_one_file_merge_into_one() {
+    // Arrange
+    // An object a `trim-paths` build left in the target directory names the
+    // file relative to the repository and never ran.
+    let absolute = section("SF:/repo/crates/a/src/lib.rs", &[(1, 3), (2, 3)], 1, 3);
+    for stale in [
+        "SF:crates/a/src/lib.rs",
+        "SF:./crates/a/src/lib.rs",
+        "SF:/repo/./crates/a/src/lib.rs",
+    ] {
+        let ghost = section(stale, &[(1, 0), (2, 0)], 1, 0);
+
+        for report in [format!("{ghost}{absolute}"), format!("{absolute}{ghost}")] {
+            // Act
+            let (result, output) = checked(&report, &["crates/a"]);
+
+            // Assert
+            assert_eq!(result, Ok(()), "{stale}");
+            assert_eq!(
+                output,
+                "Coverage complete: 1 files have no uncovered lines or functions.\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn merged_records_report_only_what_no_record_covers() {
+    // Arrange
+    let report = format!(
+        "{}{}",
+        section("SF:crates/a/src/lib.rs", &[(1, 0), (2, 0), (3, 0)], 1, 0),
+        section(
+            "SF:/repo/crates/a/src/lib.rs",
+            &[(1, 5), (2, 0), (4, 0)],
+            7,
+            0
+        )
+    );
+
+    // Act
+    let (result, output) = checked(&report, &[]);
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(
+            "Coverage incomplete in 1 of 1 files: 3 uncovered lines and 2 uncovered functions"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        output,
+        text(&[
+            "crates/a/src/lib.rs",
+            "  uncovered lines: 2-4",
+            "  uncovered functions (start line, name):",
+            "    1 crate::f",
+            "    7 crate::f",
+        ])
+    );
+}
+
 #[test]
 fn path_prefixes_select_whole_components_and_reject_empty_selections() {
     // Arrange

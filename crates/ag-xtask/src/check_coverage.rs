@@ -9,10 +9,17 @@
 //! binary and the library linked into other tests, has its own record, while
 //! `FNF` and `FNH` count each definition once. Records are therefore grouped
 //! by start line and demangled definition to name each uncovered function.
+//! `llvm-cov export` also writes one record per distinct file name. Objects
+//! left in the target directory by an earlier build, such as one that
+//! `trim-paths` compiled with repository-relative file names, appear beside the
+//! run's own with the same file under an absolute path and no executed code.
+//! Records are therefore keyed by their path relative to the repository and
+//! merged: a line or function is covered when any record covers it.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::{env, fs};
 
 use clap::Args;
@@ -95,9 +102,10 @@ fn check(
     result
 }
 
-/// Parses every `SF` section and rejects reports that cannot prove coverage.
+/// Parses every `SF` section and rejects reports that cannot prove coverage,
+/// then merges the sections that name one file.
 fn parse(report: &str, root: &Path) -> Result<Vec<FileCoverage>, String> {
-    let mut files = Vec::new();
+    let mut files: BTreeMap<PathBuf, FileCoverage> = BTreeMap::new();
     let mut current: Option<FileCoverage> = None;
     for (index, line) in report.lines().enumerate() {
         let line_number = index + 1;
@@ -106,7 +114,12 @@ fn parse(report: &str, root: &Path) -> Result<Vec<FileCoverage>, String> {
                 format!("LCOV line {line_number}: `end_of_record` outside a source file record")
             })?;
             file.validate(line_number)?;
-            files.push(file);
+            match files.entry(file.path.clone()) {
+                Entry::Occupied(mut known) => known.get_mut().merge(file),
+                Entry::Vacant(vacant) => {
+                    vacant.insert(file);
+                }
+            }
 
             continue;
         }
@@ -140,31 +153,63 @@ fn parse(report: &str, root: &Path) -> Result<Vec<FileCoverage>, String> {
         return Err("LCOV report has no source file records".to_string());
     }
 
-    Ok(files)
+    Ok(files.into_values().collect())
 }
 
 /// Coverage records and totals from one `SF` section.
 struct FileCoverage {
+    covered_lines: BTreeSet<u64>,
     function_lines: BTreeMap<String, u64>,
     functions: BTreeMap<(u64, String), FunctionGroup>,
     has_line_records: bool,
+    /// Whether this is the merge of several records, whose `FNF` and `FNH`
+    /// totals then say nothing about the merged functions.
+    merged: bool,
     path: PathBuf,
     totals: BTreeMap<String, u64>,
-    uncovered_lines: Vec<u64>,
+    uncovered_lines: BTreeSet<u64>,
 }
 
 impl FileCoverage {
     /// Starts a section, showing paths under `root` relative to it.
+    ///
+    /// A path already relative, as `trim-paths` writes it, names the same file
+    /// as its absolute form, so both give one path.
     fn new(source: &str, root: &Path) -> Self {
         let source = Path::new(source);
+        let path = source
+            .strip_prefix(root)
+            .unwrap_or(source)
+            .components()
+            .filter(|component| *component != Component::CurDir)
+            .collect();
 
         Self {
+            covered_lines: BTreeSet::new(),
             function_lines: BTreeMap::new(),
             functions: BTreeMap::new(),
             has_line_records: false,
-            path: source.strip_prefix(root).unwrap_or(source).to_path_buf(),
+            merged: false,
+            path,
             totals: BTreeMap::new(),
-            uncovered_lines: Vec::new(),
+            uncovered_lines: BTreeSet::new(),
+        }
+    }
+
+    /// Folds another record of the same file into this one: a line or
+    /// function is covered when either record covers it.
+    fn merge(&mut self, other: Self) {
+        self.merged = true;
+        self.covered_lines.extend(other.covered_lines);
+        self.uncovered_lines.extend(other.uncovered_lines);
+        for (key, group) in other.functions {
+            self.functions
+                .entry(key)
+                .or_insert_with(|| FunctionGroup {
+                    executed: false,
+                    name: group.name,
+                })
+                .executed |= group.executed;
         }
     }
 
@@ -208,7 +253,9 @@ impl FileCoverage {
                 let (line, count) = Self::pair(value, line_number)?;
                 let line = Self::number(line, line_number)?;
                 if Self::number(count, line_number)? == 0 {
-                    self.uncovered_lines.push(line);
+                    self.uncovered_lines.insert(line);
+                } else {
+                    self.covered_lines.insert(line);
                 }
                 self.has_line_records = true;
             }
@@ -266,18 +313,24 @@ impl FileCoverage {
     ///
     /// A function record that never ran is a gap even when `FNF` equals
     /// `FNH`. Totals are present because [`Self::validate`] accepted the
-    /// section.
+    /// section. A merged file counts the definitions no record ran instead.
     fn gap(&self) -> Option<FileGap> {
-        let function_gap = self.totals["FNF"] - self.totals["FNH"];
-        let mut uncovered_lines = self.uncovered_lines.clone();
-        uncovered_lines.sort_unstable();
-        uncovered_lines.dedup();
+        let uncovered_lines: Vec<u64> = self
+            .uncovered_lines
+            .difference(&self.covered_lines)
+            .copied()
+            .collect();
         let uncovered_functions: Vec<String> = self
             .functions
             .iter()
             .filter(|(_, group)| !group.executed)
             .map(|((start, _), group)| format!("{start} {}", group.name))
             .collect();
+        let function_gap = if self.merged {
+            uncovered_functions.len() as u64
+        } else {
+            self.totals["FNF"] - self.totals["FNH"]
+        };
         if uncovered_lines.is_empty() && function_gap == 0 && uncovered_functions.is_empty() {
             return None;
         }
