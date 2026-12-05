@@ -5,16 +5,18 @@
 //! its checks.
 //!
 //! GitHub notifies whoever an `@name` or `@org/team` mention names, links an
-//! `owner/repo#12` reference into that issue's timeline, and closes the
-//! issues a pull request targeting the default branch references after a
-//! closing keyword, such as `Fixes #12`; GitLab adds more keywords, links
-//! `!12`, `&12`, and `GL-12`, mentions `@_name` and `@.name`, resolves
-//! `[label:x]`, and runs a body line starting with `/` as a quick action. A
-//! forge reads them in the rendered text, where neither a code span nor a
-//! backslash escape is a guarantee, so the cleaners break the text itself,
-//! visibly, without looking for keywords: every `@ alice`, every `# 12`
-//! (`\# 12` at a line start, where `# 12` would be a heading), every `! 12`
-//! and `& 12`, every `GH- 12` and `GL- 12`, every `[ label:x]`, every issue,
+//! `owner/repo#12` reference into that issue's timeline, and closes the issues
+//! a pull request targeting the default branch references after a closing
+//! keyword, such as `Fixes #12`; GitLab adds more keywords, links `!12`, `&12`,
+//! and `GL-12`, mentions `@_name` and `@.name`, resolves `[label:x]` and links
+//! `[issue:12]` and `[work_item:12]`, which a closing keyword before them
+//! closes, and runs a body line starting with `/` as a quick action. A forge
+//! reads them in the rendered text, where neither a code span nor a backslash
+//! escape is a guarantee, so the cleaners break the text itself, visibly,
+//! without looking for keywords: every `@ alice`, every `# 12` (`\# 12` at a
+//! line start, where `# 12` would be a heading), every `! 12` and `& 12`, every
+//! `GH- 12` and `GL- 12` (`GL-` after a letter too, which GitLab links), every
+//! bracketed reference, `[ label:x]` and `[ issue:12]` among them, every issue,
 //! pull request, discussion, merge request, work item, or epic URL without its
 //! scheme or `www.`, and a space between every such path segment and its
 //! number, since GitHub links `/issues/12` however little stands before it.
@@ -78,9 +80,34 @@
 //! - a `fixup !` or a draft marker in a title marks no pull request a draft,
 //!   which GitHub does not do to a raw one either.
 //!
+//! Verified against GitLab on 2026-12-04 (GitLab 19.7.0-pre, `glab` 1.133.0),
+//! in a private throwaway project, the same way: each case went out cleaned and
+//! raw in a merge request title, a merge request description, and a pushed
+//! commit message, merged by squash (title and description) or with a merge
+//! commit (commit message), with the templates `%{title}`, `%{description}`,
+//! and `%{all_commits}`:
+//! - a broken mention, reference, or closing keyword links, notifies, and
+//!   closes nothing in the title, the description, and the commit messages a
+//!   merge makes; the first run showed a `GL-` after a letter, `[issue:12]`,
+//!   `[work_item:12]`, and `/issues/incident/12` still linked, and `[issue:12]`
+//!   closed an issue after a closing keyword, until the cleaners broke them;
+//! - an escaped line-leading `/` runs no quick action; raw, a quick action ran
+//!   only from the start of a line, none indented, in a list, a quote, a table,
+//!   or a fence;
+//! - a broken `[skip ci]` or `[ci skip]` leaves a pipeline that ran, where the
+//!   raw marker lists one as `skipped`; GitLab ignores `[no ci]`, `[skip
+//!   actions]`, `[actions skip]`, and a `skip-checks:` trailer raw;
+//! - a `Draft:` marker removed from a title, and a `fixup!` or `squash!`
+//!   broken, mark no merge request a draft; raw, GitLab ignores `WIP:` and a
+//!   capital `Fixup!`;
+//!
+//! GitLab does not stop everything yet: it renders a squash or merge commit's
+//! message as Markdown, so a title or a commit message the cleaners keep as
+//! written shows an image, an HTML element, or math there, which the `gaps` of
+//! the corpus list. Breaking that markup changes the text sent on GitHub too,
+//! so both forges must be observed again with it.
+//!
 //! Still to verify against a real forge before its first use:
-//! - that an escaped line-leading `/` runs no GitLab quick action, and every
-//!   GitLab rule (the GitLab twin of the check above);
 //! - that a team mention is broken, which a user's repository cannot show, as
 //!   it renders none, and that anyone is notified or not, which the pages and
 //!   timelines of a pull request stand in for;
@@ -432,9 +459,12 @@ fn broken_references(text: &str, markdown: bool) -> String {
         } else if matches!(character, '!' | '&') && next.is_some_and(|next| next.is_ascii_digit()) {
             kept.push(character);
             kept.push(' ');
-        } else if !follows_word
-            && folded(character) == 'g'
-            && next.is_some_and(|next| matches!(folded(next), 'h' | 'l'))
+        } else if folded(character) == 'g'
+            && next.is_some_and(|next| match folded(next) {
+                'h' => !follows_word,
+                'l' => true,
+                _ => false,
+            })
             && characters.get(index + 2) == Some(&'-')
             && characters.get(index + 3).is_some_and(char::is_ascii_digit)
         {
@@ -502,11 +532,14 @@ fn starts_mention(characters: &[char], at: usize) -> bool {
     })
 }
 
-/// Whether the `[` at `at` opens a label reference or a CI skip marker: the
-/// word `label` and a colon follow it, or two words of a skip marker with
-/// spaces, underscores, or hyphens between them and a `]` after them.
+/// Whether the `[` at `at` opens a bracketed GitLab reference or a CI skip
+/// marker: the kind of a reference and a colon follow it, or two words of a
+/// skip marker with spaces, underscores, or hyphens between them and a `]`
+/// after them.
 fn opens_bracketed_reference(characters: &[char], at: usize) -> bool {
-    word_at(characters, at + 1, "label:").is_some()
+    BRACKETED_REFERENCES
+        .iter()
+        .any(|kind| word_at(characters, at + 1, kind).is_some())
         || SKIP_MARKER_WORDS.iter().any(|(first, second)| {
             let Some(after_first) = word_at(characters, at + 1, first) else {
                 return false;
@@ -524,6 +557,21 @@ fn opens_bracketed_reference(characters: &[char], at: usize) -> bool {
                     .is_some_and(|end| characters.get(end) == Some(&']'))
         })
 }
+
+/// The kinds of a bracketed GitLab reference, each with the colon that
+/// follows it: `[issue:12]` links an issue and, after a closing keyword,
+/// closes it, and `[label:x]` sets nothing but is broken with the rest.
+const BRACKETED_REFERENCES: [&str; 9] = [
+    "label:",
+    "issue:",
+    "work_item:",
+    "epic:",
+    "cadence:",
+    "vulnerability:",
+    "feature_flag:",
+    "contact:",
+    "wiki_page:",
+];
 
 /// The length of `skip-`, after which a `skip-checks:` trailer is broken.
 const SKIP_CHECKS_HEAD: usize = 5;
@@ -583,8 +631,9 @@ fn without_draft_markers(text: &str) -> String {
 /// request's, a work item's, an epic's, or a discussion's when a digit
 /// follows them: GitHub links them as an issue reference wherever they stand,
 /// with no host before them, and GitLab links them in a URL.
-const ISSUE_URL_SEGMENTS: [&str; 7] = [
+const ISSUE_URL_SEGMENTS: [&str; 8] = [
     "/issues/",
+    "/issues/incident/",
     "/pull/",
     "/pulls/",
     "/discussions/",

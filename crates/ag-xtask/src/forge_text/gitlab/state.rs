@@ -231,6 +231,15 @@ pub(super) struct Pipeline {
     pub(super) reference: String,
     /// The commit it ran for.
     pub(super) sha: String,
+    /// Its status; GitLab lists a pipeline it skipped as `skipped`.
+    pub(super) status: String,
+}
+
+impl Pipeline {
+    /// Whether the pipeline ran checks, which a `skipped` one did not.
+    pub(super) fn ran(&self) -> bool {
+        self.status != "skipped"
+    }
 }
 
 /// The merge request an owner edits in the rich text editor.

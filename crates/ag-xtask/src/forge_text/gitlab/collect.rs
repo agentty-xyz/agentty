@@ -309,7 +309,9 @@ impl<'job> Sender<'job> {
     }
 
     /// Reopens the target issues, so a closing shows, undoes what a raw text
-    /// did to the merge request's title and target, and merges.
+    /// did to the merge request's title and target, and merges. A merge
+    /// request merged by an earlier run that stopped before saving is read,
+    /// not merged again.
     fn merge(&self, role: Role, record: &mut Record) -> Result<(), String> {
         let number = record.number.unwrap_or_default();
         let pre = record
@@ -317,6 +319,12 @@ impl<'job> Sender<'job> {
             .clone()
             .ok_or("The merge request has no snapshot")?;
         let path = format!("merge_requests/{number}");
+        let current = self.gitlab.rest("GET", &path, None)?;
+        if current.get("state").and_then(Value::as_str) == Some("merged") {
+            record.merge = Some(self.merged(&path)?);
+
+            return Ok(());
+        }
         if pre.draft {
             let payload = json!({ "title": without_draft(&pre.title) });
             self.gitlab.rest("PUT", &path, Some(&payload))?;

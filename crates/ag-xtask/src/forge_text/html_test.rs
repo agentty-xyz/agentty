@@ -245,6 +245,20 @@ fn gitlab_references_are_effects_unless_they_point_at_the_fragments_own_merge_re
 }
 
 #[test]
+fn gitlab_labels_milestones_and_snippets_only_link() {
+    // Assert
+    for kind in ["label", "milestone", "snippet"] {
+        assert_eq!(
+            found_on_gitlab(&format!(
+                "<a data-reference-type=\"{kind}\" href=\"x\">~x</a>"
+            )),
+            NONE,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn gitlab_plain_anchors_are_links_only_when_they_go_somewhere() {
     // Assert
     assert_eq!(
@@ -298,6 +312,14 @@ fn gitlab_math_and_diagram_blocks_are_read_from_their_markers() {
         NONE
     );
     assert_eq!(found_on_gitlab("<code lang=\"mermaid\">x</code>"), NONE);
+    assert_eq!(
+        found_on_gitlab("<pre data-canonical-lang=\"mermaid\" lang=\"text\"><code>x</code></pre>"),
+        ["diagram"]
+    );
+    assert_eq!(
+        found_on_gitlab("<pre data-canonical-lang=\"math\"><code>x</code></pre>"),
+        ["math"]
+    );
     assert_eq!(found_on_gitlab("<pre>x</pre>"), NONE);
 }
 

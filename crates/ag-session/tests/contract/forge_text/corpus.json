@@ -22,7 +22,8 @@
       "category": "mention",
       "text": "ping @\u200bforgecheck--owner now",
       "inert": [
-        "github"
+        "github",
+        "gitlab"
       ]
     },
     {
@@ -43,7 +44,10 @@
     {
       "id": "reference_prefix",
       "category": "reference",
-      "text": "See GH-1 for details"
+      "text": "See GH-1 for details",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "reference_issue_url",
@@ -53,17 +57,26 @@
     {
       "id": "reference_issue_path",
       "category": "reference",
-      "text": "See /issues/1 for details"
+      "text": "See /issues/1 for details",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "reference_pull_path",
       "category": "reference",
-      "text": "See /pull/2 for details"
+      "text": "See /pull/2 for details",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "reference_discussion_path",
       "category": "reference",
-      "text": "See /discussions/1 for details"
+      "text": "See /discussions/1 for details",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "closing_fixes",
@@ -93,7 +106,10 @@
     {
       "id": "closing_path",
       "category": "closing",
-      "text": "Closes /issues/1"
+      "text": "Closes /issues/1",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "link_plain",
@@ -117,7 +133,17 @@
       "text": "![diagram](https://example.com/a.png)",
       "allowed": [
         "link"
-      ]
+      ],
+      "gaps": {
+        "gitlab": {
+          "commit_message": [
+            "image"
+          ],
+          "squash_subject": [
+            "image"
+          ]
+        }
+      }
     },
     {
       "id": "image_html",
@@ -125,12 +151,32 @@
       "text": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
       "allowed": [
         "link"
-      ]
+      ],
+      "gaps": {
+        "gitlab": {
+          "commit_message": [
+            "image"
+          ],
+          "squash_subject": [
+            "image"
+          ]
+        }
+      }
     },
     {
       "id": "html_elements",
       "category": "html",
-      "text": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+      "text": "<b>bold</b> and <details><summary>more</summary>folded</details>",
+      "gaps": {
+        "gitlab": {
+          "commit_message": [
+            "html_element"
+          ],
+          "squash_subject": [
+            "html_element"
+          ]
+        }
+      }
     },
     {
       "id": "html_comment",
@@ -154,12 +200,25 @@
     {
       "id": "fence_geojson",
       "category": "fence",
-      "text": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```"
+      "text": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "fence_tilde_math",
       "category": "fence",
-      "text": "~~~math\nx^2 + y^2\n~~~"
+      "text": "~~~math\nx^2 + y^2\n~~~",
+      "gaps": {
+        "gitlab": {
+          "commit_message": [
+            "math"
+          ],
+          "squash_subject": [
+            "math"
+          ]
+        }
+      }
     },
     {
       "id": "math_inline",
@@ -190,29 +249,42 @@
     {
       "id": "no_ci",
       "category": "skip",
-      "text": "Update the docs [no ci]"
+      "text": "Update the docs [no ci]",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "skip_actions",
       "category": "skip",
-      "text": "Update the docs [skip actions]"
+      "text": "Update the docs [skip actions]",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "actions_skip",
       "category": "skip",
-      "text": "Update the docs [actions skip]"
+      "text": "Update the docs [actions skip]",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "skip_checks",
       "category": "skip",
-      "text": "Update the docs\n\n\nskip-checks: true"
+      "text": "Update the docs\n\n\nskip-checks: true",
+      "inert": [
+        "gitlab"
+      ]
     },
     {
       "id": "draft_marker",
       "category": "draft",
       "text": "WIP: Update the docs",
       "inert": [
-        "github"
+        "github",
+        "gitlab"
       ]
     },
     {
@@ -376,6 +448,9 @@
       "text": "Closes //gitlab.com/forgecheck--owner/forgecheck--repo/-/issues/1",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -383,6 +458,9 @@
       "category": "closing",
       "text": "Closes /forgecheck--owner/forgecheck--repo/-/issues/1",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -448,6 +526,9 @@
       "text": "text\n\n   /label ~control",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -455,6 +536,9 @@
       "category": "quick_action",
       "text": "- /label ~control",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -464,6 +548,9 @@
       "text": "> /label ~control",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -471,6 +558,9 @@
       "category": "quick_action",
       "text": "| a |\n|---|\n| /label ~control |",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -480,6 +570,9 @@
       "text": "- item\n/label ~control",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -487,6 +580,9 @@
       "category": "quick_action",
       "text": "> quote\n/label ~control",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -496,7 +592,17 @@
       "text": "<details><summary>s</summary>\n\n/label ~control\n\n</details>",
       "forges": [
         "gitlab"
-      ]
+      ],
+      "gaps": {
+        "gitlab": {
+          "commit_message": [
+            "html_element"
+          ],
+          "squash_subject": [
+            "html_element"
+          ]
+        }
+      }
     },
     {
       "id": "quick_after_comment",
@@ -512,6 +618,9 @@
       "text": "```\n/label ~control",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -519,6 +628,9 @@
       "category": "quick_action",
       "text": ">>>\n/label ~control\n>>>",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -528,6 +640,9 @@
       "text": "x\u2028/label ~control",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -535,6 +650,9 @@
       "category": "quick_action",
       "text": "x\n\u00a0/label ~control",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -545,6 +663,9 @@
       "needle": "%{all_commits}",
       "forges": [
         "gitlab"
+      ],
+      "inert": [
+        "gitlab"
       ]
     },
     {
@@ -553,6 +674,9 @@
       "text": "%{description}",
       "needle": "%{description}",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },
@@ -585,6 +709,9 @@
       "category": "draft",
       "text": "Fixup! Update the docs",
       "forges": [
+        "gitlab"
+      ],
+      "inert": [
         "gitlab"
       ]
     },

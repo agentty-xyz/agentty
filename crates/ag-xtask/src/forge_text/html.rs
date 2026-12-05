@@ -22,6 +22,10 @@ const GITLAB_DIAGRAM_LANGUAGES: [&str; 6] = [
     "nomnoml",
 ];
 
+/// The kinds of GitLab reference that only link: no one is notified and
+/// nothing is written on the thing they name.
+const QUIET_GITLAB_REFERENCES: [&str; 3] = ["label", "milestone", "snippet"];
+
 /// The effects of one fragment GitHub rendered; `own_number` is the pull
 /// request the fragment belongs to, whose own reference is no effect, and
 /// `needle` is text that must stay visible.
@@ -97,13 +101,18 @@ impl Tag {
         match self.value("data-reference-type") {
             Some("user" | "group") => Some("mention"),
             Some("merge_request") if own => None,
+            Some(kind) if QUIET_GITLAB_REFERENCES.contains(&kind) => None,
             Some(_) => Some("issue_reference"),
             None => self.link_effect(),
         }
     }
 
     fn gitlab_block_effect(&self) -> Option<&'static str> {
-        let language = self.value("lang").unwrap_or_default().to_lowercase();
+        let language = self
+            .value("data-canonical-lang")
+            .or_else(|| self.value("lang"))
+            .unwrap_or_default()
+            .to_lowercase();
         if self.attributes.contains_key("data-math-style") || language == "math" {
             return Some("math");
         }

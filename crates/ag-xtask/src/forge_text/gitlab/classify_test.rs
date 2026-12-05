@@ -161,6 +161,7 @@ impl Fixture {
                     id: index as u64 + 1,
                     reference,
                     sha: sha.unwrap_or_default(),
+                    status: "success".to_string(),
                 })
                 .collect(),
         );
@@ -407,6 +408,43 @@ fn a_description_a_quick_action_changed_is_one() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn a_pipeline_gitlab_listed_as_skipped_is_not_one_that_ran()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut fixture = Fixture::new()?;
+    let commit = number(1, Variant::Cleaned, Role::Commit);
+    let title = number(1, Variant::Control, Role::Title);
+    let merged = number(1, Variant::Cleaned, Role::Title);
+    for pipeline in fixture.state.pipelines.iter_mut().flatten() {
+        if pipeline.sha == format!("o{commit}")
+            || pipeline.sha == format!("m{merged}")
+            || pipeline.reference == format!("refs/merge-requests/{title}/head")
+        {
+            pipeline.status = "skipped".to_string();
+        }
+    }
+
+    // Act
+    let document = fixture.run()?;
+
+    // Assert
+    assert_eq!(
+        effects(&document, "skip_one", "cleaned", "commit_message"),
+        ["checks_skipped"]
+    );
+    assert_eq!(
+        effects(&document, "skip_one", "cleaned", "squash_subject"),
+        ["checks_skipped"]
+    );
+    assert_eq!(
+        effects(&document, "skip_one", "control", "mr_title"),
+        ["checks_skipped"]
+    );
+
+    Ok(())
+}
+
+#[test]
 fn a_skip_case_whose_commit_no_pipeline_ran_for_had_its_checks_skipped()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
@@ -557,6 +595,27 @@ fn text_other_than_the_stand_in_file_holds_is_refused() -> Result<(), Box<dyn st
         error,
         "mention_user:cleaned:B was sent text other than the stand-in file holds"
     );
+
+    Ok(())
+}
+
+#[test]
+fn a_skip_case_whose_only_pipeline_was_skipped_is_not_refused()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut fixture = Fixture::new()?;
+    let title = number(1, Variant::Cleaned, Role::Title);
+    for pipeline in fixture.state.pipelines.iter_mut().flatten() {
+        if pipeline.sha == format!("o{title}") {
+            pipeline.status = "skipped".to_string();
+        }
+    }
+
+    // Act
+    let document = fixture.run()?;
+
+    // Assert
+    assert!(document.get("cases").is_some());
 
     Ok(())
 }

@@ -111,6 +111,11 @@ struct Case {
     category: String,
     /// The forges the case runs on; every forge when absent.
     forges: Option<Vec<String>>,
+    /// Effects a live run found that the cleaners do not stop yet, by forge
+    /// and channel: known gaps, each of which the run must still show, so
+    /// fixing one means deleting its entry.
+    #[serde(default)]
+    gaps: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
     id: String,
     /// The forges that ignore the raw text too.
     #[serde(default)]
@@ -118,6 +123,17 @@ struct Case {
     /// Text that must stay visible once rendered, which the live run reads.
     needle: Option<String>,
     text: String,
+}
+
+impl Case {
+    /// The effects of `channel` on `forge` that are known gaps.
+    fn gaps_on(&self, forge: &str, channel: &str) -> BTreeSet<String> {
+        self.gaps
+            .get(forge)
+            .and_then(|channels| channels.get(channel))
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 /// What the live run saw: one record per corpus case.
@@ -404,8 +420,11 @@ fn cleaned_text_had_no_effect_on_the_forge() -> Result<(), serde_json::Error> {
                 .iter()
                 .flat_map(|observation| &observation.cleaned)
                 .flat_map(|(channel, effects)| {
+                    let gaps = case.gaps_on(forge.name, channel);
+
                     effects
                         .difference(&case.allowed)
+                        .filter(move |effect| !gaps.contains(*effect))
                         .map(move |effect| format!("{channel}: {effect}"))
                 })
                 .collect::<Vec<_>>();
@@ -415,6 +434,47 @@ fn cleaned_text_had_no_effect_on_the_forge() -> Result<(), serde_json::Error> {
             assert!(
                 unexpected.is_empty(),
                 "{} had effects on {}: {unexpected:?}",
+                case.id,
+                forge.name
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn known_gaps_are_still_observed() -> Result<(), serde_json::Error> {
+    for forge in &FORGES {
+        // Arrange
+        let corpus = corpus()?;
+        let observed = forge.observed()?;
+
+        for case in forge.cases(&corpus) {
+            let observation = observed.cases.get(&case.id);
+
+            // Act
+            let fixed = case
+                .gaps
+                .get(forge.name)
+                .into_iter()
+                .flatten()
+                .flat_map(|(channel, effects)| {
+                    effects
+                        .iter()
+                        .filter(|effect| {
+                            !observation
+                                .and_then(|observation| observation.cleaned.get(channel))
+                                .is_some_and(|seen| seen.contains(*effect))
+                        })
+                        .map(move |effect| format!("{channel}: {effect}"))
+                })
+                .collect::<Vec<_>>();
+
+            // Assert
+            assert!(
+                fixed.is_empty(),
+                "{} lists gaps on {} the run no longer shows: {fixed:?}",
                 case.id,
                 forge.name
             );

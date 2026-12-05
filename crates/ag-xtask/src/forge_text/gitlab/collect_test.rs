@@ -46,6 +46,10 @@ struct Forge {
     merged: RefCell<BTreeMap<u64, bool>>,
     /// The last merge request number given.
     next: Cell<u64>,
+    /// A merge request is merged by the time it is read the second time.
+    merged_meanwhile: bool,
+    /// How many times each merge request was read.
+    reads: RefCell<BTreeMap<u64, u32>>,
     /// What the pipelines call answers.
     pipelines: &'static str,
     /// The state of a merge request before its merge.
@@ -60,8 +64,10 @@ impl Forge {
             drafted: false,
             fault: None,
             merged: RefCell::default(),
+            merged_meanwhile: false,
             next: Cell::new(10),
-            pipelines: r#"[{"id":1,"ref":"s-x","sha":"abc"}]"#,
+            reads: RefCell::default(),
+            pipelines: r#"[{"id":1,"ref":"s-x","sha":"abc","status":"success"}]"#,
             state: "opened",
             target_two_open: false,
         }
@@ -161,6 +167,15 @@ impl Forge {
         }
         if line.contains("PUT") {
             return ok("{}");
+        }
+        let reads = {
+            let mut reads = self.reads.borrow_mut();
+            let count = reads.entry(number.unwrap_or_default()).or_default();
+            *count += 1;
+            *count
+        };
+        if self.merged_meanwhile && reads > 1 {
+            return ok(r#"{"state":"merged","merge_commit_sha":"merge-sha"}"#);
         }
         let squashed = number.and_then(|number| self.merged.borrow().get(&number).copied());
         if let (Some(squashed), false) = (squashed, self.faulty(Fault::MergeHidden)) {
@@ -392,6 +407,30 @@ fn a_merge_request_a_text_closed_is_not_merged() -> Result<(), Box<dyn std::erro
     let state = fixture.state()?;
     assert!(state.records.values().all(|record| record.done));
     assert!(state.records.values().all(|record| record.merge.is_none()));
+    assert_eq!(host.lines("/merge ").len(), 0);
+
+    Ok(())
+}
+
+#[test]
+fn a_merge_request_merged_before_the_run_resumed_is_read_not_merged_again()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut fixture = Fixture::new()?;
+    fixture.job.only = vec!["mention_user".to_string()];
+    fixture.job.variants = vec![Variant::Control];
+    let host = host(Forge {
+        merged_meanwhile: true,
+        ..Forge::new()
+    });
+
+    // Act
+    collect(&host, &fixture.job)?;
+
+    // Assert
+    let state = fixture.state()?;
+    assert!(state.records.values().all(|record| record.done));
+    assert!(state.records.values().all(|record| record.merge.is_some()));
     assert_eq!(host.lines("/merge ").len(), 0);
 
     Ok(())

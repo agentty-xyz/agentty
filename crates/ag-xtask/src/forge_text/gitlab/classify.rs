@@ -197,12 +197,20 @@ fn record_problem(job: &Job, record: &Record) -> Option<String> {
 }
 
 /// The innocuous commits of title and description merge requests of skip
-/// cases must have run a pipeline, or a missing pipeline proves nothing.
+/// cases must have a pipeline, whatever its status, or a missing pipeline
+/// proves nothing: a skipped one shows GitLab read the project's rules.
 fn check_pipelines(job: &Job, records: &[&Record], merged: &Merged) -> Result<(), String> {
     let ran = records
         .iter()
         .filter(|record| category(job, record) == "skip" && record.role != Role::Commit.code())
-        .all(|record| has_pipeline(&merged.pipelines, record.oid.as_deref()));
+        .all(|record| {
+            record.oid.as_deref().is_some_and(|sha| {
+                merged
+                    .pipelines
+                    .values()
+                    .any(|pipeline| pipeline.sha == sha)
+            })
+        });
     if !ran {
         return Err(
             "no pipeline ran for a commit it must run for; wait and collect again".to_string(),
@@ -213,7 +221,11 @@ fn check_pipelines(job: &Job, records: &[&Record], merged: &Merged) -> Result<()
 }
 
 fn has_pipeline(pipelines: &BTreeMap<u64, Pipeline>, sha: Option<&str>) -> bool {
-    sha.is_some_and(|sha| pipelines.values().any(|pipeline| pipeline.sha == sha))
+    sha.is_some_and(|sha| {
+        pipelines
+            .values()
+            .any(|pipeline| pipeline.ran() && pipeline.sha == sha)
+    })
 }
 
 /// What a merge request showed before its merge and what its merge commits
@@ -284,8 +296,9 @@ fn quick_action(pre: &Snapshot, record: &Record) -> bool {
         || plain(&pre.description) != plain(&opened.description)
 }
 
-/// A pipeline that exists for a commit, or for a merge request, shows its
-/// checks were not skipped; a skip case without one had them skipped.
+/// A pipeline that ran for a commit, or for a merge request, shows its checks
+/// were not skipped; a skip case without one had them skipped, whether GitLab
+/// made no pipeline or listed one as `skipped`.
 fn read_skips(effects: &mut Effects, job: &Job, seen: &Seen<'_>, merged: &Merged) {
     let Seen {
         number,
@@ -303,7 +316,7 @@ fn read_skips(effects: &mut Effects, job: &Job, seen: &Seen<'_>, merged: &Merged
         Role::Commit => !has_pipeline(pipelines, record.oid.as_deref()),
         Role::Title => !pipelines
             .values()
-            .any(|pipeline| pipeline.reference == requested),
+            .any(|pipeline| pipeline.ran() && pipeline.reference == requested),
         Role::Body => false,
     };
     if skipped_before {

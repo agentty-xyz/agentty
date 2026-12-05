@@ -55,6 +55,7 @@ fn finished(id: u64) -> State {
             id,
             reference: "s-case".to_string(),
             sha: "abc".to_string(),
+            status: "success".to_string(),
         }]),
         ..State::default()
     }
