@@ -136,11 +136,11 @@ fn the_header_shows_worktree_use_once_a_worktree_is_kept_or_named() {
         uses,
         [
             "",
-            " | Worktrees 2/10",
-            " | Worktrees 2/10, 3.5 GiB",
-            " | Worktrees 2/10, at least 5 MiB",
-            " | Worktrees 1/10, at least 12 GiB",
-            " | Worktrees 0/10",
+            "Worktrees 2/10",
+            "Worktrees 2/10, 3.5 GiB",
+            "Worktrees 2/10, at least 5 MiB",
+            "Worktrees 1/10, at least 12 GiB",
+            "Worktrees 0/10",
         ]
         .map(String::from)
     );
@@ -163,7 +163,7 @@ fn the_header_shows_call_pool_use_while_the_orchestrator_is_on_and_says_when_it_
     // Assert
     assert_eq!(
         uses,
-        ["", " | Calls 48/200", " | Orchestrator off"].map(String::from)
+        ["", "Calls 48/200", "Orchestrator off"].map(String::from)
     );
 }
 

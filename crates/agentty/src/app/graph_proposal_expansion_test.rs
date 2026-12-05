@@ -366,7 +366,7 @@ async fn approving_the_first_proposal_gives_the_sessions_chat_turns_a_brief_of_i
             .collect::<Vec<_>>(),
         [ag_protocol::OrchestratorBriefWaitingKind::Proposal]
     );
-    assert_eq!(header, " | Calls 0/200");
+    assert_eq!(header, "Calls 0/200");
     assert!(without_notes.is_none());
     assert!(unreadable.is_none());
     app.services.stop_graph_drivers(None);

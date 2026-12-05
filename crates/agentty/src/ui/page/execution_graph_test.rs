@@ -14,8 +14,8 @@ use ratatui::buffer::CellWidth;
 use ratatui::style::Modifier;
 
 use super::{
-    actions, control_rows, details, editor_label, header_title, node_list,
-    pull_request_rows_before, render, render_details,
+    actions, details, editor_label, header_segments, node_list, pull_request_rows_before, render,
+    render_details, segment_rows,
 };
 use crate::domain::input::InputState;
 use crate::domain::node_commit::{NodeCommitAttempt, NodeCommitProgress, NodeCommitStep};
@@ -596,6 +596,79 @@ fn editor_notices_wrap_and_scroll_without_hiding_the_draft() {
     }
 }
 
+/// The header as one line, as it reads when the terminal is wide enough.
+fn header_title(view: &crate::presentation::execution_graph::GraphView) -> String {
+    header_segments(view).join(" | ")
+}
+
+#[test]
+fn the_header_breaks_between_segments_so_the_call_count_stays_visible() {
+    // Arrange
+    let mut view = graph_view();
+    view.graphs[0].id = format!("graph-{}", "z".repeat(80));
+    view.progress.as_mut().expect("progress").status = ExecutionGraphStatus::Completed;
+    view.task_worktrees.worktrees = vec![(
+        ag_session::TaskWorktreeId::for_node(&"sess".into(), "graph", "api"),
+        None,
+    )];
+    view.is_orchestrating = Some(true);
+    view.orchestrator_calls = Some((48, 200));
+    let segments = ["Completed", "Worktrees 1/10", "Calls 48/200", "revision 1"];
+    let rendered_at = |width: u16, view: &crate::presentation::execution_graph::GraphView| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).expect("terminal");
+        terminal
+            .draw(|frame| render(frame, frame.area(), view, &MarkdownRenderCache::default()))
+            .expect("render");
+        let buffer = terminal.backend().buffer();
+
+        (0..buffer.area.height)
+            .map(|row| {
+                (0..buffer.area.width)
+                    .map(|column| buffer[(column, row)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let at_140 = rendered_at(140, &view);
+    let at_80 = rendered_at(80, &view);
+    let at_30 = rendered_at(30, &view);
+    view.progress.as_mut().expect("progress").status = ExecutionGraphStatus::Running;
+    let running_at_140 = rendered_at(140, &view);
+    let wide = rendered_at(240, &view);
+
+    // Assert
+    for rows in [&at_140, &at_80, &at_30, &running_at_140] {
+        let header = rows[..12].join("\n");
+        for segment in &segments[1..] {
+            assert!(header.contains(segment), "{segment} missing in\n{header}");
+        }
+    }
+    assert!(at_140[..12].join("\n").contains("Completed"));
+    assert!(running_at_140[..12].join("\n").contains("Running"));
+    // The segments the header cannot fit on one row go to the next, and a
+    // header that fits keeps its single row.
+    assert!(at_140[1].contains("Graph 1/1"));
+    assert!(!at_140[1].contains("Calls 48/200"));
+    assert!(at_140[2].contains("Calls 48/200"));
+    assert!(wide[1].contains("Calls 48/200"));
+    assert!(wide[2].starts_with('└'));
+    // At 80 columns the sections below the header still draw.
+    assert!(at_80.join("\n").contains("Controls"));
+    assert!(at_30.join("\n").contains("Execution graphs"));
+    // A segment wider than the pane wraps inside itself, whole.
+    assert_eq!(at_30[..12].join("").matches('z').count(), 80);
+    // The header never takes more than half of a short terminal, so the
+    // nodes keep their pane while an editor is open.
+    view.editor = Some(GraphEditor {
+        input: InputState::default(),
+        kind: GraphEditKind::Reply,
+        needs_reconciliation: false,
+    });
+    assert!(rendered_at(30, &view).join("\n").contains("Nodes"));
+}
+
 #[test]
 fn controls_break_between_actions_and_never_inside_one() {
     // Arrange
@@ -607,7 +680,7 @@ fn controls_break_between_actions_and_never_inside_one() {
     ];
 
     // Act
-    let rows = control_rows(&actions, 20);
+    let rows = segment_rows(&actions, 20);
 
     // Assert
     assert_eq!(
@@ -618,7 +691,7 @@ fn controls_break_between_actions_and_never_inside_one() {
             "a very long action label"
         ]
     );
-    assert_eq!(control_rows(&[], 20), Vec::<String>::new());
+    assert_eq!(segment_rows(&[] as &[&str], 20), Vec::<String>::new());
 }
 
 #[test]
@@ -870,7 +943,7 @@ fn the_controls_offer_switching_the_orchestrator_the_other_way_and_the_header_sh
     assert!(shown[0].contains("O switch orchestrator off"));
     assert!(!shown[0].contains("Orchestrator off"));
     assert!(shown[1].contains("O switch orchestrator on"));
-    assert!(shown[1].contains("| Orchestrator off"));
+    assert!(shown[1].contains("Orchestrator off"));
     assert!(!shown[2].contains("orchestrator"));
 }
 

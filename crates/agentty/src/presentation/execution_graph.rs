@@ -125,7 +125,7 @@ impl GraphView {
         }
     }
 
-    /// The header's worktree use, such as ` | Worktrees 2/10, 1.4 GiB`,
+    /// The header's worktree use, such as `Worktrees 2/10, 1.4 GiB`,
     /// once the session keeps a task worktree or the selected graph names
     /// one; the space shows once a worktree is measured.
     pub(crate) fn worktree_use(&self) -> String {
@@ -144,16 +144,16 @@ impl GraphView {
             .total()
             .map_or_default(|total| format!(", {}", total.label()));
 
-        format!(" | Worktrees {used}/{TASK_WORKTREE_LIMIT}{space}")
+        format!("Worktrees {used}/{TASK_WORKTREE_LIMIT}{space}")
     }
 
     /// The header's account of the session's orchestrator: its use of the
-    /// provider-call pool, such as ` | Calls 48/200`, while it is on, and
-    /// ` | Orchestrator off` while it is off.
+    /// provider-call pool, such as `Calls 48/200`, while it is on, and
+    /// `Orchestrator off` while it is off.
     pub(crate) fn orchestrator_header(&self) -> String {
         match (self.is_orchestrating, self.orchestrator_calls) {
-            (Some(false), _) => " | Orchestrator off".to_string(),
-            (_, Some((used, limit))) => format!(" | Calls {used}/{limit}"),
+            (Some(false), _) => "Orchestrator off".to_string(),
+            (_, Some((used, limit))) => format!("Calls {used}/{limit}"),
             _ => String::new(),
         }
     }

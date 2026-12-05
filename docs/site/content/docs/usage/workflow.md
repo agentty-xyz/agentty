@@ -1188,7 +1188,8 @@ opens on the first row, and `j` / `k` move through it in that order; a node's de
 name its parent or its children. The header names the selected graph's position among
 the session's graphs, its name, revision, status, how many of its items wait for your
 reply, and how many outputs await approval after a resume; `[` and `]` move between
-graphs. Opening it never starts work. See
+graphs. A header wider than the terminal breaks onto further rows between those parts,
+so each part stays readable. Opening it never starts work. See
 [Keybindings](@/docs/usage/keybindings.md#execution-graph-inspector) for navigation.
 
 Available controls appear below the graph. `a` accepts the displayed output, `e` sends

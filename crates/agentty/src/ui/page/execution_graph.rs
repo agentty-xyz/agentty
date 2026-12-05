@@ -33,6 +33,9 @@ use crate::ui::style::palette;
 /// selection marker and the node's own name.
 const PULL_REQUEST_INDENT: &str = "    ";
 
+/// Rows the header pane has at least: its borders and one line.
+const HEADER_MIN_HEIGHT: u16 = 3;
+
 /// Why a running fresh utility node offers no single-node cancel.
 const UTILITY_CANCEL_NOTE: &str = "utility node: stops only with its graph (x)";
 
@@ -46,8 +49,21 @@ pub(crate) fn render(
         .editor
         .as_ref()
         .map(|editor| (editor, editor_label(view, editor)));
+    let header_width = usize::from(area.width.saturating_sub(2));
+    let header_rows = segment_rows(&header_segments(view), header_width);
+    let header: Vec<_> = header_rows
+        .iter()
+        .flat_map(|row| wrap_lines_breaking_long_words(row, header_width))
+        .collect();
     let panes = Layout::vertical([
-        Constraint::Length(3),
+        // The borders and one row per line the header breaks into, leaving
+        // the panes below it at least half of a short terminal.
+        Constraint::Length(
+            u16::try_from(header.len())
+                .unwrap_or(u16::MAX)
+                .saturating_add(2)
+                .min((area.height / 2).max(HEADER_MIN_HEIGHT)),
+        ),
         Constraint::Min(0),
         Constraint::Length(match &view.editor {
             // The label, the input, and the whole listing in its pane.
@@ -73,7 +89,7 @@ pub(crate) fn render(
     ])
     .split(area);
     frame.render_widget(
-        Paragraph::new(header_title(view)).block(block("Execution graphs")),
+        Paragraph::new(header).block(block("Execution graphs")),
         panes[0],
     );
     let columns = Layout::horizontal([Constraint::Percentage(30), Constraint::Percentage(70)])
@@ -113,7 +129,7 @@ pub(crate) fn render(
     if let Some((editor, label)) = &editor_label {
         render_editor(frame, panes[2], view, editor, label);
     } else {
-        let rows = control_rows(
+        let rows = segment_rows(
             &actions(view),
             usize::from(panes[2].width.saturating_sub(2)),
         );
@@ -126,47 +142,56 @@ pub(crate) fn render(
     }
 }
 
-/// The header line: the selected proposal, or the selected graph's position
-/// among the inspector's graphs, the name every view gives it, its
-/// identity, revision, status, how many of its items a chat reply can reach
-/// now, and how many outputs need a resume first.
-fn header_title(view: &GraphView) -> String {
+/// The header's segments: the selected proposal, or the selected graph's
+/// position among the inspector's graphs and its name and identity, then its
+/// revision, status, worktree use, the orchestrator's call pool, how many of
+/// its items a chat reply can reach now, and how many outputs need a resume
+/// first. The header joins them with ` | ` and breaks only between them, so
+/// none is ever cut off.
+fn header_segments(view: &GraphView) -> Vec<String> {
     if let Some(state) = view.selected_proposal() {
-        return format!("Proposal {} v{}", state.input.id, state.version.number);
+        return vec![format!(
+            "Proposal {} v{}",
+            state.input.id, state.version.number
+        )];
     }
     let Some(graph) = view.graph() else {
-        return "Execution graphs: none saved for this session".into();
+        return vec!["Execution graphs: none saved for this session".into()];
     };
     let name = view
         .name()
         .filter(|name| *name != graph.id)
         .map_or_else(String::new, |name| format!("{name} · "));
-    let mut counts = String::new();
-    for (count, text) in [
-        (view.waiting_count(), "waiting for you"),
-        (
-            view.outputs_needing_resume(),
-            "awaiting approval after a resume",
+    let mut segments = vec![
+        format!(
+            "Graph {}/{}: {name}{}",
+            view.selected_graph + 1,
+            view.graphs.len(),
+            graph.id
         ),
-    ] {
-        if count > 0 {
-            let _ = write!(counts, " | {count} {text}");
-        }
-    }
-
-    format!(
-        "Graph {}/{}: {name}{} | revision {} | {}{}{}{counts}",
-        view.selected_graph + 1,
-        view.graphs.len(),
-        graph.id,
-        graph.revision,
+        format!("revision {}", graph.revision),
         view.progress.as_ref().map_or_else(
             || UNAVAILABLE_STATUS_LABEL.into(),
-            |progress| format!("{:?}", progress.status)
+            |progress| format!("{:?}", progress.status),
         ),
         view.worktree_use(),
         view.orchestrator_header(),
-    )
+    ];
+    segments.retain(|segment| !segment.is_empty());
+    segments.extend(
+        [
+            (view.waiting_count(), "waiting for you"),
+            (
+                view.outputs_needing_resume(),
+                "awaiting approval after a resume",
+            ),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, text)| format!("{count} {text}")),
+    );
+
+    segments
 }
 
 /// Node rows in the inspector's order, marking the selected one: children
@@ -442,18 +467,19 @@ fn block(title: &str) -> Block<'_> {
         .border_style(Style::default().fg(palette::border()))
 }
 
-/// Lays `actions` out in rows of at most `width` columns, separated by
-/// ` | ` and broken only between actions, so a key never parts from its
-/// label; an action wider than `width` takes a row of its own.
-fn control_rows(actions: &[&str], width: usize) -> Vec<String> {
+/// Lays `segments` out in rows of at most `width` columns, separated by
+/// ` | ` and broken only between segments, so a key never parts from its
+/// label nor a count from its name; a segment wider than `width` takes a row
+/// of its own.
+fn segment_rows<S: AsRef<str>>(segments: &[S], width: usize) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
-    for action in actions {
+    for segment in segments.iter().map(AsRef::as_ref) {
         match rows.last_mut() {
-            Some(row) if row.width() + " | ".len() + action.width() <= width => {
+            Some(row) if row.width() + " | ".len() + segment.width() <= width => {
                 row.push_str(" | ");
-                row.push_str(action);
+                row.push_str(segment);
             }
-            _ => rows.push((*action).to_string()),
+            _ => rows.push(segment.to_string()),
         }
     }
 
