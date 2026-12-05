@@ -35,7 +35,11 @@ local runs and CI fail the same way:
 
 - **Clippy and rustfmt:** the `clippy` and `rustfmt` hooks.
 - **ast-grep:** the `ast-grep` hook checks the rules, and `ast-grep-test` checks their
-  examples under `lint/rule-tests/`.
+  examples under `lint/rule-tests/`. The hook also scans the workflows, composite
+  actions, and `.pre-commit-config.yaml`, where the `no-tool-install-outside-mise` rule
+  rejects installing a tool that `mise.toml` pins any other way than through `mise`.
+  `rustup` and `actions/setup-node` for npm publishing stay allowed, and the generated
+  `release.yml` is ignored.
 - **`ag-xtask` checks:** a dedicated hook per check, such as `check-manifests`,
   `check-execution-boundary`, or `check-instructions`.
 - **Contract tests:** the owning crate's ordinary test suite.

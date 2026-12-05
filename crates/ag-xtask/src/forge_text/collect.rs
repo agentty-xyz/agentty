@@ -157,7 +157,8 @@ impl<'job> Sender<'job> {
             Some(record) => record.clone(),
             None => Record::new(&case.id, variant.name(), role),
         };
-        let texts = self.texts(case, variant)?;
+        let job = self.job;
+        let texts = variant_texts(&job.cleaned, &job.corpus, &job.repository, (case, variant))?;
         let fields = Fields::of(&case.id, variant, role, &texts);
         if record.oid.is_none() {
             self.push(case, variant, role, &key, &fields.message, &mut record)?;
@@ -184,24 +185,6 @@ impl<'job> Sender<'job> {
         info!("done {key}");
 
         Ok(())
-    }
-
-    /// The texts a variant sends, by channel.
-    fn texts(&self, case: &Case, variant: Variant) -> Result<Sent, String> {
-        if variant == Variant::Cleaned {
-            return self
-                .job
-                .cleaned
-                .get(&case.id)
-                .cloned()
-                .ok_or_else(|| format!("No cleaned text for {}", case.id));
-        }
-        let repository = &self.job.repository;
-
-        Ok(self
-            .job
-            .corpus
-            .control_texts(case, repository.owner(), repository.name()))
     }
 
     /// Commits the case file with `message` on a branch of its own and pushes
@@ -346,6 +329,27 @@ impl<'job> Sender<'job> {
     fn path(&self, tail: &str) -> String {
         format!("repos/{}/{tail}", self.job.repository.slug())
     }
+}
+
+/// The texts a variant of `case` sends, by channel: the cleaned ones, or the
+/// raw controls with the real names put in.
+///
+/// # Errors
+/// Returns an error when a cleaned variant has no cleaned text.
+pub(super) fn variant_texts(
+    cleaned: &Cleaned,
+    corpus: &Corpus,
+    repository: &Repository,
+    (case, variant): (&Case, Variant),
+) -> Result<Sent, String> {
+    if variant == Variant::Cleaned {
+        return cleaned
+            .get(&case.id)
+            .cloned()
+            .ok_or_else(|| format!("No cleaned text for {}", case.id));
+    }
+
+    Ok(corpus.control_texts(case, repository.owner(), repository.name()))
 }
 
 /// The branch a case's commit is pushed to.

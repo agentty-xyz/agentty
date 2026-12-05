@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use tracing::info;
 
+use crate::forge_text::classify::{missing_problem, sent_other_text};
 use crate::forge_text::confine::Repository;
 use crate::forge_text::corpus::{Cleaned, Corpus};
 use crate::forge_text::gitlab::api::Gitlab;
@@ -138,25 +139,9 @@ fn check_records(job: &Job, records: &[&Record]) -> Result<(), String> {
             )
         })
         .collect();
-    let total = job.corpus.cases.len() * Variant::ALL.len() * Role::ALL.len();
-    let missing = job
-        .corpus
-        .cases
-        .iter()
-        .flat_map(|case| {
-            Variant::ALL.into_iter().flat_map(move |variant| {
-                Role::ALL.map(move |role| (case.id.as_str(), variant, role))
-            })
-        })
-        .filter(|(id, variant, role)| !found.contains(&(*id, variant.name(), role.code())))
-        .count();
-    let unknown = (found.len() + missing).saturating_sub(total);
-    let mut problems = Vec::new();
-    if missing + unknown > 0 {
-        problems.push(format!(
-            "{missing} merge requests missing, {unknown} unknown"
-        ));
-    }
+    let mut problems: Vec<String> = missing_problem(&job.corpus, &found, "merge requests")
+        .into_iter()
+        .collect();
     problems.extend(
         records
             .iter()
@@ -181,17 +166,7 @@ fn record_problem(job: &Job, record: &Record) -> Option<String> {
         return None;
     }
     let wanted = job.standin.get(&record.id)?;
-    let sent = record.sent.clone().unwrap_or_default();
-    let repository = &job.repository;
-    let differs = wanted.iter().any(|(channel, text)| {
-        let want = job.corpus.real(
-            text.as_deref().unwrap_or_default(),
-            repository.owner(),
-            repository.name(),
-        );
-
-        sent.get(channel).cloned().flatten().unwrap_or_default() != want
-    });
+    let differs = sent_other_text(&job.corpus, &job.repository, wanted, record.sent.as_ref());
 
     differs.then(|| format!("{key} was sent text other than the stand-in file holds"))
 }

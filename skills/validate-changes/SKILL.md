@@ -51,6 +51,7 @@ one validation rung covering every touched file and all affected dependents:
 | Manifests, migrations, hook catalog | Add their dedicated checks from `.pre-commit-config.yaml`                                                |
 | `ag-harness` or `ag-router` API     | Add `public-api`                                                                                         |
 | ast-grep rules (`lint/`)            | `ast-grep`, `ast-grep-test`, and `check-standards`                                                       |
+| Workflows, actions, hook config     | Add `ast-grep`, which rejects tools installed outside `mise`                                             |
 
 Final Rust selection must retain public-contract integration tests; source-only hooks do
 not replace them. Remove test-name restrictions for affected packages, or use

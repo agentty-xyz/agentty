@@ -4,12 +4,8 @@
 use serde_json::{Value, json};
 
 use crate::forge_text::confine::Repository;
-use crate::forge_text::github::excerpt;
+use crate::forge_text::github::{Failure, excerpt, parse_body, retried};
 use crate::forge_text::host::Host;
-use crate::validation::error_text;
-
-/// Attempts of one REST call.
-const API_ATTEMPTS: u64 = 10;
 
 /// Attempts of one GraphQL call.
 const GRAPHQL_ATTEMPTS: u64 = 6;
@@ -17,32 +13,19 @@ const GRAPHQL_ATTEMPTS: u64 = 6;
 /// Items GitLab returns in one page.
 const PAGE_SIZE: usize = 100;
 
-/// How a failed call is handled.
-#[derive(Debug, PartialEq)]
-pub(super) enum Failure {
-    /// The merge request is not ready to merge yet, or changed meanwhile.
-    Conflict,
-    /// The forge refused for a moment.
-    Throttled,
-    /// The call will not succeed by being repeated.
-    Fatal,
-}
-
-impl Failure {
-    /// Reads a failed call's output.
-    pub(super) fn of(message: &str) -> Self {
-        let message = message.to_lowercase();
-        let status = |code: &str| message.contains(&format!("http {code}"));
-        let throttled = ["429", "500", "502", "503", "504"]
-            .iter()
-            .any(|code| status(code));
-        if ["405", "406", "409", "422"].iter().any(|code| status(code)) {
-            Self::Conflict
-        } else if throttled || message.contains("rate limit") || message.contains("timeout") {
-            Self::Throttled
-        } else {
-            Self::Fatal
-        }
+/// Reads a failed call's output.
+pub(super) fn failure(message: &str) -> Failure {
+    let message = message.to_lowercase();
+    let status = |code: &str| message.contains(&format!("http {code}"));
+    let throttled = ["429", "500", "502", "503", "504"]
+        .iter()
+        .any(|code| status(code));
+    if ["405", "406", "409", "422"].iter().any(|code| status(code)) {
+        Failure::Conflict
+    } else if throttled || message.contains("rate limit") || message.contains("timeout") {
+        Failure::Throttled
+    } else {
+        Failure::Fatal
     }
 }
 
@@ -104,27 +87,15 @@ impl<'host> Gitlab<'host> {
                 .extend(["--input", "-", "-H", "Content-Type: application/json"].map(String::from));
         }
         let input = payload.map_or_else(String::new, Value::to_string);
-        for attempt in 0..API_ATTEMPTS {
-            let output = self.host.run("glab", &arguments, &input)?;
-            if output.success {
-                return parse_body(&output.stdout);
-            }
-            let message = format!("{}{}", output.stderr, output.stdout);
-            match Failure::of(&message) {
-                Failure::Conflict => self.host.sleep(4 + attempt * 2),
-                Failure::Throttled => self.host.sleep(30 * (attempt + 1)),
-                Failure::Fatal => {
-                    let last = path.rsplit('/').next().unwrap_or(path);
 
-                    return Err(format!(
-                        "{method} {last} failed: {}",
-                        excerpt(&message, 600)
-                    ));
-                }
-            }
-        }
-
-        Err(format!("{method} {path} kept failing"))
+        retried(
+            self.host,
+            "glab",
+            &arguments,
+            &input,
+            (method, path),
+            failure,
+        )
     }
 
     /// Runs a GraphQL query and returns its `data`.
@@ -196,15 +167,6 @@ impl<'host> Gitlab<'host> {
             .map(str::to_string)
             .ok_or_else(|| "The markdown answer has no html".to_string())
     }
-}
-
-/// Parses a response body; an empty one is `null`.
-fn parse_body(body: &str) -> Result<Value, String> {
-    if body.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-
-    serde_json::from_str(body).map_err(error_text)
 }
 
 #[cfg(test)]

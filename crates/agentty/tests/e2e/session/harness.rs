@@ -584,9 +584,11 @@ async fn test_harness_session_waits_out_a_provider_rate_limit() -> E2eResult {
 
 /// Returns a fresh directory where Agentty's Cargo cache fetch may run:
 /// under the first of the test process's `TMPDIR`, `XDG_RUNTIME_DIR`,
-/// `/run`, and `/root` whose every ancestor only root or the current user
-/// can change and has no Cargo configuration or toolchain file, since a
-/// shared `/tmp` does not qualify. CI runs this suite as root.
+/// `/run`, `/root`, and `HOME` whose every ancestor only root or the current
+/// user can change and has no Cargo configuration or toolchain file, since a
+/// shared `/tmp` does not qualify. CI runs this suite as root; the image
+/// publication runs it as the image's unprivileged user, whose `HOME`
+/// qualifies.
 fn private_temporary_directory() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     let user = rustix::process::geteuid().as_raw();
     let is_private = |parent: &std::path::Path| {
@@ -613,6 +615,7 @@ fn private_temporary_directory() -> Result<tempfile::TempDir, Box<dyn std::error
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .chain(["/run", "/root"].map(PathBuf::from))
+        .chain(std::env::var_os("HOME").map(PathBuf::from))
         .find(|parent| is_private(parent) && tempfile::tempdir_in(parent).is_ok())
         .ok_or("no private temporary directory")?;
 

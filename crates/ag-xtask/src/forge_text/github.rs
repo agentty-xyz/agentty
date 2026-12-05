@@ -15,10 +15,11 @@ const GRAPHQL_ATTEMPTS: u64 = 6;
 /// Items GitHub returns in one page.
 const PAGE_SIZE: usize = 100;
 
-/// How a failed REST call is handled.
+/// How a failed REST call of either forge is handled.
 #[derive(Debug, PartialEq)]
 pub(super) enum Failure {
-    /// The pull request is not ready to merge yet, or changed meanwhile.
+    /// The pull or merge request is not ready to merge yet, or changed
+    /// meanwhile.
     Conflict,
     /// The forge refused for a moment.
     Throttled,
@@ -67,27 +68,15 @@ impl<'host> Github<'host> {
             arguments.extend(["--input", "-"].map(String::from));
         }
         let input = payload.map_or_else(String::new, Value::to_string);
-        for attempt in 0..API_ATTEMPTS {
-            let output = self.host.run("gh", &arguments, &input)?;
-            if output.success {
-                return parse_body(&output.stdout);
-            }
-            let message = format!("{}{}", output.stderr, output.stdout);
-            match Failure::of(&message) {
-                Failure::Conflict => self.host.sleep(4 + attempt * 2),
-                Failure::Throttled => self.host.sleep(30 * (attempt + 1)),
-                Failure::Fatal => {
-                    let last = path.rsplit('/').next().unwrap_or(path);
 
-                    return Err(format!(
-                        "{method} {last} failed: {}",
-                        excerpt(&message, 600)
-                    ));
-                }
-            }
-        }
-
-        Err(format!("{method} {path} kept failing"))
+        retried(
+            self.host,
+            "gh",
+            &arguments,
+            &input,
+            (method, path),
+            Failure::of,
+        )
     }
 
     /// Runs a GraphQL query and returns its `data`.
@@ -147,8 +136,45 @@ impl<'host> Github<'host> {
     }
 }
 
+/// Runs a REST call of `program` for `(method, path)`, repeating it as
+/// `failure` reads each failed answer.
+///
+/// # Errors
+/// Returns an error when the program cannot run, the call keeps failing, or it
+/// fails in a way a repeat cannot fix.
+pub(super) fn retried(
+    host: &dyn Host,
+    program: &str,
+    arguments: &[String],
+    input: &str,
+    (method, path): (&str, &str),
+    failure: fn(&str) -> Failure,
+) -> Result<Value, String> {
+    for attempt in 0..API_ATTEMPTS {
+        let output = host.run(program, arguments, input)?;
+        if output.success {
+            return parse_body(&output.stdout);
+        }
+        let message = format!("{}{}", output.stderr, output.stdout);
+        match failure(&message) {
+            Failure::Conflict => host.sleep(4 + attempt * 2),
+            Failure::Throttled => host.sleep(30 * (attempt + 1)),
+            Failure::Fatal => {
+                let last = path.rsplit('/').next().unwrap_or(path);
+
+                return Err(format!(
+                    "{method} {last} failed: {}",
+                    excerpt(&message, 600)
+                ));
+            }
+        }
+    }
+
+    Err(format!("{method} {path} kept failing"))
+}
+
 /// Parses a response body; an empty one is `null`.
-fn parse_body(body: &str) -> Result<Value, String> {
+pub(super) fn parse_body(body: &str) -> Result<Value, String> {
     if body.trim().is_empty() {
         return Ok(Value::Null);
     }
