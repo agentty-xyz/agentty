@@ -19,7 +19,7 @@ use crate::check_standard::{
 
 const ROOT: &str = "repo";
 
-const MANIFEST: &str = r#"version = 4
+const MANIFEST: &str = r#"version = 5
 files = [".rustfmt.toml"]
 skills = ["review"]
 
@@ -46,6 +46,48 @@ assets = ["design/mark.svg", "design/icon.ico", "design/gallery.html"]
 [protocol]
 schema = "crates/ag-demo/schema/protocol.json"
 types = "crates/ag-demo/schema/protocol.ts"
+
+[tools]
+config = "mise.toml"
+lock = "mise.lock"
+names = ["prek", "aqua:org/repo/cargo-demo"]
+"#;
+
+/// A mise config pinning the shared tools, one as a table with a `bin`, and a
+/// tool that is not shared.
+const MISE: &str = "[tools]\nprek = \"0.4.14\"\n\"aqua:org/repo/cargo-demo\" = { version = \
+                    \"1.2.3\", bin = \"demo\" }\nzola = \"0.22.1\"\n";
+
+/// A mise lock with every platform of the shared tools, a second version of
+/// one, and more platforms than are required.
+const LOCK: &str = r#"lockfile_version = 4
+
+[[tools.prek]]
+version = "0.4.13"
+specifiers = ["0.4.13"]
+
+[[tools.prek]]
+version = "0.4.14"
+specifiers = ["0.4.14"]
+
+[tools.prek."platforms.linux-x64"]
+checksum = "sha256:00"
+
+[tools.prek."platforms.macos-arm64"]
+checksum = "sha256:01"
+
+[tools.prek."platforms.macos-x64"]
+checksum = "sha256:02"
+
+[[tools."aqua:org/repo/cargo-demo"]]
+version = "1.2.3"
+specifiers = ["1.2.3"]
+
+[tools."aqua:org/repo/cargo-demo"."platforms.linux-x64"]
+checksum = "sha256:03"
+
+[tools."aqua:org/repo/cargo-demo"."platforms.macos-arm64"]
+checksum = "sha256:04"
 "#;
 
 const SCHEMA_PATH: &str = "crates/ag-demo/schema/protocol.json";
@@ -207,6 +249,8 @@ impl Fixture {
         fixture.write_binary("design/icon.ico", &ICON);
         fixture.write("design/gallery.html", GALLERY);
         fixture.write(SCHEMA_PATH, SCHEMA);
+        fixture.write("mise.toml", MISE);
+        fixture.write("mise.lock", LOCK);
         fixture.write(TYPES_PATH, TYPES);
 
         fixture
@@ -329,7 +373,7 @@ fn portable_exports_pass_and_count_each_checked_document() {
     let result = fixture.check();
 
     // Assert
-    assert_eq!(result, Ok(14));
+    assert_eq!(result, Ok(16));
 }
 
 #[test]
@@ -851,7 +895,7 @@ fn comments_between_the_protocol_version_tokens_are_whitespace() {
     let result = fixture.check();
 
     // Assert
-    assert_eq!(result, Ok(14));
+    assert_eq!(result, Ok(16));
 }
 
 #[test]
@@ -942,6 +986,144 @@ fn protocol_files_are_bounded_regular_text_of_their_kind() {
 }
 
 #[test]
+fn shared_tools_must_be_pinned_in_the_config_and_locked_for_each_platform() {
+    // Arrange
+    let lock = "mise.lock";
+    let config = "mise.toml";
+    let prek_at = "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = [\"0.4.14\"]\n";
+    let demo_at =
+        "[[tools.\"aqua:org/repo/cargo-demo\"]]\nversion = \"1.2.3\"\nspecifiers = [\"1.2.3\"]\n";
+    for (path, text, expected) in [
+        (
+            config,
+            MISE.replace("prek = \"0.4.14\"\n", ""),
+            format!("{config}: prek is not pinned to a version"),
+        ),
+        (
+            config,
+            MISE.replace("prek = \"0.4.14\"", "prek = 14"),
+            format!("{config}: prek is not pinned to a version"),
+        ),
+        (
+            config,
+            MISE.replace("version = \"1.2.3\", ", ""),
+            format!("{config}: aqua:org/repo/cargo-demo is not pinned to a version"),
+        ),
+        (
+            config,
+            "tools = 1\n".to_owned(),
+            format!("{config}: aqua:org/repo/cargo-demo is not pinned to a version"),
+        ),
+        (
+            lock,
+            LOCK.replace(
+                "[tools.prek.\"platforms.linux-x64\"]\nchecksum = \"sha256:00\"\n",
+                "",
+            ),
+            format!("{lock}: prek 0.4.14 has no checksummed linux-x64 entry"),
+        ),
+        (
+            lock,
+            LOCK.replace(
+                "\"platforms.macos-arm64\"]\nchecksum = \"sha256:01\"",
+                "\"platforms.macos-x64-musl\"]\nchecksum = \"sha256:01\"",
+            ),
+            format!("{lock}: prek 0.4.14 has no checksummed macos-arm64 entry"),
+        ),
+        (
+            lock,
+            LOCK.replace(
+                "\"platforms.macos-arm64\"]\nchecksum = \"sha256:04\"",
+                "\"platforms.macos-x64\"]\nchecksum = \"sha256:04\"",
+            ),
+            format!("{lock}: aqua:org/repo/cargo-demo 1.2.3 has no checksummed macos-arm64 entry"),
+        ),
+        (
+            lock,
+            LOCK.replace("checksum = \"sha256:00\"", "url = \"x\""),
+            format!("{lock}: prek 0.4.14 has no checksummed linux-x64 entry"),
+        ),
+        (
+            lock,
+            LOCK.replace("specifiers = [\"0.4.14\"]", "specifiers = [\"0.4.15\"]"),
+            format!("{lock}: no entry locks prek at 0.4.14"),
+        ),
+        (
+            lock,
+            LOCK.replace(prek_at, "[[tools.prek]]\nversion = \"0.4.14\"\n"),
+            format!("{lock}: no entry locks prek at 0.4.14"),
+        ),
+        (
+            lock,
+            LOCK.replace(demo_at, ""),
+            format!("{lock}: no entry locks aqua:org/repo/cargo-demo at 1.2.3"),
+        ),
+        (
+            lock,
+            "lockfile_version = 4\n".to_owned(),
+            format!("{lock}: no entry locks prek at 0.4.14"),
+        ),
+        (
+            config,
+            "tools = [".to_owned(),
+            format!("{config}: invalid TOML:"),
+        ),
+        (lock, "[[tools".to_owned(), format!("{lock}: invalid TOML:")),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.write(path, &text);
+
+        // Act
+        let errors = fixture.errors();
+
+        // Assert
+        assert!(
+            errors.iter().any(|error| error.starts_with(&expected)),
+            "{expected}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn the_tools_table_names_each_tool_once_and_its_files() {
+    // Arrange
+    let named = MANIFEST.replace(
+        "names = [\"prek\", \"aqua:org/repo/cargo-demo\"]",
+        "names = [\"prek\", \"prek\"]",
+    );
+    let none = MANIFEST.replace(
+        "names = [\"prek\", \"aqua:org/repo/cargo-demo\"]",
+        "names = []",
+    );
+    let mut missing = Fixture::new();
+    missing.remove("mise.toml");
+    missing.remove("mise.lock");
+    let mut once = Fixture::new();
+    once.write("standards.toml", &named);
+    let mut empty = Fixture::new();
+    empty.write("standards.toml", &none);
+
+    // Act
+    let duplicate = once.errors();
+    let nothing = empty.errors();
+    let absent = missing.errors();
+
+    // Assert
+    assert_eq!(
+        duplicate,
+        ["standards.toml: [tools] names a tool more than once"]
+    );
+    assert_eq!(nothing, ["standards.toml: [tools] names no tool"]);
+    assert_eq!(
+        absent,
+        [
+            "standards.toml: missing path mise.toml",
+            "standards.toml: missing path mise.lock",
+        ]
+    );
+}
+
+#[test]
 fn invalid_manifests_and_unsupported_versions_fail() {
     // Arrange
     for (manifest, expected) in [
@@ -954,13 +1136,23 @@ fn invalid_manifests_and_unsupported_versions_fail() {
             "standards.toml: invalid manifest:",
         ),
         (
-            MANIFEST.replace("version = 4", "version = 3"),
-            "standards.toml: unsupported version 3; expected 4",
+            MANIFEST.replace("version = 5", "version = 3"),
+            "standards.toml: unsupported version 3; expected 5",
+        ),
+        // A version 4 manifest has no `[tools]` table.
+        (
+            MANIFEST
+                .replace("version = 5", "version = 4")
+                .split("\n[tools]")
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+            "standards.toml: invalid manifest:",
         ),
         // A version 3 manifest has no `[protocol]` table.
         (
             MANIFEST
-                .replace("version = 4", "version = 3")
+                .replace("version = 5", "version = 3")
                 .split("\n[protocol]")
                 .next()
                 .unwrap_or_default()
@@ -970,7 +1162,7 @@ fn invalid_manifests_and_unsupported_versions_fail() {
         // A version 2 manifest has no design `tokens` or `assets`.
         (
             MANIFEST
-                .replace("version = 4", "version = 2")
+                .replace("version = 5", "version = 2")
                 .replace("tokens = \"design/tokens.json\"\n", ""),
             "standards.toml: invalid manifest:",
         ),
