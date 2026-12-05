@@ -9,7 +9,9 @@ use ag_protocol::{
 
 use super::support::{normalize_prompt, test_workspace_root};
 use crate::agent::instruction::InstructionDeliveryMode;
-use crate::agent::prompt::{PromptPreparationRequest, prepare_prompt_text};
+use crate::agent::prompt::{
+    PromptPreparationRequest, cleared_agent_instructions, prepare_prompt_text,
+};
 
 #[test]
 fn repair_bootstrap_applies_schema_once_for_each_provider_and_profile() {
@@ -413,6 +415,22 @@ fn test_prepare_prompt_text_delta_mode_sends_agent_profile_update_and_clear() {
             .contains("The session personality and agent instructions have been cleared.")
     );
     assert!(cleared_prompt.ends_with("Continue edits"));
+}
+
+#[test]
+fn the_cleared_agent_instructions_read_exactly_as_before_they_became_a_template() {
+    // Arrange
+    let expected = concat!(
+        "The session personality and agent instructions have been cleared. Disregard previous ",
+        "personality and agent-profile instructions. Continue following the user's messages, ",
+        "application policy, permissions, and response contract."
+    );
+
+    // Act
+    let instructions = cleared_agent_instructions();
+
+    // Assert
+    assert_eq!(instructions, expected);
 }
 
 #[test]

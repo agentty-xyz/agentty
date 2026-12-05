@@ -1,0 +1,1 @@
+You are working inside the user's main repository checkout for a user-approved sync; change only the conflicted files listed below.

@@ -163,14 +163,6 @@ const PRIORITY_ENVIRONMENT: [&str; 17] = [
     "XDG_CONFIG_HOME",
     "XDG_CACHE_HOME",
 ];
-/// Session-scoped instructions stored with every harness session.
-const SYSTEM_PROMPT: &str = concat!(
-    "You are a coding agent working inside one Git worktree through tools. Use only the tools ",
-    "offered on the current turn: `read` inspects files, `write` applies unified-diff patches, ",
-    "and `bash` runs shell commands in the worktree. Call a tool immediately when you need it; ",
-    "never narrate, promise, or defer a tool call. Claim a change or command result only after ",
-    "the tool reports it."
-);
 
 /// Environment snapshot provider used for credentials and `bash` grants.
 type EnvironmentSource = Arc<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
@@ -1376,7 +1368,7 @@ impl HarnessContext<'_> {
 
 /// Returns the instructions stored with new harness sessions.
 pub(crate) fn system_prompt() -> &'static str {
-    SYSTEM_PROMPT
+    include_str!("../template/harness_system_prompt.txt").trim_end_matches('\n')
 }
 
 /// Returns the protocol output schema for one request profile, with the

@@ -492,6 +492,25 @@ async fn test_merge_start_failures_restore_review_status() {
 }
 
 #[test]
+fn rebase_assist_workspace_notes_read_exactly_as_before_they_became_templates() {
+    // Arrange
+    let session_worktree = "You are working inside the session's isolated git worktree; keep \
+                            every change inside this worktree and never touch the repository's \
+                            main checkout.";
+    let main_checkout = "You are working inside the user's main repository checkout for a \
+                         user-approved sync; change only the conflicted files listed below.";
+
+    // Act
+    let notes = [
+        RebaseAssistWorkspace::SessionWorktree.note(),
+        RebaseAssistWorkspace::MainCheckout.note(),
+    ];
+
+    // Assert
+    assert_eq!(notes, [session_worktree, main_checkout]);
+}
+
+#[test]
 fn test_rebase_assist_prompt_includes_branch_and_files() {
     // Arrange
     let base_branch = "main";
