@@ -189,7 +189,7 @@ pub(crate) use kimi::profile as kimi_profile;
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
-pub use kimi::{KIMI_K2_6, KIMI_K3};
+pub use kimi::{KIMI_K2_6, KIMI_K3, KIMI_K3_1_PRO};
 #[cfg(feature = "providers-compat")]
 pub use muse::MuseConfig;
 #[cfg(feature = "providers-compat")]

@@ -1424,6 +1424,7 @@ async fn sends_the_output_bound_in_each_providers_field() -> Result<(), Box<dyn 
     let cases = [
         ("muse/muse-spark-1.3", "max_completion_tokens"),
         ("kimi/kimi-k3", "max_tokens"),
+        ("kimi/kimi-k3.1-pro", "max_completion_tokens"),
         ("qwen/qwen3.8-max", "max_tokens"),
         ("openai-compatible/qwen3:8b", "max_tokens"),
     ];

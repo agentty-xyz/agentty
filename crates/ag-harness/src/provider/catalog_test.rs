@@ -123,7 +123,7 @@ fn catalog_exposes_every_provider_and_known_model() {
     assert!(ModelProvider::OpenAi.requires_api_key());
     assert_eq!(
         ModelProvider::Kimi.known_models(),
-        &["kimi-k3", "kimi-k2.6"]
+        &["kimi-k3.1-pro", "kimi-k3", "kimi-k2.6"]
     );
     assert_eq!(
         ModelProvider::Qwen.known_models(),
@@ -300,6 +300,7 @@ fn declares_profiles_for_openai_models_and_from_the_compatible_environment() {
             muse::MUSE_SPARK_1_3_CONTRIBUTOR,
             1_048_576,
         ),
+        (ModelProvider::Kimi, kimi::KIMI_K3_1_PRO, 1_048_576),
         (ModelProvider::Kimi, kimi::KIMI_K3, 1_048_576),
         (ModelProvider::Kimi, kimi::KIMI_K2_6, 262_144),
     ]
@@ -1096,6 +1097,17 @@ fn every_per_token_price_is_built_in() {
     }
 }
 
+/// Returns the input, output, cache-read, and cache-write prices of
+/// `pricing`.
+fn price_row(pricing: Pricing) -> [u64; 4] {
+    [
+        pricing.input_per_mtok_micro_usd(),
+        pricing.output_per_mtok_micro_usd(),
+        pricing.cache_read_per_mtok_micro_usd(),
+        pricing.cache_write_per_mtok_micro_usd(),
+    ]
+}
+
 #[test]
 fn every_per_token_model_has_sane_built_in_pricing() {
     // Arrange
@@ -1108,25 +1120,14 @@ fn every_per_token_model_has_sane_built_in_pricing() {
         .filter(|(provider, _)| !SEPARATELY_PRICED.contains(provider))
         .filter_map(|(provider, model)| Some((*provider, *model, provider.pricing(model)?)))
         .filter(|(_, _, pricing)| pricing.for_prompt(u64::MAX) == *pricing)
+        .map(|(provider, model, pricing)| (provider, model, price_row(pricing)))
         .collect::<Vec<_>>();
 
     // Assert
     // Input, output, cache-read, and cache-write prices. Without a
     // published price, cache reads and writes bill at the input price.
     assert_eq!(
-        priced
-            .iter()
-            .map(|(provider, model, pricing)| (
-                *provider,
-                *model,
-                [
-                    pricing.input_per_mtok_micro_usd(),
-                    pricing.output_per_mtok_micro_usd(),
-                    pricing.cache_read_per_mtok_micro_usd(),
-                    pricing.cache_write_per_mtok_micro_usd(),
-                ]
-            ))
-            .collect::<Vec<_>>(),
+        priced,
         [
             (
                 ModelProvider::Muse,
@@ -1137,6 +1138,11 @@ fn every_per_token_model_has_sane_built_in_pricing() {
                 ModelProvider::Muse,
                 muse::MUSE_SPARK_1_3_CONTRIBUTOR,
                 [100_000, 200_000, 2_000, 100_000]
+            ),
+            (
+                ModelProvider::Kimi,
+                kimi::KIMI_K3_1_PRO,
+                [2_000_000, 10_000_000, 200_000, 2_000_000]
             ),
             (
                 ModelProvider::Kimi,
@@ -1263,16 +1269,32 @@ fn model_specs_carry_cataloged_profiles_limits_and_prices() {
     let flash = (ModelProvider::Qwen, qwen::QWEN3_8_FLASH);
     let max = (ModelProvider::Qwen, qwen::QWEN3_8_MAX);
     let kimi = (ModelProvider::Kimi, kimi::KIMI_K3);
+    let kimi_pro = (ModelProvider::Kimi, kimi::KIMI_K3_1_PRO);
 
     // Act
-    let specs = [luna, plan, flash, max, kimi].map(|(provider, model)| {
+    let specs = [luna, plan, flash, max, kimi, kimi_pro].map(|(provider, model)| {
         provider
             .model_spec(model)
             .expect("cataloged model has a spec")
     });
 
     // Assert
-    let [luna, plan, flash, max, kimi] = specs;
+    let [luna, plan, flash, max, kimi, kimi_pro] = specs;
+    assert_eq!(kimi_pro.id(), &ModelId::new("kimi/kimi-k3.1-pro"));
+    assert_eq!(kimi_pro.context_window(), Some(1_048_576));
+    assert_eq!(kimi_pro.max_output(), Some(131_072));
+    assert_eq!(
+        kimi_pro.pricing(),
+        ModelProvider::Kimi.pricing(kimi::KIMI_K3_1_PRO)
+    );
+    assert!(kimi_pro.capabilities().image_input());
+    assert!(kimi_pro.capabilities().reasoning());
+    assert!(kimi_pro.capabilities().tool_calls());
+    assert!(!kimi_pro.capabilities().structured_output());
+    assert_eq!(
+        ModelProvider::Kimi.cost_tier(kimi::KIMI_K3_1_PRO),
+        Some(CostTier::Standard)
+    );
     assert_eq!(luna.id(), &ModelId::new("openai/gpt-6-luna"));
     assert_eq!(luna.provider(), Some(ModelProvider::OpenAi));
     assert_eq!(luna.context_window(), Some(1_050_000));

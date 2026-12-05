@@ -105,7 +105,7 @@ impl ModelProvider {
                 chatgpt::CHATGPT_GPT_5_6_LUNA,
             ],
             Self::DeepSeek => &[deepseek::DEEPSEEK_V4_PRO, deepseek::DEEPSEEK_FLASH],
-            Self::Kimi => &[kimi::KIMI_K3, kimi::KIMI_K2_6],
+            Self::Kimi => &[kimi::KIMI_K3_1_PRO, kimi::KIMI_K3, kimi::KIMI_K2_6],
             Self::Muse => &[muse::MUSE_SPARK_1_3, muse::MUSE_SPARK_1_3_CONTRIBUTOR],
             Self::OpenAi => &[
                 openai::GPT_6_2_SOL,
@@ -933,11 +933,11 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// on their default 30-minute cache-write price; both providers report the
 /// tokens they write. The other models bill cache writes at the input
 /// price: Muse, `DeepSeek`, Kimi K2.6, and Qwen's implicit cache charge no
-/// separate
-/// write, and Kimi K3's 5-minute write costs its input price. Qwen applies its
-/// implicit cache's 20% rate to `qwen-plus` and `qwen3.7-flash`, but publishes
-/// no cache-hit price for `qwen3.8-max` and `qwen3.8-flash`, whose cached
-/// input therefore falls back to the input price.
+/// separate write, and the 5-minute write of Kimi K3 and Kimi K3.1 Pro
+/// costs its input price. Qwen applies its implicit cache's 20% rate to
+/// `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit price for
+/// `qwen3.8-max` and `qwen3.8-flash`, whose cached input therefore falls
+/// back to the input price.
 ///
 /// Claude Haiku 5.5 also carries its prices for a prompt over 100,000
 /// tokens, and the GPT-6.2 models theirs for a prompt over 272,000 tokens;
@@ -958,6 +958,14 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         model: muse::MUSE_SPARK_1_3_CONTRIBUTOR,
         pricing: Some(Pricing::built_in_cached(100_000, 200_000, 2_000, None)),
         provider: ModelProvider::Muse,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: kimi::KIMI_K3_1_PRO,
+        pricing: Some(Pricing::built_in_cached(
+            2_000_000, 10_000_000, 200_000, None,
+        )),
+        provider: ModelProvider::Kimi,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {

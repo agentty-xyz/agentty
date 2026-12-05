@@ -98,6 +98,18 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             "kimi-k3",
         ),
         (
+            "kimi/kimi-k3.1-pro",
+            false,
+            conformance::options(Some(Low), true, None),
+            "kimi-k3.1-pro",
+        ),
+        (
+            "kimi/kimi-k3.1-pro",
+            true,
+            conformance::options(Some(Max), true, Some(512)),
+            "kimi-k3.1-pro-tools",
+        ),
+        (
             "muse/muse-spark-1.3",
             true,
             conformance::options(Some(Max), true, Some(512)),

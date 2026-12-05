@@ -187,6 +187,48 @@ fn deepseek_sends_documented_efforts_json_object_and_replayed_reasoning() {
 }
 
 #[test]
+fn kimi_k3_1_pro_maps_efforts_and_asks_for_json_schema_output() {
+    // Arrange
+    let k3_1_pro = preset::kimi(BASE_URL, "key", "kimi-k3.1-pro");
+    let k3 = preset::kimi(BASE_URL, "key", "kimi-k3");
+    let efforts = [
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "high"),
+        (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "max"),
+        (ReasoningEffort::Max, "max"),
+    ];
+
+    // Act / Assert
+    assert_eq!(k3_1_pro.model(), Some("kimi-k3.1-pro"));
+    for (effort, name) in efforts {
+        assert_eq!(
+            effort_name(&k3_1_pro, effort).as_deref(),
+            Some(name),
+            "{effort:?}"
+        );
+    }
+    assert_eq!(
+        k3_1_pro.structured_output,
+        StructuredOutputMode::SchemaPrompt
+    );
+    assert_eq!(
+        k3_1_pro.structured_output_fallback(),
+        Some(StructuredOutputMode::ForcedTool)
+    );
+    assert!(!k3_1_pro.response_format_with_tools);
+    assert_eq!(k3.structured_output, StructuredOutputMode::JsonObject);
+    assert!(k3_1_pro.image_input);
+    assert!(k3_1_pro.replay.reasoning_text && k3_1_pro.replay.tool_result_name);
+    assert!(k3_1_pro.prompt_cache_key);
+    assert_eq!(
+        k3_1_pro.max_tokens_field,
+        Some(MaxTokensField::MaxCompletionTokens)
+    );
+    assert_eq!(k3.max_tokens_field, Some(MaxTokensField::MaxTokens));
+}
+
+#[test]
 fn openai_compatible_sends_only_portable_fields() {
     // Arrange / Act
     let keyless = preset::openai_compatible(BASE_URL, None);

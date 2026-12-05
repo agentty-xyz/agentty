@@ -488,6 +488,7 @@ fn environment_catalogs_configured_providers_with_default_roles() {
         [
             "kimi/kimi-k2.6",
             "kimi/kimi-k3",
+            "kimi/kimi-k3.1-pro",
             "openai/gpt-5.3-codex",
             "openai/gpt-5.6-terra",
             "openai/gpt-6-astra",

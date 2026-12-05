@@ -53,6 +53,10 @@ OPENAI_API_KEY=sk-... cargo run --locked -p ag-harness-cli -- \
 ANTHROPIC_API_KEY=sk-ant-... cargo run --locked -p ag-harness-cli -- \
   run claude-opus-5-5 --provider anthropic
 
+# Chat with Kimi K3.1 Pro (paid Moonshot AI API key)
+KIMI_API_KEY=sk-... cargo run --locked -p ag-harness-cli -- \
+  run kimi-k3.1-pro --provider kimi
+
 # Chat on your ChatGPT Plus or Pro plan instead of API credits (sign in once)
 cargo run --locked -p ag-harness-cli -- login chatgpt
 cargo run --locked -p ag-harness-cli -- run gpt-6.1-sol --provider chatgpt

@@ -2381,6 +2381,7 @@ pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
 pub const ag_harness::provider::KIMI_K2_6: &str
 pub const ag_harness::provider::KIMI_K3: &str
+pub const ag_harness::provider::KIMI_K3_1_PRO: &str
 pub const ag_harness::provider::MAX_REPORTED_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::MUSE_SPARK_1_3: &str
 pub const ag_harness::provider::MUSE_SPARK_1_3_CONTRIBUTOR: &str

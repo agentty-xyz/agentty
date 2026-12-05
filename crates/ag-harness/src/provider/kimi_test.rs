@@ -12,7 +12,8 @@ mod support;
 mod tool;
 
 use super::{
-    KIMI_K2_6, KIMI_K2_6_ESTIMATOR, KIMI_K3, KIMI_K3_ESTIMATOR, max_output_tokens, profile,
+    KIMI_K2_6, KIMI_K2_6_ESTIMATOR, KIMI_K3, KIMI_K3_1_PRO, KIMI_K3_ESTIMATOR, max_output_tokens,
+    profile,
 };
 
 #[test]
@@ -45,6 +46,8 @@ fn declares_documented_windows_and_output_reservations() {
     assert_ne!(KIMI_K3_ESTIMATOR, KIMI_K2_6_ESTIMATOR);
     assert_eq!(max_output_tokens(KIMI_K3), Some(131_072));
     assert_eq!(max_output_tokens(KIMI_K2_6), Some(32_768));
+    assert_eq!(profile(KIMI_K3_1_PRO), Some(k3));
+    assert_eq!(max_output_tokens(KIMI_K3_1_PRO), Some(131_072));
     assert_eq!(profile("kimi-k2.7-code"), None);
     assert_eq!(max_output_tokens("kimi-k2.7-code"), None);
 }
