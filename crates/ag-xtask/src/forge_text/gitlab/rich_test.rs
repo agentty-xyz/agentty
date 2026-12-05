@@ -432,7 +432,6 @@ fn an_edit_already_made_on_the_open_merge_request_is_read_from_gitlab()
     assert_eq!(result, Ok(()));
     let edit = state.rich.ok_or("the state holds no edit")?;
     assert_eq!(edit.number, 9);
-    assert_eq!(edit.edited_at.as_deref(), Some("2026-12-05T03:44:06.249Z"));
     assert_eq!(edit.before.description, POSTED);
     let read = edit.result.ok_or("the edit was not read")?;
     assert!(read.escapes_kept);
@@ -464,10 +463,10 @@ fn a_changed_label_on_the_open_merge_request_counts_as_a_quick_action()
 }
 
 #[test]
-fn an_edit_that_is_more_than_one_added_letter_cannot_be_read()
--> Result<(), Box<dyn std::error::Error>> {
+fn an_edit_elsewhere_than_the_first_line_cannot_be_read() -> Result<(), Box<dyn std::error::Error>>
+{
     // Arrange
-    let edited = POSTED.replace("\\/label one", "/label one");
+    let edited = POSTED.replacen("Add a letter", "Add letters", 1);
 
     // Act
     let Open { result, state, .. } = read_open(&edited, &[])?;
@@ -475,6 +474,28 @@ fn an_edit_that_is_more_than_one_added_letter_cannot_be_read()
     // Assert
     assert!(result.is_err_and(|message| message.contains("one letter added")));
     assert!(state.rich.is_none());
+
+    Ok(())
+}
+
+#[test]
+fn an_editor_that_dropped_the_escapes_is_read_as_such() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let edited = POSTED
+        .replacen("line.", "line.h", 1)
+        .replace("\\/label one", "/label one");
+
+    // Act
+    let Open { result, state, .. } = read_open(&edited, &[])?;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let read = state
+        .rich
+        .and_then(|edit| edit.result)
+        .ok_or("the edit was not read")?;
+    assert!(!read.escapes_kept);
+    assert!(!read.quick_action);
 
     Ok(())
 }
@@ -499,7 +520,6 @@ fn an_open_merge_request_never_saved_keeps_the_owner_waiting()
         .ok_or("the state holds no edit")?;
     assert_eq!(edit.number, 9);
     assert!(edit.result.is_none());
-    assert!(edit.edited_at.is_none());
     assert_eq!(host.inputs("-X POST"), Vec::<String>::new());
 
     Ok(())

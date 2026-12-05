@@ -277,8 +277,8 @@ reference forms, merge templates, draft and autosquash markers) run only here.
   rich text editor, type one letter at the end of its first line, save; run it again to
   read the result. A run whose state lacks the edit, because the run directory was lost,
   adopts the merge request already open on the branch instead of opening one: it reads
-  the edit from what GitLab holds now, and only when the description is the text the run
-  posts with exactly one letter added.
+  the edit from what GitLab holds now, and only when the first line of the description
+  is the posted line with exactly one letter added.
 - `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,...`
   writes `observed/gitlab.json`. It refuses before writing when a merge request is
   unfinished, was sent other text than the stand-in file holds, has no pipeline for a

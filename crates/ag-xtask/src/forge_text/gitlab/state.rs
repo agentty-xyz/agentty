@@ -219,8 +219,6 @@ impl Pipeline {
 pub(super) struct Rich {
     /// The description as saved before the edit.
     pub(super) before: Snapshot,
-    /// When the description was last saved, if GitLab's notes say.
-    pub(super) edited_at: Option<String>,
     /// The merge request's number.
     pub(super) number: u64,
     /// What the edit did, once it was read.

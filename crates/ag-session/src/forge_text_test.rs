@@ -378,7 +378,7 @@ fn bodies_stop_at_their_bound_with_an_open_fence_closed_within_it() {
 }
 
 /// Every hostile string the reviews of the cleaners named.
-const HOSTILE: [&str; 69] = [
+const HOSTILE: [&str; 71] = [
     "#https://12/issues/1",
     "#www.12/pull/3",
     "GH-https://12/issues/1",
@@ -404,6 +404,8 @@ const HOSTILE: [&str; 69] = [
     "~~~mermaid\ngraph",
     "> ```mermaid\n> x",
     "- ~~~mermaid\n  x",
+    "1. ~~~math\n   x",
+    "* ```mermaid\n  x",
     "```x`\ntext",
     "- a\n  ~~~\n  code\n\nafter",
     "````\n```\nstill code",
@@ -508,7 +510,9 @@ fn holds_markup(text: &str, fences: bool) -> bool {
     inline
         || (fences
             && text.lines().any(|line| {
-                let line = line.trim_start_matches([' ', '>', '-']);
+                let line = line.trim_start_matches(|marker: char| {
+                    " >-*+.)".contains(marker) || marker.is_ascii_digit()
+                });
                 ["```", "~~~"].iter().any(|fence| {
                     line.strip_prefix(fence).is_some_and(|info| {
                         let info = info.trim_start_matches(['`', '~']).trim();

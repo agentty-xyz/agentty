@@ -73,7 +73,6 @@ pub(in crate::forge_text) fn rich(host: &dyn Host, job: &Job) -> Result<(), Stri
             Some(rich) => rich,
             None => Rich {
                 before: snapshot(&gitlab, number)?,
-                edited_at: None,
                 number,
                 result: None,
             },
@@ -96,7 +95,6 @@ pub(in crate::forge_text) fn rich(host: &dyn Host, job: &Job) -> Result<(), Stri
     if after.description == rich.before.description {
         return Err(waiting(&url(rich.number)));
     }
-    rich.edited_at = edited_at(&gitlab, rich.number)?;
     rich.result = Some(result(&rich.before, &after));
     state.save(&job.state)?;
     info!("the edit was read");
@@ -157,7 +155,7 @@ fn existing(gitlab: &Gitlab<'_>) -> Result<Option<u64>, String> {
 
 /// When the last save of the merge request's description happened, from the
 /// system notes GitLab keeps; `None` while it was never saved.
-fn edited_at(gitlab: &Gitlab<'_>, number: u64) -> Result<Option<String>, String> {
+fn saved_at(gitlab: &Gitlab<'_>, number: u64) -> Result<Option<String>, String> {
     let notes = gitlab.paginated(&format!("merge_requests/{number}/notes?sort=asc"))?;
 
     Ok(notes
@@ -170,25 +168,25 @@ fn edited_at(gitlab: &Gitlab<'_>, number: u64) -> Result<Option<String>, String>
 /// Reads an edit made on a merge request this run did not open, from what
 /// GitLab holds now.
 ///
-/// The text before the edit is what this run posts, and the owner's edit must
-/// be exactly one added letter, so the comparison is against the text the
-/// merge request had. A merge request GitLab shows no saved description for
-/// is returned unread, as one still waiting for its edit.
+/// The text before the edit is what this run posts. The owner's edit shows as
+/// one letter added to its first line; the rest of the description, where the
+/// escapes are, is whatever the editor saved, which is what the run measures. A
+/// merge request GitLab shows no saved description for is returned unread, as
+/// one still waiting for its edit.
 fn adopt(job: &Job, gitlab: &Gitlab<'_>, number: u64) -> Result<Rich, String> {
     let live = snapshot(gitlab, number)?;
-    let Some(edited_at) = edited_at(gitlab, number)? else {
+    let Some(saved) = saved_at(gitlab, number)? else {
         return Ok(Rich {
             before: live,
-            edited_at: None,
             number,
             result: None,
         });
     };
     let text = posted(job);
-    if !adds_one_letter(&text, &live.description) {
+    if !first_line_adds_one_letter(&text, &live.description) {
         return Err(format!(
-            "the description of merge request {number} is not the text this run posts with one \
-             letter added, so what the edit did cannot be read"
+            "the first line of the description of merge request {number} is not the posted line \
+             with one letter added, so the edit cannot be read"
         ));
     }
     let before = Snapshot {
@@ -201,13 +199,24 @@ fn adopt(job: &Job, gitlab: &Gitlab<'_>, number: u64) -> Result<Rich, String> {
         ..live.clone()
     };
     let result = Some(result(&before, &live));
+    info!(saved, "the description was saved");
 
     Ok(Rich {
         before,
-        edited_at: Some(edited_at),
         number,
         result,
     })
+}
+
+/// Whether the first line of `edited` is the first line of `text` with exactly
+/// one character added.
+fn first_line_adds_one_letter(text: &str, edited: &str) -> bool {
+    let first = |text: &str| {
+        text.split_once("\n\n")
+            .map_or(text.len(), |(line, _)| line.len())
+    };
+
+    adds_one_letter(&text[..first(text)], &edited[..first(edited)])
 }
 
 /// Whether `edited` is `text` with exactly one character added.
