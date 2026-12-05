@@ -170,6 +170,7 @@ pub(super) struct Ledger<'record> {
     bodies: Vec<&'record Landed<'record>>,
     by_commit: BTreeMap<&'record str, (&'record Landed<'record>, &'static str)>,
     by_number: BTreeMap<u64, &'record Landed<'record>>,
+    old_bodies: bool,
     old_commits: BTreeSet<&'record str>,
     old_numbers: BTreeSet<u64>,
 }
@@ -192,6 +193,9 @@ impl<'record> Ledger<'record> {
                 .collect(),
             by_commit,
             by_number: landed.iter().map(|pull| (pull.number, pull)).collect(),
+            old_bodies: superseded
+                .iter()
+                .any(|record| record.role == Role::Body.code() && record.merge.is_some()),
             old_commits: superseded
                 .iter()
                 .flat_map(|record| {
@@ -333,7 +337,12 @@ fn body_closing(
         .rev()
         .max_by_key(|pull| pull.merged_at);
     let Some(pull) = merged_before else {
-        return Err(("closed".to_string(), moment.to_string()));
+        // A body this run replaced merged before every one it kept.
+        return if ledger.old_bodies {
+            Ok(())
+        } else {
+            Err(("closed".to_string(), moment.to_string()))
+        };
     };
     effects.add(pull.record, "squash_message", ["closes_issue"]);
     attributed.closed += 1;

@@ -36,6 +36,16 @@
 //! suggestion from it, and escapes a line-leading `/` as `\/`, as does the body
 //! of a commit message, which a forge can copy into a description.
 //!
+//! GitLab renders the squash commit of a title and the merge commit of a commit
+//! message as Markdown, so a title and a commit message break the markup that
+//! shows an image, an HTML element, a diagram, or math there as well: a space
+//! follows every `<` that could start a tag or a comment and every `!` of `![`
+//! (a body writes `!\[`), a title turns every run of three or more tildes into
+//! apostrophes, as it does backticks, and a commit message drops the info
+//! string of every line that looks like a fence, open fence or not, since a
+//! forge reads it after text of its own. Other markup, such as a link or `$x$`,
+//! stays.
+//!
 //! Every cleaner runs its steps in one order, and no step after the first
 //! two passes deletes a character between two it keeps, so none can join
 //! what a pass separated: hidden characters are removed first, the only
@@ -44,8 +54,9 @@
 //! set off from its number, which also spaces an ordinary path such as
 //! `docs/discussions/2024` as `discussions/ 2024`; then a body's markup is
 //! broken and, last, mentions, references, and skip markers, both by inserting
-//! characters only. A title removes its leading markers after that, which
-//! leaves a suffix of text already broken. What follows removes only
+//! characters only. A title and a commit message break their markup the same
+//! way, after the references. A title removes its leading markers after that,
+//! which leaves a suffix of text already broken. What follows removes only
 //! whitespace before a line break, repeated blank lines, the info string of
 //! each fence at the end of its line, and the tail past the bound.
 //!
@@ -147,8 +158,12 @@ const SKIP_MARKER_WORDS: [(&str, &str); 5] = [
 /// merge copies the title into a commit subject where they mean nothing,
 /// mentions, issue references, and CI skip markers broken, and leading draft
 /// markers removed, with every `fixup!` or `squash!` broken. A title is
-/// plain text, so its markup is kept as written. Returns `None` when nothing
-/// is left, and the caller supplies host text instead.
+/// plain text, but a squash merge copies it into a commit subject that GitLab
+/// renders as Markdown, so every `<` that could start an HTML tag or comment
+/// and every `![` is followed by a space, and a run of three or more tildes,
+/// which could open a fence, becomes apostrophes, as backticks do. Other
+/// markup, such as a link, is kept as written. Returns `None` when nothing is
+/// left, and the caller supplies host text instead.
 #[must_use]
 pub fn clean_forge_title(raw: &str) -> Option<String> {
     let flat = input(raw, FORGE_TITLE_MAX_CHARS)
@@ -167,7 +182,9 @@ pub fn clean_forge_title(raw: &str) -> Option<String> {
     // Markers go after the references are broken, which can remove a URL
     // prefix in front of one, and what they leave is a suffix of that text.
     let title = bounded(
-        &without_draft_markers(&neutralized(&collapsed, false)),
+        &without_draft_markers(&without_tilde_fences(&without_inline_markup(&neutralized(
+            &collapsed, false,
+        )))),
         FORGE_TITLE_MAX_CHARS,
     );
 
@@ -218,12 +235,16 @@ pub fn clean_forge_markdown(raw: &str) -> Option<String> {
 /// that is not blank, cut to [`FORGE_TITLE_MAX_CHARS`] with the rest of that
 /// line dropped; then a blank line and the body as plain text, tabs turned
 /// into spaces, hidden characters removed, mentions, issue references, and
-/// CI skip markers broken, a line-leading `/` escaped, trailing whitespace
-/// and repeated blank lines removed. Subject, blank line, and body together
-/// are at most [`FORGE_MARKDOWN_MAX_CHARS`] characters, cut mid-line when
-/// longer. Git does not render Markdown, so nothing else is changed. Returns
-/// `None` when nothing is left, which includes a subject of draft markers
-/// alone, and the caller supplies host text instead.
+/// CI skip markers broken, every `<` that could start an HTML tag or comment
+/// and every `![` followed by a space, the info string of every code fence
+/// dropped, a line-leading `/` escaped, trailing whitespace and repeated blank
+/// lines removed. Subject, blank line, and body together are at most
+/// [`FORGE_MARKDOWN_MAX_CHARS`] characters, cut mid-line when longer. Git
+/// does not render Markdown but GitLab does render the message of a merge
+/// commit, so those are the markup that shows an image, an HTML element, a
+/// diagram, or math there; nothing else is changed. Returns `None` when
+/// nothing is left, which includes a subject of draft markers alone, and the
+/// caller supplies host text instead.
 ///
 /// The output is a fixed point: cleaning it again returns it unchanged. A
 /// history check compares a stored message against this with the host's
@@ -239,9 +260,8 @@ pub fn clean_forge_commit_message(raw: &str) -> Option<String> {
     // The first line that is not blank holds a visible character once its
     // leading whitespace is gone, so it cleans to a subject.
     let subject = clean_forge_title(lines.next()?.trim_start())?;
-    let body = without_repeated_blank_lines(&without_quick_actions(&neutralized(
-        &lines.collect::<Vec<_>>().join("\n"),
-        false,
+    let body = without_repeated_blank_lines(&without_quick_actions(&without_fence_info(
+        &without_inline_markup(&neutralized(&lines.collect::<Vec<_>>().join("\n"), false)),
     )));
     let room = FORGE_MARKDOWN_MAX_CHARS.saturating_sub(subject.chars().count() + 2);
     let body = bounded(&body.join("\n"), room);
@@ -321,6 +341,47 @@ fn without_markup(text: &str) -> String {
     kept
 }
 
+/// `text` with a space after every `<` that could start an HTML tag or
+/// comment and after every `!` of an image, `![`, so a forge that renders
+/// the text as Markdown shows neither an element nor an image. Only spaces are
+/// inserted, and a space starts no match, so a second pass finds none.
+fn without_inline_markup(text: &str) -> String {
+    let characters = text.chars().collect::<Vec<_>>();
+    let mut kept = String::with_capacity(text.len() + text.len() / 8);
+    for (index, character) in characters.iter().enumerate() {
+        let next = characters.get(index + 1).copied();
+        kept.push(*character);
+        if (*character == '<' && next.is_some_and(starts_tag))
+            || (*character == '!' && next == Some('['))
+        {
+            kept.push(' ');
+        }
+    }
+
+    kept
+}
+
+/// `text` with every run of three or more tildes turned into apostrophes, as
+/// backticks are in a title, so no fence can open on one line, whatever the
+/// text before it. A run of fewer tildes is kept.
+fn without_tilde_fences(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('~') {
+        let (before, tildes) = rest.split_at(start);
+        let run = tildes
+            .chars()
+            .take_while(|character| *character == '~')
+            .count();
+        kept.push_str(before);
+        kept.extend(std::iter::repeat_n(if run >= 3 { '\'' } else { '~' }, run));
+        rest = &tildes[run..];
+    }
+    kept.push_str(rest);
+
+    kept
+}
+
 /// `text` with a `\` before each `/` that starts a line or follows only
 /// spaces there, which GitLab runs as a quick action.
 fn without_quick_actions(text: &str) -> String {
@@ -347,16 +408,10 @@ fn with_plain_fences(text: &str) -> (String, Option<String>) {
     let mut open: Option<String> = None;
     let mut kept = Vec::new();
     for line in text.split('\n') {
-        let prefix = container_prefix(line);
-        let Some(marker) = fence_marker(&line[prefix..]) else {
+        let Some((prefix, marker, info)) = fence_parts(line) else {
             kept.push(line.to_string());
             continue;
         };
-        let info = line[prefix + marker.len()..].trim();
-        if marker.starts_with('`') && info.contains('`') {
-            kept.push(line.to_string());
-            continue;
-        }
         let top_level = prefix <= 3 && line[..prefix].bytes().all(|byte| byte == b' ');
         match &open {
             Some(opening) if top_level => {
@@ -377,6 +432,33 @@ fn with_plain_fences(text: &str) -> (String, Option<String>) {
     }
 
     (kept.join("\n"), open)
+}
+
+/// `text` with the info string of every line that looks like a fence dropped,
+/// whether or not a fence is open there. A commit message is not read alone:
+/// a forge renders it after text of its own, which can leave a fence open, so
+/// no line of it may keep an info string a closing fence earlier on could free.
+fn without_fence_info(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            fence_parts(line).map_or_else(
+                || line.to_string(),
+                |(prefix, marker, _)| format!("{}{marker}", &line[..prefix]),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The length of the prefix of containers, the fence marker, and the info
+/// string of `line`, when it starts a fence: a backtick fence whose info
+/// string holds a backtick is no fence.
+fn fence_parts(line: &str) -> Option<(usize, String, &str)> {
+    let prefix = container_prefix(line);
+    let marker = fence_marker(&line[prefix..])?;
+    let info = line[prefix + marker.len()..].trim();
+
+    (!(marker.starts_with('`') && info.contains('`'))).then_some((prefix, marker, info))
 }
 
 /// The length of the run of indentation, block quote markers, and list
