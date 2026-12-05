@@ -68,7 +68,7 @@
 //! keys such as `ABC-12`, commit IDs, and GitLab's `~label`, `%milestone`,
 //! and `$snippet` links.
 //!
-//! Verified against GitHub on 2026-12-03, in a private throwaway repository,
+//! Verified against GitHub on 2026-12-04, in a private throwaway repository,
 //! with the `verify-forge-text` skill: each case of the corpus went out
 //! cleaned and raw in a pull request title, a pull request body, the squash
 //! commit made of each, and a pushed commit message, and the observations in

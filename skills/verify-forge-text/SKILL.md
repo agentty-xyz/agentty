@@ -156,7 +156,7 @@ rendered mention or a timeline entry stands in for one.
 
 ## Recorded behavior of GitHub
 
-Seen on 2026-12-03 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
+Seen on 2026-12-04 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
 
 - Rendering: a mention in a pull request title is plain text, but the squash commit made
   of it links it; `&#64;name` is a mention in a body and not in a commit message; a name
