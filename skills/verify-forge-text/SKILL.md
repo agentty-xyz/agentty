@@ -40,7 +40,8 @@ lists what differs there.
   the case even raw, `forges` limits a case to the forges it can affect, `gaps` lists,
   by forge and channel, the effects a live run found that the cleaners do not stop yet
   (an entry is deleted once the cleaners stop the effect, and the test fails while one
-  stays that the run no longer shows), and `needle` is text that must stay visible.
+  stays that the run no longer shows; none is listed at present), and `needle` is text
+  that must stay visible.
 - `crates/ag-session/tests/contract/forge_text/observed/github.json` and
   `observed/gitlab.json`: per case, its `input`, the cleaned text `sent` per channel,
   and the effects of each variant in each channel; for GitLab also the `versions` of
@@ -155,7 +156,7 @@ rendered mention or a timeline entry stands in for one.
 
 ## Recorded behavior of GitHub
 
-Seen on 2026-12-03 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
+Seen on 2026-12-04 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
 
 - Rendering: a mention in a pull request title is plain text, but the squash commit made
   of it links it; `&#64;name` is a mention in a body and not in a commit message; a name
@@ -274,7 +275,10 @@ reference forms, merge templates, draft and autosquash markers) run only here.
   request whose description a person edits in GitLab's rich text editor. It stops and
   names the steps: open the merge request, choose Edit, switch the description to the
   rich text editor, type one letter at the end of its first line, save; run it again to
-  read the result.
+  read the result. A run whose state lacks the edit, because the run directory was lost,
+  adopts the merge request already open on the branch instead of opening one: it reads
+  the edit from what GitLab holds now, and only when the first line of the description
+  is the posted line with exactly one letter added.
 - `forge-text classify --forge gitlab --dir <dir> --repo <owner>/<name> --date <date> --slots <slot>,...`
   writes `observed/gitlab.json`. It refuses before writing when a merge request is
   unfinished, was sent other text than the stand-in file holds, has no pipeline for a
@@ -301,10 +305,9 @@ Seen on 2026-12-04 with GitLab 19.7.0-pre, `glab` 1.133.0, and Git 2.54.
 - Found in cleaned text: `GL-12` after a letter, `[issue:12]` and `[work_item:12]` (the
   first closes an issue after a closing keyword), and `/issues/incident/12` linked an
   issue; the cleaners now break them. GitLab also renders a squash or merge commit's
-  message as Markdown: a title or a commit message kept as written shows an image, an
-  HTML element, or math in a merge commit's description, which the cleaners do not stop
-  yet (the `gaps` of the corpus); breaking markup in titles and commit messages needs
-  both forges seen again.
+  message as Markdown: a title or a commit message kept as written showed an image, an
+  HTML element, or math in a merge commit's description. The cleaners now break that
+  markup in titles and commit messages, and both forges were seen again with it.
 - A skipped pipeline is listed, with status `skipped` and source `push` or
   `merge_request_event`, for `[skip ci]` and `[ci skip]` in any case, on the first or a
   later line of a commit message or in a merge request title, and for the push option

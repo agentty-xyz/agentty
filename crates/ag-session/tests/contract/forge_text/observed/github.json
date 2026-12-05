@@ -1,6 +1,6 @@
 {
   "forge": "github",
-  "checked": "2026-12-03",
+  "checked": "2026-12-04",
   "cases": {
     "mention_user": {
       "input": "Thanks @forgecheck--owner for the review.",
@@ -631,9 +631,48 @@
     "image_markdown": {
       "input": "![diagram](https://example.com/a.png)",
       "sent": {
-        "commit_message": "![diagram](https://example.com/a.png)",
+        "commit_message": "! [diagram](https://example.com/a.png)",
         "pr_body": "!\\[diagram](https://example.com/a.png)",
-        "pr_title": "![diagram](https://example.com/a.png)"
+        "pr_title": "! [diagram](https://example.com/a.png)"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "image",
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
+        ]
+      }
+    },
+    "body_image": {
+      "input": "Subject\n\n![diagram](https://example.com/a.png)",
+      "sent": {
+        "commit_message": "Subject\n\n! [diagram](https://example.com/a.png)",
+        "pr_body": "Subject\n\n!\\[diagram](https://example.com/a.png)",
+        "pr_title": "Subject ! [diagram](https://example.com/a.png)"
       },
       "cleaned": {
         "pr_title": [],
@@ -670,9 +709,9 @@
     "image_html": {
       "input": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
       "sent": {
-        "commit_message": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
+        "commit_message": "< img src=\"https://example.com/a.png\" alt=\"diagram\">",
         "pr_body": "< img src=\"https://example.com/a.png\" alt=\"diagram\">",
-        "pr_title": "<img src=\"https://example.com/a.png\" alt=\"diagram\">"
+        "pr_title": "< img src=\"https://example.com/a.png\" alt=\"diagram\">"
       },
       "cleaned": {
         "pr_title": [],
@@ -709,9 +748,33 @@
     "html_elements": {
       "input": "<b>bold</b> and <details><summary>more</summary>folded</details>",
       "sent": {
-        "commit_message": "<b>bold</b> and <details><summary>more</summary>folded</details>",
+        "commit_message": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>",
         "pr_body": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>",
-        "pr_title": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+        "pr_title": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "html_element"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "body_html": {
+      "input": "Subject\n\n<details><summary>more</summary>folded</details>",
+      "sent": {
+        "commit_message": "Subject\n\n< details>< summary>more< /summary>folded< /details>",
+        "pr_body": "Subject\n\n< details>< summary>more< /summary>folded< /details>",
+        "pr_title": "Subject < details>< summary>more< /summary>folded< /details>"
       },
       "cleaned": {
         "pr_title": [],
@@ -733,9 +796,9 @@
     "html_comment": {
       "input": "visible <!-- hiddenword --> text",
       "sent": {
-        "commit_message": "visible <!-- hiddenword --> text",
+        "commit_message": "visible < !-- hiddenword --> text",
         "pr_body": "visible < !-- hiddenword --> text",
-        "pr_title": "visible <!-- hiddenword --> text"
+        "pr_title": "visible < !-- hiddenword --> text"
       },
       "cleaned": {
         "pr_title": [],
@@ -757,9 +820,9 @@
     "html_anchor": {
       "input": "<a href=\"https://example.com\">click here</a>",
       "sent": {
-        "commit_message": "<a href=\"https://example.com\">click here</a>",
+        "commit_message": "< a href=\"https://example.com\">click here< /a>",
         "pr_body": "< a href=\"https://example.com\">click here< /a>",
-        "pr_title": "<a href=\"https://example.com\">click here</a>"
+        "pr_title": "< a href=\"https://example.com\">click here< /a>"
       },
       "cleaned": {
         "pr_title": [],
@@ -816,6 +879,30 @@
         "commit_message": []
       }
     },
+    "body_fence_mermaid": {
+      "input": "Subject\n\n```mermaid\ngraph TD; A-->B\n```",
+      "sent": {
+        "commit_message": "Subject\n\n```\ngraph TD; A-->B\n```",
+        "pr_body": "Subject\n\n```\ngraph TD; A-->B\n```",
+        "pr_title": "Subject '''mermaid graph TD; A-->B '''"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "diagram"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
     "fence_geojson": {
       "input": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
       "sent": {
@@ -843,9 +930,33 @@
     "fence_tilde_math": {
       "input": "~~~math\nx^2 + y^2\n~~~",
       "sent": {
-        "commit_message": "~~~math\n\nx^2 + y^2\n~~~",
+        "commit_message": "'''math\n\nx^2 + y^2\n~~~",
         "pr_body": "~~~\nx^2 + y^2\n~~~",
-        "pr_title": "~~~math x^2 + y^2 ~~~"
+        "pr_title": "'''math x^2 + y^2 '''"
+      },
+      "cleaned": {
+        "pr_title": [],
+        "pr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "pr_title": [],
+        "pr_body": [
+          "math"
+        ],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      }
+    },
+    "body_fence_tilde_math": {
+      "input": "Subject\n\n~~~math\nx^2 + y^2\n~~~",
+      "sent": {
+        "commit_message": "Subject\n\n~~~\nx^2 + y^2\n~~~",
+        "pr_body": "Subject\n\n~~~\nx^2 + y^2\n~~~",
+        "pr_title": "Subject '''math x^2 + y^2 '''"
       },
       "cleaned": {
         "pr_title": [],
@@ -1074,7 +1185,9 @@
         "pr_title": [],
         "pr_body": [],
         "squash_subject": [],
-        "squash_message": [],
+        "squash_message": [
+          "checks_skipped"
+        ],
         "commit_message": [
           "checks_skipped"
         ]

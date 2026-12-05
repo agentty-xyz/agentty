@@ -28,7 +28,10 @@ fn titles_are_one_bounded_line_without_hidden_text_or_backticks() {
         ("  padded  ", "padded"),
         ("ab\u{200b}c\u{202e}d\u{e0041}", "abcd"),
         ("Use `cargo` here", "Use 'cargo' here"),
-        ("<b>bold</b> & <i>kept</i>", "<b>bold</b> & <i>kept</i>"),
+        (
+            "Handle a [link](https://e.example/p) & $x$",
+            "Handle a [link](https://e.example/p) & $x$",
+        ),
     ];
 
     for (raw, expected) in cases {
@@ -61,6 +64,54 @@ fn titles_break_mentions_and_references_without_backticks() {
         // Act, Assert
         assert_eq!(title(raw), expected, "{raw:?}");
     }
+}
+
+#[test]
+fn a_title_and_a_commit_message_break_images_tags_and_tilde_fences() {
+    // Arrange: GitLab renders the squash and the merge commit of a request as
+    // Markdown, so a title and a commit message show no image, element,
+    // comment, or fence there. A body breaks the same with escapes.
+    let cases: [RuleCase; 6] = [
+        (
+            "![diagram](https://example.com/a.png)",
+            "! [diagram](https://example.com/a.png)",
+            "!\\[diagram](https://example.com/a.png)",
+            "! [diagram](https://example.com/a.png)",
+        ),
+        (
+            "<img src=\"https://example.com/a.png\">",
+            "< img src=\"https://example.com/a.png\">",
+            "< img src=\"https://example.com/a.png\">",
+            "< img src=\"https://example.com/a.png\">",
+        ),
+        (
+            "<b>bold</b> <!-- c --> <?x?> a < b",
+            "< b>bold< /b> < !-- c --> < ?x?> a < b",
+            "< b>bold< /b> < !-- c --> < ?x?> a < b",
+            "< b>bold< /b> < !-- c --> < ?x?> a < b",
+        ),
+        (
+            "Add Vec<String> and a ~ b ~~ c",
+            "Add Vec< String> and a ~ b ~~ c",
+            "Add Vec< String> and a ~ b ~~ c",
+            "Add Vec< String> and a ~ b ~~ c",
+        ),
+        (
+            "x ~~~ y ~~~~~ z",
+            "x \'\'\' y \'\'\'\'\' z",
+            "x ~~~ y ~~~~~ z",
+            "x \'\'\' y \'\'\'\'\' z",
+        ),
+        (
+            "S\n\n<details>\n![x](u)\n</details>\n$$\nx\n$$",
+            "S < details> ! [x](u) < /details> $$ x $$",
+            "S\n\n< details>\n!\\[x](u)\n< /details>\n$$\nx\n$$",
+            "S\n\n< details>\n! [x](u)\n< /details>\n$$\nx\n$$",
+        ),
+    ];
+
+    // Act, Assert
+    assert_rule(&cases);
 }
 
 #[test]
@@ -327,7 +378,7 @@ fn bodies_stop_at_their_bound_with_an_open_fence_closed_within_it() {
 }
 
 /// Every hostile string the reviews of the cleaners named.
-const HOSTILE: [&str; 63] = [
+const HOSTILE: [&str; 71] = [
     "#https://12/issues/1",
     "#www.12/pull/3",
     "GH-https://12/issues/1",
@@ -353,6 +404,8 @@ const HOSTILE: [&str; 63] = [
     "~~~mermaid\ngraph",
     "> ```mermaid\n> x",
     "- ~~~mermaid\n  x",
+    "1. ~~~math\n   x",
+    "* ```mermaid\n  x",
     "```x`\ntext",
     "- a\n  ~~~\n  code\n\nafter",
     "````\n```\nstill code",
@@ -391,6 +444,12 @@ const HOSTILE: [&str; 63] = [
     "\\!1\\&2\\@_",
     "]:[label:x]:skip",
     "skip-ci]-checks:",
+    "![x](https://e.example/p.png)",
+    "<img src=x onerror=y>",
+    "<details><summary>s</summary>\n\n/label ~x\n\n</details>",
+    "~~~math\nx^2\n~~~",
+    "x ~~~~ y ~~ z ~~~~~~",
+    "!<!--![<img",
 ];
 
 /// The body properties every cleaned output keeps.
@@ -435,6 +494,33 @@ fn assert_title_settles(raw: &str) {
     assert!(!holds_a_reference(&once), "{once:?} from {raw:?}");
     assert!(!holds_a_skip_marker(&once), "{once:?} from {raw:?}");
     assert!(!starts_with_draft_marker(&once), "{once:?} from {raw:?}");
+    assert!(!holds_markup(&once, false), "{once:?} from {raw:?}");
+    assert!(!once.contains("~~~"), "{once:?} from {raw:?}");
+}
+
+/// Whether `text` holds an image, `![`, or a `<` that could start an HTML tag
+/// or comment, and with `fences`, a code fence with an info string.
+fn holds_markup(text: &str, fences: bool) -> bool {
+    let characters = text.chars().collect::<Vec<_>>();
+    let inline = characters.windows(2).any(|pair| {
+        (pair[0] == '<' && (pair[1].is_ascii_alphabetic() || "/!?".contains(pair[1])))
+            || (pair[0] == '!' && pair[1] == '[')
+    });
+
+    inline
+        || (fences
+            && text.lines().any(|line| {
+                let line = line.trim_start_matches(|marker: char| {
+                    " >-*+.)".contains(marker) || marker.is_ascii_digit()
+                });
+                ["```", "~~~"].iter().any(|fence| {
+                    line.strip_prefix(fence).is_some_and(|info| {
+                        let info = info.trim_start_matches(['`', '~']).trim();
+
+                        !(info.is_empty() || *fence == "```" && info.contains('`'))
+                    })
+                })
+            }))
 }
 
 /// Whether `text` starts with a draft marker, or holds a `fixup!` or
@@ -691,7 +777,7 @@ fn a_commit_message_breaks_mentions_and_references_as_plain_text() {
         ),
         (
             "Use `cargo`\n\n# Heading kept\n<b>kept</b> ![kept](u)",
-            "Use 'cargo'\n\n# Heading kept\n<b>kept</b> ![kept](u)",
+            "Use 'cargo'\n\n# Heading kept\n< b>kept< /b> ! [kept](u)",
         ),
         (
             "a\u{200b}b \r\n\r\n\r\n\tbody  \n\n\n\nmore\n\n",
@@ -857,6 +943,7 @@ fn a_cleaned_commit_message_is_bounded_and_cleans_to_itself() {
                 .is_none_or(|subject| subject.chars().count() <= FORGE_TITLE_MAX_CHARS)
         );
         assert!(!holds_a_reference(&once), "{once:?}");
+        assert!(!holds_markup(&once, true), "{once:?} from {raw:?}");
     }
 }
 
@@ -1421,20 +1508,26 @@ fn a_line_leading_slash_is_escaped_in_a_body_and_a_commit_body_only() {
 fn a_fence_in_a_body_loses_its_info_string_wherever_it_stands() {
     // Arrange: every kind of info string, in every container and with every
     // marker, and a line that is no fence.
-    let cases: [RuleCase; 3] = [
+    let cases: [RuleCase; 4] = [
         (
             "~~~rust\ncode\n~~~",
-            "~~~rust code ~~~",
+            "'''rust code '''",
             "~~~\ncode\n~~~",
-            "~~~rust\n\ncode\n~~~",
+            "'''rust\n\ncode\n~~~",
         ),
         (
             "~~~json:table {x}\nbody\n~~~\n~~~suggestion:-0+1\nx\n~~~",
-            "~~~json:table {x} body ~~~ ~~~suggestion:-0+1 x ~~~",
+            "'''json:table {x} body ''' '''suggestion:-0+1 x '''",
             "~~~\nbody\n~~~\n~~~\nx\n~~~",
-            "~~~json:table {x}\n\nbody\n~~~\n~~~suggestion:-0+1\nx\n~~~",
+            "'''json:table {x}\n\nbody\n~~~\n~~~\nx\n~~~",
         ),
-        ("~~~ a`b", "~~~ a'b", "~~~\n~~~", "~~~ a'b"),
+        ("~~~ a`b", "''' a'b", "~~~\n~~~", "''' a'b"),
+        (
+            "S\n\n```mermaid\ngraph TD\n```\n> ~~~math\n> x",
+            "S '''mermaid graph TD ''' > '''math > x",
+            "S\n\n```\ngraph TD\n```\n> ~~~\n> x",
+            "S\n\n```\ngraph TD\n```\n> ~~~\n> x",
+        ),
     ];
 
     // Act, Assert

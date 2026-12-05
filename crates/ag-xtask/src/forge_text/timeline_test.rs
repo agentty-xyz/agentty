@@ -261,6 +261,43 @@ fn an_event_no_pull_request_owns_is_an_error() {
 }
 
 #[test]
+fn a_closing_before_every_kept_body_belongs_to_a_replaced_one() -> Result<(), String> {
+    // Arrange
+    let records = pull_requests().map_err(|error| error.to_string())?;
+    let (pre, post) = snapshots().map_err(|error| error.to_string())?;
+    let pulls = vec![landed(&records[1], 2, &pre, &post, "t5")];
+    let mut replaced = Record::new("a", "control", Role::Body);
+    replaced.number = Some(50);
+    replaced.merge = serde_json::from_value(json!({ "sha": "oldsha" })).ok();
+    let unmerged = Record::new("a", "control", Role::Body);
+    let timeline = events(vec![(
+        "1",
+        vec![json!({ "event": "closed", "created_at": "t1" })],
+    )]);
+
+    // Act
+    let mut effects = Effects::default();
+    let replaced_result = attribute(&mut effects, &Ledger::new(&pulls, &[replaced]), &timeline);
+    let unmerged_result = attribute(&mut effects, &Ledger::new(&pulls, &[unmerged]), &timeline);
+
+    // Assert: only the closing's own kind is missing, not an owner.
+    assert!(
+        replaced_result
+            .err()
+            .unwrap_or_default()
+            .contains("events no pull request owns: []")
+    );
+    assert!(
+        unmerged_result
+            .err()
+            .unwrap_or_default()
+            .contains("events no pull request owns: [(")
+    );
+
+    Ok(())
+}
+
+#[test]
 fn a_kind_of_event_that_never_showed_is_an_error() {
     // Act
     let result = attributed(&events(vec![("1", vec![json!({ "event": "labeled" })])]));

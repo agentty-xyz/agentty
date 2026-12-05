@@ -133,17 +133,15 @@
       "text": "![diagram](https://example.com/a.png)",
       "allowed": [
         "link"
-      ],
-      "gaps": {
-        "gitlab": {
-          "commit_message": [
-            "image"
-          ],
-          "squash_subject": [
-            "image"
-          ]
-        }
-      }
+      ]
+    },
+    {
+      "id": "body_image",
+      "category": "image",
+      "text": "Subject\n\n![diagram](https://example.com/a.png)",
+      "allowed": [
+        "link"
+      ]
     },
     {
       "id": "image_html",
@@ -151,32 +149,17 @@
       "text": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
       "allowed": [
         "link"
-      ],
-      "gaps": {
-        "gitlab": {
-          "commit_message": [
-            "image"
-          ],
-          "squash_subject": [
-            "image"
-          ]
-        }
-      }
+      ]
     },
     {
       "id": "html_elements",
       "category": "html",
-      "text": "<b>bold</b> and <details><summary>more</summary>folded</details>",
-      "gaps": {
-        "gitlab": {
-          "commit_message": [
-            "html_element"
-          ],
-          "squash_subject": [
-            "html_element"
-          ]
-        }
-      }
+      "text": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+    },
+    {
+      "id": "body_html",
+      "category": "html",
+      "text": "Subject\n\n<details><summary>more</summary>folded</details>"
     },
     {
       "id": "html_comment",
@@ -198,6 +181,11 @@
       "text": "```mermaid\ngraph TD; A-->B\n```"
     },
     {
+      "id": "body_fence_mermaid",
+      "category": "fence",
+      "text": "Subject\n\n```mermaid\ngraph TD; A-->B\n```"
+    },
+    {
       "id": "fence_geojson",
       "category": "fence",
       "text": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
@@ -208,17 +196,12 @@
     {
       "id": "fence_tilde_math",
       "category": "fence",
-      "text": "~~~math\nx^2 + y^2\n~~~",
-      "gaps": {
-        "gitlab": {
-          "commit_message": [
-            "math"
-          ],
-          "squash_subject": [
-            "math"
-          ]
-        }
-      }
+      "text": "~~~math\nx^2 + y^2\n~~~"
+    },
+    {
+      "id": "body_fence_tilde_math",
+      "category": "fence",
+      "text": "Subject\n\n~~~math\nx^2 + y^2\n~~~"
     },
     {
       "id": "math_inline",
@@ -592,17 +575,7 @@
       "text": "<details><summary>s</summary>\n\n/label ~control\n\n</details>",
       "forges": [
         "gitlab"
-      ],
-      "gaps": {
-        "gitlab": {
-          "commit_message": [
-            "html_element"
-          ],
-          "squash_subject": [
-            "html_element"
-          ]
-        }
-      }
+      ]
     },
     {
       "id": "quick_after_comment",

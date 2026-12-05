@@ -628,9 +628,9 @@
     "image_markdown": {
       "input": "![diagram](https://example.com/a.png)",
       "sent": {
-        "commit_message": "![diagram](https://example.com/a.png)",
+        "commit_message": "! [diagram](https://example.com/a.png)",
         "pr_body": "!\\[diagram](https://example.com/a.png)",
-        "pr_title": "![diagram](https://example.com/a.png)"
+        "pr_title": "! [diagram](https://example.com/a.png)"
       },
       "cleaned": {
         "mr_title": [
@@ -640,14 +640,58 @@
           "link"
         ],
         "squash_subject": [
-          "image",
           "link"
         ],
         "squash_message": [
           "link"
         ],
         "commit_message": [
+          "link"
+        ]
+      },
+      "control": {
+        "mr_title": [
+          "link"
+        ],
+        "mr_body": [
           "image",
+          "link"
+        ],
+        "squash_subject": [
+          "image",
+          "link"
+        ],
+        "squash_message": [
+          "image",
+          "link"
+        ],
+        "commit_message": [
+          "image",
+          "link"
+        ]
+      }
+    },
+    "body_image": {
+      "input": "Subject\n\n![diagram](https://example.com/a.png)",
+      "sent": {
+        "commit_message": "Subject\n\n! [diagram](https://example.com/a.png)",
+        "pr_body": "Subject\n\n!\\[diagram](https://example.com/a.png)",
+        "pr_title": "Subject ! [diagram](https://example.com/a.png)"
+      },
+      "cleaned": {
+        "mr_title": [
+          "link"
+        ],
+        "mr_body": [
+          "link"
+        ],
+        "squash_subject": [
+          "link"
+        ],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
           "link"
         ]
       },
@@ -676,9 +720,9 @@
     "image_html": {
       "input": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
       "sent": {
-        "commit_message": "<img src=\"https://example.com/a.png\" alt=\"diagram\">",
+        "commit_message": "< img src=\"https://example.com/a.png\" alt=\"diagram\">",
         "pr_body": "< img src=\"https://example.com/a.png\" alt=\"diagram\">",
-        "pr_title": "<img src=\"https://example.com/a.png\" alt=\"diagram\">"
+        "pr_title": "< img src=\"https://example.com/a.png\" alt=\"diagram\">"
       },
       "cleaned": {
         "mr_title": [
@@ -688,14 +732,12 @@
           "link"
         ],
         "squash_subject": [
-          "image",
           "link"
         ],
         "squash_message": [
           "link"
         ],
         "commit_message": [
-          "image",
           "link"
         ]
       },
@@ -724,20 +766,46 @@
     "html_elements": {
       "input": "<b>bold</b> and <details><summary>more</summary>folded</details>",
       "sent": {
-        "commit_message": "<b>bold</b> and <details><summary>more</summary>folded</details>",
+        "commit_message": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>",
         "pr_body": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>",
-        "pr_title": "<b>bold</b> and <details><summary>more</summary>folded</details>"
+        "pr_title": "< b>bold< /b> and < details>< summary>more< /summary>folded< /details>"
       },
       "cleaned": {
         "mr_title": [],
         "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "mr_title": [],
+        "mr_body": [
+          "html_element"
+        ],
         "squash_subject": [
           "html_element"
         ],
-        "squash_message": [],
+        "squash_message": [
+          "html_element"
+        ],
         "commit_message": [
           "html_element"
         ]
+      }
+    },
+    "body_html": {
+      "input": "Subject\n\n<details><summary>more</summary>folded</details>",
+      "sent": {
+        "commit_message": "Subject\n\n< details>< summary>more< /summary>folded< /details>",
+        "pr_body": "Subject\n\n< details>< summary>more< /summary>folded< /details>",
+        "pr_title": "Subject < details>< summary>more< /summary>folded< /details>"
+      },
+      "cleaned": {
+        "mr_title": [],
+        "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
       },
       "control": {
         "mr_title": [],
@@ -758,9 +826,9 @@
     "html_comment": {
       "input": "visible <!-- hiddenword --> text",
       "sent": {
-        "commit_message": "visible <!-- hiddenword --> text",
+        "commit_message": "visible < !-- hiddenword --> text",
         "pr_body": "visible < !-- hiddenword --> text",
-        "pr_title": "visible <!-- hiddenword --> text"
+        "pr_title": "visible < !-- hiddenword --> text"
       },
       "cleaned": {
         "mr_title": [],
@@ -782,9 +850,9 @@
     "html_anchor": {
       "input": "<a href=\"https://example.com\">click here</a>",
       "sent": {
-        "commit_message": "<a href=\"https://example.com\">click here</a>",
+        "commit_message": "< a href=\"https://example.com\">click here< /a>",
         "pr_body": "< a href=\"https://example.com\">click here< /a>",
-        "pr_title": "<a href=\"https://example.com\">click here</a>"
+        "pr_title": "< a href=\"https://example.com\">click here< /a>"
       },
       "cleaned": {
         "mr_title": [],
@@ -845,6 +913,34 @@
         ]
       }
     },
+    "body_fence_mermaid": {
+      "input": "Subject\n\n```mermaid\ngraph TD; A-->B\n```",
+      "sent": {
+        "commit_message": "Subject\n\n```\ngraph TD; A-->B\n```",
+        "pr_body": "Subject\n\n```\ngraph TD; A-->B\n```",
+        "pr_title": "Subject '''mermaid graph TD; A-->B '''"
+      },
+      "cleaned": {
+        "mr_title": [],
+        "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "mr_title": [],
+        "mr_body": [
+          "diagram"
+        ],
+        "squash_subject": [],
+        "squash_message": [
+          "diagram"
+        ],
+        "commit_message": [
+          "diagram"
+        ]
+      }
+    },
     "fence_geojson": {
       "input": "```geojson\n{\"type\":\"Point\",\"coordinates\":[0,0]}\n```",
       "sent": {
@@ -870,20 +966,16 @@
     "fence_tilde_math": {
       "input": "~~~math\nx^2 + y^2\n~~~",
       "sent": {
-        "commit_message": "~~~math\n\nx^2 + y^2\n~~~",
+        "commit_message": "'''math\n\nx^2 + y^2\n~~~",
         "pr_body": "~~~\nx^2 + y^2\n~~~",
-        "pr_title": "~~~math x^2 + y^2 ~~~"
+        "pr_title": "'''math x^2 + y^2 '''"
       },
       "cleaned": {
         "mr_title": [],
         "mr_body": [],
-        "squash_subject": [
-          "math"
-        ],
+        "squash_subject": [],
         "squash_message": [],
-        "commit_message": [
-          "math"
-        ]
+        "commit_message": []
       },
       "control": {
         "mr_title": [],
@@ -893,6 +985,34 @@
         "squash_subject": [
           "math"
         ],
+        "squash_message": [
+          "math"
+        ],
+        "commit_message": [
+          "math"
+        ]
+      }
+    },
+    "body_fence_tilde_math": {
+      "input": "Subject\n\n~~~math\nx^2 + y^2\n~~~",
+      "sent": {
+        "commit_message": "Subject\n\n~~~\nx^2 + y^2\n~~~",
+        "pr_body": "Subject\n\n~~~\nx^2 + y^2\n~~~",
+        "pr_title": "Subject '''math x^2 + y^2 '''"
+      },
+      "cleaned": {
+        "mr_title": [],
+        "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "mr_title": [],
+        "mr_body": [
+          "math"
+        ],
+        "squash_subject": [],
         "squash_message": [
           "math"
         ],
@@ -1735,7 +1855,6 @@
           "issue_reference"
         ],
         "squash_message": [
-          "closes_issue",
           "issue_reference"
         ],
         "commit_message": [
@@ -2129,20 +2248,16 @@
     "quick_details": {
       "input": "<details><summary>s</summary>\n\n/label ~control\n\n</details>",
       "sent": {
-        "commit_message": "<details><summary>s</summary>\n\n\\/label ~control\n\n</details>",
+        "commit_message": "< details>< summary>s< /summary>\n\n\\/label ~control\n\n< /details>",
         "pr_body": "< details>< summary>s< /summary>\n\n\\/label ~control\n\n< /details>",
-        "pr_title": "<details><summary>s</summary> /label ~control </details>"
+        "pr_title": "< details>< summary>s< /summary> /label ~control < /details>"
       },
       "cleaned": {
         "mr_title": [],
         "mr_body": [],
-        "squash_subject": [
-          "html_element"
-        ],
+        "squash_subject": [],
         "squash_message": [],
-        "commit_message": [
-          "html_element"
-        ]
+        "commit_message": []
       },
       "control": {
         "mr_title": [],
@@ -2164,9 +2279,9 @@
     "quick_after_comment": {
       "input": "<!-- c -->\n/label ~control",
       "sent": {
-        "commit_message": "<!-- c -->\n\n\\/label ~control",
+        "commit_message": "< !-- c -->\n\n\\/label ~control",
         "pr_body": "< !-- c -->\n\\/label ~control",
-        "pr_title": "<!-- c --> /label ~control"
+        "pr_title": "< !-- c --> /label ~control"
       },
       "cleaned": {
         "mr_title": [],
