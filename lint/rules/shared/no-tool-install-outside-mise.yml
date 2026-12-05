@@ -1,0 +1,60 @@
+id: no-tool-install-outside-mise
+language: yaml
+severity: error
+message: Install a tool that `mise.toml` pins through `mise`, never through a setup action, `cargo install`, `uv tool install`, a package manager, or a download; the only exceptions are `rustup` for the Rust toolchain, `actions/setup-node` where npm publishing needs Node, and the generated `release.yml`.
+note: |
+  `mise.toml` and `mise.lock` pin every contributor tool with a checksum. A workflow, composite
+  action, or hook that installs one of them another way bypasses that pin and drifts from the
+  versions contributors run. Add the tool to `mise.toml`, run `mise lock`, and install it in CI
+  with the pinned `jdx/mise-action` step; a hook runs the mise-installed binary as a `system`
+  tool instead of pinning a wheel in `additional_dependencies`.
+
+  The rule rejects these forms for a pinned tool:
+
+  - a setup action such as `taiki-e/install-action`, `oven-sh/setup-bun`, or
+    `astral-sh/setup-uv`, whichever tool it installs, and the `bun-version` input;
+  - `cargo install` or `cargo binstall`;
+  - `uv tool install`, `uv pip install`, or `pip install`;
+  - `npm`, `pnpm`, `yarn`, or `bun` installing `@ast-grep/cli` or another pinned tool;
+  - `brew`, `apt-get`, `apk`, or another package manager;
+  - a `curl`, `wget`, `Invoke-WebRequest`, or `gh release download` of a tool's release or
+    installer;
+  - a hook's `additional_dependencies` entry.
+
+  Allowed exceptions: `rustup` installs the Rust toolchain and its components, and
+  `actions/setup-node` installs the Node that npm publishing needs; neither tool is pinned
+  in `mise.toml`. `release.yml` is generated and out of scope, so the rule ignores it.
+
+  Limits: the command matchers read one shell command line, joined by a trailing backslash,
+  so a command split over the lines of a folded `>` scalar is not seen. A workspace that
+  pins other tools extends the lists below, or adds its own rule, and adds a rule-test case
+  for each form.
+files:
+  - "**/.github/workflows/*.yml"
+  - "**/.github/workflows/*.yaml"
+  - "**/.github/actions/**/action.yml"
+  - "**/.github/actions/**/action.yaml"
+  - "**/.pre-commit-config.yaml"
+ignores:
+  - "**/.github/workflows/release.yml"
+rule:
+  kind: block_mapping_pair
+  any:
+    # A setup action that installs a pinned tool. Owner and repository names are case-insensitive.
+    - regex: '(?i)\Auses:\s*["'']?(?:taiki-e/install-action|taiki-e/cache-cargo-install-action|baptiste0928/cargo-install|oven-sh/setup-bun|astral-sh/setup-uv|mozilla-actions/sccache-action|peaceiris/actions-zola|j178/prek-action|obi1kenobi/cargo-semver-checks-action|rustsec/audit-check|actions-rust-lang/audit)(?:[@/"''\s]|\z)'
+    # The input that picks a Bun version.
+    - regex: '\Abun-version(?:-file)?:'
+    # `cargo install` or `cargo binstall` of a pinned tool.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\bcargo\s+(?:\+\S+\s+)?(?:install|binstall)\b(?:[^\n\\;&|]|\\[\s\S])*?[\s"''](?:prek|uv|bun|ast-grep(?:-cli)?|cargo-nextest|cargo-llvm-cov|cargo-audit|cargo-machete|cargo-semver-checks|cargo-public-api|zola|sccache)(?:[\s"''@=\\;&|)\[<>~!]|\z)'
+    # A Python installer for a pinned tool.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\b(?:uv\s+(?:tool|pip)\s+install|pip[x\d.]*\s+install|python[\d.]*\s+-m\s+pip\s+install)\b(?:[^\n\\;&|]|\\[\s\S])*?[\s"''](?:prek|uv|bun|ast-grep(?:-cli)?|cargo-nextest|cargo-llvm-cov|cargo-audit|cargo-machete|cargo-semver-checks|cargo-public-api|zola|sccache)(?:[\s"''@=\\;&|)\[<>~!]|\z)'
+    # An npm-style installer for a pinned tool.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\b(?:npm|pnpm|yarn|bun)(?:\s+-\S+|\s+global)*\s+(?:install|i|add)\b(?:[^\n\\;&|]|\\[\s\S])*?[\s"''](?:@ast-grep/cli|prek|uv|bun|ast-grep|zola|sccache)(?:[\s"''@=\\;&|)\[<>~!]|\z)'
+    # A system package manager installing a pinned tool.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\b(?:(?:brew|apt-get|apt|dnf|yum|snap|choco|winget|scoop)(?:\s+-\S+)*\s+(?:re)?install|apk(?:\s+-\S+)*\s+add)\b(?:[^\n\\;&|]|\\[\s\S])*?[\s"''](?:prek|uv|bun|ast-grep|cargo-nextest|cargo-llvm-cov|cargo-audit|cargo-machete|cargo-semver-checks|cargo-public-api|zola|sccache)(?:[\s"''@=\\;&|)\[<>~!]|\z)'
+    # A download from a pinned tool's release page or installer.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b(?:[^\n\\]|\\[\s\S])*?(?:astral\.sh/uv|bun\.sh/install|get\.nexte\.st|(?:github\.com|raw\.githubusercontent\.com)/(?:astral-sh/uv|oven-sh/bun|getzola/zola|nextest-rs/nextest|j178/prek|ast-grep/ast-grep|mozilla/sccache|taiki-e/cargo-llvm-cov|rustsec/rustsec|bnjbvr/cargo-machete|obi1kenobi/cargo-semver-checks)/(?:releases|archive|raw|main|master|HEAD|refs))'
+    # A `gh release download` of a pinned tool's release.
+    - regex: '\Arun:(?:[\s\S]*?\n)?[^#\n]*?\bgh\s+release\s+download\b(?:[^\n\\]|\\[\s\S])*?[\s="'']/?(?:astral-sh/uv|oven-sh/bun|getzola/zola|nextest-rs/nextest|j178/prek|ast-grep/ast-grep|mozilla/sccache|taiki-e/cargo-llvm-cov|rustsec/rustsec|bnjbvr/cargo-machete|obi1kenobi/cargo-semver-checks)(?:[\s"''\\]|\z)'
+    # A hook that pins a pinned tool's wheel or package.
+    - regex: '\Aadditional_dependencies:[\s\S]*?[\s\[,"''](?:@ast-grep/cli|prek|uv|bun|ast-grep(?:-cli)?|zola|sccache)(?:[=<>~!\s\],"''@]|\z)'
