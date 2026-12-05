@@ -11,6 +11,7 @@
 
 mod common;
 mod confirmation;
+mod freshness;
 mod mouse;
 mod navigation;
 mod platform;
@@ -25,5 +26,9 @@ mod update;
 
 #[path = "../support/clock.rs"]
 mod clock;
+#[path = "../support/isolation.rs"]
+mod isolation;
+#[path = "../support/marketing.rs"]
+mod marketing;
 #[path = "../support/database.rs"]
 mod test_support;
