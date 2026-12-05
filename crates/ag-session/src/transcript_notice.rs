@@ -75,6 +75,8 @@ pub enum TranscriptNotice {
     RebaseError,
     /// Reply submission failure.
     ReplyError,
+    /// A prompt that waits because Agentty restarts once running work ends.
+    Restart,
     /// Review-request creation result.
     ReviewRequest,
     /// Successful forge review-thread replies and resolution.
@@ -132,6 +134,7 @@ impl TranscriptNotice {
             Self::RebaseAssist => "[Sync Assist]",
             Self::RebaseError => "[Sync Error]",
             Self::ReplyError => "[Reply Error]",
+            Self::Restart => "[Restart]",
             Self::ReviewRequest => "[Review Request]",
             Self::ReviewComments => "[Review Comments]",
             Self::ReviewCommentsWarning => "[Review Comments Warning]",

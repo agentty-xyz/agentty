@@ -8,6 +8,7 @@ use super::{
     SessionCommand, SessionMutation,
 };
 use crate::app::message_admission::{MessageIntent, MessagePlan};
+use crate::app::restart::{NEW_WORK_HELD_MESSAGE, PROMPT_HELD_NOTICE};
 use crate::app::session_api::api_error_from_app;
 use crate::app::{App, AppError};
 use crate::domain::transcript_notice::TranscriptNotice;
@@ -267,12 +268,30 @@ impl App {
     /// Applies a pure routing decision through existing workflow boundaries.
     /// Returns whether the workflow accepted the prompt, without waiting for
     /// worker completion or changing the caller's acknowledgement policy.
+    ///
+    /// While a restart waits for running work, a follow-up joins the
+    /// session's queue, where it waits, with a notice saying why; a first
+    /// prompt is refused, and a draft is still staged.
+    ///
+    /// # Errors
+    /// Returns the workflow's error, or a workflow error saying why a first
+    /// prompt cannot start while a restart waits.
     pub(in crate::app) async fn execute_message_plan(
         &mut self,
         session_id: &SessionId,
         prompt: TurnPrompt,
         plan: MessagePlan,
     ) -> Result<bool, AppError> {
+        let is_work_held = self.services.work_hold().is_held();
+        let plan = match plan {
+            MessagePlan::StageAndStart | MessagePlan::Start if is_work_held => {
+                return Err(AppError::Session(
+                    crate::app::session::SessionError::Workflow(NEW_WORK_HELD_MESSAGE.to_string()),
+                ));
+            }
+            MessagePlan::Resume if is_work_held => MessagePlan::Queue,
+            plan => plan,
+        };
         match plan {
             MessagePlan::Stage => self.stage_draft_message(session_id, prompt).await?,
             MessagePlan::StageAndStart => {
@@ -294,6 +313,13 @@ impl App {
         // automatic turns, even one that waits behind an automatic turn.
         if plan == MessagePlan::Queue {
             self.reset_automatic_turns(session_id).await;
+            if is_work_held {
+                self.append_output_for_session(
+                    session_id,
+                    &TranscriptNotice::Restart.format(PROMPT_HELD_NOTICE),
+                )
+                .await;
+            }
         }
 
         Ok(true)

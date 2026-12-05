@@ -19,6 +19,7 @@ use super::support::{
     queued_review_request_command, resume_command, test_graph_resources,
 };
 use crate::app::AppEvent;
+use crate::app::service::WorkHold;
 use crate::domain::session::Status;
 use crate::infra::db::AppRepositories;
 use crate::test_support::telemetry::TRACER_PROVIDER_LOCK;
@@ -56,6 +57,7 @@ async fn app_cleanup_waits_for_active_turn_and_cancels_paused_queue_traces() {
             run_client: auto_commit_run_client(),
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
         },
         Arc::default(),
     );
@@ -114,15 +116,10 @@ async fn app_cleanup_waits_for_active_turn_and_cancels_paused_queue_traces() {
                 .contains(&KeyValue::new("agentty.outcome", "canceled"))
         );
     }
-    let queued_message = spans
-        .iter()
-        .find(|span| span.name == "shutdown.queued.message")
-        .expect("settled queued message");
-    assert!(
-        queued_message
-            .attributes
-            .contains(&KeyValue::new("agentty.outcome", "canceled"))
-    );
+    let canceled = KeyValue::new("agentty.outcome", "canceled");
+    assert!(spans.iter().any(|span| {
+        span.name == "shutdown.queued.message" && span.attributes.contains(&canceled)
+    }));
     assert!(
         db.operations()
             .load_unfinished_session_operations()
@@ -161,6 +158,7 @@ async fn forcing_a_paused_worker_releases_its_shared_message_traces() {
             run_client: auto_commit_run_client(),
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
         },
         Arc::default(),
     );
@@ -211,6 +209,7 @@ async fn shutdown_releases_only_the_stopped_sessions_queued_traces() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
 
     // Act
@@ -231,6 +230,44 @@ async fn shutdown_releases_only_the_stopped_sessions_queued_traces() {
             .contains(&KeyValue::new("agentty.outcome", "canceled"))
     );
     assert!(!spans.iter().any(|span| span.name == "test.other.turn"));
+}
+
+#[tokio::test]
+async fn worker_tracked_after_work_stopped_shuts_down_at_once() {
+    // Arrange
+    let (app, _app_directory) = crate::test_support::new_test_app().await;
+    let mut channel = MockAgentChannel::new();
+    channel
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async { Ok(()) }));
+    let (context, _db, _queue, _directory) =
+        queue_test_context(channel, VecDeque::new(), Status::Review).await;
+    let worker = SessionWorkerHandle::spawn(
+        SessionWorkerHost {
+            graph_resources: test_graph_resources(),
+            graph_wake: tokio::sync::watch::channel(0).0,
+            context,
+            message_traces: Arc::default(),
+            run_client: auto_commit_run_client(),
+            steerable_turn: Arc::default(),
+            steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
+        },
+        Arc::default(),
+    );
+    app.services.stop_accepting_work();
+
+    // Act
+    app.services.track_session_worker("sess1", worker.task());
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !worker.task().is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+
+    // Assert
+    assert!(finished.is_ok(), "the late worker kept running");
 }
 
 #[tokio::test]
@@ -286,6 +323,7 @@ async fn closed_worker_settles_paused_operations_and_notifies_callers() {
             run_client: auto_commit_run_client(),
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
         };
         let (sender, receiver) = mpsc::unbounded_channel();
         assert!(

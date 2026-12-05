@@ -39,8 +39,8 @@ use super::support::{
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::service::{HarnessModels, WorkHold};
 use crate::app::session::SessionError;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::domain::session::{PublishedBranchSyncStatus, Status};
@@ -493,6 +493,7 @@ async fn test_session_sync_root_parents_its_conflicted_rebase_step() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
 
     // Act

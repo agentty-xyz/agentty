@@ -44,6 +44,7 @@ fn test_transcript_notice_prefixes_match_canonical_labels() {
         (TranscriptNotice::RebaseAssist, "[Sync Assist]"),
         (TranscriptNotice::RebaseError, "[Sync Error]"),
         (TranscriptNotice::ReplyError, "[Reply Error]"),
+        (TranscriptNotice::Restart, "[Restart]"),
         (TranscriptNotice::ReviewRequest, "[Review Request]"),
         (TranscriptNotice::ReviewComments, "[Review Comments]"),
         (

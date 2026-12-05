@@ -72,6 +72,9 @@ pub(crate) struct AppViewSnapshot<'a> {
     /// Explicit sync state of the active project only.
     pub(crate) project_sync_status: Option<&'a ProjectSyncStatus>,
     pub(crate) projects: &'a [ProjectListItem],
+    /// A restart waiting for running work and what it waits for, or why
+    /// Agentty cancelled it.
+    pub(crate) restart_notice: Option<String>,
     pub(crate) session_branch_names: &'a HashMap<SessionId, String>,
     pub(crate) session_git_statuses: &'a HashMap<SessionId, SessionGitStatus>,
     pub(crate) session_index_by_id: &'a HashMap<SessionId, usize>,
@@ -139,6 +142,7 @@ impl App {
             project_selected_index: project.selected_index,
             project_sync_status: self.active_project_sync_status(),
             projects: project.project_items,
+            restart_notice: self.restart_notice(),
             session_branch_names: sessions.session_branch_names,
             session_git_statuses: sessions.session_git_statuses,
             session_index_by_id: sessions.session_index_by_id,

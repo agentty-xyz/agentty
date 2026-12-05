@@ -460,6 +460,8 @@ pub enum ConfirmationIntent {
     RegenerateReview,
     /// Confirms restarting Agentty into the installed update.
     Restart,
+    /// Confirms restarting Agentty into the update once running work ends.
+    RestartWhenIdle,
     /// Confirms syncing every active-project session that admits session
     /// sync.
     SyncAllSessions,

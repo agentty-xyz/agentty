@@ -116,6 +116,57 @@ async fn explicit_relaunch_preserves_failed_receipts_and_remaining_budget() {
 }
 
 #[tokio::test]
+async fn a_restart_holding_new_work_parks_the_driver_until_it_is_cancelled() {
+    // Arrange
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let mut snapshot = utility_graph("held", &["held"]);
+    snapshot.nodes[0].execution.shared_budget_id = Some("calls".into());
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&snapshot, None)
+        .await
+        .expect("graph");
+    let (started, mut observed) = mpsc::unbounded_channel();
+    let runner = Arc::new(RestartRunner {
+        release: Notify::new(),
+        runs: app.services.db().runs(),
+        started,
+    });
+    let executor = GraphExecutor::new(
+        app.services.db().graph_dispatch(),
+        Arc::new(app.services.graph_resources.with_budgets(HashMap::from([(
+            "calls".into(),
+            ProviderCallBudget::new(1),
+        )]))),
+        runner,
+    );
+    app.services.hold_new_work();
+    app.services.spawn_graph_driver(
+        StartExecutionGraphRequest {
+            graph: snapshot,
+            provider_call_limits: BTreeMap::from([("calls".into(), 1)]),
+        },
+        CancellationToken::new(),
+        executor,
+        driver_session(),
+    );
+
+    // Act
+    let held = tokio::time::timeout(Duration::from_millis(200), observed.recv()).await;
+    app.services.release_new_work();
+    let released = tokio::time::timeout(Duration::from_secs(5), observed.recv())
+        .await
+        .expect("node starts once the gate reopens");
+
+    // Assert
+    assert!(held.is_err(), "no node starts while new work is held");
+    assert_eq!(released, Some(("held".into(), 0)));
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
 async fn waiting_graph_reuses_released_capacity_before_another_wave_finishes() {
     for fast_fails in [false, true] {
         // Arrange

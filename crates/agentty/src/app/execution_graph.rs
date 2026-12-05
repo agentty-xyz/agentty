@@ -1404,7 +1404,13 @@ impl AppServices {
             if cancellation.is_cancelled() {
                 return false;
             }
-            let current_permission = load_permission().await;
+            // A restart waiting for running work holds new passes; reopening
+            // the gate wakes the driver.
+            let current_permission = if self.work_hold().is_held() {
+                None
+            } else {
+                load_permission().await
+            };
             let Some(permission) = current_permission else {
                 // A parked driver scans again only after outside input, so it
                 // holds no place in the writer queue meanwhile.

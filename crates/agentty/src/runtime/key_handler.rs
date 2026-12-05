@@ -797,6 +797,11 @@ async fn handle_confirmation_confirm(app: &mut App) -> io::Result<EventResult> {
             restore_view,
         )),
         ConfirmationIntent::Restart => Ok(mode::restart::confirm(app).await),
+        ConfirmationIntent::RestartWhenIdle => {
+            mode::restart::confirm_when_idle(app).await;
+
+            Ok(EventResult::Continue)
+        }
         ConfirmationIntent::SyncAllSessions => {
             app.mode = AppMode::List;
             app.rebase_syncable_sessions().await;

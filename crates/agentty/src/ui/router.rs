@@ -673,6 +673,18 @@ fn render_surface(
     }
 }
 
+/// Returns whether `mode`'s confirmation wraps its whole message: the
+/// waiting restart lists all the running work it waits for.
+fn wraps_confirmation_message(mode: &AppMode) -> bool {
+    matches!(
+        mode,
+        AppMode::Confirmation {
+            confirmation_intent: ConfirmationIntent::RestartWhenIdle,
+            ..
+        }
+    )
+}
+
 /// Paints the overlay portion of modes after their base surface.
 fn render_mode_overlay(
     frame: &mut Frame,
@@ -716,6 +728,7 @@ fn render_mode_overlay(
             selected_confirmation_index,
             ..
         } => ConfirmationOverlay::new(confirmation_title, confirmation_message)
+            .wrap_message(wraps_confirmation_message(mode))
             .selected_first(*selected_confirmation_index == 0)
             .render(frame, area),
         AppMode::SyncBlockedPopup {

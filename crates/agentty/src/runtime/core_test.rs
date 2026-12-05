@@ -892,6 +892,35 @@ async fn run_with_backend_restarts_after_background_work_stops() {
     assert!(stopped.load(Ordering::SeqCst));
 }
 
+/// Verifies a restart waiting for running work fires by itself once the
+/// work has ended, without a key press.
+#[tokio::test]
+async fn run_with_backend_restarts_once_a_pending_restart_finds_no_running_work() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app.update_status = Some(crate::app::UpdateStatus::Complete {
+        version: "v9.0.0".to_string(),
+    });
+    let mut runner = crate::app::task::MockVersionTaskRunner::new();
+    runner
+        .expect_installed_version_tag()
+        .returning(|| Some("v9.0.0".to_string()));
+    app.version_task_runner = Arc::new(runner);
+    app.start_pending_restart(
+        "v9.0.0".to_string(),
+        crate::app::restart::RunningWork::default(),
+    );
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+    let (_event_tx, mut event_rx) = mpsc::unbounded_channel::<Event>();
+
+    // Act
+    let result = run_with_backend(&mut app, &mut terminal, &mut event_rx).await;
+
+    // Assert
+    assert!(matches!(result, Ok(Exit::Restart)), "{result:?}");
+}
+
 /// Verifies a dropped injected event sender exits the full runtime loop
 /// instead of repeatedly producing empty input cycles.
 #[tokio::test]

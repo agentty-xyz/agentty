@@ -718,6 +718,14 @@ lock; the process is replaced only after the async runtime is gone, so dropping 
 the deadline abandoned has killed its process groups. See
 [Run Worker](@/docs/core-components/execution-components/run-worker.md).
 
+A restart requested while work runs waits instead. It closes a reversible work hold in
+`AppServices`: session workers stop taking queued messages, new session commands and
+steering are refused, command admission queues messages instead of starting turns, and
+graph drivers start no new dispatch pass. Commands already admitted keep running. The
+runtime loop re-checks readiness about once a second; once no work runs, it probes the
+installed binary's version again and then takes the idle restart path above. Cancelling
+releases the hold and wakes the session workers and graph drivers.
+
 ## Execution Traces
 
 The application owns optional OTLP export. Turn and utility spans keep their initiating

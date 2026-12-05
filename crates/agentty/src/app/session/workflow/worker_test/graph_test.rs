@@ -57,6 +57,7 @@ async fn selected_graph_writers_wait_for_background_reviews_before_running() {
         run_client: Arc::new(MockRunClient::new()),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: crate::app::service::WorkHold::default(),
     };
     let work = host.execute(ScheduledWork::Command(ScheduledSessionCommand::immediate(
         SessionCommand::RunGraphTask(Box::new(task)),
@@ -110,6 +111,7 @@ async fn graph_gate_waits_cancel_and_release_partial_leases_without_provider_wor
             run_client: Arc::new(MockRunClient::new()),
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: crate::app::service::WorkHold::default(),
         };
         let work = host.execute(ScheduledWork::Command(ScheduledSessionCommand::immediate(
             SessionCommand::RunGraphTask(Box::new(task)),

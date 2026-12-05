@@ -7,9 +7,12 @@ use testty::assertion;
 use testty::region::Region;
 
 use crate::common;
-use crate::common::{BuilderEnv, FeatureTest};
+use crate::common::{BuilderEnv, FeatureTest, ReleaseGate};
 
 type E2eResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Answer of every call to the held Claude stub.
+const HELD_TURN_ANSWER: &str = "Held turn finished";
 
 /// Mirrors the private app-task E2E interval override.
 const VERSION_CHECK_INTERVAL_MS_ENV_VAR: &str = "AGENTTY_TEST_VERSION_CHECK_INTERVAL_MS";
@@ -128,6 +131,103 @@ async fn test_periodic_auto_update() -> E2eResult {
                         "Updating to v999.0.0...",
                         &updating_region,
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Installs a Claude stub whose every call waits on `hold`, a
+/// [`ReleaseGate::shell_wait`] statement, before it answers.
+async fn install_held_claude_stub(env: &BuilderEnv, hold: &str) -> E2eResult {
+    let claude_path = env.stub_bin.join("claude");
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "update" ]; then exit 0; fi
+if [ "$1" = "--version" ]; then printf 'claude 0.0.0-test\n'; exit 0; fi
+IFS= read -r prompt
+{hold}
+printf '%s\n' '{{"type":"system","subtype":"init"}}'
+printf '%s\n' '{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{HELD_TURN_ANSWER}"}}]}}}}'
+printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{HELD_TURN_ANSWER}\",\"questions\":[]}}","usage":{{"input_tokens":5,"output_tokens":9}}}}'
+"#
+    );
+    std::fs::write(&claude_path, script)?;
+    std::fs::set_permissions(&claude_path, std::fs::Permissions::from_mode(0o750))?;
+
+    crate::session::fixture::seed_project_settings(
+        env,
+        &[("DefaultSmartModel", "claude-haiku-5-5")],
+    )
+    .await
+}
+
+/// Verify that `R` while a turn runs offers to restart once it ends, that
+/// the status bar then says what the restart waits for, and that Agentty
+/// restarts by itself, as the idle restart does, once the scripted turn
+/// ends.
+#[tokio::test]
+async fn test_restart_once_the_running_turn_ends() -> E2eResult {
+    // Arrange
+    let binary = restartable_binary()?;
+    let turn = ReleaseGate::new()?;
+    let hold = turn.shell_wait();
+
+    // Act, Assert
+    FeatureTest::new("restart_once_the_running_turn_ends")
+        .with_git()
+        .binary(binary.path.clone())
+        .setup(move |env| {
+            Box::pin(async move {
+                setup_periodic_agentty_update(env).await?;
+
+                install_held_claude_stub(env, &hold).await
+            })
+        })
+        .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .env(
+            "AGENTTY_E2E_RESTART_BINARY",
+            binary.path.display().to_string(),
+        )
+        .run(
+            move |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::create_session_with_prompt_and_return_to_list(
+                        "Keep this turn running",
+                    ))
+                    .wait_for_text("Updated to v999.0.0", 15000)
+                    .write_text("R")
+                    .wait_for_text("Restart When Idle", 5000)
+                    .capture_labeled("offer", "Restart offers to wait for the running turn")
+                    .press_key("y")
+                    .wait_for_text("Restart into v999.0.0 waits for", 5000)
+                    .capture_labeled("pending", "The status bar shows the pending restart")
+                    .compose(&turn.release())
+                    .wait_for_text("Updating to v999.0.0...", 20000)
+                    .capture_labeled("restarted", "Agentty restarted once the turn ended")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    // The restarted process checks for updates again.
+                    assertion::assert_text_in_region(frame, "Updating to v999.0.0...", &full);
+                    assertion::assert_not_visible(frame, "waits for");
+                    for (label, text) in [
+                        ("offer", "Still running: the turn in"),
+                        ("pending", "Restart into v999.0.0 waits for the turn in"),
+                    ] {
+                        let capture = report
+                            .captures
+                            .iter()
+                            .find(|capture| capture.label == label)
+                            .expect("missing restart capture");
+                        let captured_frame = common::frame_from_capture(capture);
+                        let region = Region::full(captured_frame.cols(), captured_frame.rows());
+                        assertion::assert_text_in_region(&captured_frame, text, &region);
+                    }
                 })
             },
         )

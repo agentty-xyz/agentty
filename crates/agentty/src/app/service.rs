@@ -92,6 +92,9 @@ pub struct AppServices {
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
     sync_access: SyncAccessSlot,
     telemetry_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    /// Closed while a restart waits for running work, and for good once a
+    /// restart is confirmed.
+    work_hold: WorkHold,
     /// Set once the app stops taking new session work before shutdown.
     work_stopped: Arc<AtomicBool>,
     worktree_cleanup_lane: Arc<tokio::sync::Mutex<()>>,
@@ -192,6 +195,7 @@ impl AppServices {
             session_worker_tasks: Arc::default(),
             sync_access: Arc::default(),
             telemetry_task_handles: Arc::default(),
+            work_hold: WorkHold::default(),
             work_stopped: Arc::default(),
             worktree_cleanup_lane: Arc::default(),
         }
@@ -558,16 +562,41 @@ impl AppServices {
         tasks.push((session_id.to_string(), task));
     }
 
+    /// Returns the gate on new session work that a restart closes.
+    pub(crate) fn work_hold(&self) -> WorkHold {
+        self.work_hold.clone()
+    }
+
+    /// Closes the gate on new session work while a restart waits for running
+    /// work; see [`WorkHold`].
+    pub(crate) fn hold_new_work(&self) {
+        self.work_hold.set(true);
+    }
+
+    /// Reopens the gate on new session work after the user cancelled a
+    /// pending restart, and wakes graph drivers so they pass again. The
+    /// caller wakes session workers, whose queued prompts may now start.
+    /// Changes nothing once a restart was confirmed.
+    pub(crate) fn release_new_work(&self) {
+        if self.work_stopped.load(Ordering::Acquire) {
+            return;
+        }
+        self.work_hold.set(false);
+        self.wake_graphs();
+    }
+
     /// Stops taking new session work ahead of a shutdown, such as a restart
-    /// the user confirmed: graph drivers and pending graph reply decisions
-    /// stop, and every session worker, current or later, refuses new
-    /// commands while the one it runs, if any, finishes.
+    /// the user confirmed: the gate on new work closes for good, graph
+    /// drivers and pending graph reply decisions stop, and every session
+    /// worker, current or later, refuses new commands while the one it runs,
+    /// if any, finishes.
     pub(crate) fn stop_accepting_work(&self) {
         let tasks = self
             .session_worker_tasks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.work_stopped.store(true, Ordering::Release);
+        self.work_hold.set(true);
         for (_, task) in tasks.iter() {
             task.request_shutdown();
         }
@@ -832,6 +861,28 @@ impl AppServices {
 
 /// Shared per-app session redraw version counters keyed by session id.
 pub(crate) type SessionUpdateVersionMap = Arc<Mutex<HashMap<SessionId, u64>>>;
+
+/// Gate on new session work that a restart closes: while it is closed, no
+/// queued prompt or new session command starts and graph drivers start no
+/// new dispatch pass, while running work goes on. A pending restart closes
+/// it until the user cancels it; a confirmed restart closes it for good.
+#[derive(Clone, Default)]
+pub(crate) struct WorkHold {
+    /// Whether the gate is closed.
+    held: Arc<AtomicBool>,
+}
+
+impl WorkHold {
+    /// Returns whether new work must wait.
+    pub(crate) fn is_held(&self) -> bool {
+        self.held.load(Ordering::Acquire)
+    }
+
+    /// Closes or reopens the gate.
+    fn set(&self, held: bool) {
+        self.held.store(held, Ordering::Release);
+    }
+}
 
 /// Shared handle to the harness models this launch lists, refreshed in place,
 /// so background workflows check a model's readiness when they use it.
