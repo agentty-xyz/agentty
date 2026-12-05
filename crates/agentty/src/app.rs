@@ -11,6 +11,7 @@ mod branch_publish;
 pub(crate) mod cargo_cache;
 mod chatgpt_sign_in;
 mod command_gateway;
+mod composer_draft;
 mod core;
 mod diff_prompt;
 mod error;

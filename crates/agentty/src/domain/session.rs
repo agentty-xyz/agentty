@@ -953,9 +953,15 @@ pub struct SessionHandles {
     /// In-memory queue of prompts staged while the current turn is running.
     ///
     /// Pushed by the chat composer when the user submits while the session is
-    /// `InProgress`; popped by the session worker between turns. The queue is
-    /// session-local and discarded on app restart.
+    /// `InProgress`; popped by the session worker between turns. Every change
+    /// is also written to the store, so a restart restores the prompts not
+    /// sent yet.
     pub queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
+    /// Serializes the writes of [`Self::queued_messages`] to the store.
+    ///
+    /// The guard is held across the store write, so this is intentionally
+    /// an async mutex rather than [`std::sync::Mutex`].
+    pub queued_message_save_lock: Arc<AsyncMutex<()>>,
     /// Monotonic submission order shared by queued chat and workflow actions.
     pub queued_work_sequence: Arc<AtomicU64>,
     /// Shared mutable status synchronized with persistence/UI.
@@ -986,6 +992,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::new(AsyncMutex::new(())),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),
@@ -1002,6 +1009,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::new(AsyncMutex::new(())),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),
@@ -1024,6 +1032,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::new(AsyncMutex::new(())),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),

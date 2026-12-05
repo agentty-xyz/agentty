@@ -624,6 +624,19 @@ turn completion, review evidence, and cleanup intent persist before their depend
 effects. Recoverable failures stay visible instead of claiming success. Startup fails
 abandoned queued operations without dismissing pending clarification.
 
+<a id="architecture-runtime-flow-pending-input"></a> Unsent input also reaches SQLite.
+Every change to a session's chat queue writes the whole queue, under a per-session lock
+that makes the last write carry the latest queue: the foreground after it queues or
+retracts a prompt, a steering delivery after it takes or returns prompts, and the worker
+when it takes a prompt to send or clears the queue after a stop. A worker that closes
+leaves the stored queue alone. Loading a session's handles for the first time puts the
+stored prompts back in its queue at the lowest submission orders, without waking the
+worker; recovery has already moved an interrupted session to `Review`, where the next
+chat message queues behind them. The foreground compares the open composer and the
+composers saved for reopening with the stored drafts at most once a second, writes the
+ones that changed or went away, and writes once more when the event loop ends; startup
+restores stored drafts as saved composers.
+
 Each Harness session keeps its durable history under `harness/<session id>/` in the
 Agentty root, outside the worktree; deleting, canceling, or rolling back the session
 removes it. See [`ag-harness` Design](@/docs/architecture/ag-harness-design.md).

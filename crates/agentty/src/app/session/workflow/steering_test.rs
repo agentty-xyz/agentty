@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{QueuedMessageSteering, SteeredMessage, SteeringDeliveries};
+use crate::app::session::workflow::queued_message_store::QueuedMessageStore;
 use crate::domain::session::{QueuedMessage, SessionId};
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::infra::db::AppRepositories;
@@ -59,12 +60,20 @@ impl SteeringFixture {
         let wakes = Arc::clone(&self.wakes);
         let turn_cancel_token = self.cancel_token.lock().expect("cancel token").clone();
 
+        let db = AppRepositories::in_memory().await.expect("repositories");
+
         QueuedMessageSteering {
             app_event_tx: mpsc::unbounded_channel().0,
             cancel_token: Arc::clone(&self.cancel_token),
-            db: AppRepositories::in_memory().await.expect("repositories"),
             delivery: self.deliveries.begin(),
             message_traces: Arc::clone(&self.message_traces),
+            queued_message_store: QueuedMessageStore::new(
+                &db,
+                &self.session_id,
+                &self.queued_messages,
+                &Arc::default(),
+            ),
+            db,
             queued_messages: Arc::clone(&self.queued_messages),
             session_id: self.session_id.clone(),
             session_run: SessionRunClient::from_channel(

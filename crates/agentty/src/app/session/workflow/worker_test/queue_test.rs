@@ -127,7 +127,7 @@ async fn test_process_queued_message_clears_queue_when_user_stops_running_turn()
         .expect("queued message should be available");
     let turn_result =
         SessionWorkerService::process_queued_message(&context, &run_client, message, false).await;
-    SessionWorkerService::clear_queued_messages_after_stop(&context, turn_result.as_ref());
+    SessionWorkerService::clear_queued_messages_after_stop(&context, turn_result.as_ref()).await;
 
     // Assert — first prompt was dispatched, the stopped result propagated,
     // and the remaining queued prompt was cleared.
@@ -195,6 +195,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
             0,
             "queued follow-up",
         )]))),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -282,7 +283,7 @@ async fn test_clear_queued_messages_drops_all_pending_prompts() {
     let context = queue_helper_context(Arc::clone(&queue)).await;
 
     // Act
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
 
     // Assert
     assert!(queue.lock().expect("queue lock").is_empty());
@@ -299,7 +300,7 @@ async fn test_clear_queued_messages_updates_shared_queue_state() {
 
     // Act
     let has_queued_before_clear = !queue.lock().expect("queue lock").is_empty();
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
     let has_queued_after_clear = !queue.lock().expect("queue lock").is_empty();
 
     // Assert
@@ -599,7 +600,7 @@ async fn test_clear_queued_messages_tolerates_a_poisoned_queue() {
     assert!(poisoned.is_err());
 
     // Act
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
 
     // Assert
     assert_eq!(

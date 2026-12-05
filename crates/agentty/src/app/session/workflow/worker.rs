@@ -26,6 +26,7 @@ use super::commit_hook::{SandboxedCommitHookRunner, SessionHookTarget};
 use super::merge::{
     ExistingSessionRebaseAssistClient, RebaseAssistFuture, RebaseAssistMode, RebaseCommandInput,
 };
+use super::queued_message_store::QueuedMessageStore;
 use super::sandbox::SandboxNoticeTarget;
 use super::steering::{QueuedMessageSteering, SteeringDeliveries};
 use super::task::SessionTranscriptMessageAppend;
@@ -607,6 +608,11 @@ impl ag_worker::WorkQueue for SessionWorkerHost {
 #[async_trait::async_trait]
 impl ag_worker::WorkerHost for SessionWorkerHost {
     async fn execute(&self, mut work: ScheduledSessionWork) {
+        // The message left the queue to be sent, so the store forgets it
+        // before its turn starts.
+        if matches!(work, ScheduledSessionWork::Message(_)) {
+            self.context.queued_message_store().save().await;
+        }
         let reads_only = SessionWorkerService::decide_read_only(
             &self.context.db,
             &self.context.session_id,
@@ -688,7 +694,8 @@ impl ag_worker::WorkerHost for SessionWorkerHost {
             interrupted,
             result.as_ref(),
         ));
-        SessionWorkerService::clear_queued_messages_after_stop(&self.context, result.as_ref());
+        SessionWorkerService::clear_queued_messages_after_stop(&self.context, result.as_ref())
+            .await;
         self.release_unqueued_message_traces();
     }
 
@@ -777,6 +784,8 @@ pub(super) struct SessionWorkerContext {
     /// this queue between turns; the lifecycle pushes new entries when a
     /// user submits a chat message during a running turn.
     pub(super) queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
+    /// Shared with [`SessionHandles::queued_message_save_lock`].
+    pub(super) queued_message_save_lock: Arc<tokio::sync::Mutex<()>>,
     pub(super) review_request_client: Arc<dyn forge::ReviewRequestClient>,
     /// Agent provider and model selected for this session.
     pub(super) session_agent: AgentSelection,
@@ -815,6 +824,7 @@ impl SessionWorkerContext {
             harness_models: services.harness_models(),
             orchestration: TurnOrchestration::new(Arc::new(services.clone())),
             queued_messages: Arc::clone(&runtime.queued_messages),
+            queued_message_save_lock: Arc::clone(&runtime.queued_message_save_lock),
             review_request_client: Arc::clone(&runtime.review_request_client),
             session_update_versions: Arc::clone(&runtime.session_update_versions),
             session_id: runtime.session_id.clone(),
@@ -874,14 +884,26 @@ impl SessionWorkerContext {
             .and_then(|mut guard| guard.pop_front())
     }
 
-    /// Removes every queued prompt without dispatching it.
-    fn clear_queued_messages(&self) {
+    /// Removes every queued prompt without dispatching it, also from the
+    /// store.
+    async fn clear_queued_messages(&self) {
         // Sync critical section (single clear, no `.await`);
         // `std::sync::Mutex` is the correct choice per CLAUDE.md §"Mutex
         // Selection".
         if let Ok(mut guard) = self.queued_messages.lock() {
             guard.clear();
         }
+        self.queued_message_store().save().await;
+    }
+
+    /// Returns the store copy of this session's queue.
+    fn queued_message_store(&self) -> QueuedMessageStore {
+        QueuedMessageStore::new(
+            &self.db,
+            &self.session_id,
+            &self.queued_messages,
+            &self.queued_message_save_lock,
+        )
     }
 
     /// Loads the latest published upstream reference before running a queued
@@ -1205,6 +1227,7 @@ pub(super) struct SessionWorkerRuntime {
     child_pid: Arc<Mutex<Option<u32>>>,
     folder: PathBuf,
     queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
+    queued_message_save_lock: Arc<tokio::sync::Mutex<()>>,
     queued_work_sequence: Arc<AtomicU64>,
     review_request_client: Arc<dyn forge::ReviewRequestClient>,
     /// Agent provider and model selected for this session.
@@ -1618,6 +1641,11 @@ impl SessionWorkerService {
             db: services.db().clone(),
             delivery,
             message_traces: Arc::clone(&self.message_traces),
+            queued_message_store: QueuedMessageStore::for_handles(
+                services.db(),
+                session_id,
+                handles,
+            ),
             queued_messages: Arc::clone(&handles.queued_messages),
             session_id: SessionId::from(session_id),
             session_run: live_run.session_run.clone(),
@@ -1844,12 +1872,12 @@ impl SessionWorkerService {
     }
 
     /// Clears pending chat messages when the work just stopped by user action.
-    fn clear_queued_messages_after_stop(
+    async fn clear_queued_messages_after_stop(
         context: &SessionWorkerContext,
         result: Option<&Result<(), SessionError>>,
     ) {
         if matches!(result, Some(Err(SessionError::StoppedByUser(_)))) {
-            context.clear_queued_messages();
+            context.clear_queued_messages().await;
             Self::emit_queue_session_updated(context);
         }
     }
@@ -3216,6 +3244,7 @@ impl SessionManager {
             child_pid: Arc::clone(&handles.child_pid),
             folder: session.folder.clone(),
             queued_messages: Arc::clone(&handles.queued_messages),
+            queued_message_save_lock: Arc::clone(&handles.queued_message_save_lock),
             queued_work_sequence: Arc::clone(&handles.queued_work_sequence),
             review_request_client: services.review_request_client(),
             session_update_versions: services.session_update_versions(),

@@ -865,7 +865,9 @@ async fn end_in_progress_turn(app: &mut App, session_id: &str) {
 /// token, persisted status, and auto-review suppression untouched so the
 /// running turn can keep streaming.
 async fn pop_last_queued_chat_message_if_any(app: &mut App, session_id: &str) -> bool {
-    let popped_message = app.sessions.pop_last_queued_message(session_id);
+    let popped_message = app
+        .sessions
+        .pop_last_queued_message(&app.services, session_id);
 
     let Some(popped_message) = popped_message else {
         return false;
