@@ -1368,7 +1368,11 @@ impl App {
             .session_for_id(session_id)
             .ok_or(ApiSessionError::NotFound)?;
         let status = session.status;
-        let plan = MessagePlan::for_api(status, session.is_draft_session());
+        let plan = MessagePlan::for_api(
+            status,
+            session.is_draft_session(),
+            !session.queued_messages.is_empty(),
+        );
         let prompt = TurnPrompt {
             attachments: self.persist_api_message_images(session_id, images).await?,
             ..TurnPrompt::from_text(message)
@@ -1480,8 +1484,9 @@ impl App {
         )))
     }
 
-    /// Submits a durable turn only when it can bypass the lossy
-    /// in-memory chat queue and enter the serialized session worker directly.
+    /// Submits a durable turn only when it can bypass the chat queue, which
+    /// keys nothing by operation id, and enter the serialized session worker
+    /// directly.
     pub(super) async fn submit_api_durable_message(
         &mut self,
         session_id: &SessionId,

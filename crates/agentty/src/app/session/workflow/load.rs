@@ -5,6 +5,7 @@ use std::path::Path;
 
 use ag_git::GitClient;
 
+use super::queued_message_store::QueuedMessageStore;
 use super::{draft, session_folder};
 use crate::app::project::ProjectManager;
 use crate::app::session::SessionError;
@@ -581,24 +582,27 @@ impl SessionManager {
             needs_saved_transcript,
         )
         .await;
-        let (session_status, session_transcript) =
-            if let Some(existing_handle) = handles.get(session_id) {
-                status_and_transcript_from_existing_handle(
-                    existing_handle,
-                    persisted_status,
-                    loaded_transcript.as_ref(),
-                    previous_transcript,
-                )
-            } else {
-                let transcript = insert_loaded_session_handle(
-                    handles,
-                    session_id.clone(),
-                    persisted_status,
-                    loaded_transcript,
-                );
+        let (session_status, session_transcript) = if let Some(existing_handle) =
+            handles.get(session_id)
+        {
+            status_and_transcript_from_existing_handle(
+                existing_handle,
+                persisted_status,
+                loaded_transcript.as_ref(),
+                previous_transcript,
+            )
+        } else {
+            let transcript = insert_loaded_session_handle(
+                handles,
+                session_id.clone(),
+                persisted_status,
+                loaded_transcript,
+            );
+            restore_saved_queued_messages(db, &handles[session_id], session_id, persisted_status)
+                .await;
 
-                (persisted_status, transcript)
-            };
+            (persisted_status, transcript)
+        };
 
         (session_detail, session_status, session_transcript)
     }
@@ -834,6 +838,44 @@ fn insert_loaded_session_handle(
     handles.insert(session_id, session_handle);
 
     session_transcript
+}
+
+/// Puts the chat prompts an earlier run queued and did not send back into the
+/// queue of a newly loaded session, oldest first.
+///
+/// The restored prompts are held: the worker runs none of them, also after
+/// other work for the session, such as a sync or a review request, until the
+/// user's next message in the session releases them and queues behind them.
+/// Merged and finished sessions run no more turns and restore nothing. When
+/// the stored prompts cannot be read, the queue starts empty and its writes
+/// leave the stored prompts alone.
+async fn restore_saved_queued_messages(
+    db: &AppRepositories,
+    handles: &SessionHandles,
+    session_id: &str,
+    status: Status,
+) {
+    if matches!(status, Status::Merged | Status::Done | Status::Canceled) {
+        return;
+    }
+
+    let Some(prompts) = QueuedMessageStore::load(db, session_id).await else {
+        handles.queued_message_save_lock.lock().await.is_unread = true;
+
+        return;
+    };
+    // Sync critical section (pushes only, no `.await`); `std::sync::Mutex`
+    // is the correct choice per CLAUDE.md §"Mutex Selection".
+    let mut queued_messages = handles
+        .queued_messages
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for prompt in prompts {
+        queued_messages.push_back(QueuedMessage::restored(
+            handles.next_queued_work_order(),
+            prompt,
+        ));
+    }
 }
 
 /// Loads ordered session messages into the render transcript snapshot.

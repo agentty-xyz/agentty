@@ -193,6 +193,9 @@ impl App {
                 .messages()
                 .iter()
                 .any(|message| message.body.is_pending_indicator())
-            || !session.queued_messages.is_empty()
+            || session
+                .queued_messages
+                .iter()
+                .any(|message| !message.is_held())
     }
 }

@@ -207,6 +207,7 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
             git_client: Arc::new(mock_git_client),
             transcript: empty_transcript(),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::default(),
             review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
             session_update_versions: Arc::default(),
             session_id: "sess1".into(),
@@ -306,6 +307,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
             git_client: Arc::new(mock_git_client),
             transcript: Arc::clone(&transcript),
             queued_messages: Arc::default(),
+            queued_message_save_lock: Arc::default(),
             review_request_client: Arc::new(review_request_client),
             session_update_versions: Arc::default(),
             session_id: "sess1".into(),
@@ -499,6 +501,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         git_client: Arc::new(git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -561,7 +564,6 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
     let db = AppRepositories::in_memory().await.expect("db should open");
     insert_in_progress_session_with_review_request(&db).await;
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    let session_agent = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
     let mut git_client = auto_commit_git_client_with_push_failure("Fix the review comment");
     git_client
         .expect_head_hash()
@@ -588,10 +590,11 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
         git_client: Arc::new(git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
-        session_agent,
+        session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
         status: Arc::new(Mutex::new(Status::InProgress)),
     };
     let turn_result = fixed_review_turn_result();
@@ -903,6 +906,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         git_client: Arc::new(git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(review_request_client),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -1000,6 +1004,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
         git_client: Arc::new(git_client),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_composer_draft (session_id, text, cursor)\nVALUES (?, ?, ?)\nON CONFLICT (session_id) DO UPDATE\nSET text = excluded.text, cursor = excluded.cursor\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ec74d9e99b945dd1f7809c2a5ef4b772e1e3035ea17e6d9f5d34a2354937c728"
+}

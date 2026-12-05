@@ -150,7 +150,13 @@ and are listed below the status. Repeated `r` presses queue one sync.
 
 During **InProgress**, `Ctrl+C` removes the newest queued message; with none left, it
 stops the turn and cancels queued branch actions. Rebases cannot be interrupted. Queued
-chat survives project switching but not an Agentty restart.
+chat survives project switching and an Agentty restart, planned or not. A restart that
+interrupts the turn leaves the session in **Review** with its queued messages still
+listed. They never start on their own, also not after a sync or a review request: your
+next message or review-comment reply in that session runs them first, in order, and then
+itself. Until then, `Ctrl+C` removes the newest of them while the session is in
+**Review**, **Watching**, or **AgentReview**. If saving the queue fails, the session
+shows a notice, because a restart could then lose a queued message or send one again.
 
 Harnesses that accept input mid-turn, currently Claude and Codex, show `Ctrl+s` below
 queued chat. It sends the queued messages into the running turn, oldest first, so the
@@ -166,7 +172,11 @@ appear as the last queued action; choosing the current value cancels the change.
 changes are lost on restart.
 
 While composing, `Tab` focuses chat for scrolling; from there, `d` previews changes and
-`q` returns to the list with the draft kept.
+`q` returns to the list with the draft kept. Unsent drafts, with their cursor position,
+also survive a restart or a crash: Agentty saves them about once a second while they
+change and again when it exits, and reopening the session reopens its composer with the
+draft. Pasted images are not kept with a saved draft: after a restart their placeholders
+read `[image 1 not kept]` and so on. Sending, emptying, or canceling a draft removes it.
 
 In Diff mode, add file, line, or range comments and press `s` to submit them with the
 draft and images. Leaving Diff mode with unsent comments asks whether to submit them;
@@ -1568,7 +1578,8 @@ old version, as a `pnpm` or Bun global install can, the status bar still asks yo
 restart, and you start Agentty again yourself. Once confirmed, Agentty takes no new
 work, stops background work the way quitting does, closes the database, restores the
 terminal, and starts the same command again in the same terminal, with the same
-arguments. The active project and tab reopen, and sessions keep their state.
+arguments. The active project and tab reopen, and sessions keep their state, including
+unsent composer drafts and queued messages.
 
 The restart is refused while any session runs a turn or another operation, such as a
 sync, rebase, merge, or focused review, while background agent work runs, such as title

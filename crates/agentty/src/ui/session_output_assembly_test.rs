@@ -8,7 +8,7 @@ use ag_contracts::{OutputEvent, OutputKind};
 use ratatui::text::Line;
 
 use super::{
-    SESSION_OUTPUT_BLOCK_ORDER, SessionOutputAssembly, SessionOutputTranscriptSection,
+    QueueHint, SESSION_OUTPUT_BLOCK_ORDER, SessionOutputAssembly, SessionOutputTranscriptSection,
     append_markdown_lines, append_queued_entries, append_transient_message, append_user_prompt,
     output_assembly, output_body, protect_user_prompt_indentation, typed_transcript_sections,
 };
@@ -332,7 +332,7 @@ fn test_queued_messages_skip_blank_entries() {
     ];
 
     // Act
-    append_queued_entries(&mut lines, &[], &queued_messages, false, 80);
+    append_queued_entries(&mut lines, &[], &queued_messages, QueueHint::None, 80);
 
     // Assert
     assert_eq!(
@@ -348,7 +348,8 @@ fn steerable_queued_messages_end_with_a_send_now_hint() {
     let queued_messages = vec![queued_message(1, "also add tests")];
 
     // Act
-    let queued_line_indices = append_queued_entries(&mut lines, &[], &queued_messages, true, 80);
+    let queued_line_indices =
+        append_queued_entries(&mut lines, &[], &queued_messages, QueueHint::SteerNow, 80);
 
     // Assert
     assert_eq!(
@@ -361,6 +362,74 @@ fn steerable_queued_messages_end_with_a_send_now_hint() {
         ]
     );
     assert_eq!(queued_line_indices, [1]);
+}
+
+#[test]
+fn restored_queued_messages_end_with_how_they_run_or_leave() {
+    // Arrange
+    let mut lines = OutputLines::default();
+    let queued_messages = vec![crate::domain::session::QueuedMessage::restored(
+        0,
+        crate::domain::turn_prompt::TurnPrompt::from_text("restored".to_string()),
+    )];
+
+    // Act
+    append_queued_entries(
+        &mut lines,
+        &[],
+        &queued_messages,
+        QueueHint::RestoredWait,
+        120,
+    );
+
+    // Assert
+    assert_eq!(
+        lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "",
+            "≡ queued › restored",
+            session_format::HELD_QUEUE_HINT_TEXT,
+            ""
+        ]
+    );
+}
+
+#[test]
+fn restored_queue_hint_shows_only_where_ctrl_c_and_routing_reach_it() {
+    // Arrange
+    let hint = |status, queued_message| {
+        let mut session = crate::test_support::SessionFixtureBuilder::new()
+            .status(status)
+            .build();
+        session.queued_messages = vec![queued_message];
+
+        QueueHint::for_session(&session)
+    };
+    let restored = || {
+        QueuedMessage::restored(
+            0,
+            crate::domain::turn_prompt::TurnPrompt::from_text("restored".to_string()),
+        )
+    };
+
+    // Act / Assert
+    for status in [Status::Review, Status::Watching, Status::AgentReview] {
+        assert_eq!(hint(status, restored()), QueueHint::RestoredWait);
+    }
+    for status in [Status::Question, Status::Draft, Status::InProgress] {
+        assert_eq!(hint(status, restored()), QueueHint::None);
+    }
+    assert_eq!(
+        hint(Status::Review, queued_message(0, "sent")),
+        QueueHint::None
+    );
+    assert_eq!(
+        hint(
+            Status::InProgress,
+            queued_message(0, "steer").with_steering(true)
+        ),
+        QueueHint::SteerNow
+    );
 }
 
 #[test]
@@ -490,8 +559,13 @@ fn test_queued_entries_follow_shared_submission_order() {
     let queued_messages = vec![queued_message(1, "follow up")];
 
     // Act
-    let queued_line_indices =
-        append_queued_entries(&mut lines, &transient_messages, &queued_messages, false, 80);
+    let queued_line_indices = append_queued_entries(
+        &mut lines,
+        &transient_messages,
+        &queued_messages,
+        QueueHint::None,
+        80,
+    );
 
     // Assert
     assert_eq!(
@@ -671,7 +745,7 @@ pub(crate) fn append_queued_message_lines(
 ) {
     let mut output = OutputLines::default();
     output.extend(std::mem::take(lines));
-    append_queued_entries(&mut output, &[], queued_messages, false, 80);
+    append_queued_entries(&mut output, &[], queued_messages, QueueHint::None, 80);
     lines.extend(output.iter().cloned());
 }
 /// Appends one user prompt block while retaining its prompt marker and shading.

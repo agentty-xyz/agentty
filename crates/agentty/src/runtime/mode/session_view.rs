@@ -121,6 +121,8 @@ struct ViewSessionSnapshot {
     /// holds it back.
     platform_task_choice: Option<PlatformTaskChoice>,
     publish_pull_request_action: Option<PublishBranchAction>,
+    /// Whether `Ctrl+c` removes prompts restored after a restart.
+    remove_held_queued_messages: ViewActionState,
     review_comments: ViewActionState,
     review_request_merge_action: Option<ReviewRequestMergeAction>,
     review_watch_toggle: Option<ReviewWatchToggle>,
@@ -156,6 +158,9 @@ impl ViewSessionSnapshot {
             open_worktree: ViewActionState::from_bool(can_open_worktree),
             platform_task_choice: None,
             publish_pull_request_action: session.publish_pull_request_action(),
+            remove_held_queued_messages: ViewActionState::from_bool(
+                session.has_held_queued_messages(),
+            ),
             review_comments: ViewActionState::from_bool(
                 session.has_review_request() && session.allows_review_comment_reply(),
             ),
@@ -220,6 +225,11 @@ impl ViewSessionSnapshot {
     /// Returns whether queued chat messages can join the running turn now.
     fn can_steer_queued_messages(&self) -> bool {
         self.steer_queued_messages.is_enabled()
+    }
+
+    /// Returns whether `Ctrl+c` removes prompts restored after a restart.
+    fn can_remove_held_queued_messages(&self) -> bool {
+        self.remove_held_queued_messages.is_enabled()
     }
 
     /// Returns whether `Enter` may open a prompt composer from view mode.
@@ -592,6 +602,14 @@ async fn handle_workflow_view_key(
 
             return Some(false);
         }
+        KeyCode::Char('c')
+            if key.modifiers.contains(event::KeyModifiers::CONTROL)
+                && view_session_snapshot.can_remove_held_queued_messages() =>
+        {
+            pop_last_queued_chat_message_if_any(app, &view_context.session_id).await;
+
+            return Some(false);
+        }
         KeyCode::Char('s')
             if key.modifiers.contains(event::KeyModifiers::CONTROL)
                 && view_session_snapshot.can_steer_queued_messages() =>
@@ -865,7 +883,9 @@ async fn end_in_progress_turn(app: &mut App, session_id: &str) {
 /// token, persisted status, and auto-review suppression untouched so the
 /// running turn can keep streaming.
 async fn pop_last_queued_chat_message_if_any(app: &mut App, session_id: &str) -> bool {
-    let popped_message = app.sessions.pop_last_queued_message(session_id);
+    let popped_message = app
+        .sessions
+        .pop_last_queued_message(&app.services, session_id);
 
     let Some(popped_message) = popped_message else {
         return false;
@@ -952,6 +972,8 @@ fn open_view_help_overlay(
             can_fork_session: view_session_snapshot.can_fork_session(),
             can_merge_session_branch: view_session_snapshot.can_merge_session_branch(),
             can_open_worktree: view_session_snapshot.can_open_worktree(),
+            can_remove_held_queued_messages: view_session_snapshot
+                .can_remove_held_queued_messages(),
             can_start_staged_session: view_session_snapshot.can_start_staged_session(),
             can_steer_queued_messages: view_session_snapshot.can_steer_queued_messages(),
             can_view_review_comments: view_session_snapshot.can_open_review_comments(),

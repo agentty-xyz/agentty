@@ -6,12 +6,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use ag_store::{
-    ActivityRepository, AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease, Database,
-    DbError, ForkSessionSnapshot, GRAPH_NODE_ACTIVITY_OPERATION_KIND, GraphEvidence,
-    GraphExecutionRecord, GraphNodeHistory, GraphOutputReplyRecord, GraphProposalReplyRecord,
-    GraphProposalRepository, GraphRepository, LEGACY_SESSION_AGENT_CLEAR_MARKER,
-    NewOrchestrationEvent, NewOrchestratorDirective, NewPlatformTask,
-    NewSessionReviewCommentResolution, ORCHESTRATOR_PROPOSAL_PREFIX,
+    ActivityRepository, AppRepositories, AutomaticTurnClaim, AutomaticTurnRelease,
+    ComposerDraftRow, Database, DbError, ForkSessionSnapshot, GRAPH_NODE_ACTIVITY_OPERATION_KIND,
+    GraphEvidence, GraphExecutionRecord, GraphNodeHistory, GraphOutputReplyRecord,
+    GraphProposalReplyRecord, GraphProposalRepository, GraphRepository,
+    LEGACY_SESSION_AGENT_CLEAR_MARKER, NewOrchestrationEvent, NewOrchestratorDirective,
+    NewPlatformTask, NewSessionReviewCommentResolution, ORCHESTRATOR_PROPOSAL_PREFIX,
     ORCHESTRATOR_TURN_OPERATION_KIND, OperationRepository, OrchestrationEventKind,
     OrchestrationEventRecord, OrchestratorDirectiveKey, OrchestratorDirectiveRecord,
     OrchestratorDirectiveState, OrchestratorTurnRecord, PersistedSessionCreation,

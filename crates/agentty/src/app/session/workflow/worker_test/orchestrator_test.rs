@@ -440,6 +440,7 @@ async fn run_turn_in(
             steered: steered_prompts,
         },
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
         session_commands: accepting_session_commands(),

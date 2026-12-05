@@ -136,6 +136,9 @@ async fn test_periodic_auto_update() -> E2eResult {
     Ok(())
 }
 
+/// Draft typed into a new session's composer before the restart.
+const RESTART_DRAFT_TEXT: &str = "Keep this draft across the restart";
+
 /// Verify that an installed update offers `R` to restart, asks first, and
 /// replaces the process: the restarted app runs its startup update check
 /// again, which the finished process never repeats.
@@ -146,29 +149,18 @@ async fn test_periodic_auto_update() -> E2eResult {
 #[tokio::test]
 async fn test_restart_into_installed_update() -> E2eResult {
     // Arrange
-    let binary_directory = tempfile::tempdir()?;
-    let binary = binary_directory.path().join("agentty");
-    symlink(cargo_bin("agentty"), &binary)?;
-    // The "new version" reports v999.0.0 and otherwise runs the built
-    // binary, which the restarted process then runs from its own path.
-    let replacement = binary_directory.path().join("agentty.new");
-    std::fs::write(
-        &replacement,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'agentty 999.0.0'; exit 0; fi\nexec \
-             '{}' \"$@\"\n",
-            cargo_bin("agentty").display()
-        ),
-    )?;
-    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700))?;
+    let binary = restartable_binary()?;
 
     // Act, Assert
     FeatureTest::new("restart_into_installed_update")
         .with_git()
-        .binary(binary.clone())
+        .binary(binary.path.clone())
         .setup(|env| Box::pin(async move { setup_periodic_agentty_update(env).await }))
         .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
-        .env("AGENTTY_E2E_RESTART_BINARY", binary.display().to_string())
+        .env(
+            "AGENTTY_E2E_RESTART_BINARY",
+            binary.path.display().to_string(),
+        )
         .run(
             |scenario| {
                 scenario
@@ -212,6 +204,104 @@ async fn test_restart_into_installed_update() -> E2eResult {
         .await?;
 
     Ok(())
+}
+
+/// Verify that an unsent composer draft survives a restart: a draft typed
+/// into a new session and left with `q` is back in the composer when the
+/// restarted app reopens that session.
+#[tokio::test]
+async fn test_restart_keeps_composer_draft() -> E2eResult {
+    // Arrange
+    let binary = restartable_binary()?;
+
+    // Act, Assert
+    FeatureTest::new("restart_keeps_composer_draft")
+        .with_git()
+        .binary(binary.path.clone())
+        .setup(|env| Box::pin(async move { setup_periodic_agentty_update(env).await }))
+        .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .env(
+            "AGENTTY_E2E_RESTART_BINARY",
+            binary.path.display().to_string(),
+        )
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Updated to v999.0.0", 15000)
+                    .compose(&common::open_new_session_prompt())
+                    .write_text(RESTART_DRAFT_TEXT)
+                    .wait_for_text(RESTART_DRAFT_TEXT, 5000)
+                    .press_key("Tab")
+                    .wait_for_text("j/k: scroll", 5000)
+                    .press_key("q")
+                    // Only the list renders the tab bar.
+                    .wait_for_text("| Settings", 5000)
+                    .wait_for_stable_frame(300, 3000)
+                    .write_text("R")
+                    .wait_for_text("Confirm Restart", 5000)
+                    .press_key("y")
+                    .wait_for_text("Updating to v999.0.0...", 15000)
+                    .capture_labeled("restarted", "The restarted app lists the session")
+                    .press_key("Enter")
+                    .wait_for_text("Enter: send", 5000)
+                    .wait_for_text(RESTART_DRAFT_TEXT, 5000)
+                    .capture_labeled("restored", "Reopening the session restores the draft")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, RESTART_DRAFT_TEXT, &full);
+                    let restarted = report
+                        .captures
+                        .iter()
+                        .find(|capture| capture.label == "restarted")
+                        .expect("missing restart capture");
+                    let restarted_frame = common::frame_from_capture(restarted);
+                    let region = Region::full(restarted_frame.cols(), restarted_frame.rows());
+                    assertion::assert_text_in_region(
+                        &restarted_frame,
+                        "Updating to v999.0.0...",
+                        &region,
+                    );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Launch path of a binary whose installed update reports v999.0.0, with
+/// the directory that holds it.
+struct RestartableBinary {
+    _directory: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+/// Links the built binary at a launch path and stages the "new version" the
+/// npm stub's install renames over it: a script that reports v999.0.0 and
+/// otherwise runs the built binary, which the restarted process then runs
+/// from its own path.
+fn restartable_binary() -> Result<RestartableBinary, Box<dyn std::error::Error>> {
+    let binary_directory = tempfile::tempdir()?;
+    let binary = binary_directory.path().join("agentty");
+    symlink(cargo_bin("agentty"), &binary)?;
+    let replacement = binary_directory.path().join("agentty.new");
+    std::fs::write(
+        &replacement,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'agentty 999.0.0'; exit 0; fi\nexec \
+             '{}' \"$@\"\n",
+            cargo_bin("agentty").display()
+        ),
+    )?;
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700))?;
+
+    Ok(RestartableBinary {
+        _directory: binary_directory,
+        path: binary,
+    })
 }
 
 /// Installs the receipt and binary link of a shell install below the isolated

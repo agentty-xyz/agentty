@@ -171,6 +171,7 @@ impl App {
             tabs,
             current_version_display_text,
             prompt_progress: std::collections::HashMap::new(),
+            composer_drafts: crate::app::composer_draft::ComposerDrafts::default(),
             diff_comment_progress: std::collections::HashMap::new(),
             auto_address_review_iterations: std::collections::HashMap::new(),
             deferred_auto_review_session_ids: std::collections::HashSet::new(),
@@ -276,6 +277,7 @@ impl App {
         archived_worktree_sweep: ArchivedWorktreeSweep,
     ) -> Self {
         archived_worktree_sweep.spawn(&self.services);
+        self.restore_composer_drafts().await;
         self.recover_startup_focused_reviews(recoverable_review_sessions);
         Span::child("review_watch.resume")
             .scope(self.reconcile_review_watch_statuses())
