@@ -3,6 +3,7 @@
 mod adapter_common;
 mod client;
 mod command;
+mod forge_version;
 mod github;
 mod gitlab;
 mod model;
@@ -27,13 +28,13 @@ pub(crate) use command::{
     ForgeOperation, RealForgeCommandRunner, command_output_detail,
 };
 pub(crate) use github::GitHubReviewRequestAdapter;
-pub(crate) use gitlab::GitLabReviewRequestAdapter;
+pub(crate) use gitlab::{GitLabReviewRequestAdapter, VerifiedHosts};
 pub use model::{
-    AGENTTY_REVIEW_REPLY_MARKER_PREFIX, CreateReviewRequestInput, ForgeFuture, ForgeKind,
-    ForgeRemote, LinkStackInput, MergeReviewRequestInput, ReviewCheckFailure, ReviewCheckHold,
-    ReviewCheckHoldReason, ReviewComment, ReviewCommentAnchorSide, ReviewCommentSnapshot,
-    ReviewCommentThread, ReviewRequestAttention, ReviewRequestError, ReviewRequestHead,
-    ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
+    AGENTTY_REVIEW_REPLY_MARKER_PREFIX, CreateReviewRequestInput, ForgeComponent, ForgeFuture,
+    ForgeKind, ForgeRemote, LinkStackInput, MergeReviewRequestInput, ReviewCheckFailure,
+    ReviewCheckHold, ReviewCheckHoldReason, ReviewComment, ReviewCommentAnchorSide,
+    ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAttention, ReviewRequestError,
+    ReviewRequestHead, ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
     ReviewRequestMetadataFieldUpdate, ReviewRequestState, ReviewRequestSummary, StackLinkOutcome,
     StackUnavailable, UpdateReviewRequestInput, is_gitlab_host,
 };

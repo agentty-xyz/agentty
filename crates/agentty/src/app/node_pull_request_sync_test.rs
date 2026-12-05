@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ag_forge::{
-    ForgeKind, MockReviewRequestClient, ReviewCheckFailure, ReviewCheckHold, ReviewCheckHoldReason,
-    ReviewRequestAttention, ReviewRequestError, ReviewRequestHead, ReviewRequestState,
+    ForgeComponent, ForgeKind, MockReviewRequestClient, ReviewCheckFailure, ReviewCheckHold,
+    ReviewCheckHoldReason, ReviewRequestAttention, ReviewRequestError, ReviewRequestHead,
+    ReviewRequestState,
 };
 use ag_git::{GitError, MockGitClient};
 use ag_session::{NodePullRequestState, TaskWorktreeId, TranscriptNotice};
@@ -1056,6 +1057,12 @@ fn only_failures_every_target_meets_end_a_pass() {
             forge_kind: ForgeKind::GitHub,
             host: "github.com".into(),
         },
+        ReviewRequestError::UnsupportedVersion {
+            forge_kind: ForgeKind::GitLab,
+            component: ForgeComponent::Server,
+            found: None,
+            needed: "15.6.0".into(),
+        },
     ];
     let own = ReviewRequestError::OperationFailed {
         forge_kind: ForgeKind::GitHub,
@@ -1070,7 +1077,7 @@ fn only_failures_every_target_meets_end_a_pass() {
     let own_ends = is_forge_unreachable(&own);
 
     // Assert
-    assert_eq!(ends, [true, true, true]);
+    assert_eq!(ends, [true, true, true, true]);
     assert!(!own_ends);
 }
 

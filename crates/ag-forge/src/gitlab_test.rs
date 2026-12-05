@@ -18,3 +18,5 @@ mod request_test;
 mod review_target_test;
 #[path = "gitlab_test/support_test.rs"]
 mod support_test;
+#[path = "gitlab_test/versions_test.rs"]
+mod versions_test;

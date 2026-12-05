@@ -24,19 +24,34 @@ const FAILED_CHECK_OUTCOME: &str = "Failed";
 
 #[path = "gitlab_review_target.rs"]
 mod review_target;
+#[path = "gitlab_versions.rs"]
+mod versions;
+
+pub(crate) use versions::VerifiedHosts;
 
 /// GitLab merge-request adapter that normalizes `glab` command output.
 #[derive(Clone)]
 pub(crate) struct GitLabReviewRequestAdapter {
     operations: ReviewRequestOperations,
+    verified_hosts: VerifiedHosts,
 }
 
 impl GitLabReviewRequestAdapter {
-    /// Builds one GitLab adapter from a forge command runner.
+    /// Builds one GitLab adapter from a forge command runner, with no host
+    /// checked for node calls yet.
     pub(crate) fn new(command_runner: Arc<dyn ForgeCommandRunner>) -> Self {
         Self {
             operations: ReviewRequestOperations::new(command_runner),
+            verified_hosts: VerifiedHosts::default(),
         }
+    }
+
+    /// Shares `verified_hosts` with this adapter, so the answer of a version
+    /// check outlives it.
+    pub(crate) fn with_verified_hosts(mut self, verified_hosts: VerifiedHosts) -> Self {
+        self.verified_hosts = verified_hosts;
+
+        self
     }
 
     /// Returns normalized GitLab remote metadata when `repo_url` is supported.
@@ -939,6 +954,13 @@ impl ReviewRequestAdapter for GitLabReviewRequestAdapter {
     ) -> ForgeFuture<Result<(), ReviewRequestError>> {
         self.operations
             .ensure_authenticated_future(remote.clone(), Self::auth_status_command)
+    }
+
+    fn ensure_node_versions(
+        &self,
+        remote: &ForgeRemote,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        self.ensure_supported_versions(remote)
     }
 
     /// Lists the merge requests of `source_branch` in any state.

@@ -136,6 +136,7 @@ async fn create_authenticated_review_request_builds_create_command_and_returns_s
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let mut sequence = Sequence::new();
     let mut command_runner = MockForgeCommandRunner::new();
@@ -281,6 +282,7 @@ async fn create_authenticated_review_request_stops_when_created_url_is_missing()
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let expected_command = GitLabReviewRequestAdapter::create_command(&remote, &input);
     let mut command_runner = MockForgeCommandRunner::new();
@@ -316,6 +318,7 @@ fn every_gitlab_command_names_its_repository_and_host_without_a_worktree() {
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let retarget = GitLabReviewRequestAdapter::retarget_command(&remote, "!42", "main")
         .expect("a valid retarget should build");

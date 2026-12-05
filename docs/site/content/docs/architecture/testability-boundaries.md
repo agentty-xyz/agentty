@@ -76,8 +76,9 @@ identifies the owning crates and layers.
 - **Forge adapters** run against mocked command runners. They prove the exact `gh` and
   `glab` arguments, that an invalid display id or option-like branch is refused before
   any command, that a GitLab merge request still a draft after being marked ready is an
-  error, and how forge check states, including GitLab pipeline statuses, map to the
-  check facts a review request reports.
+  error, how forge check states, including GitLab pipeline statuses, map to the check
+  facts a review request reports, and that a graph node's first GitLab call for a host
+  reads the server and `glab` versions once and refuses an older or unreadable one.
 - **PTY scenarios** cover user journeys end to end with pinned time and scripted
   providers.
 

@@ -633,6 +633,7 @@ async fn create_authenticated_review_request_builds_create_command_and_returns_s
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let mut sequence = Sequence::new();
     let mut command_runner = MockForgeCommandRunner::new();
@@ -700,6 +701,7 @@ async fn create_authenticated_review_request_fails_when_created_pull_request_is_
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let mut sequence = Sequence::new();
     let mut command_runner = MockForgeCommandRunner::new();
@@ -753,6 +755,7 @@ fn create_command_marks_pull_requests_as_draft_by_default() {
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
 
     // Act
@@ -929,6 +932,7 @@ fn every_github_command(remote: &ForgeRemote) -> Vec<ForgeCommand> {
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge review support".to_string(),
+        for_graph_node: false,
     };
     let plan = GitHubMergePlan {
         bypasses_protections: false,

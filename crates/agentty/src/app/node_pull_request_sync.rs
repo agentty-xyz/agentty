@@ -612,6 +612,7 @@ fn is_forge_unreachable(error: &ReviewRequestError) -> bool {
         ReviewRequestError::CliNotInstalled { .. }
             | ReviewRequestError::AuthenticationRequired { .. }
             | ReviewRequestError::HostResolutionFailed { .. }
+            | ReviewRequestError::UnsupportedVersion { .. }
     )
 }
 
