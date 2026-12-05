@@ -688,6 +688,7 @@ impl AppServices {
             AppEvent::HarnessModelsUpdated { .. } => "HarnessModelsUpdated",
             AppEvent::ChatGptSignInUpdated { .. } => "ChatGptSignInUpdated",
             AppEvent::UpdateStatusChanged { .. } => "UpdateStatusChanged",
+            AppEvent::ExportFailed { .. } => "ExportFailed",
             AppEvent::SessionModelUpdated { .. } => "SessionModelUpdated",
             AppEvent::SessionReasoningLevelUpdated { .. } => "SessionReasoningLevelUpdated",
             AppEvent::SessionResponseStyleUpdated { .. } => "SessionResponseStyleUpdated",

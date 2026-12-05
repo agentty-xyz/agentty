@@ -9,6 +9,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 use ag_contracts::ReasoningLevel;
+use ag_telemetry::otlp::{OtlpExport, Service};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, Tab};
 use agentty::domain::agent::AgentKind;
@@ -25,7 +26,8 @@ use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::{
-    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, run, run_with_analytics,
+    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, report_export_failures, run,
+    run_with_analytics,
 };
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
@@ -419,6 +421,51 @@ async fn telemetry_wrapper_preserves_application_results() {
     assert!(success.is_ok());
     assert!(disabled.is_ok());
     assert!(matches!(failure, Err(AppError::Workflow(_))));
+}
+
+#[tokio::test]
+async fn export_failures_are_reported_one_line_each_until_the_export_shuts_down() {
+    // Arrange
+    let collector = MockServer::start().await;
+    Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&collector)
+        .await;
+    let export = OtlpExport::start_with_events(
+        Some(&format!("{}/v1/traces", collector.uri())),
+        Service {
+            name: "agentty-test",
+            user_id: None,
+            version: "0.0.0",
+        },
+    )
+    .await
+    .expect("export starts")
+    .expect("endpoint given");
+    let failures = export.failures();
+    let event_log = export.event_log().expect("event log");
+    event_log.emit("agentty_launch", &[]);
+    let mut output = Vec::new();
+
+    // Act
+    tokio::join!(
+        report_export_failures(failures.subscribe(), &mut output),
+        export.shutdown()
+    );
+
+    // Assert
+    let output = String::from_utf8(output).expect("UTF-8 report");
+    let lines = output.lines().collect::<Vec<_>>();
+    assert!(
+        lines.contains(&"Telemetry: logs are not being exported (HTTP 404)"),
+        "{output}"
+    );
+    assert_eq!(
+        lines.len(),
+        failures.snapshot().len(),
+        "one line per signal and reason: {output}"
+    );
+    assert!(!output.contains(&collector.uri()));
 }
 
 #[tokio::test]

@@ -1,10 +1,12 @@
 //! Status bar version, update, project sync, project name, and help-hint
 //! rendering unit tests.
 
+use ag_telemetry::otlp::{FailureReason, Signal};
 use ratatui::style::Modifier;
 
 use super::{StatusBar, centered_label_area};
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
+use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::theme::ColorTheme;
 use crate::ui::{Component, style};
 
@@ -47,6 +49,46 @@ fn test_status_bar_new_stores_versions() {
         status_bar.latest_available_version,
         latest_available_version
     );
+}
+
+#[test]
+fn test_status_bar_render_shows_each_export_failure_as_a_warning() {
+    // Arrange
+    let _theme_scope = style::scoped_active_theme(ColorTheme::Current);
+    let backend = ratatui::backend::TestBackend::new(160, 1);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    let status_bar = StatusBar::new("v0.1.12".to_string()).export_failure_notices(vec![
+        ExportFailureNotice {
+            reason: FailureReason::HttpStatus(404),
+            signal: Signal::Logs,
+        },
+        ExportFailureNotice {
+            reason: FailureReason::Timeout,
+            signal: Signal::Traces,
+        },
+    ]);
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            Component::render(&status_bar, frame, area);
+        })
+        .expect("failed to draw");
+
+    // Assert
+    let text = buffer_text(&terminal);
+    let notice = "Telemetry: logs are not being exported (HTTP 404)";
+    assert!(
+        text.contains(&format!(
+            "Agentty v0.1.12 | {notice} | Telemetry: traces are not being exported (timeout)"
+        )),
+        "{text}"
+    );
+    let notice_column = text.find(notice).expect("notice rendered");
+    let cell = &terminal.backend().buffer().content()[notice_column];
+    assert_eq!(cell.fg, style::palette::warning());
+    assert!(cell.modifier.contains(Modifier::BOLD));
 }
 
 #[test]

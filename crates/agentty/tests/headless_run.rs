@@ -1380,6 +1380,58 @@ async fn a_run_whose_every_response_reports_usage_has_a_complete_cost() -> TestR
 }
 
 #[tokio::test]
+async fn failing_exports_are_reported_on_standard_error_and_leave_standard_output_unchanged()
+-> TestResult {
+    // Arrange
+    let server = provider().await;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&collector)
+        .await;
+    let traces = format!("{}/v1/traces", collector.uri());
+
+    // Act
+    let healthy = Fixture::new()?.run(&server, &["--prompt", "Hello"]).await?;
+    let failing = Fixture::new()?
+        .run(&server, &["--prompt", "Hello", "--otlp-endpoint", &traces])
+        .await?;
+
+    // Assert
+    let stderr = String::from_utf8_lossy(&failing.stderr);
+    assert_eq!(healthy.status.code(), Some(0));
+    assert_eq!(failing.status.code(), Some(0), "{stderr}");
+    assert!(String::from_utf8_lossy(&failing.stdout).contains("> Hello\n"));
+    assert_eq!(failing.stdout, healthy.stdout);
+    let notices = stderr
+        .lines()
+        .filter(|line| line.starts_with("Telemetry: "))
+        .collect::<Vec<_>>();
+    for signal in ["logs", "metrics", "traces"] {
+        let notice = format!("Telemetry: {signal} are not being exported (HTTP 404)");
+        assert_eq!(
+            notices.iter().filter(|line| **line == notice).count(),
+            1,
+            "{stderr}"
+        );
+    }
+    let summary = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("OTLP export failed: "))
+        .and_then(|line| line.split_once("; "))
+        .map(|(failures, _)| failures)
+        .ok_or_else(|| format!("no summary: {stderr}"))?;
+    let summarized = summary
+        .split(", ")
+        .filter(|failure| !failure.starts_with("other SDK warnings"))
+        .count();
+    assert_eq!(notices.len(), summarized, "{stderr}");
+    assert!(!stderr.contains(&collector.uri()), "{stderr}");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_without_a_summary_file_only_streams_its_session() -> TestResult {
     // Arrange
     let fixture = Fixture::new()?;

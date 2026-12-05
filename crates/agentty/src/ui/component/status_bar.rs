@@ -1,5 +1,5 @@
-//! Top status bar showing the version, update and sync notices, the active
-//! project name, and a help hint.
+//! Top status bar showing the version, update, sync, and telemetry export
+//! notices, the active project name, and a help hint.
 
 use std::borrow::Cow;
 
@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
+use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::ui::{Component, help_format, style};
 
 /// Minimum columns a shortened project name keeps before it is omitted.
@@ -23,6 +24,7 @@ const MIN_TRUNCATED_PROJECT_NAME_WIDTH: usize = 4;
 /// notices first, then the help hint, then the project name.
 pub struct StatusBar {
     current_version: String,
+    export_failure_notices: Vec<ExportFailureNotice>,
     latest_available_version: Option<String>,
     project_name: Option<String>,
     project_sync_status: Option<ProjectSyncStatus>,
@@ -34,11 +36,21 @@ impl StatusBar {
     pub fn new(current_version: String) -> Self {
         Self {
             current_version,
+            export_failure_notices: Vec::new(),
             latest_available_version: None,
             project_name: None,
             project_sync_status: None,
             update_status: None,
         }
+    }
+
+    /// Sets the OTLP export failures shown after the other notices, one per
+    /// signal and reason.
+    #[must_use]
+    pub(crate) fn export_failure_notices(mut self, notices: Vec<ExportFailureNotice>) -> Self {
+        self.export_failure_notices = notices;
+
+        self
     }
 
     /// Sets the latest available version for update notification.
@@ -215,6 +227,16 @@ impl Component for StatusBar {
             version_spans.push(Span::styled(
                 text,
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ));
+        }
+
+        for notice in &self.export_failure_notices {
+            version_spans.push(Span::raw(" | "));
+            version_spans.push(Span::styled(
+                notice.to_string(),
+                Style::default()
+                    .fg(style::palette::warning())
+                    .add_modifier(Modifier::BOLD),
             ));
         }
 

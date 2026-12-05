@@ -1329,8 +1329,16 @@ sum by (agent, model) (count_over_time({service_name="agentty"} |= "agentty_turn
 
 ### Export Failures
 
-OTLP export never changes a session's result. When the collector did not accept a
-signal, Agentty prints one line to standard error on exit that names each signal, the
+OTLP export never changes a session's result. Failures are shown while Agentty runs: the
+first time the collector does not accept a signal for a reason, the terminal UI adds a
+notice to its status bar, and `agentty run` prints the same line to standard error,
+leaving its standard output unchanged. Each signal and reason is shown once:
+
+```text
+Telemetry: logs are not being exported (HTTP 404)
+```
+
+On exit, Agentty also prints one line to standard error that names each signal, the
 reason, and how often it happened:
 
 ```text
@@ -1347,7 +1355,7 @@ OTLP export failed: logs (HTTP 404) ×3, traces (timeout) ×1; some traces, metr
 
 For example, `logs (HTTP 404)` means the collector has no logs pipeline, and `HTTP 401`
 usually means a missing authentication header. `other SDK warnings` counts exporter
-warnings that belong to no signal. The line never contains the endpoint, headers, or
+warnings that belong to no signal. Neither line contains the endpoint, headers, or
 response bodies.
 
 ### Session Traces

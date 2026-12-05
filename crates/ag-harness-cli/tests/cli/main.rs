@@ -1904,6 +1904,14 @@ async fn failed_trace_export_warns_without_failing_the_chat() {
     let stdout = String::from_utf8(output.stdout).expect("output should be UTF-8");
     assert!(stdout.contains("assistant> Hi there\n"));
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| *line == "Telemetry: traces are not being exported (HTTP 503)")
+            .count(),
+        1,
+        "{stderr}"
+    );
     assert!(stderr.contains("OTLP export failed: "), "{stderr}");
     assert!(stderr.contains("traces (HTTP 503) ×"), "{stderr}");
     assert!(stderr.contains("some traces or metrics may be missing."));

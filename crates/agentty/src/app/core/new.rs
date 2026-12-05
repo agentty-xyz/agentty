@@ -207,6 +207,7 @@ impl App {
             session_progress_messages: std::collections::HashMap::new(),
             session_usage_totals: std::collections::HashMap::new(),
             update_status: None,
+            export_failure_notices: Vec::new(),
             // Build the runner before `sync_handle` moves into the struct.
             sync_main_runner: clients
                 .sync_main_runner

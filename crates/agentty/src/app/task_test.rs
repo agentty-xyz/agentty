@@ -895,6 +895,24 @@ async fn spawn_version_check_task_with_no_update_emits_version_event() {
 }
 
 #[tokio::test]
+async fn export_failure_task_ends_with_its_subscription() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let (failure_tx, failure_rx) = mpsc::channel(1);
+    drop(failure_tx);
+
+    // Act
+    let task = TaskService::spawn_export_failure_task(&app_event_tx, failure_rx);
+
+    // Assert
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("export failure task should stop when its subscription ends")
+        .expect("export failure task should join cleanly");
+    assert!(app_event_rx.try_recv().is_err());
+}
+
+#[tokio::test]
 /// Ensures one successfully installed version is not reinstalled by the
 /// next periodic lookup in the same process.
 async fn version_check_task_does_not_repeat_successful_update() {

@@ -10,11 +10,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::ReasoningLevel;
 use ag_git::{GitClient, RealGitClient};
-use ag_telemetry::otlp::{OtlpError, OtlpExport, Service};
+use ag_telemetry::otlp::{ExportFailure, OtlpError, OtlpExport, Service};
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
 use agentty::domain::agent::AgentKind;
+use agentty::domain::export_failure_notice::ExportFailureNotice;
 use agentty::domain::remote_url::parse_platform_url;
 use agentty::infra::browser::RealBrowserClient;
 use agentty::infra::db::{
@@ -28,6 +29,7 @@ use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
+use tokio::sync::mpsc;
 
 /// Command-line options for launching Agentty.
 #[derive(Debug, Parser)]
@@ -510,6 +512,14 @@ async fn run_application<Output>(
     if let Some(telemetry) = &telemetry {
         telemetry.install();
     }
+    // The terminal UI shows each failure in its status bar; a headless run
+    // reports it on standard error, leaving its streamed output untouched.
+    let mut export_failures = telemetry
+        .as_ref()
+        .map(|telemetry| telemetry.failures().subscribe());
+    let failure_report = export_failures
+        .take_if(|_| headless)
+        .map(|failures| tokio::spawn(report_export_failures(failures, io::stderr())));
     let startup = Span::root_at(
         "app.startup",
         vec![KeyValue::new(
@@ -530,6 +540,9 @@ async fn run_application<Output>(
             startup.finish(app.as_ref().map_or(Outcome::Failed, |_| Outcome::Completed));
             let mut app = app?;
             app.set_analytics(analytics.clone());
+            if let Some(failures) = export_failures {
+                app.show_export_failures(failures);
+            }
             if !headless {
                 let client = HttpPlatformClient::new(&cli.platform_url)?;
                 app.enable_platform(
@@ -551,6 +564,11 @@ async fn run_application<Output>(
     if let Some(telemetry) = telemetry {
         let failures = telemetry.failures();
         telemetry.shutdown().await;
+        // The subscription ends with the shutdown, so the report finishes
+        // its lines for the final flush before the summary.
+        if let Some(failure_report) = failure_report {
+            let _ = failure_report.await;
+        }
         if let Some(summary) = failures.summary() {
             let _ = writeln!(
                 io::stderr().lock(),
@@ -561,6 +579,18 @@ async fn run_application<Output>(
     }
 
     result
+}
+
+/// Writes one line to `output` for each export failure `failures` delivers,
+/// as it happens: the first of each signal and reason. Returns when the
+/// subscription ends after the export shut down.
+async fn report_export_failures(
+    mut failures: mpsc::Receiver<ExportFailure>,
+    mut output: impl Write,
+) {
+    while let Some(failure) = failures.recv().await {
+        let _ = writeln!(output, "{}", ExportFailureNotice::from(&failure));
+    }
 }
 
 /// Startup state acquired before the application is assembled.

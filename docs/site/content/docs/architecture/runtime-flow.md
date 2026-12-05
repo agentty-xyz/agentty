@@ -712,8 +712,11 @@ untraced background polling starts no traces. Provider adapters export only allo
 categories and numeric metadata; prompt and reasoning content never enter traces, and
 tool content is captured only when the host opts in. Incomplete provider events are
 labeled rather than inferred. The exporter shuts down after worker cleanup and terminal
-restoration. See [Session Traces](@/docs/usage/workflow.md#session-traces) and
-[Local Usage Events](@/docs/usage/workflow.md#local-usage-events).
+restoration. Its export failure subscription reaches the terminal UI through a task that
+forwards each first failure of a signal and reason as an `AppEvent` for the status bar,
+and ends when the subscription ends after shutdown; a headless run writes them to
+standard error instead. See [Session Traces](@/docs/usage/workflow.md#session-traces)
+and [Local Usage Events](@/docs/usage/workflow.md#local-usage-events).
 
 Host work outside turns has its own roots. Export starts after the database opens, so
 `app.startup` is backdated to the launch, records the database open and migration time

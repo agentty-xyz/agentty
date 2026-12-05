@@ -114,6 +114,23 @@ fn app_event_label_names_recorded_orchestrator_directives() {
 }
 
 #[test]
+fn app_event_label_names_export_failures() {
+    // Arrange
+    let event = AppEvent::ExportFailed {
+        notice: crate::domain::export_failure_notice::ExportFailureNotice {
+            reason: ag_telemetry::otlp::FailureReason::HttpStatus(404),
+            signal: ag_telemetry::otlp::Signal::Logs,
+        },
+    };
+
+    // Act
+    let label = AppServices::app_event_label(&event);
+
+    // Assert
+    assert_eq!(label, "ExportFailed");
+}
+
+#[test]
 fn app_event_label_names_session_transcript_loads() {
     // Arrange
     let event = AppEvent::SessionTranscriptLoaded(crate::app::trajectory::TranscriptLoad {

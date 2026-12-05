@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use ag_forge::{ForgeRemote, ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewRequestClient};
 use ag_git::GitClient;
+use ag_telemetry::otlp::ExportFailure;
 use ag_worker::RunClient;
 use askama::Template;
 use async_trait::async_trait;
@@ -28,6 +29,7 @@ use crate::app::review_prompt::MAX_REVIEW_PROVIDER_CALLS;
 use crate::app::session_diff::DeferredAutoReviewPersistenceRetry;
 use crate::app::{AppEvent, UpdateStatus, at_mention_task, spawn};
 use crate::domain::agent::{AgentCliInfo, AgentKind, AgentSelection, ReasoningLevel};
+use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::file_description::{FILE_DESCRIPTION_PREFIX_BYTES, FileDescriptionSyntax};
 use crate::domain::file_entry::FileEntry;
 use crate::domain::session::SessionId;
@@ -599,6 +601,26 @@ impl TaskService {
             Self::version_check_interval(),
             version_task_runner,
         ));
+    }
+
+    /// Spawns a task that turns each OTLP export failure `failures`
+    /// delivers into [`AppEvent::ExportFailed`].
+    ///
+    /// The subscription delivers each signal and reason once and holds a
+    /// bounded number of them; the task ends when it ends after the export
+    /// shut down. Events sent after the app stopped are dropped.
+    pub(super) fn spawn_export_failure_task(
+        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
+        mut failures: mpsc::Receiver<ExportFailure>,
+    ) -> JoinHandle<()> {
+        let app_event_tx = app_event_tx.clone();
+        spawn::spawn_detached(async move {
+            while let Some(failure) = failures.recv().await {
+                let _ = app_event_tx.send(AppEvent::ExportFailed {
+                    notice: ExportFailureNotice::from(&failure),
+                });
+            }
+        })
     }
 
     /// Resolves the production interval with an optional E2E-only override.

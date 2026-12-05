@@ -1,7 +1,9 @@
 //! OTLP trace export unit tests for chat turn spans, rejected exports, and
 //! invalid endpoints.
 
-use ag_telemetry::otlp::OtlpError;
+use std::io::Write as _;
+
+use ag_telemetry::otlp::{FailureReason, OtlpError, Signal};
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use prost::Message as _;
 use tokio::io::BufReader;
@@ -10,7 +12,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{parse_cli, provider_response};
-use crate::{ChatMode, Cli, CliError, execute_with_telemetry};
+use crate::{ChatMode, Cli, CliError, SharedWriter, execute_with_telemetry, export_failure_notice};
 
 /// Serializes tests that install an export: the tracer provider is
 /// process-wide, so concurrent exports in one test process would receive each
@@ -130,10 +132,25 @@ async fn rejected_export_warns_without_failing_the_chat() {
             .contains("assistant> hello\n")
     );
     // The collector rejects the trace and the metric export, so both signals
-    // are named. A batch that the exporter sends before the final flush is
+    // are named: once each when they first fail, in either order, then in the
+    // summary. A batch that the exporter sends before the final flush is
     // rejected as well, so each count depends on timing.
     let warnings = String::from_utf8(warnings).expect("warning output should be UTF-8");
-    let reported = warnings
+    let (notices, summary) = warnings
+        .trim_end_matches('\n')
+        .rsplit_once('\n')
+        .expect("notices precede the summary");
+    let mut notices = notices.lines().collect::<Vec<_>>();
+    notices.sort_unstable();
+    assert_eq!(
+        notices,
+        [
+            "Telemetry: metrics are not being exported (HTTP 503)",
+            "Telemetry: traces are not being exported (HTTP 503)",
+        ]
+    );
+    let summary = format!("{summary}\n");
+    let reported = summary
         .strip_prefix("OTLP export failed: metrics (HTTP 503) ×")
         .and_then(|rest| rest.strip_suffix("; some traces or metrics may be missing.\n"))
         .and_then(|rest| rest.split_once(", traces (HTTP 503) ×"))
@@ -143,6 +160,41 @@ async fn rejected_export_warns_without_failing_the_chat() {
         "unexpected warning: {warnings}"
     );
     assert!(!warnings.contains(&collector.uri()));
+}
+
+#[test]
+fn export_failure_notice_names_the_signal_the_reason_and_what_is_lost() {
+    // Arrange
+    let failures = [
+        (Signal::Logs, FailureReason::HttpStatus(404)),
+        (Signal::Traces, FailureReason::PartialSuccess),
+    ];
+
+    // Act
+    let notices = failures.map(|(signal, reason)| export_failure_notice(signal, reason));
+
+    // Assert
+    assert_eq!(
+        notices,
+        [
+            "Telemetry: logs are not being exported (HTTP 404)",
+            "Telemetry: some traces are not being exported (partial success)",
+        ]
+    );
+}
+
+#[test]
+fn shared_writer_writes_and_flushes_the_shared_output() {
+    // Arrange
+    let output = std::sync::Mutex::new(Vec::new());
+
+    // Act
+    let mut writer = SharedWriter(&output);
+    writer.write_all(b"warning\n").expect("write");
+    writer.flush().expect("flush");
+
+    // Assert
+    assert_eq!(output.into_inner().expect("output"), b"warning\n");
 }
 
 #[tokio::test]
