@@ -463,6 +463,7 @@ async fn malformed_calls_get_error_results_while_their_siblings_run() {
 
     // Assert
     assert_eq!(outcome.report().malformed_tool_calls(), 1);
+    assert_eq!(outcome.report().truncated_tool_call_responses(), 0);
     assert_eq!(opened.load(Ordering::SeqCst), 1);
     let activities = outcome.report().tool_calls();
     assert!(matches!(

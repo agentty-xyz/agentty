@@ -352,6 +352,27 @@ fn output_continuations_round_trip_and_stay_out_of_reports_without_them() {
 }
 
 #[test]
+fn truncated_tool_call_responses_round_trip_and_stay_out_of_reports_without_them() {
+    // Arrange
+    let cut_off = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new())
+        .with_truncated_tool_call_responses(3);
+    let finished = TurnReport::new(Duration::from_millis(1), Vec::new(), Vec::new());
+
+    // Act
+    let encoded = serde_json::to_value(&cut_off).expect("encoded report");
+    let decoded: TurnReport = serde_json::from_value(encoded.clone()).expect("decoded report");
+    let plain = serde_json::to_value(&finished).expect("encoded report");
+    let legacy: TurnReport = serde_json::from_value(plain.clone()).expect("legacy report");
+
+    // Assert
+    assert_eq!(decoded, cut_off);
+    assert_eq!(decoded.truncated_tool_call_responses(), 3);
+    assert_eq!(encoded["truncated_tool_call_responses"], 3);
+    assert!(plain.get("truncated_tool_call_responses").is_none());
+    assert_eq!(legacy.truncated_tool_call_responses(), 0);
+}
+
+#[test]
 fn repaired_tool_calls_round_trip_and_stay_out_of_reports_without_them() {
     // Arrange
     let repaired = RepairedToolCall::new(

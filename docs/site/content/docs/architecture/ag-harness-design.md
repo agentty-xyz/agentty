@@ -549,7 +549,10 @@ response. Diagnostics never include model content.
   asks the model to finish in smaller pieces, and answers each cut-off tool call with an
   error result instead of running it. After two such responses in a row, a third
   completes the turn with its partial answer as `RunOutput::Incomplete`, which skips
-  schema validation and is flagged in the turn report.
+  schema validation and is flagged in the turn report. The report counts the responses
+  cut off inside a tool call as `truncated_tool_call_responses`, apart from
+  `malformed_tool_calls`, so an output limit that is too small is told apart from a
+  model that writes invalid arguments.
 - A response that finishes with neither an answer nor a tool call is asked again once,
   with the turn's history kept and its usage recorded; a second one in a row fails the
   turn.

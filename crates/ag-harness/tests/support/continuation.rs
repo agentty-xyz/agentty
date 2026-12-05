@@ -155,6 +155,7 @@ async fn a_text_answer_cut_short_is_continued_and_joined() -> Result<(), Box<dyn
     );
     assert_eq!(outcome.report.output_continuations(), 1);
     assert!(!outcome.report.output_incomplete());
+    assert_eq!(outcome.report.truncated_tool_call_responses(), 0);
     assert!(next.result.is_ok());
     let requests = model.requests();
     let continued = requests[1].messages();
@@ -198,6 +199,8 @@ async fn tool_calls_cut_short_are_answered_with_errors_and_never_run() -> Result
         Some(RunOutput::Json(json!({"answer": "done"})))
     );
     assert_eq!(outcome.report.output_continuations(), 1);
+    assert_eq!(outcome.report.truncated_tool_call_responses(), 1);
+    assert_eq!(outcome.report.malformed_tool_calls(), 0);
     assert_eq!(outcome.report.tool_calls(), []);
     let requests = model.requests();
     let Some(ModelMessage::ToolResult {
@@ -260,6 +263,38 @@ async fn an_answer_still_cut_short_after_two_continuations_ends_incomplete()
 }
 
 #[tokio::test]
+async fn every_response_cut_off_inside_a_tool_call_is_counted_apart_from_malformed_calls()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let cut_off_call = |id: &str| -> Result<ModelResponse, Box<dyn Error>> {
+        let call = ToolCall::from_json(id.to_string(), "write", "{}", None)?;
+
+        Ok(ModelResponse::Truncated(
+            TruncatedResponse::new("max_tokens", "").with_calls(vec![call]),
+        ))
+    };
+    let model = ScriptedModel::new([
+        cut_off_call("call-1")?,
+        cut_off_call("call-2")?,
+        cut_off_call("call-3")?,
+    ]);
+    let session = session(&model).await?;
+
+    // Act
+    let outcome = session.run(RunRequest::new("write")).await;
+
+    // Assert
+    assert!(matches!(outcome.result, Ok(RunOutput::Incomplete(_))));
+    assert!(outcome.report.output_incomplete());
+    assert_eq!(outcome.report.output_continuations(), 2);
+    assert_eq!(outcome.report.truncated_tool_call_responses(), 3);
+    assert_eq!(outcome.report.malformed_tool_calls(), 0);
+    assert_eq!(model.requests().len(), 3);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn text_beside_calls_cut_short_is_no_part_of_the_incomplete_answer()
 -> Result<(), Box<dyn Error>> {
     // Arrange
@@ -285,6 +320,8 @@ async fn text_beside_calls_cut_short_is_no_part_of_the_incomplete_answer()
         Some(RunOutput::Incomplete(partial.clone()))
     );
     assert!(outcome.report.output_incomplete());
+    // Only the last response was cut off inside a tool call.
+    assert_eq!(outcome.report.truncated_tool_call_responses(), 1);
     assert_eq!(outcome.report.tool_calls(), []);
     let [turn] = &transcript[..] else {
         return Err("the session must hold one turn".into());

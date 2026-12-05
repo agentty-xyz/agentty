@@ -119,8 +119,8 @@ holds every field of the run's
 [JSON summary](../../../../docs/site/content/docs/usage/headless-runs.md#json-summary),
 such as `outcome`, `answer`, `questions`, `failure`, `requests` with their
 `finish_reason`, tokens, duration, and cost, `rejected_tool_calls`,
-`repaired_tool_calls`, `tokens`, `cost`, `wall_ms`, and `diff`; `requests`,
-`rejected_tool_calls`, `repaired_tool_calls`, and `turns` are empty on an agent CLI. A
-run that wrote no summary, such as one whose model is unavailable, records only the
-selection and fails. The process prints `SUMMARY` and exits with an error when any run
-failed.
+`repaired_tool_calls`, `truncated_tool_call_responses`, `tokens`, `cost`, `wall_ms`, and
+`diff`; `requests`, `rejected_tool_calls`, `repaired_tool_calls`, and `turns` are empty
+on an agent CLI, and `truncated_tool_call_responses` is `0`. A run that wrote no
+summary, such as one whose model is unavailable, records only the selection and fails.
+The process prints `SUMMARY` and exits with an error when any run failed.

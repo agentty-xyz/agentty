@@ -483,6 +483,7 @@ impl Engine<'_> {
         state.continuations.consecutive += 1;
         state.continuations.count += 1;
         if !calls.is_empty() {
+            state.continuations.tool_call_responses += 1;
             let calls = Self::issue_call_ids(calls, request, state).await?;
 
             // Text beside calls is no part of the answer.
@@ -610,6 +611,8 @@ impl Engine<'_> {
         let answered = if calls.is_empty() {
             text
         } else {
+            state.continuations.tool_call_responses += 1;
+
             String::new()
         };
         state.continuations.cut_short(&answered, text_mode);
@@ -2213,6 +2216,9 @@ struct Continuations {
     consecutive: usize,
     /// Responses cut short that the turn continued.
     count: usize,
+    /// Responses cut short inside a tool call, whether the turn continued
+    /// them or ended with one.
+    tool_call_responses: usize,
     /// The turn ended with a response still cut short.
     incomplete: bool,
     /// Answer of the responses cut short since the turn's last answer,
@@ -2309,6 +2315,7 @@ impl TurnState {
         .with_sandbox_warning(self.sandbox_warning.clone())
         .with_structured_output_fallbacks(std::mem::take(&mut self.structured_output_fallbacks))
         .with_output_continuations(self.continuations.count, self.continuations.incomplete)
+        .with_truncated_tool_call_responses(self.continuations.tool_call_responses)
         .with_repaired_tool_calls(std::mem::take(&mut self.rounds.repaired))
     }
 
