@@ -114,6 +114,10 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
     // placements send the same messages, so the opt-in is pinned here.
     let cases = [
         (
+            preset::deepseek(BASE_URL, "key", "deepseek-flash"),
+            MaxTokensField::MaxTokens,
+        ),
+        (
             preset::kimi(BASE_URL, "key", "kimi-k3"),
             MaxTokensField::MaxTokens,
         ),
@@ -149,6 +153,37 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
             spec.id()
         );
     }
+}
+
+#[test]
+fn deepseek_sends_documented_efforts_json_object_and_replayed_reasoning() {
+    // Arrange
+    let flash = preset::deepseek(BASE_URL, "key", "deepseek-flash");
+    let pro = preset::deepseek(BASE_URL, "key", "deepseek-v4-pro");
+    let legacy_flash = preset::deepseek(BASE_URL, "key", "deepseek-v4-flash");
+    let wire_names = [
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "high"),
+        (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "high"),
+        (ReasoningEffort::Max, "max"),
+    ];
+
+    // Act / Assert
+    for spec in [&flash, &pro] {
+        assert_eq!(spec.id(), "deepseek");
+        assert_eq!(spec.protocol, WireProtocol::ChatCompletions);
+        assert!(matches!(spec.auth, Auth::Bearer(ref key) if key == "key"));
+        for (effort, name) in wire_names {
+            assert_eq!(effort_name(spec, effort).as_deref(), Some(name));
+        }
+        assert_eq!(spec.structured_output, StructuredOutputMode::JsonObject);
+        assert!(spec.replay.reasoning_text && !spec.replay.tool_result_name);
+        assert!(!spec.prompt_cache_key && !spec.response_format_with_tools);
+    }
+    assert_eq!(pro.model(), Some("deepseek-v4-pro"));
+    assert!(flash.image_input && legacy_flash.image_input);
+    assert!(!pro.image_input);
 }
 
 #[test]

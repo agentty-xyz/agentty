@@ -42,11 +42,13 @@ const STUB_AGENT_EXECUTABLES: [&str; 3] = ["agy", "claude", "codex"];
 /// Harness provider variables every scenario starts with: keys and
 /// endpoints blank, and the local model server on a port nothing listens
 /// on. A scenario serving a provider sets its variables again.
-const HARNESS_PROVIDER_ENV: [(&str, &str); 16] = [
+const HARNESS_PROVIDER_ENV: [(&str, &str); 18] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
     ("DASHSCOPE_BASE_URL", ""),
+    ("DEEPSEEK_API_KEY", ""),
+    ("DEEPSEEK_BASE_URL", ""),
     ("KIMI_API_KEY", ""),
     ("KIMI_BASE_URL", ""),
     ("MODEL_API_BASE_URL", ""),

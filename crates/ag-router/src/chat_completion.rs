@@ -83,6 +83,12 @@ pub(crate) const TURN_INSTRUCTIONS_HEADING: &str = "[application instructions fo
 /// Separator between a plain-text user message and the instructions block
 /// appended to it.
 pub(crate) const TURN_INSTRUCTIONS_SEPARATOR: &str = "\n\n";
+/// Reasoning of a replayed assistant message that carries none, such as one
+/// a model without reasoning wrote, under
+/// [`ProviderSpec::with_reasoning_text_replay`]: `DeepSeek` rejects a request
+/// with tools unless every earlier assistant message carries non-empty
+/// `reasoning_content`, and other thinking models expect it on tool calls.
+pub(crate) const MISSING_REASONING_NOTE: &str = "No reasoning was recorded for this message.";
 
 /// Shared structured-output backend for OpenAI-compatible Chat Completions
 /// APIs, applying the request policy of one [`ProviderSpec`].
@@ -372,6 +378,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
         }
         for message in request.messages() {
             match message {
+                model::ModelMessage::Assistant(content) if self.policy.replay.reasoning_text => {
+                    messages.push(ChatCompletionMessagePayload::AssistantReasoning {
+                        content: content.clone(),
+                        reasoning_content: MISSING_REASONING_NOTE.to_string(),
+                        role: "assistant",
+                    });
+                }
                 model::ModelMessage::Assistant(content) => {
                     messages.push(ChatCompletionMessagePayload::Text {
                         content: content.clone(),
@@ -382,9 +395,15 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     content,
                     reasoning_content,
                 } => {
+                    let reasoning_content =
+                        if reasoning_content.is_empty() && self.policy.replay.reasoning_text {
+                            MISSING_REASONING_NOTE
+                        } else {
+                            reasoning_content
+                        };
                     messages.push(ChatCompletionMessagePayload::AssistantReasoning {
                         content: content.clone(),
-                        reasoning_content: reasoning_content.clone(),
+                        reasoning_content: reasoning_content.to_string(),
                         role: "assistant",
                     });
                 }
@@ -503,17 +522,14 @@ impl<'spec> ChatCompletionBackend<'spec> {
         &self,
         calls: &[tool::ToolCall],
     ) -> ChatCompletionMessagePayload {
-        let reasoning_content = self
-            .policy
-            .replay
-            .reasoning_text
-            .then(|| {
-                calls
-                    .first()
-                    .and_then(tool::ToolCall::reasoning_content)
-                    .map(str::to_string)
-            })
-            .flatten();
+        let reasoning_content = self.policy.replay.reasoning_text.then(|| {
+            calls
+                .first()
+                .and_then(tool::ToolCall::reasoning_content)
+                .filter(|reasoning| !reasoning.is_empty())
+                .unwrap_or(MISSING_REASONING_NOTE)
+                .to_string()
+        });
         let tool_calls = calls
             .iter()
             .map(|call| ChatCompletionOutgoingToolCall {

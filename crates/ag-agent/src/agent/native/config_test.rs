@@ -482,6 +482,7 @@ fn providers_have_display_names() {
             "Muse",
             "Kimi",
             "Qwen",
+            "DeepSeek",
             "OpenAI",
             "ChatGPT plan",
             "Anthropic",
@@ -1282,14 +1283,15 @@ fn served_model_resume_only_harness_keeps_provider_settings_at_their_defaults() 
 /// context profile: the provider catalog's where it declares one, Agentty's
 /// for the others, and the conservative fallback for uncataloged models.
 /// Every model declares tool calls, and all but the text-only Qwen3.7-Flash
-/// declare image input. Metered models carry their list prices and `ChatGPT`
-/// plan models none.
+/// and `DeepSeek` V4 Pro declare image input. Metered models carry their list
+/// prices and `ChatGPT` plan models none.
 fn registrations_declare_revision_profiles_and_capabilities() {
     // Arrange
     let (_directory, auth_file) = signed_in_auth_file();
     let environment = environment(&[
         ("DASHSCOPE_API_KEY", "key"),
         ("DASHSCOPE_BASE_URL", "http://qwen"),
+        ("DEEPSEEK_API_KEY", "key"),
         ("ANTHROPIC_API_KEY", "key"),
         ("KIMI_API_KEY", "key"),
         ("KIMI_BASE_URL", "http://kimi"),
@@ -1349,7 +1351,7 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         assert!(registration.capabilities().tool_calls, "{model}");
         assert_eq!(
             registration.capabilities().image_input,
-            model != "qwen3.7-flash",
+            !matches!(model, "qwen3.7-flash" | "deepseek-v4-pro"),
             "{model}"
         );
     }
@@ -1461,6 +1463,7 @@ fn bash_environment_orders_essentials_and_drops_provider_variables() {
         ("CHATGPT_AUTH_FILE", "/home/test/chatgpt.json"),
         ("CLAUDE_CODE_OAUTH_TOKEN", "secret"),
         ("DASHSCOPE_API_KEY", "secret"),
+        ("DEEPSEEK_BASE_URL", "https://deepseek.example"),
         ("HOME", "/home/test"),
         ("KIMI_BASE_URL", "http://kimi"),
         ("MODEL_API_KEY", "secret"),

@@ -1079,8 +1079,9 @@ async fn model_command_switches_providers_and_resume_keeps_the_switch() {
         .and(path("/chat/completions"))
         .and(bearer_token("kimi-key"))
         .and(body_string_contains(format!(r#""model":"{KIMI_K2_6}""#)))
+        // Kimi K2.6 replays reasoning, so Muse's answer carries a placeholder.
         .and(body_string_contains(
-            r#""content":"{\"message\":\"muse answer\"}","role":"assistant""#,
+            r#""content":"{\"message\":\"muse answer\"}","reasoning_content":"No reasoning was recorded for this message.","role":"assistant""#,
         ))
         .respond_with(response("kimi answer", 8, 2))
         .expect(2)

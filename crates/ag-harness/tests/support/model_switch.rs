@@ -1210,6 +1210,98 @@ async fn independent_store_admission_checks_generation_atomically() {
 
 #[cfg(feature = "providers-compat")]
 #[tokio::test]
+async fn deepseek_replays_turns_of_a_model_without_reasoning_with_placeholder_reasoning() {
+    // Arrange
+    let store: Arc<dyn SessionStore> = Arc::new(MemoryStore::default());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut registry = registry(&requests);
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": r#"{"answer":"deepseek"}"#}
+            }]
+        })))
+        .mount(&server)
+        .await;
+    registry
+        .register(
+            ExecutionIdentity::new("deepseek", "1").expect("identity"),
+            ag_harness::model::ModelClient::deepseek(ag_harness::provider::DeepSeekConfig {
+                api_key: "test".into(),
+                base_url: server.uri(),
+                model: "deepseek-flash".into(),
+            })
+            .expect("client"),
+            ModelCapabilities {
+                image_input: false,
+                profile: unbounded_model_profile(),
+                tool_calls: true,
+            },
+        )
+        .expect("register");
+    let config = NewSession::new("plain", schema())
+        .with_registration_identity(Some(ExecutionIdentity::new("a", "1").expect("identity")));
+    store
+        .create_session(
+            &config,
+            Some(ModelMetadata::new("a", "a").expect("metadata")),
+            1 << 20,
+        )
+        .await
+        .expect("create");
+    let plain_turn = [
+        ModelMessage::AssistantToolCall(reasoning_call(None, Some("Reading a.txt."))),
+        ModelMessage::ToolResult {
+            call_id: "read-1".into(),
+            content: "text".into(),
+            name: "read".into(),
+        },
+        ModelMessage::Assistant(r#"{"answer":"seen"}"#.into()),
+    ];
+    complete_stored_turn(&store, "plain", "inspect", 0, &plain_turn).await;
+    let mut session = Harness::from_registry(&registry, "a")
+        .expect("harness")
+        .store(Arc::clone(&store))
+        .resume("plain")
+        .await
+        .expect("resume");
+
+    // Act
+    session
+        .switch_model(&registry, "deepseek")
+        .await
+        .expect("switch to deepseek");
+    session.send("next").await.expect("deepseek turn");
+
+    // Assert
+    let received = server.received_requests().await.expect("requests");
+    let body: serde_json::Value = serde_json::from_slice(&received[0].body).expect("body");
+    let assistant: Vec<_> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| {
+            (
+                message["content"].clone(),
+                message["reasoning_content"].clone(),
+            )
+        })
+        .collect();
+    let placeholder = json!("No reasoning was recorded for this message.");
+    assert_eq!(
+        assistant,
+        [
+            (json!("Reading a.txt."), placeholder.clone()),
+            (json!(r#"{"answer":"seen"}"#), placeholder),
+        ]
+    );
+}
+
+#[cfg(feature = "providers-compat")]
+#[tokio::test]
 async fn switching_checks_adapter_schema_without_network_access() {
     // Arrange
     let requests = Arc::new(Mutex::new(Vec::new()));

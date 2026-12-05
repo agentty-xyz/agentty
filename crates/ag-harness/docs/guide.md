@@ -369,8 +369,8 @@ async fn review(
   model whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must
   suit the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise
   the run fails with `ErrorKind::Config` before any request. Providers that state the
-  schema in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached
-  prefix when a run changes the output mode.
+  schema in a leading prompt message (DeepSeek, Kimi, Qwen, OpenAI-compatible) miss the
+  cached prefix when a run changes the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
@@ -504,17 +504,17 @@ async fn review(
   this and later requests only. A summary is requested only when the rounds not yet
   offered to one weigh a fifth of the budget, and is accepted when it matches the
   summary schema, fits 15% of the budget, and is smaller than its source. When
-  `Model::keeps_prefix_across_schemas` holds (Kimi and Qwen through `ModelClient`), the
-  request is the turn's last request with the summary instruction appended and
-  `ModelRequest::prefix_schema` set, so the provider serves it from the cached prefix;
-  otherwise, or when that does not fit, it is a tool-free request of its own at low
-  reasoning effort. A cataloged summary model (see [Model catalog](#model-catalog))
-  always gets a request of its own. Invalid output is corrected like a final output; a
-  failed summary falls back to the steps above, and the turn stops asking after two
-  failures. Summary requests count toward the turn's model requests
-  (`ModelRequestPurpose::ContextSummary`); `ContextActivity::summarized_tool_calls`,
-  `TurnReport::context_summary_failures`, and `ContextSummary*` lifecycle events report
-  them. Summaries are disabled by default.
+  `Model::keeps_prefix_across_schemas` holds (DeepSeek, Kimi, and Qwen through
+  `ModelClient`), the request is the turn's last request with the summary instruction
+  appended and `ModelRequest::prefix_schema` set, so the provider serves it from the
+  cached prefix; otherwise, or when that does not fit, it is a tool-free request of its
+  own at low reasoning effort. A cataloged summary model (see
+  [Model catalog](#model-catalog)) always gets a request of its own. Invalid output is
+  corrected like a final output; a failed summary falls back to the steps above, and the
+  turn stops asking after two failures. Summary requests count toward the turn's model
+  requests (`ModelRequestPurpose::ContextSummary`);
+  `ContextActivity::summarized_tool_calls`, `TurnReport::context_summary_failures`, and
+  `ContextSummary*` lifecycle events report them. Summaries are disabled by default.
 - **Requests are weighed with the model's estimator.** `HeuristicContextEstimator`
   weighs message payload and tool definitions at per-model rates of tokens per 1,000
   bytes, plus fixed tokens per message, per tool definition, and per request, and can
@@ -549,9 +549,9 @@ async fn review(
   stateless turn gets a fresh key shared by its tool loop. `ModelRequest::cache_key`
   exposes it to `Model` adapters. Built-in providers send it as `prompt_cache_key` to
   Muse, Kimi, and `OpenAI`, which route requests sharing a key to the backend holding
-  their cached prefix, and leave it off for Qwen. The `ChatGPT` plan also receives it as
-  the `session-id` header, which that backend routes by. Checkpoint and round-summary
-  requests carry none.
+  their cached prefix, and leave it off for Qwen and DeepSeek, which caches prefixes
+  without one. The `ChatGPT` plan also receives it as the `session-id` header, which
+  that backend routes by. Checkpoint and round-summary requests carry none.
 - **Read results are bounded as they run.** One `read` result may weigh 25% of the
   calibrated input budget: a `file` or `show` read keeps its leading whole lines and
   states the lines shown, the file's line count, and the exact `offset` and `limit` that
@@ -960,10 +960,16 @@ resends its history, encrypted reasoning from earlier responses is replayed verb
 while events and transcripts show only its summary text, and output is constrained by a
 native JSON Schema format. `declared_profile` returns each cataloged model's documented
 window under the default estimator with a 50% margin, as it does for the Qwen flash
-models. For the Muse and Kimi models it returns the documented window under an estimator
-fitted to the provider's reported tokens, and `None` for other models and the remaining
-Qwen models, whose hosts declare their own. Kimi defaults to
-`https://api.moonshot.ai/v1` (override with `KIMI_BASE_URL`):
+models and the DeepSeek models, which have no fitted estimator yet. For the Muse and
+Kimi models it returns the documented window under an estimator fitted to the provider's
+reported tokens, and `None` for other models and the remaining Qwen models, whose hosts
+declare their own. Kimi defaults to `https://api.moonshot.ai/v1` (override with
+`KIMI_BASE_URL`). DeepSeek (`ModelProvider::DeepSeek`, `DEEPSEEK_API_KEY`) serves
+`deepseek-flash` (V4.1 Flash, which also reads images) and `deepseek-v4-pro` (V4 Pro)
+through Chat Completions at `https://api.deepseek.com` (override with
+`DEEPSEEK_BASE_URL`), each with a 1,048,576-token window and a 393,216-token output
+limit. Their catalog prices are DeepSeek's peak prices; it bills half of them off-peak,
+which the catalog does not model, so recorded costs are an upper bound:
 
 ```rust
 use ag_harness::provider::{GPT_6_1_SOL, ModelConfiguration, ModelProvider};

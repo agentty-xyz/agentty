@@ -37,9 +37,9 @@ flowchart LR
 - **Validated output** — every turn validates against a caller-supplied JSON schema, or
   as bounded plain text on models that support text output.
 - **Durable sessions** — SQLite by default, or a memory store for one process.
-- **Provider-neutral models** — built-in Muse, Kimi, Qwen, OpenAI, ChatGPT-plan, Claude,
-  and generic OpenAI-compatible clients use `ag-router` behind the object-safe `Model`
-  trait.
+- **Provider-neutral models** — built-in Muse, Kimi, Qwen, DeepSeek, OpenAI,
+  ChatGPT-plan, Claude, and generic OpenAI-compatible clients use `ag-router` behind the
+  object-safe `Model` trait.
 - **Typed lifecycle events** — content-free turn, model, and tool observations.
 
 ## Crates

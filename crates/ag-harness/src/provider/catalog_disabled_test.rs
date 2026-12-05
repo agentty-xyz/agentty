@@ -24,6 +24,7 @@ fn only_the_compiled_family_is_enabled() {
         (ModelProvider::Muse, has_compat),
         (ModelProvider::Kimi, has_compat),
         (ModelProvider::Qwen, has_compat),
+        (ModelProvider::DeepSeek, has_compat),
         (ModelProvider::OpenAi, has_openai),
         (ModelProvider::ChatGpt, has_openai),
         (ModelProvider::Anthropic, has_anthropic),
