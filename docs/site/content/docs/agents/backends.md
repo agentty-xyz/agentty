@@ -388,7 +388,9 @@ session starts on one only when no other harness model is ready.
 `/model` does not list Z.ai models yet, though Agentty already imports and stores a Z.ai
 key like the others. The `ag-harness` library serves `glm-5.3` and `glm-5.3-flash` at
 Z.ai's international `https://api.z.ai/api/paas/v4` by default; set `ZAI_BASE_URL` to
-use another, such as `https://open.bigmodel.cn/api/paas/v4`.
+use another. Recorded costs assume the international endpoint's prices, so they do not
+match the mainland platform, `https://open.bigmodel.cn/api/paas/v4`, which has its own
+accounts and prices.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only

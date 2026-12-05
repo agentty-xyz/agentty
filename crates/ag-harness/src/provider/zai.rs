@@ -3,8 +3,9 @@
 
 use crate::model::{HeuristicContextEstimator, ModelProfile};
 
-/// Z.ai's international API endpoint; the mainland platform serves
-/// `https://open.bigmodel.cn/api/paas/v4` instead.
+/// Z.ai's international API endpoint, whose USD list prices the catalog
+/// records; the mainland platform, `https://open.bigmodel.cn/api/paas/v4`,
+/// has its own accounts and prices.
 pub(crate) const DEFAULT_BASE_URL: &str = "https://api.z.ai/api/paas/v4";
 pub(crate) const ZAI_API_KEY_ENV: &str = "ZAI_API_KEY";
 pub(crate) const ZAI_BASE_URL_ENV: &str = "ZAI_BASE_URL";

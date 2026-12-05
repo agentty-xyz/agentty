@@ -963,22 +963,24 @@ window under the default estimator with a 50% margin, as it does for the Qwen fl
 models and the DeepSeek and Z.ai GLM models, which have no fitted estimator yet. For the
 Muse and Kimi models it returns the documented window under an estimator fitted to the
 provider's reported tokens, and `None` for other models and the remaining Qwen models,
-whose hosts declare their own. The Kimi catalog lists `KIMI_K3_1_PRO` (`kimi-k3.1-pro`), `KIMI_K3`,
-and `KIMI_K2_6`; Kimi K3.1 Pro shares Kimi K3's 1M-token window, 131,072-token output
-reservation, and estimator, and asks for `json_schema` output on requests without tools.
-Kimi defaults to `https://api.moonshot.ai/v1` (override with `KIMI_BASE_URL`). DeepSeek
-(`ModelProvider::DeepSeek`, `DEEPSEEK_API_KEY`) serves `deepseek-flash` (V4.1 Flash,
-which also reads images) and `deepseek-v4-pro` (V4 Pro) through Chat Completions at
-`https://api.deepseek.com` (override with `DEEPSEEK_BASE_URL`), each with a
-1,048,576-token window and a 393,216-token output limit. Their catalog prices are
-DeepSeek's peak prices; it bills half of them off-peak, which the catalog does not
-model, so recorded costs are an upper bound. Z.ai
+whose hosts declare their own. The Kimi catalog lists `KIMI_K3_1_PRO` (`kimi-k3.1-pro`),
+`KIMI_K3`, and `KIMI_K2_6`; Kimi K3.1 Pro shares Kimi K3's 1M-token window,
+131,072-token output reservation, and estimator, and asks for `json_schema` output on
+requests without tools. Kimi defaults to `https://api.moonshot.ai/v1` (override with
+`KIMI_BASE_URL`). DeepSeek (`ModelProvider::DeepSeek`, `DEEPSEEK_API_KEY`) serves
+`deepseek-flash` (V4.1 Flash, which also reads images) and `deepseek-v4-pro` (V4 Pro)
+through Chat Completions at `https://api.deepseek.com` (override with
+`DEEPSEEK_BASE_URL`), each with a 1,048,576-token window and a 393,216-token output
+limit. Their catalog prices are DeepSeek's peak prices; it bills half of them off-peak,
+which the catalog does not model, so recorded costs are an upper bound. Z.ai
 (`ModelProvider::Zai`, `ZAI_API_KEY`) serves `glm-5.3` (GLM-5.3, text only) and
 `glm-5.3-flash` (GLM-5.3-Flash, which also reads images) through Chat Completions at
-Z.ai's international `https://api.z.ai/api/paas/v4` (override with `ZAI_BASE_URL`, such
-as `https://open.bigmodel.cn/api/paas/v4` for the mainland platform), each with a 1M
-window, taken as 1,000,000 tokens, and a 131,072-token output limit. Both always think,
-and requests keep their earlier reasoning (`thinking.clear_thinking: false`):
+Z.ai's international `https://api.z.ai/api/paas/v4` (override with `ZAI_BASE_URL`), each
+with a 1M window, taken as 1,000,000 tokens, and a 131,072-token output limit. Their
+catalog prices are the international endpoint's USD list prices, so recorded costs
+assume it; the mainland platform at `https://open.bigmodel.cn/api/paas/v4` has its own
+accounts and prices. Both always think, and requests keep their earlier reasoning
+(`thinking.clear_thinking: false`):
 
 ```rust
 use ag_harness::provider::{GPT_6_1_SOL, ModelConfiguration, ModelProvider};

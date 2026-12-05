@@ -379,10 +379,28 @@ pub(crate) enum StreamUsage {
 /// How Chat Completions history replays earlier turns.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HistoryReplay {
+    /// What a replayed assistant message without reasoning carries under
+    /// reasoning-text replay.
+    pub(crate) missing_reasoning: MissingReasoning,
     /// Replay the assistant's plain-text reasoning as `reasoning_content`.
     pub(crate) reasoning_text: bool,
     /// Name the function on each tool-result message.
     pub(crate) tool_result_name: bool,
+}
+
+/// What a replayed assistant message without recorded reasoning carries
+/// under reasoning-text replay, such as one a model without reasoning wrote
+/// before a switch.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum MissingReasoning {
+    /// A short placeholder as `reasoning_content`, for models that reject
+    /// an assistant message without it, such as `DeepSeek`'s.
+    #[default]
+    Placeholder,
+    /// No `reasoning_content`, for models that take replayed reasoning as
+    /// their own earlier thinking and reject none without it, such as
+    /// Z.ai's GLM models.
+    Omit,
 }
 
 impl fmt::Debug for ProviderSpec {
@@ -540,6 +558,16 @@ impl ProviderSpec {
         self
     }
 
+    /// Sets what a replayed assistant message without reasoning carries
+    /// under reasoning-text replay; the placeholder unless a preset, such
+    /// as `zai`, omits the field.
+    #[must_use]
+    pub(crate) fn with_missing_reasoning(mut self, missing_reasoning: MissingReasoning) -> Self {
+        self.replay.missing_reasoning = missing_reasoning;
+
+        self
+    }
+
     /// Makes a Responses request that carries a prompt cache key also send
     /// it as the `session-id` header, from which the `ChatGPT` plan backend
     /// routes the request to the machine holding its cached prefix, as the
@@ -579,7 +607,8 @@ impl ProviderSpec {
     /// replayed tool calls, and whether that reasoning is kept from responses
     /// (Chat Completions only). A replayed assistant message without
     /// reasoning then carries a short placeholder, since such models reject
-    /// empty reasoning. See [`crate::Router::replays_reasoning_text`].
+    /// empty reasoning; the `zai` preset sends no field instead. See
+    /// [`crate::Router::replays_reasoning_text`].
     #[must_use]
     pub fn with_reasoning_text_replay(mut self, reasoning_text: bool) -> Self {
         self.replay.reasoning_text = reasoning_text;

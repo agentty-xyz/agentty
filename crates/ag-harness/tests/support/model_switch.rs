@@ -1229,7 +1229,7 @@ async fn deepseek_replays_turns_of_a_model_without_reasoning_with_placeholder_re
 
 #[cfg(feature = "providers-compat")]
 #[tokio::test]
-async fn zai_replays_turns_of_a_model_without_reasoning_with_placeholder_reasoning() {
+async fn zai_replays_turns_of_a_model_without_reasoning_without_reasoning() {
     // Arrange
     let server = wiremock::MockServer::start().await;
     let client = ag_harness::model::ModelClient::zai(ag_harness::provider::ZaiConfig {
@@ -1243,7 +1243,26 @@ async fn zai_replays_turns_of_a_model_without_reasoning_with_placeholder_reasoni
     let body = switch_from_a_model_without_reasoning(&server, client).await;
 
     // Assert
-    assert_placeholder_reasoning(&body);
+    let assistant: Vec<_> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| {
+            (
+                message["content"].clone(),
+                message.get("reasoning_content").cloned(),
+            )
+        })
+        .collect();
+    // GLM would keep a placeholder as its own thinking, so none is sent.
+    assert_eq!(
+        assistant,
+        [
+            (json!("Reading a.txt."), None),
+            (json!(r#"{"answer":"seen"}"#), None),
+        ]
+    );
     assert_eq!(
         body["thinking"],
         json!({"clear_thinking": false, "type": "enabled"})

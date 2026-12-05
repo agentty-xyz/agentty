@@ -30,8 +30,9 @@ use std::sync::Arc;
 use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::provider_spec::{
-    Auth, EffortNames, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping,
-    StructuredOutputMode, ThinkingBinding, ThinkingOptions, ThinkingRetention, WireProtocol,
+    Auth, EffortNames, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec,
+    ReasoningMapping, StructuredOutputMode, ThinkingBinding, ThinkingOptions, ThinkingRetention,
+    WireProtocol,
 };
 
 /// The Anthropic API's `400` message for input over the window, as in
@@ -357,12 +358,13 @@ pub fn qwen(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
 /// `low`, `high`, and `max` efforts, so `medium` goes out as `high` and
 /// `xhigh` as `max`. Both clear earlier reasoning unless a request sets
 /// `thinking.clear_thinking` to `false`, which Z.ai recommends for agents,
-/// so the preset sends that and replays reasoning with every assistant
-/// message; a message without reasoning, such as one a model without
-/// reasoning wrote before a switch, replays a placeholder in its place.
-/// Only `glm-5.3-flash` reads images. Z.ai documents no
-/// `prompt_cache_key` and caches prefixes on its own, so the key is not
-/// sent.
+/// so the preset sends that and replays recorded reasoning unmodified, as
+/// Z.ai asks. GLM keeps replayed reasoning as its own earlier thinking and
+/// documents no rejection of a message without it, so a message without
+/// reasoning, such as one a model without reasoning wrote before a switch,
+/// carries no `reasoning_content` rather than a placeholder. Only
+/// `glm-5.3-flash` reads images. Z.ai documents no `prompt_cache_key` and
+/// caches prefixes on its own, so the key is not sent.
 pub fn zai(base_url: impl Into<String>, api_key: impl Into<String>, model: &str) -> ProviderSpec {
     let known = ZAI_MODELS.contains(&model);
     let (reasoning, thinking_retention) = if known {
@@ -382,6 +384,7 @@ pub fn zai(base_url: impl Into<String>, api_key: impl Into<String>, model: &str)
         .for_model(model)
         .with_reasoning_text_replay(known)
         .with_thinking_retention(thinking_retention)
+        .with_missing_reasoning(MissingReasoning::Omit)
         .with_auth(Auth::Bearer(api_key.into()))
         .with_display_name("Z.ai")
         .with_image_input(model == "glm-5.3-flash")

@@ -167,18 +167,19 @@ async fn replays_reasoning_content_with_tool_call_in_continuation() {
     let reasoning_content = "I should read the manifest first.";
 
     // Act & Assert
-    replay_tool_call_turn(Some(reasoning_content), reasoning_content).await;
+    replay_tool_call_turn(Some(reasoning_content)).await;
 }
 
 #[tokio::test]
-async fn replays_placeholder_reasoning_for_tool_call_returned_without_reasoning() {
+async fn replays_no_reasoning_for_tool_call_returned_without_reasoning() {
     // Act & Assert
-    replay_tool_call_turn(None, "No reasoning was recorded for this message.").await;
+    replay_tool_call_turn(None).await;
 }
 
 /// Answers a `read` request with a call carrying `returned` reasoning, then
-/// checks that the continuation replays the call with `replayed` reasoning.
-async fn replay_tool_call_turn(returned: Option<&str>, replayed: &str) {
+/// checks that the continuation replays the call with that reasoning
+/// unmodified, or with no `reasoning_content` when it had none.
+async fn replay_tool_call_turn(returned: Option<&str>) {
     // Arrange
     let server = MockServer::start().await;
     let prompt = "inspect the manifest";
@@ -189,6 +190,14 @@ async fn replay_tool_call_turn(returned: Option<&str>, replayed: &str) {
         "id": "call_zai_read",
         "type": "function"
     });
+    let mut replayed_call = json!({
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [tool_call.clone()]
+    });
+    if let Some(reasoning) = returned {
+        replayed_call["reasoning_content"] = json!(reasoning);
+    }
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(body_json(json!({
@@ -220,12 +229,7 @@ async fn replay_tool_call_turn(returned: Option<&str>, replayed: &str) {
             "messages": [
                 system_message(),
                 {"content": prompt, "role": "user"},
-                {
-                    "content": null,
-                    "reasoning_content": replayed,
-                    "role": "assistant",
-                    "tool_calls": [tool_call]
-                },
+                replayed_call,
                 {
                     "content": result,
                     "role": "tool",

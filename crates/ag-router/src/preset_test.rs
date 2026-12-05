@@ -10,8 +10,9 @@ use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::preset;
 use crate::provider_spec::{
-    Auth, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
-    SessionHeader, StructuredOutputMode, ThinkingOptions, ThinkingRetention, WireProtocol,
+    Auth, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec, ReasoningMapping,
+    ReportedCost, SessionHeader, StructuredOutputMode, ThinkingOptions, ThinkingRetention,
+    WireProtocol,
 };
 
 const BASE_URL: &str = "https://example.com/v1";
@@ -261,6 +262,22 @@ fn zai_sends_documented_efforts_json_object_and_preserved_reasoning() {
         }
         assert!(spec.replay.reasoning_text);
         assert_eq!(spec.thinking_retention, ThinkingRetention::Preserved);
+        assert_eq!(spec.replay.missing_reasoning, MissingReasoning::Omit);
+    }
+    // Every other preset that replays reasoning sends the placeholder.
+    for spec in [
+        preset::deepseek(BASE_URL, "key", "deepseek-flash"),
+        preset::kimi(BASE_URL, "key", "kimi-k3"),
+        preset::kimi(BASE_URL, "key", "kimi-k3.1-pro"),
+        preset::qwen(BASE_URL, "key", "qwen3.8-max"),
+    ] {
+        assert!(spec.replay.reasoning_text, "{}", spec.id());
+        assert_eq!(
+            spec.replay.missing_reasoning,
+            MissingReasoning::Placeholder,
+            "{}",
+            spec.id()
+        );
     }
     assert_eq!(full.model(), Some("glm-5.3"));
     assert!(flash.image_input);
