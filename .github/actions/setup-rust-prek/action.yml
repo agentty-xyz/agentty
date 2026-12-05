@@ -60,13 +60,11 @@ runs:
     # Bun runs their JavaScript (the timing collector, the design gallery
     # check, and the docs site's script tests), and nextest runs the tests.
     #
-    # `version` and `sha256` pin the `mise` binary itself, with one checksum per
-    # runner platform. Change them together, taking each checksum from the
-    # release's `SHASUMS256.txt` entry for `mise-v<version>-linux-x64` and
-    # `mise-v<version>-macos-arm64`. A platform without one falls back to the
-    # action's own signature check. Only `main` saves the tool cache, as it
-    # does for the Rust cache below, so no pull request run restores tools that
-    # another run saved.
+    # `version` pins the `mise` binary itself. The action verifies the release it
+    # downloads against the release's signed attestation, or its signed checksums for
+    # a release that predates it, so no checksum is kept here. Renovate moves this
+    # version. Only `main` saves the tool cache, as it does for the
+    # Rust cache below, so no pull request run restores tools that another run saved.
     - name: Install tools with `mise`
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       env:
@@ -77,7 +75,6 @@ runs:
         MISE_DISABLE_TOOLS: sccache
       with:
         version: 2026.11.14
-        sha256: ${{ runner.os == 'Linux' && runner.arch == 'X64' && '6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'ad39dddb61236cc546ecbd0294aa3fc72a5ae7f1f8c7e6dc6fd4211f99eb3b79' || '' }}
         install_args: >-
           prek
           uv

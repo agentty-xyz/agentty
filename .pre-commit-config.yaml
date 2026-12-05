@@ -22,6 +22,14 @@ repos:
         args: ['--maxkb=5120']
         stages: [pre-commit]
 
+  - repo: https://github.com/renovatebot/pre-commit-hooks
+    rev: 45.3.2
+    hooks:
+      # Validates `.github/renovate.json5`, the only file this hook selects here.
+      - id: renovate-config-validator
+        args: [--strict]
+        stages: [pre-commit]
+
   - repo: local
     hooks:
       - id: mdformat

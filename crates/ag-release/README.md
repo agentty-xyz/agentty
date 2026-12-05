@@ -263,9 +263,9 @@ Writes the [release workflow](#release-workflow) to `.github/workflows/release.y
 the workspace root, creating its directories, and prints its path. For each action it
 uses, it keeps the `uses: <action>@<ref> # <version>` pin it finds in the existing file
 and uses its own default pin only for an action the file lacks, so regenerating never
-reverts a Dependabot update. With `--check`, it writes nothing, prints that the file is
-up to date, and fails, naming `ag-release workflow`, when the file is missing or
-differs.
+reverts an update made by a dependency update tool. With `--check`, it writes nothing,
+prints that the file is up to date, and fails, naming `ag-release workflow`, when the
+file is missing or differs.
 
 ## Release Workflow
 
