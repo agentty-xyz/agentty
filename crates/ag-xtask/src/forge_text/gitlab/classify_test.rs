@@ -195,6 +195,7 @@ impl Fixture {
         )]));
         state.rich = Some(Rich {
             before: snapshot(),
+            edited_at: None,
             number: 3,
             result: Some(RichResult {
                 escapes_kept: true,

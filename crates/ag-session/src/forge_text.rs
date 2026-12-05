@@ -112,12 +112,10 @@
 //! - a `Draft:` marker removed from a title, and a `fixup!` or `squash!`
 //!   broken, mark no merge request a draft; raw, GitLab ignores `WIP:` and a
 //!   capital `Fixup!`;
-//!
-//! GitLab does not stop everything yet: it renders a squash or merge commit's
-//! message as Markdown, so a title or a commit message the cleaners keep as
-//! written shows an image, an HTML element, or math there, which the `gaps` of
-//! the corpus list. Breaking that markup changes the text sent on GitHub too,
-//! so both forges must be observed again with it.
+//! - no image, HTML element, or diagram or math fence shows in a title, a
+//!   description, or the squash or merge commit made of them, though GitLab
+//!   renders that commit's message as Markdown; a link and `$x$` math stay as
+//!   written.
 //!
 //! Still to verify against a real forge before its first use:
 //! - that a team mention is broken, which a user's repository cannot show, as

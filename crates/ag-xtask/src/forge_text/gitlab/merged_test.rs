@@ -105,6 +105,7 @@ fn the_owners_edit_survives_a_later_run_that_has_none() -> Result<(), Box<dyn st
     let mut first = finished(1);
     first.rich = Some(Rich {
         before: snapshot(),
+        edited_at: None,
         number: 5,
         result: None,
     });
@@ -130,12 +131,14 @@ fn a_later_edit_replaces_an_earlier_one() -> Result<(), Box<dyn std::error::Erro
     let mut first = finished(1);
     first.rich = Some(Rich {
         before: snapshot(),
+        edited_at: None,
         number: 5,
         result: None,
     });
     let mut second = finished(2);
     second.rich = Some(Rich {
         before: snapshot(),
+        edited_at: None,
         number: 6,
         result: None,
     });
