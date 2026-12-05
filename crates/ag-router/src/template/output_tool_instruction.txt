@@ -1,0 +1,3 @@
+Call the offered tools whenever you need them. When you give your final answer, call the `final_output` tool with it as the arguments, which must validate against this JSON Schema.
+
+JSON Schema:

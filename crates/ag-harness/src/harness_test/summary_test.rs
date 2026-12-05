@@ -209,7 +209,7 @@ impl Model for SummarizingModel {
 /// Returns whether `request` asks for a round summary or a compaction
 /// checkpoint.
 fn is_summary_request(request: &ModelRequest) -> bool {
-    [ROUND_SUMMARY_INSTRUCTIONS, GENERATION_INSTRUCTIONS]
+    [ROUND_SUMMARY_INSTRUCTIONS.as_str(), GENERATION_INSTRUCTIONS]
         .iter()
         .any(|instructions| {
             request.messages().first() == Some(&ModelMessage::System((*instructions).to_string()))

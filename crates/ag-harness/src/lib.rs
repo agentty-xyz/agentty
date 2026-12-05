@@ -219,6 +219,7 @@ mod sqlite_store;
 pub mod store;
 mod summary_model;
 mod telemetry;
+mod template_text;
 pub mod tool;
 mod tool_handler;
 #[cfg(feature = "otel")]

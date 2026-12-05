@@ -1,0 +1,3 @@
+Return only one JSON object. The object must validate against this JSON Schema. Do not include Markdown fences or any other text.
+
+JSON Schema:

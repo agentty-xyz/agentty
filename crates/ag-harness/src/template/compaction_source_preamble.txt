@@ -1,0 +1,1 @@
+Conversation source to summarize, one JSON value per line.

@@ -49,6 +49,7 @@ use crate::round_summary::RoundSummaryJob;
 use crate::run::Usage;
 use crate::sandbox::SandboxWarning;
 use crate::summary_model::SummaryModel;
+use crate::template_text::without_final_newline;
 use crate::tool::{
     ArgumentRepair, Builtin, MAX_TOOL_RESULT_BYTES, MalformedArguments, ReadArguments, ToolCall,
     ToolCallArguments, ToolDefinition, UnknownToolCall,
@@ -73,16 +74,13 @@ use crate::{argument_repair, compaction, context, instruction, output_bound, sch
 pub(crate) const MAX_OUTPUT_CORRECTIONS: usize = 2;
 
 /// Request-only feedback after a response stopped for repeating itself.
-const REPETITIVE_OUTPUT_FEEDBACK: &str = "[harness] Your previous response was stopped because it \
-                                          started repeating the same text. Give your answer once, \
-                                          without filler or repeated lines.";
+const REPETITIVE_OUTPUT_FEEDBACK: &str =
+    without_final_newline(include_str!("template/repetitive_output_feedback.txt"));
 
 /// Request-only feedback after a response that finished with neither an
 /// answer nor a tool call; a second such response in a row fails the turn.
-const EMPTY_RESPONSE_FEEDBACK: &str = "[harness] Your previous response was empty: it had no \
-                                       answer and no tool call. If work remains, continue with a \
-                                       tool call. Otherwise reply now with your final answer in \
-                                       the required output format.";
+const EMPTY_RESPONSE_FEEDBACK: &str =
+    without_final_newline(include_str!("template/empty_response_feedback.txt"));
 
 /// Consecutive tool-call responses in which every call has malformed
 /// arguments that fail a turn; each earlier one is journaled and its calls
@@ -109,22 +107,18 @@ pub(crate) const MAX_OUTPUT_CONTINUATIONS: usize = 2;
 /// Request-only feedback after an answer the provider stopped before it
 /// finished; the cut-off answer itself stays in the turn's history.
 const OUTPUT_CONTINUATION_FEEDBACK: &str =
-    "[harness] Your previous response hit the output limit and was cut off. Do not recap or start \
-     over: continue from where it stopped, and finish in smaller pieces, such as several smaller \
-     tool calls or a shorter answer.";
+    without_final_newline(include_str!("template/output_continuation_feedback.txt"));
 
 /// Request-only feedback after a structured answer the provider stopped
 /// before it finished, which must be whole to validate.
-const STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK: &str =
-    "[harness] Your previous response hit the output limit and was cut off. Do not recap or start \
-     over: do any remaining work in smaller pieces, such as several smaller tool calls, then \
-     reply with one complete, shorter JSON value that matches the output schema.";
+const STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK: &str = without_final_newline(include_str!(
+    "template/structured_output_continuation_feedback.txt"
+));
 
 /// Error that answers each call of a response the provider stopped before
 /// it finished; none of its calls run.
-const TRUNCATED_CALL_FEEDBACK: &str = "Not run: your response hit the output limit before this \
-                                       tool call was complete. Resend it with smaller arguments, \
-                                       such as splitting a large write into several calls.";
+const TRUNCATED_CALL_FEEDBACK: &str =
+    without_final_newline(include_str!("template/truncated_call_feedback.txt"));
 
 /// Status of the error result answering a host tool call that ran but whose
 /// result was too large to send.
@@ -132,9 +126,8 @@ const OUTPUT_TOO_LARGE_STATUS: &str = "output_too_large";
 
 /// Request-only feedback after a summary request that continues the turn,
 /// tools included, was answered with tool calls; the calls never run.
-const SUMMARY_TOOL_CALL_FEEDBACK: &str = "[harness] Those tool calls were not run: this reply \
-                                          must be the summary itself. Do not call any tool; reply \
-                                          with only the JSON summary object requested above.";
+const SUMMARY_TOOL_CALL_FEEDBACK: &str =
+    without_final_newline(include_str!("template/summary_tool_call_feedback.txt"));
 
 /// Shared execution dependencies and the immutable configuration for one turn.
 pub(crate) struct Engine<'a> {
