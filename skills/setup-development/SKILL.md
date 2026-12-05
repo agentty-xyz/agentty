@@ -54,24 +54,42 @@ prerequisites and backend authentication; this skill covers contributor tooling 
 
 ## Changing a Tool Version
 
-Edit the version in `mise.toml`, then run `mise lock` to record its checksums for every
-platform, and commit both files; `mise lock --check` reports a `mise.lock` that no
-longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the platforms
-`mise.lock` covers. Exact pins skip mise's seven-day release age rule, so confirm that a
-new release is at least a week old. CI installs its tools from the same two files, so
-nothing else changes for them; `.pre-commit-config.yaml` pins only the tools its hooks
-install themselves and `mise.toml` does not. The `no-tool-install-outside-mise` ast-grep
-rule fails the `ast-grep` hook, locally and in CI, when a workflow, composite action, or
-hook installs a tool `mise.toml` pins through a setup action, `cargo install`,
-`uv tool install`, a package manager, or a download, or pins its wheel in
-`additional_dependencies`; when `mise.toml` pins another tool, add it to the rule's
-lists. The `mise` binary CI runs is pinned separately, by the `version` and `sha256`
-inputs of the `jdx/mise-action` steps in `.github/actions/setup-rust-prek/action.yml`
-and `.github/workflows/pages.yml`. Move them together, taking the checksums from the
-release's `SHASUMS256.txt` entries for `mise-v<version>-linux-x64` and
-`mise-v<version>-macos-arm64`. If mise reports that it is older than `min_version`, run
-`mise self-update` or upgrade it with your package manager. Rust stays on Rustup and
-`rust-toolchain.toml`; mise does not manage it.
+Renovate proposes the routine updates (see "Automated Updates" below). To change a tool
+by hand, edit the version in `mise.toml`, then run `mise lock` to record its checksums
+for every platform, and commit both files; `mise lock --check` reports a `mise.lock`
+that no longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the
+platforms `mise.lock` covers. Exact pins skip mise's seven-day release age rule, so
+confirm that a new release is at least a week old. CI installs its tools from the same
+two files, so nothing else changes for them; `.pre-commit-config.yaml` pins only the
+tools its hooks install themselves and `mise.toml` does not. The
+`no-tool-install-outside-mise` ast-grep rule fails the `ast-grep` hook, locally and in
+CI, when a workflow, composite action, or hook installs a tool `mise.toml` pins through
+a setup action, `cargo install`, `uv tool install`, a package manager, or a download, or
+pins its wheel in `additional_dependencies`; when `mise.toml` pins another tool, add it
+to the rule's lists. The `mise` binary CI runs is pinned separately, by the `version`
+input of the `jdx/mise-action` steps in `.github/actions/setup-rust-prek/action.yml` and
+`.github/workflows/pages.yml`; the action verifies the release it downloads, so the pin
+needs no checksum. If mise reports that it is older than `min_version`, run
+`mise self-update` or upgrade it with your package manager; raise `min_version` only
+when a newer mise feature is needed. Rust stays on Rustup and `rust-toolchain.toml`;
+mise does not manage it.
+
+## Automated Updates
+
+Renovate, configured in `.github/renovate.json5`, opens grouped pull requests on Mondays
+for the Cargo workspace, GitHub Actions, the hook catalog in `.pre-commit-config.yaml`,
+the pinned nightly in `rust-toolchain.toml`, the tools in `mise.toml` (with `mise.lock`
+for every locked platform), and the `mise` version in the `jdx/mise-action` steps. A
+release must be seven days old first; security fixes skip the schedule and the wait, as
+long as the repository keeps Dependabot alerts enabled. The nightly moves with
+`cargo-semver-checks` and `cargo-public-api` in one pull request, because a release of
+either supports a range of rustdoc JSON formats. Renovate does not touch
+`container/e2e.Containerfile` (its pins carry checksums and the recorded GIF hashes
+depend on them, so a maintainer moves them as `skills/maintain-e2e-image/SKILL.md`
+describes), the E2E image digest in `.github/workflows/e2e.yml`, the runner images, or
+the Node.js versions in the generated release workflow. The `renovate-config-validator`
+hook checks the file; run it with
+`mise exec -- prek run renovate-config-validator --files .github/renovate.json5`.
 
 ## Tooling for Specific Hooks
 

@@ -2,7 +2,7 @@
 # `[workspace.metadata.release]` in the workspace `Cargo.toml` and run
 # `ag-release workflow` again: the `plan` job fails while this file differs
 # from the generated one. Action pins (`uses: <action>@<ref> # <version>`)
-# found here survive regeneration, so Dependabot can update them.
+# found here survive regeneration, so a dependency update tool can update them.
 #
 # Releases the workspace's apps with `ag-release`; see its README for the
 # commands, the plan JSON, and the artifacts.
