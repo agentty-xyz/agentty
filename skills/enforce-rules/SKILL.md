@@ -67,6 +67,9 @@ exception in the check's configuration as that page describes, never at the call
   on the matched node's text. Inspect node kinds with ast-grep's
   `run --debug-query=cst -l rust -p '<snippet>'` mode, using the `ast-grep` version that
   `mise.toml` pins.
+- `ast-grep scan` skips hidden directories unless they are named. A rule for files under
+  `.github/` needs that directory in the `ast-grep` hook's `entry`, and a rule's
+  `ignores` can be checked only by scanning a scratch file.
 - Add `<id>-test.yml` to the matching `lint/rule-tests/shared/` or
   `lint/rule-tests/workspace/` directory with at least one `valid` and one `invalid`
   case covering each branch of the rule; `prek run ast-grep-test --all-files` runs them.
