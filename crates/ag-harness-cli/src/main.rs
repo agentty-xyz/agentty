@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::io::IsTerminal as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use std::{env, io};
 
@@ -32,13 +32,14 @@ use ag_harness::{
     RunError, RunOutcome, RunRequest, Session, ToolSet, TurnRange, TurnRecord, TurnReport, Usage,
     UsageTotals,
 };
-use ag_telemetry::otlp::{OtlpError, OtlpExport, Service};
+use ag_telemetry::otlp::{ExportFailure, FailureReason, OtlpError, OtlpExport, Service, Signal};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
+use tokio::sync::mpsc;
 
 mod login;
 mod serve;
@@ -698,14 +699,15 @@ where
 }
 
 /// Runs the chat inside an optional OTLP trace export. Export failures are
-/// reported as a warning and never change the chat result.
+/// reported as warnings and never change the chat result: one line when a
+/// signal first fails for a reason, and a summary after the final flush.
 async fn execute_with_telemetry<Input, Output>(
     cli: Cli,
     environment: impl FnMut(&str) -> Result<String, env::VarError>,
     input: Input,
     output: Output,
     mode: ChatMode,
-    mut warning_output: impl io::Write,
+    warning_output: impl io::Write,
 ) -> Result<(), CliError>
 where
     Input: AsyncBufRead + Unpin,
@@ -723,22 +725,90 @@ where
         },
     )
     .await?;
-    if let Some(telemetry) = &telemetry {
-        telemetry.install();
-    }
-    let result = execute_chat(cli, environment, input, output, mode, &mut warning_output).await;
-    if let Some(telemetry) = telemetry {
-        let failures = telemetry.failures();
+    let Some(telemetry) = telemetry else {
+        let mut warning_output = warning_output;
+        return execute_chat(cli, environment, input, output, mode, &mut warning_output).await;
+    };
+    telemetry.install();
+    let failures = telemetry.failures();
+    let warning_output = Mutex::new(warning_output);
+    let chat = async {
+        let result = execute_chat(
+            cli,
+            environment,
+            input,
+            output,
+            mode,
+            &mut SharedWriter(&warning_output),
+        )
+        .await;
         telemetry.shutdown().await;
-        if let Some(summary) = failures.summary() {
-            let _ = writeln!(
-                warning_output,
-                "OTLP export failed: {summary}; some traces or metrics may be missing."
-            );
-        }
+
+        result
+    };
+    // The subscription ends once the shutdown recorded its final flush.
+    let (result, ()) = tokio::join!(
+        chat,
+        report_export_failures(failures.subscribe(), SharedWriter(&warning_output))
+    );
+    if let Some(summary) = failures.summary() {
+        let _ = writeln!(
+            SharedWriter(&warning_output),
+            "OTLP export failed: {summary}; some traces or metrics may be missing."
+        );
     }
 
     result
+}
+
+/// Writes one line to `output` for each export failure `failures` delivers,
+/// as it happens: the first of each signal and reason. Returns when the
+/// subscription ends after the export shut down.
+async fn report_export_failures(
+    mut failures: mpsc::Receiver<ExportFailure>,
+    mut output: impl io::Write,
+) {
+    while let Some(failure) = failures.recv().await {
+        let _ = writeln!(
+            output,
+            "{}",
+            export_failure_notice(failure.signal, failure.reason)
+        );
+    }
+}
+
+/// Names the signal, the reason, and what is lost, such as
+/// `Telemetry: logs are not being exported (HTTP 404)`. A partial success
+/// loses only the items the collector rejected, so it says `some`.
+fn export_failure_notice(signal: Signal, reason: FailureReason) -> String {
+    let share = if reason == FailureReason::PartialSuccess {
+        "some "
+    } else {
+        ""
+    };
+
+    format!("Telemetry: {share}{signal} are not being exported ({reason})")
+}
+
+/// Lets the chat and the export failure report write to one warning
+/// output. Each write takes the lock only for its own duration, never
+/// across an await.
+struct SharedWriter<'a, Writer>(&'a Mutex<Writer>);
+
+impl<Writer: io::Write> io::Write for SharedWriter<'_, Writer> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flush()
+    }
 }
 
 fn report_exit(result: Result<(), CliError>, mut error_output: impl io::Write) -> ExitCode {

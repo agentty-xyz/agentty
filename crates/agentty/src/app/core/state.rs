@@ -399,9 +399,27 @@ pub struct App {
     pub(super) tmux_client: Arc<dyn TmuxClient>,
     /// Stores the current auto-update progress state when an update is running.
     pub(crate) update_status: Option<UpdateStatus>,
+    /// OTLP export failures, one per signal and reason, in the order they
+    /// first happened; the status bar shows them as one notice.
+    pub(crate) export_failure_notices:
+        Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
 }
 
 impl App {
+    /// Shows each failure `failures` delivers in the status bar while the
+    /// app runs. The failures reach the event loop like other background
+    /// events; the forwarding task ends when the subscription ends, after
+    /// the export shut down.
+    pub fn show_export_failures(
+        &self,
+        failures: tokio::sync::mpsc::Receiver<ag_telemetry::otlp::ExportFailure>,
+    ) {
+        std::mem::drop(crate::app::task::TaskService::spawn_export_failure_task(
+            &self.services.event_sender(),
+            failures,
+        ));
+    }
+
     /// Configures optional lifecycle telemetry. New apps start with it
     /// disabled. Call this before running the app so background workflows
     /// share the sender.

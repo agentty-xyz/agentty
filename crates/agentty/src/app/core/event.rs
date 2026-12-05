@@ -183,6 +183,10 @@ pub(crate) enum AppEvent {
     ChatGptSignInUpdated { update: ChatGptSignInUpdate },
     /// Indicates progress of the background auto-update.
     UpdateStatusChanged { update_status: UpdateStatus },
+    /// Reports the first OTLP export failure of one signal for one reason.
+    ExportFailed {
+        notice: crate::domain::export_failure_notice::ExportFailureNotice,
+    },
     /// Indicates a session agent/model selection has been persisted.
     SessionModelUpdated {
         session_id: SessionId,
@@ -610,6 +614,9 @@ pub(super) struct AppEventBatch {
     /// Completed listings of what freeing worktree space would delete.
     pub(super) reclaim_offers: Vec<(SessionId, crate::domain::graph_resource::ReclaimOffer)>,
     pub(super) update_status: Option<UpdateStatus>,
+    /// OTLP export failure notices in arrival order.
+    pub(super) export_failure_notices:
+        Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
     project_discovery_completions: Vec<crate::app::project_catalog::ProjectDiscoveryCompletion>,
 }
 
@@ -653,6 +660,7 @@ impl AppEventBatch {
             || !self.platform_task_updates.is_empty()
             || !self.platform_task_turn_ends.is_empty()
             || self.update_status.is_some()
+            || !self.export_failure_notices.is_empty()
             || !self.applied_turns.is_empty()
             || !self.implementer_attempt_successes.is_empty()
             || !self.orchestrator_directive_batches.is_empty()
@@ -841,6 +849,7 @@ impl AppEventBatch {
                 session_id,
             } => self.collect_diff_preview_loaded(path, request_id, result, session_id),
             AppEvent::SessionTranscriptLoaded(load) => self.transcript_loads.push(load),
+            AppEvent::ExportFailed { notice } => self.export_failure_notices.push(notice),
             AppEvent::SessionDiffLoaded {
                 request_id,
                 result,
@@ -2093,6 +2102,11 @@ impl App {
             event_batch.latest_available_version_update.as_ref(),
             event_batch.update_status.take(),
         );
+        for notice in std::mem::take(&mut event_batch.export_failure_notices) {
+            if !self.export_failure_notices.contains(&notice) {
+                self.export_failure_notices.push(notice);
+            }
+        }
     }
 
     /// Applies one project's git status to that project's context and its

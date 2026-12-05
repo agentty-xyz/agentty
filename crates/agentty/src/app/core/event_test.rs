@@ -3,11 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_forge::{
     ReviewComment, ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread,
 };
 use ag_session::test_support as model_fixture;
+use ag_telemetry::otlp::{FailureReason, OtlpExport, Service, Signal};
 use app::review::{
     FocusedReviewPersistence, FocusedReviewPersistenceRetry, ReviewUpdate, apply_review_updates,
 };
@@ -19,6 +21,7 @@ use crate::app::branch_publish::BranchPublishTaskFailure;
 use crate::app::session::TurnAppliedState;
 use crate::app::session_state::SessionGitStatus;
 use crate::app::sync::ProjectSyncContext;
+use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::session::{PublishBranchAction, SessionId};
 use crate::infra::db::DbError;
 use crate::presentation::app_mode::{
@@ -146,6 +149,79 @@ async fn rebased_session_enters_review_only_without_ready_review_cache() {
     // Assert
     assert_eq!(without_cache, HashSet::from([id]));
     assert!(with_ready_cache.is_empty());
+}
+
+#[tokio::test]
+async fn export_failures_reach_the_status_bar_once_per_signal_and_reason() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    let logs = ExportFailureNotice {
+        reason: FailureReason::HttpStatus(404),
+        signal: Signal::Logs,
+    };
+    let traces = ExportFailureNotice {
+        reason: FailureReason::Timeout,
+        signal: Signal::Traces,
+    };
+    for notice in [logs, traces, logs] {
+        app.services
+            .event_sender()
+            .send(AppEvent::ExportFailed { notice })
+            .expect("event channel open");
+    }
+
+    // Act
+    app.apply_app_events(AppEvent::ExportFailed { notice: logs })
+        .await;
+
+    // Assert
+    assert_eq!(app.export_failure_notices, [logs, traces]);
+    assert_eq!(app.view_snapshot().export_failure_notices, [logs, traces]);
+}
+
+#[tokio::test]
+async fn shown_export_failures_arrive_as_app_events_until_the_export_shuts_down() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    let collector = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(404))
+        .mount(&collector)
+        .await;
+    let export = OtlpExport::start_with_events(
+        Some(&format!("{}/v1/traces", collector.uri())),
+        Service {
+            name: "agentty-test",
+            user_id: None,
+            version: "0.0.0",
+        },
+    )
+    .await
+    .expect("export starts")
+    .expect("endpoint given");
+    app.show_export_failures(export.failures().subscribe());
+    export
+        .event_log()
+        .expect("event log")
+        .emit("agentty_launch", &[]);
+
+    let expected = ExportFailureNotice {
+        reason: FailureReason::HttpStatus(404),
+        signal: Signal::Logs,
+    };
+
+    // Act
+    export.shutdown().await;
+    let shown = tokio::time::timeout(Duration::from_secs(5), async {
+        while !app.export_failure_notices.contains(&expected) {
+            let event = app.next_runtime_event().await;
+            app.apply_runtime_event(event).await;
+        }
+    })
+    .await;
+
+    // Assert
+    assert!(shown.is_ok(), "{:?}", app.export_failure_notices);
 }
 
 #[tokio::test]

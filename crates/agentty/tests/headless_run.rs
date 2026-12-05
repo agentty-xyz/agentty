@@ -286,6 +286,16 @@ fn summary(path: &Path) -> TestResult<Value> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// Returns the lines of a run's standard output without its `… ` progress
+/// lines.
+fn transcript_lines(stdout: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter(|line| !line.starts_with("… "))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Scripts a first turn that reads a missing file and writes notes in one
 /// response, then answers, and a follow-up turn that answers again.
 async fn notes_provider() -> MockServer {
@@ -1375,6 +1385,68 @@ async fn a_run_whose_every_response_reports_usage_has_a_complete_cost() -> TestR
         turn_cost * 2,
         "{summary}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn failing_exports_are_reported_on_standard_error_and_leave_standard_output_unchanged()
+-> TestResult {
+    // Arrange
+    let server = provider().await;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&collector)
+        .await;
+    let traces = format!("{}/v1/traces", collector.uri());
+
+    // Act
+    let healthy = Fixture::new()?.run(&server, &["--prompt", "Hello"]).await?;
+    let failing = Fixture::new()?
+        .run(&server, &["--prompt", "Hello", "--otlp-endpoint", &traces])
+        .await?;
+
+    // Assert
+    let stderr = String::from_utf8_lossy(&failing.stderr);
+    assert_eq!(healthy.status.code(), Some(0));
+    assert_eq!(failing.status.code(), Some(0), "{stderr}");
+    let failing_stdout = String::from_utf8_lossy(&failing.stdout);
+    assert!(failing_stdout.contains("> Hello\n"));
+    assert!(!failing_stdout.contains("Telemetry: "), "{failing_stdout}");
+    assert!(!failing_stdout.contains("OTLP"), "{failing_stdout}");
+    // A run writes a progress line only when its poll sees the line change,
+    // so how many it writes, such as a short `Waiting for <model>`, depends
+    // on timing; the transcript is what must stay the same.
+    assert_eq!(
+        transcript_lines(&failing.stdout),
+        transcript_lines(&healthy.stdout),
+        "{failing_stdout}"
+    );
+    let notices = stderr
+        .lines()
+        .filter(|line| line.starts_with("Telemetry: "))
+        .collect::<Vec<_>>();
+    for signal in ["logs", "metrics", "traces"] {
+        let notice = format!("Telemetry: {signal} are not being exported (HTTP 404)");
+        assert_eq!(
+            notices.iter().filter(|line| **line == notice).count(),
+            1,
+            "{stderr}"
+        );
+    }
+    let summary = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("OTLP export failed: "))
+        .and_then(|line| line.split_once("; "))
+        .map(|(failures, _)| failures)
+        .ok_or_else(|| format!("no summary: {stderr}"))?;
+    let summarized = summary
+        .split(", ")
+        .filter(|failure| !failure.starts_with("other SDK warnings"))
+        .count();
+    assert_eq!(notices.len(), summarized, "{stderr}");
+    assert!(!stderr.contains(&collector.uri()), "{stderr}");
 
     Ok(())
 }

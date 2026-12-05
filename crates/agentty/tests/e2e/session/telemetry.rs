@@ -53,6 +53,60 @@ async fn project_sync_assistance_excludes_tool_content_by_default()
     run_sync_assistance_scenario(false).await
 }
 
+/// Status-bar notice of a signal whose collector rejects every export.
+const LOGS_NOT_EXPORTED: &str = "Telemetry: logs are not being exported (HTTP 404)";
+
+#[tokio::test]
+async fn rejected_log_export_shows_a_status_bar_notice() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: the collector accepts traces and metrics and answers 404 for
+    // logs, which carry the launch event exported in the first batch.
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/logs"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&collector)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let endpoint = format!("{}/v1/traces", collector.uri());
+
+    // Act
+    FeatureTest::new("telemetry_export_failure_notice")
+        .with_terminal_size(120, 24)
+        .args(["--otlp-endpoint".to_string(), endpoint])
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text(LOGS_NOT_EXPORTED, 15_000)
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .wait_for_stable_frame(300, 5000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    // Shown once, in the status bar, without the endpoint.
+                    let status_bar = Region::top_row(frame.cols());
+                    assertion::assert_text_in_region(frame, LOGS_NOT_EXPORTED, &status_bar);
+                    assertion::assert_match_count(frame, "Telemetry:", 1);
+                    assertion::assert_not_visible(frame, "127.0.0.1");
+                })
+            },
+        )
+        .await?;
+
+    // Assert
+    let requests = collector.received_requests().await.unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.url.path() == "/v1/logs")
+    );
+
+    Ok(())
+}
+
 async fn run_sync_assistance_scenario(capture: bool) -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let (server, exported, _events) = trace_receiver().await;

@@ -1,10 +1,12 @@
 //! Status bar version, update, project sync, project name, and help-hint
 //! rendering unit tests.
 
+use ag_telemetry::otlp::{FailureReason, Signal};
 use ratatui::style::Modifier;
 
 use super::{StatusBar, centered_label_area};
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
+use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::theme::ColorTheme;
 use crate::ui::{Component, style};
 
@@ -47,6 +49,113 @@ fn test_status_bar_new_stores_versions() {
         status_bar.latest_available_version,
         latest_available_version
     );
+}
+
+/// Renders `status_bar` into one row of `width` columns and returns its text.
+fn render_row(status_bar: &StatusBar, width: u16) -> String {
+    let _theme_scope = style::scoped_active_theme(ColorTheme::Current);
+    let backend = ratatui::backend::TestBackend::new(width, 1);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            Component::render(status_bar, frame, area);
+        })
+        .expect("failed to draw");
+
+    buffer_text(&terminal)
+}
+
+/// Returns one connection failure for each signal, as a wrong collector host
+/// or port produces.
+fn connection_failures() -> Vec<ExportFailureNotice> {
+    [Signal::Logs, Signal::Metrics, Signal::Traces]
+        .map(|signal| ExportFailureNotice {
+            reason: FailureReason::Connection,
+            signal,
+        })
+        .to_vec()
+}
+
+#[test]
+fn test_status_bar_render_groups_export_failures_into_one_notice_beside_the_help_hint() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .project_name(Some("agentty".to_string()))
+        .export_failure_notices(connection_failures());
+
+    // Act
+    let text = render_row(&status_bar, 120);
+
+    // Assert
+    assert!(
+        text.starts_with(
+            " Agentty v0.1.12 | Telemetry: logs, metrics, traces are not being exported \
+             (connection failed)"
+        ),
+        "{text}"
+    );
+    assert_eq!(text.matches("Telemetry:").count(), 1, "{text}");
+    assert!(text.ends_with("?: help "), "{text}");
+}
+
+#[test]
+fn test_status_bar_render_shortens_export_failures_to_keep_the_help_hint_beside_an_update() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .latest_available_version(Some("v0.1.13".to_string()))
+        .export_failure_notices(connection_failures());
+
+    // Act
+    let text = render_row(&status_bar, 120);
+
+    // Assert
+    assert!(
+        text.starts_with(
+            " Agentty v0.1.12 | v0.1.13 available — rerun your original install command | \
+             Telemetry: 3 export failures "
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with("?: help "), "{text}");
+}
+
+#[test]
+fn test_status_bar_render_shows_export_failures_as_one_warning() {
+    // Arrange
+    let _theme_scope = style::scoped_active_theme(ColorTheme::Current);
+    let backend = ratatui::backend::TestBackend::new(160, 1);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    let status_bar = StatusBar::new("v0.1.12".to_string()).export_failure_notices(vec![
+        ExportFailureNotice {
+            reason: FailureReason::HttpStatus(404),
+            signal: Signal::Logs,
+        },
+        ExportFailureNotice {
+            reason: FailureReason::Timeout,
+            signal: Signal::Traces,
+        },
+    ]);
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            Component::render(&status_bar, frame, area);
+        })
+        .expect("failed to draw");
+
+    // Assert
+    let text = buffer_text(&terminal);
+    let notice = "Telemetry: logs (HTTP 404), traces (timeout) are not being exported";
+    assert!(
+        text.contains(&format!("Agentty v0.1.12 | {notice}")),
+        "{text}"
+    );
+    let notice_column = text.find(notice).expect("notice rendered");
+    let cell = &terminal.backend().buffer().content()[notice_column];
+    assert_eq!(cell.fg, style::palette::warning());
+    assert!(cell.modifier.contains(Modifier::BOLD));
 }
 
 #[test]
