@@ -65,8 +65,8 @@ exception in the check's configuration as that page describes, never at the call
   rules ignore `"**/*_test.rs"` and `"**/*_test/**"`.
 - Match tree-sitter node kinds (`kind`, `has`, `inside`, `follows`) and use `regex` only
   on the matched node's text. Inspect node kinds with ast-grep's
-  `run --debug-query=cst -l rust -p '<snippet>'` mode, using the `ast-grep-cli` version
-  that `.pre-commit-config.yaml` pins.
+  `run --debug-query=cst -l rust -p '<snippet>'` mode, using the `ast-grep` version that
+  `mise.toml` pins.
 - Add `<id>-test.yml` to the matching `lint/rule-tests/shared/` or
   `lint/rule-tests/workspace/` directory with at least one `valid` and one `invalid`
   case covering each branch of the rule; `prek run ast-grep-test --all-files` runs them.

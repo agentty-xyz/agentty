@@ -8,7 +8,9 @@ description: Choose and run the prek checks that cover a change, from formatters
 Use this skill for every change: while iterating, before handoff, and when a CI hook
 fails. Root `AGENTS.md` decides which gates are required; this skill says how to run
 them. Invoke each check's definition through `prek`; do not copy hook implementations
-into ad hoc commands.
+into ad hoc commands. Hooks that run a tool `mise.toml` pins take it through `PATH`: run
+`prek` in a shell where mise is activated or as `mise exec -- prek run ...`, and run
+`mise install` when a hook reports a missing tool.
 
 ## Iterate
 

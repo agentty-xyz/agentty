@@ -11,6 +11,24 @@ recording uses the pinned image through
 platforms into one manifest, run affected focused feature tests against the native
 candidate for each available architecture, then push `latest`.
 
+## Where the Versions Come From
+
+`cargo-nextest` and `prek` are not pinned in the Containerfile. It installs `mise` (its
+own version and checksums are `ARG`s there) and runs `mise install --locked` for those
+two tools from the repository's `mise.toml` and `mise.lock`, so the lock supplies their
+versions, URLs, and checksums for each platform. To change one, edit `mise.toml`, run
+`mise lock`, and publish a new image; the Containerfile's `ARG`s stay as they are. Raise
+the `mise` `ARG`s only with a release that satisfies `min_version` in `mise.toml`: take
+the checksums from the release's `SHASUMS256.txt`. `rustup`, `ttyd`, `vhs`, and the
+nightly stay pinned in the Containerfile because `mise.toml` does not pin them.
+
+The build context is the repository root, not `container/`, so the Containerfile can
+copy `mise.toml` and `mise.lock`; `.containerignore` leaves only those two files in the
+context. Every `podman build` of the Containerfile passes `.` as the context. A change
+to either file invalidates the copied layer, so the next build installs the new pins;
+the pinned digest in `.github/workflows/e2e.yml` keeps running the published image until
+a publication moves it.
+
 ## Publish Through the Workflow
 
 Prefer the manual **Publish E2E Image** workflow in
@@ -52,7 +70,7 @@ podman build --jobs 2 \
   --platform linux/amd64,linux/arm64 \
   --manifest "${e2e_repository}:latest" \
   --file container/e2e.Containerfile \
-  container
+  .
 
 podman manifest push --all \
   --digestfile "${e2e_digest_file}" \

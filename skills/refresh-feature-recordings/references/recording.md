@@ -2,13 +2,13 @@
 
 Committed hash sidecars must come from the same pinned container definition that CI
 uses. `container/e2e.Containerfile` supports `linux/amd64` and `linux/arm64`, with
-architecture-specific checksums for the Rust installer, `prek`, `cargo-nextest`, `vhs`,
-and `ttyd`, plus the full recording stack (Chromium, `ffmpeg`, JetBrains Mono).
-Presubmit, postsubmit, and release checks call `.github/workflows/e2e.yml`, which runs
-the `test-agentty-e2e` hook directly in the digest-pinned GHCR image index, selecting
-its `linux/amd64` variant explicitly. The same index contains a native `linux/arm64`
-variant for recording on ARM64 hosts. The host needs only a running Podman environment,
-not a local Chrome or VHS.
+architecture-specific checksums for the Rust installer, `mise`, `vhs`, and `ttyd`
+(`prek` and `cargo-nextest` come from `mise.lock`), plus the full recording stack
+(Chromium, `ffmpeg`, JetBrains Mono). Presubmit, postsubmit, and release checks call
+`.github/workflows/e2e.yml`, which runs the `test-agentty-e2e` hook directly in the
+digest-pinned GHCR image index, selecting its `linux/amd64` variant explicitly. The same
+index contains a native `linux/arm64` variant for recording on ARM64 hosts. The host
+needs only a running Podman environment, not a local Chrome or VHS.
 
 The canonical feature preset records at 1600×800 with an 18-point font, matching the
 site poster dimensions and avoiding the excessive VHS and FFmpeg memory use of larger
