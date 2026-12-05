@@ -1,6 +1,6 @@
 //! Status-bar warning for OTLP signals that a launch never exports.
 
-use ag_telemetry::otlp::{ExportRoutes, Signal};
+use ag_telemetry::otlp::{ExportRoutes, Signal, signal_list};
 
 /// Signals the `--otlp-endpoint` traces URL cannot route, shown as a warning
 /// for the whole launch.
@@ -29,30 +29,21 @@ impl ExportRouteNotice {
         })
     }
 
-    /// Returns the full line, such as `Telemetry: logs, metrics are not
+    /// Returns the full line, such as `Telemetry: logs and metrics are not
     /// being exported (endpoint must end in /v1/traces)`, worded like the
-    /// export failure notices.
+    /// export failure notices and listing signals like the startup line.
     pub fn text(&self) -> String {
         format!(
             "Telemetry: {} are not being exported (endpoint must end in /v1/traces)",
-            signal_names(&self.unexported)
+            signal_list(&self.unexported)
         )
     }
 
     /// Returns the short line, such as `Telemetry: traces only`, used when
     /// the full line does not fit.
     pub fn short_text(&self) -> String {
-        format!("Telemetry: {} only", signal_names(&self.exported))
+        format!("Telemetry: {} only", signal_list(&self.exported))
     }
-}
-
-/// Joins `signals` with commas, in the given order.
-fn signal_names(signals: &[Signal]) -> String {
-    signals
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 #[cfg(test)]

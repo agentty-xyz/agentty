@@ -1349,9 +1349,10 @@ Telemetry: exporting traces only to https://collector.example/otlp; logs and met
 The line shows only the scheme, host, port, and path, never a query string or header.
 The terminal UI shows nothing when every signal is exported; otherwise its status bar
 warns for the whole launch, such as
-`Telemetry: logs, metrics are not being exported (endpoint must end in /v1/traces)`,
-shortened to `Telemetry: traces only` when it does not fit. A signal that is never
-exported records no export failure.
+`Telemetry: logs and metrics are not being exported (endpoint must end in /v1/traces)`,
+shortened to `Telemetry: traces only` when it does not fit and dropped before an export
+failure notice or the help hint. A signal that is never exported records no export
+failure.
 
 ### Export Failures
 

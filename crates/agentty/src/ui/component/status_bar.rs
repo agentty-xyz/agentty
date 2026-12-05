@@ -21,11 +21,6 @@ const MIN_TRUNCATED_PROJECT_NAME_WIDTH: usize = 4;
 
 /// Text between the version and each status notice.
 const NOTICE_SEPARATOR: &str = " | ";
-
-/// Builds one telemetry warning, if any, from the columns earlier notices use
-/// and the columns available before the help hint.
-type TelemetryNotice = fn(&StatusBar, usize, usize) -> Option<String>;
-
 /// Top status bar showing current version, update progress, availability, the
 /// centered active project name, and a right-aligned `?: help` hint.
 ///
@@ -137,26 +132,26 @@ impl StatusBar {
             return None;
         }
 
-        Some(fitted_notice(
+        fitted_notice(
             export_failure_notice::grouped_text(&self.export_failure_notices),
             export_failure_notice::short_text(self.export_failure_notices.len()),
             used_width,
             available_width,
-        ))
+        )
     }
 
     /// Builds the warning for signals the OTLP endpoint cannot route, or
-    /// `None` when every signal is exported; it shortens like
-    /// [`Self::export_failure_text`].
+    /// `None` when every signal is exported or neither form fits; it
+    /// shortens like [`Self::export_failure_text`].
     fn export_route_text(&self, used_width: usize, available_width: usize) -> Option<String> {
         let notice = self.export_route_notice.as_ref()?;
 
-        Some(fitted_notice(
+        fitted_notice(
             notice.text(),
             notice.short_text(),
             used_width,
             available_width,
-        ))
+        )
     }
 
     /// Builds the highest-priority project-sync status text and color.
@@ -285,23 +280,23 @@ impl Component for StatusBar {
         }
 
         let help_hint = help_hint_line();
-        let notice_width = usize::from(area.width).saturating_sub(help_hint.width());
-        let telemetry_notices: [TelemetryNotice; 2] =
-            [Self::export_route_text, Self::export_failure_text];
-        for telemetry_notice in telemetry_notices {
-            if let Some(text) = telemetry_notice(
-                self,
-                version_spans.iter().map(Span::width).sum(),
-                notice_width,
-            ) {
-                version_spans.push(Span::raw(NOTICE_SEPARATOR));
-                version_spans.push(Span::styled(
-                    text,
-                    Style::default()
-                        .fg(style::palette::warning())
-                        .add_modifier(Modifier::BOLD),
-                ));
-            }
+        let available_width = usize::from(area.width).saturating_sub(help_hint.width());
+        let used_width = version_spans.iter().map(Span::width).sum();
+        // The live failure notice claims its space first; the permanent route
+        // warning, shown before it, takes what is left or is dropped.
+        let failure = self.export_failure_text(used_width, available_width);
+        let route = self.export_route_text(
+            used_width.saturating_add(failure.as_deref().map_or(0, notice_width)),
+            available_width,
+        );
+        for text in [route, failure].into_iter().flatten() {
+            version_spans.push(Span::raw(NOTICE_SEPARATOR));
+            version_spans.push(Span::styled(
+                text,
+                Style::default()
+                    .fg(style::palette::warning())
+                    .add_modifier(Modifier::BOLD),
+            ));
         }
 
         let bar_style = Style::default()
@@ -340,17 +335,24 @@ fn help_hint_line() -> Line<'static> {
 }
 
 /// Returns `full` when it fits after `used_width` columns of earlier notices
-/// within `available_width`, which leaves room for the help hint, and
-/// `short` otherwise.
-fn fitted_notice(full: String, short: String, used_width: usize, available_width: usize) -> String {
-    let full_width = used_width
-        .saturating_add(Line::raw(NOTICE_SEPARATOR).width())
-        .saturating_add(Line::raw(full.as_str()).width());
-    if full_width <= available_width {
-        return full;
-    }
+/// within `available_width`, which leaves room for the help hint, `short`
+/// when only it fits, and `None` when neither fits.
+fn fitted_notice(
+    full: String,
+    short: String,
+    used_width: usize,
+    available_width: usize,
+) -> Option<String> {
+    [full, short]
+        .into_iter()
+        .find(|text| notice_width(text) <= available_width.saturating_sub(used_width))
+}
 
-    short
+/// Returns the columns `text` takes as a notice, with its separator.
+fn notice_width(text: &str) -> usize {
+    Line::raw(NOTICE_SEPARATOR)
+        .width()
+        .saturating_add(Line::raw(text).width())
 }
 
 /// Returns the column offset and width for a label centered across

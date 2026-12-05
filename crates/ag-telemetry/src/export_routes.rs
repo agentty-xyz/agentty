@@ -101,8 +101,10 @@ pub(crate) fn traces_prefix(traces: &Url) -> Option<&str> {
     traces.path().strip_suffix(TRACES_SUFFIX)
 }
 
-/// Joins `signals` as prose, such as `traces, metrics and logs`.
-fn signal_list(signals: &[Signal]) -> String {
+/// Joins `signals` as prose in the given order, such as `traces, metrics and
+/// logs`, as the [`ExportRoutes`] text does, so hosts can word their own
+/// notices the same way.
+pub fn signal_list(signals: &[Signal]) -> String {
     let names = signals.iter().map(ToString::to_string).collect::<Vec<_>>();
     match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),

@@ -154,7 +154,7 @@ fn test_status_bar_render_warns_about_unexported_signals_before_export_failures(
     // Assert
     let text = buffer_text(&terminal);
     let notice =
-        "Telemetry: logs, metrics are not being exported (endpoint must end in /v1/traces)";
+        "Telemetry: logs and metrics are not being exported (endpoint must end in /v1/traces)";
     assert!(
         text.starts_with(&format!(
             " Agentty v0.1.12 | {notice} | Telemetry: traces are not being exported (timeout)"
@@ -165,6 +165,36 @@ fn test_status_bar_render_warns_about_unexported_signals_before_export_failures(
     let cell = &terminal.backend().buffer().content()[notice_column];
     assert_eq!(cell.fg, style::palette::warning());
     assert!(cell.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn test_status_bar_render_drops_the_route_warning_before_a_failure_or_the_help_hint() {
+    // Arrange
+    let update = " Agentty v0.1.12 | v0.1.13 available — rerun your original install command";
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .latest_available_version(Some("v0.1.13".to_string()))
+        .export_route_notice(Some(traces_only()))
+        .export_failure_notices(vec![ExportFailureNotice {
+            reason: FailureReason::Timeout,
+            signal: Signal::Traces,
+        }]);
+    let failure = "Telemetry: traces are not being exported (timeout)";
+    let widths = [
+        (
+            170,
+            format!("{update} | Telemetry: traces only | {failure} "),
+        ),
+        (140, format!("{update} | {failure} ")),
+        (120, format!("{update} | Telemetry: 1 export failure ")),
+        (90, format!("{update} ")),
+    ];
+
+    // Act / Assert
+    for (width, expected) in widths {
+        let text = render_row(&status_bar, width);
+        assert!(text.starts_with(&expected), "{width}: {text}");
+        assert!(text.ends_with("?: help "), "{width}: {text}");
+    }
 }
 
 #[test]

@@ -37,7 +37,7 @@ use tracing_subscriber::{Layer, Registry};
 use url::Url;
 
 pub use crate::export_failure::{ExportFailure, ExportFailures, FailureReason, Signal};
-pub use crate::export_routes::ExportRoutes;
+pub use crate::export_routes::{ExportRoutes, signal_list};
 
 /// Resource identity attached to every exported span and event.
 #[derive(Clone, Debug)]

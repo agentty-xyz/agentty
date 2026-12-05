@@ -40,7 +40,7 @@ async fn another_traces_path_warns_that_logs_and_metrics_are_not_exported() {
     // Assert
     assert_eq!(
         notice.text(),
-        "Telemetry: logs, metrics are not being exported (endpoint must end in /v1/traces)"
+        "Telemetry: logs and metrics are not being exported (endpoint must end in /v1/traces)"
     );
     assert_eq!(notice.short_text(), "Telemetry: traces only");
 }
