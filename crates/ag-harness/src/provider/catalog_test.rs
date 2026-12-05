@@ -12,7 +12,7 @@ use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
     ModelProviderParseError, anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen,
 };
-use crate::catalog::{Capabilities, ModelId, PricingSource};
+use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
 use crate::input::TurnInput;
 use crate::model::{
@@ -59,6 +59,8 @@ fn catalog_exposes_every_provider_and_known_model() {
     assert_eq!(
         ModelProvider::ChatGpt.known_models(),
         &[
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
             "gpt-6.1-sol",
             "gpt-6.1-terra",
             "gpt-6-astra",
@@ -91,6 +93,8 @@ fn catalog_exposes_every_provider_and_known_model() {
     assert_eq!(
         ModelProvider::OpenAi.known_models(),
         &[
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
             "gpt-6.1-sol",
             "gpt-6-astra",
             "gpt-6-luna",
@@ -363,6 +367,7 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
         premium,
         [
             "kimi-k3",
+            "gpt-6.2-astra",
             "gpt-6-astra",
             "claude-fable-5-2",
             "claude-opus-5-5"
@@ -486,6 +491,8 @@ fn chatgpt_models_are_plan_billed_and_profiled() {
     assert_eq!(
         windows,
         [
+            Some(500_000),
+            Some(272_000),
             Some(500_000),
             Some(500_000),
             Some(272_000),
@@ -971,6 +978,24 @@ fn configuration_rejects_an_empty_model() {
 }
 
 #[test]
+fn every_per_token_price_is_built_in() {
+    // Arrange
+    let cataloged = cataloged_models();
+
+    // Act
+    let priced = cataloged
+        .iter()
+        .filter_map(|(provider, model)| Some((*model, provider.pricing(model)?)))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_ne!(priced, []);
+    for (model, pricing) in priced {
+        assert_eq!(pricing.source(), PricingSource::BuiltIn, "{model}");
+    }
+}
+
+#[test]
 fn every_per_token_model_has_sane_built_in_pricing() {
     // Arrange
     let cataloged = cataloged_models();
@@ -978,15 +1003,13 @@ fn every_per_token_model_has_sane_built_in_pricing() {
     // Act
     let priced = cataloged
         .iter()
-        // Claude models carry separate cache prices, checked on their own.
+        // Claude and long-context prices are checked on their own.
         .filter(|(provider, _)| *provider != ModelProvider::Anthropic)
         .filter_map(|(provider, model)| Some((*provider, *model, provider.pricing(model)?)))
+        .filter(|(_, _, pricing)| pricing.for_prompt(u64::MAX) == *pricing)
         .collect::<Vec<_>>();
 
     // Assert
-    for (_, model, pricing) in &priced {
-        assert_eq!(pricing.source(), PricingSource::BuiltIn, "{model}");
-    }
     // Input, output, cache-read, and cache-write prices. Without a
     // published price, cache reads and writes bill at the input price.
     assert_eq!(
@@ -1377,6 +1400,51 @@ fn haiku_bills_five_times_its_prices_above_a_100k_token_prompt() {
         .pricing(anthropic::CLAUDE_SONNET_5_5)
         .expect("Sonnet is priced");
     assert_eq!(sonnet.for_prompt(900_000), sonnet);
+}
+
+#[test]
+fn gpt_6_2_models_bill_long_context_prices_above_a_272k_token_prompt() {
+    // Arrange
+    let models = [
+        (
+            openai::GPT_6_2_SOL,
+            [2_000_000, 10_000_000, 100_000, 2_500_000],
+            [4_000_000, 15_000_000, 200_000, 5_000_000],
+        ),
+        (
+            openai::GPT_6_2_ASTRA,
+            [8_000_000, 40_000_000, 400_000, 10_000_000],
+            [16_000_000, 60_000_000, 800_000, 20_000_000],
+        ),
+    ];
+    let prices = |pricing: Pricing| {
+        [
+            pricing.input_per_mtok_micro_usd(),
+            pricing.output_per_mtok_micro_usd(),
+            pricing.cache_read_per_mtok_micro_usd(),
+            pricing.cache_write_per_mtok_micro_usd(),
+        ]
+    };
+
+    for (model, short_prices, long_prices) in models {
+        // Act
+        let pricing = ModelProvider::OpenAi
+            .pricing(model)
+            .expect("GPT-6.2 models are priced");
+        let short = pricing.for_prompt(272_000);
+        let long = pricing.for_prompt(272_001);
+
+        // Assert
+        assert_eq!(pricing.source(), PricingSource::BuiltIn, "{model}");
+        assert_eq!(prices(short), short_prices, "{model}");
+        assert_eq!(prices(long), long_prices, "{model}");
+        assert_eq!(long.source(), PricingSource::BuiltIn, "{model}");
+    }
+    // Earlier OpenAI models bill one price at any prompt length.
+    let gpt_6_1_sol = ModelProvider::OpenAi
+        .pricing(openai::GPT_6_1_SOL)
+        .expect("GPT-6.1 Sol is priced");
+    assert_eq!(gpt_6_1_sol.for_prompt(900_000), gpt_6_1_sol);
 }
 
 #[test]

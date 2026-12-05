@@ -7,7 +7,14 @@ pub(crate) const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 pub(crate) const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
 pub(crate) const OPENAI_BASE_URL_ENV: &str = "OPENAI_BASE_URL";
 
-/// GPT-6.1 Sol, the general-purpose model `OpenAI` recommends for Codex.
+/// GPT-6.2 Sol, the general-purpose model `OpenAI` recommends for everyday
+/// coding in Codex.
+pub const GPT_6_2_SOL: &str = "gpt-6.2-sol";
+
+/// GPT-6.2 Astra, the model `OpenAI` recommends for demanding work in Codex.
+pub const GPT_6_2_ASTRA: &str = "gpt-6.2-astra";
+
+/// GPT-6.1 Sol, the general-purpose model before GPT-6.2 Sol.
 pub const GPT_6_1_SOL: &str = "gpt-6.1-sol";
 
 /// GPT-6 Astra, `OpenAI`'s most capable model.
@@ -62,7 +69,9 @@ pub struct OpenAiConfig {
 /// `None` for a model this catalog does not list.
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
     match model {
-        GPT_6_1_SOL | GPT_6_ASTRA | GPT_6_LUNA | GPT_5_6_TERRA => Some(GPT_6_FAMILY),
+        GPT_6_2_SOL | GPT_6_2_ASTRA | GPT_6_1_SOL | GPT_6_ASTRA | GPT_6_LUNA | GPT_5_6_TERRA => {
+            Some(GPT_6_FAMILY)
+        }
         GPT_5_3_CODEX => Some(GPT_5_3_CODEX_PROFILE),
         _ => None,
     }

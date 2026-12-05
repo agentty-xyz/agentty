@@ -177,7 +177,14 @@ fn openai_compatible_sends_only_portable_fields() {
 #[test]
 fn openai_maps_max_effort_by_model_family() {
     // Arrange
-    let current = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra"];
+    let current = [
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-luna",
+        "gpt-5.6-terra",
+    ];
     let earlier = ["gpt-5.3-codex", "gpt-5.5"];
 
     // Act / Assert

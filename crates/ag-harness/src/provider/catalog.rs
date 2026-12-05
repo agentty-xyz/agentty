@@ -89,6 +89,8 @@ impl ModelProvider {
                 anthropic::CLAUDE_HAIKU_5_5,
             ],
             Self::ChatGpt => &[
+                chatgpt::CHATGPT_GPT_6_2_SOL,
+                chatgpt::CHATGPT_GPT_6_2_ASTRA,
                 chatgpt::CHATGPT_GPT_6_1_SOL,
                 chatgpt::CHATGPT_GPT_6_1_TERRA,
                 chatgpt::CHATGPT_GPT_6_ASTRA,
@@ -101,6 +103,8 @@ impl ModelProvider {
             Self::Kimi => &[kimi::KIMI_K3, kimi::KIMI_K2_6],
             Self::Muse => &[muse::MUSE_SPARK_1_3, muse::MUSE_SPARK_1_3_CONTRIBUTOR],
             Self::OpenAi => &[
+                openai::GPT_6_2_SOL,
+                openai::GPT_6_2_ASTRA,
                 openai::GPT_6_1_SOL,
                 openai::GPT_6_ASTRA,
                 openai::GPT_6_LUNA,
@@ -890,7 +894,8 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// input and output tokens at the lowest input tier, are as published on
 /// 2026-11-23 by Meta's Model API pricing, Alibaba Cloud Model Studio's
 /// international (Singapore) pricing and context cache billing, Moonshot
-/// AI's Kimi pricing, and `OpenAI`'s API pricing, and on 2026-11-21 by
+/// AI's Kimi pricing, and `OpenAI`'s API pricing, on 2026-12-05 by
+/// `OpenAI`'s API pricing for the GPT-6.2 models, and on 2026-11-21 by
 /// Anthropic's API pricing.
 ///
 /// Cached input bills at each provider's published cache-hit price.
@@ -905,8 +910,9 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// input therefore falls back to the input price.
 ///
 /// Claude Haiku 5.5 also carries its prices for a prompt over 100,000
-/// tokens; other long-prompt tiers, such as `OpenAI`'s doubled input and
-/// cache prices above 272,000 tokens, are not modeled. `ChatGPT` plan
+/// tokens, and the GPT-6.2 models theirs for a prompt over 272,000 tokens;
+/// the other long-prompt tiers, such as the earlier `OpenAI` models' doubled
+/// input and cache prices above 272,000 tokens, are not modeled. `ChatGPT` plan
 /// models carry no per-token price.
 const CATALOGED_MODELS: &[CatalogedModel] = &[
     CatalogedModel {
@@ -965,6 +971,34 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         provider: ModelProvider::Qwen,
         supports: Capabilities::NONE,
     },
+    // A prompt over 272,000 tokens bills twice the input and cache prices
+    // and one and a half times the output price.
+    CatalogedModel {
+        model: openai::GPT_6_2_SOL,
+        pricing: Some(
+            Pricing::built_in_cached(2_000_000, 10_000_000, 100_000, Some(2_500_000))
+                .with_long_context(
+                    272_000,
+                    Pricing::built_in_cached(4_000_000, 15_000_000, 200_000, Some(5_000_000)),
+                )
+                .with_source(PricingSource::BuiltIn),
+        ),
+        provider: ModelProvider::OpenAi,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: openai::GPT_6_2_ASTRA,
+        pricing: Some(
+            Pricing::built_in_cached(8_000_000, 40_000_000, 400_000, Some(10_000_000))
+                .with_long_context(
+                    272_000,
+                    Pricing::built_in_cached(16_000_000, 60_000_000, 800_000, Some(20_000_000)),
+                )
+                .with_source(PricingSource::BuiltIn),
+        ),
+        provider: ModelProvider::OpenAi,
+        supports: MULTIMODAL_REASONING,
+    },
     CatalogedModel {
         model: openai::GPT_6_1_SOL,
         pricing: Some(Pricing::built_in_cached(
@@ -1015,6 +1049,18 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
             1_750_000, 14_000_000, 175_000, None,
         )),
         provider: ModelProvider::OpenAi,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: chatgpt::CHATGPT_GPT_6_2_SOL,
+        pricing: None,
+        provider: ModelProvider::ChatGpt,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: chatgpt::CHATGPT_GPT_6_2_ASTRA,
+        pricing: None,
+        provider: ModelProvider::ChatGpt,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {
