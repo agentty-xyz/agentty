@@ -54,10 +54,10 @@ nothing else changes for them; `.pre-commit-config.yaml` still pins the tools it
 install themselves. The `mise` binary CI runs is pinned separately, by the `version` and
 `sha256` inputs of the `jdx/mise-action` steps in
 `.github/actions/setup-rust-prek/action.yml` and `.github/workflows/pages.yml`. Move
-them together, taking the checksum from the release's `SHASUMS256.txt` entry for
-`mise-v<version>-linux-x64`. If mise reports that it is older than `min_version`, run
-`mise self-update` or upgrade it with your package manager. Rust stays on Rustup and
-`rust-toolchain.toml`; mise does not manage it.
+them together, taking the checksums from the release's `SHASUMS256.txt` entries for
+`mise-v<version>-linux-x64` and `mise-v<version>-macos-arm64`. If mise reports that it
+is older than `min_version`, run `mise self-update` or upgrade it with your package
+manager. Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
 
 ## Tooling for Specific Hooks
 
