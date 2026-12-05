@@ -76,6 +76,8 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
                 "claude-opus-5-5",
                 "claude-fable-5-2",
                 "claude-haiku-5-5",
+                "deepseek-v4-pro",
+                "deepseek-flash",
             ],
             "muse-spark-1.3",
         ),

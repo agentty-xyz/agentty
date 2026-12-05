@@ -1382,12 +1382,14 @@ async fn test_harness_session_runs_on_claude_with_an_api_key() -> E2eResult {
                     // The only ready model is the first Claude one, the
                     // standard-priced Sonnet.
                     .wait_for_text("harness/claude-sonnet-5-5", 5000)
-                    // Claude rows close the list, so step back from its top
-                    // to the last one.
+                    // Only the two DeepSeek rows follow the Claude ones, so
+                    // step back from the list's top past them.
                     .compose(&open_model_picker())
                     .press_key("k")
+                    .press_key("k")
+                    .press_key("k")
                     .wait_for_text("claude-haiku-5-5", 3000)
-                    .capture_labeled("claude_rows", "Claude models close the harness list")
+                    .capture_labeled("claude_rows", "Claude models before the DeepSeek ones")
                     .press_key("Enter")
                     .wait_for_text("harness/claude-haiku-5-5", 3000)
                     .write_text("Create notes")
@@ -1917,6 +1919,139 @@ async fn test_harness_model_picker_saves_a_pasted_api_key() -> E2eResult {
     }));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn test_harness_model_picker_runs_deepseek_after_saving_its_key() -> E2eResult {
+    // Arrange
+    let muse = MockServer::start().await;
+    let deepseek = scripted_provider().await;
+    let git_directory = git_only_path()?;
+    let agentty_root = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let setup_root = std::sync::Arc::clone(&agentty_root);
+
+    // Act, Assert
+    FeatureTest::new("harness_deepseek_key_entry")
+        .with_git()
+        .with_stub_only_path()
+        .env("PATH", git_directory.path().to_string_lossy())
+        .env("ANTHROPIC_API_KEY", "")
+        .env("DASHSCOPE_API_KEY", "")
+        .env("CHATGPT_AUTH_FILE", "")
+        .env("DEEPSEEK_API_KEY", "")
+        .env("DEEPSEEK_BASE_URL", deepseek.uri())
+        .env("KIMI_API_KEY", "")
+        .env("OPENAI_API_KEY", "")
+        .env("MODEL_API_KEY", "test-key")
+        .env("MODEL_API_BASE_URL", muse.uri())
+        .env("OPENAI_COMPATIBLE_BASE_URL", NO_LOCAL_SERVER)
+        .env("OPENAI_COMPATIBLE_MODEL", "")
+        .setup(move |env| {
+            *setup_root.lock().expect("root lock") = Some(env.agentty_root.clone());
+
+            Box::pin(async { Ok(()) })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("a")
+                    .wait_for_text("Start immediately", 5000)
+                    .press_key("Enter")
+                    // Without a DeepSeek key, new sessions keep the Muse default.
+                    .wait_for_text("harness/muse-spark-1.3", 5000)
+                    .compose(&pick_deepseek_flash_with_a_pasted_key())
+                    .write_text("Create notes")
+                    .wait_for_text("Create notes", 3000)
+                    .press_key("Enter")
+                    .eventually(
+                        Duration::from_secs(30),
+                        Duration::from_millis(100),
+                        |frame| {
+                            let full = Region::full(frame.cols(), frame.rows());
+
+                            assertion::match_text_in_region(frame, HARNESS_ANSWER, &full)
+                        },
+                    )
+            },
+            move |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, "harness/deepseek-flash", &full);
+                    let picker_text = common::frame_from_capture(&report.captures[0])
+                        .all_text()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    for row in [
+                        "[paid] deepseek-v4-pro DeepSeek V4 Pro",
+                        "[paid] deepseek-flash DeepSeek V4.1 Flash",
+                    ] {
+                        assert!(picker_text.contains(row), "{row} in {picker_text}");
+                    }
+                    let root = agentty_root
+                        .lock()
+                        .expect("root lock")
+                        .clone()
+                        .expect("setup records the data directory");
+                    let stored: serde_json::Value = serde_json::from_slice(
+                        &std::fs::read(root.join("auth/api_keys.json")).expect("API key file"),
+                    )
+                    .expect("API key JSON");
+                    assert_eq!(
+                        stored["providers"]["deepseek"]["api_key"],
+                        "sk-deepseek-e2e"
+                    );
+                })
+            },
+        )
+        .await?;
+
+    assert_deepseek_flash_requests(&deepseek).await;
+
+    Ok(())
+}
+
+/// Picks `deepseek-flash`, the last harness row, and pastes its missing key.
+fn pick_deepseek_flash_with_a_pasted_key() -> Journey {
+    let mut journey = open_model_picker();
+    journey.name = "pick_deepseek_flash_with_a_pasted_key".to_string();
+
+    journey
+        .with_description("Pick deepseek-flash in /model and paste its API key")
+        // The DeepSeek models close the list, so step back from its top to
+        // the last row, deepseek-flash.
+        .step(Step::press_key("k"))
+        .step(Step::wait_for_text("deepseek-flash", 3000))
+        .step(Step::capture_labeled(
+            "deepseek_rows",
+            "DeepSeek listed with the harness models",
+        ))
+        .step(Step::press_key("Enter"))
+        .step(Step::wait_for_text("Paste API Key", 3000))
+        .step(Step::write_text("sk-deepseek-e2e"))
+        .step(Step::wait_for_text("•••••••••••", 3000))
+        .step(Step::press_key("Enter"))
+        .step(Step::wait_for_text("Saved your DeepSeek API key", 3000))
+        .step(Step::press_key("Enter"))
+        .step(Step::wait_for_text("harness/deepseek-flash", 3000))
+}
+
+/// Asserts every `DeepSeek` request carries the pasted key and the turn ran
+/// on `deepseek-flash`.
+async fn assert_deepseek_flash_requests(deepseek: &MockServer) {
+    let requests = deepseek.received_requests().await.unwrap_or_default();
+    assert!(!requests.is_empty());
+    assert!(requests.iter().all(|request| {
+        request
+            .headers
+            .get("authorization")
+            .is_some_and(|value| value == "Bearer sk-deepseek-e2e")
+    }));
+    assert!(requests.iter().any(|request| {
+        String::from_utf8_lossy(&request.body).contains(r#""model":"deepseek-flash""#)
+    }));
 }
 
 /// Commit message the cheap Qwen model writes.

@@ -274,6 +274,18 @@ define_model_catalog! {
             description: "Cheapest Qwen model for short, simple tasks.",
             fast: false,
         },
+        /// `DeepSeek` V4 Pro model backed by `deepseek-v4-pro`.
+        DeepSeekV4Pro = 38 => {
+            id: "deepseek-v4-pro",
+            description: "DeepSeek V4 Pro, DeepSeek's most capable model.",
+            fast: false,
+        },
+        /// `DeepSeek` V4.1 Flash model backed by `deepseek-flash`.
+        DeepSeekFlash = 39 => {
+            id: "deepseek-flash",
+            description: "DeepSeek V4.1 Flash, a fast and cheap DeepSeek model.",
+            fast: false,
+        },
         /// `gpt-6.2-sol` billed to the user's `ChatGPT` plan.
         ChatGptGpt62Sol = 36 => {
             id: "chatgpt/gpt-6.2-sol",
@@ -370,9 +382,10 @@ const ANTIGRAVITY_MODELS: &[AgentModel] = &[
 /// adding one never changes which configured model a new session starts on. The
 /// standard-priced `claude-sonnet-5-5` leads the Claude models, so an Anthropic
 /// key that leaves it the first ready model starts sessions on it rather than
-/// on a premium one. A shared model keeps the provider its selection stores, so
-/// a Claude or Codex CLI selection never moves to the harness, nor the
-/// reverse.
+/// on a premium one. The `DeepSeek` models come last, so a `DeepSeek` key
+/// starts new sessions on one only when no other model is ready. A shared
+/// model keeps the provider its selection stores, so a Claude or Codex CLI
+/// selection never moves to the harness, nor the reverse.
 const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
@@ -402,6 +415,8 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::ClaudeOpus55,
     AgentModel::ClaudeFable52,
     AgentModel::ClaudeHaiku55,
+    AgentModel::DeepSeekV4Pro,
+    AgentModel::DeepSeekFlash,
 ];
 
 /// Id prefix of every [`AgentModel::OpenAiCompatible`] model.
