@@ -9,6 +9,7 @@
 
 mod anthropic;
 mod anthropic_schema;
+mod call_id;
 mod chat_completion;
 pub mod chatgpt;
 mod credential;
