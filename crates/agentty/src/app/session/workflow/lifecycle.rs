@@ -1766,6 +1766,9 @@ impl SessionManager {
     /// Submits a follow-up prompt with an allowlist of forge review threads
     /// eligible for post-push reply and resolution.
     ///
+    /// Prompts restored after a restart are released first: the reply joins
+    /// the worker queue behind them, so they run ahead of it.
+    ///
     /// Returns `true` when the command reaches the session worker.
     pub async fn reply_to_review_comments(
         &mut self,
@@ -1783,6 +1786,13 @@ impl SessionManager {
         }
         let joins_worker_queue = session.queues_review_comment_reply();
         let session_agent = session.agent;
+        // Prompts restored after a restart queue the reply behind them, so
+        // the reply releases them to run first.
+        if let Some(handles) = self.session_handles().get(session_id)
+            && let Ok(mut queued_messages) = handles.queued_messages.lock()
+        {
+            queued_messages.iter_mut().for_each(QueuedMessage::release);
+        }
 
         self.reply_impl(
             services,
@@ -1798,10 +1808,10 @@ impl SessionManager {
     ///
     /// The queue is owned by [`SessionHandles::queued_messages`], and every
     /// change to it is written to the store, so a restart restores the
-    /// prompts not sent yet. A session in `Review` that still holds queued
-    /// prompts, such as restored ones, queues the next chat message behind
-    /// them. The session worker drains the queue between turns
-    /// without bouncing through `Review` and pauses drainage while the
+    /// prompts not sent yet. An idle session that allows review actions and
+    /// still holds queued prompts, such as restored ones, queues the next
+    /// chat message behind them. The session worker drains the queue between
+    /// turns without bouncing through `Review` and pauses drainage while the
     /// session sits in `Question`. A session held `InProgress` only by a
     /// graph lease, or already back in `Review`, wakes the worker so the
     /// message starts at once.

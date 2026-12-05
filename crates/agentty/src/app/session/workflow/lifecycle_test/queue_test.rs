@@ -13,7 +13,7 @@ use super::support::{
     database_with_session, session_manager_with_one_session, test_services,
     test_services_with_event_receiver, test_session,
 };
-use crate::app::{AppEvent, SessionManager};
+use crate::app::{AppEvent, AppServices, SessionManager};
 use crate::domain::session::{QueuedMessage, Status};
 use crate::domain::session_message::SessionMessageKind;
 use crate::domain::turn_prompt::TurnPrompt;
@@ -223,13 +223,59 @@ async fn test_queued_and_retracted_prompts_reach_the_store() {
 }
 
 /// Ensures the user's next message releases the prompts restored after a
-/// restart, which stay ahead of it.
+/// restart, which stay ahead of it, in every status that queues it behind
+/// them.
 #[tokio::test]
 async fn test_next_message_releases_restored_prompts_ahead_of_it() {
+    for status in [Status::Review, Status::Watching, Status::AgentReview] {
+        // Arrange
+        let (mut session_manager, services) = manager_with_restored_prompt(status).await;
+
+        // Act
+        session_manager
+            .enqueue_message(&services, "session-id", "next")
+            .expect("enqueue_message should succeed");
+
+        // Assert
+        assert_eq!(
+            queued_texts_and_holds(&session_manager),
+            [("restored".to_string(), false), ("next".to_string(), false)],
+            "{status:?}"
+        );
+    }
+}
+
+/// Ensures a review-comment reply, such as one sent from Diff mode, releases
+/// the prompts restored after a restart so they run ahead of it.
+#[tokio::test]
+async fn test_review_comment_reply_releases_restored_prompts() {
     // Arrange
-    let session = test_session("Prompt", Status::Review, Some("Title"), "");
+    let (mut session_manager, services) = manager_with_restored_prompt(Status::Watching).await;
+
+    // Act
+    session_manager
+        .reply_to_review_comments(
+            &services,
+            "session-id",
+            "review reply",
+            vec!["thread-42".to_string()],
+        )
+        .await;
+
+    // Assert
+    assert!(
+        queued_texts_and_holds(&session_manager)
+            .iter()
+            .all(|(_, is_held)| !is_held)
+    );
+}
+
+/// Builds a manager whose only session, in `status`, holds one prompt
+/// restored after a restart, with services over its store.
+async fn manager_with_restored_prompt(status: Status) -> (SessionManager, AppServices) {
+    let session = test_session("Prompt", status, Some("Title"), "");
     let database = database_with_session(&session).await;
-    let mut session_manager = session_manager_with_one_session(session);
+    let session_manager = session_manager_with_one_session(session);
     let services = test_services(
         &database,
         Arc::new(git::MockGitClient::new()),
@@ -249,24 +295,19 @@ async fn test_next_message_releases_restored_prompts_ahead_of_it() {
             TurnPrompt::from_text("restored".to_string()),
         ));
 
-    // Act
-    session_manager
-        .enqueue_message(&services, "session-id", "next")
-        .expect("enqueue_message should succeed for a Review session");
+    (session_manager, services)
+}
 
-    // Assert
-    let queue = session_manager
+/// Returns each queued prompt's text and whether it is held.
+fn queued_texts_and_holds(session_manager: &SessionManager) -> Vec<(String, bool)> {
+    session_manager
         .session_handles()
         .get("session-id")
         .expect("handles")
-        .queued_message_snapshot();
-    assert_eq!(
-        queue
-            .iter()
-            .map(|message| (message.transcript_text(), message.is_held()))
-            .collect::<Vec<_>>(),
-        [("restored", false), ("next", false)]
-    );
+        .queued_message_snapshot()
+        .iter()
+        .map(|message| (message.transcript_text().to_string(), message.is_held()))
+        .collect()
 }
 
 #[tokio::test]

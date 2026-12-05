@@ -55,8 +55,14 @@ fn existing_terminal_prompts_queue_only_during_turns_and_rebases() {
 #[test]
 fn a_review_session_holding_queued_prompts_queues_the_next_message_behind_them() {
     // Arrange
-    for (status, expected) in EXISTING_CASES {
-        let expected = if status == Some(SessionStatus::Review) {
+    let cases = EXISTING_CASES
+        .into_iter()
+        .chain([(Some(SessionStatus::Watching), MessagePlan::Resume)]);
+    for (status, expected) in cases {
+        let expected = if matches!(
+            status,
+            Some(SessionStatus::Review | SessionStatus::Watching | SessionStatus::AgentReview)
+        ) {
             MessagePlan::Queue
         } else {
             expected

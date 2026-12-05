@@ -69,15 +69,17 @@ impl MessagePlan {
     /// Defers non-busy eligibility to reply handling, including preparation
     /// prompts that may be accepted before the first worker turn.
     ///
-    /// A session in `Review` that still holds queued prompts, such as those
-    /// a restart restored, queues the message behind them, so the prompts
-    /// run first and in their order.
+    /// An idle session that allows review actions, such as one in `Review`,
+    /// `Watching`, or `AgentReview`, and still holds queued prompts, such as
+    /// those a restart restored, queues the message behind them, so the
+    /// prompts run first and in their order.
     fn for_existing(status: Option<SessionStatus>, has_queued_messages: bool) -> Self {
         let is_busy = matches!(
             status,
             Some(SessionStatus::InProgress | SessionStatus::Rebasing)
         );
-        let waits_behind_queue = has_queued_messages && status == Some(SessionStatus::Review);
+        let waits_behind_queue =
+            has_queued_messages && status.is_some_and(SessionStatus::allows_review_actions);
         if is_busy || waits_behind_queue {
             Self::Queue
         } else {
