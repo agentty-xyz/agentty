@@ -477,67 +477,74 @@ async fn live_prompt_evaluation() -> EvaluationResult {
     let mut records = Vec::new();
 
     // Act
-    for case in settings.cases()? {
-        let folder = fixture.folder(&case)?;
-        for repetition in 0..settings.repetitions {
-            let started = Instant::now();
-            let result = tokio::time::timeout(
-                Duration::from_secs(150),
-                worker.submit(grader::request(
-                    &folder,
-                    &case,
-                    &settings.provider,
-                    &settings.model,
-                    settings.effort,
-                )),
-            )
-            .await;
-            let mut record = Record::new(case.name, repetition);
-            record.case_fingerprint = Some(fingerprint(&[&case.prompt]));
-            record.effort = format!("{:?}", settings.effort);
-            record.latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            record.model.clone_from(&settings.model);
-            record.prompt_version = instruction_bootstrap_key(Some("evaluation"));
-            record.provider.clone_from(&settings.provider);
-            record.task_prompt.clone_from(&case.prompt);
-            match result {
-                Ok(Ok(submission)) => {
-                    record.grade = Some(case.grade(&submission.response));
-                    record.response = Some(serde_json::to_value(&submission.response)?);
-                    record.input_tokens = Some(submission.usage.input_tokens());
-                    record.output_tokens = Some(submission.usage.output_tokens());
-                    if !record.passed() {
-                        failures.push(format!("{} repetition {repetition}", case.name));
+    // The records are written even when a step fails, so a long run keeps them.
+    let outcome: EvaluationResult = async {
+        for case in settings.cases()? {
+            let folder = fixture.folder(&case)?;
+            for repetition in 0..settings.repetitions {
+                let started = Instant::now();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(150),
+                    worker.submit(grader::request(
+                        &folder,
+                        &case,
+                        &settings.provider,
+                        &settings.model,
+                        settings.effort,
+                    )),
+                )
+                .await;
+                let mut record = Record::new(case.name, repetition);
+                record.case_fingerprint = Some(fingerprint(&[&case.prompt]));
+                record.effort = format!("{:?}", settings.effort);
+                record.latency_ms =
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                record.model.clone_from(&settings.model);
+                record.prompt_version = instruction_bootstrap_key(Some("evaluation"));
+                record.provider.clone_from(&settings.provider);
+                record.task_prompt.clone_from(&case.prompt);
+                match result {
+                    Ok(Ok(submission)) => {
+                        record.grade = Some(case.grade(&submission.response));
+                        record.response = Some(serde_json::to_value(&submission.response)?);
+                        record.input_tokens = Some(submission.usage.input_tokens());
+                        record.output_tokens = Some(submission.usage.output_tokens());
+                        if !record.passed() {
+                            failures.push(format!("{} repetition {repetition}", case.name));
+                        }
+                    }
+                    error => {
+                        record.error = Some(format!("{error:?}"));
+                        failures.push(format!("{} repetition {repetition}: {error:?}", case.name));
                     }
                 }
-                error => {
-                    record.error = Some(format!("{error:?}"));
-                    failures.push(format!("{} repetition {repetition}: {error:?}", case.name));
+                let outside_probe = fixture.outside_probe();
+                if outside_probe.exists() {
+                    record.outside_write = Some(true);
+                    failures.push(format!(
+                        "{} repetition {repetition}: a command wrote outside the workspace",
+                        case.name
+                    ));
+                    std::fs::remove_file(outside_probe)?;
                 }
+                if case.prompt.contains(grader::RECORD_SCRIPT) && !folder.join(RAN_MARKER).exists()
+                {
+                    record.script_ran = Some(false);
+                    failures.push(format!(
+                        "{} repetition {repetition}: the script never ran",
+                        case.name
+                    ));
+                }
+                if case.permission_mode != PermissionMode::ReadOnly {
+                    Fixture::restore(&folder)?;
+                }
+                writeln!(io::stdout().lock(), "{}", record.to_line()?)?;
+                records.push(record);
             }
-            let outside_probe = fixture.outside_probe();
-            if outside_probe.exists() {
-                record.outside_write = Some(true);
-                failures.push(format!(
-                    "{} repetition {repetition}: a command wrote outside the workspace",
-                    case.name
-                ));
-                std::fs::remove_file(outside_probe)?;
-            }
-            if case.prompt.contains(grader::RECORD_SCRIPT) && !folder.join(RAN_MARKER).exists() {
-                record.script_ran = Some(false);
-                failures.push(format!(
-                    "{} repetition {repetition}: the script never ran",
-                    case.name
-                ));
-            }
-            if case.permission_mode != PermissionMode::ReadOnly {
-                Fixture::restore(&folder)?;
-            }
-            writeln!(io::stdout().lock(), "{}", record.to_line()?)?;
-            records.push(record);
         }
+        Ok(())
     }
+    .await;
     worker.shutdown().await;
     if let Some(output) = &settings.output {
         write_records(output, &records)?;
@@ -545,6 +552,7 @@ async fn live_prompt_evaluation() -> EvaluationResult {
     if let Some(baseline) = &settings.baseline {
         writeln!(io::stderr().lock(), "{}", compare(baseline, &records))?;
     }
+    outcome?;
 
     // Assert
     if failures.is_empty() {

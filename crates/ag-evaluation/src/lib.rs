@@ -4,7 +4,7 @@
 //! A program that runs model cases, such as Agentty's own prompt evaluation
 //! or one that embeds `ag-harness` to evaluate its prompts, grades each
 //! answer with [`phrase`], stores one [`Record`] per repetition tagged with
-//! the [`fingerprint`] of the instructions the case covers, and prints a
+//! the [`fingerprint`] of the text the case covers, and prints a
 //! [`Comparison`] against the records of an earlier run.
 
 mod comparison;

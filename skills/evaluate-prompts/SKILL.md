@@ -81,7 +81,8 @@ every row reads `unchanged`.
    changed.
 1. Commit the results as `evaluations/results/<date>-<provider>-<model>-<effort>.jsonl`,
    with `/` in the model name written as `-`. A passed repetition stores no response; a
-   failed one keeps its response, so review each before claiming the change helps.
+   failed one keeps its response and error text, so review each before committing it and
+   before claiming the change helps.
 1. Put the table in the pull request description, and name the provider, model, effort,
    and repetitions of the run. Without credentials, report the live run as not run.
 

@@ -75,7 +75,7 @@ impl Row {
         format!("{before} → {}", describe(&self.after))
     }
 
-    /// Returns whether the covered instructions `changed`, stayed
+    /// Returns whether the case fingerprint `changed`, stayed
     /// `unchanged`, or cannot be told apart because a run recorded no
     /// fingerprint; `-` for a case the baseline lacks.
     fn fingerprint(&self) -> &'static str {
