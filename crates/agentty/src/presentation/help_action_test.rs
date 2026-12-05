@@ -289,6 +289,7 @@ fn test_view_actions_in_progress_shows_stop_sync_and_queue_and_hides_open_and_co
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -320,6 +321,7 @@ fn in_progress_help_offers_send_now_only_for_steerable_queued_chat() {
         can_fork_session: ViewActionAvailability::Disabled,
         can_merge_session_branch: ViewActionAvailability::Disabled,
         can_open_worktree: ViewActionAvailability::Disabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages,
         platform_task_choice: None,
@@ -349,6 +351,32 @@ fn in_progress_help_offers_send_now_only_for_steerable_queued_chat() {
 }
 
 #[test]
+fn review_help_offers_removing_restored_queued_chat_only_while_it_waits() {
+    // Arrange
+    let state = |can_remove_held_queued_messages| ViewHelpState {
+        can_fork_session: ViewActionAvailability::Disabled,
+        can_merge_session_branch: ViewActionAvailability::Disabled,
+        can_open_worktree: ViewActionAvailability::Disabled,
+        can_remove_held_queued_messages,
+        can_start_staged_session: ViewActionAvailability::Disabled,
+        can_steer_queued_messages: ViewActionAvailability::Disabled,
+        platform_task_choice: None,
+        publish_pull_request_action: None,
+        review_request_merge_action: None,
+        session_state: ViewSessionState::Review,
+    };
+    let has_remove = |state| {
+        view_actions(state)
+            .iter()
+            .any(|action| action.key == "Ctrl+c" && action.footer_label == "remove queued")
+    };
+
+    // Act / Assert
+    assert!(has_remove(state(ViewActionAvailability::Enabled)));
+    assert!(!has_remove(state(ViewActionAvailability::Disabled)));
+}
+
+#[test]
 fn a_session_held_back_by_the_platform_sync_lists_its_choices_instead_of_start() {
     // Arrange: the choice, then the keys and labels help lists.
     let cases = [
@@ -364,6 +392,7 @@ fn a_session_held_back_by_the_platform_sync_lists_its_choices_instead_of_start()
             can_fork_session: ViewActionAvailability::Disabled,
             can_merge_session_branch: ViewActionAvailability::Disabled,
             can_open_worktree: ViewActionAvailability::Disabled,
+            can_remove_held_queued_messages: ViewActionAvailability::Disabled,
             can_start_staged_session: ViewActionAvailability::Enabled,
             can_steer_queued_messages: ViewActionAvailability::Disabled,
             platform_task_choice: Some(choice),
@@ -394,6 +423,7 @@ fn test_view_actions_hide_open_when_worktree_is_unavailable() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Disabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -428,6 +458,7 @@ fn test_view_actions_show_diff_in_every_session_state() {
             can_fork_session: ViewActionAvailability::Enabled,
             can_merge_session_branch: ViewActionAvailability::Enabled,
             can_open_worktree: ViewActionAvailability::Enabled,
+            can_remove_held_queued_messages: ViewActionAvailability::Disabled,
             can_start_staged_session: ViewActionAvailability::Disabled,
             can_steer_queued_messages: ViewActionAvailability::Disabled,
             platform_task_choice: None,
@@ -454,6 +485,7 @@ fn merged_view_actions_keep_diff_and_hide_mutating_actions() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Enabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -482,6 +514,7 @@ fn review_view_actions_offer_the_pull_request_merge_on_m() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Disabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -528,6 +561,7 @@ fn test_view_actions_rebasing_shows_queue_publish_and_hides_open_and_stop() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -558,6 +592,7 @@ fn test_view_actions_merge_queue_hides_worktree_shortcuts_and_stop() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -583,6 +618,7 @@ fn test_view_actions_review_shows_diff() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -626,6 +662,7 @@ fn test_view_actions_review_hides_fork_when_unavailable() {
         can_fork_session: ViewActionAvailability::Disabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -648,6 +685,7 @@ fn test_view_actions_review_hides_merge_when_merge_gate_is_disabled_but_keeps_sy
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Disabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -672,6 +710,7 @@ fn test_view_actions_agent_review_shows_sync() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -698,6 +737,7 @@ fn test_view_actions_interactive_hides_review_actions() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -723,6 +763,7 @@ fn test_view_actions_new_session_shows_add_draft_and_start() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Enabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -756,6 +797,7 @@ fn test_view_actions_done_shows_continue_and_hides_edit_actions() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -788,6 +830,7 @@ fn test_view_actions_canceled_shows_continue_without_edit_actions() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -821,6 +864,7 @@ fn test_view_actions_terminal_sessions_hide_linked_review_comments() {
             can_fork_session: ViewActionAvailability::Enabled,
             can_merge_session_branch: ViewActionAvailability::Enabled,
             can_open_worktree: ViewActionAvailability::Enabled,
+            can_remove_held_queued_messages: ViewActionAvailability::Disabled,
             can_start_staged_session: ViewActionAvailability::Disabled,
             can_steer_queued_messages: ViewActionAvailability::Disabled,
             platform_task_choice: None,
@@ -858,6 +902,7 @@ fn test_view_actions_non_terminal_review_comments_follow_availability() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -890,6 +935,7 @@ fn test_view_actions_review_hides_stop() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Enabled,
         can_open_worktree: ViewActionAvailability::Enabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,
@@ -1043,6 +1089,7 @@ fn review_watch_action_follows_toggle_before_trailing_help_actions() {
         can_fork_session: ViewActionAvailability::Enabled,
         can_merge_session_branch: ViewActionAvailability::Disabled,
         can_open_worktree: ViewActionAvailability::Disabled,
+        can_remove_held_queued_messages: ViewActionAvailability::Disabled,
         can_start_staged_session: ViewActionAvailability::Disabled,
         can_steer_queued_messages: ViewActionAvailability::Disabled,
         platform_task_choice: None,

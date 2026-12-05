@@ -423,6 +423,54 @@ async fn test_load_sessions_restores_queued_actions_from_live_handles() {
     ));
 }
 
+/// Ensures stored queued prompts that cannot be read leave the queue empty
+/// and mark it unread, so its writes keep the stored rows.
+#[tokio::test]
+async fn test_load_sessions_marks_an_unreadable_saved_queue_unread() {
+    // Arrange
+    let database = crate::infra::db::Database::in_memory()
+        .await
+        .expect("db should open");
+    let db = AppRepositories::from(database.clone());
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/test", None)
+        .await
+        .expect("failed to upsert project");
+    db.sessions()
+        .insert_session("session", "gemini-3.8-flash", "main", "Review", project_id)
+        .await
+        .expect("failed to insert session");
+    sqlx::query("DROP TABLE session_queued_message")
+        .execute(database.pool())
+        .await
+        .expect("dropped table");
+    let base_path = Path::new("/virtual/session-base");
+    let mock_fs_client = create_folder_lookup_mock(vec![session_folder(base_path, "session")]);
+    let mut handles = HashMap::new();
+
+    // Act
+    let (sessions, _, _, _) = SessionManager::load_sessions_with_fs_client(
+        SessionLoadInput {
+            archive_limit: 10,
+            active_project_id: project_id,
+            active_session_id: None,
+            base: base_path,
+            clock: &RealClock,
+            db: &db,
+            fs_client: &mock_fs_client,
+            working_dir: Path::new("/tmp/test"),
+        },
+        &mut handles,
+    )
+    .await;
+
+    // Assert
+    let handle = handles.get("session").expect("loaded handle");
+    assert_eq!(sessions[0].queued_messages, Vec::new());
+    assert!(handle.queued_message_save_lock.lock().await.is_unread);
+}
+
 /// Ensures a restart restores the chat prompts an earlier run queued and did
 /// not send, in their order, into the session its recovery left in `Review`,
 /// and nothing into a finished session.
@@ -452,7 +500,16 @@ async fn test_load_sessions_restores_saved_queue_after_restart() {
                 TurnPrompt::from_text(text.to_string()),
             ));
     }
-    let store = QueuedMessageStore::for_handles(&db, "interrupted", &previous_run);
+    let store_for = |session_id| {
+        QueuedMessageStore::new(
+            &db,
+            &tokio::sync::mpsc::unbounded_channel().0,
+            session_id,
+            &previous_run.queued_messages,
+            &previous_run.queued_message_save_lock,
+        )
+    };
+    let store = store_for("interrupted");
     store.save().await;
     previous_run
         .queued_messages
@@ -460,9 +517,7 @@ async fn test_load_sessions_restores_saved_queue_after_restart() {
         .expect("queue")
         .pop_front();
     store.save().await;
-    QueuedMessageStore::for_handles(&db, "finished", &previous_run)
-        .save()
-        .await;
+    store_for("finished").save().await;
     db.sessions()
         .update_session_status_with_timing_at("interrupted", "Review", 1)
         .await
@@ -498,14 +553,23 @@ async fn test_load_sessions_restores_saved_queue_after_restart() {
             .expect("loaded session")
             .queued_messages
             .iter()
-            .map(|message| (message.order(), message.transcript_text().to_string()))
+            .map(|message| {
+                (
+                    message.order(),
+                    message.transcript_text().to_string(),
+                    message.is_held(),
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(
         queued("interrupted"),
-        [(0, "second".to_string()), (1, "third".to_string())]
+        [
+            (0, "second".to_string(), true),
+            (1, "third".to_string(), true)
+        ]
     );
-    assert_eq!(queued("finished"), Vec::<(u64, String)>::new());
+    assert_eq!(queued("finished"), Vec::<(u64, String, bool)>::new());
     assert_eq!(
         handles
             .get("interrupted")

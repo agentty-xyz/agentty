@@ -209,8 +209,9 @@ where
     let run_result =
         run_until_quit(&mut main_loop_state, |state| Box::pin(state.run_cycle())).await;
     // Whatever ended the loop, the composers typed since the last periodic
-    // save reach the store before the process exits or restarts.
-    main_loop_state.app.flush_composer_drafts().await;
+    // save go to the draft writer, which the cleanup wait after the loop
+    // lets finish before the process exits or restarts.
+    main_loop_state.app.flush_composer_drafts();
 
     run_result
 }
@@ -261,9 +262,9 @@ where
     /// session has reached `Status::Question`, covering cases where the live
     /// `AgentResponseReceived` projection did not flip the view. Visible `@`
     /// lookup rows then request their file descriptions so drawing never reads
-    /// files. Changed composer drafts reach the store, at most once per save
-    /// interval. Remote clients then hear of any change to what the session
-    /// API reports from memory.
+    /// files. Changed composer drafts go to the background draft writer, at
+    /// most once per save interval. Remote clients then hear of any change to
+    /// what the session API reports from memory.
     ///
     /// The drawn frame ends the latency measurement that began when the
     /// previous cycle's wait returned, so a slow wake-up-to-frame interval is
@@ -277,7 +278,7 @@ where
         self.app.request_visible_at_mention_descriptions();
         self.app
             .expire_project_sync_status(self.clock.now_instant());
-        self.app.save_composer_drafts().await;
+        self.app.save_composer_drafts();
         // Covers everything the previous cycle's events, session commands,
         // terminal input, and tick changed, as well as the reduction above.
         self.app.publish_reported_state_changes();

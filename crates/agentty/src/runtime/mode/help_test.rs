@@ -36,6 +36,7 @@ fn test_handle_quit_key_restores_view_mode() {
             can_fork_session: true,
             can_merge_session_branch: true,
             can_open_worktree: true,
+            can_remove_held_queued_messages: false,
             can_start_staged_session: false,
             can_steer_queued_messages: false,
             can_view_review_comments: false,

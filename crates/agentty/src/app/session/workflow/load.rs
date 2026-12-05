@@ -843,11 +843,12 @@ fn insert_loaded_session_handle(
 /// Puts the chat prompts an earlier run queued and did not send back into the
 /// queue of a newly loaded session, oldest first.
 ///
-/// Recovery at startup has already moved a session whose turn the restart
-/// interrupted to `Review`, so nothing drains the restored prompts yet: they
-/// wait until the user's next message in the session, which queues behind
-/// them, or until other work for the session ends. Merged and finished
-/// sessions run no more turns and restore nothing.
+/// The restored prompts are held: the worker runs none of them, also after
+/// other work for the session, such as a sync or a review request, until the
+/// user's next message in the session releases them and queues behind them.
+/// Merged and finished sessions run no more turns and restore nothing. When
+/// the stored prompts cannot be read, the queue starts empty and its writes
+/// leave the stored prompts alone.
 async fn restore_saved_queued_messages(
     db: &AppRepositories,
     handles: &SessionHandles,
@@ -858,7 +859,11 @@ async fn restore_saved_queued_messages(
         return;
     }
 
-    let prompts = QueuedMessageStore::load(db, session_id).await;
+    let Some(prompts) = QueuedMessageStore::load(db, session_id).await else {
+        handles.queued_message_save_lock.lock().await.is_unread = true;
+
+        return;
+    };
     // Sync critical section (pushes only, no `.await`); `std::sync::Mutex`
     // is the correct choice per CLAUDE.md §"Mutex Selection".
     let mut queued_messages = handles
@@ -866,7 +871,10 @@ async fn restore_saved_queued_messages(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for prompt in prompts {
-        queued_messages.push_back(QueuedMessage::new(handles.next_queued_work_order(), prompt));
+        queued_messages.push_back(QueuedMessage::restored(
+            handles.next_queued_work_order(),
+            prompt,
+        ));
     }
 }
 

@@ -40,7 +40,8 @@ use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
 use crate::app::session::workflow::steering::SteeringDeliveries;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::domain::session::Status;
+use crate::domain::session::{QueuedMessage, Status};
+use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::AppRepositories;
 use crate::infra::fs;
 use crate::test_support::telemetry::TRACER_PROVIDER_LOCK;
@@ -457,6 +458,57 @@ async fn test_next_scheduled_work_pauses_queued_work_for_question() {
     );
     assert!(
         matches!(review, Some(ScheduledSessionWork::Command(command)) if command.queued_order == Some(2))
+    );
+}
+
+/// Prompts restored after a restart stay queued while other work for the
+/// session runs, and run in their order once the user's next message
+/// releases them.
+#[tokio::test]
+async fn test_restored_prompts_wait_for_release_while_other_work_runs() {
+    // Arrange
+    let queued = VecDeque::from([
+        QueuedMessage::restored(0, TurnPrompt::from_text("restored".to_string())),
+        QueuedMessage::restored(1, TurnPrompt::from_text("also restored".to_string())),
+    ]);
+    let (context, _db, queue_handle, _base_dir) =
+        queue_test_context(MockAgentChannel::new(), queued, Status::Review).await;
+    let mut commands = VecDeque::from([
+        ScheduledSessionCommand::queued(
+            SessionCommand::Rebase {
+                base_branch: "main".to_string(),
+                operation_id: "queued-rebase".to_string(),
+            },
+            2,
+        ),
+        ScheduledSessionCommand::immediate(resume_command("review-request")),
+    ]);
+
+    // Act
+    let sync = ag_worker::next_work(&context, &mut commands);
+    let review = ag_worker::next_work(&context, &mut commands);
+    let held = ag_worker::next_work(&context, &mut commands);
+    queue_handle
+        .lock()
+        .expect("queue lock")
+        .iter_mut()
+        .for_each(QueuedMessage::release);
+    let first = ag_worker::next_work(&context, &mut commands);
+    let second = ag_worker::next_work(&context, &mut commands);
+
+    // Assert
+    assert!(
+        matches!(sync, Some(ScheduledSessionWork::Command(command)) if command.queued_order == Some(2))
+    );
+    assert!(
+        matches!(review, Some(ScheduledSessionWork::Command(command)) if command.command.operation_id() == "review-request")
+    );
+    assert!(held.is_none());
+    assert!(
+        matches!(first, Some(ScheduledSessionWork::Message(message)) if message.transcript_text() == "restored")
+    );
+    assert!(
+        matches!(second, Some(ScheduledSessionWork::Message(message)) if message.transcript_text() == "also restored")
     );
 }
 

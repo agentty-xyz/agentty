@@ -159,6 +159,7 @@ fn test_open_view_help_overlay_preserves_view_context() {
         fork_session: ViewActionState::Enabled,
         merge_session_branch: ViewActionState::Enabled,
         open_worktree: ViewActionState::Enabled,
+        remove_held_queued_messages: ViewActionState::Disabled,
         platform_task_choice: None,
         review_comments: ViewActionState::Disabled,
         review_request_merge_action: Some(ReviewRequestMergeAction::BypassMerge),

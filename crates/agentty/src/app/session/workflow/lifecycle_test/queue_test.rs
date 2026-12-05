@@ -222,6 +222,53 @@ async fn test_queued_and_retracted_prompts_reach_the_store() {
     );
 }
 
+/// Ensures the user's next message releases the prompts restored after a
+/// restart, which stay ahead of it.
+#[tokio::test]
+async fn test_next_message_releases_restored_prompts_ahead_of_it() {
+    // Arrange
+    let session = test_session("Prompt", Status::Review, Some("Title"), "");
+    let database = database_with_session(&session).await;
+    let mut session_manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
+    let handles = session_manager
+        .session_handles()
+        .get("session-id")
+        .expect("handles");
+    let order = handles.next_queued_work_order();
+    handles
+        .queued_messages
+        .lock()
+        .expect("queue")
+        .push_back(QueuedMessage::restored(
+            order,
+            TurnPrompt::from_text("restored".to_string()),
+        ));
+
+    // Act
+    session_manager
+        .enqueue_message(&services, "session-id", "next")
+        .expect("enqueue_message should succeed for a Review session");
+
+    // Assert
+    let queue = session_manager
+        .session_handles()
+        .get("session-id")
+        .expect("handles")
+        .queued_message_snapshot();
+    assert_eq!(
+        queue
+            .iter()
+            .map(|message| (message.transcript_text(), message.is_held()))
+            .collect::<Vec<_>>(),
+        [("restored", false), ("next", false)]
+    );
+}
+
 #[tokio::test]
 /// Ensures a normal reply enqueue failure remains visible in the durable
 /// workflow transcript.

@@ -1131,6 +1131,19 @@ impl Clock for BatchClock {
 async fn idle_tick_marks_the_frame_dirty_after_a_session_refresh() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    // The startup version check reports once in the background; take its
+    // report now so it cannot be the pending signal checked below.
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), app.next_runtime_event())
+            .await
+            .expect("startup version check should report");
+        if let crate::app::AppRuntimeEvent::App(app_event) = &event
+            && matches!(**app_event, AppEvent::VersionAvailabilityUpdated { .. })
+        {
+            break;
+        }
+        app.apply_runtime_event(event).await;
+    }
     let session_clock = Arc::new(BatchClock {
         elapsed_millis: AtomicUsize::new(0),
         start: std::time::Instant::now(),

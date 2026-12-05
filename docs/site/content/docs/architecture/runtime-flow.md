@@ -628,14 +628,18 @@ abandoned queued operations without dismissing pending clarification.
 Every change to a session's chat queue writes the whole queue, under a per-session lock
 that makes the last write carry the latest queue: the foreground after it queues or
 retracts a prompt, a steering delivery after it takes or returns prompts, and the worker
-when it takes a prompt to send or clears the queue after a stop. A worker that closes
-leaves the stored queue alone. Loading a session's handles for the first time puts the
-stored prompts back in its queue at the lowest submission orders, without waking the
-worker; recovery has already moved an interrupted session to `Review`, where the next
-chat message queues behind them. The foreground compares the open composer and the
-composers saved for reopening with the stored drafts at most once a second, writes the
-ones that changed or went away, and writes once more when the event loop ends; startup
-restores stored drafts as saved composers.
+when it takes a prompt to send or clears the queue after a stop. A failed write is
+retried once, then reported in the session transcript. A worker that closes leaves the
+stored queue alone. Loading a session's handles for the first time puts the stored
+prompts back in its queue at the lowest submission orders, held: the scheduler treats a
+held front prompt as no message, so other work runs and the prompts wait until the next
+chat message, which recovery's move of an interrupted session to `Review` routes into
+the queue, releases them ahead of itself. When the stored prompts cannot be read, the
+queue starts empty and its writes skip the store so the stored rows survive. The
+foreground compares the open composer and the composers saved for reopening with the
+stored drafts at most once a second, and once more when the event loop ends, and hands
+the ones that changed or went away to a background writer that graceful shutdown waits
+for; startup restores stored drafts as saved composers.
 
 Each Harness session keeps its durable history under `harness/<session id>/` in the
 Agentty root, outside the worktree; deleting, canceling, or rolling back the session
