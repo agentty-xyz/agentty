@@ -586,6 +586,11 @@ pub struct CreateReviewRequestInput {
     pub target_branch: String,
     /// Title shown in the forge review-request UI.
     pub title: String,
+    /// Whether the request is a graph node's rather than the session's own.
+    /// Before the first node call for a host, the GitLab adapter checks the
+    /// versions of the server and of `glab` that node calls were checked
+    /// against; the session's own request is never gated.
+    pub for_graph_node: bool,
 }
 
 /// Current remote review-request title and description.
@@ -740,6 +745,28 @@ pub enum ReviewRequestError {
         /// Original CLI failure detail.
         message: String,
     },
+    /// The forge server or its CLI is older than the version graph-node
+    /// calls were checked against, or reports a version that cannot be read.
+    UnsupportedVersion {
+        /// Forge family whose version was refused.
+        forge_kind: ForgeKind,
+        /// Which of the two reported the version.
+        component: ForgeComponent,
+        /// The version as `major.minor.patch`, or `None` when it could not
+        /// be read.
+        found: Option<String>,
+        /// The lowest version accepted, as `major.minor.patch`.
+        needed: String,
+    },
+}
+
+/// The part of a forge setup whose version a node call checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForgeComponent {
+    /// The forge's command-line tool, `glab` for GitLab.
+    Cli,
+    /// The forge server the repository's host runs.
+    Server,
 }
 
 impl ReviewRequestError {
@@ -774,6 +801,27 @@ impl ReviewRequestError {
                 "{} review-request operation failed: {message}",
                 forge_kind.display_name()
             ),
+            Self::UnsupportedVersion {
+                forge_kind,
+                component,
+                found,
+                needed,
+            } => {
+                let name = match component {
+                    ForgeComponent::Cli => format!("`{}`", forge_kind.cli_name()),
+                    ForgeComponent::Server => format!("{} server", forge_kind.display_name()),
+                };
+                let found = match found {
+                    Some(found) => format!("found {found}"),
+                    None => "its version could not be read".to_string(),
+                };
+
+                format!(
+                    "Graph node {}s need {name} {needed} or newer, but {found}.\nUpgrade it and \
+                     retry.",
+                    forge_kind.review_request_name(),
+                )
+            }
         }
     }
 

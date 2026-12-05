@@ -1130,6 +1130,7 @@ async fn load_review_request_create_input(
         source_branch,
         target_branch: branch_publish_session.base_branch.clone(),
         title: metadata.title,
+        for_graph_node: false,
     })
 }
 

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use mockall::Sequence;
@@ -11,7 +12,7 @@ use opentelemetry::Value;
 use crate::client::{RealReviewRequestClient, ReviewRequestClient};
 use crate::command::{ForgeCommand, ForgeCommandError, ForgeCommandOutput, MockForgeCommandRunner};
 use crate::model::{
-    CreateReviewRequestInput, ForgeKind, ForgeRemote, MergeReviewRequestInput,
+    CreateReviewRequestInput, ForgeComponent, ForgeKind, ForgeRemote, MergeReviewRequestInput,
     ReviewRequestAttention, ReviewRequestError, ReviewRequestMergeMode, ReviewRequestMergeOutcome,
     ReviewRequestMetadata, ReviewRequestState, ReviewRequestSummary, UpdateReviewRequestInput,
 };
@@ -52,6 +53,7 @@ async fn authenticated_operations_run_github_adapter_after_authentication() {
         source_branch: "feature/forge".to_string(),
         target_branch: "main".to_string(),
         title: "Add forge boundary".to_string(),
+        for_graph_node: false,
     };
     let update_input = UpdateReviewRequestInput {
         body: None,
@@ -1027,8 +1029,9 @@ async fn mark_ready_for_review_runs_glab_mr_update_after_authentication() {
         .expect_run()
         .once()
         .in_sequence(&mut sequence)
-        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .withf(|command| command_arguments_start_with(command, &["auth", "status"]))
         .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    expect_gitlab_version_checks(&mut command_runner, &mut sequence);
     command_runner
         .expect_run()
         .once()
@@ -1077,8 +1080,9 @@ async fn retarget_review_request_runs_glab_mr_update_target_branch_after_authent
         .expect_run()
         .once()
         .in_sequence(&mut sequence)
-        .withf(|command| command.arguments[..2] == ["auth", "status"])
+        .withf(|command| command_arguments_start_with(command, &["auth", "status"]))
         .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    expect_gitlab_version_checks(&mut command_runner, &mut sequence);
     command_runner
         .expect_run()
         .once()
@@ -1152,6 +1156,18 @@ fn merge_input() -> MergeReviewRequestInput {
     }
 }
 
+/// Returns whether the arguments of `command` begin with `prefix`, which a
+/// command with fewer arguments never does.
+fn command_arguments_start_with(command: &ForgeCommand, prefix: &[&str]) -> bool {
+    command
+        .arguments
+        .iter()
+        .map(String::as_str)
+        .take(prefix.len())
+        .eq(prefix.iter().copied())
+        && command.arguments.len() >= prefix.len()
+}
+
 /// Returns whether `command` exactly matches one expected CLI invocation.
 fn command_arguments_are(
     command: &ForgeCommand,
@@ -1164,6 +1180,34 @@ fn command_arguments_are(
         .collect::<Vec<_>>();
 
     command.executable == executable && command.arguments == expected_arguments
+}
+
+/// Expects, next in `sequence`, the two version commands of the first graph
+/// node call for a GitLab host, both answering a supported version.
+fn expect_gitlab_version_checks(
+    command_runner: &mut MockForgeCommandRunner,
+    sequence: &mut Sequence,
+) {
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(sequence)
+        .withf(|command| command_arguments_are(command, "glab", &["version"]))
+        .returning(|_| Box::pin(async { Ok(success_output("glab 1.133.0 (abc)\n".to_string())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(sequence)
+        .withf(|command| {
+            command_arguments_are(
+                command,
+                "glab",
+                &["api", "--hostname", "gitlab.com", "/version"],
+            )
+        })
+        .returning(|_| {
+            Box::pin(async { Ok(success_output(r#"{"version":"18.1.1-ee"}"#.to_string())) })
+        });
 }
 
 /// Builds one normalized GitHub remote for client routing tests.
@@ -1378,7 +1422,10 @@ async fn gitlab_reads_merge_requests_in_any_state_after_authentication() {
         "state": "opened", "target_branch": "main", "target_project_id": 7, "title": "Add the parser",
     })
     .to_string();
-    for (arguments, answer) in [(list, "[]".to_string()), (read, merge_request)] {
+    for (index, (arguments, answer)) in [(list, "[]".to_string()), (read, merge_request)]
+        .into_iter()
+        .enumerate()
+    {
         command_runner
             .expect_run()
             .once()
@@ -1391,6 +1438,10 @@ async fn gitlab_reads_merge_requests_in_any_state_after_authentication() {
                 )
             })
             .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+        // Only the first node call for the host checks the versions.
+        if index == 0 {
+            expect_gitlab_version_checks(&mut command_runner, &mut sequence);
+        }
         command_runner
             .expect_run()
             .once()
@@ -1418,4 +1469,175 @@ async fn gitlab_reads_merge_requests_in_any_state_after_authentication() {
             "https://gitlab.com/agentty-xyz/agentty/-/merge_requests/12".to_string()
         ))
     );
+}
+
+/// A runner that answers every command a GitLab create runs, counting the
+/// commands that read a version.
+fn gitlab_runner_counting_version_commands(counter: &Arc<AtomicUsize>) -> MockForgeCommandRunner {
+    let counter = Arc::clone(counter);
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner.expect_run().returning(move |command| {
+        let is_version = command.arguments == ["version"]
+            || command
+                .arguments
+                .last()
+                .is_some_and(|last| last == "/version");
+        if is_version {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }
+        let stdout = match command.arguments.as_slice() {
+            [first, ..] if first == "version" => "glab 1.133.0 (abc)\n".to_string(),
+            [.., last] if last == "/version" => r#"{"version":"18.1.1-ee"}"#.to_string(),
+            [first, second, ..] if first == "mr" && second == "create" => {
+                "https://gitlab.com/agentty-xyz/agentty/-/merge_requests/42\n".to_string()
+            }
+            [first, second, ..] if first == "mr" && second == "view" => gitlab_view_json(),
+            [first, second, ..] if first == "mr" && second == "list" => "[]".to_string(),
+            _ => String::new(),
+        };
+
+        Box::pin(async move { Ok(success_output(stdout)) })
+    });
+
+    command_runner
+}
+
+#[tokio::test]
+async fn only_a_node_request_checks_gitlab_versions_before_it_is_created() {
+    // Arrange
+    let cases = [(false, 0), (true, 2)];
+
+    for (for_graph_node, expected_version_commands) in cases {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let client = RealReviewRequestClient::new(Arc::new(
+            gitlab_runner_counting_version_commands(&counter),
+        ));
+        let input = CreateReviewRequestInput {
+            body: None,
+            source_branch: "feature/forge".to_string(),
+            target_branch: "main".to_string(),
+            title: "Add forge boundary".to_string(),
+            for_graph_node,
+        };
+
+        // Act
+        let created = client.create_review_request(gitlab_remote(), input).await;
+
+        // Assert
+        assert!(created.is_ok(), "{for_graph_node}: {created:?}");
+        assert_eq!(
+            counter.load(Ordering::SeqCst),
+            expected_version_commands,
+            "{for_graph_node}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn session_calls_on_gitlab_run_no_version_command() {
+    // Arrange
+    let counter = Arc::new(AtomicUsize::new(0));
+    let client =
+        RealReviewRequestClient::new(Arc::new(gitlab_runner_counting_version_commands(&counter)));
+
+    // Act
+    let refreshed = client
+        .refresh_review_request(gitlab_remote(), "!42".to_string())
+        .await;
+    let found = client
+        .find_by_source_branch(gitlab_remote(), "feature/forge".to_string())
+        .await;
+
+    // Assert
+    assert!(refreshed.is_ok());
+    assert!(found.is_ok());
+    assert_eq!(counter.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_node_call_on_an_older_glab_is_refused_before_it_runs() {
+    // Arrange: only the authentication and `glab version` commands may run.
+    let mut sequence = Sequence::new();
+    let mut command_runner = MockForgeCommandRunner::new();
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command_arguments_start_with(command, &["auth", "status"]))
+        .returning(|_| Box::pin(async { Ok(success_output(String::new())) }));
+    command_runner
+        .expect_run()
+        .once()
+        .in_sequence(&mut sequence)
+        .withf(|command| command_arguments_are(command, "glab", &["version"]))
+        .returning(|_| Box::pin(async { Ok(success_output("glab 1.100.0 (abc)\n".to_string())) }));
+    let client = RealReviewRequestClient::new(Arc::new(command_runner));
+
+    // Act
+    let result = client
+        .retarget_review_request(gitlab_remote(), "!42".to_string(), "main".to_string())
+        .await;
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(ReviewRequestError::UnsupportedVersion {
+            forge_kind: ForgeKind::GitLab,
+            component: ForgeComponent::Cli,
+            found: Some("1.100.0".to_string()),
+            needed: "1.133.0".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn every_node_call_on_gitlab_reads_both_versions_before_it_runs() {
+    // Arrange: one fresh client per call, so each is the first for the host.
+    let calls: [&str; 5] = [
+        "find_all_by_source_branch",
+        "review_request_head",
+        "mark_ready_for_review",
+        "retarget_review_request",
+        "fetch_review_request_checks",
+    ];
+
+    for call in calls {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let client = RealReviewRequestClient::new(Arc::new(
+            gitlab_runner_counting_version_commands(&counter),
+        ));
+
+        // Act: whether the call itself succeeds on the canned answers does
+        // not matter here, only that it asked for the versions first.
+        match call {
+            "find_all_by_source_branch" => {
+                let _ = client
+                    .find_all_by_source_branch(gitlab_remote(), "wt/a".to_string())
+                    .await;
+            }
+            "review_request_head" => {
+                let _ = client
+                    .review_request_head(gitlab_remote(), "!42".to_string())
+                    .await;
+            }
+            "mark_ready_for_review" => {
+                let _ = client
+                    .mark_ready_for_review(gitlab_remote(), "!42".to_string())
+                    .await;
+            }
+            "retarget_review_request" => {
+                let _ = client
+                    .retarget_review_request(gitlab_remote(), "!42".to_string(), "main".to_string())
+                    .await;
+            }
+            _ => {
+                let _ = client
+                    .fetch_review_request_checks(gitlab_remote(), "!42".to_string())
+                    .await;
+            }
+        }
+
+        // Assert
+        assert_eq!(counter.load(Ordering::SeqCst), 2, "{call}");
+    }
 }

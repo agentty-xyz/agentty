@@ -226,6 +226,7 @@ impl SessionManager {
             source_branch: record.head_branch.clone(),
             target_branch: record.base_branch.clone(),
             title: text.title.clone(),
+            for_graph_node: true,
         };
         let created = services
             .review_request_client()

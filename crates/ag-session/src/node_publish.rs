@@ -370,6 +370,10 @@ pub enum NodePublishProblem {
     ForgeCallFailed,
     /// The forge's command-line tool is not installed.
     ForgeCliMissing,
+    /// The forge or its command-line tool is older than the versions node
+    /// pull requests were checked against, or reports one that cannot be
+    /// read.
+    ForgeVersion,
     /// The repository stores files with Git LFS, which a push of one commit
     /// does not upload.
     UsesGitLfs,
@@ -415,6 +419,10 @@ impl NodePublishProblem {
             Self::PushFailed => "pushing its branch failed".to_string(),
             Self::ForgeCallFailed => "the forge did not answer as expected".to_string(),
             Self::ForgeCliMissing => "the forge's command-line tool is not installed".to_string(),
+            Self::ForgeVersion => "the forge or its command-line tool is older than Agentty \
+                                   checked node pull requests against, or its version cannot be \
+                                   read; see Forge Authentication in the docs for the minimums"
+                .to_string(),
             Self::UsesGitLfs => {
                 "the repository uses Git LFS, which Agentty does not publish".to_string()
             }
@@ -451,6 +459,7 @@ impl NodePublishProblem {
             ReviewRequestError::HostResolutionFailed { .. }
             | ReviewRequestError::UnsupportedRemote { .. }
             | ReviewRequestError::OperationFailed { .. } => Self::ForgeCallFailed,
+            ReviewRequestError::UnsupportedVersion { .. } => Self::ForgeVersion,
         }
     }
 }
