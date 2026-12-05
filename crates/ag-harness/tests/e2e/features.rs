@@ -16,17 +16,18 @@ use std::time::{Duration, Instant};
 use ag_harness::bash::{
     BashConfig, CommandOutcome, CommandRecord, CommandTermination, UnsandboxedExecutor,
 };
+use ag_harness::event::{SessionId, TurnIndex};
 use ag_harness::model::{
     ContextBudget, ContextEstimator, HeuristicContextEstimator, ModelCapabilities, ModelClient,
     ModelCompletion, ModelMessage, ModelMetadata, ModelProfile, ModelRegistry, ModelRequest,
-    ModelResponse,
+    ModelResponse, flush_exchange_recordings,
 };
 use ag_harness::provider::{
-    CLAUDE_HAIKU_5_5, GPT_6_LUNA, KimiConfig, MUSE_SPARK_1_3, ModelConfiguration, ModelProvider,
-    MuseConfig, QWEN_PLUS, QwenConfig,
+    CLAUDE_HAIKU_5_5, EXCHANGE_DIRECTORY_ENV, GPT_6_LUNA, KimiConfig, MUSE_SPARK_1_3,
+    ModelConfiguration, ModelProvider, MuseConfig, QWEN_PLUS, QwenConfig,
 };
 use ag_harness::recovery::{ExecutionIdentity, HostTurnStatus};
-use ag_harness::store::SessionCheckpoint;
+use ag_harness::store::{CheckpointError, SessionCheckpoint};
 use ag_harness::tool::ToolCall;
 use ag_harness::turn::ToolActivity;
 use ag_harness::{
@@ -139,8 +140,18 @@ impl Provider {
             Self::Local => ModelConfiguration::new(ModelProvider::OpenAiCompatible, model)
                 .client_from_environment(|name| std::env::var(name))?,
         };
+        // The catalog turns recording on for the clients it configures; the
+        // clients built from explicit settings above record here.
+        let recorded = matches!(self, Self::Kimi | Self::Muse | Self::Qwen)
+            .then(|| std::env::var(EXCHANGE_DIRECTORY_ENV).ok())
+            .flatten()
+            .map(PathBuf::from)
+            .filter(|directory| directory.is_absolute());
 
-        Ok(client)
+        Ok(match recorded {
+            Some(directory) => client.with_exchange_recording(directory),
+            None => client,
+        })
     }
 
     /// Extra per-turn weight for providers whose replayed reasoning content
@@ -307,6 +318,8 @@ impl Report {
     }
 
     pub(crate) fn finish(self) -> Result<(), DynError> {
+        // Exchange recordings are written by a thread of their own.
+        let _ = flush_exchange_recordings(Duration::from_secs(5));
         if self.failures.is_empty() {
             return Ok(());
         }
@@ -727,19 +740,14 @@ async fn compaction_checkpoint(provider: Provider) -> Result<String, DynError> {
         .create()
         .await?;
     for (index, (name, value)) in facts.iter().enumerate() {
-        let stored = send(
+        send(
             provider,
             &mut session,
             &fact_turn(name, value, u8::try_from(index + 1)?),
         )
         .await?;
-        let _ = stored;
     }
-    let before = send(provider, &mut session, recall).await?;
-    let before_answer = answer(&before);
-    if before_answer.contains("maroon-11") {
-        return Err(format!("alpha should be evicted before compaction: {before}").into());
-    }
+    let before_answer = evicted_answer(provider, &harness, recall).await?;
 
     let (summary, covered) = first_checkpoint(provider, &mut session).await?;
     let summary_text = summary.to_string().to_lowercase();
@@ -776,10 +784,45 @@ async fn compaction_checkpoint(provider: Provider) -> Result<String, DynError> {
         .into());
     }
 
-    Ok(format!(
+    let detail = format!(
         "budget={budget} evicted before (`{before_answer}`), recovered after compaction; summary \
-         mentions {mentioned}/3 facts; covered {covered}->{advanced}"
-    ))
+         mentions {mentioned}/3 facts"
+    );
+
+    Ok(match advanced {
+        Ok(advanced) => format!("{detail}; covered {covered}->{advanced}"),
+        Err(refused) => inconclusive(&format!(
+            "{detail}; the second checkpoint was refused and the first kept, covered {covered}: \
+             {refused}"
+        )),
+    })
+}
+
+/// Asks `recall` on a fork of the `compact` session's three fact turns and
+/// returns the answer after checking that the budget evicted fact alpha.
+///
+/// Asked in the session itself, the `unknown` answer would be replayed next
+/// to the checkpoint, and a model repeats it to the same question instead of
+/// reading the summary.
+async fn evicted_answer(
+    provider: Provider,
+    harness: &Harness,
+    recall: &str,
+) -> Result<String, DynError> {
+    let mut probe = harness
+        .fork(
+            &SessionId::new("compact"),
+            TurnIndex::new(2),
+            SessionId::new("compact-probe"),
+        )
+        .await?;
+    let before = send(provider, &mut probe, recall).await?;
+    let before_answer = answer(&before);
+    if before_answer.contains("maroon-11") {
+        return Err(format!("alpha should be evicted before compaction: {before}").into());
+    }
+
+    Ok(before_answer)
 }
 
 /// Compacts every uncovered turn and returns the checkpoint's summary and
@@ -807,19 +850,36 @@ async fn first_checkpoint(
     Ok((summary, checkpoint.covered_through()))
 }
 
-/// Checks that, with the recall turn now uncovered, a second compaction
-/// advances the boundary past `covered` and a third with nothing new returns
-/// None; returns the advanced boundary.
+/// Checks that, with the recall turn and one more fact turn uncovered, a
+/// second compaction advances the boundary past `covered` and a third with
+/// nothing new returns None; returns the advanced boundary.
+///
+/// The second source is the first summary plus those two turns, and the
+/// summary must carry the first one forward, so only the fact turn's filler
+/// leaves it anything to drop. A model that writes a summary no smaller than
+/// that source is refused: the inner error then holds the refusal, once the
+/// first checkpoint is seen to be kept, and the round is inconclusive.
 async fn advance_checkpoint(
     provider: Provider,
     session: &mut Session,
     covered: i64,
-) -> Result<i64, DynError> {
+) -> Result<Result<i64, String>, DynError> {
+    send(provider, session, &fact_turn("delta", "amber-47", 4)).await?;
     provider.pace().await;
-    let second = session
-        .compact()
-        .await?
-        .ok_or("second compaction returned None")?;
+    let second = match session.compact().await {
+        Err(SessionError::Checkpoint(refused @ CheckpointError::SummaryNotSmaller { .. })) => {
+            let kept = session.checkpoint().map(SessionCheckpoint::covered_through);
+            if kept != Some(covered) {
+                return Err(format!(
+                    "refused checkpoint replaced the first: {kept:?}, not {covered} ({refused})"
+                )
+                .into());
+            }
+
+            return Ok(Err(refused.to_string()));
+        }
+        second => second?.ok_or("second compaction returned None")?,
+    };
     if second.covered_through() <= covered {
         return Err(format!(
             "second checkpoint did not advance: {} <= {covered}",
@@ -837,7 +897,7 @@ async fn advance_checkpoint(
         .into());
     }
 
-    Ok(second.covered_through())
+    Ok(Ok(second.covered_through()))
 }
 
 #[tokio::test]
