@@ -34,8 +34,17 @@ prerequisites and backend authentication; this skill covers contributor tooling 
    versions and checksums `mise.lock` records for Linux and macOS on x64 and arm64. Run
    it after the Rust step: `cargo-public-api` publishes no binary, so mise builds it
    with the toolchain's Cargo, and the lock holds no checksum for it. Do not install
-   these tools by another route; a second copy on `PATH` shadows the pinned one. The
-   `ast-grep` hook still installs its own copy; the mise one serves manual runs.
+   these tools by another route; a second copy on `PATH` shadows the pinned one.
+
+   Hooks run these tools as system tools from `PATH` and pin no version of their own:
+   `ast-grep` and `ast-grep-test` use `ast-grep`, the Bun and Zola hooks use `bun` and
+   `zola`, `validate-prek-config` uses `prek`, the nextest and coverage hooks use
+   `cargo-nextest` and `cargo-llvm-cov`, and the Cargo-subcommand hooks use
+   `cargo-audit`, `cargo-machete`, `cargo-semver-checks`, and `cargo-public-api`. Run
+   them from a shell where mise is activated or through `mise exec -- prek run`. Hooks
+   whose tool `mise.toml` does not pin, such as `mdformat`, `djlint-reformat`, and the
+   `pre-commit-hooks` checks, are installed by `prek` from pins in
+   `.pre-commit-config.yaml`; `rustfmt` and Clippy come from Rustup.
 
    `prek install -f` installs the fast `pre-commit` checks; CI runs the full validation
    gates. `.config/nextest.toml` requires `cargo-nextest` 0.9.115 or newer, so the local
@@ -50,11 +59,10 @@ platform, and commit both files; `mise lock --check` reports a `mise.lock` that 
 longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the platforms
 `mise.lock` covers. Exact pins skip mise's seven-day release age rule, so confirm that a
 new release is at least a week old. CI still installs its own copies of these tools, so
-change the matching pin in `.github/actions/setup-rust-prek/action.yml`,
-`.github/workflows/`, or `.pre-commit-config.yaml` in the same change. If mise reports
-that it is older than `min_version`, run `mise self-update` or upgrade it with your
-package manager. Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage
-it.
+change the matching pin in `.github/actions/setup-rust-prek/action.yml` and
+`.github/workflows/` in the same change. If mise reports that it is older than
+`min_version`, run `mise self-update` or upgrade it with your package manager. Rust
+stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
 
 ## Tooling for Specific Hooks
 

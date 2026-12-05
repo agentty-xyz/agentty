@@ -576,7 +576,7 @@ repos:
           api=$(mktemp -d); trap "rm -rf \"$api\"" EXIT;
           for crate in ag-router ag-harness; do
           if ! cargo public-api --color never -ss --all-features -p "$crate" > "$api/$crate.txt"; then
-          echo "cargo public-api failed for $crate; check the tool version pinned in .github/actions/setup-rust-prek/action.yml and the build output above" >&2;
+          echo "cargo public-api failed for $crate; check the cargo-public-api pin in mise.toml and the build output above" >&2;
           exit 2;
           fi;
           done;
@@ -647,16 +647,14 @@ repos:
         name: ast-grep rules
         description: Enforce the repository structure rules in `lint/rules/` across Rust sources.
         entry: ast-grep scan
-        language: python
-        additional_dependencies: [ast-grep-cli==0.51.1]
+        language: system
         files: (\.rs|^lint/.*\.yml|^sgconfig\.yml)$
         pass_filenames: false
       - id: ast-grep-test
         name: ast-grep rule tests
         description: Check each rule in `lint/rules/` against its valid and invalid cases in `lint/rule-tests/`.
         entry: ast-grep test --skip-snapshot-tests
-        language: python
-        additional_dependencies: [ast-grep-cli==0.51.1]
+        language: system
         files: ^(lint/.*\.yml|sgconfig\.yml)$
         pass_filenames: false
       - id: check-migrations
