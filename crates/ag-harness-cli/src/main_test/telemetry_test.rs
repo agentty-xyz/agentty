@@ -79,7 +79,13 @@ async fn traced_chat_exports_the_turn_span() {
 
     // Assert
     assert!(result.is_ok());
-    assert_eq!(warnings, [] as [u8; 0]);
+    assert_eq!(
+        String::from_utf8(warnings).expect("warning output should be UTF-8"),
+        format!(
+            "Telemetry: exporting traces and metrics to {}/v1/…\n",
+            collector.uri()
+        )
+    );
     let span_names = collector
         .received_requests()
         .await
@@ -136,7 +142,14 @@ async fn rejected_export_warns_without_failing_the_chat() {
     // summary. A batch that the exporter sends before the final flush is
     // rejected as well, so each count depends on timing.
     let warnings = String::from_utf8(warnings).expect("warning output should be UTF-8");
-    let (notices, summary) = warnings
+    let startup = format!(
+        "Telemetry: exporting traces and metrics to {}/v1/…\n",
+        collector.uri()
+    );
+    let failures = warnings
+        .strip_prefix(&startup)
+        .expect("the routes are stated first");
+    let (notices, summary) = failures
         .trim_end_matches('\n')
         .rsplit_once('\n')
         .expect("notices precede the summary");
@@ -159,7 +172,7 @@ async fn rejected_export_warns_without_failing_the_chat() {
         matches!(reported, Some((Ok(1..), Ok(1..)))),
         "unexpected warning: {warnings}"
     );
-    assert!(!warnings.contains(&collector.uri()));
+    assert!(!failures.contains(&collector.uri()));
 }
 
 #[test]

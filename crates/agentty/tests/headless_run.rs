@@ -1425,9 +1425,18 @@ async fn failing_exports_are_reported_on_standard_error_and_leave_standard_outpu
         transcript_lines(&healthy.stdout),
         "{failing_stdout}"
     );
+    let startup = format!(
+        "Telemetry: exporting traces, metrics and logs to {}/v1/…",
+        collector.uri()
+    );
+    assert_eq!(
+        stderr.lines().filter(|line| *line == startup).count(),
+        1,
+        "{stderr}"
+    );
     let notices = stderr
         .lines()
-        .filter(|line| line.starts_with("Telemetry: "))
+        .filter(|line| line.starts_with("Telemetry: ") && *line != startup)
         .collect::<Vec<_>>();
     for signal in ["logs", "metrics", "traces"] {
         let notice = format!("Telemetry: {signal} are not being exported (HTTP 404)");
@@ -1448,7 +1457,62 @@ async fn failing_exports_are_reported_on_standard_error_and_leave_standard_outpu
         .filter(|failure| !failure.starts_with("other SDK warnings"))
         .count();
     assert_eq!(notices.len(), summarized, "{stderr}");
-    assert!(!stderr.contains(&collector.uri()), "{stderr}");
+    assert!(
+        !stderr
+            .lines()
+            .filter(|line| *line != startup)
+            .any(|line| line.contains(&collector.uri())),
+        "{stderr}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_traces_url_without_siblings_is_stated_once_on_standard_error() -> TestResult {
+    // Arrange
+    let server = provider().await;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let traces = format!("{}/otlp/traces?token=private-token", collector.uri());
+
+    // Act
+    let healthy = Fixture::new()?.run(&server, &["--prompt", "Hello"]).await?;
+    let traces_only = Fixture::new()?
+        .run(&server, &["--prompt", "Hello", "--otlp-endpoint", &traces])
+        .await?;
+
+    // Assert
+    let stderr = String::from_utf8_lossy(&traces_only.stderr);
+    assert_eq!(traces_only.status.code(), Some(0), "{stderr}");
+    let startup = format!(
+        "Telemetry: exporting traces only to {}/otlp/traces; logs and metrics need an endpoint \
+         ending in /v1/traces",
+        collector.uri()
+    );
+    assert_eq!(
+        stderr.lines().filter(|line| *line == startup).count(),
+        1,
+        "{stderr}"
+    );
+    assert!(!stderr.contains("private-token"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&traces_only.stdout);
+    assert!(!stdout.contains("Telemetry: "), "{stdout}");
+    assert_eq!(
+        transcript_lines(&traces_only.stdout),
+        transcript_lines(&healthy.stdout),
+        "{stdout}"
+    );
+    let requests = collector.received_requests().await.unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.url.path() == "/otlp/traces"),
+        "{requests:?}"
+    );
 
     Ok(())
 }

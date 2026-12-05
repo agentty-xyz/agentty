@@ -1,5 +1,6 @@
-//! Top status bar showing the version, update, sync, and telemetry export
-//! notices, the active project name, and a help hint.
+//! Top status bar showing the version, update, sync, unexported telemetry
+//! signal, and telemetry export notices, the active project name, and a help
+//! hint.
 
 use std::borrow::Cow;
 
@@ -12,6 +13,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
 use crate::domain::export_failure_notice::{self, ExportFailureNotice};
+use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::ui::{Component, help_format, style};
 
 /// Minimum columns a shortened project name keeps before it is omitted.
@@ -19,6 +21,10 @@ const MIN_TRUNCATED_PROJECT_NAME_WIDTH: usize = 4;
 
 /// Text between the version and each status notice.
 const NOTICE_SEPARATOR: &str = " | ";
+
+/// Builds one telemetry warning, if any, from the columns earlier notices use
+/// and the columns available before the help hint.
+type TelemetryNotice = fn(&StatusBar, usize, usize) -> Option<String>;
 
 /// Top status bar showing current version, update progress, availability, the
 /// centered active project name, and a right-aligned `?: help` hint.
@@ -28,6 +34,7 @@ const NOTICE_SEPARATOR: &str = " | ";
 pub struct StatusBar {
     current_version: String,
     export_failure_notices: Vec<ExportFailureNotice>,
+    export_route_notice: Option<ExportRouteNotice>,
     latest_available_version: Option<String>,
     project_name: Option<String>,
     project_sync_status: Option<ProjectSyncStatus>,
@@ -40,6 +47,7 @@ impl StatusBar {
         Self {
             current_version,
             export_failure_notices: Vec::new(),
+            export_route_notice: None,
             latest_available_version: None,
             project_name: None,
             project_sync_status: None,
@@ -52,6 +60,15 @@ impl StatusBar {
     #[must_use]
     pub(crate) fn export_failure_notices(mut self, notices: Vec<ExportFailureNotice>) -> Self {
         self.export_failure_notices = notices;
+
+        self
+    }
+
+    /// Sets the warning for signals the OTLP endpoint cannot route, shown
+    /// before the export failure notice.
+    #[must_use]
+    pub(crate) fn export_route_notice(mut self, notice: Option<ExportRouteNotice>) -> Self {
+        self.export_route_notice = notice;
 
         self
     }
@@ -113,22 +130,32 @@ impl StatusBar {
     ///
     /// The grouped line is used when it fits after `used_width` columns of
     /// earlier notices within `available_width`, which leaves room for the
-    /// help hint; otherwise the short count keeps the hint visible.
+    /// help hint; otherwise the short count keeps the hint visible. See
+    /// [`fitted_notice`].
     fn export_failure_text(&self, used_width: usize, available_width: usize) -> Option<String> {
         if self.export_failure_notices.is_empty() {
             return None;
         }
 
-        let grouped = export_failure_notice::grouped_text(&self.export_failure_notices);
-        let grouped_width = used_width
-            .saturating_add(Line::raw(NOTICE_SEPARATOR).width())
-            .saturating_add(Line::raw(grouped.as_str()).width());
-        if grouped_width <= available_width {
-            return Some(grouped);
-        }
+        Some(fitted_notice(
+            export_failure_notice::grouped_text(&self.export_failure_notices),
+            export_failure_notice::short_text(self.export_failure_notices.len()),
+            used_width,
+            available_width,
+        ))
+    }
 
-        Some(export_failure_notice::short_text(
-            self.export_failure_notices.len(),
+    /// Builds the warning for signals the OTLP endpoint cannot route, or
+    /// `None` when every signal is exported; it shortens like
+    /// [`Self::export_failure_text`].
+    fn export_route_text(&self, used_width: usize, available_width: usize) -> Option<String> {
+        let notice = self.export_route_notice.as_ref()?;
+
+        Some(fitted_notice(
+            notice.text(),
+            notice.short_text(),
+            used_width,
+            available_width,
         ))
     }
 
@@ -258,17 +285,23 @@ impl Component for StatusBar {
         }
 
         let help_hint = help_hint_line();
-        if let Some(text) = self.export_failure_text(
-            version_spans.iter().map(Span::width).sum(),
-            usize::from(area.width).saturating_sub(help_hint.width()),
-        ) {
-            version_spans.push(Span::raw(NOTICE_SEPARATOR));
-            version_spans.push(Span::styled(
-                text,
-                Style::default()
-                    .fg(style::palette::warning())
-                    .add_modifier(Modifier::BOLD),
-            ));
+        let notice_width = usize::from(area.width).saturating_sub(help_hint.width());
+        let telemetry_notices: [TelemetryNotice; 2] =
+            [Self::export_route_text, Self::export_failure_text];
+        for telemetry_notice in telemetry_notices {
+            if let Some(text) = telemetry_notice(
+                self,
+                version_spans.iter().map(Span::width).sum(),
+                notice_width,
+            ) {
+                version_spans.push(Span::raw(NOTICE_SEPARATOR));
+                version_spans.push(Span::styled(
+                    text,
+                    Style::default()
+                        .fg(style::palette::warning())
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
         }
 
         let bar_style = Style::default()
@@ -304,6 +337,20 @@ fn help_hint_line() -> Line<'static> {
         help_format::footer_key_span("?"),
         help_format::footer_muted_span(": help "),
     ])
+}
+
+/// Returns `full` when it fits after `used_width` columns of earlier notices
+/// within `available_width`, which leaves room for the help hint, and
+/// `short` otherwise.
+fn fitted_notice(full: String, short: String, used_width: usize, available_width: usize) -> String {
+    let full_width = used_width
+        .saturating_add(Line::raw(NOTICE_SEPARATOR).width())
+        .saturating_add(Line::raw(full.as_str()).width());
+    if full_width <= available_width {
+        return full;
+    }
+
+    short
 }
 
 /// Returns the column offset and width for a label centered across

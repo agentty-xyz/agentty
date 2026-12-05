@@ -42,8 +42,8 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    CountedExporter, Diagnostics, ExportFailure, ExportFailures, FailureReason, ObservedClient,
-    OtlpError, OtlpExport, Service, Signal, SignalRecorder,
+    CountedExporter, Diagnostics, ExportFailure, ExportFailures, ExportRoutes, FailureReason,
+    ObservedClient, OtlpError, OtlpExport, Service, Signal, SignalRecorder,
 };
 
 const SERVICE: Service = Service {
@@ -51,6 +51,14 @@ const SERVICE: Service = Service {
     user_id: None,
     version: "1.2.3",
 };
+
+/// Routes of a standard traces URL, for exporters built directly.
+fn standard_routes() -> ExportRoutes {
+    ExportRoutes::new(
+        &Url::parse("http://host/v1/traces").expect("traces URL"),
+        true,
+    )
+}
 
 fn failure(
     signal: Signal,
@@ -452,9 +460,15 @@ async fn initialization_worker_failure_returns_a_bounded_error() {
 #[test]
 fn exporter_configuration_failure_does_not_echo_the_endpoint() {
     // Arrange / Act
-    let error = OtlpExport::build("http://host/private invalid endpoint", None, None, SERVICE)
-        .err()
-        .expect("invalid exporter configuration");
+    let error = OtlpExport::build(
+        "http://host/private invalid endpoint",
+        None,
+        None,
+        SERVICE,
+        standard_routes(),
+    )
+    .err()
+    .expect("invalid exporter configuration");
 
     // Assert
     assert_eq!(error, OtlpError::Configuration);
@@ -882,6 +896,14 @@ async fn sibling_signals_require_a_standard_traces_path_and_events_require_opt_i
     assert!(custom_path.event_log().is_none());
     assert!(custom_path.metrics.is_none());
     assert!(disabled.is_none());
+    assert_eq!(
+        traces_only.routes().to_string(),
+        "Telemetry: exporting traces and metrics to http://localhost:4318/v1/…"
+    );
+    assert_eq!(
+        custom_path.routes().unexported(),
+        [Signal::Logs, Signal::Metrics]
+    );
     assert_eq!(traces_only.shutdown().await, 0);
     assert_eq!(custom_path.shutdown().await, 0);
 }
@@ -962,9 +984,15 @@ fn sibling_exporter_configuration_failure_does_not_echo_the_endpoint() {
 
     // Act
     let errors = [(invalid, None), (None, invalid)].map(|(events, metrics)| {
-        OtlpExport::build("http://host/v1/traces", events, metrics, SERVICE)
-            .err()
-            .expect("invalid sibling exporter configuration")
+        OtlpExport::build(
+            "http://host/v1/traces",
+            events,
+            metrics,
+            SERVICE,
+            standard_routes(),
+        )
+        .err()
+        .expect("invalid sibling exporter configuration")
     });
 
     // Assert

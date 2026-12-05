@@ -40,6 +40,7 @@ pub(crate) fn render_app(
             current_version_display_text: snapshot.current_version_display_text,
             default_reasoning_level: snapshot.default_reasoning_level,
             export_failure_notices: snapshot.export_failure_notices,
+            export_route_notice: snapshot.export_route_notice,
             frame_time: snapshot.frame_time,
             git_branch: snapshot.git_branch,
             git_upstream_ref: snapshot.git_upstream_ref,

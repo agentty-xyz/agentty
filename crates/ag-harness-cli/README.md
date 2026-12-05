@@ -204,4 +204,6 @@ of each signal and reason prints a line to standard error when it happens, such 
 `Telemetry: traces are not being exported (HTTP 503)`, and on exit a warning names each
 failed signal and reason with its count, such as `traces (HTTP 503) ×1`. A `/v1/traces`
 URL also exports content-free request duration and token-usage histograms to the sibling
-`/v1/metrics` URL.
+`/v1/metrics` URL; any other path exports traces only, and endpoint environment
+variables are ignored. At startup, one line on standard error states where each signal
+goes, such as `Telemetry: exporting traces and metrics to http://localhost:4318/v1/…`.

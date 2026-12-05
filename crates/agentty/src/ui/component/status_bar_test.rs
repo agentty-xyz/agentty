@@ -7,6 +7,7 @@ use ratatui::style::Modifier;
 use super::{StatusBar, centered_label_area};
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
 use crate::domain::export_failure_notice::ExportFailureNotice;
+use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::theme::ColorTheme;
 use crate::ui::{Component, style};
 
@@ -114,6 +115,73 @@ fn test_status_bar_render_shortens_export_failures_to_keep_the_help_hint_beside_
         text.starts_with(
             " Agentty v0.1.12 | v0.1.13 available — rerun your original install command | \
              Telemetry: 3 export failures "
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with("?: help "), "{text}");
+}
+
+/// Returns the notice of a traces URL whose path does not end in
+/// `/v1/traces`.
+fn traces_only() -> ExportRouteNotice {
+    ExportRouteNotice {
+        exported: vec![Signal::Traces],
+        unexported: vec![Signal::Logs, Signal::Metrics],
+    }
+}
+
+#[test]
+fn test_status_bar_render_warns_about_unexported_signals_before_export_failures() {
+    // Arrange
+    let _theme_scope = style::scoped_active_theme(ColorTheme::Current);
+    let backend = ratatui::backend::TestBackend::new(200, 1);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .export_route_notice(Some(traces_only()))
+        .export_failure_notices(vec![ExportFailureNotice {
+            reason: FailureReason::Timeout,
+            signal: Signal::Traces,
+        }]);
+
+    // Act
+    terminal
+        .draw(|frame| {
+            let area = frame.area();
+            Component::render(&status_bar, frame, area);
+        })
+        .expect("failed to draw");
+
+    // Assert
+    let text = buffer_text(&terminal);
+    let notice =
+        "Telemetry: logs, metrics are not being exported (endpoint must end in /v1/traces)";
+    assert!(
+        text.starts_with(&format!(
+            " Agentty v0.1.12 | {notice} | Telemetry: traces are not being exported (timeout)"
+        )),
+        "{text}"
+    );
+    let notice_column = text.find(notice).expect("notice rendered");
+    let cell = &terminal.backend().buffer().content()[notice_column];
+    assert_eq!(cell.fg, style::palette::warning());
+    assert!(cell.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn test_status_bar_render_shortens_the_unexported_signal_warning_to_keep_the_help_hint() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .latest_available_version(Some("v0.1.13".to_string()))
+        .export_route_notice(Some(traces_only()));
+
+    // Act
+    let text = render_row(&status_bar, 120);
+
+    // Assert
+    assert!(
+        text.starts_with(
+            " Agentty v0.1.12 | v0.1.13 available — rerun your original install command | \
+             Telemetry: traces only "
         ),
         "{text}"
     );

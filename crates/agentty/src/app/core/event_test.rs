@@ -225,6 +225,42 @@ async fn shown_export_failures_arrive_as_app_events_until_the_export_shuts_down(
 }
 
 #[tokio::test]
+async fn only_unexported_signals_reach_the_status_bar_as_a_route_notice() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    let service = Service {
+        name: "agentty-test",
+        user_id: None,
+        version: "0.0.0",
+    };
+    let mut exports = Vec::new();
+    for endpoint in ["http://127.0.0.1:9/v1/traces", "http://127.0.0.1:9/traces"] {
+        exports.push(
+            OtlpExport::start_with_events(Some(endpoint), service.clone())
+                .await
+                .expect("export starts")
+                .expect("endpoint given"),
+        );
+    }
+
+    // Act
+    app.show_export_routes(exports[0].routes());
+    let standard = app.view_snapshot().export_route_notice.cloned();
+    app.show_export_routes(exports[1].routes());
+    let custom = app.view_snapshot().export_route_notice.cloned();
+
+    // Assert
+    assert_eq!(standard, None);
+    assert_eq!(
+        custom.map(|notice| notice.unexported),
+        Some(vec![Signal::Logs, Signal::Metrics])
+    );
+    for export in exports {
+        export.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn review_progress_updates_only_the_loading_generation_and_never_replaces_results() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
