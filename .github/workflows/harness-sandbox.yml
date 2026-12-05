@@ -33,6 +33,8 @@ on:
       - crates/ag-router/**
       - crates/ag-sqlite/**
       - crates/ag-telemetry/**
+      - mise.lock
+      - mise.toml
       - rust-toolchain.toml
   merge_group:
     types: [checks_requested]

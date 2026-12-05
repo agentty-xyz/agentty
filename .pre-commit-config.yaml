@@ -576,7 +576,7 @@ repos:
           api=$(mktemp -d); trap "rm -rf \"$api\"" EXIT;
           for crate in ag-router ag-harness; do
           if ! cargo public-api --color never -ss --all-features -p "$crate" > "$api/$crate.txt"; then
-          echo "cargo public-api failed for $crate; check the tool version pinned in .github/actions/setup-rust-prek/action.yml and the build output above" >&2;
+          echo "cargo public-api failed for $crate; check the tool version pinned in mise.toml and the build output above" >&2;
           exit 2;
           fi;
           done;

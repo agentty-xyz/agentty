@@ -30,7 +30,7 @@ ARG VHS_SHA256_AMD64=99cb634587eaae0473c1ea377db80c3a048c27f99fe0a7febb1a1e8cb7e
 ARG VHS_SHA256_ARM64=af782cddbf844a377df6ea41c0e72339393fa021be3f6cb70a2f47d48675d92b
 
 # Download the architecture-matched, checksum-verified tool bundle. The `prek`
-# pin matches `.github/actions/setup-rust-prek/action.yml`; Debian bookworm does
+# pin matches `mise.toml`; Debian bookworm does
 # not package `ttyd`, so its upstream static binary is pinned here too.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
