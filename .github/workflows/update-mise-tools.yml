@@ -4,12 +4,13 @@ name: Update mise tools
 # pin in `.github/actions/setup-mise/action.yml` to the newest releases that are
 # at least a week old, and push the result to one fixed branch.
 #
-# The workflow never opens the pull request: the workflow token may neither
-# create one nor start its checks. The run ends green and lists the version
-# changes and a compare link in its summary; the weekly maintainer step is to
-# open the pull request from that link. A pull request opened by a person starts
-# its checks like any other. The branch's single commit message is the pull
-# request description, which GitHub prefills.
+# The pull request is opened and updated with a GitHub App installation token,
+# because a push or pull request made with the workflow token starts no checks
+# and the repository does not let that token create pull requests. The app needs
+# the Contents and Pull requests permissions, read and write, and is installed on
+# this repository only. The repository variable `MISE_UPDATE_APP_CLIENT_ID` holds
+# its client ID and the secret `MISE_UPDATE_APP_PRIVATE_KEY` its private key.
+# Without both, the run ends green and says so in its summary.
 on:
   schedule:
     - cron: "41 6 * * 1"
@@ -34,10 +35,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write # push the fixed update branch
+      contents: read # the app token, not this one, pushes and opens the pull request
 
     steps:
+      # The expressions only test that the values exist, so the private key never
+      # reaches a shell.
+      - name: Check the update app
+        id: app
+        env:
+          HAS_CLIENT_ID: ${{ vars.MISE_UPDATE_APP_CLIENT_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.MISE_UPDATE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_CLIENT_ID" = true ] && [ "$HAS_PRIVATE_KEY" = true ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "The update app is not configured: set the variable MISE_UPDATE_APP_CLIENT_ID and the secret MISE_UPDATE_APP_PRIVATE_KEY. Nothing was changed." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Checkout
+        if: ${{ steps.app.outputs.configured == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -45,6 +63,7 @@ jobs:
       # Only the binary: locking resolves versions and checksums without
       # installing a tool, so the build-from-source tool never has to build here.
       - name: Install mise
+        if: ${{ steps.app.outputs.configured == 'true' }}
         uses: $/.github/actions/setup-mise
         with:
           install: "false"
@@ -57,6 +76,7 @@ jobs:
       # into `mise.lock`. The plain `mise upgrade --bump` does the same but also
       # installs every tool, including the one that compiles from source.
       - name: Bump tool pins
+        if: ${{ steps.app.outputs.configured == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -87,6 +107,7 @@ jobs:
       # `min_version` in `mise.toml` stays: it is the oldest `mise` the repository
       # needs, and moves only with a change that needs a newer feature.
       - name: Bump the mise binary pin
+        if: ${{ steps.app.outputs.configured == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -136,20 +157,33 @@ jobs:
           echo "- \`mise\`: $current to $latest (https://github.com/jdx/mise/releases/tag/v$latest)" \
             > "$RUNNER_TEMP/mise-change.md"
 
-      - name: Push the update branch
+      # The token is created only now, once there is something to push.
+      - name: Create the app token
+        id: app-token
+        if: ${{ steps.app.outputs.configured == 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MISE_UPDATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MISE_UPDATE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the pull request
+        if: ${{ steps.app.outputs.configured == 'true' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -euo pipefail
           paths=(mise.toml mise.lock .github/actions/setup-mise/action.yml)
           if git diff --quiet -- "${paths[@]}"; then
-            echo "Every tool pin is already current; nothing to push" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Every tool pin is already current; no pull request to open" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           title="Update mise tool pins"
           {
-            printf '%s\n\n' "$title"
             cat <<'BODY'
           ## Why?
 
@@ -174,10 +208,14 @@ jobs:
           else changes, and a failing check on this pull request names the tool to hold
           back.
           BODY
-          } > "$RUNNER_TEMP/commit-message.md"
+          } > "$RUNNER_TEMP/body.md"
+          { printf '%s\n\n' "$title"; cat "$RUNNER_TEMP/body.md"; } > "$RUNNER_TEMP/commit-message.md"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The commit is the app's bot user, as the app token action documents.
+          bot="$APP_SLUG[bot]"
+          user_id=$(gh api "/users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "$user_id+$bot@users.noreply.github.com"
           git switch --create "$UPDATE_BRANCH"
           git add -- "${paths[@]}"
           git commit --quiet --cleanup=whitespace --file "$RUNNER_TEMP/commit-message.md"
@@ -185,12 +223,17 @@ jobs:
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "HEAD:refs/heads/$UPDATE_BRANCH"
 
+          number=$(gh pr list --head "$UPDATE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            url=$(gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md")
+          else
+            url=$(gh pr create --head "$UPDATE_BRANCH" --base "$GITHUB_REF_NAME" \
+              --title "$title" --body-file "$RUNNER_TEMP/body.md")
+          fi
           {
             echo "## Update mise tool pins"
             echo
-            echo "The branch \`$UPDATE_BRANCH\` is pushed with these changes:"
+            echo "The pull request is $url with these changes:"
             echo
             cat "$RUNNER_TEMP/tool-changes.md" "$RUNNER_TEMP/mise-change.md"
-            echo
-            echo "Open the pull request: https://github.com/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$UPDATE_BRANCH?expand=1"
           } | tee -a "$GITHUB_STEP_SUMMARY"

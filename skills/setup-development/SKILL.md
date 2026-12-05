@@ -69,16 +69,18 @@ in `mise.toml` is the oldest `mise` the repository needs, not the one CI runs: r
 only when a change needs a newer `mise` feature. If mise reports that it is older than
 `min_version`, run `mise self-update` or upgrade it with your package manager.
 
-The `Update mise tools` workflow prepares the weekly update, every Monday and on demand
-from the Actions tab. It moves every tool pin and the `mise` binary pin to the newest
-release at least seven days old, regenerates `mise.lock` for every locked platform, and
-force-pushes the result to the `automation/update-mise-tools` branch, doing nothing when
-every pin is current. The run always ends green and lists the version changes and the
-compare link in its run summary. The weekly maintainer step is to open the pull request
-from that link, whose description GitHub prefills from the branch's commit message; a
-pull request opened by a person starts its checks like any other. To hold a tool back,
-restore its previous pin in `mise.toml` on that branch and run `mise lock`; the next run
-proposes the newer release again.
+The `Update mise tools` workflow does the weekly update, every Monday and on demand from
+the Actions tab. It moves every tool pin and the `mise` binary pin to the newest release
+at least seven days old, regenerates `mise.lock` for every locked platform, and
+force-pushes the result to the `automation/update-mise-tools` branch, where it opens or
+refreshes one pull request, doing nothing when every pin is current. It uses a GitHub
+App installation token, so the pull request starts its checks by itself. The app needs
+the Contents and Pull requests permissions, read and write, and is installed on this
+repository only; the repository variable `MISE_UPDATE_APP_CLIENT_ID` holds its client ID
+and the secret `MISE_UPDATE_APP_PRIVATE_KEY` its private key. Without both, the run ends
+green and its summary says the app is not configured. To hold a tool back, restore its
+previous pin in `mise.toml` on that branch and run `mise lock`; the next run proposes
+the newer release again.
 
 Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
 
