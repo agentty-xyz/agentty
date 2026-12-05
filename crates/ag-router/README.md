@@ -75,6 +75,7 @@ policy. The built-in ones are `preset`s:
 | ------------------- | --------------------------- | ------------------------------------------ |
 | `anthropic`         | `preset::anthropic`         | Anthropic Messages                         |
 | `chatgpt`           | `preset::chatgpt`           | OpenAI Responses, billed to a ChatGPT plan |
+| `deepseek`          | `preset::deepseek`          | Chat Completions                           |
 | `kimi`              | `preset::kimi`              | Chat Completions                           |
 | `muse`              | `preset::muse`              | Chat Completions                           |
 | `openai`            | `preset::openai`            | OpenAI Responses                           |

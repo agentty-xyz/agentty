@@ -6,14 +6,14 @@ here when you need the details. The API docs on each type carry the exact signat
 
 ## Overview
 
-One Rust API for structured chat requests to Muse, Kimi, Qwen, `OpenAI` (`openai`,
-through the Responses API, or `chatgpt`, billed to a ChatGPT plan), Anthropic Claude
-(`anthropic`, through the Messages API), and any OpenAI-compatible Chat Completions
-server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM. The host
-supplies provider credentials and chooses the model explicitly as `provider/model`. The
-model component may itself contain `/`. Every request requires a named JSON Schema
-response format. The router returns locally validated JSON or generic function calls for
-the caller to execute.
+One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, `OpenAI`
+(`openai`, through the Responses API, or `chatgpt`, billed to a ChatGPT plan), Anthropic
+Claude (`anthropic`, through the Messages API), and any OpenAI-compatible Chat
+Completions server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM.
+The host supplies provider credentials and chooses the model explicitly as
+`provider/model`. The model component may itself contain `/`. Every request requires a
+named JSON Schema response format. The router returns locally validated JSON or generic
+function calls for the caller to execute.
 
 ## Provider specifications
 
@@ -36,8 +36,8 @@ fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unf
 validated locally with `OutputSchema::parse_and_validate`, which first drops leading
 `<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
 only that property. The built-in providers are `preset`s routed as `anthropic`,
-`chatgpt`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`; every preset
-except `openai_compatible` is tailored to one model and serves only that model
+`chatgpt`, `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`; every
+preset except `openai_compatible` is tailored to one model and serves only that model
 (`ProviderSpec::for_model`). A router routes `provider/model` to the specification for
 that model, else to the provider's model-independent one, so it can hold one preset per
 model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
@@ -51,8 +51,8 @@ errors, and requests follow no redirect, so keys never reach another host.
 ## Responses
 
 The public response contract is always JSON Schema. Muse receives native `json_schema`
-wire requests; Kimi and Qwen use their supported `json_object` mode plus a schema
-instruction, then all three undergo the same local validation. Tool calls are
+wire requests; `DeepSeek`, Kimi, and Qwen use their supported `json_object` mode plus a
+schema instruction, then all of them undergo the same local validation. Tool calls are
 intermediate responses and are never executed by this crate. A response stopped at its
 output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
 the text and calls it got to; it is never validated, and the call the stop cut short
@@ -65,12 +65,13 @@ bound the request sent. Text a model writes beside its calls is kept on the firs
 (`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
 optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and
 Kimi, which route requests sharing a key to the backend holding their cached prefix;
-Qwen requests leave it off. A request that asks for another schema than the conversation
-it continues sets `GenerationOptions::prefix_schema` to the conversation's schema: Kimi
-and Qwen keep stating that one in their leading schema instruction, so the request keeps
-the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller states the
-requested schema after the conversation; Muse receives the requested schema natively.
-Provider selection is explicit; routing does not retry a request on another provider.
+`DeepSeek` and Qwen requests leave it off. A request that asks for another schema than
+the conversation it continues sets `GenerationOptions::prefix_schema` to the
+conversation's schema: `DeepSeek`, Kimi, and Qwen keep stating that one in their leading
+schema instruction, so the request keeps the cached prefix
+(`Router::keeps_prefix_across_schemas`), and the caller states the requested schema
+after the conversation; Muse receives the requested schema natively. Provider selection
+is explicit; routing does not retry a request on another provider.
 
 ## Retries
 
@@ -216,6 +217,23 @@ reports the window only for loaded models. Other servers state the window in the
 entry of the models API, beside the largest response they write: the window they
 enforce, as vLLM's `max_model_len` or a `loaded_context_length`, which takes precedence,
 else the one the model supports, as OpenRouter's `context_length`.
+
+## DeepSeek
+
+`deepseek` sends Chat Completions requests to `{base_url}/chat/completions` with a
+bearer key; `DeepSeek`'s base URL is `https://api.deepseek.com`, without a version path.
+Structured answers use `json_object` mode, the only one `DeepSeek` documents, with the
+schema stated in the leading system message; `DeepSeek` blanks an answer that is not
+valid JSON, which then fails local validation. Efforts go out as `reasoning_effort`
+under the names `DeepSeek` documents: `low`, `high` for `medium`, `high`, and `xhigh`,
+and `max`. Every model thinks by default, and a request with tools fails unless every
+earlier assistant turn carries its `reasoning_content`, so the preset replays it for any
+model. The output bound is sent as `max_tokens`, and only `deepseek-flash` reads images.
+Usage reports cache hits as `prompt_cache_hit_tokens` and reasoning tokens under
+`completion_tokens_details`; an overflow carries the shared "maximum context length"
+marker. `DeepSeek` also serves the Responses and Anthropic Messages APIs; the preset
+uses Chat Completions because it documents the `reasoning_content` replay contract the
+harness relies on, while its Responses API accepts no encrypted reasoning.
 
 ## OpenAI
 

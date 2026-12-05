@@ -71,6 +71,7 @@ pub fn ag_router::chatgpt::ChatGptLogin::with_issuer(self, impl core::convert::I
 pub mod ag_router::preset
 pub fn ag_router::preset::anthropic(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::chatgpt(impl core::convert::Into<alloc::string::String>, alloc::rcs::arc::Arc<dyn ag_router::CredentialSource>, &str) -> ag_router::ProviderSpec
+pub fn ag_router::preset::deepseek(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::kimi(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::muse(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::openai(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec

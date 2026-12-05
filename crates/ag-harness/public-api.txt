@@ -1755,6 +1755,7 @@ impl ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::anthropic(ag_harness::provider::AnthropicConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::chatgpt(ag_harness::provider::ChatGptConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub async fn ag_harness::model::ModelClient::complete(&self, ag_harness::model::ModelRequest) -> core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>
+pub fn ag_harness::model::ModelClient::deepseek(ag_harness::provider::DeepSeekConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::from_spec(ag_harness::provider::ProviderSpec) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
 pub fn ag_harness::model::ModelClient::kimi(ag_harness::provider::KimiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::metadata(&self) -> &ag_harness::model::ModelMetadata
@@ -2067,6 +2068,7 @@ pub fn ag_harness::provider::ModelConfigurationError::fmt(&self, &mut core::fmt:
 #[non_exhaustive] pub enum ag_harness::provider::ModelProvider
 pub ag_harness::provider::ModelProvider::Anthropic
 pub ag_harness::provider::ModelProvider::ChatGpt
+pub ag_harness::provider::ModelProvider::DeepSeek
 pub ag_harness::provider::ModelProvider::Kimi
 pub ag_harness::provider::ModelProvider::Muse
 pub ag_harness::provider::ModelProvider::OpenAi
@@ -2212,6 +2214,10 @@ pub async fn ag_harness::provider::ChatGptSignIn::start(self) -> core::result::R
 pub fn ag_harness::provider::ChatGptSignIn::with_issuer(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ag_harness::provider::ChatGptSignIn::with_port(self, u16) -> Self
 pub fn ag_harness::provider::ChatGptSignIn::with_timeout(self, core::time::Duration) -> Self
+pub struct ag_harness::provider::DeepSeekConfig
+pub ag_harness::provider::DeepSeekConfig::api_key: alloc::string::String
+pub ag_harness::provider::DeepSeekConfig::base_url: alloc::string::String
+pub ag_harness::provider::DeepSeekConfig::model: alloc::string::String
 pub struct ag_harness::provider::EffortNames(_)
 impl ag_harness::provider::EffortNames
 pub fn ag_harness::provider::EffortNames::with(self, ag_harness::model::ReasoningEffort, impl core::convert::Into<alloc::string::String>) -> Self
@@ -2267,6 +2273,7 @@ pub struct ag_harness::provider::ProviderSpec
 impl ag_harness::provider::ProviderSpec
 pub fn ag_harness::provider::ProviderSpec::anthropic(ag_harness::provider::AnthropicConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::chatgpt(ag_harness::provider::ChatGptConfig) -> Self
+pub fn ag_harness::provider::ProviderSpec::deepseek(ag_harness::provider::DeepSeekConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::for_model(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::provider::ProviderSpec::kimi(ag_harness::provider::KimiConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::model(&self) -> core::option::Option<&str>
@@ -2359,6 +2366,8 @@ pub const ag_harness::provider::CLAUDE_FABLE_5_2: &str
 pub const ag_harness::provider::CLAUDE_HAIKU_5_5: &str
 pub const ag_harness::provider::CLAUDE_OPUS_5_5: &str
 pub const ag_harness::provider::CLAUDE_SONNET_5_5: &str
+pub const ag_harness::provider::DEEPSEEK_FLASH: &str
+pub const ag_harness::provider::DEEPSEEK_V4_PRO: &str
 pub const ag_harness::provider::DEFAULT_ANTHROPIC_BASE_URL: &str
 pub const ag_harness::provider::DEFAULT_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::DEFAULT_MAX_OUTPUT_TOKENS: u64

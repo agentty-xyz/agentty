@@ -73,7 +73,7 @@ use crate::provider::{self};
 #[cfg(feature = "providers-openai")]
 use crate::provider::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
-use crate::provider::{KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
+use crate::provider::{DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -103,7 +103,8 @@ pub trait Model: Send + Sync {
     /// [`crate::Harness::builder`] derives the request budget and estimator
     /// from this profile unless the host sets an explicit budget.
     /// [`ModelClient`] declares the cataloged profile of Claude, `OpenAI`,
-    /// `ChatGPT`, Kimi, Muse, and Qwen flash models; OpenAI-compatible and
+    /// `ChatGPT`, `DeepSeek`, Kimi, Muse, and Qwen flash models;
+    /// OpenAI-compatible and
     /// uncataloged
     /// models declare none, so hosts set their budget explicitly.
     fn profile(&self) -> Option<ModelProfile> {
@@ -150,10 +151,10 @@ pub trait Model: Send + Sync {
     }
 
     /// Returns whether the provider replays the plain-text reasoning of
-    /// replayed assistant messages, as thinking-mode Kimi and Qwen models
-    /// require on replayed tool calls. History another reasoning family
-    /// wrote then replays its reasoning notes as reasoning; otherwise, as by
-    /// default, as assistant text.
+    /// replayed assistant messages, as thinking-mode `DeepSeek`, Kimi, and
+    /// Qwen models require on replayed tool calls. History another reasoning
+    /// family wrote then replays its reasoning notes as reasoning; otherwise,
+    /// as by default, as assistant text.
     fn replays_reasoning_text(&self) -> bool {
         false
     }
@@ -306,6 +307,20 @@ impl ModelClient {
         };
 
         Self::routed(spec, &model, profile)
+    }
+
+    /// Creates a client backed by `DeepSeek`'s Chat Completions API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace.
+    #[cfg(feature = "providers-compat")]
+    pub fn deepseek(config: DeepSeekConfig) -> Result<Self, ModelMetadataError> {
+        let profile = provider::deepseek_profile(&config.model);
+        let model = config.model.clone();
+
+        Self::routed(ProviderSpec::deepseek(config), &model, profile)
     }
 
     /// Creates a client backed by Moonshot AI's Kimi API.

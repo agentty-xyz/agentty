@@ -18,7 +18,7 @@ use super::AnthropicConfig;
 #[cfg(feature = "providers-openai")]
 use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
-use super::{KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
+use super::{DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
 use crate::model::{ModelMetadataError, ReasoningEffort, ReasoningFamily};
 pub use crate::request_option::StructuredOutputMode;
 use crate::telemetry;
@@ -534,6 +534,15 @@ impl ProviderSpec {
         )
     }
 
+    /// `DeepSeek`, as [`crate::model::ModelClient::deepseek`] sends it.
+    #[cfg(feature = "providers-compat")]
+    pub fn deepseek(config: DeepSeekConfig) -> Self {
+        Self::preset(
+            telemetry::PROVIDER_DEEPSEEK,
+            ag_router::preset::deepseek(config.base_url, config.api_key, &config.model),
+        )
+    }
+
     /// Moonshot AI Kimi, as [`crate::model::ModelClient::kimi`] sends it.
     #[cfg(feature = "providers-compat")]
     pub fn kimi(config: KimiConfig) -> Self {
@@ -763,8 +772,9 @@ impl ProviderSpec {
     }
 
     /// Sets whether replayed assistant messages carry their plain-text
-    /// reasoning as `reasoning_content`, as thinking-mode Kimi and Qwen
-    /// models require on replayed tool calls (Chat Completions only).
+    /// reasoning as `reasoning_content`, as thinking-mode `DeepSeek`, Kimi,
+    /// and Qwen models require on replayed tool calls (Chat Completions
+    /// only).
     /// Reasoning from another reasoning family then replays as reasoning
     /// rather than as assistant text.
     #[must_use]

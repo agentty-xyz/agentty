@@ -121,6 +121,13 @@ async fn test_anthropic_images() -> Result<(), DynError> {
 }
 
 #[tokio::test]
+#[ignore = "requires live DeepSeek credentials"]
+async fn test_deepseek_flash_images() -> Result<(), DynError> {
+    // Act & Assert
+    vision::describes_images(Provider::DeepSeek.client()?, &Provider::DeepSeek.model()).await
+}
+
+#[tokio::test]
 #[ignore = "requires live OpenAI credentials"]
 async fn test_openai_images() -> Result<(), DynError> {
     // Act & Assert

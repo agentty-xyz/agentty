@@ -78,6 +78,12 @@ mod chatgpt_sign_in;
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
+mod deepseek;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
 mod kimi;
 #[cfg(any(
     feature = "providers-anthropic",
@@ -164,6 +170,16 @@ pub use chatgpt::{
 pub use chatgpt_sign_in::{
     CHATGPT_AUTH_URL_ENV, ChatGptSignIn, ChatGptSignInError, PendingChatGptSignIn,
 };
+#[cfg(feature = "providers-compat")]
+pub use deepseek::DeepSeekConfig;
+#[cfg(feature = "providers-compat")]
+pub(crate) use deepseek::profile as deepseek_profile;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use deepseek::{DEEPSEEK_FLASH, DEEPSEEK_V4_PRO};
 #[cfg(feature = "providers-compat")]
 pub use kimi::KimiConfig;
 #[cfg(feature = "providers-compat")]

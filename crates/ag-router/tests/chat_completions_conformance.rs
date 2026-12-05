@@ -68,6 +68,18 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
     // Arrange
     let cases = [
         (
+            "deepseek/deepseek-flash",
+            true,
+            conformance::options(Some(Medium), true, Some(512)),
+            "deepseek-flash",
+        ),
+        (
+            "deepseek/deepseek-v4-pro",
+            false,
+            conformance::options(Some(Max), true, None),
+            "deepseek-v4-pro",
+        ),
+        (
             "kimi/kimi-k2.6",
             true,
             conformance::options(Some(High), true, Some(512)),
@@ -122,6 +134,7 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
         let base_url = format!("{}/v1", server.uri());
         let (prefix, name) = model.split_once('/').ok_or("model id")?;
         let spec = match prefix {
+            "deepseek" => preset::deepseek(base_url, "test-key", name),
             "kimi" => preset::kimi(base_url, "test-key", name),
             "muse" => preset::muse(base_url, "test-key", name),
             "qwen" => preset::qwen(base_url, "test-key", name),

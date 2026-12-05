@@ -4,6 +4,28 @@ These ignored tests make live requests to model providers and are excluded from 
 workspace test execution. Run them manually from the repository root with the required
 provider credentials.
 
+## DeepSeek
+
+`DEEPSEEK_BASE_URL` defaults to `https://api.deepseek.com`, and `DEEPSEEK_MODEL` to
+`deepseek-flash`; set it to `deepseek-v4-pro` for V4 Pro.
+
+```sh
+DEEPSEEK_API_KEY=... \
+cargo test --locked -p ag-harness --test e2e deepseek::test_deepseek -- --exact --ignored --nocapture
+```
+
+The feature checks run `DeepSeek` only when `AG_LIVE_PROVIDERS` names `deepseek`, and
+print a `LIVE ... provider=deepseek result=skipped` line when `DEEPSEEK_API_KEY` is
+unset. `image::test_deepseek_flash_images` runs the image checks on the selected model,
+which must be `deepseek-flash`, the only `DeepSeek` model that reads images. These
+checks have not run live yet, so the overflow cases rely on the documented
+1,048,576-token window:
+
+```sh
+AG_LIVE_PROVIDERS=deepseek AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
+```
+
 ## Kimi
 
 ```sh

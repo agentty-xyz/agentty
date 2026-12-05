@@ -1,8 +1,9 @@
 //! [`ProviderSpec`] presets of the built-in providers.
 //!
 //! Each preset routes under a fixed identifier: `anthropic`, `chatgpt`,
-//! `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`. Every preset
-//! except [`openai_compatible`] is tailored to the model it is built for and
+//! `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`.
+//! Every preset except [`openai_compatible`] is tailored to the model it is
+//! built for and
 //! serves only that model ([`ProviderSpec::for_model`]), so a router serving
 //! several models of one provider holds one preset per model. A preset is
 //! an ordinary specification, so a host can adjust it with the `with_*`
@@ -10,14 +11,16 @@
 //!
 //! [`ProviderSpec::new`] sends the standard Chat Completions request, so each
 //! Chat Completions preset opts in to the quirks its provider needs: the
-//! legacy `max_tokens` field for Kimi, Qwen, and OpenAI-compatible servers,
+//! legacy `max_tokens` field for `DeepSeek`, Kimi, Qwen, and
+//! OpenAI-compatible servers,
 //! and turn instructions joined to the preceding user message for every
 //! one of them.
 //!
 //! A preset given a model it does not know serves it under the provider's
 //! shared policy alone, without the model-specific options: [`kimi`] and
 //! [`qwen`] then send no reasoning control and accept no image input or
-//! reasoning-text replay, [`muse`] accepts no image input, and
+//! reasoning-text replay, [`deepseek`] and [`muse`] accept no image input,
+//! and
 //! [`anthropic`] sends no reasoning control. Presets
 //! taking both a base URL and a key take them in that order; a key passed
 //! as the base URL fails validation without the key appearing in the error.
@@ -149,6 +152,43 @@ pub fn chatgpt(
         .with_auth(Auth::Credential(credential))
         .with_max_tokens_field(None)
         .with_session_id_header()
+}
+
+/// `DeepSeek` through its Chat Completions API: JSON Object mode, the
+/// `low`, `high`, and `max` efforts as `reasoning_effort`, plain-text
+/// reasoning replayed as `reasoning_content`, and image input on the Flash
+/// model.
+///
+/// `DeepSeek` documents no other effort, and maps `medium` and `xhigh` to
+/// `high` itself, so the preset sends that mapping. Every `DeepSeek` model
+/// thinks by default, and a request with tools fails unless every earlier
+/// assistant turn carries its `reasoning_content`, so reasoning replays for
+/// any model. Only `deepseek-flash`, and the retired Flash names now served
+/// by it, reads images. `DeepSeek` documents no `prompt_cache_key` and
+/// caches prefixes on its own, so the key is not sent; its context-overflow
+/// message carries the shared "maximum context length" marker.
+pub fn deepseek(
+    base_url: impl Into<String>,
+    api_key: impl Into<String>,
+    model: &str,
+) -> ProviderSpec {
+    ProviderSpec::new("deepseek", WireProtocol::ChatCompletions, base_url)
+        .for_model(model)
+        .with_reasoning_text_replay(true)
+        .with_auth(Auth::Bearer(api_key.into()))
+        .with_display_name("DeepSeek")
+        .with_image_input(matches!(
+            model,
+            "deepseek-flash" | "deepseek-v4-flash" | "deepseek-v4-flash-vision-exp"
+        ))
+        .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
+        .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
+        .with_reasoning(ReasoningMapping::Effort(
+            EffortNames::default()
+                .with(ReasoningEffort::Medium, "high")
+                .with(ReasoningEffort::XHigh, "high"),
+        ))
+        .with_structured_output(StructuredOutputMode::JsonObject)
 }
 
 /// Moonshot AI Kimi through its Chat Completions API: JSON Object mode,

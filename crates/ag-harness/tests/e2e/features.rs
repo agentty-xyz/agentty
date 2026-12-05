@@ -23,8 +23,8 @@ use ag_harness::model::{
     ModelResponse, flush_exchange_recordings,
 };
 use ag_harness::provider::{
-    CLAUDE_HAIKU_5_5, EXCHANGE_DIRECTORY_ENV, GPT_6_LUNA, KimiConfig, MUSE_SPARK_1_3,
-    ModelConfiguration, ModelProvider, MuseConfig, QWEN_PLUS, QwenConfig,
+    CLAUDE_HAIKU_5_5, DEEPSEEK_FLASH, EXCHANGE_DIRECTORY_ENV, GPT_6_LUNA, KimiConfig,
+    MUSE_SPARK_1_3, ModelConfiguration, ModelProvider, MuseConfig, QWEN_PLUS, QwenConfig,
 };
 use ag_harness::recovery::{ExecutionIdentity, HostTurnStatus};
 use ag_harness::store::{CheckpointError, SessionCheckpoint};
@@ -51,6 +51,9 @@ pub(crate) enum Provider {
     Kimi,
     Muse,
     Qwen,
+    /// `DeepSeek`, which runs only when named and skips without
+    /// `DEEPSEEK_API_KEY`.
+    DeepSeek,
     Anthropic,
     OpenAi,
     /// A local OpenAI-compatible server, such as Ollama, which needs no key.
@@ -59,17 +62,18 @@ pub(crate) enum Provider {
 
 impl Provider {
     /// Every provider `AG_LIVE_PROVIDERS` can name.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Kimi,
         Self::Muse,
         Self::Qwen,
+        Self::DeepSeek,
         Self::Anthropic,
         Self::OpenAi,
         Self::Local,
     ];
     /// Providers a run selects when `AG_LIVE_PROVIDERS` is unset; hosted
-    /// Anthropic and `OpenAI` models and the local server run only when
-    /// named.
+    /// `DeepSeek`, Anthropic, and `OpenAI` models and the local server run
+    /// only when named.
     const DEFAULT: [Self; 3] = [Self::Kimi, Self::Muse, Self::Qwen];
 
     /// Providers `AG_LIVE_PROVIDERS` names, before [`Report::providers`]
@@ -92,20 +96,25 @@ impl Provider {
             Self::Kimi => "kimi",
             Self::Muse => "muse",
             Self::Qwen => "qwen",
+            Self::DeepSeek => "deepseek",
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
             Self::Local => "local",
         }
     }
 
-    /// Model the provider's checks run on: `ANTHROPIC_MODEL` and
-    /// `OPENAI_MODEL` replace the cheap hosted defaults, and
+    /// Model the provider's checks run on: `DEEPSEEK_MODEL`,
+    /// `ANTHROPIC_MODEL`, and `OPENAI_MODEL` replace the cheap hosted
+    /// defaults, and
     /// `OPENAI_COMPATIBLE_MODEL` the local one.
     pub(crate) fn model(self) -> String {
         match self {
             Self::Kimi => std::env::var("KIMI_MODEL").unwrap_or_else(|_| "kimi-k2.6".into()),
             Self::Muse => MUSE_SPARK_1_3.to_string(),
             Self::Qwen => std::env::var("QWEN_MODEL").unwrap_or_else(|_| QWEN_PLUS.into()),
+            Self::DeepSeek => {
+                std::env::var("DEEPSEEK_MODEL").unwrap_or_else(|_| DEEPSEEK_FLASH.into())
+            }
             Self::Anthropic => {
                 std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| CLAUDE_HAIKU_5_5.into())
             }
@@ -133,6 +142,8 @@ impl Provider {
                 base_url: std::env::var("DASHSCOPE_BASE_URL")?,
                 model,
             })?,
+            Self::DeepSeek => ModelConfiguration::new(ModelProvider::DeepSeek, model)
+                .client_from_environment(|name| std::env::var(name))?,
             Self::Anthropic => ModelConfiguration::new(ModelProvider::Anthropic, model)
                 .client_from_environment(|name| std::env::var(name))?,
             Self::OpenAi => ModelConfiguration::new(ModelProvider::OpenAi, model)
@@ -158,7 +169,7 @@ impl Provider {
     /// counts toward history, so a budget still holds the intended turns.
     fn reasoning_allowance(self) -> u64 {
         match self {
-            Self::Kimi | Self::Anthropic | Self::OpenAi => 1000,
+            Self::Kimi | Self::DeepSeek | Self::Anthropic | Self::OpenAi => 1000,
             Self::Muse | Self::Qwen | Self::Local => 0,
         }
     }
@@ -294,9 +305,17 @@ impl Report {
 
     /// Providers `AG_LIVE_PROVIDERS` selects for this case. The local entry
     /// is left out, with a printed reason, of a case it does not run and
-    /// when no server answers its probe or serves its model.
+    /// when no server answers its probe or serves its model, and `DeepSeek`
+    /// when `DEEPSEEK_API_KEY` is unset or blank.
     pub(crate) async fn providers(&self) -> Result<Vec<Provider>, DynError> {
         let mut providers = Provider::selected();
+        let deepseek_key = ModelProvider::DeepSeek.api_key_environment();
+        if providers.contains(&Provider::DeepSeek)
+            && !std::env::var(deepseek_key).is_ok_and(|key| !key.trim().is_empty())
+        {
+            self.skip(Provider::DeepSeek, &format!("{deepseek_key} is not set"));
+            providers.retain(|provider| *provider != Provider::DeepSeek);
+        }
         if providers.contains(&Provider::Local)
             && let Some(reason) = local::skip_reason(self.case).await?
         {
@@ -686,7 +705,9 @@ impl Provider {
     fn compaction_budget(self, weight: u64) -> u64 {
         let percent = match self {
             Self::Anthropic => 140,
-            Self::Kimi | Self::Muse | Self::Qwen | Self::OpenAi | Self::Local => 100,
+            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::OpenAi | Self::Local => {
+                100
+            }
         };
 
         weight * percent / 100
@@ -1307,13 +1328,13 @@ impl Provider {
     /// Input size whose random words exceed the model's window: Kimi's
     /// 262,144 tokens stay below its two-million tokens-per-minute limit,
     /// which a larger input meets as `429` before the window check, while
-    /// Muse and Qwen need over a million tokens, and Claude and `OpenAI`
-    /// models over a million and about 922,000 input tokens.
+    /// Muse, Qwen, and `DeepSeek` need over a million tokens, and Claude and
+    /// `OpenAI` models over a million and about 922,000 input tokens.
     fn overflow_input_bytes(self) -> usize {
         match self {
             Self::Kimi => 1024 * 1024,
             Self::Anthropic | Self::OpenAi => 4 * 1024 * 1024,
-            Self::Muse | Self::Qwen => 6 * 1024 * 1024,
+            Self::Muse | Self::Qwen | Self::DeepSeek => 6 * 1024 * 1024,
             Self::Local => unreachable!("the local entry runs no overflow case"),
         }
     }
@@ -1548,11 +1569,13 @@ impl Provider {
     /// Input tokens the provider accepts, from the overflow bodies captured
     /// live: Kimi names 262,144, Qwen-Plus a range up to 1,000,000, and Muse
     /// accepted 1,024,291 tokens but not about 1.08 million. Claude and
-    /// `OpenAI` take their documented 1,000,000 and 922,000 input tokens.
+    /// `OpenAI` take their documented 1,000,000 and 922,000 input tokens,
+    /// and `DeepSeek` its documented 1,048,576-token window, not yet
+    /// confirmed live.
     fn window_tokens(self) -> usize {
         match self {
             Self::Kimi => 262_144,
-            Self::Muse => 1_048_576,
+            Self::Muse | Self::DeepSeek => 1_048_576,
             Self::Qwen | Self::Anthropic => 1_000_000,
             Self::OpenAi => 922_000,
             Self::Local => unreachable!("the local entry runs no overflow case"),

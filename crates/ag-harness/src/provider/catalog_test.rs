@@ -10,7 +10,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
-    ModelProviderParseError, anthropic, chatgpt, kimi, muse, openai, openai_compatible, qwen,
+    ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible,
+    qwen,
 };
 use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
@@ -34,6 +35,10 @@ fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
         .collect()
 }
 
+/// Providers whose prices tests check on their own: Claude models carry
+/// separate cache prices, and `DeepSeek` has its own test.
+const SEPARATELY_PRICED: [ModelProvider; 2] = [ModelProvider::Anthropic, ModelProvider::DeepSeek];
+
 fn missing_environment(_: &str) -> Result<String, env::VarError> {
     Err(env::VarError::NotPresent)
 }
@@ -50,6 +55,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             ModelProvider::Muse,
             ModelProvider::Kimi,
             ModelProvider::Qwen,
+            ModelProvider::DeepSeek,
             ModelProvider::OpenAi,
             ModelProvider::ChatGpt,
             ModelProvider::Anthropic,
@@ -155,6 +161,7 @@ fn provider_identifiers_round_trip_and_display() {
             "muse",
             "kimi",
             "qwen",
+            "deepseek",
             "openai",
             "chatgpt",
             "anthropic",
@@ -330,6 +337,99 @@ fn declares_profiles_for_openai_models_and_from_the_compatible_environment() {
 }
 
 #[test]
+fn declares_deepseek_limits_and_capabilities() {
+    // Arrange
+    let provider = ModelProvider::DeepSeek;
+
+    // Act
+    let pro = provider
+        .model_spec(deepseek::DEEPSEEK_V4_PRO)
+        .expect("DeepSeek V4 Pro is cataloged");
+    let flash = provider
+        .model_spec(deepseek::DEEPSEEK_FLASH)
+        .expect("DeepSeek Flash is cataloged");
+    let declared = provider
+        .declared_profile(deepseek::DEEPSEEK_FLASH, missing_environment)
+        .expect("cataloged models read no environment")
+        .expect("DeepSeek declares a profile");
+
+    // Assert
+    for spec in [&pro, &flash] {
+        let profile = spec.profile().expect("DeepSeek models declare a profile");
+        assert_eq!(profile.context_window_tokens(), 1_048_576);
+        assert_eq!(profile.input_token_budget(), 459_901);
+        // No estimator is fitted to DeepSeek yet.
+        assert_eq!(
+            profile.estimator(),
+            HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt()
+        );
+        assert_eq!(spec.max_output(), Some(393_216));
+        assert!(spec.capabilities().tool_calls() && spec.capabilities().reasoning());
+        assert!(!spec.capabilities().structured_output());
+    }
+    assert_eq!(Some(declared), flash.profile());
+    assert!(flash.capabilities().image_input());
+    assert!(!pro.capabilities().image_input());
+    assert_eq!(
+        provider.cost_tier(deepseek::DEEPSEEK_V4_PRO),
+        Some(CostTier::Standard)
+    );
+    assert_eq!(
+        provider.cost_tier_at(deepseek::DEEPSEEK_FLASH, "https://api.deepseek.com"),
+        Some(CostTier::Cheap)
+    );
+    assert_eq!(provider.model_spec("deepseek-chat"), None);
+    assert!(matches!(
+        provider.local_server(missing_environment),
+        Ok(None)
+    ));
+    assert!(matches!(
+        provider.running_profile(missing_environment, 1_048_576),
+        Ok(None)
+    ));
+}
+
+#[test]
+fn declares_deepseek_models_environment_and_peak_prices() {
+    // Arrange
+    let provider = ModelProvider::DeepSeek;
+    // Input, output, cache-read, and cache-write prices; DeepSeek charges no
+    // separate cache write, so writes bill at the input price.
+    let prices = |model: &str| {
+        let pricing = provider
+            .pricing(model)
+            .expect("DeepSeek models bill per token");
+        [
+            pricing.input_per_mtok_micro_usd(),
+            pricing.output_per_mtok_micro_usd(),
+            pricing.cache_read_per_mtok_micro_usd(),
+            pricing.cache_write_per_mtok_micro_usd(),
+        ]
+    };
+
+    // Act / Assert
+    assert_eq!(
+        provider.known_models(),
+        &["deepseek-v4-pro", "deepseek-flash"]
+    );
+    assert_eq!(provider.api_key_environment(), "DEEPSEEK_API_KEY");
+    assert_eq!(provider.base_url_environment(), "DEEPSEEK_BASE_URL");
+    assert_eq!(
+        provider.default_base_url(),
+        Some("https://api.deepseek.com")
+    );
+    assert!(provider.requires_api_key() && !provider.requires_sign_in());
+    assert_eq!(
+        prices(deepseek::DEEPSEEK_V4_PRO),
+        [1_320_000, 3_960_000, 44_000, 1_320_000]
+    );
+    assert_eq!(
+        prices(deepseek::DEEPSEEK_FLASH),
+        [300_000, 1_200_000, 6_000, 300_000]
+    );
+}
+
+#[test]
 fn declares_a_cost_tier_for_every_cataloged_model() {
     // Arrange
     let cataloged = cataloged_models();
@@ -359,6 +459,7 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
             "qwen-plus",
             "qwen3.8-flash",
             "qwen3.7-flash",
+            "deepseek-flash",
             "gpt-6-luna",
             "claude-haiku-5-5"
         ]
@@ -1003,8 +1104,8 @@ fn every_per_token_model_has_sane_built_in_pricing() {
     // Act
     let priced = cataloged
         .iter()
-        // Claude and long-context prices are checked on their own.
-        .filter(|(provider, _)| *provider != ModelProvider::Anthropic)
+        // Long-context prices are checked on their own.
+        .filter(|(provider, _)| !SEPARATELY_PRICED.contains(provider))
         .filter_map(|(provider, model)| Some((*provider, *model, provider.pricing(model)?)))
         .filter(|(_, _, pricing)| pricing.for_prompt(u64::MAX) == *pricing)
         .collect::<Vec<_>>();

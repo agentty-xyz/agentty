@@ -8,7 +8,7 @@ A Rust library for running LLM agents inside your own application.
   `read`, `write`, and sandboxed `bash`, or your own.
 - **Conversations you own.** Sessions live in SQLite (or memory) and resume in any
   process.
-- **Many providers.** OpenAI, ChatGPT plans, Claude, Kimi, Qwen, Muse, and any
+- **Many providers.** OpenAI, ChatGPT plans, Claude, Kimi, Qwen, DeepSeek, Muse, and any
   OpenAI-compatible server such as Ollama.
 
 ## Install
@@ -110,6 +110,7 @@ fn claude() -> Result<ModelClient, Box<dyn std::error::Error>> {
 | Claude             | `Anthropic`        | `ANTHROPIC_API_KEY`                         |
 | Kimi               | `Kimi`             | `KIMI_API_KEY`                              |
 | Qwen               | `Qwen`             | `DASHSCOPE_API_KEY`                         |
+| DeepSeek           | `DeepSeek`         | `DEEPSEEK_API_KEY`                          |
 | Muse               | `Muse`             | `MODEL_API_KEY`                             |
 | Ollama, vLLM, etc. | `OpenAiCompatible` | None; defaults to a local Ollama server     |
 
@@ -234,7 +235,7 @@ All features are on by default. With `default-features = false` you keep only th
 | `native-sandbox`      | The native Bash sandbox and the `ag-harness-sandbox` helper |
 | `otel`                | OpenTelemetry metrics and traces                            |
 | `providers-openai`    | OpenAI and ChatGPT plan clients                             |
-| `providers-compat`    | Kimi, Qwen, Muse, and OpenAI-compatible servers             |
+| `providers-compat`    | Kimi, Qwen, DeepSeek, Muse, and OpenAI-compatible servers   |
 | `providers-anthropic` | Claude clients                                              |
 
 ## Learn more

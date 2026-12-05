@@ -442,6 +442,33 @@ fn default_roles_keep_only_cataloged_profiled_and_capable_candidates() {
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
+fn environment_assigns_deepseek_models_smart_and_cheap_roles() {
+    // Arrange
+    let environment = lookup(&[("DEEPSEEK_API_KEY", "deepseek-key")]);
+
+    // Act
+    let catalog = ModelCatalog::from_environment_with(environment).expect("valid environment");
+
+    // Assert
+    assert_eq!(
+        spec_ids(&catalog),
+        ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    );
+    assert_eq!(
+        ids(catalog.candidates(&Role::SMART)),
+        ["deepseek/deepseek-v4-pro"]
+    );
+    assert_eq!(
+        ids(catalog.candidates(&Role::CHEAP)),
+        ["deepseek/deepseek-flash"]
+    );
+    // V4 Pro, the only smart candidate, reads no images.
+    assert_eq!(ids(catalog.candidates(&Role::VISION)), Vec::<&str>::new());
+    assert_eq!(ids(catalog.candidates(&Role::FAST)), Vec::<&str>::new());
+}
+
+#[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
+#[test]
 fn environment_catalogs_configured_providers_with_default_roles() {
     // Arrange
     let environment = lookup(&[
