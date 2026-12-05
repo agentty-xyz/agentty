@@ -820,7 +820,7 @@ impl<'host> StandardCheck<'host> {
 
     /// Checks the shared tools and returns how many documents were checked.
     /// The exported mise config pins every named tool to a version, and the
-    /// exported lock has an entry for that version on each of
+    /// exported lock has a checksummed entry for that version on each of
     /// [`LOCK_PLATFORMS`], so a consumer can generate its own config and lock
     /// from them. Tool names are the keys the config writes.
     fn check_tools(
@@ -867,12 +867,13 @@ impl<'host> StandardCheck<'host> {
                 continue;
             };
             for platform in LOCK_PLATFORMS {
-                if !entry
+                let checksummed = entry
                     .get(&format!("platforms.{platform}"))
-                    .is_some_and(toml::Value::is_table)
-                {
+                    .and_then(toml::Value::as_table)
+                    .is_some_and(|locked| locked.get("checksum").is_some_and(toml::Value::is_str));
+                if !checksummed {
                     errors.push(format!(
-                        "{}: {name} {version} has no {platform} entry",
+                        "{}: {name} {version} has no checksummed {platform} entry",
                         tools.lock
                     ));
                 }

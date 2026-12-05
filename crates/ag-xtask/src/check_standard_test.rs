@@ -1020,7 +1020,7 @@ fn shared_tools_must_be_pinned_in_the_config_and_locked_for_each_platform() {
                 "[tools.prek.\"platforms.linux-x64\"]\nchecksum = \"sha256:00\"\n",
                 "",
             ),
-            format!("{lock}: prek 0.4.14 has no linux-x64 entry"),
+            format!("{lock}: prek 0.4.14 has no checksummed linux-x64 entry"),
         ),
         (
             lock,
@@ -1028,7 +1028,7 @@ fn shared_tools_must_be_pinned_in_the_config_and_locked_for_each_platform() {
                 "\"platforms.macos-arm64\"]\nchecksum = \"sha256:01\"",
                 "\"platforms.macos-x64-musl\"]\nchecksum = \"sha256:01\"",
             ),
-            format!("{lock}: prek 0.4.14 has no macos-arm64 entry"),
+            format!("{lock}: prek 0.4.14 has no checksummed macos-arm64 entry"),
         ),
         (
             lock,
@@ -1036,7 +1036,12 @@ fn shared_tools_must_be_pinned_in_the_config_and_locked_for_each_platform() {
                 "\"platforms.macos-arm64\"]\nchecksum = \"sha256:04\"",
                 "\"platforms.macos-x64\"]\nchecksum = \"sha256:04\"",
             ),
-            format!("{lock}: aqua:org/repo/cargo-demo 1.2.3 has no macos-arm64 entry"),
+            format!("{lock}: aqua:org/repo/cargo-demo 1.2.3 has no checksummed macos-arm64 entry"),
+        ),
+        (
+            lock,
+            LOCK.replace("checksum = \"sha256:00\"", "url = \"x\""),
+            format!("{lock}: prek 0.4.14 has no checksummed linux-x64 entry"),
         ),
         (
             lock,

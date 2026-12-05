@@ -111,11 +111,11 @@ mise. It has exactly three keys:
 - `lock`: the lockfile that holds their checksums, `mise.lock`.
 - `names`: the shared tools, each written as the key `config` uses, such as
   `aqua:taiki-e/cargo-llvm-cov`. Only the tools every workspace needs are listed; the
-  documentation, audit, API-check and cache tools stay here.
+  documentation, audit, unused-dependency, API-check and cache tools stay here.
 
 `check-standards` confirms that `config` pins each name to a version and that `lock` has
-an entry for that version on linux-x64 and macos-arm64, so a consumer can generate its
-own config and lock from them.
+a checksummed entry for that version on linux-x64 and macos-arm64, so a consumer can
+generate its own config and lock from them.
 
 The manifest's `version` is 5 since `[tools]` was added; a reader of an older version
 rejects it, and every table rejects keys it does not know.

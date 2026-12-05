@@ -27,8 +27,8 @@ const FILES: [(&str, &str); 17] = [
     (
         "mise.lock",
         "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = \
-         [\"0.4.14\"]\n\n[tools.prek.\"platforms.linux-x64\"]\n\n[tools.prek.\"platforms.\
-         macos-arm64\"]\n",
+         [\"0.4.14\"]\n\n[tools.prek.\"platforms.linux-x64\"]\nchecksum = \
+         \"sha256:00\"\n\n[tools.prek.\"platforms.macos-arm64\"]\nchecksum = \"sha256:01\"\n",
     ),
     (
         "schema/protocol.json",
@@ -176,7 +176,7 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
         "{report}"
     );
     assert!(
-        report.contains("mise.lock: prek 0.4.14 has no linux-x64 entry"),
+        report.contains("mise.lock: prek 0.4.14 has no checksummed linux-x64 entry"),
         "{report}"
     );
     assert!(
