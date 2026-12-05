@@ -285,8 +285,10 @@ reference forms, merge templates, draft and autosquash markers) run only here.
 
 Seen on 2026-12-04 with GitLab 19.7.0-pre, `glab` 1.133.0, and Git 2.54.
 
-RICH_FACTS
-
+- A person's edit of a cleaned description in the rich text editor (one letter added to
+  its first line, then saved) kept every escaped line-leading `/` and ran no quick
+  action: no label, title, state, or target branch changed. Recorded as
+  `rich_edit_escapes_kept` and `rich_edit_quick_action` in `observed/gitlab.json`.
 - A raw text is inert on GitLab, as the corpus records with `inert`, for: a name behind
   a hidden character, `GH-12`, `/issues/12`, `/pull/12`, `/discussions/12` and relative
   or protocol-relative links to an issue (GitLab links none of them without its host),
