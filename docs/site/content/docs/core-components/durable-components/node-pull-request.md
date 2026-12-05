@@ -107,15 +107,15 @@ stateDiagram-v2
 | `App::follow_up_node_checks`                                                                   | `agentty`              | Stores a poll's follow-up ledger, then adds the fixer, asks for the rerun or ready, or writes the notice |
 
 `NodePublishCheck` goes through its stages in one order, each reached only through the
-one before: an admitted forge (GitHub only in this version), a remote Git pushes to,
-consent for that remote and repository and under a commit identity, the worktree, and
-its base. A host stops at the first stage that holds a worktree back, so on a remote
-Agentty cannot publish to it never reads or asks for consent.
-`AppServices::check_node_publishing` runs after a dispatch pass settles nodes of a graph
-with a worktree of its own, and at startup, reading the remote's configuration first,
-then the decision, then each worktree under its Env gate for reading, in its own folder.
-A worktree found ready keeps the base, head, and identity it was read at, and a later
-run does not read that history again while all three are the same.
+one before: an admitted forge (GitHub or GitLab), a remote Git pushes to, consent for
+that remote and repository and under a commit identity, the worktree, and its base. A
+host stops at the first stage that holds a worktree back, so on a remote Agentty cannot
+publish to it never reads or asks for consent. `AppServices::check_node_publishing` runs
+after a dispatch pass settles nodes of a graph with a worktree of its own, and at
+startup, reading the remote's configuration first, then the decision, then each worktree
+under its Env gate for reading, in its own folder. A worktree found ready keeps the
+base, head, and identity it was read at, and a later run does not read that history
+again while all three are the same.
 
 The worktree is publishable once it is ready and settled, clean, on its own branch, and
 holds commits whose messages, from its base commit on, are all in their cleaned form
@@ -395,14 +395,14 @@ the branch it is built on now. It reads the pull request's target branch through
 `review_request_head` and calls `retarget_review_request` only when the forge shows
 another one, since the forge may have moved it already, then stores the ledger key
 `retargeted:<base commit>` so the read is not repeated, and links the chain that now
-starts with that node again, GitHub only. A read or a change that fails is a problem on
-the record and a notice, and the next run tries again. The pull request's text is never
-edited. When the next push refreshes the open pull request, the publisher's intent takes
-the branch the worktree is built on as its base only once the forge shows that same
-target, and the node it is stacked on becomes the one the merged node was stacked on;
-until then the record keeps the base the forge shows. A merged poll starts that run. The
-notice reads `Rebased node "ui" onto main after draft #12 merged`, with the display id
-as stored.
+starts with that node again, GitHub only (GitLab has no stacks). A read or a change that
+fails is a problem on the record and a notice, and the next run tries again. The pull
+request's text is never edited. When the next push refreshes the open pull request, the
+publisher's intent takes the branch the worktree is built on as its base only once the
+forge shows that same target, and the node it is stacked on becomes the one the merged
+node was stacked on; until then the record keeps the base the forge shows. A merged poll
+starts that run. The notice reads `Rebased node "ui" onto main after draft #12 merged`,
+with the display id as stored.
 
 The run that follows a check applies the plans; see
 [Runtime Flow](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-background-tasks)

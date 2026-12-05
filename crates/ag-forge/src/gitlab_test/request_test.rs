@@ -382,3 +382,40 @@ fn names_gitlab_repository(command: &ForgeCommand, remote: &ForgeRemote) -> bool
         .any(|pair| pair[0] == "--repo" && pair[1] == remote.web_url)
         || arguments.iter().any(|argument| argument.starts_with(&path))
 }
+
+#[test]
+fn only_a_graph_nodes_merge_request_is_told_to_keep_its_source_branch() {
+    // Arrange
+    let remote = gitlab_remote();
+    let session = CreateReviewRequestInput {
+        body: None,
+        source_branch: "feature/forge".to_string(),
+        target_branch: "main".to_string(),
+        title: "Add forge review support".to_string(),
+        for_graph_node: false,
+    };
+    let node = CreateReviewRequestInput {
+        for_graph_node: true,
+        ..session.clone()
+    };
+
+    // Act
+    let session_command = GitLabReviewRequestAdapter::create_command(&remote, &session);
+    let node_command = GitLabReviewRequestAdapter::create_command(&remote, &node);
+
+    // Assert
+    assert!(
+        !session_command
+            .arguments
+            .iter()
+            .any(|argument| argument.starts_with("--remove-source-branch"))
+    );
+    assert_eq!(
+        node_command.arguments.last().map(String::as_str),
+        Some("--remove-source-branch=false")
+    );
+    assert_eq!(
+        node_command.arguments[..node_command.arguments.len() - 1],
+        session_command.arguments[..]
+    );
+}

@@ -347,8 +347,8 @@ pub enum NodePublishWait {
     /// The user allowed publishing to another remote or repository than a
     /// push would use now.
     NotConsented,
-    /// The remote is not on a forge Agentty publishes node pull requests to
-    /// in this version.
+    /// The remote is on no forge Agentty publishes node pull requests to,
+    /// which are GitHub and GitLab.
     ForgeNotSupported,
     /// The worktree is still being created or removed.
     WorktreeNotReady,
@@ -465,9 +465,7 @@ impl NodePublishWait {
             Self::NotConsented => {
                 "waits for you to allow publishing to the repository the remote now points at"
             }
-            Self::ForgeNotSupported => {
-                "node pull requests are not available for this remote's forge yet"
-            }
+            Self::ForgeNotSupported => "node pull requests need a GitHub or GitLab remote",
             Self::WorktreeNotReady => "waits for its worktree",
             Self::NodesStillWork => "waits for its nodes to finish",
             Self::Uncommitted => "its worktree holds uncommitted changes",
@@ -552,16 +550,16 @@ pub struct NodePublishCheck {
 }
 
 impl NodePublishCheck {
-    /// Admits a remote on `forge`. Only GitHub is admitted in this version:
-    /// the cleaners leave other forges' references and commands intact.
+    /// Admits a remote on `forge`, GitHub or GitLab: the cleaners make text
+    /// safe on both.
     ///
     /// # Errors
-    /// Returns [`NodePublishWait::ForgeNotSupported`] for any other forge,
-    /// or none.
+    /// Returns [`NodePublishWait::ForgeNotSupported`] for a remote on no
+    /// forge.
     pub fn forge(forge: Option<ForgeKind>) -> Result<NodePublishOnForge, NodePublishWait> {
         match forge {
-            Some(ForgeKind::GitHub) => Ok(NodePublishOnForge { _stage: () }),
-            Some(ForgeKind::GitLab) | None => Err(NodePublishWait::ForgeNotSupported),
+            Some(ForgeKind::GitHub | ForgeKind::GitLab) => Ok(NodePublishOnForge { _stage: () }),
+            None => Err(NodePublishWait::ForgeNotSupported),
         }
     }
 }

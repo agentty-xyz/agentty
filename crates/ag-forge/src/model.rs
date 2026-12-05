@@ -589,7 +589,9 @@ pub struct CreateReviewRequestInput {
     /// Whether the request is a graph node's rather than the session's own.
     /// Before the first node call for a host, the GitLab adapter checks the
     /// versions of the server and of `glab` that node calls were checked
-    /// against; the session's own request is never gated.
+    /// against; the session's own request is never gated. A GitLab merge
+    /// request of a node also keeps its source branch when it merges;
+    /// GitHub ignores this.
     pub for_graph_node: bool,
 }
 

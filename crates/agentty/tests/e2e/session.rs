@@ -11,6 +11,7 @@ mod lifecycle;
 mod model;
 mod node_base_merged;
 mod node_check_fixer;
+mod node_gitlab_publish;
 mod output;
 mod prompt;
 mod provider;

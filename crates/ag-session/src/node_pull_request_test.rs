@@ -575,13 +575,15 @@ fn progress_of_another_revision_or_graph_settles_nothing() {
 }
 
 #[test]
-fn only_a_github_remote_publishes_and_the_forge_comes_before_consent() {
+fn a_github_or_gitlab_remote_publishes_and_the_forge_comes_before_consent() {
     // Arrange
     let cases = [
         (Some(ForgeKind::GitLab), NodePublishConsent::Allowed),
+        (Some(ForgeKind::GitHub), NodePublishConsent::Allowed),
         (None, NodePublishConsent::Allowed),
         (None, NodePublishConsent::Undecided),
         (Some(ForgeKind::GitLab), NodePublishConsent::Declined),
+        (Some(ForgeKind::GitLab), NodePublishConsent::Undecided),
         (Some(ForgeKind::GitHub), NodePublishConsent::Undecided),
     ];
 
@@ -598,10 +600,12 @@ fn only_a_github_remote_publishes_and_the_forge_comes_before_consent() {
     assert_eq!(
         readiness,
         [
+            NodePublishReadiness::Ready,
+            NodePublishReadiness::Ready,
             NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
             NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
-            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
-            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
+            NodePublishReadiness::Wait(NodePublishWait::Declined),
+            NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
             NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
         ]
     );
