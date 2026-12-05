@@ -1,9 +1,9 @@
 //! [`ProviderSpec`] presets of the built-in providers.
 //!
 //! Each preset routes under a fixed identifier: `anthropic`, `chatgpt`,
-//! `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`.
-//! Every preset except [`openai_compatible`] is tailored to the model it is
-//! built for and
+//! `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, `qwen`, and
+//! `zai`. Every preset except [`openai_compatible`] is tailored to the model
+//! it is built for and
 //! serves only that model ([`ProviderSpec::for_model`]), so a router serving
 //! several models of one provider holds one preset per model. A preset is
 //! an ordinary specification, so a host can adjust it with the `with_*`
@@ -12,15 +12,15 @@
 //! [`ProviderSpec::new`] sends the standard Chat Completions request, so each
 //! Chat Completions preset opts in to the quirks its provider needs: the
 //! legacy `max_tokens` field for `DeepSeek`, Kimi (except Kimi K3.1 Pro,
-//! which takes `max_completion_tokens`), Qwen, and OpenAI-compatible
+//! which takes `max_completion_tokens`), Qwen, Z.ai, and OpenAI-compatible
 //! servers, and turn instructions joined to the preceding user message for
 //! every one of them.
 //!
 //! A preset given a model it does not know serves it under the provider's
-//! shared policy alone, without the model-specific options: [`kimi`] and
-//! [`qwen`] then send no reasoning control and accept no image input or
-//! reasoning-text replay, [`deepseek`] and [`muse`] accept no image input,
-//! and
+//! shared policy alone, without the model-specific options: [`kimi`],
+//! [`qwen`], and [`zai`] then send no reasoning control and accept no image
+//! input or reasoning-text replay, [`deepseek`] and [`muse`] accept no image
+//! input, and
 //! [`anthropic`] sends no reasoning control. Presets
 //! taking both a base URL and a key take them in that order; a key passed
 //! as the base URL fails validation without the key appearing in the error.
@@ -30,8 +30,9 @@ use std::sync::Arc;
 use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::provider_spec::{
-    Auth, EffortNames, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping,
-    StructuredOutputMode, ThinkingBinding, ThinkingOptions, WireProtocol,
+    Auth, EffortNames, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec,
+    ReasoningMapping, StructuredOutputMode, ThinkingBinding, ThinkingOptions, ThinkingRetention,
+    WireProtocol,
 };
 
 /// The Anthropic API's `400` message for input over the window, as in
@@ -96,6 +97,13 @@ const QWEN_CONTEXT_OVERFLOW: &str = "range of input length";
 /// `response.failed` may carry beside the shared `context_length_exceeded`
 /// code.
 const OPENAI_CONTEXT_OVERFLOW: &str = "exceeds the context window";
+
+/// Z.ai's documented message of error `1261`, a `400` for input over the
+/// window: "Prompt too long".
+const ZAI_CONTEXT_OVERFLOW: &str = "prompt too long";
+
+/// The Z.ai GLM models the [`zai`] preset knows: GLM-5.3 and GLM-5.3-Flash.
+const ZAI_MODELS: [&str; 2] = ["glm-5.3", "glm-5.3-flash"];
 
 /// Prefixes of the `OpenAI` model families that accept the `max` reasoning
 /// effort; earlier models, such as `gpt-5.3-codex`, top out at `xhigh`.
@@ -337,6 +345,52 @@ pub fn qwen(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
         .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
         .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
         .with_overflow_marker(QWEN_CONTEXT_OVERFLOW)
+        .with_reasoning(reasoning)
+        .with_structured_output(StructuredOutputMode::JsonObject)
+}
+
+/// Z.ai GLM through its Chat Completions API: JSON Object mode, the `low`,
+/// `high`, and `max` efforts as `reasoning_effort`, preserved thinking with
+/// plain-text reasoning replayed as `reasoning_content`, and image input on
+/// GLM-5.3-Flash.
+///
+/// GLM-5.3 and GLM-5.3-Flash think on every request and accept only the
+/// `low`, `high`, and `max` efforts, so `medium` goes out as `high` and
+/// `xhigh` as `max`. Both clear earlier reasoning unless a request sets
+/// `thinking.clear_thinking` to `false`, which Z.ai recommends for agents,
+/// so the preset sends that and replays recorded reasoning unmodified, as
+/// Z.ai asks. GLM keeps replayed reasoning as its own earlier thinking and
+/// documents no rejection of a message without it, so a message without
+/// reasoning, such as one a model without reasoning wrote before a switch,
+/// carries no `reasoning_content` rather than a placeholder. Only
+/// `glm-5.3-flash` reads images. Z.ai documents no `prompt_cache_key` and
+/// caches prefixes on its own, so the key is not sent.
+pub fn zai(base_url: impl Into<String>, api_key: impl Into<String>, model: &str) -> ProviderSpec {
+    let known = ZAI_MODELS.contains(&model);
+    let (reasoning, thinking_retention) = if known {
+        (
+            ReasoningMapping::Effort(
+                EffortNames::default()
+                    .with(ReasoningEffort::Medium, "high")
+                    .with(ReasoningEffort::XHigh, "max"),
+            ),
+            ThinkingRetention::Preserved,
+        )
+    } else {
+        (ReasoningMapping::None, ThinkingRetention::ModelDefault)
+    };
+
+    ProviderSpec::new("zai", WireProtocol::ChatCompletions, base_url)
+        .for_model(model)
+        .with_reasoning_text_replay(known)
+        .with_thinking_retention(thinking_retention)
+        .with_missing_reasoning(MissingReasoning::Omit)
+        .with_auth(Auth::Bearer(api_key.into()))
+        .with_display_name("Z.ai")
+        .with_image_input(model == "glm-5.3-flash")
+        .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
+        .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
+        .with_overflow_marker(ZAI_CONTEXT_OVERFLOW)
         .with_reasoning(reasoning)
         .with_structured_output(StructuredOutputMode::JsonObject)
 }

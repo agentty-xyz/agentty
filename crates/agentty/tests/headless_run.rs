@@ -17,7 +17,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// Harness provider variables every run starts with, as the PTY scenarios
 /// set them: keys and endpoints blank, and the local model server on a port
 /// nothing listens on, so a host's own keys and Ollama never join a run.
-const PROVIDER_ENV: [(&str, &str); 18] = [
+const PROVIDER_ENV: [(&str, &str); 20] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
@@ -36,6 +36,8 @@ const PROVIDER_ENV: [(&str, &str); 18] = [
     ("OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS", ""),
     ("OPENAI_COMPATIBLE_MODEL", ""),
     ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
+    ("ZAI_API_KEY", ""),
+    ("ZAI_BASE_URL", ""),
 ];
 
 /// Model every run selects, served by the scripted Muse provider.

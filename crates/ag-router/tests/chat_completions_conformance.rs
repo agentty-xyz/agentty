@@ -63,6 +63,20 @@ async fn execute_golden(
     conformance::only_request(server).await
 }
 
+/// Returns the preset serving `model`, a `provider/name` id, at `base_url`.
+fn golden_preset(model: &str, base_url: String) -> Result<ProviderSpec, Box<dyn Error>> {
+    let (prefix, name) = model.split_once('/').ok_or("model id")?;
+
+    Ok(match prefix {
+        "deepseek" => preset::deepseek(base_url, "test-key", name),
+        "kimi" => preset::kimi(base_url, "test-key", name),
+        "muse" => preset::muse(base_url, "test-key", name),
+        "qwen" => preset::qwen(base_url, "test-key", name),
+        "zai" => preset::zai(base_url, "test-key", name),
+        _ => preset::openai_compatible(base_url, Some("test-key".to_string())),
+    })
+}
+
 #[tokio::test]
 async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
     // Arrange
@@ -139,19 +153,24 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             conformance::options(None, false, None),
             "openai-compatible-no-tools",
         ),
+        (
+            "zai/glm-5.3-flash",
+            true,
+            conformance::options(Some(Medium), true, Some(512)),
+            "glm-5.3-flash",
+        ),
+        (
+            "zai/glm-5.3",
+            false,
+            conformance::options(Some(Max), true, None),
+            "glm-5.3",
+        ),
     ];
 
     for (model, with_tools, options, fixture) in cases {
         let server = server(400, "{}").await;
         let base_url = format!("{}/v1", server.uri());
-        let (prefix, name) = model.split_once('/').ok_or("model id")?;
-        let spec = match prefix {
-            "deepseek" => preset::deepseek(base_url, "test-key", name),
-            "kimi" => preset::kimi(base_url, "test-key", name),
-            "muse" => preset::muse(base_url, "test-key", name),
-            "qwen" => preset::qwen(base_url, "test-key", name),
-            _ => preset::openai_compatible(base_url, Some("test-key".to_string())),
-        };
+        let spec = golden_preset(model, base_url)?;
 
         // Act
         let received = execute_golden(&server, spec, model, with_tools, options).await?;
@@ -569,7 +588,7 @@ async fn text_answers_drop_their_leading_reasoning() -> Result<(), Box<dyn Error
 }
 
 #[tokio::test]
-async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder()
+async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder_or_none()
 -> Result<(), Box<dyn Error>> {
     // Arrange
     let note = "No reasoning was recorded for this message.";
@@ -603,12 +622,14 @@ async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder()
         ag_router::ModelMessage::User("Thanks.".to_string()),
     ];
     let replaying = server(200, COMPLETION).await;
+    let omitting = server(200, COMPLETION).await;
     let plain = server(200, COMPLETION).await;
     let deepseek = preset::deepseek(
         format!("{}/v1", replaying.uri()),
         "test-key",
         "deepseek-flash",
     );
+    let zai = preset::zai(format!("{}/v1", omitting.uri()), "test-key", "glm-5.3");
     let request =
         |model: &str| ag_router::ModelRequest::text_chat(model, history.clone(), Vec::new());
 
@@ -616,6 +637,7 @@ async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder()
     let _ = Router::new([deepseek])
         .execute(request("deepseek/deepseek-flash"))
         .await;
+    let _ = Router::new([zai]).execute(request("zai/glm-5.3")).await;
     let _ = Router::new([custom(&plain)])
         .execute(request("custom/llama3.3"))
         .await;
@@ -642,6 +664,16 @@ async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder()
             json!(note)
         ]
     );
+    // Z.ai replays recorded reasoning only, and no field without it.
+    let omitted: Value = serde_json::from_slice(&conformance::only_request(&omitting).await?.body)?;
+    let fields = omitted["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| message.get("reasoning_content").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(fields, [None, None, Some(json!("Read it.")), None, None]);
     let unreplayed: Value = serde_json::from_slice(&conformance::only_request(&plain).await?.body)?;
     assert_eq!(
         reasoning(&unreplayed),

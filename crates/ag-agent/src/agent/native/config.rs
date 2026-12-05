@@ -115,7 +115,7 @@ const INSTRUCTION_FILE: &str = "AGENTS.md";
 /// endpoints, withheld from `bash`. `OPENAI_` covers both `OpenAI` and
 /// OpenAI-compatible variables, and `CLAUDE_CODE_OAUTH_TOKEN` the Claude
 /// subscription token Claude Code reads beside the `ANTHROPIC_` variables.
-const PROVIDER_ENVIRONMENT_PREFIXES: [&str; 8] = [
+const PROVIDER_ENVIRONMENT_PREFIXES: [&str; 9] = [
     "ANTHROPIC_",
     "CHATGPT_",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -124,6 +124,7 @@ const PROVIDER_ENVIRONMENT_PREFIXES: [&str; 8] = [
     "KIMI_",
     "MODEL_",
     "OPENAI_",
+    "ZAI_",
 ];
 /// Prefixes of variable names withheld from `bash` as credentials, matched
 /// case-insensitively.
@@ -658,7 +659,7 @@ fn model_cost(tier: CostTier) -> ModelCost {
 /// Returns the name users know a hosted provider by, or the provider
 /// identifier for a provider the harness adds later.
 fn provider_display_name(provider: ModelProvider) -> &'static str {
-    const DISPLAY_NAMES: [(ModelProvider, &str); 8] = [
+    const DISPLAY_NAMES: [(ModelProvider, &str); 9] = [
         (ModelProvider::Anthropic, "Anthropic"),
         (ModelProvider::ChatGpt, "ChatGPT plan"),
         (ModelProvider::DeepSeek, "DeepSeek"),
@@ -670,6 +671,7 @@ fn provider_display_name(provider: ModelProvider) -> &'static str {
             LocalServerKind::OpenAiCompatible.display_name(),
         ),
         (ModelProvider::Qwen, "Qwen"),
+        (ModelProvider::Zai, "Z.ai"),
     ];
 
     DISPLAY_NAMES

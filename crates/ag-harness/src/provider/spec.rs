@@ -18,7 +18,9 @@ use super::AnthropicConfig;
 #[cfg(feature = "providers-openai")]
 use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
-use super::{DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig};
+use super::{
+    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, ZaiConfig,
+};
 use crate::model::{ModelMetadataError, ReasoningEffort, ReasoningFamily};
 pub use crate::request_option::StructuredOutputMode;
 use crate::telemetry;
@@ -582,6 +584,15 @@ impl ProviderSpec {
         Self::preset(
             telemetry::PROVIDER_ALIBABA_CLOUD,
             ag_router::preset::qwen(config.base_url, config.api_key, &config.model),
+        )
+    }
+
+    /// Z.ai GLM, as [`crate::model::ModelClient::zai`] sends it.
+    #[cfg(feature = "providers-compat")]
+    pub fn zai(config: ZaiConfig) -> Self {
+        Self::preset(
+            telemetry::PROVIDER_ZAI,
+            ag_router::preset::zai(config.base_url, config.api_key, &config.model),
         )
     }
 

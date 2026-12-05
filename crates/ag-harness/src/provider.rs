@@ -113,6 +113,12 @@ mod spec;
 #[cfg(test)]
 #[cfg(feature = "providers-compat")]
 mod test_support;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+mod zai;
 
 #[cfg(any(
     feature = "providers-anthropic",
@@ -239,6 +245,16 @@ pub use spec::{
     ProviderSpec, ProviderSpecError, ReasoningMapping, RetryKind, RetryPolicy,
     StructuredOutputMode, ThinkingOptions, WireProtocol,
 };
+#[cfg(feature = "providers-compat")]
+pub use zai::ZaiConfig;
+#[cfg(feature = "providers-compat")]
+pub(crate) use zai::profile as zai_profile;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use zai::{GLM_5_3, GLM_5_3_FLASH};
 
 #[cfg(any(
     feature = "providers-anthropic",

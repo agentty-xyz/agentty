@@ -77,6 +77,7 @@ pub fn ag_router::preset::muse(impl core::convert::Into<alloc::string::String>, 
 pub fn ag_router::preset::openai(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::openai_compatible(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> ag_router::ProviderSpec
 pub fn ag_router::preset::qwen(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
+pub fn ag_router::preset::zai(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 #[non_exhaustive] pub enum ag_router::Auth
 pub ag_router::Auth::Bearer(alloc::string::String)
 pub ag_router::Auth::Credential(alloc::rcs::arc::Arc<dyn ag_router::CredentialSource>)

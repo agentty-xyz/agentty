@@ -1767,6 +1767,7 @@ pub fn ag_harness::model::ModelClient::with_exchange_recording(self, impl core::
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_reported_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>, impl core::ops::function::Fn(&str) + core::marker::Send + core::marker::Sync + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_structured_output(self, ag_harness::StructuredOutputMode) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
+pub fn ag_harness::model::ModelClient::zai(ag_harness::provider::ZaiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 impl ag_harness::model::Model for ag_harness::model::ModelClient
 pub fn ag_harness::model::ModelClient::applies_output_bound(&self, core::num::nonzero::NonZeroU32) -> bool
 pub fn ag_harness::model::ModelClient::complete<'life0, 'async_trait>(&'life0 self, ag_harness::model::ModelRequest) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -2074,6 +2075,7 @@ pub ag_harness::provider::ModelProvider::Muse
 pub ag_harness::provider::ModelProvider::OpenAi
 pub ag_harness::provider::ModelProvider::OpenAiCompatible
 pub ag_harness::provider::ModelProvider::Qwen
+pub ag_harness::provider::ModelProvider::Zai
 impl ag_harness::provider::ModelProvider
 pub fn ag_harness::provider::ModelProvider::all() -> &'static [Self]
 pub const fn ag_harness::provider::ModelProvider::api_key_environment(self) -> &'static str
@@ -2303,6 +2305,7 @@ pub fn ag_harness::provider::ProviderSpec::with_response_format_with_tools(self,
 pub fn ag_harness::provider::ProviderSpec::with_retry(self, ag_harness::provider::RetryPolicy) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_structured_output(self, ag_harness::StructuredOutputMode) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_tool_result_name(self, bool) -> Self
+pub fn ag_harness::provider::ProviderSpec::zai(ag_harness::provider::ZaiConfig) -> Self
 impl core::clone::Clone for ag_harness::provider::ProviderSpec
 pub fn ag_harness::provider::ProviderSpec::clone(&self) -> Self
 impl core::fmt::Debug for ag_harness::provider::ProviderSpec
@@ -2349,6 +2352,10 @@ impl core::fmt::Debug for ag_harness::provider::ThinkingOptions
 pub fn ag_harness::provider::ThinkingOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_harness::provider::ThinkingOptions
 impl core::marker::StructuralPartialEq for ag_harness::provider::ThinkingOptions
+pub struct ag_harness::provider::ZaiConfig
+pub ag_harness::provider::ZaiConfig::api_key: alloc::string::String
+pub ag_harness::provider::ZaiConfig::base_url: alloc::string::String
+pub ag_harness::provider::ZaiConfig::model: alloc::string::String
 pub const ag_harness::provider::CHATGPT_AUTH_FILE_ENV: &str
 pub const ag_harness::provider::CHATGPT_AUTH_URL_ENV: &str
 pub const ag_harness::provider::CHATGPT_CREDENTIAL_FILE: &str
@@ -2372,6 +2379,8 @@ pub const ag_harness::provider::DEFAULT_ANTHROPIC_BASE_URL: &str
 pub const ag_harness::provider::DEFAULT_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::DEFAULT_MAX_OUTPUT_TOKENS: u64
 pub const ag_harness::provider::EXCHANGE_DIRECTORY_ENV: &str
+pub const ag_harness::provider::GLM_5_3: &str
+pub const ag_harness::provider::GLM_5_3_FLASH: &str
 pub const ag_harness::provider::GPT_5_3_CODEX: &str
 pub const ag_harness::provider::GPT_5_6_TERRA: &str
 pub const ag_harness::provider::GPT_6_1_SOL: &str

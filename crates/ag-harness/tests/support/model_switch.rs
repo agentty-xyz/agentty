@@ -1212,28 +1212,113 @@ async fn independent_store_admission_checks_generation_atomically() {
 #[tokio::test]
 async fn deepseek_replays_turns_of_a_model_without_reasoning_with_placeholder_reasoning() {
     // Arrange
+    let server = wiremock::MockServer::start().await;
+    let client = ag_harness::model::ModelClient::deepseek(ag_harness::provider::DeepSeekConfig {
+        api_key: "test".into(),
+        base_url: server.uri(),
+        model: "deepseek-flash".into(),
+    })
+    .expect("client");
+
+    // Act
+    let body = switch_from_a_model_without_reasoning(&server, client).await;
+
+    // Assert
+    assert_placeholder_reasoning(&body);
+}
+
+#[cfg(feature = "providers-compat")]
+#[tokio::test]
+async fn zai_replays_turns_of_a_model_without_reasoning_without_reasoning() {
+    // Arrange
+    let server = wiremock::MockServer::start().await;
+    let client = ag_harness::model::ModelClient::zai(ag_harness::provider::ZaiConfig {
+        api_key: "test".into(),
+        base_url: server.uri(),
+        model: "glm-5.3".into(),
+    })
+    .expect("client");
+
+    // Act
+    let body = switch_from_a_model_without_reasoning(&server, client).await;
+
+    // Assert
+    let assistant: Vec<_> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| {
+            (
+                message["content"].clone(),
+                message.get("reasoning_content").cloned(),
+            )
+        })
+        .collect();
+    // GLM would keep a placeholder as its own thinking, so none is sent.
+    assert_eq!(
+        assistant,
+        [
+            (json!("Reading a.txt."), None),
+            (json!(r#"{"answer":"seen"}"#), None),
+        ]
+    );
+    assert_eq!(
+        body["thinking"],
+        json!({"clear_thinking": false, "type": "enabled"})
+    );
+}
+
+/// Asserts that the assistant messages of a plain turn, which carry no
+/// reasoning, replay with the placeholder as their reasoning.
+#[cfg(feature = "providers-compat")]
+fn assert_placeholder_reasoning(body: &serde_json::Value) {
+    let assistant: Vec<_> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| {
+            (
+                message["content"].clone(),
+                message["reasoning_content"].clone(),
+            )
+        })
+        .collect();
+    let placeholder = json!("No reasoning was recorded for this message.");
+    assert_eq!(
+        assistant,
+        [
+            (json!("Reading a.txt."), placeholder.clone()),
+            (json!(r#"{"answer":"seen"}"#), placeholder),
+        ]
+    );
+}
+
+/// Stores a turn a model without reasoning completed, switches the resumed
+/// session to `client` behind `server`, sends one turn, and returns the
+/// body of its first request.
+#[cfg(feature = "providers-compat")]
+async fn switch_from_a_model_without_reasoning(
+    server: &wiremock::MockServer,
+    client: ag_harness::model::ModelClient,
+) -> serde_json::Value {
     let store: Arc<dyn SessionStore> = Arc::new(MemoryStore::default());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let mut registry = registry(&requests);
-    let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{
                 "finish_reason": "stop",
-                "message": {"content": r#"{"answer":"deepseek"}"#}
+                "message": {"content": r#"{"answer":"switched"}"#}
             }]
         })))
-        .mount(&server)
+        .mount(server)
         .await;
     registry
         .register(
-            ExecutionIdentity::new("deepseek", "1").expect("identity"),
-            ag_harness::model::ModelClient::deepseek(ag_harness::provider::DeepSeekConfig {
-                api_key: "test".into(),
-                base_url: server.uri(),
-                model: "deepseek-flash".into(),
-            })
-            .expect("client"),
+            ExecutionIdentity::new("reasoning", "1").expect("identity"),
+            client,
             ModelCapabilities {
                 image_input: false,
                 profile: unbounded_model_profile(),
@@ -1267,37 +1352,14 @@ async fn deepseek_replays_turns_of_a_model_without_reasoning_with_placeholder_re
         .resume("plain")
         .await
         .expect("resume");
-
-    // Act
     session
-        .switch_model(&registry, "deepseek")
+        .switch_model(&registry, "reasoning")
         .await
-        .expect("switch to deepseek");
-    session.send("next").await.expect("deepseek turn");
-
-    // Assert
+        .expect("switch to the reasoning model");
+    session.send("next").await.expect("turn after the switch");
     let received = server.received_requests().await.expect("requests");
-    let body: serde_json::Value = serde_json::from_slice(&received[0].body).expect("body");
-    let assistant: Vec<_> = body["messages"]
-        .as_array()
-        .expect("messages")
-        .iter()
-        .filter(|message| message["role"] == "assistant")
-        .map(|message| {
-            (
-                message["content"].clone(),
-                message["reasoning_content"].clone(),
-            )
-        })
-        .collect();
-    let placeholder = json!("No reasoning was recorded for this message.");
-    assert_eq!(
-        assistant,
-        [
-            (json!("Reading a.txt."), placeholder.clone()),
-            (json!(r#"{"answer":"seen"}"#), placeholder),
-        ]
-    );
+
+    serde_json::from_slice(&received[0].body).expect("body")
 }
 
 #[cfg(feature = "providers-compat")]
