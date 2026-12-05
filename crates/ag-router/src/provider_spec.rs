@@ -298,6 +298,19 @@ pub struct ProviderSpec {
     pub(crate) stream_usage: StreamUsage,
     pub(crate) structured_output: StructuredOutputMode,
     pub(crate) thinking_binding: ThinkingBinding,
+    pub(crate) thinking_retention: ThinkingRetention,
+}
+
+/// Whether a Chat Completions model keeps the reasoning of earlier
+/// assistant messages, for models that clear it unless asked not to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ThinkingRetention {
+    /// Requests send no `thinking` object beyond the reasoning mapping's.
+    #[default]
+    ModelDefault,
+    /// Every request sends
+    /// `thinking: {"type": "enabled", "clear_thinking": false}`.
+    Preserved,
 }
 
 /// How an Anthropic Messages model treats replayed signed thinking whose
@@ -366,10 +379,28 @@ pub(crate) enum StreamUsage {
 /// How Chat Completions history replays earlier turns.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HistoryReplay {
+    /// What a replayed assistant message without reasoning carries under
+    /// reasoning-text replay.
+    pub(crate) missing_reasoning: MissingReasoning,
     /// Replay the assistant's plain-text reasoning as `reasoning_content`.
     pub(crate) reasoning_text: bool,
     /// Name the function on each tool-result message.
     pub(crate) tool_result_name: bool,
+}
+
+/// What a replayed assistant message without recorded reasoning carries
+/// under reasoning-text replay, such as one a model without reasoning wrote
+/// before a switch.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum MissingReasoning {
+    /// A short placeholder as `reasoning_content`, for models that reject
+    /// an assistant message without it, such as `DeepSeek`'s.
+    #[default]
+    Placeholder,
+    /// No `reasoning_content`, for models that take replayed reasoning as
+    /// their own earlier thinking and reject none without it, such as
+    /// Z.ai's GLM models.
+    Omit,
 }
 
 impl fmt::Debug for ProviderSpec {
@@ -413,6 +444,7 @@ impl fmt::Debug for ProviderSpec {
             .field("retry", &self.retry)
             .field("stream_usage", &self.stream_usage)
             .field("thinking_binding", &self.thinking_binding)
+            .field("thinking_retention", &self.thinking_retention)
             .finish()
     }
 }
@@ -503,6 +535,7 @@ impl ProviderSpec {
                 WireProtocol::Responses => StructuredOutputMode::JsonSchema,
             },
             thinking_binding: ThinkingBinding::Unchecked,
+            thinking_retention: ThinkingRetention::ModelDefault,
         }
     }
 
@@ -511,6 +544,26 @@ impl ProviderSpec {
     #[must_use]
     pub(crate) fn with_thinking_binding(mut self, thinking_binding: ThinkingBinding) -> Self {
         self.thinking_binding = thinking_binding;
+
+        self
+    }
+
+    /// Sets whether a model that clears earlier reasoning by default keeps
+    /// the replayed reasoning, as the `zai` preset declares for its thinking
+    /// models.
+    #[must_use]
+    pub(crate) fn with_thinking_retention(mut self, thinking_retention: ThinkingRetention) -> Self {
+        self.thinking_retention = thinking_retention;
+
+        self
+    }
+
+    /// Sets what a replayed assistant message without reasoning carries
+    /// under reasoning-text replay; the placeholder unless a preset, such
+    /// as `zai`, omits the field.
+    #[must_use]
+    pub(crate) fn with_missing_reasoning(mut self, missing_reasoning: MissingReasoning) -> Self {
+        self.replay.missing_reasoning = missing_reasoning;
 
         self
     }
@@ -554,7 +607,8 @@ impl ProviderSpec {
     /// replayed tool calls, and whether that reasoning is kept from responses
     /// (Chat Completions only). A replayed assistant message without
     /// reasoning then carries a short placeholder, since such models reject
-    /// empty reasoning. See [`crate::Router::replays_reasoning_text`].
+    /// empty reasoning; the `zai` preset sends no field instead. See
+    /// [`crate::Router::replays_reasoning_text`].
     #[must_use]
     pub fn with_reasoning_text_replay(mut self, reasoning_text: bool) -> Self {
         self.replay.reasoning_text = reasoning_text;

@@ -656,6 +656,69 @@ fn environment_ranks_deepseek_candidates_after_claude() {
 
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
+fn environment_assigns_zai_models_smart_and_cheap_roles() {
+    // Arrange
+    let environment = lookup(&[("ZAI_API_KEY", "zai-key")]);
+
+    // Act
+    let catalog = ModelCatalog::from_environment_with(environment).expect("valid environment");
+
+    // Assert
+    assert_eq!(spec_ids(&catalog), ["zai/glm-5.3", "zai/glm-5.3-flash"]);
+    assert_eq!(ids(catalog.candidates(&Role::SMART)), ["zai/glm-5.3"]);
+    assert_eq!(ids(catalog.candidates(&Role::CHEAP)), ["zai/glm-5.3-flash"]);
+    // GLM-5.3, the only smart candidate, reads no images.
+    assert_eq!(ids(catalog.candidates(&Role::VISION)), Vec::<&str>::new());
+    assert_eq!(ids(catalog.candidates(&Role::FAST)), Vec::<&str>::new());
+}
+
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn environment_ranks_zai_candidates_after_every_other_provider() {
+    // Arrange
+    let others = [
+        ("ANTHROPIC_API_KEY", "claude-key"),
+        ("DASHSCOPE_API_KEY", "qwen-key"),
+        ("DASHSCOPE_BASE_URL", "https://dashscope.test/v1"),
+        ("DEEPSEEK_API_KEY", "deepseek-key"),
+        ("KIMI_API_KEY", "kimi-key"),
+        ("MODEL_API_KEY", "muse-key"),
+        ("OPENAI_API_KEY", "openai-key"),
+    ];
+    let mut with_zai = others.to_vec();
+    with_zai.push(("ZAI_API_KEY", "zai-key"));
+    let roles = [Role::SMART, Role::CHEAP, Role::FAST, Role::VISION];
+
+    // Act
+    let before = ModelCatalog::from_environment_with(lookup(&others)).expect("valid environment");
+    let after = ModelCatalog::from_environment_with(lookup(&with_zai)).expect("valid environment");
+
+    // Assert
+    let smart = ids(after.candidates(&Role::SMART));
+    let cheap = ids(after.candidates(&Role::CHEAP));
+    assert_eq!(smart.last(), Some(&"zai/glm-5.3"));
+    assert_eq!(cheap.last(), Some(&"zai/glm-5.3-flash"));
+    assert_eq!(smart[smart.len() - 2], "deepseek/deepseek-v4-pro");
+    assert_eq!(cheap[cheap.len() - 2], "deepseek/deepseek-flash");
+    // Adding the key changes no role's default.
+    for role in roles {
+        let resolved = |catalog: &ModelCatalog| {
+            catalog
+                .resolve(&ModelSelector::Role(role.clone()))
+                .expect("default model")
+                .id()
+                .clone()
+        };
+        assert_eq!(resolved(&after), resolved(&before), "{role}");
+    }
+}
+
+#[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
+#[test]
 fn environment_skips_a_provider_whose_required_base_url_is_absent() {
     // Arrange
     let environment = lookup(&[("DASHSCOPE_API_KEY", "qwen-key")]);

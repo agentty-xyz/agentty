@@ -26,6 +26,28 @@ AG_LIVE_PROVIDERS=deepseek AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
 ```
 
+## Z.ai
+
+`ZAI_BASE_URL` defaults to `https://api.z.ai/api/paas/v4`, and `ZAI_MODEL` to
+`glm-5.3-flash`; set it to `glm-5.3` for GLM-5.3.
+
+```sh
+ZAI_API_KEY=... \
+cargo test --locked -p ag-harness --test e2e zai::test_zai -- --exact --ignored --nocapture
+```
+
+The feature checks run Z.ai only when `AG_LIVE_PROVIDERS` names `zai`, and print a
+`LIVE ... provider=zai result=skipped` line when `ZAI_API_KEY` is unset.
+`image::test_zai_flash_images` runs the image checks on the selected model, which must
+be `glm-5.3-flash`, the only GLM model here that reads images. These checks have not run
+live yet, so the overflow cases rely on the documented 1M window, read as 1,000,000
+tokens:
+
+```sh
+AG_LIVE_PROVIDERS=zai AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
+```
+
 ## Kimi
 
 `KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.

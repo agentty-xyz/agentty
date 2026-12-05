@@ -11,7 +11,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
     ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible,
-    qwen,
+    qwen, zai,
 };
 use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
@@ -36,8 +36,12 @@ fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
 }
 
 /// Providers whose prices tests check on their own: Claude models carry
-/// separate cache prices, and `DeepSeek` has its own test.
-const SEPARATELY_PRICED: [ModelProvider; 2] = [ModelProvider::Anthropic, ModelProvider::DeepSeek];
+/// separate cache prices, and `DeepSeek` and Z.ai have their own tests.
+const SEPARATELY_PRICED: [ModelProvider; 3] = [
+    ModelProvider::Anthropic,
+    ModelProvider::DeepSeek,
+    ModelProvider::Zai,
+];
 
 fn missing_environment(_: &str) -> Result<String, env::VarError> {
     Err(env::VarError::NotPresent)
@@ -56,6 +60,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             ModelProvider::Kimi,
             ModelProvider::Qwen,
             ModelProvider::DeepSeek,
+            ModelProvider::Zai,
             ModelProvider::OpenAi,
             ModelProvider::ChatGpt,
             ModelProvider::Anthropic,
@@ -162,6 +167,7 @@ fn provider_identifiers_round_trip_and_display() {
             "kimi",
             "qwen",
             "deepseek",
+            "zai",
             "openai",
             "chatgpt",
             "anthropic",
@@ -431,6 +437,90 @@ fn declares_deepseek_models_environment_and_peak_prices() {
 }
 
 #[test]
+fn declares_zai_limits_and_capabilities() {
+    // Arrange
+    let provider = ModelProvider::Zai;
+
+    // Act
+    let full = provider
+        .model_spec(zai::GLM_5_3)
+        .expect("GLM-5.3 is cataloged");
+    let flash = provider
+        .model_spec(zai::GLM_5_3_FLASH)
+        .expect("GLM-5.3-Flash is cataloged");
+    let declared = provider
+        .declared_profile(zai::GLM_5_3_FLASH, missing_environment)
+        .expect("cataloged models read no environment")
+        .expect("Z.ai declares a profile");
+
+    // Assert
+    for spec in [&full, &flash] {
+        let profile = spec.profile().expect("GLM models declare a profile");
+        assert_eq!(profile.context_window_tokens(), 1_000_000);
+        // No estimator is fitted to GLM yet.
+        assert_eq!(
+            profile.estimator(),
+            HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt()
+        );
+        assert_eq!(spec.max_output(), Some(131_072));
+        assert!(spec.capabilities().tool_calls() && spec.capabilities().reasoning());
+        assert!(!spec.capabilities().structured_output());
+    }
+    assert_eq!(Some(declared), flash.profile());
+    assert!(flash.capabilities().image_input());
+    assert!(!full.capabilities().image_input());
+    assert_eq!(provider.cost_tier(zai::GLM_5_3), Some(CostTier::Standard));
+    assert_eq!(
+        provider.cost_tier_at(zai::GLM_5_3_FLASH, "https://api.z.ai/api/paas/v4"),
+        Some(CostTier::Cheap)
+    );
+    assert_eq!(provider.model_spec("glm-4.5"), None);
+    assert!(matches!(
+        provider.local_server(missing_environment),
+        Ok(None)
+    ));
+    assert!(matches!(
+        provider.running_profile(missing_environment, 1_000_000),
+        Ok(None)
+    ));
+}
+
+#[test]
+fn declares_zai_models_environment_and_prices() {
+    // Arrange
+    let provider = ModelProvider::Zai;
+    // Input, output, cache-read, and cache-write prices; Z.ai charges no
+    // separate cache write, so writes bill at the input price.
+    let prices = |model: &str| {
+        let pricing = provider.pricing(model).expect("GLM models bill per token");
+        [
+            pricing.input_per_mtok_micro_usd(),
+            pricing.output_per_mtok_micro_usd(),
+            pricing.cache_read_per_mtok_micro_usd(),
+            pricing.cache_write_per_mtok_micro_usd(),
+        ]
+    };
+
+    // Act / Assert
+    assert_eq!(provider.known_models(), &["glm-5.3", "glm-5.3-flash"]);
+    assert_eq!(provider.api_key_environment(), "ZAI_API_KEY");
+    assert_eq!(provider.base_url_environment(), "ZAI_BASE_URL");
+    assert_eq!(
+        provider.default_base_url(),
+        Some("https://api.z.ai/api/paas/v4")
+    );
+    assert!(provider.requires_api_key() && !provider.requires_sign_in());
+    assert_eq!(
+        prices(zai::GLM_5_3),
+        [1_400_000, 4_400_000, 260_000, 1_400_000]
+    );
+    assert_eq!(
+        prices(zai::GLM_5_3_FLASH),
+        [150_000, 500_000, 30_000, 150_000]
+    );
+}
+
+#[test]
 fn declares_a_cost_tier_for_every_cataloged_model() {
     // Arrange
     let cataloged = cataloged_models();
@@ -461,6 +551,7 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
             "qwen3.8-flash",
             "qwen3.7-flash",
             "deepseek-flash",
+            "glm-5.3-flash",
             "gpt-6-luna",
             "claude-haiku-5-5"
         ]

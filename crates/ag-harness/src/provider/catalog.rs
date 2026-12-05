@@ -12,7 +12,7 @@ use ag_router::chatgpt::ChatGptCredentials;
 use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
-use super::{anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible, qwen};
+use super::{anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible, qwen, zai};
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
 
@@ -49,14 +49,17 @@ pub enum ModelProvider {
     OpenAiCompatible,
     /// Alibaba Cloud Model Studio's Qwen API.
     Qwen,
+    /// Z.ai's Chat Completions API for GLM models.
+    Zai,
 }
 
 impl ModelProvider {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Muse,
         Self::Kimi,
         Self::Qwen,
         Self::DeepSeek,
+        Self::Zai,
         Self::OpenAi,
         Self::ChatGpt,
         Self::Anthropic,
@@ -79,6 +82,7 @@ impl ModelProvider {
             Self::OpenAi => "openai",
             Self::OpenAiCompatible => "openai-compatible",
             Self::Qwen => "qwen",
+            Self::Zai => "zai",
         }
     }
 
@@ -123,6 +127,7 @@ impl ModelProvider {
                 qwen::QWEN3_8_FLASH,
                 qwen::QWEN3_7_FLASH,
             ],
+            Self::Zai => &[zai::GLM_5_3, zai::GLM_5_3_FLASH],
         }
     }
 
@@ -148,7 +153,8 @@ impl ModelProvider {
             | Self::Kimi
             | Self::Muse
             | Self::OpenAi
-            | Self::Qwen => self.pricing(model).map(Pricing::cost_tier),
+            | Self::Qwen
+            | Self::Zai => self.pricing(model).map(Pricing::cost_tier),
         }
     }
 
@@ -181,7 +187,8 @@ impl ModelProvider {
             | Self::Kimi
             | Self::Muse
             | Self::OpenAi
-            | Self::Qwen => self.cost_tier(model),
+            | Self::Qwen
+            | Self::Zai => self.cost_tier(model),
         }
     }
 
@@ -258,6 +265,7 @@ impl ModelProvider {
             Self::OpenAi => openai::OPENAI_API_KEY_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_API_KEY_ENV,
             Self::Qwen => qwen::DASHSCOPE_API_KEY_ENV,
+            Self::Zai => zai::ZAI_API_KEY_ENV,
         }
     }
 
@@ -282,9 +290,12 @@ impl ModelProvider {
         match self {
             Self::Anthropic => cfg!(feature = "providers-anthropic"),
             Self::ChatGpt | Self::OpenAi => cfg!(feature = "providers-openai"),
-            Self::DeepSeek | Self::Kimi | Self::Muse | Self::OpenAiCompatible | Self::Qwen => {
-                cfg!(feature = "providers-compat")
-            }
+            Self::DeepSeek
+            | Self::Kimi
+            | Self::Muse
+            | Self::OpenAiCompatible
+            | Self::Qwen
+            | Self::Zai => cfg!(feature = "providers-compat"),
         }
     }
 
@@ -313,6 +324,7 @@ impl ModelProvider {
             Self::OpenAi => openai::OPENAI_BASE_URL_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_BASE_URL_ENV,
             Self::Qwen => qwen::DASHSCOPE_BASE_URL_ENV,
+            Self::Zai => zai::ZAI_BASE_URL_ENV,
         }
     }
 
@@ -332,7 +344,8 @@ impl ModelProvider {
     /// override: `https://api.anthropic.com/v1` for [`Self::Anthropic`],
     /// `https://api.deepseek.com` for [`Self::DeepSeek`], Moonshot AI's
     /// international `https://api.moonshot.ai/v1` for
-    /// [`Self::Kimi`], and Ollama's local endpoint for
+    /// [`Self::Kimi`], Z.ai's international `https://api.z.ai/api/paas/v4`
+    /// for [`Self::Zai`], and Ollama's local endpoint for
     /// [`Self::OpenAiCompatible`]. [`Self::Qwen`] has none, since Model
     /// Studio serves each region from its own endpoint.
     pub const fn default_base_url(self) -> Option<&'static str> {
@@ -345,6 +358,7 @@ impl ModelProvider {
             Self::OpenAi => Some(openai::DEFAULT_BASE_URL),
             Self::OpenAiCompatible => Some(openai_compatible::DEFAULT_BASE_URL),
             Self::Qwen => None,
+            Self::Zai => Some(zai::DEFAULT_BASE_URL),
         }
     }
 
@@ -358,8 +372,8 @@ impl ModelProvider {
     /// the documented window and output limit of each cataloged model, and
     /// [`Self::Qwen`] of its flash models, weighed by the default estimator
     /// under a 50% margin, and `None` for other models. [`Self::DeepSeek`]
-    /// declares the same for each cataloged model: it has no estimator
-    /// fitted to benchmark data yet.
+    /// and [`Self::Zai`] declare the same for each cataloged model: neither
+    /// has an estimator fitted to benchmark data yet.
     /// [`Self::OpenAiCompatible`] serves
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
@@ -388,6 +402,7 @@ impl ModelProvider {
                 openai_compatible::profile_from_environment(environment).map(Some)
             }
             Self::Qwen => Ok(qwen::profile(model)),
+            Self::Zai => Ok(zai::profile(model)),
         }
     }
 
@@ -444,7 +459,8 @@ impl ModelProvider {
             | Self::Kimi
             | Self::Muse
             | Self::OpenAi
-            | Self::Qwen => Ok(None),
+            | Self::Qwen
+            | Self::Zai => Ok(None),
         }
     }
 
@@ -471,7 +487,8 @@ impl ModelProvider {
             | Self::Kimi
             | Self::Muse
             | Self::OpenAi
-            | Self::Qwen => Ok(None),
+            | Self::Qwen
+            | Self::Zai => Ok(None),
         }
     }
 
@@ -542,6 +559,12 @@ impl ModelProvider {
                 base_url,
                 model,
             }),
+            #[cfg(feature = "providers-compat")]
+            Self::Zai => ModelClient::zai(zai::ZaiConfig {
+                api_key: api_key.unwrap_or_default(),
+                base_url,
+                model,
+            }),
             // `client_from_environment` rejects a disabled family first; its
             // credential, endpoint, and settings go unused here.
             #[cfg(not(all(
@@ -575,6 +598,7 @@ impl ModelProvider {
             Self::OpenAi => (openai::profile(model), openai::max_output_tokens(model)),
             Self::OpenAiCompatible => (None, None),
             Self::Qwen => (qwen::profile(model), qwen::max_output_tokens(model)),
+            Self::Zai => (zai::profile(model), zai::max_output_tokens(model)),
         }
     }
 
@@ -925,19 +949,21 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// Anthropic's API pricing. `DeepSeek` prices are its peak prices as
 /// published on 2026-12-05; `DeepSeek` bills half of them off-peak (outside
 /// 01:00-04:00 and 06:00-10:00 UTC on weekdays), which is not modeled, so
-/// recorded costs are an upper bound.
+/// recorded costs are an upper bound. Z.ai GLM prices are as published on
+/// 2026-12-05.
 ///
 /// Cached input bills at each provider's published cache-hit price.
 /// Claude models carry Anthropic's 5-minute cache-write price, the
 /// breakpoints the Messages requests mark, and `OpenAI` models from GPT-5.6
 /// on their default 30-minute cache-write price; both providers report the
 /// tokens they write. The other models bill cache writes at the input
-/// price: Muse, `DeepSeek`, Kimi K2.6, and Qwen's implicit cache charge no
-/// separate write, and the 5-minute write of Kimi K3 and Kimi K3.1 Pro
-/// costs its input price. Qwen applies its implicit cache's 20% rate to
-/// `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit price for
-/// `qwen3.8-max` and `qwen3.8-flash`, whose cached input therefore falls
-/// back to the input price.
+/// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, and Z.ai,
+/// whose cache storage is free for a limited time, charge no separate
+/// write, and the 5-minute write of Kimi K3 and Kimi K3.1 Pro costs its
+/// input price. Qwen applies its implicit cache's 20% rate to `qwen-plus`
+/// and `qwen3.7-flash`, but publishes no cache-hit price for `qwen3.8-max`
+/// and `qwen3.8-flash`, whose cached input therefore falls back to the
+/// input price.
 ///
 /// Claude Haiku 5.5 also carries its prices for a prompt over 100,000
 /// tokens, and the GPT-6.2 models theirs for a prompt over 272,000 tokens;
@@ -1047,6 +1073,20 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         model: deepseek::DEEPSEEK_FLASH,
         pricing: Some(Pricing::built_in_cached(300_000, 1_200_000, 6_000, None)),
         provider: ModelProvider::DeepSeek,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: zai::GLM_5_3,
+        pricing: Some(Pricing::built_in_cached(
+            1_400_000, 4_400_000, 260_000, None,
+        )),
+        provider: ModelProvider::Zai,
+        supports: Capabilities::NONE.with_reasoning(true),
+    },
+    CatalogedModel {
+        model: zai::GLM_5_3_FLASH,
+        pricing: Some(Pricing::built_in_cached(150_000, 500_000, 30_000, None)),
+        provider: ModelProvider::Zai,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {

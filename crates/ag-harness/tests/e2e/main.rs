@@ -19,3 +19,4 @@ mod muse_read;
 mod qwen;
 #[path = "support/vision.rs"]
 mod vision;
+mod zai;

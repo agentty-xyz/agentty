@@ -38,8 +38,8 @@ native-sandbox = ["dep:close_fds", "dep:libc", "dep:libproc"]
 otel = ["dep:opentelemetry"]
 # Anthropic Messages clients: Claude models through the Anthropic API.
 providers-anthropic = []
-# OpenAI-compatible Chat Completions clients: DeepSeek, Kimi, Qwen, Muse, and
-# local or self-hosted servers.
+# OpenAI-compatible Chat Completions clients: DeepSeek, Kimi, Qwen, Z.ai, Muse,
+# and local or self-hosted servers.
 providers-compat = []
 # OpenAI Responses API clients: API-key billing and the ChatGPT plan sign-in.
 providers-openai = []

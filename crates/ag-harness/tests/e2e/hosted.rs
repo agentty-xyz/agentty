@@ -81,7 +81,7 @@ impl Provider {
         match self {
             Self::Anthropic => "ANTHROPIC_API_KEY",
             Self::OpenAi => "OPENAI_API_KEY",
-            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Local => {
+            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Zai | Self::Local => {
                 unreachable!("not a hosted provider")
             }
         }
@@ -91,7 +91,7 @@ impl Provider {
         match self {
             Self::Anthropic => ModelProvider::Anthropic,
             Self::OpenAi => ModelProvider::OpenAi,
-            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Local => {
+            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Zai | Self::Local => {
                 unreachable!("not a hosted provider")
             }
         }
@@ -103,7 +103,7 @@ impl Provider {
         match self {
             Self::Anthropic => CLAUDE_SONNET_5_5.into(),
             Self::OpenAi => GPT_6_1_SOL.into(),
-            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Local => {
+            Self::Kimi | Self::Muse | Self::Qwen | Self::DeepSeek | Self::Zai | Self::Local => {
                 unreachable!("not a hosted provider")
             }
         }
@@ -121,6 +121,7 @@ impl Provider {
             | Self::Muse
             | Self::Qwen
             | Self::DeepSeek
+            | Self::Zai
             | Self::Local => lighter,
         }
     }
