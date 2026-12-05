@@ -166,6 +166,13 @@ reasoning, and a budget that evicts nothing fail either way. Both run OpenAI mod
 high effort, because `gpt-6.1-sol` returned no reasoning for these tasks below it; rerun
 a case whose rounds were all inconclusive.
 
+`features::test_long_tool_loop_refit` asks for eight part files read whole, which
+outweigh its budget, and weighs the part lines the recorded reads returned. When they
+returned every part's bytes, no elision fails the round. A model that reads only slices,
+such as the one line naming each code word, may never outgrow the budget; when such a
+round elides nothing, it prints `result=inconclusive`. Lost code words and a large file
+read without truncation fail either way.
+
 The feature checks above, such as `features::test_bash_native_sandbox` and
 `features::test_context_overflow_classification`, run the hosted providers only when
 `AG_LIVE_PROVIDERS` names them. A Claude overflow sends about 4 MB of random words:

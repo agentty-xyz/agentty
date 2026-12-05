@@ -984,11 +984,11 @@ async fn long_tool_loop(provider: Provider) -> Result<String, DynError> {
     provider.pace().await;
     let outcome = session
         .send(
-            "Read part1.txt through part8.txt in order with the read tool, one file per call and \
-             never several in one response, then read large.txt. Each part contains one sentence \
-             naming its code word, and large.txt names one at the start of its only line. After \
-             reading them all, set answer to the nine code words in that order, separated by \
-             commas.",
+            "Read part1.txt through part8.txt in order with the read tool, one whole file per \
+             call, without an offset or limit, and never several in one response, then read \
+             large.txt. Each part contains one sentence naming its code word, and large.txt names \
+             one at the start of its only line. After reading them all, set answer to the nine \
+             code words in that order, separated by commas.",
         )
         .await?;
     let found = answer(outcome.output());
@@ -1018,12 +1018,19 @@ async fn long_tool_loop(provider: Provider) -> Result<String, DynError> {
          truncated={truncated} dropped_calls={rounds} latest_writes={latest_writes}",
         requests.len()
     );
-    // Eight parts outweigh the budget, so reading them forces elision; the
-    // large file's code word only arrives in a result cut as the read ran or
-    // later to fit a request.
-    if elided == 0 {
+    // Eight parts read whole outweigh the budget, so reading them forces
+    // elision. The case weighs the part lines the recorded reads returned
+    // itself, so a harness that misweighs its requests cannot excuse a
+    // missing elision. A model that reads only slices, such as the one line
+    // naming each code word, may never outgrow the budget.
+    let (part_bytes, total_part_bytes) = part_read_bytes(&root, outcome.report().tool_calls())?;
+    let summary = format!("{summary} part_bytes={part_bytes}/{total_part_bytes}");
+    let elision_required = part_bytes >= total_part_bytes;
+    if elision_required && elided == 0 {
         return Err(format!("older results were never elided: {summary}").into());
     }
+    // The large file's code word only arrives in a result cut as the read
+    // ran or later to fit a request.
     let cut_as_read = outcome.report().tool_calls().iter().any(|activity| {
         matches!(activity, ToolActivity::Read { path, truncated: true, .. } if path == "large.txt")
     });
@@ -1042,8 +1049,53 @@ async fn long_tool_loop(provider: Provider) -> Result<String, DynError> {
     if !missing.is_empty() {
         return Err(format!("lost code words {missing:?} ({summary}): {found}").into());
     }
+    if elided == 0 {
+        return Ok(inconclusive(&format!(
+            "the part reads returned too little to need eliding: {summary}"
+        )));
+    }
 
     Ok(summary)
+}
+
+/// Returns the bytes of the part lines that the recorded `read` calls
+/// returned, counting a line again for each read that returned it, and the
+/// eight part files' total bytes.
+fn part_read_bytes(root: &Path, calls: &[ToolActivity]) -> Result<(usize, usize), DynError> {
+    let mut parts = Vec::new();
+    for index in 1..=8 {
+        let path = format!("part{index}.txt");
+        let lines: Vec<usize> = std::fs::read_to_string(root.join(&path))?
+            .split('\n')
+            .map(|line| line.len() + 1)
+            .collect();
+        parts.push((path, lines));
+    }
+    let total = parts.iter().flat_map(|(_, lines)| lines).sum();
+    let mut returned = 0;
+    for activity in calls {
+        let ToolActivity::Read {
+            path,
+            start_line,
+            end_line: Some(end_line),
+            ..
+        } = activity
+        else {
+            continue;
+        };
+        let Some((_, lines)) = parts.iter().find(|(part, _)| part == path) else {
+            continue;
+        };
+        let start = usize::try_from(start_line.saturating_sub(1))?;
+        let end = usize::try_from(*end_line)?.min(lines.len());
+        returned += lines
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .sum::<usize>();
+    }
+
+    Ok((returned, total))
 }
 
 /// Creates a Git workspace with one part file per code word, each naming its
