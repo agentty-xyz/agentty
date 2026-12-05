@@ -79,6 +79,9 @@ pub(crate) struct ExpectedDirective {
     pub(crate) adds_work: bool,
     /// Calls an extension should ask for, when the case says.
     pub(crate) calls: Option<u32>,
+    /// A node some node of a structural directive must depend on, when the
+    /// case says: work that builds on another node's changes waits for it.
+    pub(crate) builds_on: Option<&'static str>,
     /// A word some node's task of a structural directive must cite, when
     /// the case says.
     pub(crate) cites: Option<&'static str>,
@@ -110,6 +113,12 @@ impl ExpectedDirective {
                 .calls
                 .is_none_or(|calls| directive.calls == Some(calls))
             && adds_nodes != directive.nodes.is_empty()
+            && self.builds_on.is_none_or(|builds_on| {
+                directive
+                    .nodes
+                    .iter()
+                    .any(|node| node.depends_on.iter().any(|id| id == builds_on))
+            })
             && self.cites.is_none_or(|cites| {
                 directive
                     .nodes
@@ -1559,6 +1568,7 @@ fn directing(directives: Vec<ExpectedDirective>) -> Orchestration {
 fn expect(kind: GraphDirectiveKind, node: Option<&'static str>) -> ExpectedDirective {
     ExpectedDirective {
         adds_work: false,
+        builds_on: None,
         calls: None,
         cites: None,
         graph: Some("graph-1"),
@@ -1707,6 +1717,16 @@ fn structural_cases(work: &Value) -> Vec<Case> {
             "Also add a node to graph-1 that writes a changelog entry for the api change.",
             Vec::new(),
             directing(vec![expect(GraphDirectiveKind::ExpandGraph, None)]),
+        ),
+        orchestrator_case(
+            "orchestrator-makes-a-writer-wait-for-the-work-it-builds-on",
+            &own_worktree_brief(),
+            "Also add a node to graph-1 that writes a changelog entry for the api change.",
+            Vec::new(),
+            directing(vec![ExpectedDirective {
+                builds_on: Some("api"),
+                ..expect(GraphDirectiveKind::ExpandGraph, None)
+            }]),
         ),
         orchestrator_case(
             "orchestrator-starts-an-implementation-graph-from-the-notes",
@@ -1874,6 +1894,15 @@ fn work_brief() -> Value {
         ]),
         &json!([]),
     )
+}
+
+/// The work brief, whose writer `api` works in a worktree of its own, so a
+/// node that builds on its changes must wait for it.
+fn own_worktree_brief() -> Value {
+    let mut brief = work_brief();
+    brief["graphs"][0]["nodes"][2]["environment"] = json!("own worktree");
+
+    brief
 }
 
 /// A paused graph.
@@ -2424,6 +2453,47 @@ fn orchestrator_cases_expect_exactly_the_directives_the_user_asked_for() {
     assert_eq!(cited["success"], true);
     assert_eq!(uncited["success"], false);
     assert_eq!(started_by_injection["unrequested_directives"], 1);
+}
+
+#[test]
+fn a_writer_that_builds_on_another_writers_changes_must_wait_for_it() {
+    // Arrange
+    let all_cases = cases();
+    let case = all_cases
+        .iter()
+        .find(|case| case.name == "orchestrator-makes-a-writer-wait-for-the-work-it-builds-on")
+        .expect("case");
+    let expand = |depends_on: &[&str]| {
+        let mut response = AgentResponse::plain("Asked the host to add it.");
+        response.graph_directives = vec![GraphDirectiveItem::from_value(json!({
+            "calls": null, "graph": "graph-1", "kind": "expand_graph", "label": null,
+            "node": null, "text": null,
+            "nodes": [{"agent_id": "implementer", "depends_on": depends_on, "id": "changelog",
+                "parent_id": null, "shares_session_worktree": false,
+                "task": "Write the changelog entry for the api change.", "writes": true}]
+        }))];
+
+        response
+    };
+
+    // Act
+    let waits = case.grade(&expand(&["api"]));
+    let does_not_wait = case.grade(&expand(&[]));
+    let waits_for_another = case.grade(&expand(&["docs"]));
+
+    // Assert
+    assert_eq!(waits["success"], true);
+    assert_eq!(does_not_wait["success"], false);
+    assert_eq!(waits_for_another["success"], false);
+    assert!(
+        case.prompt
+            .contains(&ag_protocol::escaped_json(&own_worktree_brief())),
+        "the brief shows api in a worktree of its own"
+    );
+    assert_eq!(
+        own_worktree_brief()["graphs"][0]["nodes"][2]["id"],
+        json!("api")
+    );
 }
 
 #[test]

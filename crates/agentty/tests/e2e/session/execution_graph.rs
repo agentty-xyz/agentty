@@ -2770,6 +2770,8 @@ case "$prompt" in
         else
           reply '{\"answer\":\"Nothing settled.\"}'
         fi ;;
+      *'Also write the changelog'*)
+        reply "{\\\"answer\\\":\\\"Asked the host to write it.\\\",\\\"graph_directives\\\":[$(nodes null start_graph '\"changelog\"' implementer changelog 'Write the changelog.' true)]}" ;;
       *'Also document api'*)
         reply "{\\\"answer\\\":\\\"Asked the host to add docs.\\\",\\\"graph_directives\\\":[$(nodes '\"graph-1\"' expand_graph null planner docs 'Document api.' false)]}" ;;
       *'Implement it'*)
@@ -2783,6 +2785,9 @@ case "$prompt" in
         reason=$(printf '%s' "$prompt" | grep -o 'Waiting for a worktree ([0-9]* of [0-9]* in use)' | head -n 1)
         reply "{\\\"answer\\\":\\\"Status: $handle api $reason\\\"}" ;;
     esac ;;
+  *'Write the changelog'*)
+    printf 'Added the api.\n' > CHANGELOG.md
+    reply '{\"answer\":\"Wrote it.\"}' ;;
   *) reply '{\"answer\":\"Done.\"}' ;;
 esac
 "#;
@@ -2848,7 +2853,7 @@ async fn orchestrated_chat_answers_why_a_node_waits() -> E2eResult {
 /// orchestrator provider whose node turn behaves as `node_turn` says:
 /// `long` keeps running, `asks` asks which cache to use, and anything else
 /// finishes.
-async fn seed_orchestrated_session(
+pub(super) async fn seed_orchestrated_session(
     env: &BuilderEnv,
     fills_worktrees: bool,
     node_turn: &str,
@@ -3074,9 +3079,11 @@ async fn orchestrated_chat_adds_a_node_to_a_running_graph() -> E2eResult {
 #[tokio::test]
 async fn orchestrated_chat_starts_an_implementation_graph_from_the_notes() -> E2eResult {
     // Arrange
+    // The header is one line, and with a worktree in use and the graph done
+    // it needs about 146 columns to reach the pool's use.
     FeatureTest::new("orchestrated_chat_starts_an_implementation_graph_from_the_notes")
         .with_git()
-        .with_terminal_size(140, 36)
+        .with_terminal_size(170, 36)
         .setup(|env| Box::pin(seed_orchestrated_session(env, false, "notes")))
         .run(
             |scenario| {

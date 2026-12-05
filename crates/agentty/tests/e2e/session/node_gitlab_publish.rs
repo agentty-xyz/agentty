@@ -89,13 +89,7 @@ pub(super) async fn seed_unpublished_nodes(
     let database = seed_claude_worktree_session(env).await?;
     let bare = forge.bare();
     let bare_text = bare.to_str().ok_or("UTF-8 forge path")?;
-    git_quietly(
-        &env.workdir,
-        &["init", "-q", "--bare", "-b", "main", bare_text],
-    )?;
-    git_quietly(&env.workdir, &["push", "-q", bare_text, "main:main"])?;
-    git_quietly(&env.workdir, &["remote", "add", "origin", GITLAB_ADDRESS])?;
-    env.route_origin_to(&env.workdir, GITLAB_ADDRESS, &bare)?;
+    route_origin_to_forge(env, forge)?;
     if start == Start::Undecided {
         // The remote the host recorded and the identity of the user's own
         // Git configuration, which the question names.
@@ -145,6 +139,35 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done
     )
 }
 
+/// Gives the project the bare repository of `forge` as its `origin`, at the
+/// GitLab project's address, holding `main`.
+pub(super) fn route_origin_to_forge(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
+    let bare = forge.bare();
+    let bare_text = bare.to_str().ok_or("UTF-8 forge path")?;
+    git_quietly(
+        &env.workdir,
+        &["init", "-q", "--bare", "-b", "main", bare_text],
+    )?;
+    git_quietly(&env.workdir, &["push", "-q", bare_text, "main:main"])?;
+    git_quietly(&env.workdir, &["remote", "add", "origin", GITLAB_ADDRESS])?;
+    env.route_origin_to(&env.workdir, GITLAB_ADDRESS, &bare)?;
+
+    Ok(())
+}
+
+/// Lets the session publish to the GitLab project `origin` names, as a user
+/// who answered yes to the question.
+pub(super) async fn allow_publishing_to_gitlab(env: &BuilderEnv) -> E2eResult {
+    let database = common::open_database(env).await?;
+
+    record_session_publishing_to(
+        &database,
+        Seed::Red,
+        (GITLAB_ADDRESS, "https://gitlab.com/group/project"),
+    )
+    .await
+}
+
 /// Pushes `api`'s branch to the forge and has the forge hold its merge request
 /// `!1`, which nothing recorded.
 fn open_api_before_the_restart(env: &BuilderEnv, forge: &FakeForge, bare_text: &str) -> E2eResult {
@@ -171,7 +194,7 @@ fn open_api_before_the_restart(env: &BuilderEnv, forge: &FakeForge, bare_text: &
 /// merge request for a branch until one is created, and each creation
 /// numbered in turn, logged, and then readable with its branch's tip on the
 /// forge. Every other call fails.
-fn install_fake_glab(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
+pub(super) fn install_fake_glab(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
     let quote = |path: &Path| path.to_string_lossy().replace('\'', "'\"'\"'");
     std::fs::create_dir_all(forge.state())?;
     let glab_path = env.stub_bin.join("glab");

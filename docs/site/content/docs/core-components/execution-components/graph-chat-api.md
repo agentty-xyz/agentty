@@ -94,15 +94,15 @@ A key a kind does not use is `null`, or `[]` for `nodes`. Each directive node:
 
 The bounds of each node key:
 
-| Field                     | Bounds and meaning                                                                                                                           |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                      | 1 to 32<!--=GraphDirectiveNode::ID_MAX_CHARS--> lowercase letters, digits, and hyphens, starting with a letter or digit; unique in the graph |
-| `agent_id`                | An `id` from the brief's `agents`                                                                                                            |
-| `task`                    | 1 to 4096<!--=GraphDirectiveNode::TASK_MAX_BYTES--> bytes; becomes the node's objective                                                      |
-| `depends_on`              | No duplicates; nodes of this directive or, for `expand_graph`, listed nodes with exactly one output; each is read as an input named after it |
-| `parent_id`               | A top-level node of this directive or a listed one, not itself; blank reads as `null`                                                        |
-| `writes`                  | `true` makes an `ExclusiveWrite` node with `SessionWorkflow` post-processing, `false` a `SharedRead` reader                                  |
-| `shares_session_worktree` | Read but overridden: every writer works in the session worktree (`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`)                              |
+| Field                     | Bounds and meaning                                                                                                                                                                            |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                      | 1 to 32<!--=GraphDirectiveNode::ID_MAX_CHARS--> lowercase letters, digits, and hyphens, starting with a letter or digit; unique in the graph                                                  |
+| `agent_id`                | An `id` from the brief's `agents`                                                                                                                                                             |
+| `task`                    | 1 to 4096<!--=GraphDirectiveNode::TASK_MAX_BYTES--> bytes; becomes the node's objective                                                                                                       |
+| `depends_on`              | No duplicates; nodes of this directive or, for `expand_graph`, listed nodes with exactly one output; each is read as an input named after it                                                  |
+| `parent_id`               | A top-level node of this directive or a listed one, not itself; blank reads as `null`                                                                                                         |
+| `writes`                  | `true` makes an `ExclusiveWrite` node with `SessionWorkflow` post-processing, `false` a `SharedRead` reader                                                                                   |
+| `shares_session_worktree` | A top-level writer gets a `Standalone` worktree of its own unless this is `true`; steps share their parent's; `ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE` set to `true` shares every writer |
 
 Every directive node is a task conversation answering with a session turn and produces
 one output, `result`. The fixture of `crates/ag-protocol/tests/orchestrator.rs`:
