@@ -551,15 +551,12 @@ pub struct NodePublishCheck {
 
 impl NodePublishCheck {
     /// Admits a remote on `forge`, GitHub or GitLab: the cleaners make text
-    /// safe on both.
-    ///
-    /// # Errors
-    /// Returns [`NodePublishWait::ForgeNotSupported`] for a remote on no
-    /// forge.
-    pub fn forge(forge: Option<ForgeKind>) -> Result<NodePublishOnForge, NodePublishWait> {
+    /// safe on both. A host that finds a remote on no forge holds the
+    /// worktree back with [`NodePublishWait::ForgeNotSupported`] instead of
+    /// calling this.
+    pub fn forge(forge: ForgeKind) -> NodePublishOnForge {
         match forge {
-            Some(ForgeKind::GitHub | ForgeKind::GitLab) => Ok(NodePublishOnForge { _stage: () }),
-            None => Err(NodePublishWait::ForgeNotSupported),
+            ForgeKind::GitHub | ForgeKind::GitLab => NodePublishOnForge { _stage: () },
         }
     }
 }
