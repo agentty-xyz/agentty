@@ -1242,6 +1242,7 @@ async fn version_check_task_reports_binary_replaced_by_another_command() {
         .times(1)
         .return_const(Some("v999.0.0".to_string()));
     version_task_runner.expect_run_update().times(0);
+    let update_gate = UpdateGate::default();
 
     // Act
     let _task = TaskService::spawn_version_check_task_with_interval(
@@ -1249,11 +1250,14 @@ async fn version_check_task_reports_binary_replaced_by_another_command() {
         true,
         Duration::from_millis(10),
         Arc::new(version_task_runner),
-        UpdateGate::default(),
+        update_gate.clone(),
     );
-    let events = next_version_events(&mut app_event_rx, 3).await;
+    let mut events = next_version_events(&mut app_event_rx, 2).await;
+    let free_on_status = update_gate.hold().is_some();
+    events.extend(next_version_events(&mut app_event_rx, 1).await);
 
     // Assert
+    assert!(free_on_status, "the gate is free once the status arrives");
     let available = AppEvent::VersionAvailabilityUpdated {
         latest_available_version: Some("v999.0.0".to_string()),
     };

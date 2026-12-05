@@ -725,28 +725,36 @@ impl TaskService {
                     continue;
                 };
                 // Held through the probe and the install; a restart confirmed
-                // meanwhile closed the gate instead, so nothing starts.
-                let Some(_installing) = update_gate.hold() else {
+                // meanwhile closed the gate instead, so nothing starts. Each
+                // settled status is sent only after the gate is released, so
+                // a restart confirmed on seeing it is never refused as an
+                // update check.
+                let Some(installing) = update_gate.hold() else {
                     break;
                 };
-                if Self::report_replaced_binary(
-                    &app_event_tx,
-                    &newer_version,
-                    version_task_runner.as_ref(),
-                )
-                .await
-                {
-                    completed_update_version = Some(newer_version);
+                let replaced =
+                    Self::replaced_binary_status(&newer_version, version_task_runner.as_ref())
+                        .await;
+                if let Some((update_status, is_current)) = replaced {
+                    if is_current {
+                        drop(installing);
+                        Self::send_update_status(&app_event_tx, update_status);
+                        completed_update_version = Some(newer_version);
 
-                    continue;
+                        continue;
+                    }
+                    Self::send_update_status(&app_event_tx, update_status);
                 }
                 if auto_update && update_backoff.may_attempt(&newer_version, tick_instant) {
-                    let update_completed = Self::run_background_update(
+                    let update_status = Self::run_background_update(
                         &app_event_tx,
                         &newer_version,
                         version_task_runner.as_ref(),
                     )
                     .await;
+                    let update_completed = !matches!(update_status, UpdateStatus::Failed { .. });
+                    drop(installing);
+                    Self::send_update_status(&app_event_tx, update_status);
                     update_backoff.record_attempt(&newer_version, update_completed, tick_instant);
 
                     if update_completed {
@@ -757,18 +765,27 @@ impl TaskService {
         })
     }
 
-    /// Reports a binary on disk newer than this process, which another
+    /// Sends `update_status` to the app.
+    fn send_update_status(
+        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
+        update_status: UpdateStatus,
+    ) {
+        // Fire-and-forget: receiver may be dropped during shutdown.
+        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
+    }
+
+    /// Returns a binary on disk newer than this process, which another
     /// command, such as `agentty self update` or the user's package manager,
     /// installed since launch, as a completed update a restart runs.
     ///
-    /// Returns whether that binary is already at least `newer_version`, so
-    /// no install is needed. The probe runs the local binary only.
-    async fn report_replaced_binary(
-        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
+    /// Also returns whether that binary is already at least
+    /// `newer_version`, so no install is needed. The probe runs the local
+    /// binary only.
+    async fn replaced_binary_status(
         newer_version: &str,
         version_task_runner: &dyn VersionTaskRunner,
-    ) -> bool {
-        let Some(installed_version) =
+    ) -> Option<(UpdateStatus, bool)> {
+        let installed_version =
             version_task_runner
                 .installed_version_tag()
                 .await
@@ -777,53 +794,41 @@ impl TaskService {
                         env!("CARGO_PKG_VERSION"),
                         installed_version,
                     )
-                })
-        else {
-            return false;
-        };
+                })?;
         let is_current = !version::is_newer_than_current_version(&installed_version, newer_version);
 
-        // Fire-and-forget: receiver may be dropped during shutdown.
-        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged {
-            update_status: UpdateStatus::Complete {
+        Some((
+            UpdateStatus::Complete {
                 version: installed_version,
             },
-        });
-
-        is_current
+            is_current,
+        ))
     }
 
-    /// Runs the original installer in a bounded background task and emits
-    /// update progress events.
-    ///
-    /// Returns whether the attempt settled the version: an install, or an
+    /// Runs the original installer in a bounded background task, after
+    /// emitting its progress, and returns the settled status for the caller
+    /// to emit: anything but `Failed` settles the version, including an
     /// `npx` run, which installs nothing and has nothing to retry.
     async fn run_background_update(
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         newer_version: &str,
         version_task_runner: &dyn VersionTaskRunner,
-    ) -> bool {
-        // Fire-and-forget: receiver may be dropped during shutdown.
-        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged {
-            update_status: UpdateStatus::InProgress {
+    ) -> UpdateStatus {
+        Self::send_update_status(
+            app_event_tx,
+            UpdateStatus::InProgress {
                 version: newer_version.to_string(),
             },
-        });
+        );
 
         let version = newer_version.to_string();
-        let update_status = match version_task_runner.run_update().await {
+        match version_task_runner.run_update().await {
             Ok(version::UpdateOutcome::Installed) => {
                 Self::installed_update_status(version, version_task_runner).await
             }
             Ok(version::UpdateOutcome::AlwaysLatest) => UpdateStatus::NpxRun { version },
             Err(_) => UpdateStatus::Failed { version },
-        };
-        let update_settled = !matches!(update_status, UpdateStatus::Failed { .. });
-
-        // Fire-and-forget: receiver may be dropped during shutdown.
-        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
-
-        update_settled
+        }
     }
 
     /// Returns the status of a finished install of `version`, offering an
