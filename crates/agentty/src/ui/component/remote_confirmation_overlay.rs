@@ -7,7 +7,6 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
 
 use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::ui::style::palette;
@@ -19,8 +18,6 @@ const LOCAL_WARNING: &str =
 const ENLARGE_NOTICE: &str =
     "Enlarge the terminal to see every address before you confirm; until then you can only cancel.";
 const MIN_OVERLAY_HEIGHT: u16 = 12;
-const MIN_OVERLAY_WIDTH: u16 = 50;
-const OVERLAY_WIDTH_PERCENT: u16 = 72;
 const TITLE: &str = "Confirm where this project publishes";
 
 /// Centered popup that shows the addresses a session wants to publish to and
@@ -165,36 +162,20 @@ impl<'a> RemoteConfirmationOverlay<'a> {
 
 impl Component for RemoteConfirmationOverlay<'_> {
     fn render(&self, frame: &mut Frame, area: Rect) {
-        let width = (area.width * OVERLAY_WIDTH_PERCENT / 100)
-            .max(MIN_OVERLAY_WIDTH)
-            .min(area.width);
-        let body_width = overlay::overlay_content_width(width);
-        let mut lines = self.body_lines(body_width);
-        lines.push(Line::from(""));
-        lines.push(self.options_line(false));
-        // The user confirms only what is on screen: when the addresses do not
-        // fit, the prompt asks for a larger terminal and offers only cancel.
-        let fits = area.width >= MIN_OVERLAY_WIDTH
-            && overlay::overlay_required_height(lines.len()) <= area.height;
-        self.confirmation.mark_shown(fits);
-        if !fits {
-            lines = wrap_lines_breaking_long_words(ENLARGE_NOTICE, body_width)
-                .into_iter()
-                .map(|line| Line::from(Span::styled(line.to_string(), Style::default())))
-                .collect();
-            lines.push(Line::from(""));
-            lines.push(self.options_line(true));
-        }
-        let height = overlay::overlay_required_height(lines.len())
-            .max(MIN_OVERLAY_HEIGHT)
-            .min(area.height);
-        let popup_area =
-            overlay::centered_popup_area(area, OVERLAY_WIDTH_PERCENT, 0, width, height);
-        let paragraph =
-            Paragraph::new(lines).block(overlay::overlay_block(TITLE, palette::warning()));
+        let popup = overlay::AnswerPopup {
+            title: TITLE,
+            enlarge_notice: ENLARGE_NOTICE,
+            min_height: MIN_OVERLAY_HEIGHT,
+        };
 
-        overlay::clear_popup_area(frame, popup_area);
-        frame.render_widget(paragraph, popup_area);
+        overlay::render_answer_popup(
+            frame,
+            area,
+            &popup,
+            |width| self.body_lines(width),
+            |cancel_only| self.options_line(cancel_only),
+            |fits| self.confirmation.mark_shown(fits),
+        );
     }
 }
 
