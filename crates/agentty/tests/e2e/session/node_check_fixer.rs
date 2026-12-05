@@ -197,14 +197,30 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Fixe
 /// as the session's remote, as the host does when it makes the session's
 /// worktree.
 pub(super) async fn record_session_publishing(database: &Database, seed: Seed) -> E2eResult {
+    record_session_publishing_to(
+        database,
+        seed,
+        (FORGE_ADDRESS, "https://github.com/acme/repo"),
+    )
+    .await
+}
+
+/// Records the user's decision to publish node branches to the repository
+/// at `repository_url` and, unless `seed` leaves it out, `address` as the
+/// session's remote, as the host does when it makes the session's worktree.
+pub(super) async fn record_session_publishing_to(
+    database: &Database,
+    seed: Seed,
+    (address, repository_url): (&str, &str),
+) -> E2eResult {
     if seed != Seed::UnrecordedOriginOnThisMachine {
         database
             .sessions()
             .record_session_remote(
                 SESSION,
                 &agentty::infra::db::SessionRemote {
-                    fetch_url: FORGE_ADDRESS.into(),
-                    push_urls: vec![FORGE_ADDRESS.into()],
+                    fetch_url: address.into(),
+                    push_urls: vec![address.into()],
                 },
                 Some(1_700_000_000),
             )
@@ -215,7 +231,7 @@ pub(super) async fn record_session_publishing(database: &Database, seed: Seed) -
         .record_session_node_publish(&SessionNodePublish {
             session_id: SESSION.into(),
             remote_name: "origin".into(),
-            repository_url: "https://github.com/acme/repo".into(),
+            repository_url: repository_url.into(),
             is_enabled: true,
             identity: Some(CommitIdentity {
                 name: "Test".into(),

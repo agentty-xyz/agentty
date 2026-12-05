@@ -35,7 +35,7 @@ use super::node_check_fixer::{FORGE_ADDRESS, Seed, record_session_publishing};
 use crate::common::{self, BuilderEnv, FeatureTest};
 
 /// Graph whose node `ui` builds on node `api`.
-const GRAPH: &str = "stack-graph";
+pub(super) const GRAPH: &str = "stack-graph";
 
 /// The fake forge of one scenario, in a directory of its own.
 struct FakeForge {
@@ -95,12 +95,12 @@ enum Trunk {
 }
 
 /// The worktree of node `node_id`.
-fn node(node_id: &str) -> TaskWorktreeId {
+pub(super) fn node(node_id: &str) -> TaskWorktreeId {
     TaskWorktreeId::for_node(&SESSION.into(), GRAPH, node_id)
 }
 
 /// The folder of node `node_id`'s worktree in `env`.
-fn node_folder(env: &BuilderEnv, node_id: &str) -> PathBuf {
+pub(super) fn node_folder(env: &BuilderEnv, node_id: &str) -> PathBuf {
     env.agentty_root
         .join("wt")
         .join(node(node_id).directory_name())
@@ -161,7 +161,7 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done
 /// Runs and finishes node `node_id` of the graph `(id, revision)`: its
 /// worktree starts from `base`, holds one commit that writes
 /// `<node_id>.txt`, and is ready. Returns the worktree's head.
-async fn complete_node(
+pub(super) async fn complete_node(
     env: &BuilderEnv,
     database: &Database,
     (graph_id, revision): (&str, std::num::NonZeroU64),

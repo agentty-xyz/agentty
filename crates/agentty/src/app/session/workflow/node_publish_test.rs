@@ -41,7 +41,7 @@ const TRAILER: &str = "Co-Authored-By: [Agentty](https://github.com/agentty-xyz/
 async fn a_remote_agentty_cannot_publish_to_is_read_and_nothing_else_is() {
     for repo_url in [
         "https://git.example.com/owner/repo.git",
-        "https://gitlab.com/owner/repo.git",
+        "https://bitbucket.org/owner/repo.git",
     ] {
         // Arrange: no store table the run could read is left.
         let mut fixture = publishing(None).await;
@@ -99,6 +99,46 @@ async fn a_declined_decision_a_repointed_remote_or_an_allowed_one_is_found() {
         found,
         [
             held(waits(NodePublishWait::Declined)),
+            held(waits(NodePublishWait::NotConsented)),
+            SessionNodePublishStatus::default(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_gitlab_remote_is_published_to_once_its_repository_is_allowed() {
+    // Arrange: the decision names the GitHub repository the fixture
+    // started with, then the GitLab one the remote now points at.
+    let gitlab = "https://gitlab.com/group/project";
+    let mut undecided = publishing(Some(true)).await;
+    record_remote_at(&undecided, &format!("{gitlab}.git")).await;
+    undecided
+        .services
+        .set_git_client(Arc::new(refused_as(None)));
+    let allowed = publishing(None).await;
+    record_remote_at(&allowed, &format!("{gitlab}.git")).await;
+    allowed
+        .services
+        .db()
+        .node_pull_requests()
+        .record_session_node_publish(&SessionNodePublish {
+            session_id: SESSION.into(),
+            remote_name: "origin".into(),
+            repository_url: gitlab.into(),
+            is_enabled: true,
+            identity: Some(allowed_identity()),
+            decided_at: 1,
+        })
+        .await
+        .expect("decision");
+
+    // Act
+    let found = [find(&undecided).await, find(&allowed).await];
+
+    // Assert
+    assert_eq!(
+        found,
+        [
             held(waits(NodePublishWait::NotConsented)),
             SessionNodePublishStatus::default(),
         ]
