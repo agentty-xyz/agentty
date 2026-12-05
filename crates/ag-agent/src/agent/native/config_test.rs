@@ -435,8 +435,7 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     // The harness catalog declares the Muse and Kimi windows.
     assert_eq!(options[1].context_window, Some(1_048_576));
     assert_eq!(options[4].context_window, Some(262_144));
-    // Shared Codex models, and the harness-only GPT-6.2 Astra, show the
-    // window the harness runs them with.
+    // Shared Codex models show the window the harness runs them with.
     for (index, model) in [
         (19, "gpt-6.1-sol"),
         (20, "gpt-6.2-sol"),

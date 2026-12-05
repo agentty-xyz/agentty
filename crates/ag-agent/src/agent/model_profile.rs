@@ -35,10 +35,10 @@
 use ag_harness::model::{HeuristicContextEstimator, ModelProfile};
 use ag_session::AgentModel;
 
-/// Codex Astra, Sol (GPT-6.1 and GPT-6.2), Luna, and Terra: 1,050,000-token
-/// window with 128,000 tokens held back for output and provider overhead before
-/// compaction. The reservation is an input-budget policy, not a maximum output
-/// limit.
+/// Codex Astra and Sol (GPT-6, GPT-6.1, and GPT-6.2), Luna, and Terra:
+/// 1,050,000-token window with 128,000 tokens held back for output and provider
+/// overhead before compaction. The reservation is an input-budget policy, not a
+/// maximum output limit.
 const CODEX_LARGE: ModelProfile = ModelProfile::new(1_050_000).with_reserved_tokens(128_000);
 /// Codex Spark: 128,000-token window with 8,000 tokens held back for output
 /// and provider overhead before compaction.
@@ -74,12 +74,13 @@ const QWEN_PLUS_ESTIMATOR: HeuristicContextEstimator = HeuristicContextEstimator
 
 /// Returns the declared context profile of `model`, or `None` when its
 /// provider CLI manages context itself, the `ag-harness` provider catalog
-/// declares it, as for the Kimi, Muse, Qwen flash, ChatGPT-plan, Claude, and
-/// harness-only GPT-6.2 Astra models,
+/// declares it, as for the Kimi, Muse, Qwen flash, ChatGPT-plan, and Claude
+/// models,
 /// or, for the OpenAI-compatible model, the environment declares it.
 pub(crate) const fn declared(model: AgentModel) -> Option<ModelProfile> {
     match model {
         AgentModel::Gpt62Sol
+        | AgentModel::Gpt62Astra
         | AgentModel::Gpt6Astra
         | AgentModel::Gpt61Sol
         | AgentModel::Gpt6Luna
@@ -94,7 +95,6 @@ pub(crate) const fn declared(model: AgentModel) -> Option<ModelProfile> {
         | AgentModel::OpenAiCompatible(_)
         | AgentModel::Qwen38Flash
         | AgentModel::Qwen37Flash
-        | AgentModel::Gpt62Astra
         | AgentModel::ChatGptGpt62Sol
         | AgentModel::ChatGptGpt62Astra
         | AgentModel::ChatGptGpt61Sol

@@ -306,9 +306,10 @@ finished sessions keep their historical model.
 
 ### Codex Models
 
-- `gpt-6.2-sol`: Latest Codex Sol model for everyday coding work.
 - `gpt-6-astra`: Most capable Codex model for the hardest end-to-end work.
 - `gpt-6.1-sol` (default): Near-Astra Codex model for complex work at a lower cost.
+- `gpt-6.2-sol`: Latest Codex Sol model for everyday coding work.
+- `gpt-6.2-astra`: Most capable GPT-6.2 model for the hardest end-to-end work.
 - `gpt-6-luna`: Efficient Codex model for focused, high-volume tasks.
 - `gpt-5.6-terra`: Current Codex model for balanced coding performance.
 - `gpt-5.3-codex-spark`: Codex spark model for quick coding iterations.

@@ -35,9 +35,10 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
         (
             AgentKind::Codex,
             vec![
-                "gpt-6.2-sol",
                 "gpt-6-astra",
                 "gpt-6.1-sol",
+                "gpt-6.2-sol",
+                "gpt-6.2-astra",
                 "gpt-6-luna",
                 "gpt-5.6-terra",
                 "gpt-5.3-codex-spark",

@@ -541,10 +541,10 @@ fn test_prompt_suggestion_list_for_model_stage_has_model_descriptions() {
 
     // Assert
     assert_eq!(menu.items.len(), AgentKind::Codex.models().len());
-    assert_eq!(menu.items[0].label, "gpt-6.2-sol");
+    assert_eq!(menu.items[0].label, "gpt-6-astra");
     assert_eq!(
         menu.items[0].detail,
-        Some("Latest Codex Sol model for everyday coding work.".to_string())
+        Some("Most capable Codex model for the hardest end-to-end work.".to_string())
     );
 }
 

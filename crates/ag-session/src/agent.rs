@@ -181,12 +181,6 @@ define_model_catalog! {
         },
     }
     Codex {
-        /// Codex Sol model backed by `gpt-6.2-sol`.
-        Gpt62Sol = 34 => {
-            id: "gpt-6.2-sol",
-            description: "Latest Codex Sol model for everyday coding work.",
-            fast: true,
-        },
         /// Codex Astra model backed by `gpt-6-astra`.
         Gpt6Astra = 0 => {
             id: "gpt-6-astra",
@@ -197,6 +191,18 @@ define_model_catalog! {
         Gpt61Sol = 1 => {
             id: "gpt-6.1-sol",
             description: "Near-Astra Codex model for complex work at a lower cost.",
+            fast: true,
+        },
+        /// Codex Sol model backed by `gpt-6.2-sol`.
+        Gpt62Sol = 34 => {
+            id: "gpt-6.2-sol",
+            description: "Latest Codex Sol model for everyday coding work.",
+            fast: true,
+        },
+        /// Codex Astra model backed by `gpt-6.2-astra`.
+        Gpt62Astra = 35 => {
+            id: "gpt-6.2-astra",
+            description: "Most capable GPT-6.2 model for the hardest end-to-end work.",
             fast: true,
         },
         /// Codex Luna model backed by `gpt-6-luna`.
@@ -266,13 +272,6 @@ define_model_catalog! {
         Qwen37Flash = 21 => {
             id: "qwen3.7-flash",
             description: "Cheapest Qwen model for short, simple tasks.",
-            fast: false,
-        },
-        /// `OpenAI` Astra model backed by `gpt-6.2-astra`, which Agentty
-        /// offers only through the harness's `OpenAI` Responses API provider.
-        Gpt62Astra = 35 => {
-            id: "gpt-6.2-astra",
-            description: "Most capable GPT-6.2 model for the hardest end-to-end work.",
             fast: false,
         },
         /// `gpt-6.2-sol` billed to the user's `ChatGPT` plan.
@@ -366,8 +365,7 @@ const ANTIGRAVITY_MODELS: &[AgentModel] = &[
 /// set for other tools, so their mere presence must not move sessions from a
 /// deliberately configured harness provider to paid API usage. The
 /// harness library also catalogs the deprecated `gpt-5.3-codex`, which
-/// Agentty retires to [`AgentModel::Gpt61Sol`] instead of offering it, and
-/// serves `gpt-6.2-astra` only here, beside the shared Codex models. Cheap
+/// Agentty retires to [`AgentModel::Gpt61Sol`] instead of offering it. Cheap
 /// tiers and the GPT-6.2 models follow their provider's first model, so
 /// adding one never changes which configured model a new session starts on. The
 /// standard-priced `claude-sonnet-5-5` leads the Claude models, so an Anthropic
