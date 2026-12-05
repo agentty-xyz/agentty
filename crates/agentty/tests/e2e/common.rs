@@ -29,6 +29,11 @@ pub(crate) use crate::clock::{
     PINNED_CLOCK_ENV_VAR, PINNED_CLOCK_UNIX_SECONDS, PINNED_CLOCK_UTC_OFFSET_ENV_VAR,
     PINNED_CLOCK_UTC_OFFSET_SECONDS,
 };
+use crate::isolation::{HARNESS_PROVIDER_ENV, HOST_ENV};
+pub(crate) use crate::isolation::{
+    PINNED_DISPLAY_VERSION_ENV_VAR, SESSION_WORKTREE_PLACEHOLDER, SESSION_WORKTREE_PREFIX,
+    session_worktree_redaction,
+};
 
 /// CLI executable names stubbed into every [`BuilderEnv`] `PATH`.
 ///
@@ -38,41 +43,6 @@ pub(crate) use crate::clock::{
 /// stub set would let the machine decide the default agent a new session
 /// resolves, painting different frames locally and on CI.
 const STUB_AGENT_EXECUTABLES: [&str; 3] = ["agy", "claude", "codex"];
-
-/// Harness provider variables every scenario starts with: keys and
-/// endpoints blank, and the local model server on a port nothing listens
-/// on. A scenario serving a provider sets its variables again.
-const HARNESS_PROVIDER_ENV: [(&str, &str); 18] = [
-    ("ANTHROPIC_API_KEY", ""),
-    ("ANTHROPIC_BASE_URL", ""),
-    ("DASHSCOPE_API_KEY", ""),
-    ("DASHSCOPE_BASE_URL", ""),
-    ("DEEPSEEK_API_KEY", ""),
-    ("DEEPSEEK_BASE_URL", ""),
-    ("KIMI_API_KEY", ""),
-    ("KIMI_BASE_URL", ""),
-    ("MODEL_API_BASE_URL", ""),
-    ("MODEL_API_KEY", ""),
-    ("OPENAI_API_KEY", ""),
-    ("OPENAI_BASE_URL", ""),
-    ("OPENAI_COMPATIBLE_API_KEY", ""),
-    ("OPENAI_COMPATIBLE_BASE_URL", "http://127.0.0.1:9/v1"),
-    ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", ""),
-    ("OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS", ""),
-    ("OPENAI_COMPATIBLE_MODEL", ""),
-    ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
-];
-
-/// Host variables every scenario starts with. The host's system Git
-/// configuration can name a credential helper, such as the macOS keychain
-/// one, that the temporary `HOME` cannot reach; skipping it keeps a scenario
-/// from asking the host to store a fixture remote's credentials. A user's
-/// `GH_HOST` names another host, which the `gh` stand-ins refuse to run
-/// with: Agentty names the remote's host for every call itself.
-const HOST_ENV: [(&str, &str); 2] = [
-    ("GH_HOST", "hijacked.example"),
-    ("GIT_CONFIG_NOSYSTEM", "1"),
-];
 
 /// Isolated test environment carrying `agentty_root` and `workdir` paths.
 ///
@@ -957,8 +927,6 @@ pub(crate) const VHS_REPLAY_ENV_VAR: &str = "AGENTTY_E2E_VHS_REPLAY";
 /// restoring the post-setup database, and stops on failure.
 pub(crate) const VHS_SETUP_SCRIPT_NAME: &str = "agentty-vhs-setup";
 
-/// Environment flag that pins the status-bar version during feature runs.
-pub(crate) const PINNED_DISPLAY_VERSION_ENV_VAR: &str = "AGENTTY_E2E_PIN_DISPLAY_VERSION";
 /// Stable version label used by feature runs and freshness redaction.
 pub(crate) const PINNED_DISPLAY_VERSION: &str = "v<test>";
 /// Environment variable that disables terminal color detection.
@@ -969,23 +937,6 @@ pub(crate) const PINNED_DISPLAY_VERSION: &str = "v<test>";
 const NO_COLOR_ENV_VAR: &str = "NO_COLOR";
 /// Value used to disable terminal color detection for feature runs.
 const NO_COLOR_ENV_VALUE: &str = "1";
-/// Prefix agentty prints in front of a session's generated worktree hash.
-///
-/// Mirrors `agentty::app::session::SESSION_BRANCH_PREFIX`, which is private to
-/// the binary crate and therefore not importable from this integration test.
-/// The footer bar shows it twice per session frame: once inside the worktree
-/// path (`…/wt/4175e5af`) and once as the branch label (`wt/4175e5af`).
-pub(crate) const SESSION_WORKTREE_PREFIX: &str = "wt/";
-/// Longest run of session-UUID hex digits agentty can paint after `wt/`.
-///
-/// Mirrors the `session_id[..8]` truncation in `session_folder` and
-/// `session_branch`. The UUID is generated per session, so those digits differ
-/// on every run and must be redacted out of the freshness hash. Fewer than
-/// eight reach the frame when the footer path runs past the right edge, which
-/// is why the rule matches short runs too.
-const SESSION_WORKTREE_MAX_HEX_LEN: usize = 8;
-/// Placeholder substituted for a session's worktree hash while hashing frames.
-pub(crate) const SESSION_WORKTREE_PLACEHOLDER: &str = "<session>";
 /// Default PTY width used by feature tests unless a scenario requests a
 /// wider responsive layout.
 const DEFAULT_TERMINAL_COLS: u16 = 80;
@@ -997,7 +948,7 @@ const DEFAULT_TERMINAL_ROWS: u16 = 24;
 ///
 /// Returns `None` when the variable is unset, which leaves GIF work off.
 /// Otherwise delegates to [`parse_gif_mode`] for value parsing.
-fn resolve_gif_mode() -> Option<GifMode> {
+pub(crate) fn resolve_gif_mode() -> Option<GifMode> {
     let raw = std::env::var(TESTTY_GIF_MODE_ENV_VAR).ok()?;
 
     parse_gif_mode(&raw)
@@ -1059,19 +1010,6 @@ fn feature_artifact_exists(name: &str) -> bool {
         || feature_output_dir().join(format!(".{name}.hash")).exists()
 }
 
-/// Return the redaction that hides a session's generated worktree hash.
-///
-/// Every [`FeatureTest`] applies it, because any frame showing a live session
-/// carries a worktree name derived from a fresh UUID. Exposed so a feature test
-/// can also assert the rule still matches the footer agentty actually paints.
-pub(crate) fn session_worktree_redaction() -> Redaction {
-    Redaction::hex_after(
-        SESSION_WORKTREE_PREFIX,
-        SESSION_WORKTREE_MAX_HEX_LEN,
-        SESSION_WORKTREE_PLACEHOLDER,
-    )
-}
-
 /// Return the redaction that hides the version painted in the header bar.
 ///
 /// Feature runs pin the header version before rendering so changes in version
@@ -1097,7 +1035,7 @@ pub(crate) fn frame_from_capture(capture: &ProofCapture) -> TerminalFrame {
 /// that produced the current hash lets a CI failure be compared against a
 /// local run of the same scenario, so a flaky capture can be traced to the
 /// screen region that moved.
-fn capture_frames_text(report: &ProofReport) -> String {
+pub(crate) fn capture_frames_text(report: &ProofReport) -> String {
     report
         .captures
         .iter()
