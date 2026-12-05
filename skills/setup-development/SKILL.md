@@ -80,14 +80,15 @@ Renovate, configured in `.github/renovate.json5`, opens grouped pull requests on
 for the Cargo workspace, GitHub Actions, the hook catalog in `.pre-commit-config.yaml`,
 the pinned nightly in `rust-toolchain.toml`, the tools in `mise.toml` (with `mise.lock`
 for every locked platform), and the `mise` version in the `jdx/mise-action` steps. A
-release must be seven days old first; security fixes skip the schedule and the wait. The
-nightly moves with `cargo-semver-checks` and `cargo-public-api` in one pull request,
-because a release of either supports a range of rustdoc JSON formats. Renovate does not
-touch `container/e2e.Containerfile` (its pins carry checksums and the recorded GIF
-hashes depend on them, so a maintainer moves them as
-`skills/maintain-e2e-image/SKILL.md` describes), the E2E image digest in
-`.github/workflows/e2e.yml`, the runner images, or the Node.js versions in the generated
-release workflow. The `renovate-config-validator` hook checks the file; run it with
+release must be seven days old first; security fixes skip the schedule and the wait, as
+long as the repository keeps Dependabot alerts enabled. The nightly moves with
+`cargo-semver-checks` and `cargo-public-api` in one pull request, because a release of
+either supports a range of rustdoc JSON formats. Renovate does not touch
+`container/e2e.Containerfile` (its pins carry checksums and the recorded GIF hashes
+depend on them, so a maintainer moves them as `skills/maintain-e2e-image/SKILL.md`
+describes), the E2E image digest in `.github/workflows/e2e.yml`, the runner images, or
+the Node.js versions in the generated release workflow. The `renovate-config-validator`
+hook checks the file; run it with
 `mise exec -- prek run renovate-config-validator --files .github/renovate.json5`.
 
 ## Tooling for Specific Hooks
