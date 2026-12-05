@@ -181,10 +181,10 @@ async fn confirm_refuses_work_that_started_after_the_question() {
 }
 
 #[tokio::test]
-async fn confirm_refuses_while_an_update_installs() {
+async fn confirm_refuses_while_the_update_task_checks() {
     // Arrange
     let (mut app, _base_dir) = app_with_session(Status::Draft, Some(installed())).await;
-    let installing = app.update_gate.close().expect("open gate");
+    let checking = app.update_gate.hold().expect("open gate");
 
     // Act
     let result = confirm(&mut app).await;
@@ -192,8 +192,32 @@ async fn confirm_refuses_while_an_update_installs() {
     // Assert
     assert!(matches!(result, EventResult::Continue));
     assert!(!app.is_restart_requested());
-    assert!(refusal_message(&app.mode).starts_with("An update is installing."));
-    drop(installing);
+    assert_eq!(
+        refusal_message(&app.mode),
+        "Agentty is checking for an update. Press R again in a moment."
+    );
+    drop(checking);
+}
+
+#[tokio::test]
+async fn confirm_refuses_once_a_newer_update_started_installing() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_session(Status::Draft, Some(installed())).await;
+    app.update_status = Some(UpdateStatus::InProgress {
+        version: "v9.1.0".to_string(),
+    });
+
+    // Act
+    let result = confirm(&mut app).await;
+
+    // Assert
+    assert!(matches!(result, EventResult::Continue));
+    assert!(!app.is_restart_requested());
+    assert_eq!(
+        refusal_message(&app.mode),
+        "The update to v9.1.0 is installing. Press R again once it finishes; a restart now would \
+         cut it short."
+    );
 }
 
 #[tokio::test]

@@ -40,11 +40,8 @@ pub(crate) async fn confirm(app: &mut App) -> EventResult {
         if app.request_restart() {
             return EventResult::Quit;
         }
-        app.mode = refused(
-            "An update is installing. Press R again once it finishes; a restart now would cut it \
-             short."
-                .to_string(),
-        );
+        app.mode =
+            refused("Agentty is checking for an update. Press R again in a moment.".to_string());
 
         return EventResult::Continue;
     }
@@ -70,6 +67,10 @@ fn refusal_mode(readiness: RestartReadiness) -> Option<AppMode> {
         RestartReadiness::Unchecked { error } => format!(
             "Agentty could not check for running work, so it will not restart now: {error}. Press \
              R to try again."
+        ),
+        RestartReadiness::Installing { version } => format!(
+            "The update to {version} is installing. Press R again once it finishes; a restart now \
+             would cut it short."
         ),
         RestartReadiness::NpxRun { version } => format!(
             "This Agentty runs through npx, which cannot restart in place. Quit and run the npx \

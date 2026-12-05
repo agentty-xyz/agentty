@@ -966,30 +966,37 @@ async fn version_check_task_does_not_repeat_successful_update() {
 }
 
 #[tokio::test]
-/// Ensures a restart that closed the update gate stops the task before it
-/// checks again.
+/// Ensures a restart closing the update gate while the task waits for its
+/// next check ends the task at once, and that the gate stays closed.
 async fn version_check_task_stops_once_a_restart_closes_the_gate() {
     // Arrange
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let mut version_task_runner = MockVersionTaskRunner::new();
-    version_task_runner.expect_latest_version_tag().times(0);
+    version_task_runner
+        .expect_latest_version_tag()
+        .times(1)
+        .return_const(None);
     let update_gate = UpdateGate::default();
-    let _restart = update_gate.close().expect("open gate");
-
-    // Act
     let task = TaskService::spawn_version_check_task_with_interval(
         &app_event_tx,
         true,
-        Duration::from_millis(10),
+        VERSION_CHECK_INTERVAL,
         Arc::new(version_task_runner),
-        update_gate,
+        update_gate.clone(),
     );
+    next_version_events(&mut app_event_rx, 1).await;
+
+    // Act
+    let closed = update_gate.close();
     tokio::time::timeout(Duration::from_secs(1), task)
         .await
-        .expect("the task stops")
+        .expect("the task stops before its next hourly check")
         .expect("the task finishes cleanly");
 
     // Assert
+    assert!(closed);
+    assert!(update_gate.is_closed());
+    assert!(update_gate.hold().is_none(), "no install starts afterwards");
     assert!(app_event_rx.try_recv().is_err());
 }
 
@@ -1000,7 +1007,7 @@ async fn version_check_task_installs_nothing_after_a_restart_during_the_lookup()
     // Arrange
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let update_gate = UpdateGate::default();
-    let restart = Arc::new(Mutex::new(None));
+    let restart = Arc::new(Mutex::new(false));
     let mut version_task_runner = MockVersionTaskRunner::new();
     version_task_runner.expect_latest_version_tag().returning({
         let update_gate = update_gate.clone();
@@ -1029,7 +1036,7 @@ async fn version_check_task_installs_nothing_after_a_restart_during_the_lookup()
         .expect("the task finishes cleanly");
 
     // Assert
-    assert!(restart.lock().expect("restart").is_some());
+    assert!(*restart.lock().expect("restart"));
     assert_eq!(
         app_event_rx.try_recv().ok(),
         Some(AppEvent::VersionAvailabilityUpdated {
@@ -1073,7 +1080,7 @@ async fn version_check_task_holds_the_gate_while_installing() {
         update_gate.clone(),
     );
     let events = next_version_events(&mut app_event_rx, 2).await;
-    let closed_while_installing = update_gate.close().is_some();
+    let closed_while_installing = update_gate.close();
     finish_tx.send(()).expect("finish the install");
     let settled = next_version_events(&mut app_event_rx, 1).await;
 
@@ -1091,7 +1098,10 @@ async fn version_check_task_holds_the_gate_while_installing() {
             version: "v999.0.0".to_string(),
         })]
     );
-    assert!(update_gate.close().is_some(), "the gate reopens after it");
+    assert!(
+        update_gate.hold().is_some(),
+        "the gate is free again after it"
+    );
 }
 
 /// Returns a probe that reports `versions` in order, one per call, then

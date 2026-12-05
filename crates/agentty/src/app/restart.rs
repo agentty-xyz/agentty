@@ -21,6 +21,11 @@ pub(crate) enum RestartReadiness {
         /// Why the store could not list unfinished operations.
         error: String,
     },
+    /// An update is installing; restarting would cut it short.
+    Installing {
+        /// Version being installed.
+        version: String,
+    },
     /// This is an `npx` run, which cannot be replaced in place.
     NpxRun {
         /// Newer version the next `npx` run fetches.
@@ -62,6 +67,11 @@ impl App {
                     version: version.clone(),
                 };
             }
+            Some(UpdateStatus::InProgress { version }) => {
+                return RestartReadiness::Installing {
+                    version: version.clone(),
+                };
+            }
             _ => return RestartReadiness::Unavailable,
         };
         let running = match self.running_work_count().await {
@@ -83,10 +93,9 @@ impl App {
     /// Returns `false`, changing nothing, while the update task is
     /// installing, since the restart would cut the install short.
     pub(crate) fn request_restart(&mut self) -> bool {
-        let Some(hold) = self.update_gate.close() else {
+        if !self.update_gate.close() {
             return false;
-        };
-        self.restart_hold = Some(hold);
+        }
         self.services.stop_accepting_work();
 
         true
@@ -94,7 +103,7 @@ impl App {
 
     /// Returns whether a restart was confirmed.
     pub fn is_restart_requested(&self) -> bool {
-        self.restart_hold.is_some()
+        self.update_gate.is_closed()
     }
 
     /// Counts sessions with a running turn or operation, running project

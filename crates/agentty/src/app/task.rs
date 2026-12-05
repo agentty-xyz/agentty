@@ -18,6 +18,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::app::error::AppError;
@@ -73,21 +74,44 @@ static NEXT_SESSION_DIFF_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// Hand-off between the periodic update task and a restart: the task holds
 /// the gate while it probes and installs, and a confirmed restart closes it
 /// for good, which stops the task. Either side gives way to the other, so a
-/// restart never cuts an install short.
+/// restart never cuts an install short, even one the task would start after
+/// the app's loop stopped and before the process is replaced.
 #[derive(Clone, Default)]
-pub(crate) struct UpdateGate(Arc<tokio::sync::Mutex<()>>);
+pub(crate) struct UpdateGate {
+    /// Cancelled once a restart closes the gate; never reopens.
+    closed: CancellationToken,
+    /// Held by the update task for one probe and install.
+    step: Arc<tokio::sync::Mutex<()>>,
+}
 
 impl UpdateGate {
-    /// Closes the gate until the returned guard drops, or returns `None`
-    /// while the update task is installing.
-    pub(crate) fn close(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        Arc::clone(&self.0).try_lock_owned().ok()
+    /// Closes the gate for good, or returns `false`, changing nothing,
+    /// while the update task holds it.
+    pub(crate) fn close(&self) -> bool {
+        let Ok(_step) = self.step.try_lock() else {
+            return false;
+        };
+        self.closed.cancel();
+
+        true
     }
 
-    /// Holds the gate for one update step, or returns `None` once a restart
-    /// closed it.
-    fn hold(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        self.close()
+    /// Returns whether a restart closed the gate.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.is_cancelled()
+    }
+
+    /// Holds the gate for one update step, or returns `None` while it is
+    /// held elsewhere or once a restart closed it.
+    pub(crate) fn hold(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let step = Arc::clone(&self.step).try_lock_owned().ok()?;
+
+        (!self.is_closed()).then_some(step)
+    }
+
+    /// Completes once a restart closed the gate.
+    async fn closed(&self) {
+        self.closed.cancelled().await;
     }
 }
 
@@ -672,11 +696,12 @@ impl TaskService {
             tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             loop {
-                let tick_instant = tick.tick().await;
                 // A restart closed the gate: check and install no more.
-                if update_gate.hold().is_none() {
-                    break;
-                }
+                let tick_instant = tokio::select! {
+                    biased;
+                    () = update_gate.closed() => break,
+                    tick_instant = tick.tick() => tick_instant,
+                };
 
                 let latest_version_tag = version_task_runner.latest_version_tag().await;
 

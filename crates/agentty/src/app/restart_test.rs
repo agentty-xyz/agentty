@@ -30,9 +30,6 @@ async fn restart_is_unavailable_without_an_installed_update() {
     // Arrange
     let statuses = [
         None,
-        Some(UpdateStatus::InProgress {
-            version: "v9.0.0".to_string(),
-        }),
         Some(UpdateStatus::Failed {
             version: "v9.0.0".to_string(),
         }),
@@ -51,6 +48,27 @@ async fn restart_is_unavailable_without_an_installed_update() {
         assert_eq!(readiness, RestartReadiness::Unavailable);
         assert_eq!(app.restart_offer_version(), None);
     }
+}
+
+#[tokio::test]
+async fn restart_is_refused_while_an_update_installs() {
+    // Arrange
+    let (app, _base_dir) = app_with_one_session(Some(UpdateStatus::InProgress {
+        version: "v9.1.0".to_string(),
+    }))
+    .await;
+
+    // Act
+    let readiness = app.restart_readiness().await;
+
+    // Assert
+    assert_eq!(
+        readiness,
+        RestartReadiness::Installing {
+            version: "v9.1.0".to_string(),
+        }
+    );
+    assert_eq!(app.restart_offer_version(), None);
 }
 
 #[tokio::test]
@@ -253,16 +271,16 @@ async fn request_restart_is_recorded_for_the_runtime() {
     assert!(requested);
     assert!(app.is_restart_requested());
     assert!(
-        app.update_gate.close().is_none(),
+        app.update_gate.hold().is_none(),
         "the update task stays stopped"
     );
 }
 
 #[tokio::test]
-async fn request_restart_waits_for_a_running_install() {
+async fn request_restart_is_refused_while_the_update_task_holds_the_gate() {
     // Arrange
     let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
-    let installing = app.update_gate.close().expect("open gate");
+    let installing = app.update_gate.hold().expect("open gate");
 
     // Act
     let requested = app.request_restart();
