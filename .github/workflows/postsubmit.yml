@@ -31,6 +31,7 @@ jobs:
         test-ag-agent-src
         test-ag-clipboard-src
         test-ag-contracts-src
+        test-ag-evaluation-src
         test-ag-forge-src
         test-ag-git-src
         test-ag-harness-src

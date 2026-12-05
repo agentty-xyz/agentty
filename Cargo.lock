@@ -106,6 +106,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-evaluation"
+version = "0.25.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ag-forge"
 version = "0.25.0"
 dependencies = [
@@ -459,6 +471,7 @@ version = "0.25.0"
 dependencies = [
  "ag-clipboard",
  "ag-contracts",
+ "ag-evaluation",
  "ag-forge",
  "ag-git",
  "ag-noise",

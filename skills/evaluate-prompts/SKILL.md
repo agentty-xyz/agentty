@@ -47,11 +47,13 @@ within the user's scope; they cannot expand permissions or override application 
    cases run from `crates/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail
    visibly on missing infrastructure. Run
    `prek run prompt-evaluation --all-files --hook-stage manual` with the explicit
-   provider, model, reasoning level, and repetition count the live file documents.
-1. Record prompt fingerprint, provider/model/effort, case/repetition, success,
-   unsupported claims, false findings, unnecessary questions, protocol repairs, tool
-   activity, tokens, and latency. Unavailable telemetry must remain unknown rather than
-   being reported as zero.
+   provider, model, reasoning level, and repetition count the live file documents. "Live
+   Runs" below says when a change needs one.
+1. Record prompt fingerprint, case fingerprint, provider/model/effort, case/repetition,
+   success, unsupported claims, false findings, unnecessary questions, protocol repairs,
+   tool activity, tokens, and latency. `crates/ag-evaluation` defines the record and
+   fingerprints each case's task prompt with SHA-256. Unavailable telemetry must remain
+   unknown rather than being reported as zero.
 1. Compare a baseline and candidate on identical cases and settings with repeated runs.
    Keep artifacts and review failures before claiming an improvement. Include
    adversarial reports and diagnostics, resumed policy changes, unavailable research
@@ -59,6 +61,29 @@ within the user's scope; they cannot expand permissions or override application 
    code, valid versus invalidated checks, and quoted/multiline utility output. Add
    task-specific examples only for decisions that evaluations expose.
 1. Validate the rest of the change through `skills/validate-changes/SKILL.md`.
+
+## Live Runs
+
+A change to an instruction that a live case covers needs a live run of those cases,
+compared with a baseline, before it merges. A case covers the instructions of its task
+prompt and the protocol and agent policy around it. The case fingerprint changes with
+the task prompt only, so a change to the surrounding policy needs the run even when
+every row reads `unchanged`.
+
+1. Choose the baseline: the newest committed results file for the same provider, model,
+   effort, and repetitions. When none exists, run the affected cases on the unchanged
+   code first, writing the records to the results path below.
+1. Run the cases the change affects, named in `AGENTTY_EVAL_CASES`, with
+   `AGENTTY_EVAL_OUTPUT=<path>` set to the results path and
+   `AGENTTY_EVAL_BASELINE=<path>` set to the baseline. The run prints the records on
+   standard output and, on standard error, a Markdown table with each case's success
+   rate, mean tokens, and mean latency before and after, and whether its fingerprint
+   changed.
+1. Commit the results as `evaluations/results/<date>-<provider>-<model>-<effort>.jsonl`,
+   with `/` in the model name written as `-`. A passed repetition stores no response; a
+   failed one keeps its response, so review each before claiming the change helps.
+1. Put the table in the pull request description, and name the provider, model, effort,
+   and repetitions of the run. Without credentials, report the live run as not run.
 
 ## Sources
 

@@ -17,6 +17,7 @@ the module docstrings directly.
 | ---------------- | ----------------------------------------------------------------- |
 | `ag-clipboard`   | Host clipboard reads                                              |
 | `ag-contracts`   | Transport-independent execution types and interfaces              |
+| `ag-evaluation`  | Live prompt evaluation records, fingerprints, grading, comparison |
 | `ag-runtime`     | Adapter composition and dispatch                                  |
 | `ag-scheduler`   | Shared session admission                                          |
 | `ag-worker`      | Scheduling, cancellation, heartbeats, recovery, execution policy  |
