@@ -775,7 +775,7 @@ async fn compaction_checkpoint(provider: Provider) -> Result<String, DynError> {
     let after_answer = answer(after.output());
     let recovered = after_answer.contains("maroon-11");
 
-    let advanced = advance_checkpoint(provider, &mut resumed, covered).await?;
+    let advanced = advance_checkpoint(provider, &mut resumed, covered, &summary, recall).await?;
     if !recovered {
         return Err(format!(
             "alpha not recovered from summary (summary mentioned {mentioned}/3 facts; answer \
@@ -859,19 +859,45 @@ async fn first_checkpoint(
 /// leaves it anything to drop. A model that writes a summary no smaller than
 /// that source is refused: the inner error then holds the refusal, once the
 /// first checkpoint is seen to be kept, and the round is inconclusive.
+///
+/// The refusal counts only when its sizes are plausible: the source holds at
+/// least the serialized `first_summary` plus the `recall` and fact turn
+/// texts, and the refused summary at least that first summary. A harness that
+/// under-measured the source would refuse every good summary, so other sizes
+/// fail.
 async fn advance_checkpoint(
     provider: Provider,
     session: &mut Session,
     covered: i64,
+    first_summary: &Value,
+    recall: &str,
 ) -> Result<Result<i64, String>, DynError> {
-    send(provider, session, &fact_turn("delta", "amber-47", 4)).await?;
+    let first_summary_bytes = first_summary.to_string().len();
+    let delta = fact_turn("delta", "amber-47", 4);
+    send(provider, session, &delta).await?;
     provider.pace().await;
     let second = match session.compact().await {
-        Err(SessionError::Checkpoint(refused @ CheckpointError::SummaryNotSmaller { .. })) => {
+        Err(SessionError::Checkpoint(
+            refused @ CheckpointError::SummaryNotSmaller {
+                source_bytes,
+                summary_bytes,
+            },
+        )) => {
             let kept = session.checkpoint().map(SessionCheckpoint::covered_through);
             if kept != Some(covered) {
                 return Err(format!(
                     "refused checkpoint replaced the first: {kept:?}, not {covered} ({refused})"
+                )
+                .into());
+            }
+            let min_source_bytes = first_summary_bytes + recall.len() + delta.len();
+            if source_bytes < min_source_bytes || summary_bytes < first_summary_bytes {
+                return Err(format!(
+                    "implausible refusal sizes: source {source_bytes} bytes (at least \
+                     {min_source_bytes} expected: first summary {first_summary_bytes} plus new \
+                     turns {}), summary {summary_bytes} bytes (at least {first_summary_bytes} \
+                     expected) ({refused})",
+                    recall.len() + delta.len()
                 )
                 .into());
             }

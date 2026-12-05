@@ -94,7 +94,10 @@ checkpoint. It asks for the evicted fact on a fork, so the session under test re
 covers the recall turn and one more fact turn. Its source is mostly the first summary,
 so a model may write a summary no smaller than it; the harness refuses that summary and
 keeps the first checkpoint, which the case checks before it reports the round as
-`result=inconclusive`:
+`result=inconclusive`. The refusal must also report plausible sizes, a source at least
+the first summary plus the new turns and a summary at least the first summary, so a
+harness that under-measures the source fails instead of turning every round
+inconclusive:
 
 ```sh
 AG_LIVE_PROVIDERS=muse \
