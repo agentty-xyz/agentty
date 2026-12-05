@@ -3,7 +3,8 @@
 //! read, and the choice among a branch's pull requests.
 
 use ag_forge::{
-    ReviewRequestError, ReviewRequestHead, ReviewRequestState, ReviewRequestState as Found,
+    ForgeComponent, ReviewRequestError, ReviewRequestHead, ReviewRequestState,
+    ReviewRequestState as Found,
 };
 
 use super::{
@@ -417,6 +418,7 @@ fn every_problem_is_worded_briefly_by_the_host_and_names_no_forge() {
         NodePublishProblem::PushFailed,
         NodePublishProblem::ForgeCallFailed,
         NodePublishProblem::ForgeCliMissing,
+        NodePublishProblem::ForgeVersion,
         NodePublishProblem::UsesGitLfs,
         NodePublishProblem::LostStoreRace,
     ];
@@ -467,6 +469,12 @@ fn a_forge_error_gives_its_problem_without_what_the_forge_said() {
         ReviewRequestError::UnsupportedRemote {
             repo_url: "https://example.com/r.git".into(),
         },
+        ReviewRequestError::UnsupportedVersion {
+            forge_kind: ForgeKind::GitLab,
+            component: ForgeComponent::Cli,
+            found: Some("1.0.0".into()),
+            needed: "1.133.0".into(),
+        },
         ReviewRequestError::OperationFailed {
             forge_kind: ForgeKind::GitHub,
             message: "a pull request already exists".into(),
@@ -484,6 +492,7 @@ fn a_forge_error_gives_its_problem_without_what_the_forge_said() {
             NodePublishProblem::ForgeCliMissing,
             NodePublishProblem::ForgeCallFailed,
             NodePublishProblem::ForgeCallFailed,
+            NodePublishProblem::ForgeVersion,
             NodePublishProblem::ForgeCallFailed,
         ]
     );

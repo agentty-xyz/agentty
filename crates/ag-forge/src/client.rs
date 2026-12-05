@@ -11,7 +11,7 @@ use super::{
     MergeReviewRequestInput, RealForgeCommandRunner, ReviewCommentSnapshot, ReviewRequestAttention,
     ReviewRequestError, ReviewRequestHead, ReviewRequestMergeOutcome, ReviewRequestMetadata,
     ReviewRequestSummary, StackLinkOutcome, StackUnavailable, UpdateReviewRequestInput,
-    detect_remote,
+    VerifiedHosts, detect_remote,
 };
 
 /// Async boundary used by app orchestration for forge review requests.
@@ -301,6 +301,8 @@ pub trait ReviewRequestClient: Send + Sync {
 /// Production [`ReviewRequestClient`] that routes to forge-specific adapters.
 pub struct RealReviewRequestClient {
     command_runner: Arc<dyn ForgeCommandRunner>,
+    /// The `GitLab` hosts whose versions a node call already checked.
+    verified_hosts: VerifiedHosts,
 }
 
 impl RealReviewRequestClient {
@@ -318,7 +320,10 @@ impl RealReviewRequestClient {
 
     /// Builds one review-request client from a forge command runner.
     pub(crate) fn new(command_runner: Arc<dyn ForgeCommandRunner>) -> Self {
-        Self { command_runner }
+        Self {
+            command_runner,
+            verified_hosts: VerifiedHosts::default(),
+        }
     }
 
     /// Runs `call` on an authenticated adapter selected for `remote`.
@@ -341,6 +346,47 @@ impl RealReviewRequestClient {
     where
         T: Send + 'static,
     {
+        self.call_checked(remote, operation, false, call)
+    }
+
+    /// Runs `call` like
+    /// [`call_with_authenticated_adapter`](Self::call_with_authenticated_adapter)
+    /// for a graph node, after the adapter found the forge's versions
+    /// supported for `remote`'s host.
+    fn call_node_with_authenticated_adapter<T>(
+        &self,
+        remote: ForgeRemote,
+        operation: &'static str,
+        call: impl FnOnce(
+            Arc<dyn ReviewRequestAdapter>,
+            ForgeRemote,
+        ) -> ForgeFuture<Result<T, ReviewRequestError>>
+        + Send
+        + 'static,
+    ) -> ForgeFuture<Result<T, ReviewRequestError>>
+    where
+        T: Send + 'static,
+    {
+        self.call_checked(remote, operation, true, call)
+    }
+
+    /// Authenticates, then checks versions when `is_node_call`, then runs
+    /// `call`.
+    fn call_checked<T>(
+        &self,
+        remote: ForgeRemote,
+        operation: &'static str,
+        is_node_call: bool,
+        call: impl FnOnce(
+            Arc<dyn ReviewRequestAdapter>,
+            ForgeRemote,
+        ) -> ForgeFuture<Result<T, ReviewRequestError>>
+        + Send
+        + 'static,
+    ) -> ForgeFuture<Result<T, ReviewRequestError>>
+    where
+        T: Send + 'static,
+    {
         let adapter = self.adapter_for(remote.forge_kind);
 
         Box::pin(async move {
@@ -348,12 +394,21 @@ impl RealReviewRequestClient {
 
             async move {
                 Self::check_authentication(adapter.ensure_authenticated(&remote), &remote).await?;
+                if is_node_call {
+                    adapter.ensure_node_versions(&remote).await?;
+                }
 
                 call(adapter, remote).await
             }
             .with_context(context)
             .await
         })
+    }
+
+    /// Builds one `GitLab` adapter that shares this client's checked hosts.
+    fn gitlab_adapter(&self) -> GitLabReviewRequestAdapter {
+        GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner))
+            .with_verified_hosts(self.verified_hosts.clone())
     }
 
     /// Awaits one adapter authentication check, inside a `forge.auth_check`
@@ -378,9 +433,7 @@ impl RealReviewRequestClient {
             ForgeKind::GitHub => Arc::new(GitHubReviewRequestAdapter::new(Arc::clone(
                 &self.command_runner,
             ))),
-            ForgeKind::GitLab => Arc::new(GitLabReviewRequestAdapter::new(Arc::clone(
-                &self.command_runner,
-            ))),
+            ForgeKind::GitLab => Arc::new(self.gitlab_adapter()),
         }
     }
 }
@@ -409,7 +462,7 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         source_branch: String,
     ) -> ForgeFuture<Result<Vec<ReviewRequestHead>, ReviewRequestError>> {
-        self.call_with_authenticated_adapter(
+        self.call_node_with_authenticated_adapter(
             remote,
             "find_all_by_source_branch",
             move |adapter, remote| {
@@ -423,7 +476,7 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         display_id: String,
     ) -> ForgeFuture<Result<ReviewRequestHead, ReviewRequestError>> {
-        self.call_with_authenticated_adapter(
+        self.call_node_with_authenticated_adapter(
             remote,
             "review_request_head",
             move |adapter, remote| adapter.authenticated_review_request_head(remote, display_id),
@@ -435,9 +488,12 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         input: CreateReviewRequestInput,
     ) -> ForgeFuture<Result<ReviewRequestSummary, ReviewRequestError>> {
-        self.call_with_authenticated_adapter(
+        let is_node_call = input.for_graph_node;
+
+        self.call_checked(
             remote,
             "create_review_request",
+            is_node_call,
             move |adapter, remote| adapter.create_authenticated_review_request(remote, input),
         )
     }
@@ -508,7 +564,7 @@ impl ReviewRequestClient for RealReviewRequestClient {
             };
             let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
 
-            return self.call_with_authenticated_adapter(
+            return self.call_node_with_authenticated_adapter(
                 remote,
                 "mark_ready_for_review",
                 move |_, remote| {
@@ -523,9 +579,13 @@ impl ReviewRequestClient for RealReviewRequestClient {
         };
         let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
 
-        self.call_with_authenticated_adapter(remote, "mark_ready_for_review", move |_, remote| {
-            github.mark_authenticated_ready_for_review(remote, pull_request_number)
-        })
+        self.call_node_with_authenticated_adapter(
+            remote,
+            "mark_ready_for_review",
+            move |_, remote| {
+                github.mark_authenticated_ready_for_review(remote, pull_request_number)
+            },
+        )
     }
 
     fn retarget_review_request(
@@ -545,7 +605,7 @@ impl ReviewRequestClient for RealReviewRequestClient {
             };
             let gitlab = GitLabReviewRequestAdapter::new(Arc::clone(&self.command_runner));
 
-            return self.call_with_authenticated_adapter(
+            return self.call_node_with_authenticated_adapter(
                 remote,
                 "retarget_review_request",
                 move |_, remote| gitlab.retarget_authenticated_review_request(remote, command),
@@ -562,9 +622,11 @@ impl ReviewRequestClient for RealReviewRequestClient {
         };
         let github = GitHubReviewRequestAdapter::new(Arc::clone(&self.command_runner));
 
-        self.call_with_authenticated_adapter(remote, "retarget_review_request", move |_, remote| {
-            github.retarget_authenticated_review_request(remote, command)
-        })
+        self.call_node_with_authenticated_adapter(
+            remote,
+            "retarget_review_request",
+            move |_, remote| github.retarget_authenticated_review_request(remote, command),
+        )
     }
 
     fn review_request_web_url(
@@ -600,7 +662,7 @@ impl ReviewRequestClient for RealReviewRequestClient {
         remote: ForgeRemote,
         display_id: String,
     ) -> ForgeFuture<Result<ReviewRequestAttention, ReviewRequestError>> {
-        self.call_with_authenticated_adapter(
+        self.call_node_with_authenticated_adapter(
             remote,
             "fetch_review_request_checks",
             move |adapter, remote| {
@@ -713,6 +775,17 @@ pub(crate) trait ReviewRequestAdapter: Send + Sync {
         &self,
         remote: &ForgeRemote,
     ) -> ForgeFuture<Result<(), ReviewRequestError>>;
+
+    /// Refuses a graph node's call when the forge's server or CLI is older
+    /// than the versions node calls were checked against, or reports a
+    /// version that cannot be read. Runs once per host per process after
+    /// authentication; a forge with no such check accepts every version.
+    fn ensure_node_versions(
+        &self,
+        _remote: &ForgeRemote,
+    ) -> ForgeFuture<Result<(), ReviewRequestError>> {
+        Box::pin(async { Ok(()) })
+    }
 
     /// Finds one review request after the production client has authenticated.
     fn find_authenticated_by_source_branch(

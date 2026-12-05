@@ -56,6 +56,14 @@ If `glab auth status` says you are authenticated but Agentty still reports a
 push-authentication failure, the missing piece is Git HTTPS credentials rather than
 `glab` authentication.
 
+<a id="usage-forge-authentication-gitlab-versions"></a> Calls for the pull requests of
+graph nodes need GitLab 15.6.0 or newer on the server and `glab` 1.133.0 or newer, the
+versions they were checked against. After authentication, Agentty reads both versions
+before its first such call for a host and keeps the answer until it exits. A node call
+is refused when either version is older or cannot be read, and the node says its forge
+or CLI is too old; a refusal is not kept, so upgrade and retry without restarting
+Agentty. The merge request of a session itself is never checked.
+
 ## Repository Settings Agentty Ignores
 
 <a id="usage-forge-authentication-repository-settings"></a> Agentty pushes and reads the
