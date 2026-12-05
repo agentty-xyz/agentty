@@ -7,6 +7,9 @@ pub(crate) const DEFAULT_BASE_URL: &str = "https://api.moonshot.ai/v1";
 pub(crate) const KIMI_API_KEY_ENV: &str = "KIMI_API_KEY";
 pub(crate) const KIMI_BASE_URL_ENV: &str = "KIMI_BASE_URL";
 
+/// Kimi K3.1 Pro model identifier.
+pub const KIMI_K3_1_PRO: &str = "kimi-k3.1-pro";
+
 /// Kimi K3 model identifier.
 pub const KIMI_K3: &str = "kimi-k3";
 
@@ -17,11 +20,13 @@ pub const KIMI_K2_6: &str = "kimi-k2.6";
 /// under-count they showed on recorded requests and on a live request near
 /// the input budget, rounded up, plus five points.
 const ESTIMATE_UNDER_COUNT_PERCENT: u64 = 17;
-/// Kimi K3's default `max_completion_tokens`.
+/// The default `max_completion_tokens` of Kimi K3 and Kimi K3.1 Pro.
 const KIMI_K3_MAX_OUTPUT_TOKENS: u64 = 131_072;
 /// Kimi K2.6's default `max_tokens`.
 const KIMI_K2_6_MAX_OUTPUT_TOKENS: u64 = 32_768;
-/// Kimi K3: documented 1M (1,048,576-token) window.
+/// Kimi K3 and Kimi K3.1 Pro: the documented 1M (1,048,576-token) window
+/// of the K3 series. Kimi K3.1 Pro reuses Kimi K3's estimator, which was
+/// not refitted to its reported input tokens.
 const KIMI_K3_PROFILE: ModelProfile = ModelProfile::new(1_048_576)
     .with_estimate_margin(KIMI_K3_MAX_OUTPUT_TOKENS, ESTIMATE_UNDER_COUNT_PERCENT)
     .with_estimator(KIMI_K3_ESTIMATOR);
@@ -50,7 +55,7 @@ const KIMI_K2_6_ESTIMATOR: HeuristicContextEstimator = HeuristicContextEstimator
 /// model this catalog does not list.
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
     match model {
-        KIMI_K3 => Some(KIMI_K3_PROFILE),
+        KIMI_K3 | KIMI_K3_1_PRO => Some(KIMI_K3_PROFILE),
         KIMI_K2_6 => Some(KIMI_K2_6_PROFILE),
         _ => None,
     }
@@ -60,7 +65,7 @@ pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
 /// a model this catalog does not list.
 pub(crate) fn max_output_tokens(model: &str) -> Option<u64> {
     match model {
-        KIMI_K3 => Some(KIMI_K3_MAX_OUTPUT_TOKENS),
+        KIMI_K3 | KIMI_K3_1_PRO => Some(KIMI_K3_MAX_OUTPUT_TOKENS),
         KIMI_K2_6 => Some(KIMI_K2_6_MAX_OUTPUT_TOKENS),
         _ => None,
     }

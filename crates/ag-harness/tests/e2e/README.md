@@ -28,6 +28,8 @@ cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_argum
 
 ## Kimi
 
+`KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.
+
 ```sh
 KIMI_API_KEY=... \
 KIMI_BASE_URL=... \

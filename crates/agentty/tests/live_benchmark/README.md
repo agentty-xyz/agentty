@@ -88,7 +88,8 @@ AGENTTY_BENCHMARK_CASE=code_search \
 Leave both unset to run every case on every configured harness provider. Other settings:
 
 - `AGENTTY_BENCHMARK_MODEL` replaces the selected provider's default model; it requires
-  `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider.
+  `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider, such as
+  `kimi-k3.1-pro` or `kimi-k2.6` for `kimi`.
 - `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection.
 - `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
 - `AGENTTY_BENCHMARK_UNPROTECTED_REVISION=1` allows a revision from before the expected

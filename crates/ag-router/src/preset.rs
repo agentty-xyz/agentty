@@ -193,9 +193,12 @@ pub fn deepseek(
         .with_structured_output(StructuredOutputMode::JsonObject)
 }
 
-/// Moonshot AI Kimi through its Chat Completions API: JSON Object mode,
-/// `prompt_cache_key`, and the reasoning controls and image input of
-/// `model`.
+/// Moonshot AI Kimi through its Chat Completions API: `prompt_cache_key`,
+/// and the reasoning controls, image input, and structured output of
+/// `model`. Kimi K3.1 Pro states the schema in a leading prompt message and
+/// constrains requests without tools by the `json_schema` response format
+/// ([`StructuredOutputMode::SchemaPrompt`]); every other model uses JSON
+/// Object mode.
 pub fn kimi(base_url: impl Into<String>, api_key: impl Into<String>, model: &str) -> ProviderSpec {
     let reasoning = match model {
         "kimi-k2.6" => ReasoningMapping::Thinking(
@@ -204,29 +207,41 @@ pub fn kimi(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
                 .with_preserve_reasoning(true),
         ),
         "kimi-k2.7-code" => ReasoningMapping::Thinking(ThinkingOptions::default()),
-        "kimi-k3" => ReasoningMapping::Effort(
+        "kimi-k3" | "kimi-k3.1-pro" => ReasoningMapping::Effort(
             EffortNames::default()
                 .with(ReasoningEffort::Medium, "high")
                 .with(ReasoningEffort::XHigh, "max"),
         ),
         _ => ReasoningMapping::None,
     };
+    let structured_output = if model == "kimi-k3.1-pro" {
+        StructuredOutputMode::SchemaPrompt
+    } else {
+        StructuredOutputMode::JsonObject
+    };
 
     ProviderSpec::new("kimi", WireProtocol::ChatCompletions, base_url)
         .for_model(model)
-        .with_reasoning_text_replay(matches!(model, "kimi-k2.6" | "kimi-k2.7-code" | "kimi-k3"))
+        .with_reasoning_text_replay(matches!(
+            model,
+            "kimi-k2.6" | "kimi-k2.7-code" | "kimi-k3" | "kimi-k3.1-pro"
+        ))
         .with_auth(Auth::Bearer(api_key.into()))
         .with_display_name("Kimi")
         .with_image_input(matches!(
             model,
-            "kimi-k2.6" | "kimi-k2.7-code" | "kimi-k2.7-code-highspeed" | "kimi-k3"
+            "kimi-k2.6"
+                | "kimi-k2.7-code"
+                | "kimi-k2.7-code-highspeed"
+                | "kimi-k3"
+                | "kimi-k3.1-pro"
         ))
         .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
         .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
         .with_overflow_marker(KIMI_CONTEXT_OVERFLOW)
         .with_prompt_cache_key(true)
         .with_reasoning(reasoning)
-        .with_structured_output(StructuredOutputMode::JsonObject)
+        .with_structured_output(structured_output)
         .with_tool_result_name(true)
 }
 

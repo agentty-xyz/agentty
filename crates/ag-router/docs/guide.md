@@ -52,19 +52,21 @@ errors, and requests follow no redirect, so keys never reach another host.
 
 The public response contract is always JSON Schema. Muse receives native `json_schema`
 wire requests; `DeepSeek`, Kimi, and Qwen use their supported `json_object` mode plus a
-schema instruction, then all of them undergo the same local validation. Tool calls are
-intermediate responses and are never executed by this crate. A response stopped at its
-output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
-the text and calls it got to; it is never validated, and the call the stop cut short
-carries `{}` as its arguments. A Chat Completions response that reports finishing for
-its calls is read the same way, with `length` as its finish reason, when the arguments
-of its last call are not JSON and its `native_finish_reason`, the provider's own reason
-a gateway such as OpenRouter passes on, reports the output limit (`length` or
-`max_tokens`, in any letter case) or, when there is none, its output tokens reached the
-bound the request sent. Text a model writes beside its calls is kept on the first call
-(`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
-optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and
-Kimi, which route requests sharing a key to the backend holding their cached prefix;
+schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`), which states the schema the
+same way and sends the `json_schema` response format on requests without tools; all of
+them undergo the same local validation. Tool calls are intermediate responses and are
+never executed by this crate. A response stopped at its output-token limit, or an
+Anthropic paused turn, returns as `Completion::Truncated` with the text and calls it got
+to; it is never validated, and the call the stop cut short carries `{}` as its
+arguments. A Chat Completions response that reports finishing for its calls is read the
+same way, with `length` as its finish reason, when the arguments of its last call are
+not JSON and its `native_finish_reason`, the provider's own reason a gateway such as
+OpenRouter passes on, reports the output limit (`length` or `max_tokens`, in any letter
+case) or, when there is none, its output tokens reached the bound the request sent. Text
+a model writes beside its calls is kept on the first call (`ToolCall::assistant_text`)
+and replayed as that assistant message's `content`. An optional
+`GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and Kimi,
+which route requests sharing a key to the backend holding their cached prefix;
 `DeepSeek` and Qwen requests leave it off. A request that asks for another schema than
 the conversation it continues sets `GenerationOptions::prefix_schema` to the
 conversation's schema: `DeepSeek`, Kimi, and Qwen keep stating that one in their leading
