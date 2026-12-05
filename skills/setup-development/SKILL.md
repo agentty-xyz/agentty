@@ -52,12 +52,24 @@ longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the platfo
 new release is at least a week old. CI installs its tools from the same two files, so
 nothing else changes for them; `.pre-commit-config.yaml` still pins the tools its hooks
 install themselves. The `mise` binary CI runs is pinned separately, by the `version` and
-`sha256` inputs of the `jdx/mise-action` steps in
-`.github/actions/setup-rust-prek/action.yml` and `.github/workflows/pages.yml`. Move
-them together, taking the checksums from the release's `SHASUMS256.txt` entries for
-`mise-v<version>-linux-x64` and `mise-v<version>-macos-arm64`. If mise reports that it
-is older than `min_version`, run `mise self-update` or upgrade it with your package
-manager. Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
+`sha256` inputs of `.github/actions/setup-mise/action.yml`, which every workflow reaches
+through that action. Move them together with `min_version` in `mise.toml`, taking the
+checksums from the release's `SHASUMS256.txt` entries for `mise-v<version>-linux-x64`
+and `mise-v<version>-macos-arm64`. If mise reports that it is older than `min_version`,
+run `mise self-update` or upgrade it with your package manager.
+
+The `Update mise tools` workflow does all of this every Monday, and on demand from the
+Actions tab: it moves every pin to the newest release at least seven days old,
+regenerates `mise.lock` for every locked platform, and opens or refreshes one pull
+request on the `automation/update-mise-tools` branch, doing nothing when every pin is
+current. It needs the repository setting that lets GitHub Actions create pull requests;
+without it the run fails after pushing the branch, and a maintainer opens the pull
+request from the branch. A pull request opened with the workflow token starts no checks,
+so close and reopen it to run them before merging. To hold a tool back, restore its
+previous pin in `mise.toml` on that branch and run `mise lock`; the next run proposes
+the newer release again.
+
+Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
 
 ## Tooling for Specific Hooks
 

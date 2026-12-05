@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - .github/actions/setup-mise/**
       - .github/workflows/pages.yml
       - docs/site/**
       - mise.lock
@@ -32,13 +33,9 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      # Pinned like the `mise` step in
-      # `.github/actions/setup-rust-prek/action.yml`; move both together.
       - name: Install Zola with `mise`
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: $/.github/actions/setup-mise
         with:
-          version: 2026.11.14
-          sha256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
           install_args: zola
           # The site deploys from this job, so it keeps no tool cache.
           cache: "false"

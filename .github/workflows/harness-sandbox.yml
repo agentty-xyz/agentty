@@ -21,6 +21,7 @@ on:
     paths:
       - .cargo/**
       - .config/nextest.toml
+      - .github/actions/setup-mise/**
       - .github/actions/setup-rust-prek/**
       - .github/actions/test-timing/**
       - .github/actions/upload-test-results/**

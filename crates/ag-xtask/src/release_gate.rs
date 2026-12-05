@@ -14,6 +14,7 @@ use crate::validation::Changes;
 /// toolchain or tooling update fails on its own pull request instead of on
 /// the next release.
 const CHECK_INPUTS: &[&str] = &[
+    ".github/actions/setup-mise/action.yml",
     ".github/actions/setup-rust-prek/action.yml",
     ".github/workflows/published-crates.yml",
     ".pre-commit-config.yaml",

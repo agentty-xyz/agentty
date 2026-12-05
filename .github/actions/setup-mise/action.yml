@@ -1,0 +1,40 @@
+name: Setup mise
+description: Install the pinned `mise` binary and, optionally, tools from `mise.toml` and `mise.lock`.
+
+inputs:
+  install:
+    description: Install tools after setting up `mise`; `false` leaves only the binary.
+    required: false
+    default: "true"
+  install_args:
+    description: Tools to install, such as `prek zola`; empty installs every tool in `mise.toml`.
+    required: false
+    default: ""
+  cache:
+    description: Restore and save the tool cache.
+    required: false
+    default: "true"
+  cache_save:
+    description: Save the tool cache after installing.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # `version` and `sha256` pin the `mise` binary itself, with one checksum per
+    # runner platform. This is the only place they live: every workflow reaches
+    # `mise` through this action, and the weekly `Update mise tools` workflow moves
+    # them with `min_version` in `mise.toml`, taking each checksum from the
+    # release's `SHASUMS256.txt` entry for `mise-v<version>-linux-x64` and
+    # `mise-v<version>-macos-arm64`. A platform without one falls back to the
+    # upstream action's own signature check.
+    - name: Install mise
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      with:
+        version: 2026.11.14
+        sha256: ${{ runner.os == 'Linux' && runner.arch == 'X64' && '6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'ad39dddb61236cc546ecbd0294aa3fc72a5ae7f1f8c7e6dc6fd4211f99eb3b79' || '' }}
+        install: ${{ inputs.install }}
+        install_args: ${{ inputs.install_args }}
+        cache: ${{ inputs.cache }}
+        cache_save: ${{ inputs.cache_save }}

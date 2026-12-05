@@ -1,0 +1,204 @@
+name: Update mise tools
+
+# Every Monday, move the pins in `mise.toml`, `mise.lock` and the `mise` binary
+# pin in `.github/actions/setup-mise/action.yml` to the newest releases that are
+# at least a week old, then open or refresh one pull request with the result.
+#
+# A pull request opened or updated with the workflow token starts no workflow
+# run, so its checks do not start by themselves: a maintainer closes and reopens
+# it, which runs the pull-request checks, before merging.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-mise-tools
+  cancel-in-progress: false
+
+env:
+  UPDATE_BRANCH: automation/update-mise-tools
+  # Releases younger than this are not taken, for the tools and for `mise`.
+  MINIMUM_RELEASE_AGE_DAYS: "7"
+
+jobs:
+  update:
+    name: Update tool pins
+    # A manual run from another branch would open a pull request from it.
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the fixed update branch
+      pull-requests: write # open or edit the update pull request
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only the binary: locking resolves versions and checksums without
+      # installing a tool, so the build-from-source tool never has to build here.
+      - name: Install mise
+        uses: $/.github/actions/setup-mise
+        with:
+          install: "false"
+          cache: "false"
+
+      # `mise outdated --bump` honors `minimum_release_age` from `mise.toml`,
+      # which exact pins otherwise skip, so its answer is the newest release
+      # that is old enough. `mise lock <tool>@<version>` writes that exact pin
+      # into `mise.toml` and the checksums of every `lockfile_platforms` entry
+      # into `mise.lock`. The plain `mise upgrade --bump` does the same but also
+      # installs every tool, including the one that compiles from source.
+      - name: Bump tool pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mise trust --quiet
+          mise outdated --bump --json > "$RUNNER_TEMP/outdated.json"
+          [ -s "$RUNNER_TEMP/outdated.json" ] || echo '{}' > "$RUNNER_TEMP/outdated.json"
+
+          requests=()
+          while IFS= read -r request; do
+            requests+=("$request")
+          done < <(jq -r \
+            'to_entries[] | select(.value.bump != null and .value.bump != .value.requested) | "\(.key)@\(.value.bump)"' \
+            "$RUNNER_TEMP/outdated.json")
+          if [ "${#requests[@]}" -gt 0 ]; then
+            mise lock "${requests[@]}"
+          fi
+          # Fill any platform or checksum the lock lacks, then fail on a drift.
+          mise lock
+          mise lock --check
+
+          jq -r 'to_entries[] | select(.value.bump != null and .value.bump != .value.requested)
+            | "- `\(.key)`: \(.value.requested) to \(.value.bump)"' \
+            "$RUNNER_TEMP/outdated.json" > "$RUNNER_TEMP/tool-changes.md"
+
+      # The `mise` binary is pinned by version and checksum in the setup action
+      # and by `min_version` in `mise.toml`; all three move together, to the
+      # newest stable release that is old enough.
+      - name: Bump the mise binary pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          action=.github/actions/setup-mise/action.yml
+          current=$(sed -n 's/^        version: \([0-9][0-9.]*\)$/\1/p' "$action")
+          [ "$(printf '%s\n' "$current" | grep -c .)" -eq 1 ] || {
+            echo "Expected one mise version in $action, found: ${current:-none}" >&2
+            exit 1
+          }
+
+          cutoff=$(date -u -d "$MINIMUM_RELEASE_AGE_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
+          latest=$(gh api 'repos/jdx/mise/releases?per_page=30' \
+            | jq -r --arg cutoff "$cutoff" \
+              '[.[] | select(.draft == false and .prerelease == false and .published_at <= $cutoff)
+                | .tag_name | ltrimstr("v")] | first // empty')
+          if [ -z "$latest" ] || [ "$latest" = "$current" ] \
+            || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)" != "$latest" ]; then
+            echo "mise $current stays: no newer release is at least $MINIMUM_RELEASE_AGE_DAYS days old"
+            : > "$RUNNER_TEMP/mise-change.md"
+            exit 0
+          fi
+
+          # Prints the checksum of one `mise` binary from a release's `SHASUMS256.txt`.
+          checksum() {
+            local sum
+            sum=$(gh release download "v$1" --repo jdx/mise --pattern SHASUMS256.txt --output - \
+              | awk -v name="mise-v$1-$2" '$2 == "./" name || $2 == name { print $1 }')
+            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || {
+              echo "No checksum for mise-v$1-$2 in the release's SHASUMS256.txt" >&2
+              return 1
+            }
+            printf '%s' "$sum"
+          }
+          for platform in linux-x64 macos-arm64; do
+            old=$(checksum "$current" "$platform")
+            new=$(checksum "$latest" "$platform")
+            [ "$(grep -c "$old" "$action")" -eq 1 ] || {
+              echo "Expected one $platform checksum $old in $action" >&2
+              exit 1
+            }
+            sed -i "s/$old/$new/" "$action"
+          done
+          sed -i "s/^        version: $current\$/        version: $latest/" "$action"
+          sed -i "s/^min_version = \"$current\"\$/min_version = \"$latest\"/" mise.toml
+          grep -q "^        version: $latest\$" "$action"
+          grep -q "^min_version = \"$latest\"\$" mise.toml
+
+          echo "- \`mise\`: $current to $latest (https://github.com/jdx/mise/releases/tag/v$latest)" \
+            > "$RUNNER_TEMP/mise-change.md"
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          paths=(mise.toml mise.lock .github/actions/setup-mise/action.yml)
+          if git diff --quiet -- "${paths[@]}"; then
+            echo "Every tool pin is already current; no pull request to open"
+            exit 0
+          fi
+
+          title="Update mise tool pins"
+          {
+            cat <<'BODY'
+          ## Why?
+
+          The contributor and CI tools are pinned to exact versions, so they stay as they
+          are until someone moves them. This weekly update keeps them current and skips
+          any release younger than a week, so a broken one is usually pulled first.
+
+          ## What?
+
+          Each release below is the newest one at least a week old:
+
+          BODY
+            cat "$RUNNER_TEMP/tool-changes.md" "$RUNNER_TEMP/mise-change.md"
+            cat <<'BODY'
+
+          `mise.lock` is regenerated for every locked platform with the checksums of the
+          new releases.
+
+          ## Project impact
+
+          Contributors get the new tool versions on their next `mise install`. Raising
+          `min_version` asks them to upgrade `mise` itself when it moves. Nothing else
+          changes, and a failing check on this pull request names the tool to hold back.
+
+          BODY
+          } > "$RUNNER_TEMP/commit-body.md"
+          {
+            cat "$RUNNER_TEMP/commit-body.md"
+            printf '\nThis pull request is opened with the workflow token, which starts no checks.\n'
+            printf 'Close and reopen it to run them before merging.\n'
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$UPDATE_BRANCH"
+          git add -- "${paths[@]}"
+          { printf '%s\n\n' "$title"; cat "$RUNNER_TEMP/commit-body.md"; } > "$RUNNER_TEMP/commit-message.md"
+          git commit --quiet --cleanup=whitespace --file "$RUNNER_TEMP/commit-message.md"
+          git push --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/$UPDATE_BRANCH"
+
+          number=$(gh pr list --head "$UPDATE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create --head "$UPDATE_BRANCH" --base "$GITHUB_REF_NAME" \
+              --title "$title" --body-file "$RUNNER_TEMP/pr-body.md" || {
+              echo "::error::Could not open the pull request. The branch $UPDATE_BRANCH is pushed:" \
+                "open it from https://github.com/$GITHUB_REPOSITORY/compare/$UPDATE_BRANCH." \
+                "Creating one needs the repository setting that lets GitHub Actions create pull requests." >&2
+              exit 1
+            }
+          fi
