@@ -3,33 +3,27 @@
 //! it stopped, and `classify` reads the saved snapshots.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::forge_text::state::Sent;
-use crate::validation::error_text;
+use crate::forge_text::state::{Sent, read_state, write_state};
 
 /// Everything a run saves.
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct State {
     /// The closings of the target issues, read once the last merge settled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) closings: Option<Vec<Closing>>,
     /// The target issues' and merge request's system notes, by target, read
     /// once the last merge settled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) notes: Option<BTreeMap<String, Vec<Note>>>,
     /// The pipelines of the project, read after the last merge.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pipelines: Option<Vec<Pipeline>>,
     /// One record per case, variant, and role, by `id:variant:role`.
     #[serde(default)]
     pub(super) records: BTreeMap<String, Record>,
     /// The merge request an owner edits by hand.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) rich: Option<Rich>,
 }
 
@@ -39,11 +33,7 @@ impl State {
     /// # Errors
     /// Returns an error when the file exists and cannot be read or parsed.
     pub(super) fn load(path: &Path) -> Result<Self, String> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-
-        serde_json::from_str(&fs::read_to_string(path).map_err(error_text)?).map_err(error_text)
+        read_state(path)
     }
 
     /// Writes the state next to `path` and renames it over, so an interrupted
@@ -52,11 +42,7 @@ impl State {
     /// # Errors
     /// Returns an error when the file cannot be written.
     pub(super) fn save(&self, path: &Path) -> Result<(), String> {
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, serde_json::to_string(self).map_err(error_text)?)
-            .map_err(error_text)?;
-
-        fs::rename(&temporary, path).map_err(error_text)
+        write_state(self, path)
     }
 }
 
@@ -65,10 +51,8 @@ impl State {
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Record {
     /// The commit that starts the branch, before the text is pushed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) base: Option<String>,
     /// The branch the commits were pushed to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) branch: Option<String>,
     /// Whether every step finished.
     #[serde(default)]
@@ -77,33 +61,24 @@ pub(super) struct Record {
     pub(super) id: String,
     /// The merge, once it happened; a merge request closed by what the text
     /// did is never merged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) merge: Option<Merge>,
     /// The merge request's number, once opened.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) number: Option<u64>,
     /// The head commit once the text is pushed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) oid: Option<String>,
     /// When the merge request was opened.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) opened_at: Option<String>,
     /// The title and description the merge request was opened with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) opened_with: Option<Opened>,
     /// The commits of the merge, as GitLab rendered them after it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) post: Option<Vec<Message>>,
     /// The merge request as GitLab rendered it before the merge.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pre: Option<Snapshot>,
     /// The merge request's identifier, which the closings of an issue name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) request_id: Option<u64>,
     /// The letter of the record's role.
     pub(super) role: String,
     /// The texts that were sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sent: Option<Sent>,
     /// `cleaned` or `control`.
     pub(super) variant: String,
@@ -124,7 +99,6 @@ pub(super) struct Merge {
     /// The merge commit.
     pub(super) sha: String,
     /// The squash commit, when the merge squashed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) squash: Option<String>,
 }
 
@@ -203,10 +177,8 @@ pub(super) struct Closing {
     /// The event's identifier.
     pub(super) id: u64,
     /// The commit that closed it, when one did.
-    #[serde(default)]
     pub(super) source_commit: Option<String>,
     /// The merge request that closed it, by identifier, when one did.
-    #[serde(default)]
     pub(super) source_merge_request_id: Option<u64>,
 }
 
@@ -250,7 +222,6 @@ pub(super) struct Rich {
     /// The merge request's number.
     pub(super) number: u64,
     /// What the edit did, once it was read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) result: Option<RichResult>,
 }
 
