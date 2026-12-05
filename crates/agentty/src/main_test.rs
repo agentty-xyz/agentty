@@ -823,9 +823,16 @@ async fn startup_runs_application_through_telemetry_wrapper() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert_eq!(
-            stderr.contains("OTLP export reported"),
-            response_status == Some(503)
+            stderr.contains("OTLP export failed: logs (HTTP 503) ×"),
+            response_status == Some(503),
+            "{stderr}"
         );
+        assert_eq!(
+            stderr.contains("traces (HTTP 503) ×"),
+            response_status == Some(503),
+            "{stderr}"
+        );
+        assert!(!stderr.contains(&server.uri()), "{stderr}");
         let requests = server.received_requests().await.expect("requests");
         assert_eq!(requests.is_empty(), response_status.is_none());
         let expected_events = if response_status.is_some() {

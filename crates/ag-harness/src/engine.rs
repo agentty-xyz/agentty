@@ -1,7 +1,7 @@
 //! Turn engine that drives model requests and tool calls to a final output,
 //! with context fitting, summaries, and overflow recovery.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::ops::ControlFlow;
@@ -20,6 +20,7 @@ use crate::bash::{BashConfig, BashError};
 use crate::budget::{BudgetLedger, Estimate, Reservation};
 use crate::builtin_tool::{BashHandler, ReadHandler, WriteHandler, read_summary};
 use crate::calibration::{Calibration, ContextCalibration};
+use crate::call_id::CallIds;
 use crate::cancellation::TurnControl;
 use crate::catalog::{ModelId, Pricing};
 use crate::context::{ContextEstimator, ContextSummaryPolicy, FitStep, SentHistory};
@@ -457,6 +458,7 @@ impl Engine<'_> {
         // Tool calls may finish an answer cut short, which the turn's final
         // answer still joins.
         state.continuations.consecutive = 0;
+        let calls = Self::issue_call_ids(calls, &request, state).await?;
         let calls = self.resolve_read_paths(calls).await;
         self.run_tool_round(&calls, batched, turn_id, &mut request, state, open)
             .await?;
@@ -481,6 +483,8 @@ impl Engine<'_> {
         state.continuations.consecutive += 1;
         state.continuations.count += 1;
         if !calls.is_empty() {
+            let calls = Self::issue_call_ids(calls, request, state).await?;
+
             // Text beside calls is no part of the answer.
             return self
                 .answer_truncated_calls(&calls, request, &state.rounds, open)
@@ -622,6 +626,43 @@ impl Engine<'_> {
             open,
         )
         .await
+    }
+
+    /// Returns one response's `calls`, each under an identifier no other
+    /// call of the session holds, before any is recorded or run: a call
+    /// whose provider reused an identifier gets a numbered one, as
+    /// [`CallIds::issue`] describes, which its result, journal records, and
+    /// events then carry too. The identifiers the session's store holds are
+    /// read once, when the turn's first calls arrive; a turn without a store
+    /// knows those of its `request`.
+    ///
+    /// # Errors
+    /// Returns [`TurnError::MessageJournal`] when the store cannot list its
+    /// identifiers.
+    async fn issue_call_ids(
+        calls: Vec<ToolCall>,
+        request: &ModelRequest,
+        state: &mut TurnState,
+    ) -> Result<Vec<ToolCall>, TurnError> {
+        let call_ids = if let Some(call_ids) = &mut state.call_ids {
+            call_ids
+        } else {
+            let stored =
+                match &state.rounds.recorder {
+                    Some(recorder) => recorder.load_call_ids().await.map_err(|source| {
+                        TurnError::MessageJournal {
+                            source: Box::new(source),
+                        }
+                    })?,
+                    None => HashSet::new(),
+                };
+
+            state
+                .call_ids
+                .insert(CallIds::new(stored, request.messages()))
+        };
+
+        Ok(call_ids.issue(calls))
     }
 
     /// Returns `calls` with each `read` path sent as an absolute path inside
@@ -2136,6 +2177,9 @@ pub(crate) struct PriorRequests {
 struct TurnState {
     rounds: ToolRounds,
     context_fit: context::ContextFit,
+    /// The tool-call identifiers the session holds, known once the turn's
+    /// first calls arrive.
+    call_ids: Option<CallIds>,
     model_request_index: u64,
     model_requests: Vec<ModelRequestActivity>,
     /// Leading [`Self::model_requests`] already published as run events.
@@ -2216,6 +2260,7 @@ impl TurnState {
         Self {
             rounds,
             context_fit,
+            call_ids: None,
             model_request_index: 0,
             model_requests: Vec::new(),
             published_requests: 0,

@@ -31,7 +31,8 @@
 //! reasoning content of the response's first call or output: each thinking
 //! block verbatim, with a `{"type":"text"}` marker where the text went and a
 //! `{"type":"tool_use","id":…}` marker where each call went, so a replay
-//! rebuilds the original block order. Other reasoning content, such as text
+//! rebuilds the original block order, also for a call the caller has since
+//! given another identifier. Other reasoning content, such as text
 //! the caller cleared to save context or another provider's reasoning, is
 //! omitted.
 
@@ -530,6 +531,11 @@ pub(crate) fn reasoning_view(reasoning_content: &str) -> Option<ReasoningView<'s
 /// followed by the calls. Text that is empty or only whitespace, which the
 /// API rejects, is left out, and a call the record does not place follows
 /// the placed blocks.
+///
+/// A marker places the call carrying its identifier. A caller may have given
+/// a call another identifier since the response, as one does for an
+/// identifier a provider reuses, so a marker no call carries places the next
+/// call no marker names: markers are recorded in call order.
 fn replayed_turn(
     reasoning_content: Option<&str>,
     text: Option<&str>,
@@ -538,18 +544,31 @@ fn replayed_turn(
     let mut text = text.and_then(text_block);
     let mut calls: Vec<Option<&tool::ToolCall>> = calls.iter().map(Some).collect();
     let mut blocks = Vec::new();
-    for marker in reasoning_content
+    let record = reasoning_content
         .and_then(replayed_blocks)
-        .unwrap_or_default()
-    {
+        .unwrap_or_default();
+    let marked: Vec<String> = record
+        .iter()
+        .filter(|marker| marker.get("type").and_then(Value::as_str) == Some("tool_use"))
+        .filter_map(|marker| marker.get("id").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    for marker in record {
         match marker.get("type").and_then(Value::as_str) {
             Some("text") => blocks.extend(text.take()),
             Some("tool_use") => {
                 let id = marker.get("id").and_then(Value::as_str);
+                let place = calls
+                    .iter()
+                    .position(|call| call.is_some_and(|call| Some(call.id()) == id))
+                    .or_else(|| {
+                        calls.iter().position(|call| {
+                            call.is_some_and(|call| !marked.iter().any(|id| id == call.id()))
+                        })
+                    });
                 blocks.extend(
-                    calls
-                        .iter_mut()
-                        .find(|call| call.is_some_and(|call| Some(call.id()) == id))
+                    place
+                        .and_then(|place| calls.get_mut(place))
                         .and_then(Option::take)
                         .map(tool_use_block),
                 );

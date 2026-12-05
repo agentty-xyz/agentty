@@ -1,0 +1,37 @@
+# Contributor tools, pinned. `mise install` is the supported way to get them:
+# see `skills/setup-development/SKILL.md`. Rust itself stays on rustup and
+# `rust-toolchain.toml`. `mise.lock` holds the checksums for every platform
+# listed under `lockfile_platforms`; refresh it with `mise lock` after changing a
+# version here.
+min_version = "2026.11.14"
+
+[settings]
+# Install only what `mise.lock` already records, with its checksums.
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64"]
+# Skip releases younger than a week when mise resolves a range or `latest`, such
+# as `mise upgrade --bump`. An exact pin below is not filtered: check its date.
+minimum_release_age = "7d"
+
+[tools]
+# Check runner and the hooks' JavaScript runtime.
+prek = "0.4.14"
+uv = "0.13.10"
+bun = "1.4.5"
+ast-grep = "0.51.1"
+
+# Rust tooling. A release supports a range of rustdoc JSON formats, so bump
+# `cargo-semver-checks` and `cargo-public-api` together with the pinned nightly.
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.2"
+# The workspace hosts several crates; its release tags name the one built.
+"github:rustsec/rustsec" = { version = "cargo-audit/v0.23.0", bin = "cargo-audit" }
+"aqua:bnjbvr/cargo-machete" = "0.10.1"
+"github:obi1kenobi/cargo-semver-checks" = "0.51.0"
+# No release binary exists, so this one is built from source and has no checksum.
+"cargo:cargo-public-api" = "0.52.0"
+
+# Documentation site and shared build cache.
+zola = "0.22.1"
+sccache = "0.20.1"

@@ -1088,6 +1088,241 @@ async fn keeps_what_a_completion_cut_short_at_its_length_generated()
     Ok(())
 }
 
+/// Arguments of a `lookup` call the output limit cut short.
+const CUT_OFF_ARGUMENTS: &str = r#"{"action":"file""#;
+
+/// One response of a gateway that reports the reason it normalized beside
+/// the provider's own.
+struct GatewayResponse {
+    /// Arguments of the response's last call.
+    arguments: &'static str,
+    /// Output tokens the response reports.
+    completion_tokens: u64,
+    /// Output bound the request sends, if any.
+    max_output_tokens: Option<u32>,
+    /// The provider's own reason; `Value::Null` when it reports none.
+    native_finish_reason: Value,
+}
+
+impl GatewayResponse {
+    /// Returns the response as one JSON body, or as a stream when
+    /// `streamed`, finished for `tool_calls` after a whole `lookup` call and
+    /// a second one carrying the arguments.
+    fn template(&self, streamed: bool) -> ResponseTemplate {
+        let usage = json!({
+            "completion_tokens": self.completion_tokens,
+            "prompt_tokens": 3,
+            "total_tokens": self.completion_tokens + 3
+        });
+        let call = |index: u64, arguments: &str| {
+            json!({
+                "index": index,
+                "id": format!("call-{}", index + 1),
+                "type": "function",
+                "function": {"name": "lookup", "arguments": arguments}
+            })
+        };
+        let calls = json!([call(0, "{\"id\":7}"), call(1, self.arguments)]);
+        if !streamed {
+            return ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{
+                    "finish_reason": "tool_calls",
+                    "native_finish_reason": self.native_finish_reason,
+                    "message": {"content": null, "tool_calls": calls}
+                }],
+                "id": "response-1",
+                "usage": usage
+            }));
+        }
+        let chunks = [
+            json!({"id": "response-1", "choices": [{
+                "index": 0,
+                "delta": {"tool_calls": calls},
+                "finish_reason": null,
+                "native_finish_reason": null
+            }]}),
+            json!({"choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls",
+                "native_finish_reason": self.native_finish_reason
+            }]}),
+            json!({"choices": [], "usage": usage}),
+        ];
+        let events = chunks.map(|chunk| chunk.to_string()).join("\n\ndata: ");
+        let body = format!("data: {events}\n\ndata: [DONE]\n\n");
+
+        ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+    }
+
+    /// Returns how the router completes the response: whether it is cut
+    /// off, its finish reason, and the arguments of each call.
+    async fn completed(
+        &self,
+        streamed: bool,
+    ) -> Result<(bool, String, Vec<String>), Box<dyn std::error::Error>> {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(self.template(streamed))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut request = lookup_request()?;
+        request.options.max_output_tokens = self.max_output_tokens.and_then(NonZeroU32::new);
+        let (cut_off, calls, metadata) = match router("muse/muse-spark-1.3", &server)
+            .execute(request)
+            .await?
+        {
+            Completion::Truncated {
+                calls, metadata, ..
+            } => (true, calls, metadata),
+            Completion::ToolCalls { calls, metadata } => (false, calls, metadata),
+            completion => return Err(format!("unexpected completion: {completion:?}").into()),
+        };
+
+        Ok((
+            cut_off,
+            metadata.finish_reason().to_string(),
+            calls.iter().map(ToolCall::arguments_json).collect(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn reads_a_gateway_response_that_ends_inside_a_call_at_the_output_limit_as_cut_off()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    // The provider's own reason says alone that the limit ended the
+    // response, as OpenAI, Anthropic, and Gemini each spell it; without
+    // one, the output tokens reaching the bound the request sent say so.
+    let responses = [
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 21_000,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: json!("length"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 40,
+            max_output_tokens: None,
+            native_finish_reason: json!("length"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 40,
+            max_output_tokens: None,
+            native_finish_reason: json!("max_tokens"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 40,
+            max_output_tokens: None,
+            native_finish_reason: json!("MAX_TOKENS"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 21_000,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: Value::Null,
+        },
+        GatewayResponse {
+            arguments: "",
+            completion_tokens: 21_003,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: Value::Null,
+        },
+    ];
+
+    // Act
+    let mut completed = Vec::new();
+    for response in &responses {
+        for streamed in [false, true] {
+            completed.push(response.completed(streamed).await?);
+        }
+    }
+
+    // Assert
+    let cut_off = (
+        true,
+        "length".to_string(),
+        vec!["{\"id\":7}".to_string(), "{}".to_string()],
+    );
+    assert_eq!(completed, vec![cut_off; 12]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeps_a_gateway_response_the_output_limit_did_not_cut_off_as_its_calls()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    // A whole call runs whatever ended the response. Arguments the model
+    // wrote wrongly stay malformed: when the provider's own reason names
+    // another finish, even with the output tokens at the bound, which may
+    // count reasoning the bound does not limit, and without one when the
+    // tokens are below the bound or the request sent none.
+    let responses = [
+        GatewayResponse {
+            arguments: "{\"id\":8}",
+            completion_tokens: 21_000,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: json!("length"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 21_000,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: json!("tool_calls"),
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 20_999,
+            max_output_tokens: Some(21_000),
+            native_finish_reason: Value::Null,
+        },
+        GatewayResponse {
+            arguments: CUT_OFF_ARGUMENTS,
+            completion_tokens: 21_000,
+            max_output_tokens: None,
+            native_finish_reason: Value::Null,
+        },
+    ];
+
+    // Act
+    let mut completed = Vec::new();
+    for response in &responses {
+        for streamed in [false, true] {
+            completed.push(response.completed(streamed).await?);
+        }
+    }
+
+    // Assert
+    let calls = |arguments: &str| {
+        (
+            false,
+            "tool_calls".to_string(),
+            vec!["{\"id\":7}".to_string(), arguments.to_string()],
+        )
+    };
+    assert_eq!(
+        completed,
+        [
+            calls("{\"id\":8}"),
+            calls("{\"id\":8}"),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
+            calls(CUT_OFF_ARGUMENTS),
+        ]
+    );
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn drops_reasoning_a_completion_cut_short_inside_its_reasoning()
 -> Result<(), Box<dyn std::error::Error>> {

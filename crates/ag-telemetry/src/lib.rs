@@ -12,6 +12,8 @@ use opentelemetry::trace::{Link, SpanId, SpanKind, Status, Tracer};
 pub use opentelemetry::{Context, KeyValue};
 
 #[cfg(feature = "otlp")]
+mod export_failure;
+#[cfg(feature = "otlp")]
 pub mod otlp;
 pub mod usage;
 

@@ -1433,8 +1433,9 @@ pub enum TurnError {
     /// A sandbox policy, execution, or cleanup failed.
     #[error(transparent)]
     Bash(#[from] BashError),
-    /// Persisting a finished model response or tool result failed; the turn
-    /// stops before any further model or tool call.
+    /// Persisting a finished model response or tool result, or reading the
+    /// session's tool-call identifiers before recording new calls, failed;
+    /// the turn stops before any further model or tool call.
     #[error("message journal failed: {source}")]
     #[non_exhaustive]
     MessageJournal {

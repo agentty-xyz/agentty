@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/pages.yml
       - docs/site/**
+      - mise.lock
+      - mise.toml
   workflow_dispatch:
 
 concurrency:
@@ -30,10 +32,16 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Install Zola
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      # Pinned like the `mise` step in
+      # `.github/actions/setup-rust-prek/action.yml`; move both together.
+      - name: Install Zola with `mise`
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          tool: zola@0.22.1
+          version: 2026.11.14
+          sha256: 6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+          install_args: zola
+          # The site deploys from this job, so it keeps no tool cache.
+          cache: "false"
 
       - name: Build site
         run: zola --root docs/site build

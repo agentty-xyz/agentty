@@ -1,15 +1,22 @@
 //! Opt-in OTLP HTTP/protobuf trace, metric, and event-log export for host
 //! composition roots.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use async_trait::async_trait;
 use opentelemetry::logs::{AnyValue, LogRecord as _, Logger as _, LoggerProvider as _, Severity};
 use opentelemetry::{KeyValue, global};
-use opentelemetry_otlp::{LogExporter, MetricExporter, Protocol, SpanExporter, WithExportConfig};
+use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
+use opentelemetry_otlp::{
+    LogExporter, MetricExporter, Protocol, SpanExporter, WithExportConfig, WithHttpConfig,
+};
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceResponse;
+use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceResponse;
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceResponse;
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::error::OTelSdkResult;
+use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
 use opentelemetry_sdk::logs::{
     LogBatch, LogExporter as SdkLogExporter, SdkLogger, SdkLoggerProvider,
 };
@@ -20,12 +27,16 @@ use opentelemetry_sdk::trace::{
     BatchConfigBuilder, BatchSpanProcessor, Sampler, SdkTracerProvider, SpanData,
     SpanExporter as SdkSpanExporter,
 };
+use prost::Message as _;
 use thiserror::Error;
+use tokio::task::JoinError;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 use url::Url;
+
+pub use crate::export_failure::{ExportFailure, ExportFailures, FailureReason, Signal};
 
 /// Resource identity attached to every exported span and event.
 #[derive(Clone, Debug)]
@@ -79,14 +90,16 @@ impl EventLog {
 
 /// Owns the exporters and their diagnostics until host work has stopped.
 pub struct OtlpExport {
-    diagnostics: Arc<AtomicU64>,
     events: Option<SdkLoggerProvider>,
-    metric_rejections: Arc<AtomicU64>,
+    failures: ExportFailures,
     metrics: Option<SdkMeterProvider>,
     provider: SdkTracerProvider,
 }
 
 impl OtlpExport {
+    /// Bounds one export request and the retries of one batch.
+    const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
+
     /// Starts export only when the host supplied an endpoint. Environment
     /// variables alone never enable tracing or override the endpoint;
     /// `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_HEADERS`
@@ -139,16 +152,23 @@ impl OtlpExport {
             .map(|events| EventLog(events.logger("ag-telemetry")))
     }
 
+    /// Returns the failures this export records per signal and reason, while
+    /// it runs and during [`Self::shutdown`]. Take it before shutting down to
+    /// read or report them afterwards.
+    pub fn failures(&self) -> ExportFailures {
+        self.failures.clone()
+    }
+
     /// Installs the process-wide tracer and meter providers and, when no
     /// subscriber exists yet, a diagnostic subscriber that counts exporter
     /// warnings without retaining their text. Repeated installs replace the
-    /// providers and never fail. Rejected export batches and shutdown failures
-    /// are always counted by this export itself. The subscriber adds only
-    /// other SDK warnings and errors, such as dropped spans, and only for the
-    /// first export installed in the process.
+    /// providers and never fail. Rejected export batches, partial successes,
+    /// and shutdown failures are always recorded by this export itself. The
+    /// subscriber adds only other SDK warnings and errors, such as dropped
+    /// spans, and only for the first export installed in the process.
     pub fn install(&self) {
         let _ = Registry::default()
-            .with(Diagnostics(Arc::clone(&self.diagnostics)))
+            .with(Diagnostics(self.failures.clone()))
             .try_init();
         global::set_tracer_provider(self.provider.clone());
         if let Some(metrics) = &self.metrics {
@@ -158,9 +178,11 @@ impl OtlpExport {
 
     /// Flushes finished spans, events, and metrics concurrently. Export
     /// failure never changes the host result. Returns the number of rejected
-    /// export batches, plus one per signal provider whose shutdown failed,
-    /// plus the other SDK warnings and errors described on [`Self::install`].
-    /// Each failure is counted once; zero means every export succeeded.
+    /// export batches and partial successes, plus one per signal provider
+    /// whose shutdown failed, plus the other SDK warnings and errors described
+    /// on [`Self::install`]. Each failure is counted once; zero means every
+    /// export succeeded. [`Self::failures`] names their signals and reasons;
+    /// its subscription ends once the final flush has been recorded.
     pub async fn shutdown(self) -> u64 {
         let provider = self.provider;
         let traces = tokio::task::spawn_blocking(move || {
@@ -171,26 +193,44 @@ impl OtlpExport {
                 events.shutdown_with_timeout(Duration::from_secs(3))
             })
         });
-        let rejected_before_flush = self.metric_rejections.load(Ordering::Relaxed);
+        let failures = self.failures;
+        let rejected_before_flush = failures.rejections(Signal::Metrics);
         let metrics = self.metrics.map(|metrics| {
             tokio::task::spawn_blocking(move || {
                 metrics.shutdown_with_timeout(Duration::from_secs(3))
             })
         });
-        let mut failures = u64::from(!matches!(traces.await, Ok(Ok(()))));
+        Self::record_shutdown(&failures, Signal::Traces, traces.await);
         if let Some(events) = events {
-            failures += u64::from(!matches!(events.await, Ok(Ok(()))));
+            Self::record_shutdown(&failures, Signal::Logs, events.await);
         }
         if let Some(metrics) = metrics {
-            let shutdown_failed = !matches!(metrics.await, Ok(Ok(())));
-            let rejections = self.metric_rejections.load(Ordering::Relaxed);
+            let shutdown = metrics.await;
             // A rejected final flush also fails the meter provider's shutdown;
             // count that failure once, as the rejected export.
-            failures +=
-                rejections + u64::from(shutdown_failed && rejections == rejected_before_flush);
+            if failures.rejections(Signal::Metrics) == rejected_before_flush {
+                Self::record_shutdown(&failures, Signal::Metrics, shutdown);
+            }
         }
 
-        self.diagnostics.fetch_add(failures, Ordering::Relaxed) + failures
+        // Every failure of the final flush is recorded by now, so a reader
+        // of the subscription drains them and then sees it end.
+        failures.close();
+
+        failures.total()
+    }
+
+    /// Records a signal provider's failed shutdown; a shutdown worker that
+    /// did not finish counts like any other unclassified failure.
+    fn record_shutdown(
+        failures: &ExportFailures,
+        signal: Signal,
+        shutdown: Result<OTelSdkResult, JoinError>,
+    ) {
+        let shutdown = shutdown.unwrap_or(Err(OTelSdkError::InternalFailure(String::new())));
+        if let Err(error) = shutdown {
+            failures.record(signal, FailureReason::from(&error), 0);
+        }
     }
 
     async fn start_signals(
@@ -262,19 +302,27 @@ impl OtlpExport {
         service: Service,
     ) -> Result<Self, OtlpError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let diagnostics = Arc::new(AtomicU64::new(0));
-        let metric_rejections = Arc::new(AtomicU64::new(0));
+        let failures = ExportFailures::new();
+        // One client serves every signal; each signal observes its own
+        // responses through an `ObservedClient`.
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Self::EXPORT_TIMEOUT)
+            .build()
+            .ok()
+            .ok_or(OtlpError::Configuration)?;
+        let recorder = SignalRecorder::new(&failures, Signal::Traces);
         let exporter = SpanExporter::builder()
             .with_http()
+            .with_http_client(ObservedClient {
+                client: client.clone(),
+                recorder: recorder.clone(),
+            })
             .with_protocol(Protocol::HttpBinary)
             .with_endpoint(endpoint)
-            .with_timeout(Duration::from_secs(2))
+            .with_timeout(Self::EXPORT_TIMEOUT)
             .build()
             .map_err(|_| OtlpError::Configuration)?;
-        let exporter = CountedExporter {
-            exporter,
-            failures: Arc::clone(&diagnostics),
-        };
+        let exporter = CountedExporter { exporter, recorder };
         let processor = BatchSpanProcessor::builder(exporter)
             .with_batch_config(
                 BatchConfigBuilder::default()
@@ -296,13 +344,18 @@ impl OtlpExport {
                     .map(|user_id| KeyValue::new("user.id", user_id)),
             )
             .build();
+        let recorder = SignalRecorder::new(&failures, Signal::Logs);
         let events = events_endpoint
             .map(|events_endpoint| {
                 LogExporter::builder()
                     .with_http()
+                    .with_http_client(ObservedClient {
+                        client: client.clone(),
+                        recorder: recorder.clone(),
+                    })
                     .with_protocol(Protocol::HttpBinary)
                     .with_endpoint(events_endpoint)
-                    .with_timeout(Duration::from_secs(2))
+                    .with_timeout(Self::EXPORT_TIMEOUT)
                     .build()
             })
             .transpose()
@@ -310,19 +363,21 @@ impl OtlpExport {
             .map(|exporter| {
                 SdkLoggerProvider::builder()
                     .with_resource(resource.clone())
-                    .with_batch_exporter(CountedExporter {
-                        exporter,
-                        failures: Arc::clone(&diagnostics),
-                    })
+                    .with_batch_exporter(CountedExporter { exporter, recorder })
                     .build()
             });
+        let recorder = SignalRecorder::new(&failures, Signal::Metrics);
         let metrics = metrics_endpoint
             .map(|metrics_endpoint| {
                 MetricExporter::builder()
                     .with_http()
+                    .with_http_client(ObservedClient {
+                        client: client.clone(),
+                        recorder: recorder.clone(),
+                    })
                     .with_protocol(Protocol::HttpBinary)
                     .with_endpoint(metrics_endpoint)
-                    .with_timeout(Duration::from_secs(2))
+                    .with_timeout(Self::EXPORT_TIMEOUT)
                     .build()
             })
             .transpose()
@@ -330,17 +385,13 @@ impl OtlpExport {
             .map(|exporter| {
                 SdkMeterProvider::builder()
                     .with_resource(resource.clone())
-                    .with_periodic_exporter(CountedExporter {
-                        exporter,
-                        failures: Arc::clone(&metric_rejections),
-                    })
+                    .with_periodic_exporter(CountedExporter { exporter, recorder })
                     .build()
             });
 
         Ok(Self {
-            diagnostics,
             events,
-            metric_rejections,
+            failures,
             metrics,
             provider: SdkTracerProvider::builder()
                 .with_resource(resource)
@@ -351,14 +402,49 @@ impl OtlpExport {
     }
 }
 
-struct Diagnostics(Arc<AtomicU64>);
+/// The SDK reports only fixed text for a failed operation, so its timeout is
+/// the one cause that can be told apart; the text itself is never read.
+impl From<&OTelSdkError> for FailureReason {
+    fn from(error: &OTelSdkError) -> Self {
+        match error {
+            OTelSdkError::Timeout(_) => Self::Timeout,
+            _ => Self::Other,
+        }
+    }
+}
+
+struct Diagnostics(ExportFailures);
 
 impl Diagnostics {
-    /// Matches SDK events that report a failed export result, such as
-    /// `Export.Failed.NonRetryable` and `BatchSpanProcessor.ExportError`.
-    /// [`CountedExporter`] already counts those failures once per batch.
+    /// Name fragments of the SDK components that serve one signal, such as
+    /// `BatchSpanProcessor`, `TracerProvider`, and `PeriodicReader`.
+    const COMPONENTS: [(&str, Signal); 7] = [
+        ("Span", Signal::Traces),
+        ("Trace", Signal::Traces),
+        ("Log", Signal::Logs),
+        ("Meter", Signal::Metrics),
+        ("Metric", Signal::Metrics),
+        ("Period", Signal::Metrics),
+        ("Instrument", Signal::Metrics),
+    ];
+
+    /// Matches SDK events that report an export result, such as
+    /// `Export.Failed.NonRetryable`, `BatchSpanProcessor.ExportError`, and
+    /// `HttpLogsClient.PartialSuccess`. [`CountedExporter`] already records
+    /// those once per batch.
     fn reports_export_result(name: &str) -> bool {
-        name.starts_with("Export.Failed.") || name.ends_with(".ExportError")
+        name.starts_with("Export.Failed.")
+            || name.ends_with(".ExportError")
+            || name.ends_with(".PartialSuccess")
+    }
+
+    /// Maps an SDK event to the signal its component serves. Only the event's
+    /// static name is read, never its fields.
+    fn signal(name: &str) -> Option<Signal> {
+        Self::COMPONENTS
+            .iter()
+            .find(|(component, _)| name.contains(component))
+            .map(|&(_, signal)| signal)
     }
 }
 
@@ -369,35 +455,169 @@ impl<S: Subscriber> Layer<S> for Diagnostics {
             && matches!(*metadata.level(), Level::WARN | Level::ERROR)
             && !Self::reports_export_result(metadata.name())
         {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            match Self::signal(metadata.name()) {
+                Some(signal) => self.0.record(signal, FailureReason::Other, 0),
+                None => self.0.record_unattributed(),
+            }
         }
     }
 }
 
-/// Counts rejected exports from the exporter's own result. The batch
-/// processors discard export results during flush and shutdown, and the
-/// diagnostic subscriber only sees them when it is the process-wide subscriber
-/// bound to this export, so this keeps failure reporting deterministic. Every
-/// other exporter method is forwarded unchanged.
-#[derive(Debug)]
-struct CountedExporter<Exporter> {
-    exporter: Exporter,
-    failures: Arc<AtomicU64>,
+/// Carries what one signal's HTTP client observed to the exporter wrapper that
+/// knows whether the batch was lost, so a batch that succeeds on a retry
+/// records nothing and a lost batch is recorded once.
+#[derive(Clone, Debug)]
+struct SignalRecorder {
+    /// Outcome of the latest HTTP attempt: a failure reason with the rejected
+    /// item count, or `None` after a full success.
+    attempt: Arc<Mutex<Option<(FailureReason, u64)>>>,
+    failures: ExportFailures,
+    signal: Signal,
 }
 
-impl<Exporter> CountedExporter<Exporter> {
-    fn count(&self, result: OTelSdkResult) -> OTelSdkResult {
-        if result.is_err() {
-            self.failures.fetch_add(1, Ordering::Relaxed);
+impl SignalRecorder {
+    fn new(failures: &ExportFailures, signal: Signal) -> Self {
+        Self {
+            attempt: Arc::default(),
+            failures: failures.clone(),
+            signal,
+        }
+    }
+
+    /// Forgets the outcome of an earlier batch, so a batch that fails before
+    /// any request is sent is not given a stale reason.
+    fn begin(&self) {
+        self.observe(None);
+    }
+
+    /// Replaces the latest attempt's outcome and returns the previous one.
+    fn observe(&self, outcome: Option<(FailureReason, u64)>) -> Option<(FailureReason, u64)> {
+        let mut attempt = self.attempt.lock().unwrap_or_else(PoisonError::into_inner);
+
+        std::mem::replace(&mut attempt, outcome)
+    }
+
+    /// Records the finished export of one batch: a failed result with the
+    /// reason its last HTTP attempt observed, or with the SDK's own when no
+    /// request was sent, and a successful one only for a partial success.
+    fn finish(&self, result: OTelSdkResult) -> OTelSdkResult {
+        let observed = self.observe(None);
+        let failure = match &result {
+            Ok(()) => observed,
+            Err(error) => observed.or(Some((FailureReason::from(error), 0))),
+        };
+        if let Some((reason, rejected_items)) = failure {
+            self.failures.record(self.signal, reason, rejected_items);
         }
 
         result
     }
 }
 
+/// Reads each response's status and partial-success count, and each transport
+/// error's kind, before the exporter reduces them to text. The response body,
+/// the request, and the error's own text are never retained.
+#[derive(Debug)]
+struct ObservedClient<Client> {
+    client: Client,
+    recorder: SignalRecorder,
+}
+
+impl<Client> ObservedClient<Client> {
+    /// Decodes the collector's partial-success report for this signal: the
+    /// rejected item count when the response rejects items or carries a
+    /// warning, whose text is dropped.
+    fn partial_success(&self, body: &[u8]) -> Option<(FailureReason, u64)> {
+        let (rejected, warned) = match self.recorder.signal {
+            Signal::Logs => {
+                let partial = ExportLogsServiceResponse::decode(body)
+                    .ok()?
+                    .partial_success?;
+
+                (
+                    partial.rejected_log_records,
+                    !partial.error_message.is_empty(),
+                )
+            }
+            Signal::Metrics => {
+                let partial = ExportMetricsServiceResponse::decode(body)
+                    .ok()?
+                    .partial_success?;
+
+                (
+                    partial.rejected_data_points,
+                    !partial.error_message.is_empty(),
+                )
+            }
+            Signal::Traces => {
+                let partial = ExportTraceServiceResponse::decode(body)
+                    .ok()?
+                    .partial_success?;
+
+                (partial.rejected_spans, !partial.error_message.is_empty())
+            }
+        };
+
+        (rejected > 0 || warned).then(|| {
+            (
+                FailureReason::PartialSuccess,
+                u64::try_from(rejected).unwrap_or(0),
+            )
+        })
+    }
+
+    /// Classifies a transport error by its kind alone; its text can name the
+    /// endpoint and is never read. A failure while reading the response body,
+    /// such as a collector that stalls after its headers, arrives as an I/O
+    /// error wrapping the client's own.
+    fn transport_reason(error: &HttpError) -> FailureReason {
+        let transport = error.downcast_ref::<reqwest::Error>().or_else(|| {
+            error
+                .downcast_ref::<io::Error>()
+                .and_then(io::Error::get_ref)
+                .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+        });
+        if transport.is_some_and(reqwest::Error::is_timeout) {
+            return FailureReason::Timeout;
+        }
+        if transport.is_some_and(reqwest::Error::is_connect) {
+            return FailureReason::Connection;
+        }
+
+        FailureReason::Other
+    }
+}
+
+#[async_trait]
+impl<Client: HttpClient> HttpClient for ObservedClient<Client> {
+    async fn send_bytes(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+        let result = self.client.send_bytes(request).await;
+        let outcome = match &result {
+            Ok(response) if response.status().is_success() => self.partial_success(response.body()),
+            Ok(response) => Some((FailureReason::HttpStatus(response.status().as_u16()), 0)),
+            Err(error) => Some((Self::transport_reason(error), 0)),
+        };
+        self.recorder.observe(outcome);
+
+        result
+    }
+}
+
+/// Records lost batches and partial successes from the exporter's own result.
+/// The batch processors discard export results during flush and shutdown, and
+/// the diagnostic subscriber only sees them when it is the process-wide
+/// subscriber bound to this export, so this keeps failure reporting
+/// deterministic. Every other exporter method is forwarded unchanged.
+#[derive(Debug)]
+struct CountedExporter<Exporter> {
+    exporter: Exporter,
+    recorder: SignalRecorder,
+}
+
 impl<Exporter: SdkSpanExporter> SdkSpanExporter for CountedExporter<Exporter> {
     async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
-        self.count(self.exporter.export(batch).await)
+        self.recorder.begin();
+        self.recorder.finish(self.exporter.export(batch).await)
     }
 
     fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
@@ -419,7 +639,8 @@ impl<Exporter: SdkSpanExporter> SdkSpanExporter for CountedExporter<Exporter> {
 
 impl<Exporter: SdkLogExporter> SdkLogExporter for CountedExporter<Exporter> {
     async fn export(&self, batch: LogBatch<'_>) -> OTelSdkResult {
-        self.count(self.exporter.export(batch).await)
+        self.recorder.begin();
+        self.recorder.finish(self.exporter.export(batch).await)
     }
 
     fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
@@ -441,7 +662,8 @@ impl<Exporter: SdkLogExporter> SdkLogExporter for CountedExporter<Exporter> {
 
 impl<Exporter: PushMetricExporter> PushMetricExporter for CountedExporter<Exporter> {
     async fn export(&self, metrics: &ResourceMetrics) -> OTelSdkResult {
-        self.count(self.exporter.export(metrics).await)
+        self.recorder.begin();
+        self.recorder.finish(self.exporter.export(metrics).await)
     }
 
     fn force_flush(&self) -> OTelSdkResult {

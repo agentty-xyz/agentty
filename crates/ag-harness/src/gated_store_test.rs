@@ -1,6 +1,7 @@
 //! Session store decorator that pauses lease and terminal operations for
 //! deterministic ownership tests.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -152,6 +153,10 @@ impl StoreBackend for GatedStore {
         self.database
             .load_compaction_source(session_id, max_history_bytes)
             .await
+    }
+
+    async fn load_call_ids(&self, session_id: &str) -> Result<HashSet<String>, SessionError> {
+        self.database.load_call_ids(session_id).await
     }
 
     async fn switch_model(&self, id: &str, switch: &ModelSwitch) -> Result<i64, SessionError> {

@@ -129,18 +129,20 @@ async fn rejected_export_warns_without_failing_the_chat() {
             .expect("chat output should be UTF-8")
             .contains("assistant> hello\n")
     );
-    // The collector rejects the trace and the metric export, so at least two
-    // failures are reported. A batch that the exporter sends before the final
-    // flush is rejected as well, so the count depends on timing.
+    // The collector rejects the trace and the metric export, so both signals
+    // are named. A batch that the exporter sends before the final flush is
+    // rejected as well, so each count depends on timing.
     let warnings = String::from_utf8(warnings).expect("warning output should be UTF-8");
     let reported = warnings
-        .strip_prefix("OTLP export reported ")
-        .and_then(|rest| rest.strip_suffix(" warnings or failures; some traces may be missing.\n"))
-        .and_then(|count| count.parse::<u32>().ok());
+        .strip_prefix("OTLP export failed: metrics (HTTP 503) ×")
+        .and_then(|rest| rest.strip_suffix("; some traces or metrics may be missing.\n"))
+        .and_then(|rest| rest.split_once(", traces (HTTP 503) ×"))
+        .map(|(metrics, traces)| (metrics.parse::<u32>(), traces.parse::<u32>()));
     assert!(
-        reported.is_some_and(|count| count >= 2),
+        matches!(reported, Some((Ok(1..), Ok(1..)))),
         "unexpected warning: {warnings}"
     );
+    assert!(!warnings.contains(&collector.uri()));
 }
 
 #[tokio::test]

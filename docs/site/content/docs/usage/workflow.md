@@ -1283,6 +1283,29 @@ With a collector that forwards logs to Loki, count turns by model in Grafana wit
 sum by (agent, model) (count_over_time({service_name="agentty"} |= "agentty_turn_start" [$__auto]))
 ```
 
+### Export Failures
+
+OTLP export never changes a session's result. When the collector did not accept a
+signal, Agentty prints one line to standard error on exit that names each signal, the
+reason, and how often it happened:
+
+```text
+OTLP export failed: logs (HTTP 404) ×3, traces (timeout) ×1; some traces, metrics, or usage events may be missing.
+```
+
+| Reason              | Meaning                                                         |
+| ------------------- | --------------------------------------------------------------- |
+| `HTTP <status>`     | The collector answered with that status                         |
+| `timeout`           | The collector did not answer within two seconds                 |
+| `connection failed` | The collector could not be reached                              |
+| `partial success`   | The collector rejected part of a request, with the count if any |
+| `other`             | Another exporter failure, such as a dropped batch               |
+
+For example, `logs (HTTP 404)` means the collector has no logs pipeline, and `HTTP 401`
+usually means a missing authentication header. `other SDK warnings` counts exporter
+warnings that belong to no signal. The line never contains the endpoint, headers, or
+response bodies.
+
 ### Session Traces
 
 Session traces are separate from PostHog analytics and disabled by default. Pass a

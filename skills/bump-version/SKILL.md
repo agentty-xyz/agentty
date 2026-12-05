@@ -32,11 +32,10 @@ duplicate commit, tag, push, or pull workflow steps here.
    - The published library crates share this version and depend on each other with caret
      requirements, so a patch release must not break their public API. Before bumping,
      run `prek run cargo-semver-checks --all-files --hook-stage manual`. It needs
-     network access and `cargo-semver-checks` at the version
-     `.github/actions/setup-rust-prek/action.yml` pins. While the version still equals
-     the newest crates.io release, the hook checks for changes a `patch` release allows.
-     When it reports a breaking change, select `minor` instead. Crates without a
-     crates.io release yet have no baseline, so the hook skips them.
+     network access and `cargo-semver-checks` at the version `mise.toml` pins. While the
+     version still equals the newest crates.io release, the hook checks for changes a
+     `patch` release allows. When it reports a breaking change, select `minor` instead.
+     Crates without a crates.io release yet have no baseline, so the hook skips them.
 
 1. **Version Bump**
 

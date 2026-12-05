@@ -9,11 +9,16 @@ mod auto_compact;
 mod builder;
 #[path = "harness_test/calibration_test.rs"]
 mod calibration;
+#[path = "harness_test/call_id_test.rs"]
+mod call_id;
 #[cfg(feature = "sqlite")]
 #[path = "harness_test/cancellation_test.rs"]
 mod cancellation;
 #[path = "harness_test/fault_test.rs"]
 mod fault;
+#[cfg(feature = "providers-compat")]
+#[path = "harness_test/gateway_cut_off_test.rs"]
+mod gateway_cut_off;
 #[path = "harness_test/handler_test.rs"]
 mod handler;
 #[path = "harness_test/history_test.rs"]

@@ -3209,7 +3209,7 @@ struct Tier<'a> {
 
 /// Returns the calls an assistant tool-call message carries; empty for any
 /// other message.
-fn tool_calls(message: &ModelMessage) -> &[ToolCall] {
+pub(crate) fn tool_calls(message: &ModelMessage) -> &[ToolCall] {
     match message {
         ModelMessage::AssistantToolCall(call) => std::slice::from_ref(call),
         ModelMessage::AssistantToolCalls(calls) => calls,

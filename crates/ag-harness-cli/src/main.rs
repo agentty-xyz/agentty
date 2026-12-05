@@ -728,11 +728,12 @@ where
     }
     let result = execute_chat(cli, environment, input, output, mode, &mut warning_output).await;
     if let Some(telemetry) = telemetry {
-        let warnings = telemetry.shutdown().await;
-        if warnings > 0 {
+        let failures = telemetry.failures();
+        telemetry.shutdown().await;
+        if let Some(summary) = failures.summary() {
             let _ = writeln!(
                 warning_output,
-                "OTLP export reported {warnings} warnings or failures; some traces may be missing."
+                "OTLP export failed: {summary}; some traces or metrics may be missing."
             );
         }
     }

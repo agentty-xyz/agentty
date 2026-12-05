@@ -1,6 +1,6 @@
 //! Public lifecycle and journal contracts for every store backend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -410,6 +410,109 @@ async fn all_backends_complete_after_appended_exchanges() {
                 ])
             )]
         );
+    }
+}
+
+/// Begins the next turn of session `calls` and journals `calls_message`, an
+/// assistant tool-call message, in it.
+async fn begin_with_calls(
+    store: &Arc<dyn SessionStore>,
+    calls_message: ModelMessage,
+) -> AcquiredTurn {
+    let turn = AcquiredTurn::begin(
+        Arc::clone(store),
+        "calls",
+        &TurnInput::from("work"),
+        &options(),
+        0,
+    )
+    .await
+    .expect("turn");
+    store
+        .append_messages(turn.owner(), &[calls_message])
+        .await
+        .expect("append calls");
+
+    turn
+}
+
+#[tokio::test]
+async fn all_backends_list_the_call_identifiers_of_every_turn_whatever_its_state() {
+    for store in stores().await {
+        // Arrange
+        store
+            .create_session(&NewSession::new("calls", schema()), None, 100_000)
+            .await
+            .expect("create");
+        // A completed turn a checkpoint then covers, a failed turn that
+        // repeats one of its identifiers, and a running turn.
+        let covered = begin_with_calls(
+            &store,
+            ModelMessage::AssistantToolCall(write_call("write:0")),
+        )
+        .await;
+        store
+            .complete_turn(
+                covered.owner(),
+                &[ModelMessage::Assistant("{}".to_string())],
+                HistoryProjection::default(),
+            )
+            .await
+            .expect("complete");
+        drop(covered);
+        let failed = begin_with_calls(
+            &store,
+            ModelMessage::AssistantToolCalls(vec![write_call("write:0"), write_call("write:1")]),
+        )
+        .await;
+        store
+            .fail_turn(
+                failed.owner(),
+                &TurnError::Model(ModelError::InvalidResponse),
+            )
+            .await
+            .expect("fail");
+        drop(failed);
+        let checkpoint = SessionCheckpoint::new(
+            1,
+            0,
+            None,
+            None,
+            json!({"context": "c", "decisions": [], "state": "s"}),
+        )
+        .expect("checkpoint");
+        store
+            .publish_checkpoint("calls", &checkpoint)
+            .await
+            .expect("publish");
+        let running = begin_with_calls(
+            &store,
+            ModelMessage::AssistantToolCall(write_call("running")),
+        )
+        .await;
+        store
+            .append_messages(
+                running.owner(),
+                &[ModelMessage::ToolResult {
+                    call_id: "result-only".to_string(),
+                    content: "{}".to_string(),
+                    name: "write".to_string(),
+                }],
+            )
+            .await
+            .expect("append result");
+
+        // Act
+        let call_ids = store.load_call_ids("calls").await.expect("call ids");
+        let missing = store.load_call_ids("missing").await.expect("no call ids");
+        drop(running);
+
+        // Assert
+        assert_eq!(
+            call_ids,
+            HashSet::from(["write:0", "write:1", "running"].map(str::to_string))
+        );
+        assert_eq!(missing, HashSet::new());
     }
 }
 

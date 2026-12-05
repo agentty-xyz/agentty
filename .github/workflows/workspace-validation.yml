@@ -57,14 +57,10 @@ jobs:
           cargo-audit: ${{ inputs['cargo-audit'] && 'true' || 'false' }}
           cargo-machete: ${{ inputs['cargo-machete'] && 'true' || 'false' }}
           cargo-public-api: "true"
+          # The `design-gallery` hook compiles the docs site's stylesheet with
+          # Zola and renders it in the runner's Google Chrome, offline.
+          zola: "true"
           llvm-tools-preview: ${{ inputs['llvm-tools-preview'] && 'true' || 'false' }}
-
-      # The `design-gallery` hook compiles the docs site's stylesheet with Zola
-      # and renders it in the runner's Google Chrome, offline.
-      - name: Install Zola
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: zola@0.22.1
 
       # With every file selected, the `clippy` hook lints all workspace targets
       # and features plus Agentty's PTY suites, so it also type-checks them.

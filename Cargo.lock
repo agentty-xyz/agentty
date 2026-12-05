@@ -378,11 +378,14 @@ dependencies = [
 name = "ag-telemetry"
 version = "0.25.0"
 dependencies = [
+ "async-trait",
  "opentelemetry",
+ "opentelemetry-http",
  "opentelemetry-otlp",
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "prost",
+ "reqwest",
  "rustls",
  "thiserror 2.0.21",
  "tokio",

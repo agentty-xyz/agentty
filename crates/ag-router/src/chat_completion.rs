@@ -6,13 +6,15 @@
 //! completion an unstreamed response decodes to. A server that ignores
 //! `stream` and answers with one JSON body is read as before. Reasoning is
 //! read from `reasoning_content`, or from the `reasoning` field some
-//! gateways send instead.
+//! gateways send instead. A gateway reports a response its output limit
+//! ended inside a call as finished for its calls; it is read as cut off.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use reqwest::header::HeaderMap;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -63,6 +65,13 @@ pub(crate) const OUTPUT_TOOL_NAME: &str = "final_output";
 /// Description of the [`OUTPUT_TOOL_NAME`] tool.
 const OUTPUT_TOOL_DESCRIPTION: &str =
     "Give your final answer as this tool's arguments once you need no other tool.";
+/// Finish reason of a response its output-token limit ended.
+const LENGTH_FINISH_REASON: &str = "length";
+/// Reasons, in any letter case, with which a provider reports that its
+/// output-token limit ended a response, as a gateway passes them on
+/// unchanged: `length` from `OpenAI` Chat Completions, and `max_tokens` from
+/// Anthropic Messages and, as `MAX_TOKENS`, from Gemini.
+const OUTPUT_LIMIT_REASONS: [&str; 2] = [LENGTH_FINISH_REASON, "max_tokens"];
 
 /// Heading of the block carrying [`model::ModelMessage::Instructions`],
 /// which marks the application's instructions apart from the user's input
@@ -153,6 +162,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             Some(MaxTokensField::MaxTokens) => (None, max_output_tokens),
             Some(MaxTokensField::MaxOutputTokens) | None => (None, None),
         };
+        let output_bound = max_completion_tokens.or(max_tokens);
         let payload = ChatCompletionPayload {
             enable_thinking: self.enable_thinking(request),
             max_completion_tokens,
@@ -206,7 +216,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
         };
         completion.metadata = completion.metadata.with_discarded_responses(discarded);
 
-        Ok(self.decode(completion, output_tool.is_some()))
+        Ok(self.decode(completion, output_tool.is_some(), output_bound))
     }
 
     /// Returns the output format the request answers through the
@@ -246,9 +256,20 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// [`OUTPUT_TOOL_NAME`] in a response that stopped or called tools is
     /// the answer, one beside other calls is dropped so those calls run
     /// first, and several alone fail; otherwise text that stopped is the
-    /// answer, calls are calls, and any other finish is incomplete.
-    fn decode(&self, completion: ChatCompletion, output_tool: bool) -> GeneratedResponse {
-        let (metadata, content, reasoning_content, tool_calls) = completion.into_parts();
+    /// answer, calls are calls, and any other finish is incomplete. A
+    /// response [`ChatCompletion::cut_off`] at `output_bound`, the output
+    /// bound the request sent, finished for `length` whatever it reports.
+    fn decode(
+        &self,
+        completion: ChatCompletion,
+        output_tool: bool,
+        output_bound: Option<u32>,
+    ) -> GeneratedResponse {
+        let cut_off = completion.cut_off(output_bound);
+        let (mut metadata, content, reasoning_content, tool_calls) = completion.into_parts();
+        if cut_off {
+            metadata = metadata.with_finish_reason(LENGTH_FINISH_REASON);
+        }
         let reasoning_content = self
             .policy
             .replay
@@ -302,7 +323,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 tool_calls,
                 metadata,
             ),
-            "length" => Self::decode_truncated(
+            LENGTH_FINISH_REASON => Self::decode_truncated(
                 content.unwrap_or_default(),
                 reasoning_content,
                 tool_calls,
@@ -822,11 +843,48 @@ fn reported_reasoning(
 struct ChatCompletion {
     content: Option<String>,
     metadata: model::CompletionMetadata,
+    /// The provider's own finish reason, as a gateway that normalizes
+    /// `finish_reason`, such as `OpenRouter`, reports it beside that one.
+    native_finish_reason: Option<String>,
     reasoning_content: Option<String>,
     tool_calls: Vec<ChatCompletionToolCall>,
 }
 
 impl ChatCompletion {
+    /// Returns whether the output-token limit ended a response that reports
+    /// finishing for its calls, as from a gateway that reports any response
+    /// carrying calls so: the arguments of its last call are not JSON, and
+    /// the provider's own reason is one of [`OUTPUT_LIMIT_REASONS`] or,
+    /// when it reports none, the output tokens it reports reached
+    /// `output_bound`, the bound the request sent. A provider's own reason
+    /// that names another finish is trusted over the tokens, which may count
+    /// reasoning the bound does not limit, so arguments that are not JSON
+    /// are then the model's own mistake.
+    fn cut_off(&self, output_bound: Option<u32>) -> bool {
+        if self.metadata.finish_reason() != "tool_calls" {
+            return false;
+        }
+        let unfinished = self
+            .tool_calls
+            .last()
+            .is_some_and(|call| serde_json::from_str::<IgnoredAny>(&call.arguments()).is_err());
+        let output_tokens = self
+            .metadata
+            .usage()
+            .and_then(|usage| usage.output_tokens());
+        let at_bound = output_bound
+            .zip(output_tokens)
+            .is_some_and(|(bound, tokens)| tokens >= u64::from(bound));
+        let at_limit = match self.native_finish_reason.as_deref() {
+            Some(reason) => OUTPUT_LIMIT_REASONS
+                .iter()
+                .any(|limit| reason.eq_ignore_ascii_case(limit)),
+            None => at_bound,
+        };
+
+        unfinished && at_limit
+    }
+
     /// Consumes the choice into provider-interpreted completion fields.
     fn into_parts(
         self,
@@ -867,6 +925,7 @@ struct ChunkStream {
     finish_reason: Option<String>,
     id: Option<String>,
     model: Option<String>,
+    native_finish_reason: Option<String>,
     observed: bool,
     /// Characters of content, reasoning, and call arguments read so far.
     output_chars: u64,
@@ -951,6 +1010,7 @@ impl ChunkStream {
         Ok(ChatCompletion {
             content: self.content,
             metadata,
+            native_finish_reason: self.native_finish_reason,
             reasoning_content: self.reasoning_content,
             tool_calls: self
                 .calls
@@ -1099,6 +1159,9 @@ impl EventReader for ChunkStream {
         }
         if choice.finish_reason.is_some() {
             self.finish_reason = choice.finish_reason;
+        }
+        if choice.native_finish_reason.is_some() {
+            self.native_finish_reason = choice.native_finish_reason;
         }
         let Some(delta) = choice.delta else {
             return Ok(false);
@@ -1370,6 +1433,7 @@ impl ChatCompletionResponse {
         Ok(Ok(ChatCompletion {
             content: choice.message.content,
             metadata: metadata(choice.finish_reason),
+            native_finish_reason: choice.native_finish_reason,
             reasoning_content: reported_reasoning(
                 choice.message.reasoning_content,
                 choice.message.reasoning,
@@ -1470,6 +1534,8 @@ struct ChunkChoice {
     #[serde(default)]
     index: u64,
     #[serde(default, deserialize_with = "deserialize_optional")]
+    native_finish_reason: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional")]
     usage: Option<ChatCompletionUsage>,
 }
 
@@ -1515,6 +1581,8 @@ struct ChatCompletionChoice {
     error: Option<ChunkError>,
     finish_reason: String,
     message: ChatCompletionMessage,
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    native_finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -14,10 +14,16 @@ workspace = true
 default = ["otlp"]
 # OTLP HTTP/protobuf trace, metric, and event-log exporter setup for host composition roots.
 otlp = [
+  "dep:async-trait",
+  "dep:opentelemetry-http",
   "dep:opentelemetry-otlp",
+  "dep:opentelemetry-proto",
   "dep:opentelemetry_sdk",
+  "dep:prost",
+  "dep:reqwest",
   "opentelemetry/logs",
   "opentelemetry-otlp/logs",
+  "opentelemetry-proto/logs",
   "opentelemetry_sdk/logs",
   "dep:rustls",
   "dep:thiserror",
@@ -29,9 +35,14 @@ otlp = [
 ]
 
 [dependencies]
+async-trait = { workspace = true, optional = true }
 opentelemetry.workspace = true
+opentelemetry-http = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry-proto = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true, features = ["blocking"] }
 rustls = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
