@@ -15,7 +15,7 @@ use crate::forge_text::corpus::{Cleaned, Corpus};
 use crate::forge_text::github::Github;
 use crate::forge_text::host::Host;
 use crate::forge_text::html;
-use crate::forge_text::observation::{self, Effects};
+use crate::forge_text::observation::{self, Effects, Kept};
 use crate::forge_text::state::{CommitSnapshot, Record, Role, Sent, Variant};
 use crate::forge_text::timeline::{self, Events, Landed, Ledger, Merged};
 use crate::validation::error_text;
@@ -37,6 +37,9 @@ pub(super) struct Job {
     pub(super) standin: Cleaned,
     /// The state files of every run, the replacing ones last.
     pub(super) states: Vec<PathBuf>,
+    /// The earlier document whose other cases stay, when `corpus` holds only
+    /// the cases the run observed.
+    pub(super) kept: Option<Kept>,
 }
 
 /// Writes the observations, or fails before writing anything.
@@ -61,13 +64,19 @@ pub(super) fn classify(host: &dyn Host, job: &Job) -> Result<(), String> {
     for pull in &landed {
         read_snapshots(&mut effects, job, pull);
     }
-    timeline::attribute(
-        &mut effects,
-        &Ledger::new(&landed, &merged.superseded),
-        &merged.events,
-    )?;
+    if job.kept.is_none() {
+        timeline::attribute(
+            &mut effects,
+            &Ledger::new(&landed, &merged.superseded),
+            &merged.events,
+        )?;
+    }
     read_skips(&mut effects, &landed, &merged);
     let document = observation::render(&job.corpus, &job.standin, &job.date, &effects)?;
+    let document = match &job.kept {
+        Some(kept) => observation::merge(kept, &document, &job.date)?,
+        None => document,
+    };
     fs::write(&job.out, document).map_err(error_text)?;
     info!("{} pull requests", landed.len());
 

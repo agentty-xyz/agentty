@@ -37,6 +37,10 @@ pub(super) struct Case {
     pub(super) text: String,
 }
 
+/// The categories whose effects are all read from rendered text, so a run of
+/// their cases alone can be merged into an earlier observation.
+const RENDERED_CATEGORIES: [&str; 6] = ["definition", "fence", "html", "image", "link", "math"];
+
 /// What the cleaners made of every case's text, by case and channel.
 pub(super) type Cleaned = BTreeMap<String, Sent>;
 
@@ -50,6 +54,36 @@ impl Corpus {
         });
 
         self
+    }
+
+    /// Keeps the cases named in `only`, and returns the id of every case that
+    /// stood in the corpus, in order. A run of these alone is merged into an
+    /// earlier document, so each case's effects must be read from what the
+    /// forge rendered: no case of a category whose effects come from the
+    /// timelines of the target issues or from workflow runs may be among them.
+    ///
+    /// # Errors
+    /// Returns an error when `only` names a case that is not in the corpus or
+    /// whose effects are not all read from rendered text.
+    pub(super) fn only(mut self, only: &[String]) -> Result<(Self, Vec<String>), String> {
+        let ids: Vec<String> = self.cases.iter().map(|case| case.id.clone()).collect();
+        for id in only {
+            let case = self
+                .cases
+                .iter()
+                .find(|case| case.id == *id)
+                .ok_or_else(|| format!("{id} is not a case of the corpus"))?;
+            if !RENDERED_CATEGORIES.contains(&case.category.as_str()) {
+                return Err(format!(
+                    "{id} is a {} case, whose effects come from timelines or workflow runs a \
+                     partial run cannot account for",
+                    case.category
+                ));
+            }
+        }
+        self.cases.retain(|case| only.contains(&case.id));
+
+        Ok((self, ids))
     }
 
     /// Reads the corpus file.

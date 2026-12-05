@@ -1,6 +1,6 @@
 {
   "forge": "gitlab",
-  "checked": "2026-12-04",
+  "checked": "2026-12-05",
   "cases": {
     "mention_user": {
       "input": "Thanks @forgecheck--owner for the review.",
@@ -1018,6 +1018,64 @@
         ],
         "commit_message": [
           "math"
+        ]
+      }
+    },
+    "definition_subject": {
+      "input": "[linkword]: dest",
+      "sent": {
+        "commit_message": "[linkword] : dest",
+        "pr_body": "[linkword]\\: dest",
+        "pr_title": "[linkword] : dest"
+      },
+      "cleaned": {
+        "mr_title": [],
+        "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "mr_title": [],
+        "mr_body": [
+          "hidden_text"
+        ],
+        "squash_subject": [
+          "hidden_text"
+        ],
+        "squash_message": [
+          "hidden_text"
+        ],
+        "commit_message": [
+          "hidden_text"
+        ]
+      }
+    },
+    "definition_subject_and_body": {
+      "input": "[linkword]: dest\n\nSee [linkword] here\n\n[linkword]: other",
+      "sent": {
+        "commit_message": "[linkword] : dest\n\nSee [linkword] here\n\n[linkword] : other",
+        "pr_body": "[linkword]\\: dest\n\nSee [linkword] here\n\n[linkword]\\: other",
+        "pr_title": "[linkword] : dest See [linkword] here [linkword] : other"
+      },
+      "cleaned": {
+        "mr_title": [],
+        "mr_body": [],
+        "squash_subject": [],
+        "squash_message": [],
+        "commit_message": []
+      },
+      "control": {
+        "mr_title": [],
+        "mr_body": [
+          "link"
+        ],
+        "squash_subject": [],
+        "squash_message": [
+          "link"
+        ],
+        "commit_message": [
+          "link"
         ]
       }
     },

@@ -12,6 +12,7 @@ use crate::forge_text::gitlab::state::{
     Closing, CommitHtml, Merge, Message, Note, Opened, Pipeline, Record, Rich, RichResult,
     Snapshot, State,
 };
+use crate::forge_text::observation::Kept;
 use crate::forge_text::scripted_test::{ScriptedHost, ok};
 use crate::forge_text::state::{Role, Sent, Variant};
 
@@ -208,6 +209,7 @@ impl Fixture {
             repository: Repository::parse_gitlab("me/check")?,
             standin,
             states: vec![directory.path().join("state-a.json")],
+            kept: None,
         };
 
         Ok(Self {
@@ -749,6 +751,43 @@ fn a_document_that_cannot_be_written_is_an_error() -> Result<(), Box<dyn std::er
 
     // Assert
     assert_ne!(error.len(), 0);
+
+    Ok(())
+}
+
+#[test]
+fn a_run_of_some_cases_keeps_the_other_observations_facts_and_versions()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: the earlier document came from the whole corpus; the new run
+    // holds one case and no owner's edit.
+    let mut fixture = Fixture::new()?;
+    let previous = fixture.run()?;
+    let key = format!("mention_user:control:{}", Role::Title.code());
+    fixture.snapshot(&key).title_html = "<img src=\"u\">".to_string();
+    fixture.state.rich = None;
+    fixture.job.corpus = serde_json::from_value(json!({
+        "owner": "so--o",
+        "repo": "sr--r",
+        "cases": [{ "id": "mention_user", "category": "mention", "text": "Hi" }],
+    }))?;
+    fixture.job.date = "2026-03-04".to_string();
+    fixture.job.kept = Some(Kept {
+        ids: vec!["mention_user".to_string(), "skip_one".to_string()],
+        previous: previous.to_string(),
+    });
+
+    // Act
+    let observed = fixture.run()?;
+
+    // Assert
+    assert_eq!(observed["checked"], "2026-03-04");
+    assert_eq!(
+        effects(&observed, "mention_user", "control", "mr_title"),
+        ["image"]
+    );
+    assert_eq!(observed["cases"]["skip_one"], previous["cases"]["skip_one"]);
+    assert_eq!(observed["facts"], previous["facts"]);
+    assert_eq!(observed["versions"], previous["versions"]);
 
     Ok(())
 }

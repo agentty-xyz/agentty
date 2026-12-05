@@ -30,6 +30,7 @@ fn classify_options(directory: &Path) -> ClassifyOptions {
         forge: Forge::Github,
         repo: "me/check".to_string(),
         slots: vec!["one".to_string()],
+        only: Vec::new(),
     }
 }
 
@@ -241,6 +242,7 @@ fn run_stops_on_an_invalid_argument_before_any_process_starts() {
             forge: Forge::Github,
             repo: "no-slash".to_string(),
             slots: vec!["one".to_string()],
+            only: Vec::new(),
         }),
     };
 
@@ -356,6 +358,103 @@ fn rich_rejects_what_cannot_be_a_project_or_a_slot() -> Result<(), Box<dyn std::
 
         // Assert
         assert!(result.is_err());
+    }
+
+    Ok(())
+}
+
+/// A layout whose corpus holds one rendered case and one that is read from
+/// timelines, and whose earlier observations are `{}`.
+fn only_layout() -> Result<Layout, Box<dyn std::error::Error>> {
+    let layout = Layout::new()?;
+    std::fs::write(
+        layout.root.path().join(CORPUS),
+        json!({ "owner": "o--o", "repo": "r--r", "cases": [
+            { "id": "shown", "category": "definition", "text": "x" },
+            { "id": "closer", "category": "closing", "text": "y" },
+        ] })
+        .to_string(),
+    )?;
+    let observed = layout.root.path().join(super::OBSERVED);
+    std::fs::create_dir_all(&observed)?;
+    for forge in ["github", "gitlab"] {
+        std::fs::write(observed.join(format!("{forge}.json")), "{}")?;
+    }
+
+    Ok(layout)
+}
+
+#[test]
+fn classify_of_some_cases_refuses_what_a_partial_run_cannot_account_for()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let layout = only_layout()?;
+    std::fs::remove_file(layout.root.path().join(super::OBSERVED).join("gitlab.json"))?;
+    let only = |forge, ids: &[&str]| Options {
+        step: Step::Classify(ClassifyOptions {
+            forge,
+            only: ids.iter().map(ToString::to_string).collect(),
+            ..classify_options(layout.directory.path())
+        }),
+    };
+
+    // Act
+    let results = [
+        execute(
+            &only(Forge::Github, &["nothing"]),
+            &host(),
+            layout.root.path(),
+        ),
+        execute(
+            &only(Forge::Github, &["closer"]),
+            &host(),
+            layout.root.path(),
+        ),
+        execute(
+            &only(Forge::Gitlab, &["shown"]),
+            &host(),
+            layout.root.path(),
+        ),
+    ];
+
+    // Assert
+    assert_eq!(
+        results[0],
+        Err("nothing is not a case of the corpus".to_string())
+    );
+    assert!(
+        results[1]
+            .as_ref()
+            .err()
+            .is_some_and(|message| message.contains("closer is a closing case"))
+    );
+    assert!(results[2].is_err());
+
+    Ok(())
+}
+
+#[test]
+fn classify_of_some_cases_keeps_the_earlier_document_and_reads_the_states_of_the_slots()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let layout = only_layout()?;
+    std::fs::write(layout.directory.path().join("state-one.json"), "{}")?;
+
+    for forge in [Forge::Github, Forge::Gitlab] {
+        let options = Options {
+            step: Step::Classify(ClassifyOptions {
+                forge,
+                only: vec!["shown".to_string()],
+                ..classify_options(layout.directory.path())
+            }),
+        };
+
+        // Act
+        let result = execute(&options, &host(), layout.root.path());
+
+        // Assert: it got as far as the states, which hold no run
+        assert!(result.is_err());
+        assert!(!result.err().unwrap_or_default().contains("is not a case"));
     }
 
     Ok(())

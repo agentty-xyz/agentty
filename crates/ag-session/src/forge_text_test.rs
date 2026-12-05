@@ -115,6 +115,67 @@ fn a_title_and_a_commit_message_break_images_tags_and_tilde_fences() {
 }
 
 #[test]
+fn a_title_and_a_commit_message_break_a_link_reference_definition_wherever_it_stands() {
+    // Arrange: GitLab renders a squash commit's subject, then its body, as
+    // Markdown, so a subject that reads as a definition vanishes and turns a
+    // later `[x]` into a link, also behind a quote or list marker and after a
+    // draft marker the title cleaner removes. A body escapes the colon.
+    let cases: [RuleCase; 8] = [
+        (
+            "[x]: https://example.com/a",
+            "[x] : https://example.com/a",
+            "[x]\\: https://example.com/a",
+            "[x] : https://example.com/a",
+        ),
+        (
+            "[ x ]: dest \"hidden\"",
+            "[ x ] : dest \"hidden\"",
+            "[ x ]\\: dest \"hidden\"",
+            "[ x ] : dest \"hidden\"",
+        ),
+        (
+            "> - 1. [x]: dest",
+            "> - 1. [x] : dest",
+            "> - 1. [x]\\: dest",
+            "> - 1. [x] : dest",
+        ),
+        (
+            "[Draft] [x]: dest",
+            "[x] : dest",
+            "[Draft] [x]\\: dest",
+            "[x] : dest",
+        ),
+        (
+            "[a][b]: dest [c]:",
+            "[a][b] : dest [c] :",
+            "[a][b]\\: dest [c]\\:",
+            "[a][b] : dest [c] :",
+        ),
+        (
+            "[x] : dest and ]",
+            "[x] : dest and ]",
+            "[x] : dest and ]",
+            "[x] : dest and ]",
+        ),
+        (
+            "S\n\nuse [x]\n\n[x]: https://example.com/b\n[y]:\n  dest",
+            "S use [x] [x] : https://example.com/b [y] : dest",
+            "S\n\nuse [x]\n\n[x]\\: https://example.com/b\n[y]\\:\n  dest",
+            "S\n\nuse [x]\n\n[x] : https://example.com/b\n[y] :\n  dest",
+        ),
+        (
+            "[x]\u{200b}: dest",
+            "[x] : dest",
+            "[x]\\: dest",
+            "[x] : dest",
+        ),
+    ];
+
+    // Act, Assert
+    assert_rule(&cases);
+}
+
+#[test]
 fn titles_stop_at_their_bound() {
     // Arrange
     let long = "x".repeat(FORGE_TITLE_MAX_CHARS + 30);
@@ -378,7 +439,7 @@ fn bodies_stop_at_their_bound_with_an_open_fence_closed_within_it() {
 }
 
 /// Every hostile string the reviews of the cleaners named.
-const HOSTILE: [&str; 71] = [
+const HOSTILE: [&str; 75] = [
     "#https://12/issues/1",
     "#www.12/pull/3",
     "GH-https://12/issues/1",
@@ -450,6 +511,10 @@ const HOSTILE: [&str; 71] = [
     "~~~math\nx^2\n~~~",
     "x ~~~~ y ~~ z ~~~~~~",
     "!<!--![<img",
+    "[x]: https://e.example/p\n\nuse [x]",
+    "- 1. > [x]: u",
+    "[Draft][x]: u [WIP]: [wip]:[y]:",
+    "[skip ci]: [issue:1]:[\u{200b}]\u{200b}:",
 ];
 
 /// The body properties every cleaned output keeps.
@@ -505,6 +570,7 @@ fn holds_markup(text: &str, fences: bool) -> bool {
     let inline = characters.windows(2).any(|pair| {
         (pair[0] == '<' && (pair[1].is_ascii_alphabetic() || "/!?".contains(pair[1])))
             || (pair[0] == '!' && pair[1] == '[')
+            || (pair[0] == ']' && pair[1] == ':')
     });
 
     inline
@@ -1672,6 +1738,7 @@ fn assert_every_combination_cleans(name: &str, clean: Cleaner, first: usize) {
                 assert_eq!(twice, once, "{name}: {raw:?}");
                 assert!(!holds_a_reference(&once), "{name}: {raw:?} gave {once:?}");
                 assert!(!holds_a_skip_marker(&once), "{name}: {raw:?} gave {once:?}");
+                assert!(!once.contains("]:"), "{name}: {raw:?} gave {once:?}");
                 let subject = once.lines().next().unwrap_or_default();
                 if name != "markdown" {
                     assert!(!starts_with_draft_marker(subject), "{name}: {raw:?}");

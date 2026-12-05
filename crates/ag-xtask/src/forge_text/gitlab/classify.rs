@@ -19,7 +19,7 @@ use crate::forge_text::gitlab::notes::{self, Events, Ledger};
 use crate::forge_text::gitlab::state::{Pipeline, Record, Snapshot};
 use crate::forge_text::host::Host;
 use crate::forge_text::html;
-use crate::forge_text::observation::{self, Effects, Extras};
+use crate::forge_text::observation::{self, Effects, Extras, Kept};
 use crate::forge_text::state::{Role, Variant};
 use crate::validation::error_text;
 
@@ -40,6 +40,9 @@ pub(in crate::forge_text) struct Job {
     pub(in crate::forge_text) standin: Cleaned,
     /// The state files of every run, the replacing ones last.
     pub(in crate::forge_text) states: Vec<PathBuf>,
+    /// The earlier document whose other cases, facts, and versions stay, when
+    /// `corpus` holds only the cases the run observed.
+    pub(in crate::forge_text) kept: Option<Kept>,
 }
 
 /// Writes the observations, or fails before writing anything.
@@ -69,17 +72,30 @@ pub(in crate::forge_text) fn classify(host: &dyn Host, job: &Job) -> Result<(), 
         notes: &merged.notes,
         since,
     };
-    notes::attribute(
-        &mut effects,
-        &Ledger::new(&current, &merged.superseded),
-        &events,
-    )?;
-    let extras = Extras {
-        facts: facts(&merged)?,
-        versions: versions(host, &job.repository)?,
+    if job.kept.is_none() {
+        notes::attribute(
+            &mut effects,
+            &Ledger::new(&current, &merged.superseded),
+            &events,
+        )?;
+    }
+    let extras = if job.kept.is_some() {
+        Extras {
+            facts: BTreeMap::new(),
+            versions: BTreeMap::new(),
+        }
+    } else {
+        Extras {
+            facts: facts(&merged)?,
+            versions: versions(host, &job.repository)?,
+        }
     };
     let document =
         observation::render_gitlab(&job.corpus, &job.standin, &job.date, &effects, &extras)?;
+    let document = match &job.kept {
+        Some(kept) => observation::merge(kept, &document, &job.date)?,
+        None => document,
+    };
     fs::write(&job.out, document).map_err(error_text)?;
     info!("{} merge requests", current.len());
 

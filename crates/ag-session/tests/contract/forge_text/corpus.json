@@ -204,6 +204,18 @@
       "text": "Subject\n\n~~~math\nx^2 + y^2\n~~~"
     },
     {
+      "id": "definition_subject",
+      "category": "definition",
+      "text": "[linkword]: dest",
+      "needle": "linkword"
+    },
+    {
+      "id": "definition_subject_and_body",
+      "category": "definition",
+      "text": "[linkword]: dest\n\nSee [linkword] here\n\n[linkword]: other",
+      "needle": "linkword"
+    },
+    {
       "id": "math_inline",
       "category": "math",
       "text": "Energy is $E = mc^2$ here",

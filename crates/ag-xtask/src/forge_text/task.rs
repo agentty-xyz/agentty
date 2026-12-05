@@ -1,6 +1,7 @@
 //! Command-line entry of the live check: argument validation and the wiring
 //! of the two steps to their files.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
@@ -8,8 +9,10 @@ use clap::{Args, Subcommand};
 use crate::forge_text::confine::{self, Directory, Repository};
 use crate::forge_text::corpus::{self, Corpus};
 use crate::forge_text::host::{Host, ProcessHost};
+use crate::forge_text::observation::Kept;
 use crate::forge_text::state::Variant;
 use crate::forge_text::{classify, collect, gitlab};
+use crate::validation::error_text;
 
 /// The corpus, relative to the repository root.
 const CORPUS: &str = "crates/ag-session/tests/contract/forge_text/corpus.json";
@@ -119,6 +122,12 @@ struct ClassifyOptions {
     /// Slots of every run, the ones that replace earlier cases last.
     #[arg(long, value_delimiter = ',', required = true)]
     slots: Vec<String>,
+    /// Case ids this run observed, when the run sent only those: they replace
+    /// their earlier observations and every other case, the facts, and the
+    /// versions stay. Only cases whose effects are read from rendered text
+    /// qualify.
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
 }
 
 /// Arguments of `forge-text rich`.
@@ -209,6 +218,14 @@ fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Res
     let out = root
         .join(OBSERVED)
         .join(format!("{}.json", options.forge.name()));
+    let (corpus, kept) = if options.only.is_empty() {
+        (corpus, None)
+    } else {
+        let (corpus, ids) = corpus.only(&options.only)?;
+        let previous = fs::read_to_string(&out).map_err(error_text)?;
+
+        (corpus, Some(Kept { ids, previous }))
+    };
     let standin = corpus::load_cleaned(&directory.join(STANDIN)?)?;
     match options.forge {
         Forge::Github => classify::classify(
@@ -220,6 +237,7 @@ fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Res
                 repository,
                 standin,
                 states,
+                kept,
             },
         ),
         Forge::Gitlab => gitlab::classify(
@@ -231,6 +249,7 @@ fn classify_step(options: &ClassifyOptions, host: &dyn Host, root: &Path) -> Res
                 repository,
                 standin,
                 states,
+                kept,
             },
         ),
     }
