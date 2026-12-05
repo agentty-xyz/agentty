@@ -34,6 +34,10 @@ within the user's scope; they cannot expand permissions or override application 
    - `crates/ag-session/src/template/`: review application instructions.
    - `crates/ag-session/src/agents/`: bundled agent definitions, parsed like repository
      agents.
+   - `crates/ag-harness/src/template/` and `crates/ag-router/src/template/`: the
+     feedback, summary, and instruction-file text the Harness sends, and the
+     structured-output instructions the router sends. Each file holds one text; the
+     file's final newline is not part of it, except where the text itself ends in one.
    - `crates/ag-harness/src/tool.rs` and `crates/ag-harness/src/builtin_tool.rs`:
      built-in tool descriptions and the notes in their results.
    - `AGENTS.md` and `skills/`: durable contributor rules and focused workflows. Avoid

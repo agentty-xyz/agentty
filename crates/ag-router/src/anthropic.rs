@@ -63,6 +63,7 @@ use crate::reasoning::ReasoningView;
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver, EventReader, ResponseDelta, SseDecoder, StreamClosed};
+use crate::template_text::without_final_newline;
 use crate::{anthropic_schema, input, model, schema as schema_contract, tool};
 
 /// Path of the Messages endpoint under a provider base URL.
@@ -71,15 +72,16 @@ pub(crate) const ENDPOINT_PATH: &str = "messages";
 /// [`StructuredOutputMode::ForcedTool`].
 pub(crate) const OUTPUT_TOOL_NAME: &str = "structured_output";
 /// Description of the [`OUTPUT_TOOL_NAME`] tool.
-const OUTPUT_TOOL_DESCRIPTION: &str =
-    "Give your final answer as this tool's input once you need no other tool.";
+const OUTPUT_TOOL_DESCRIPTION: &str = without_final_newline(include_str!(
+    "template/anthropic_output_tool_description.txt"
+));
 /// System block stating the output schema under
 /// [`StructuredOutputMode::Prompt`], followed by the schema: the wording
 /// with which Claude Opus 5.5 answered a replayed conversation validly 6
 /// times of 6, where `output_config.format` looped until `max_tokens` 8
 /// times of 9.
 const PROMPTED_OUTPUT_INSTRUCTION: &str =
-    "When you are done, reply with only a JSON object matching this schema, and nothing else:\n";
+    include_str!("template/anthropic_prompted_output_instruction.txt");
 /// HTTP status each stream `error` type stands for, as the Messages API
 /// answers an unstreamed request failing the same way.
 const ERROR_STATUSES: [(&str, u16); 10] = [

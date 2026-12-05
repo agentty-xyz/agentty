@@ -12,6 +12,7 @@ use tokio::io::AsyncReadExt as _;
 
 use crate::file_system::FileSystem;
 use crate::model::ModelMessage;
+use crate::template_text::without_final_newline;
 
 /// Most bytes of instruction text sent at once: the global and root files
 /// together when a session starts, or one deeper folder's file.
@@ -22,14 +23,11 @@ const FILE_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 /// files.
 const RESULT_KEY: &str = "instruction_files";
 /// Note that ends instruction text cut at [`MAX_INSTRUCTION_BYTES`].
-const TRUNCATION_NOTE: &str = "\n\n[Instruction text cut at the 32 KiB limit.]";
+const TRUNCATION_NOTE: &str =
+    without_final_newline(include_str!("template/instruction_truncation_note.txt"));
 /// Opening of the system-prompt section that holds the startup files.
 const STARTUP_HEADING: &str =
-    "# Instruction files\n\nInstruction files hold rules for working in this repository. A \
-     repository file applies to its folder and everything below it; where files disagree, the \
-     file in the deeper folder wins. A folder below the repository root may hold its own \
-     `AGENTS.md`: the first `read` or `write` result for a file in that folder carries it under \
-     `instruction_files`. Follow every instruction file that applies to the files you work on.";
+    without_final_newline(include_str!("template/instruction_startup_heading.txt"));
 
 /// Instruction files the harness hands the model, enabled with
 /// [`crate::HarnessBuilder::instruction_files`].

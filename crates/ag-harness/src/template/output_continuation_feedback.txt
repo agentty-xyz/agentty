@@ -1,0 +1,1 @@
+[harness] Your previous response hit the output limit and was cut off. Do not recap or start over: continue from where it stopped, and finish in smaller pieces, such as several smaller tool calls or a shorter answer.

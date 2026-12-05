@@ -30,14 +30,13 @@ use crate::provider_spec::{
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver, EventReader, ResponseDelta, SseDecoder, StreamClosed};
+use crate::template_text::without_final_newline;
 use crate::{input, model, schema as schema_contract, tool};
 
 /// Path of the Chat Completions endpoint under a provider base URL.
 pub(crate) const ENDPOINT_PATH: &str = "chat/completions";
-pub(crate) const STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
-    "Return only one JSON object. The object must validate against this JSON Schema. ",
-    "Do not include Markdown fences or any other text.\n\nJSON Schema:\n",
-);
+pub(crate) const STRUCTURED_OUTPUT_INSTRUCTION: &str =
+    include_str!("template/structured_output_instruction.txt");
 /// Schema instruction for [`StructuredOutputMode::SchemaPrompt`]. Small local
 /// models read an unconditional "return only one JSON object" as forbidding
 /// tool calls, and one that leads with the answer's form as an invitation to
@@ -46,25 +45,18 @@ pub(crate) const STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
 /// 15 times on Qwen3 4B through Ollama, 12 replies called the tool under it,
 /// against 3 under "Call the offered tools whenever you need them. When you
 /// give your final answer, return only one JSON object".
-pub(crate) const TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION: &str = concat!(
-    "Before you answer, call any offered tool the task needs: never guess what a tool would ",
-    "return. Only after the tool results give you what you need, reply with your final answer ",
-    "as one JSON object that validates against this JSON Schema, with no Markdown fences or ",
-    "other text.\n\nJSON Schema:\n",
-);
+pub(crate) const TOOL_AWARE_STRUCTURED_OUTPUT_INSTRUCTION: &str =
+    include_str!("template/tool_aware_structured_output_instruction.txt");
 /// Schema instruction of a request that offers the [`OUTPUT_TOOL_NAME`] tool
 /// under [`StructuredOutputMode::ForcedTool`].
-pub(crate) const OUTPUT_TOOL_INSTRUCTION: &str = concat!(
-    "Call the offered tools whenever you need them. When you give your final answer, call the ",
-    "`final_output` tool with it as the arguments, which must validate against this JSON ",
-    "Schema.\n\nJSON Schema:\n",
-);
+pub(crate) const OUTPUT_TOOL_INSTRUCTION: &str =
+    include_str!("template/output_tool_instruction.txt");
 /// Name of the tool whose arguments are the answer under
 /// [`StructuredOutputMode::ForcedTool`], as Goose names its own.
 pub(crate) const OUTPUT_TOOL_NAME: &str = "final_output";
 /// Description of the [`OUTPUT_TOOL_NAME`] tool.
 const OUTPUT_TOOL_DESCRIPTION: &str =
-    "Give your final answer as this tool's arguments once you need no other tool.";
+    without_final_newline(include_str!("template/output_tool_description.txt"));
 /// Finish reason of a response its output-token limit ended.
 const LENGTH_FINISH_REASON: &str = "length";
 /// Reasons, in any letter case, with which a provider reports that its

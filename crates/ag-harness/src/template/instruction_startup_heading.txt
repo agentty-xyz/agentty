@@ -1,0 +1,3 @@
+# Instruction files
+
+Instruction files hold rules for working in this repository. A repository file applies to its folder and everything below it; where files disagree, the file in the deeper folder wins. A folder below the repository root may hold its own `AGENTS.md`: the first `read` or `write` result for a file in that folder carries it under `instruction_files`. Follow every instruction file that applies to the files you work on.

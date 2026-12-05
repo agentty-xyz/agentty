@@ -1,0 +1,1 @@
+[harness] Your previous response was empty: it had no answer and no tool call. If work remains, continue with a tool call. Otherwise reply now with your final answer in the required output format.

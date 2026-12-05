@@ -29,6 +29,7 @@ mod responses;
 mod retry;
 mod schema;
 mod stream;
+mod template_text;
 mod tool;
 
 pub use credential::CredentialSource;

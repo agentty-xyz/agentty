@@ -143,6 +143,7 @@ dependencies = [
  "ag-router",
  "ag-sqlite",
  "ag-telemetry",
+ "askama",
  "async-trait",
  "base64 0.23.1",
  "close_fds",

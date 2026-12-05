@@ -1,0 +1,1 @@
+[harness] Your previous response hit the output limit and was cut off. Do not recap or start over: do any remaining work in smaller pieces, such as several smaller tool calls, then reply with one complete, shorter JSON value that matches the output schema.

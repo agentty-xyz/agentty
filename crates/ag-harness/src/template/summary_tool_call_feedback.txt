@@ -1,0 +1,1 @@
+[harness] Those tool calls were not run: this reply must be the summary itself. Do not call any tool; reply with only the JSON summary object requested above.
