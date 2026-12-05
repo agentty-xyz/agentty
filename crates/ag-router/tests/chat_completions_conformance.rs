@@ -21,7 +21,7 @@ use ag_router::{
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 const COMPLETION: &str = include_str!("fixtures/conformance/chat_completions/completion.json");
 const RATE_LIMITED: &str = include_str!("fixtures/conformance/chat_completions/rate-limited.json");
@@ -32,7 +32,7 @@ async fn server(status: u16, body: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(status).set_body_raw(body, "application/json"))
+        .respond_with(conformance::reply(status, body, "application/json"))
         .mount(&server)
         .await;
 
@@ -841,7 +841,7 @@ async fn event_stream_server(body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .respond_with(conformance::reply(200, body, "text/event-stream"))
         .mount(&server)
         .await;
 

@@ -103,7 +103,7 @@ use ag_router::{
     ToolCall, ToolDefinition,
 };
 use serde_json::{Value, json};
-use wiremock::{MockServer, Request};
+use wiremock::{MockServer, Request, ResponseTemplate};
 
 /// Returns the person schema every conformance request asks for.
 pub(crate) fn format() -> Result<JsonSchemaFormat, Box<dyn Error>> {
@@ -180,6 +180,22 @@ pub(crate) fn options(
         reasoning_effort: effort,
         structured_output: None,
     }
+}
+
+/// Returns a response of `status` with `body` of `content_type` that closes
+/// its connection.
+///
+/// The router shares one HTTP client across every test of a binary, while
+/// each test runs on its own runtime and `wiremock` hands the same server
+/// and port to successive tests. A kept-alive connection would be pooled
+/// and reused by a later test after the runtime driving it was dropped; that
+/// request fails once the server has recorded it, and the router retries it,
+/// so the server records it twice. Closing each connection leaves no such
+/// connection to reuse, whatever the timing.
+pub(crate) fn reply(status: u16, body: impl Into<Vec<u8>>, content_type: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .insert_header("connection", "close")
+        .set_body_raw(body, content_type)
 }
 
 /// Returns the one request `server` received.

@@ -18,7 +18,7 @@ use ag_router::{
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 const COMPLETED_EVENTS: &str = include_str!("fixtures/conformance/responses/completed-events.json");
 const FAILED_EVENTS: &str = include_str!("fixtures/conformance/responses/failed-events.json");
@@ -55,7 +55,7 @@ async fn server(status: u16, body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(ResponseTemplate::new(status).set_body_raw(body, "text/event-stream"))
+        .respond_with(conformance::reply(status, body, "text/event-stream"))
         .mount(&server)
         .await;
 

@@ -26,7 +26,7 @@ use ag_router::{
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 const FORCED_TOOL: &str = include_str!("fixtures/conformance/anthropic_messages/forced-tool.json");
 const MESSAGE: &str = include_str!("fixtures/conformance/anthropic_messages/message.json");
@@ -42,7 +42,7 @@ async fn server(status: u16, body: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(status).set_body_raw(body, "application/json"))
+        .respond_with(conformance::reply(status, body, "application/json"))
         .mount(&server)
         .await;
 
@@ -417,16 +417,18 @@ async fn a_rejected_thinking_binding_is_sent_once_more_dropping_invalidated_bloc
     let rejecting = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(400).set_body_raw(rejection.clone(), "application/json"),
-        )
+        .respond_with(conformance::reply(
+            400,
+            rejection.clone(),
+            "application/json",
+        ))
         .up_to_n_times(1)
         .with_priority(1)
         .mount(&rejecting)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(MESSAGE, "application/json"))
+        .respond_with(conformance::reply(200, MESSAGE, "application/json"))
         .with_priority(2)
         .mount(&rejecting)
         .await;
@@ -877,13 +879,13 @@ async fn retries_an_overloaded_response_under_the_spec_policy_and_reports_it()
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(529).set_body_raw(OVERLOADED, "application/json"))
+        .respond_with(conformance::reply(529, OVERLOADED, "application/json"))
         .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(MESSAGE, "application/json"))
+        .respond_with(conformance::reply(200, MESSAGE, "application/json"))
         .mount(&server)
         .await;
     let policy = RetryPolicy::default()
@@ -1017,7 +1019,7 @@ async fn event_stream_server(body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .respond_with(conformance::reply(200, body, "text/event-stream"))
         .mount(&server)
         .await;
 
@@ -1268,15 +1270,17 @@ async fn retries_a_stream_that_fails_before_any_content_under_the_spec_policy()
     ]);
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(failed_early, "text/event-stream"))
+        .respond_with(conformance::reply(200, failed_early, "text/event-stream"))
         .up_to_n_times(1)
         .mount(&overloaded)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_raw(event_stream(MESSAGE)?, "text/event-stream"),
-        )
+        .respond_with(conformance::reply(
+            200,
+            event_stream(MESSAGE)?,
+            "text/event-stream",
+        ))
         .mount(&overloaded)
         .await;
     let invalid = event_stream_server("data: {\"type\":\n\n".to_string()).await;
