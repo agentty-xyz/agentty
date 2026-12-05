@@ -4,7 +4,8 @@ use mockall::Sequence;
 use serde_json::{Value, json};
 
 use crate::forge_text::confine::Repository;
-use crate::forge_text::gitlab::api::{Failure, Gitlab};
+use crate::forge_text::github::Failure;
+use crate::forge_text::gitlab::api::{Gitlab, failure};
 use crate::forge_text::host::MockHost;
 use crate::forge_text::scripted_test::{failed, ok};
 
@@ -21,7 +22,7 @@ fn failures_are_read_from_the_message() {
         "HTTP 409 conflict",
         "HTTP 422 unprocessable",
     ] {
-        assert_eq!(Failure::of(message), Failure::Conflict, "{message}");
+        assert_eq!(failure(message), Failure::Conflict, "{message}");
     }
     for message in [
         "HTTP 429 slow down",
@@ -32,9 +33,9 @@ fn failures_are_read_from_the_message() {
         "Rate limit exceeded",
         "request Timeout",
     ] {
-        assert_eq!(Failure::of(message), Failure::Throttled, "{message}");
+        assert_eq!(failure(message), Failure::Throttled, "{message}");
     }
-    assert_eq!(Failure::of("HTTP 404 not found"), Failure::Fatal);
+    assert_eq!(failure("HTTP 404 not found"), Failure::Fatal);
 }
 
 #[test]

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tracing::info;
 
 use crate::forge_text::checkout::Checkout;
+use crate::forge_text::collect::variant_texts;
 use crate::forge_text::confine::{self, Repository};
 use crate::forge_text::corpus::{Case, Cleaned, Corpus};
 use crate::forge_text::gitlab::api::Gitlab;
@@ -167,7 +168,8 @@ impl<'job> Sender<'job> {
                 ..Record::default()
             },
         };
-        let texts = self.texts(case, variant)?;
+        let job = self.job;
+        let texts = variant_texts(&job.cleaned, &job.corpus, &job.repository, (case, variant))?;
         let fields = Fields::of(&case.id, variant, role, &texts);
         if record.base.is_none() {
             self.start_branch(case, variant, role, &key, &mut record)?;
@@ -199,24 +201,6 @@ impl<'job> Sender<'job> {
         info!("done {key}");
 
         Ok(())
-    }
-
-    /// The texts a variant sends, by channel.
-    fn texts(&self, case: &Case, variant: Variant) -> Result<Sent, String> {
-        if variant == Variant::Cleaned {
-            return self
-                .job
-                .cleaned
-                .get(&case.id)
-                .cloned()
-                .ok_or_else(|| format!("No cleaned text for {}", case.id));
-        }
-        let repository = &self.job.repository;
-
-        Ok(self
-            .job
-            .corpus
-            .control_texts(case, repository.owner(), repository.name()))
     }
 
     /// Pushes the branch of the case, whose one commit has a placeholder
