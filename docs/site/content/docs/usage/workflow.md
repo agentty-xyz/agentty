@@ -1514,12 +1514,12 @@ itself reports or records, never from the path name alone:
 | Homebrew                     | `brew upgrade agentty-xyz/tap/agentty`.                         | The binary is in the cellar `brew` reports for that formula.                                                        |
 | `npx`                        | Nothing: `npx agentty` fetches the latest release on each run.  | The binary is in the `_npx` directory of the `npm` cache.                                                           |
 
-Updates never change `PATH`. The status bar shows progress and asks you to restart; a
-`cargo install` update compiles Agentty and can take a while. Any other binary, such as
-a local build or a Cargo install from a path, a Git repository, or another registry,
-updates manually, as does an update that fails: rerun your original installation
-command. Shell installs of `v0.19.5` or earlier used an older installer: rerun the shell
-installer once to enable automatic updates. See
+Updates never change `PATH`. The status bar shows progress and asks you to
+[restart](#usage-restart-into-update); a `cargo install` update compiles Agentty and can
+take a while. Any other binary, such as a local build or a Cargo install from a path, a
+Git repository, or another registry, updates manually, as does an update that fails:
+rerun your original installation command. Shell installs of `v0.19.5` or earlier used an
+older installer: rerun the shell installer once to enable automatic updates. See
 [Installation](@/docs/getting-started/installation.md) for update commands.
 
 A failed automatic update is retried after an hour, then after twice as long for each
@@ -1556,6 +1556,27 @@ agentty self update
 | `2`  | The arguments are invalid.                                                                 |
 | `3`  | This installation cannot be updated in place: rerun your original installation command.    |
 | `4`  | The installer failed or did not finish; the end of its error output is printed.            |
+
+### Restart Into the Update
+
+<a id="usage-restart-into-update"></a> Once a newer version is installed, by the
+automatic update or by another command such as `agentty self update`, which Agentty
+notices at its next hourly check, press `R` in any list tab to restart into it after
+confirmation; `?` lists the key while it is available. Agentty offers it only when the
+binary it would start reports the new version: when an installer leaves that path on the
+old version, as a `pnpm` or Bun global install can, the status bar still asks you to
+restart, and you start Agentty again yourself. Once confirmed, Agentty takes no new
+work, stops background work the way quitting does, closes the database, restores the
+terminal, and starts the same command again in the same terminal, with the same
+arguments. The active project and tab reopen, and sessions keep their state.
+
+The restart is refused while any session runs a turn or another operation, such as a
+sync, rebase, merge, or focused review, while background agent work runs, such as title
+or commit-message generation or a graph reply, while a project syncs, or while an update
+installs: try again once that work finishes. Sessions waiting for your answer do not
+block it. An `npx` run cannot restart in place: quit and run the `npx` command again.
+When the restart cannot start the new binary, Agentty exits with the reason, and
+starting it again runs the installed version.
 
 ## Data Location
 

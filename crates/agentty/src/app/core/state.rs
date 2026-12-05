@@ -105,14 +105,27 @@ pub enum UpdateStatus {
         /// Version currently being installed.
         version: String,
     },
-    /// Update installed successfully; restart to use the new version.
+    /// The binary on disk is a newer version than this process, installed
+    /// by this app or another command; a restart runs it.
     Complete {
+        /// Version that was installed.
+        version: String,
+    },
+    /// The installer finished, but the binary a restart runs does not report
+    /// the new version, so only a manual restart picks it up.
+    RestartManually {
         /// Version that was installed.
         version: String,
     },
     /// Update failed; fall back to manual update hint.
     Failed {
         /// Version whose installation failed.
+        version: String,
+    },
+    /// This is an `npx` run, which installs nothing in place: running the
+    /// `npx` command again fetches the newer version.
+    NpxRun {
+        /// Newer version the next `npx` run fetches.
         version: String,
     },
 }
@@ -354,6 +367,10 @@ pub struct App {
     pub(crate) question_reconcile_reload_attempted: Option<SessionId>,
     /// Owns the remote-control server and its paired-device view.
     pub(crate) remote_control: crate::app::remote_control::RemoteControl,
+    /// Shared with the periodic update task, which holds it while it
+    /// installs; a confirmed restart closes it for good, and the runtime
+    /// performs the restart once its loop has stopped.
+    pub(crate) update_gate: crate::app::task::UpdateGate,
     /// Caches generated focused review text per session so it survives mode
     /// switches, is hydrated after restart, and is ready when the user presses
     /// `f`.

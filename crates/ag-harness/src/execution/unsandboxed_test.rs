@@ -384,6 +384,51 @@ async fn cleanup_signals_the_group_after_the_reaped_main_exit() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn dropping_a_running_process_kills_its_group() {
+    // Arrange
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "/bin/sleep 300 >/dev/null 2>&1 & echo $!; wait"])
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("child");
+    let group = child.id().expect("unreaped leader");
+    let mut line = String::new();
+    tokio::io::AsyncBufReadExt::read_line(
+        &mut tokio::io::BufReader::new(child.stdout.take().expect("stdout")),
+        &mut line,
+    )
+    .await
+    .expect("descendant pid");
+    let descendant = Pid::from_raw(line.trim().parse().expect("numeric descendant pid"))
+        .expect("nonzero descendant pid");
+    let process = UnsandboxedProcess {
+        child: Some(child),
+        exit_delivered: false,
+        group: Some(group),
+        launch: None,
+        quiescent: false,
+        stderr: None,
+        stdout: None,
+    };
+    assert_eq!(test_kill_process(descendant), Ok(()));
+
+    // Act
+    drop(process);
+
+    // Assert
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test_kill_process(descendant) != Err(Errno::SRCH) {
+        assert!(
+            Instant::now() < deadline,
+            "dropping the process must kill its group"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test]
 async fn zero_capacity_buffers_are_rejected() {
     // Arrange

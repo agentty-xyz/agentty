@@ -32,6 +32,7 @@ use crate::domain::session::{SessionHandles, Status};
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::infra::browser::MockBrowserClient;
 use crate::infra::clock::Clock;
+use crate::infra::process_restart::Exit;
 use crate::infra::terminal_clipboard::MockTerminalClipboard;
 use crate::presentation::app_mode::AppMode;
 use crate::runtime::latency::{CycleTiming, SLOW_CYCLE_THRESHOLD};
@@ -853,9 +854,42 @@ async fn run_with_backend_exits_on_quit_key() {
 
     // Assert
     assert!(
-        result.is_ok(),
+        matches!(result, Ok(exit) if exit == Exit::SUCCESS),
         "run_with_backend should exit cleanly on quit"
     );
+}
+
+/// Verifies a confirmed restart ends the loop with [`Exit::Restart`] only
+/// after background work, such as agent runs, has stopped.
+#[tokio::test]
+async fn run_with_backend_restarts_after_background_work_stops() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app.update_status = Some(crate::app::UpdateStatus::Complete {
+        version: "v9.0.0".to_string(),
+    });
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("failed to create test terminal");
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let task_stopped = Arc::clone(&stopped);
+    app.services.track_cleanup_task(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        task_stopped.store(true, Ordering::SeqCst);
+    }));
+    for key in [
+        KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT),
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+    ] {
+        event_tx.send(Event::Key(key)).expect("failed to send key");
+    }
+
+    // Act
+    let result = run_with_backend(&mut app, &mut terminal, &mut event_rx).await;
+
+    // Assert
+    assert!(matches!(result, Ok(Exit::Restart)), "{result:?}");
+    assert!(stopped.load(Ordering::SeqCst));
 }
 
 /// Verifies a dropped injected event sender exits the full runtime loop

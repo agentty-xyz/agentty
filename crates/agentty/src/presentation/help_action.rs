@@ -44,6 +44,10 @@ const LIST_BASE_ACTIONS: [HelpAction; 2] = [
     HelpAction::new("sync", "s", "Sync"),
 ];
 
+/// List-mode restart shortcut, offered once a newer version is installed or
+/// an `npx` run has one.
+const RESTART_ACTION: HelpAction = HelpAction::new("restart", "R", "Restart into new version");
+
 /// Tab-cycling shortcuts shared by every list-mode tab.
 const SWITCH_TAB_ACTIONS: [HelpAction; 2] = [
     HelpAction::new("next tab", "Tab", "Next tab"),
@@ -263,6 +267,18 @@ pub(crate) fn session_list_actions(
     actions.push(HelpAction::new("help", "?", "Help"));
 
     actions
+}
+
+/// Inserts the restart action right after the shared list actions of one
+/// list-mode action set, or first when the set has none.
+pub(crate) fn insert_restart_action(actions: &mut Vec<HelpAction>) {
+    let last_base_action = LIST_BASE_ACTIONS[LIST_BASE_ACTIONS.len() - 1];
+    let position = actions
+        .iter()
+        .position(|action| *action == last_base_action)
+        .map_or(0, |index| index + 1);
+
+    actions.insert(position, RESTART_ACTION);
 }
 
 /// Returns help actions for the projects page.

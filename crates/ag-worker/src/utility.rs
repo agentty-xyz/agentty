@@ -178,6 +178,12 @@ impl RunWorker {
         self.execution.release_session(session_id, &session);
     }
 
+    /// Returns how many submitted or coordinated runs have not finished yet,
+    /// queued or running, including their cleanup and terminal persistence.
+    pub fn active_runs(&self) -> usize {
+        self.tasks.len()
+    }
+
     /// Closes admission, cancels queued and running work, and waits for cleanup
     /// and terminal persistence. Call before shutting down the host runtime.
     pub async fn shutdown(&self) {

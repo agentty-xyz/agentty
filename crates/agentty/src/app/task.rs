@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::app::error::AppError;
@@ -35,6 +36,7 @@ use crate::domain::file_entry::FileEntry;
 use crate::domain::session::SessionId;
 use crate::infra::clipboard_image::{self, ClipboardImageClient};
 use crate::infra::fs::FsClient;
+use crate::infra::process_restart::RestartCommand;
 use crate::infra::review_deadline::ReviewDeadlineClient;
 use crate::infra::{file_index, version};
 
@@ -71,6 +73,50 @@ static NEXT_REVIEW_COMMENT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// Monotonic counter used to distinguish stale session-diff loads.
 static NEXT_SESSION_DIFF_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Hand-off between the periodic update task and a restart: the task holds
+/// the gate while it probes and installs, and a confirmed restart closes it
+/// for good, which stops the task. Either side gives way to the other, so a
+/// restart never cuts an install short, even one the task would start after
+/// the app's loop stopped and before the process is replaced.
+#[derive(Clone, Default)]
+pub(crate) struct UpdateGate {
+    /// Cancelled once a restart closes the gate; never reopens.
+    closed: CancellationToken,
+    /// Held by the update task for one probe and install.
+    step: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl UpdateGate {
+    /// Closes the gate for good, or returns `false`, changing nothing,
+    /// while the update task holds it.
+    pub(crate) fn close(&self) -> bool {
+        let Ok(_step) = self.step.try_lock() else {
+            return false;
+        };
+        self.closed.cancel();
+
+        true
+    }
+
+    /// Returns whether a restart closed the gate.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.is_cancelled()
+    }
+
+    /// Holds the gate for one update step, or returns `None` while it is
+    /// held elsewhere or once a restart closed it.
+    pub(crate) fn hold(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let step = Arc::clone(&self.step).try_lock_owned().ok()?;
+
+        (!self.is_closed()).then_some(step)
+    }
+
+    /// Completes once a restart closed the gate.
+    async fn closed(&self) {
+        self.closed.cancelled().await;
+    }
+}
+
 /// External version lookup and self-update boundary shared by the periodic
 /// update task and `agentty self update`.
 #[cfg_attr(test, mockall::automock)]
@@ -83,6 +129,10 @@ pub(crate) trait VersionTaskRunner: Send + Sync {
     /// original installer and reports what happened. An `npx` run installs
     /// nothing and reports [`version::UpdateOutcome::AlwaysLatest`].
     async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError>;
+
+    /// Returns the version tag the Agentty binary on disk reports, which
+    /// differs from the running version once an update replaced it.
+    async fn installed_version_tag(&self) -> Option<String>;
 }
 
 /// Spacing of automatic update attempts that keep failing.
@@ -168,6 +218,13 @@ impl VersionTaskRunner for RealVersionTaskRunner {
 
     async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError> {
         version::run_update().await
+    }
+
+    /// Probes the executable a restart would run. Agentty never changes its
+    /// working directory or `PATH`, so resolving the launch here names the
+    /// same file as resolving it at startup.
+    async fn installed_version_tag(&self) -> Option<String> {
+        version::installed_version_tag(RestartCommand::capture().executable()).await
     }
 }
 
@@ -582,24 +639,31 @@ impl TaskService {
     /// [`UpdateBackoff`]); a newer release is attempted at its next check.
     ///
     /// The task emits [`AppEvent::VersionAvailabilityUpdated`] with
-    /// `Some("vX.Y.Z")` only when a newer version is detected. When
+    /// `Some("vX.Y.Z")` only when a newer version is detected. A newer
+    /// version first probes the binary on disk: when another command already
+    /// installed it, the task emits `Complete` and installs nothing. When
     /// `auto_update` is `true` and a newer version exists, the task
     /// subsequently emits [`AppEvent::UpdateStatusChanged`] with
-    /// `InProgress`, then `Complete` or `Failed` depending on the
+    /// `InProgress`, then `Complete`, `NpxRun`, or `Failed` depending on the
     /// install outcome.
     ///
     /// The injected runner controls external lookups and updates; unit tests
     /// supply an offline runner.
+    ///
+    /// The task stops once `update_gate` is closed, and holds it while it
+    /// installs, so a restart never cuts an install short.
     pub(super) fn spawn_version_check_task(
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         auto_update: bool,
         version_task_runner: Arc<dyn VersionTaskRunner>,
+        update_gate: UpdateGate,
     ) {
         std::mem::drop(Self::spawn_version_check_task_with_interval(
             app_event_tx,
             auto_update,
             Self::version_check_interval(),
             version_task_runner,
+            update_gate,
         ));
     }
 
@@ -644,6 +708,7 @@ impl TaskService {
         auto_update: bool,
         check_interval: Duration,
         version_task_runner: Arc<dyn VersionTaskRunner>,
+        update_gate: UpdateGate,
     ) -> JoinHandle<()> {
         let app_event_tx = app_event_tx.clone();
         spawn::spawn_detached(async move {
@@ -653,7 +718,12 @@ impl TaskService {
             tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
             loop {
-                let tick_instant = tick.tick().await;
+                // A restart closed the gate: check and install no more.
+                let tick_instant = tokio::select! {
+                    biased;
+                    () = update_gate.closed() => break,
+                    tick_instant = tick.tick() => tick_instant,
+                };
 
                 let latest_version_tag = version_task_runner.latest_version_tag().await;
 
@@ -671,17 +741,42 @@ impl TaskService {
                     break;
                 }
 
-                if let Some(newer_version) = newer_version
-                    && auto_update
-                    && completed_update_version.as_deref() != Some(newer_version.as_str())
-                    && update_backoff.may_attempt(&newer_version, tick_instant)
-                {
-                    let update_completed = Self::run_background_update(
+                let Some(newer_version) = newer_version.filter(|newer_version| {
+                    completed_update_version.as_deref() != Some(newer_version.as_str())
+                }) else {
+                    continue;
+                };
+                // Held through the probe and the install; a restart confirmed
+                // meanwhile closed the gate instead, so nothing starts. Each
+                // settled status is sent only after the gate is released, so
+                // a restart confirmed on seeing it is never refused as an
+                // update check.
+                let Some(installing) = update_gate.hold() else {
+                    break;
+                };
+                let replaced =
+                    Self::replaced_binary_status(&newer_version, version_task_runner.as_ref())
+                        .await;
+                if let Some((update_status, is_current)) = replaced {
+                    if is_current {
+                        drop(installing);
+                        Self::send_update_status(&app_event_tx, update_status);
+                        completed_update_version = Some(newer_version);
+
+                        continue;
+                    }
+                    Self::send_update_status(&app_event_tx, update_status);
+                }
+                if auto_update && update_backoff.may_attempt(&newer_version, tick_instant) {
+                    let update_status = Self::run_background_update(
                         &app_event_tx,
                         &newer_version,
                         version_task_runner.as_ref(),
                     )
                     .await;
+                    let update_completed = !matches!(update_status, UpdateStatus::Failed { .. });
+                    drop(installing);
+                    Self::send_update_status(&app_event_tx, update_status);
                     update_backoff.record_attempt(&newer_version, update_completed, tick_instant);
 
                     if update_completed {
@@ -692,39 +787,95 @@ impl TaskService {
         })
     }
 
-    /// Runs the original installer in a bounded background task and emits
-    /// update progress events.
+    /// Sends `update_status` to the app.
+    fn send_update_status(
+        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
+        update_status: UpdateStatus,
+    ) {
+        // Fire-and-forget: receiver may be dropped during shutdown.
+        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
+    }
+
+    /// Returns a binary on disk newer than this process, which another
+    /// command, such as `agentty self update` or the user's package manager,
+    /// installed since launch, as a completed update a restart runs.
+    ///
+    /// Also returns whether that binary is already at least
+    /// `newer_version`, so no install is needed. The probe runs the local
+    /// binary only.
+    async fn replaced_binary_status(
+        newer_version: &str,
+        version_task_runner: &dyn VersionTaskRunner,
+    ) -> Option<(UpdateStatus, bool)> {
+        let installed_version =
+            version_task_runner
+                .installed_version_tag()
+                .await
+                .filter(|installed_version| {
+                    version::is_newer_than_current_version(
+                        env!("CARGO_PKG_VERSION"),
+                        installed_version,
+                    )
+                })?;
+        let is_current = !version::is_newer_than_current_version(&installed_version, newer_version);
+
+        Some((
+            UpdateStatus::Complete {
+                version: installed_version,
+            },
+            is_current,
+        ))
+    }
+
+    /// Runs the original installer in a bounded background task, after
+    /// emitting its progress, and returns the settled status for the caller
+    /// to emit: anything but `Failed` settles the version, including an
+    /// `npx` run, which installs nothing and has nothing to retry.
     async fn run_background_update(
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         newer_version: &str,
         version_task_runner: &dyn VersionTaskRunner,
-    ) -> bool {
-        // Fire-and-forget: receiver may be dropped during shutdown.
-        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged {
-            update_status: UpdateStatus::InProgress {
+    ) -> UpdateStatus {
+        Self::send_update_status(
+            app_event_tx,
+            UpdateStatus::InProgress {
                 version: newer_version.to_string(),
             },
-        });
-
-        // An `npx` run installs nothing, so it keeps the manual update hint.
-        let update_completed = matches!(
-            version_task_runner.run_update().await,
-            Ok(version::UpdateOutcome::Installed)
         );
-        let update_status = if update_completed {
-            UpdateStatus::Complete {
-                version: newer_version.to_string(),
-            }
-        } else {
-            UpdateStatus::Failed {
-                version: newer_version.to_string(),
-            }
-        };
 
-        // Fire-and-forget: receiver may be dropped during shutdown.
-        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
+        let version = newer_version.to_string();
+        match version_task_runner.run_update().await {
+            Ok(version::UpdateOutcome::Installed) => {
+                Self::installed_update_status(version, version_task_runner).await
+            }
+            Ok(version::UpdateOutcome::AlwaysLatest) => UpdateStatus::NpxRun { version },
+            Err(_) => UpdateStatus::Failed { version },
+        }
+    }
 
-        update_completed
+    /// Returns the status of a finished install of `version`, offering an
+    /// in-app restart only when the binary a restart runs reports `version`.
+    ///
+    /// An installer can succeed without putting the new version at that path:
+    /// a `pnpm` global install keeps each version in its own directory and
+    /// removes the old one, and `pnpm` and Bun skip the install script that
+    /// places the binary. Running that path could fail or start the old
+    /// version, which would update and ask to restart again.
+    async fn installed_update_status(
+        version: String,
+        version_task_runner: &dyn VersionTaskRunner,
+    ) -> UpdateStatus {
+        let restart_runs_version = version_task_runner
+            .installed_version_tag()
+            .await
+            .is_some_and(|installed_version| {
+                !version::is_newer_than_current_version(&installed_version, &version)
+            });
+        if restart_runs_version {
+            return UpdateStatus::Complete { version };
+        }
+
+        UpdateStatus::RestartManually { version }
     }
 
     /// Requeues one failed focused-review persistence write after a bounded

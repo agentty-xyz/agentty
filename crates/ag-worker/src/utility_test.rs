@@ -401,6 +401,39 @@ async fn independent_runs_execute_concurrently_with_preserved_requests() {
 }
 
 #[tokio::test]
+async fn active_runs_count_queued_and_running_work_until_it_settles() {
+    // Arrange
+    let (worker, repository, mut calls) = fixture(1);
+    assert_eq!(worker.active_runs(), 0);
+    let first = submit(worker.clone());
+    let call = calls.recv().await.expect("active runtime");
+    let second = submit(worker.clone());
+    while repository.runs.lock().expect("runs").len() < 2 {
+        tokio::task::yield_now().await;
+    }
+
+    // Act
+    let while_running = worker.active_runs();
+    call.result.send(Ok(result())).expect("first result");
+    first.await.expect("first").expect("first run");
+    calls
+        .recv()
+        .await
+        .expect("queued runtime")
+        .result
+        .send(Ok(result()))
+        .expect("second result");
+    second.await.expect("second").expect("second run");
+    while worker.active_runs() > 0 {
+        tokio::task::yield_now().await;
+    }
+
+    // Assert
+    assert_eq!(while_running, 2);
+    assert_eq!(worker.active_runs(), 0);
+}
+
+#[tokio::test]
 async fn shutdown_cancels_active_and_queued_work_and_closes_admission() {
     // Arrange
     let (worker, repository, mut calls) = fixture(1);

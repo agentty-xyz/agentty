@@ -12,13 +12,13 @@ use crate::domain::session::{Session, Status};
 use crate::domain::session_order::ArchiveAction;
 use crate::presentation::app_mode::{AppMode, ConfirmationIntent, HelpContext};
 use crate::presentation::help_action::{
-    HelpAction, archive_action, platform_actions, project_list_actions, session_list_actions,
-    settings_actions,
+    HelpAction, archive_action, insert_restart_action, platform_actions, project_list_actions,
+    session_list_actions, settings_actions,
 };
 use crate::presentation::platform::PlatformTabView;
 use crate::presentation::setting::{SettingsAction, SettingsInput, SettingsPresentationState};
 use crate::runtime::mode::confirmation::DEFAULT_OPTION_INDEX;
-use crate::runtime::mode::{input_key, platform};
+use crate::runtime::mode::{input_key, platform, restart};
 use crate::runtime::{EventResult, key_handler};
 
 /// Handles key input while the app is in list mode.
@@ -29,7 +29,7 @@ use crate::runtime::{EventResult, key_handler};
 /// `c` opens a cancel confirmation overlay for running sessions, review
 /// sessions, sessions waiting on questions and unstarted draft sessions, `r`
 /// asks to sync every running or review-ready session of the active project,
-/// and `Tab`
+/// `R` asks to restart into an installed update on every tab, and `Tab`
 /// cycles tabs forward while `Shift+Tab` cycles backward. On the `Platform`
 /// tab, `Enter` runs the sign-in state's main action, and keys no other arm
 /// takes go to the tab's own handler.
@@ -127,10 +127,9 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
                 app.mode = mode;
             }
         }
+        KeyCode::Char('R') => restart::open(app).await,
         KeyCode::Char(character) if character.eq_ignore_ascii_case(&'s') => start_sync(app).await,
-        KeyCode::Char('?') => {
-            open_list_help_overlay(app);
-        }
+        KeyCode::Char('?') => open_list_help_overlay(app),
         _ if app.tabs.current() == Tab::Platform => platform::handle(app, key).await,
         _ => {}
     }
@@ -339,8 +338,19 @@ fn open_list_help_overlay(app: &mut App) {
     };
 }
 
-/// Projects current list-mode action availability into keybinding entries.
+/// Projects current list-mode action availability into keybinding entries,
+/// with the restart action while an installed update offers one.
 fn list_keybindings(app: &App) -> Vec<HelpAction> {
+    let mut actions = tab_keybindings(app);
+    if app.restart_offer_version().is_some() {
+        insert_restart_action(&mut actions);
+    }
+
+    actions
+}
+
+/// Projects the current tab's list-mode actions into keybinding entries.
+fn tab_keybindings(app: &App) -> Vec<HelpAction> {
     if app.tabs.current() == Tab::Projects {
         return project_list_actions();
     }

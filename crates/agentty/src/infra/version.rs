@@ -769,6 +769,35 @@ async fn run_shell_update_with_runner(
     output.successful_stdout("sh")
 }
 
+/// Returns the version tag (`vX.Y.Z`) that `executable --version` reports,
+/// or `None` when it cannot run or reports no version.
+///
+/// This tells whether the binary on disk was replaced since this process
+/// started, without any network lookup.
+pub(crate) async fn installed_version_tag(executable: &Path) -> Option<String> {
+    installed_version_tag_with_runner(executable, &RealVersionCommandRunner).await
+}
+
+/// Runs the installed-version probe through an injected command boundary.
+async fn installed_version_tag_with_runner(
+    executable: &Path,
+    command_runner: &dyn VersionCommandRunner,
+) -> Option<String> {
+    let output = command_runner
+        .run_command(
+            executable.to_str()?,
+            vec!["--version".to_string()],
+            Vec::new(),
+            VERSION_LOOKUP_COMMAND_TIMEOUT,
+        )
+        .await
+        .ok()?;
+    let stdout = output.successful_stdout("agentty").ok()?;
+    let version = parse_version(stdout.split_whitespace().last()?)?;
+
+    Some(version_tag(&version))
+}
+
 #[derive(Debug, Deserialize)]
 struct NpmRegistryLatestResponse {
     version: String,

@@ -4,6 +4,9 @@
 #[path = "version_test/installation_test.rs"]
 mod installation;
 
+#[path = "version_test/installed_version_test.rs"]
+mod installed_version;
+
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::PermissionsExt;

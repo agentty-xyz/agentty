@@ -32,7 +32,7 @@ use crate::sandbox::SandboxUnavailableReason;
 fn native_executor_states_identity_enforcement_and_platform_cleanup_scope() {
     // Arrange
     let native = Native {
-        configuration: process().configuration,
+        configuration: process().configuration.clone(),
     };
 
     // Act / Assert
@@ -515,6 +515,42 @@ async fn unavailable_launcher_never_creates_a_child() {
     assert_eq!(process.start().await, Err(ExecutionError::Setup));
     assert!(process.child.is_none());
     process.cleanup().await.expect("cleanup without child");
+}
+
+#[tokio::test]
+async fn dropping_a_started_process_kills_the_launcher_group() {
+    // Arrange
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "/bin/sleep 300 >/dev/null 2>&1 & echo $!; wait"])
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("child");
+    let mut line = String::new();
+    tokio::io::AsyncBufReadExt::read_line(
+        &mut BufReader::new(child.stdout.take().expect("stdout")),
+        &mut line,
+    )
+    .await
+    .expect("descendant pid");
+    let descendant = rustix::process::Pid::from_raw(line.trim().parse().expect("numeric pid"))
+        .expect("nonzero pid");
+    let mut process = process();
+    process.child = Some(child);
+    assert_eq!(rustix::process::test_kill_process(descendant), Ok(()));
+
+    // Act
+    drop(process);
+
+    // Assert
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while rustix::process::test_kill_process(descendant) != Err(rustix::io::Errno::SRCH) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "dropping the process must kill the launcher group"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 struct FailingInspection {
@@ -1145,7 +1181,7 @@ async fn inspection_failure_between_observations_never_grants_access() {
 fn unqualified_platform_cannot_bind_native_resources() {
     // Arrange
     let backend = Native {
-        configuration: process().configuration,
+        configuration: process().configuration.clone(),
     };
 
     // Act / Assert

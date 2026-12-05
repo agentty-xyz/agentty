@@ -112,9 +112,15 @@ impl StatusBar {
                 format!("Updating to {version}..."),
                 style::palette::accent(),
             )),
-            Some(UpdateStatus::Complete { version }) => Some((
+            Some(
+                UpdateStatus::Complete { version } | UpdateStatus::RestartManually { version },
+            ) => Some((
                 format!("Updated to {version} — restart to use new version"),
                 style::palette::success(),
+            )),
+            Some(UpdateStatus::NpxRun { version }) => Some((
+                format!("{version} available — run the npx command again to use it"),
+                style::palette::warning(),
             )),
             Some(UpdateStatus::Failed { .. }) | None => None,
         }

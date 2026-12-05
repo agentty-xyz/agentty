@@ -26,6 +26,9 @@ pub(crate) mod install_receipt;
 /// Agentty Platform HTTP boundary: device sign-in, account discovery, and
 /// instance registration.
 pub mod platform;
+/// Restart boundary that replaces the running process with the installed
+/// binary.
+pub mod process_restart;
 /// Startup project-discovery boundary for home-directory repository scans.
 pub mod project_discovery;
 /// Remote-control server and paired-device persistence boundary.

@@ -458,6 +458,8 @@ pub enum ConfirmationIntent {
     OrchestratorCancel,
     /// Confirms regenerating the focused review for the active view session.
     RegenerateReview,
+    /// Confirms restarting Agentty into the installed update.
+    Restart,
     /// Confirms syncing every active-project session that admits session
     /// sync.
     SyncAllSessions,

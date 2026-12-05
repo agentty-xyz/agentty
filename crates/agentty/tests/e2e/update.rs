@@ -41,6 +41,11 @@ if [ "$1" = "root" ] && [ "$2" = "--global" ]; then
 fi
 if [ "$1" = "i" ] && [ "$2" = "-g" ] && [ "$3" = "agentty@latest" ]; then
   sleep 4
+  # Put the new version at the launch path, as installers do, once.
+  replacement="$AGENTTY_E2E_RESTART_BINARY.new"
+  if [ -n "$AGENTTY_E2E_RESTART_BINARY" ] && [ -f "$replacement" ]; then
+    mv "$replacement" "$AGENTTY_E2E_RESTART_BINARY"
+  fi
   exit 0
 fi
 exit 1
@@ -123,6 +128,84 @@ async fn test_periodic_auto_update() -> E2eResult {
                         "Updating to v999.0.0...",
                         &updating_region,
                     );
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Verify that an installed update offers `R` to restart, asks first, and
+/// replaces the process: the restarted app runs its startup update check
+/// again, which the finished process never repeats.
+///
+/// The npm stub's install renames a script over the launch path, which
+/// reports v999.0.0 and runs the built binary, so the restart is offered
+/// only because the new binary reports the new version.
+#[tokio::test]
+async fn test_restart_into_installed_update() -> E2eResult {
+    // Arrange
+    let binary_directory = tempfile::tempdir()?;
+    let binary = binary_directory.path().join("agentty");
+    symlink(cargo_bin("agentty"), &binary)?;
+    // The "new version" reports v999.0.0 and otherwise runs the built
+    // binary, which the restarted process then runs from its own path.
+    let replacement = binary_directory.path().join("agentty.new");
+    std::fs::write(
+        &replacement,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'agentty 999.0.0'; exit 0; fi\nexec \
+             '{}' \"$@\"\n",
+            cargo_bin("agentty").display()
+        ),
+    )?;
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700))?;
+
+    // Act, Assert
+    FeatureTest::new("restart_into_installed_update")
+        .with_git()
+        .binary(binary.clone())
+        .setup(|env| Box::pin(async move { setup_periodic_agentty_update(env).await }))
+        .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .env("AGENTTY_E2E_RESTART_BINARY", binary.display().to_string())
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Updated to v999.0.0", 15000)
+                    .press_key("?")
+                    .wait_for_text("Restart into new version", 5000)
+                    .capture_labeled("help", "Help lists the restart key")
+                    .press_key("q")
+                    .wait_for_stable_frame(300, 3000)
+                    .write_text("R")
+                    .wait_for_text("Confirm Restart", 5000)
+                    .capture_labeled("confirm", "Restart asks first")
+                    .press_key("y")
+                    .wait_for_text("Updating to v999.0.0...", 15000)
+                    .capture_labeled("restarted", "Restarted process checks for updates")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, "Updating to v999.0.0...", &full);
+                    // The same project and tab reopen after the restart.
+                    assertion::assert_text_in_region(frame, "No sessions. Press 'a'", &full);
+                    assertion::assert_text_in_region(frame, "~/test-project", &full);
+                    for (label, text) in [
+                        ("help", "Restart into new version"),
+                        ("confirm", "Restart into v999.0.0?"),
+                    ] {
+                        let capture = report
+                            .captures
+                            .iter()
+                            .find(|capture| capture.label == label)
+                            .expect("missing restart capture");
+                        let captured_frame = common::frame_from_capture(capture);
+                        let region = Region::full(captured_frame.cols(), captured_frame.rows());
+                        assertion::assert_text_in_region(&captured_frame, text, &region);
+                    }
                 })
             },
         )
