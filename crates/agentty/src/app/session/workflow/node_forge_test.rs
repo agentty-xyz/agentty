@@ -69,6 +69,7 @@ async fn a_pushed_branch_without_a_pull_request_opens_a_draft_with_host_text_and
             Call::Find | Call::Read(_) => None,
         })
         .expect("a create");
+    assert!(input.for_graph_node, "a node's draft is marked as a node's");
     assert_eq!(
         (
             input.title.as_str(),
@@ -320,6 +321,39 @@ async fn a_forge_that_asks_for_sign_in_stores_that_and_opens_nothing() {
     assert_eq!(
         latest(&fixture, &api).await.problem,
         Some(NodePublishProblem::SignInNeeded.wording("origin"))
+    );
+    assert_eq!(calls.taken(), [Call::Find]);
+}
+
+#[tokio::test]
+async fn a_forge_older_than_node_calls_were_checked_against_is_the_problem_and_opens_nothing() {
+    // Arrange
+    let calls = Calls::default();
+    let (fixture, api) = one_worktree(scripted(
+        Script {
+            lookups: vec![Err(ReviewRequestError::UnsupportedVersion {
+                forge_kind: ForgeKind::GitLab,
+                component: ag_forge::ForgeComponent::Cli,
+                found: Some("1.100.0".into()),
+                needed: "1.133.0".into(),
+            })],
+            ..Script::default()
+        },
+        &calls,
+    ))
+    .await;
+
+    // Act
+    let found = api_status(&fixture, &api).await;
+
+    // Assert
+    assert_eq!(
+        found,
+        NodePublishStatus::Problem(NodePublishProblem::ForgeVersion)
+    );
+    assert_eq!(
+        latest(&fixture, &api).await.problem,
+        Some(NodePublishProblem::ForgeVersion.wording("origin"))
     );
     assert_eq!(calls.taken(), [Call::Find]);
 }

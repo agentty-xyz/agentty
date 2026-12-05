@@ -826,6 +826,12 @@ remote from the session's folder, so once the session has merged or been cancele
 that folder is gone, the row stays but `v` says it cannot read the remote. A node whose
 worktree Agentty has not decided to publish shows no row.
 
+Nodes publish to GitHub and GitLab remotes alike. On GitLab, each node's branch gets a
+draft merge request that keeps its source branch when it merges, whatever the project's
+setting, so the merge requests built on it keep their base; see
+[Forge Authentication](@/docs/usage/forge-authentication.md#usage-forge-authentication-gitlab-nodes)
+for the token and versions it needs.
+
 <a id="usage-node-pull-request-fixers"></a> When the checks of a node's pull request
 fail on the commit Agentty pushed, Agentty adds a fixer node under it, such as
 `fix-1a2b3c4d-1-1`, which works in the same worktree once the node is done. Its changes

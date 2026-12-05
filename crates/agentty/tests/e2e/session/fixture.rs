@@ -296,25 +296,55 @@ if [ -n "$(ls -A)" ] || [ "$GIT_DIR" != "$directory/.no-repository" ] \
   || [ "$GIT_CEILING_DIRECTORIES" != "$scratch" ]; then
   echo "forge CLI environment is not neutral" >&2
   exit 1
-fi
-if [ "$GH_HOST" != "github.com" ]; then
+fi"#;
+
+/// The host check of a `gh` stand-in: the remote's host, whatever `GH_HOST`
+/// the scenario's environment holds.
+const GH_HOST_GUARD: &str = r#"if [ "$GH_HOST" != "github.com" ]; then
   echo "forge CLI was not pinned to the remote's host: $GH_HOST" >&2
   exit 1
 fi"#;
 
+/// The host check of a `glab` stand-in for the host `gitlab.com`, whatever
+/// `GITLAB_HOST` the scenario's environment holds.
+const GITLAB_HOST_GUARD: &str = r#"if [ "$GITLAB_HOST" != "gitlab.com" ]; then
+  echo "forge CLI was not pinned to the remote's host: $GITLAB_HOST" >&2
+  exit 1
+fi"#;
+
 /// Writes `script`, a `#!/bin/sh` forge CLI stand-in, to `path` with
-/// [`FORGE_NEUTRAL_ENVIRONMENT_GUARD`] after its first line.
+/// [`FORGE_NEUTRAL_ENVIRONMENT_GUARD`] and [`GH_HOST_GUARD`] after its first
+/// line.
 pub(super) fn write_forge_stand_in(
     path: &Path,
     script: impl AsRef<str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let script = script.as_ref();
+    write_guarded_stand_in(path, script.as_ref(), GH_HOST_GUARD)
+}
+
+/// Writes `script`, a `#!/bin/sh` `glab` stand-in, to `path` with
+/// [`FORGE_NEUTRAL_ENVIRONMENT_GUARD`] and [`GITLAB_HOST_GUARD`] after its
+/// first line.
+pub(super) fn write_glab_stand_in(
+    path: &Path,
+    script: impl AsRef<str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_guarded_stand_in(path, script.as_ref(), GITLAB_HOST_GUARD)
+}
+
+/// Writes `script` to `path` with the neutral-environment guard and
+/// `host_guard` after its first line.
+fn write_guarded_stand_in(
+    path: &Path,
+    script: &str,
+    host_guard: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (shebang, body) = script
         .split_once('\n')
         .ok_or("a stand-in script has a first line")?;
     std::fs::write(
         path,
-        format!("{shebang}\n{FORGE_NEUTRAL_ENVIRONMENT_GUARD}\n{body}"),
+        format!("{shebang}\n{FORGE_NEUTRAL_ENVIRONMENT_GUARD}\n{host_guard}\n{body}"),
     )?;
 
     Ok(())

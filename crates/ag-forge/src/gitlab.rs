@@ -232,27 +232,32 @@ impl GitLabReviewRequestAdapter {
     /// GitLab merge requests default to draft so session-published review
     /// requests do not appear ready for merge before the user chooses to
     /// mark them ready.
+    ///
+    /// A graph node's merge request keeps its source branch when it merges,
+    /// whatever the project's setting, because other nodes' merge requests
+    /// may still be built on that branch.
     fn create_command(remote: &ForgeRemote, input: &CreateReviewRequestInput) -> ForgeCommand {
-        Self::gitlab_command(
-            remote,
-            "glab",
-            vec![
-                "mr".to_string(),
-                "create".to_string(),
-                "--repo".to_string(),
-                remote.web_url.clone(),
-                "--draft".to_string(),
-                "--source-branch".to_string(),
-                input.source_branch.clone(),
-                "--target-branch".to_string(),
-                input.target_branch.clone(),
-                "--title".to_string(),
-                input.title.clone(),
-                "--description".to_string(),
-                input.body.clone().unwrap_or_default(),
-                "--yes".to_string(),
-            ],
-        )
+        let mut arguments = vec![
+            "mr".to_string(),
+            "create".to_string(),
+            "--repo".to_string(),
+            remote.web_url.clone(),
+            "--draft".to_string(),
+            "--source-branch".to_string(),
+            input.source_branch.clone(),
+            "--target-branch".to_string(),
+            input.target_branch.clone(),
+            "--title".to_string(),
+            input.title.clone(),
+            "--description".to_string(),
+            input.body.clone().unwrap_or_default(),
+            "--yes".to_string(),
+        ];
+        if input.for_graph_node {
+            arguments.push("--remove-source-branch=false".to_string());
+        }
+
+        Self::gitlab_command(remote, "glab", arguments)
     }
 
     /// Parses one merge-request display id from `glab mr create` stdout.
