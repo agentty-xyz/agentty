@@ -34,6 +34,9 @@
     "mise",
   ],
   "pre-commit": { enabled: true },
+  // Security fixes arrive outside the weekly schedule and the release age: Renovate
+  // reads the repository's Dependabot alerts, which must stay enabled.
+  vulnerabilityAlerts: { enabled: true },
   packageRules: [
     {
       description: "Runner images are not updated",
