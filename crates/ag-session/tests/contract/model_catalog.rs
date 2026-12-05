@@ -35,6 +35,7 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
         (
             AgentKind::Codex,
             vec![
+                "gpt-6.2-sol",
                 "gpt-6-astra",
                 "gpt-6.1-sol",
                 "gpt-6-luna",
@@ -56,6 +57,8 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
                 "qwen3.7-flash",
                 "chatgpt/gpt-6.1-sol",
                 "chatgpt/gpt-6.1-terra",
+                "chatgpt/gpt-6.2-sol",
+                "chatgpt/gpt-6.2-astra",
                 "chatgpt/gpt-6-astra",
                 "chatgpt/gpt-6-sol",
                 "chatgpt/gpt-6-luna",
@@ -63,6 +66,8 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
                 "chatgpt/gpt-5.6-terra",
                 "chatgpt/gpt-5.6-luna",
                 "gpt-6.1-sol",
+                "gpt-6.2-sol",
+                "gpt-6.2-astra",
                 "gpt-6-astra",
                 "gpt-6-luna",
                 "gpt-5.6-terra",

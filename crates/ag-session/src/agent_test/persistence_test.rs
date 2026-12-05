@@ -280,3 +280,48 @@ fn test_legacy_missing_and_invalid_agent_values_have_deterministic_fallbacks() {
         );
     }
 }
+
+#[test]
+/// Round-trips GPT-6.2 selections through their stored agent and model
+/// values, and keeps a stored GPT-6.1 Sol selection on GPT-6.1 Sol.
+fn test_gpt_6_2_selections_round_trip_through_persisted_values() {
+    // Arrange
+    let selections = [
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Sol),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gpt62Sol),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gpt62Astra),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ChatGptGpt62Sol),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ChatGptGpt62Astra),
+    ];
+
+    // Act
+    let restored = selections.map(|selection| {
+        parse_persisted_session_agent_model(
+            Some(selection.kind().to_string().as_str()),
+            selection.model().as_str(),
+        )
+    });
+    let legacy_sol = parse_persisted_session_agent_model(None, "gpt-6.2-sol");
+    let legacy_astra = parse_persisted_session_agent_model(None, "gpt-6.2-astra");
+    let stored_previous = parse_persisted_session_agent_model(Some("codex"), "gpt-6.1-sol");
+    let codex_astra = parse_persisted_session_agent_model(Some("codex"), "gpt-6.2-astra");
+
+    // Assert
+    assert_eq!(restored, selections);
+    assert_eq!(
+        legacy_sol,
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Sol)
+    );
+    assert_eq!(
+        legacy_astra,
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gpt62Astra)
+    );
+    assert_eq!(
+        stored_previous,
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt61Sol)
+    );
+    assert_eq!(
+        codex_astra,
+        AgentSelection::new(AgentKind::Codex, AgentKind::Codex.default_model())
+    );
+}

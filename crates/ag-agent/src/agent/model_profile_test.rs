@@ -8,14 +8,18 @@ use serde_json::json;
 use crate::agent::model_profile::declared;
 
 /// Harness models whose profiles the harness catalog declares itself: the
-/// Kimi, Muse, Qwen flash, ChatGPT-plan, and Claude models.
-const CATALOG_PROFILED: [AgentModel; 18] = [
+/// Kimi, Muse, Qwen flash, ChatGPT-plan, Claude, and harness-only `OpenAI`
+/// models.
+const CATALOG_PROFILED: [AgentModel; 21] = [
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
     AgentModel::KimiK3,
     AgentModel::KimiK26,
     AgentModel::Qwen38Flash,
     AgentModel::Qwen37Flash,
+    AgentModel::Gpt62Astra,
+    AgentModel::ChatGptGpt62Sol,
+    AgentModel::ChatGptGpt62Astra,
     AgentModel::ChatGptGpt61Sol,
     AgentModel::ChatGptGpt61Terra,
     AgentModel::ChatGptGpt6Astra,

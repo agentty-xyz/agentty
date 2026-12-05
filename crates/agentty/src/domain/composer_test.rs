@@ -818,6 +818,7 @@ fn test_model_stage_suggestion_list_prefers_available_session_agent_when_unset()
     assert_eq!(
         labels,
         vec![
+            "gpt-6.2-sol".to_string(),
             "gpt-6-astra".to_string(),
             model_fixture::CODEX_MODEL_ID.to_string(),
             "gpt-6-luna".to_string(),
