@@ -22,7 +22,7 @@ jobs:
       CARGO_UNSTABLE_TRIM_PATHS: "true"
       TRUNK_API_TOKEN_AVAILABLE: ${{ secrets.TRUNK_API_TOKEN != '' }}
     container:
-      image: ghcr.io/agentty-xyz/agentty-e2e@sha256:a72f0ec28f53b2746b3b3cd224aaa1e511e555c6a1b5c2bbdfa21e79538e55f4
+      image: ghcr.io/agentty-xyz/agentty-e2e@sha256:34a5ea6a890603f4c272c380ccf554d289a89933e727288cf8e019445786d128
       # GitHub requires the default root user to access `GITHUB_WORKSPACE`.
       # Local recording still uses the image's unprivileged default user.
       options: --platform linux/amd64 --user 0
@@ -64,7 +64,7 @@ jobs:
           phase: prepare
           suite: e2e-test-results
           exact-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
-          container: ghcr.io/agentty-xyz/agentty-e2e@sha256:a72f0ec28f53b2746b3b3cd224aaa1e511e555c6a1b5c2bbdfa21e79538e55f4
+          container: ghcr.io/agentty-xyz/agentty-e2e@sha256:34a5ea6a890603f4c272c380ccf554d289a89933e727288cf8e019445786d128
 
       - name: Run end-to-end feature suite
         id: e2e-tests
