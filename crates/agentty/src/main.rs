@@ -23,11 +23,16 @@ use agentty::infra::db::{
 };
 use agentty::infra::home::agentty_home;
 use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
+use agentty::infra::process_restart::{Exit, RestartCommand};
 use agentty::runtime::auth::{self, LoginRequest};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Args, Parser, Subcommand};
+
+/// Longest wait for connections still in use when the database closes at
+/// exit.
+const DATABASE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Command-line options for launching Agentty.
 #[derive(Debug, Parser)]
@@ -251,36 +256,45 @@ impl RunArgs {
 /// Runs the native sandbox helper when a Harness turn started this
 /// executable as one, before any runtime or thread exists; otherwise runs
 /// the `agentty` application.
+///
+/// The command a restart runs is resolved first, at launch. A confirmed
+/// restart replaces the process only after `application` returns, when its
+/// async runtime, and every task and agent process group it owned, is gone.
 fn main() -> ExitCode {
-    ag_worker::dispatch_sandbox_helper().unwrap_or_else(application)
+    ag_worker::dispatch_sandbox_helper().unwrap_or_else(|| {
+        let restart_command = RestartCommand::capture();
+
+        application().finish(&restart_command)
+    })
 }
 
 /// Runs the `agentty` application runtime using the configured workspace and
 /// database.
 #[tokio::main]
-async fn application() -> ExitCode {
+async fn application() -> Exit {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
     let result = match &cli.command {
         Some(Command::Auth(auth)) => match &auth.command {
             AuthCommand::Login(args) => run_login(args, &cli.platform_url).await,
             AuthCommand::Logout => run_logout(&cli.platform_url).await,
-        },
-        Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli).await,
-        Some(Command::Itself(args)) => match args.command {
-            ItselfCommand::Update => Ok(ExitCode::from(
-                self_update::update(&mut io::stdout(), &mut io::stderr()).await,
-            )),
-        },
-        None => run(cli, agentty::runtime::run)
+        }
+        .map(Exit::Code),
+        Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli)
             .await
-            .and(Ok(ExitCode::SUCCESS)),
+            .map(Exit::Code),
+        Some(Command::Itself(args)) => match args.command {
+            ItselfCommand::Update => Ok(Exit::Code(ExitCode::from(
+                self_update::update(&mut io::stdout(), &mut io::stderr()).await,
+            ))),
+        },
+        None => run(cli, agentty::runtime::run).await,
     };
 
     result.unwrap_or_else(|error| {
         let _ = writeln!(io::stderr().lock(), "{error}");
 
-        ExitCode::FAILURE
+        Exit::Code(ExitCode::FAILURE)
     })
 }
 
@@ -486,6 +500,7 @@ async fn run_application<Output>(
         instance_lock: _instance_lock,
         working_dir,
     } = Launch::open(cli.headless_project()).await?;
+    let database = db.clone();
     // Debug builds, including tests, never report to the public project.
     let reports_to_posthog = cfg!(not(debug_assertions)) && !cli.disable_telemetry;
     let installation_id = if reports_to_posthog || cli.otlp_endpoint.is_some() {
@@ -545,6 +560,10 @@ async fn run_application<Output>(
         analytics.as_ref(),
     )
     .await;
+    // The application has stopped its workers: close the database while the
+    // instance lock is still held, so its log is flushed before the next
+    // launch, including a restart, opens it.
+    let _ = tokio::time::timeout(DATABASE_CLOSE_TIMEOUT, database.pool().close()).await;
     // A headless run ends right after its last answer, and the terminal
     // right after the user quits: keep the exchanges recorded until then.
     ag_worker::flush_exchange_recordings().await;

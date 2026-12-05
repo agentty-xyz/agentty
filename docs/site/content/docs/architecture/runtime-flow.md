@@ -693,8 +693,11 @@ Utility runs carry purpose, session or project ownership, and inherited cancella
 Nested utilities run directly under worker supervision instead of queueing behind the
 session command that awaits them. Session deletion waits for utilities before removing
 resources. Application shutdown gives workers, setup, cleanup, and telemetry flushing
-one shared five-second grace period; unfinished records remain for startup recovery. See
-[Run Worker](@/docs/core-components/execution-components/run-worker.md).
+one shared five-second grace period; unfinished records remain for startup recovery. A
+restart into an installed update runs the same shutdown, then closes the database,
+restores the terminal, and releases the instance lock; the process is replaced only
+after the async runtime is gone, so every task's guards have stopped their agent process
+groups. See [Run Worker](@/docs/core-components/execution-components/run-worker.md).
 
 ## Execution Traces
 

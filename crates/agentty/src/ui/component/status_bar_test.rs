@@ -250,6 +250,24 @@ fn test_status_bar_render_shows_update_complete() {
 }
 
 #[test]
+fn test_status_bar_render_asks_npx_runs_to_run_again() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .latest_available_version(Some("v0.1.13".to_string()))
+        .update_status(Some(UpdateStatus::NpxRun {
+            version: "v0.1.13".to_string(),
+        }));
+
+    // Act
+    let terminal = rendered_status_bar(&status_bar, 100);
+
+    // Assert
+    let text = buffer_text(&terminal);
+    assert!(text.contains("v0.1.13 available — run the npx command again to use it"));
+    assert!(!text.contains("rerun your original install command"));
+}
+
+#[test]
 fn test_status_bar_render_shows_manual_hint_on_update_failure() {
     // Arrange
     let backend = ratatui::backend::TestBackend::new(80, 1);

@@ -33,6 +33,7 @@ use crate::domain::file_entry::FileEntry;
 use crate::domain::session::SessionId;
 use crate::infra::clipboard_image::{self, ClipboardImageClient};
 use crate::infra::fs::FsClient;
+use crate::infra::process_restart::RestartCommand;
 use crate::infra::review_deadline::ReviewDeadlineClient;
 use crate::infra::{file_index, version};
 
@@ -81,6 +82,10 @@ pub(crate) trait VersionTaskRunner: Send + Sync {
     /// original installer and reports what happened. An `npx` run installs
     /// nothing and reports [`version::UpdateOutcome::AlwaysLatest`].
     async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError>;
+
+    /// Returns the version tag the Agentty binary on disk reports, which
+    /// differs from the running version once an update replaced it.
+    async fn installed_version_tag(&self) -> Option<String>;
 }
 
 /// Spacing of automatic update attempts that keep failing.
@@ -166,6 +171,13 @@ impl VersionTaskRunner for RealVersionTaskRunner {
 
     async fn run_update(&self) -> Result<version::UpdateOutcome, version::VersionError> {
         version::run_update().await
+    }
+
+    /// Probes the executable a restart would run. Agentty never changes its
+    /// working directory or `PATH`, so resolving the launch here names the
+    /// same file as resolving it at startup.
+    async fn installed_version_tag(&self) -> Option<String> {
+        version::installed_version_tag(RestartCommand::capture().executable()).await
     }
 }
 
@@ -580,10 +592,12 @@ impl TaskService {
     /// [`UpdateBackoff`]); a newer release is attempted at its next check.
     ///
     /// The task emits [`AppEvent::VersionAvailabilityUpdated`] with
-    /// `Some("vX.Y.Z")` only when a newer version is detected. When
+    /// `Some("vX.Y.Z")` only when a newer version is detected. A newer
+    /// version first probes the binary on disk: when another command already
+    /// installed it, the task emits `Complete` and installs nothing. When
     /// `auto_update` is `true` and a newer version exists, the task
     /// subsequently emits [`AppEvent::UpdateStatusChanged`] with
-    /// `InProgress`, then `Complete` or `Failed` depending on the
+    /// `InProgress`, then `Complete`, `NpxRun`, or `Failed` depending on the
     /// install outcome.
     ///
     /// The injected runner controls external lookups and updates; unit tests
@@ -649,11 +663,23 @@ impl TaskService {
                     break;
                 }
 
-                if let Some(newer_version) = newer_version
-                    && auto_update
-                    && completed_update_version.as_deref() != Some(newer_version.as_str())
-                    && update_backoff.may_attempt(&newer_version, tick_instant)
+                let Some(newer_version) = newer_version.filter(|newer_version| {
+                    completed_update_version.as_deref() != Some(newer_version.as_str())
+                }) else {
+                    continue;
+                };
+                if Self::report_replaced_binary(
+                    &app_event_tx,
+                    &newer_version,
+                    version_task_runner.as_ref(),
+                )
+                .await
                 {
+                    completed_update_version = Some(newer_version);
+
+                    continue;
+                }
+                if auto_update && update_backoff.may_attempt(&newer_version, tick_instant) {
                     let update_completed = Self::run_background_update(
                         &app_event_tx,
                         &newer_version,
@@ -670,8 +696,47 @@ impl TaskService {
         })
     }
 
+    /// Reports a binary on disk newer than this process, which another
+    /// command, such as `agentty self update` or the user's package manager,
+    /// installed since launch, as a completed update a restart runs.
+    ///
+    /// Returns whether that binary is already at least `newer_version`, so
+    /// no install is needed. The probe runs the local binary only.
+    async fn report_replaced_binary(
+        app_event_tx: &mpsc::UnboundedSender<AppEvent>,
+        newer_version: &str,
+        version_task_runner: &dyn VersionTaskRunner,
+    ) -> bool {
+        let Some(installed_version) =
+            version_task_runner
+                .installed_version_tag()
+                .await
+                .filter(|installed_version| {
+                    version::is_newer_than_current_version(
+                        env!("CARGO_PKG_VERSION"),
+                        installed_version,
+                    )
+                })
+        else {
+            return false;
+        };
+        let is_current = !version::is_newer_than_current_version(&installed_version, newer_version);
+
+        // Fire-and-forget: receiver may be dropped during shutdown.
+        let _ = app_event_tx.send(AppEvent::UpdateStatusChanged {
+            update_status: UpdateStatus::Complete {
+                version: installed_version,
+            },
+        });
+
+        is_current
+    }
+
     /// Runs the original installer in a bounded background task and emits
     /// update progress events.
+    ///
+    /// Returns whether the attempt settled the version: an install, or an
+    /// `npx` run, which installs nothing and has nothing to retry.
     async fn run_background_update(
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         newer_version: &str,
@@ -684,25 +749,18 @@ impl TaskService {
             },
         });
 
-        // An `npx` run installs nothing, so it keeps the manual update hint.
-        let update_completed = matches!(
-            version_task_runner.run_update().await,
-            Ok(version::UpdateOutcome::Installed)
-        );
-        let update_status = if update_completed {
-            UpdateStatus::Complete {
-                version: newer_version.to_string(),
-            }
-        } else {
-            UpdateStatus::Failed {
-                version: newer_version.to_string(),
-            }
+        let version = newer_version.to_string();
+        let update_status = match version_task_runner.run_update().await {
+            Ok(version::UpdateOutcome::Installed) => UpdateStatus::Complete { version },
+            Ok(version::UpdateOutcome::AlwaysLatest) => UpdateStatus::NpxRun { version },
+            Err(_) => UpdateStatus::Failed { version },
         };
+        let update_settled = !matches!(update_status, UpdateStatus::Failed { .. });
 
         // Fire-and-forget: receiver may be dropped during shutdown.
         let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
 
-        update_completed
+        update_settled
     }
 
     /// Requeues one failed focused-review persistence write after a bounded

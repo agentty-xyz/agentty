@@ -187,6 +187,7 @@ impl App {
             question_progress: std::collections::HashMap::new(),
             question_reconcile_reload_attempted: None,
             remote_control,
+            restart_requested: false,
             screen_browser: clients.browser_client,
             screen_clipboard: clients.terminal_clipboard,
             event_rx,

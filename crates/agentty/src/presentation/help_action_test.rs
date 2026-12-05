@@ -5,9 +5,9 @@ use ag_remote::RelayStatus;
 
 use super::{
     DiffReviewCommentHelp, HelpAction, PROMPT_IMAGE_PASTE_SHORTCUT_LABEL, ViewActionAvailability,
-    ViewHelpState, ViewSessionState, diff_actions, platform_actions, platform_tab_actions,
-    project_list_actions, session_list_actions, session_view_state, settings_actions, view_actions,
-    view_actions_with_review_request,
+    ViewHelpState, ViewSessionState, diff_actions, insert_restart_action, platform_actions,
+    platform_tab_actions, project_list_actions, session_list_actions, session_view_state,
+    settings_actions, view_actions, view_actions_with_review_request,
 };
 use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::domain::session::{
@@ -35,6 +35,27 @@ fn test_project_list_actions_include_explicit_registration_and_discovery() {
             .any(|action| action.key == "a" && action.popup_label == "Add project by path")
     );
     assert!(actions.iter().any(|action| action.key == "d"));
+}
+
+#[test]
+fn restart_action_follows_the_shared_list_actions_or_comes_first() {
+    // Arrange
+    let mut list_actions = settings_actions();
+    let mut other_actions = vec![HelpAction::new("help", "?", "Help")];
+
+    // Act
+    insert_restart_action(&mut list_actions);
+    insert_restart_action(&mut other_actions);
+
+    // Assert
+    let keys = list_actions
+        .iter()
+        .take(3)
+        .map(|action| action.key)
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["q", "s", "R"]);
+    assert_eq!(list_actions[2].popup_label, "Restart into new version");
+    assert_eq!(other_actions[0].key, "R");
 }
 
 #[test]

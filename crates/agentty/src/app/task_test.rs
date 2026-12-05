@@ -871,6 +871,9 @@ async fn spawn_version_check_task_with_no_update_emits_version_event() {
     version_task_runner
         .expect_latest_version_tag()
         .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .return_const(None);
     version_task_runner.expect_run_update().times(0);
 
     // Act
@@ -904,6 +907,10 @@ async fn version_check_task_does_not_repeat_successful_update() {
     version_task_runner
         .expect_latest_version_tag()
         .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(1)
+        .return_const(Some(env!("CARGO_PKG_VERSION").to_string()));
     version_task_runner
         .expect_run_update()
         .times(1)
@@ -948,6 +955,170 @@ async fn version_check_task_does_not_repeat_successful_update() {
             },
         ]
     );
+}
+
+/// Collects the next `count` events from a version-check task.
+async fn next_version_events(
+    app_event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+    count: usize,
+) -> Vec<AppEvent> {
+    let mut events = Vec::new();
+    for _ in 0..count {
+        events.push(
+            tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
+                .await
+                .expect("timed out waiting for a version-check event")
+                .expect("version-check task should emit an event"),
+        );
+    }
+
+    events
+}
+
+/// Returns the update-status event for `update_status`.
+fn update_status_event(update_status: UpdateStatus) -> AppEvent {
+    AppEvent::UpdateStatusChanged { update_status }
+}
+
+#[tokio::test]
+/// Ensures a binary another command already updated to the newest release
+/// is offered for restart without installing it again or probing again.
+async fn version_check_task_reports_binary_replaced_by_another_command() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(1)
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner.expect_run_update().times(0);
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        Duration::from_millis(10),
+        Arc::new(version_task_runner),
+    );
+    let events = next_version_events(&mut app_event_rx, 3).await;
+
+    // Assert
+    let available = AppEvent::VersionAvailabilityUpdated {
+        latest_available_version: Some("v999.0.0".to_string()),
+    };
+    assert_eq!(
+        events,
+        vec![
+            available.clone(),
+            update_status_event(UpdateStatus::Complete {
+                version: "v999.0.0".to_string(),
+            }),
+            available,
+        ]
+    );
+}
+
+#[tokio::test]
+/// Ensures a binary replaced by an older release than the newest is offered
+/// for restart and the newest release is still installed.
+async fn version_check_task_installs_past_an_older_replaced_binary() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(1)
+        .return_const(Some("v998.0.0".to_string()));
+    version_task_runner
+        .expect_run_update()
+        .times(1)
+        .returning(|| Ok(UpdateOutcome::Installed));
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        VERSION_CHECK_INTERVAL,
+        Arc::new(version_task_runner),
+    );
+    let events = next_version_events(&mut app_event_rx, 4).await;
+
+    // Assert
+    assert_eq!(
+        events[1..],
+        [
+            update_status_event(UpdateStatus::Complete {
+                version: "v998.0.0".to_string(),
+            }),
+            update_status_event(UpdateStatus::InProgress {
+                version: "v999.0.0".to_string(),
+            }),
+            update_status_event(UpdateStatus::Complete {
+                version: "v999.0.0".to_string(),
+            }),
+        ]
+    );
+}
+
+#[tokio::test]
+/// Ensures an `npx` run reports that running `npx` again fetches the newer
+/// release, and never retries an install that has nothing to do.
+async fn version_check_task_reports_npx_runs_once() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(1)
+        .return_const(None);
+    version_task_runner
+        .expect_run_update()
+        .times(1)
+        .returning(|| Ok(UpdateOutcome::AlwaysLatest));
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        Duration::from_millis(10),
+        Arc::new(version_task_runner),
+    );
+    let events = next_version_events(&mut app_event_rx, 4).await;
+
+    // Assert
+    assert_eq!(
+        events[2],
+        update_status_event(UpdateStatus::NpxRun {
+            version: "v999.0.0".to_string(),
+        })
+    );
+    assert!(matches!(
+        events[3],
+        AppEvent::VersionAvailabilityUpdated { .. }
+    ));
+}
+
+#[tokio::test]
+/// Ensures the real installed-version probe runs the executable a restart
+/// would run, which for a test binary reports no Agentty version.
+async fn real_version_task_runner_probes_the_launch_executable() {
+    // Arrange
+    let version_task_runner = RealVersionTaskRunner;
+
+    // Act
+    let installed_version = version_task_runner.installed_version_tag().await;
+
+    // Assert
+    assert_eq!(installed_version, None);
 }
 
 #[test]
@@ -1062,6 +1233,9 @@ fn failing_update_task(
     version_task_runner
         .expect_latest_version_tag()
         .returning(move || Some(lookup_version.lock().expect("version lock").clone()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .return_const(None);
     let update_attempts = Arc::clone(attempts);
     version_task_runner.expect_run_update().returning(move || {
         update_attempts.fetch_add(1, Ordering::SeqCst);
@@ -2016,17 +2190,24 @@ fn update_status_changed_event_roundtrips_all_variants() {
             version: "v1.0.0".to_string(),
         },
     };
+    let npx_run = AppEvent::UpdateStatusChanged {
+        update_status: UpdateStatus::NpxRun {
+            version: "v1.0.0".to_string(),
+        },
+    };
 
     // Assert
     assert_ne!(in_progress, complete);
     assert_ne!(complete, failed);
     assert_ne!(in_progress, failed);
+    assert_ne!(failed, npx_run);
 }
 
 /// Supplies an offline version boundary for deterministic app fixtures.
 pub(crate) fn mock_version_task_runner() -> Arc<dyn super::VersionTaskRunner> {
     let mut runner = super::MockVersionTaskRunner::new();
     runner.expect_latest_version_tag().returning(|| None);
+    runner.expect_installed_version_tag().returning(|| None);
 
     Arc::new(runner)
 }

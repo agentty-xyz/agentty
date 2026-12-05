@@ -131,6 +131,64 @@ async fn test_periodic_auto_update() -> E2eResult {
     Ok(())
 }
 
+/// Verify that an installed update offers `R` to restart, asks first, and
+/// replaces the process: the restarted app runs its startup update check
+/// again, which the finished process never repeats.
+///
+/// The npm stub's installer replaces nothing, so the restarted process runs
+/// the same binary; only the restart itself, not a new version, is visible.
+#[tokio::test]
+async fn test_restart_into_installed_update() -> E2eResult {
+    // Arrange, Act, Assert
+    FeatureTest::new("restart_into_installed_update")
+        .with_git()
+        .setup(|env| Box::pin(async move { setup_periodic_agentty_update(env).await }))
+        .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Updated to v999.0.0", 15000)
+                    .press_key("?")
+                    .wait_for_text("Restart into new version", 5000)
+                    .capture_labeled("help", "Help lists the restart key")
+                    .press_key("q")
+                    .wait_for_stable_frame(300, 3000)
+                    .write_text("R")
+                    .wait_for_text("Confirm Restart", 5000)
+                    .capture_labeled("confirm", "Restart asks first")
+                    .press_key("y")
+                    .wait_for_text("Updating to v999.0.0...", 15000)
+                    .capture_labeled("restarted", "Restarted process checks for updates")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, "Updating to v999.0.0...", &full);
+                    // The same project and tab reopen after the restart.
+                    assertion::assert_text_in_region(frame, "No sessions. Press 'a'", &full);
+                    assertion::assert_text_in_region(frame, "~/test-project", &full);
+                    for (label, text) in [
+                        ("help", "Restart into new version"),
+                        ("confirm", "Restart into v999.0.0?"),
+                    ] {
+                        let capture = report
+                            .captures
+                            .iter()
+                            .find(|capture| capture.label == label)
+                            .expect("missing restart capture");
+                        let captured_frame = common::frame_from_capture(capture);
+                        let region = Region::full(captured_frame.cols(), captured_frame.rows());
+                        assertion::assert_text_in_region(&captured_frame, text, &region);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// Installs the receipt and binary link of a shell install below the isolated
 /// home, plus a `curl` stub that serves an installer which succeeds only for
 /// the receipt's prefix with `PATH` changes disabled.

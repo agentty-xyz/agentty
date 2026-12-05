@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 
 use crate::app::{App, AppError, spawn};
 use crate::infra::clock::{self, Clock};
+use crate::infra::process_restart::Exit;
 use crate::runtime::latency::CycleTiming;
 use crate::runtime::screen_selection::ScreenAction;
 use crate::runtime::synchronized_writer::{FrameHold, SynchronizedWriter};
@@ -94,13 +95,18 @@ impl EventReaderTask {
     }
 }
 
-/// Runs the TUI event/render loop until the user exits.
+/// Runs the TUI event/render loop until the user exits, and returns how the
+/// process ends: [`Exit::Restart`] when the user confirmed a restart into the
+/// installed update.
+///
+/// Background work settles before this returns, and the terminal is
+/// restored when it returns.
 ///
 /// # Errors
 /// Returns [`AppError::TerminalSetup`] if the terminal cannot be prepared,
 /// or [`AppError::Terminal`] if rendering, event processing, or cleanup
 /// fails afterward.
-pub async fn run(app: &mut App) -> Result<(), AppError> {
+pub async fn run(app: &mut App) -> Result<Exit, AppError> {
     let terminal_guard = terminal::TerminalGuard::new();
     let frame_hold = FrameHold::default();
     let mut terminal = terminal::setup_terminal(&terminal_guard, frame_hold.clone())
@@ -122,7 +128,18 @@ pub async fn run(app: &mut App) -> Result<(), AppError> {
     run_result
         .and(reader_shutdown_result)
         .and(cursor_result)
-        .map_err(AppError::Terminal)
+        .map_err(AppError::Terminal)?;
+
+    Ok(exit_for(app))
+}
+
+/// Returns how the process ends after the loop of `app` stopped.
+fn exit_for(app: &App) -> Exit {
+    if app.is_restart_requested() {
+        Exit::Restart
+    } else {
+        Exit::SUCCESS
+    }
 }
 
 /// Runs the TUI event/render loop with an externally provided backend and
@@ -138,7 +155,7 @@ pub async fn run_with_backend<B: Backend>(
     app: &mut App,
     terminal: &mut Terminal<B>,
     event_rx: &mut mpsc::UnboundedReceiver<crossterm::event::Event>,
-) -> io::Result<()>
+) -> io::Result<Exit>
 where
     B::Error: std::error::Error + Send + Sync + 'static,
 {
@@ -147,8 +164,9 @@ where
 
     let run_result = run_main_loop(app, terminal, FrameHold::default(), event_rx, &mut tick).await;
     app.wait_for_background_cleanup_tasks().await;
+    run_result?;
 
-    run_result
+    Ok(exit_for(app))
 }
 
 /// Drives the main render/event loop until quit or error.

@@ -18,6 +18,7 @@ For session states and behavior, see [Workflow](@/docs/usage/workflow.md).
 | Key                 | Action                                               |
 | ------------------- | ---------------------------------------------------- |
 | `q`                 | Quit after confirmation                              |
+| `R`                 | Restart into an installed update after confirmation  |
 | `a`                 | Check hooks, then open the session creation selector |
 | `s`                 | Sync active project branch                           |
 | `r`                 | Sync all running and review-ready sessions           |
@@ -43,16 +44,17 @@ with running sessions. Use `j` / `k` to move, `Enter` to switch projects, and `E
 
 ## Project List
 
-| Key                 | Action                        |
-| ------------------- | ----------------------------- |
-| `q`                 | Quit after confirmation       |
-| `s`                 | Sync active project branch    |
-| `a`                 | Add project by path           |
-| `d`                 | Discover projects in a folder |
-| `Enter`             | Select active project         |
-| `j` / `k`           | Navigate projects             |
-| `Tab` / `Shift+Tab` | Switch to next / previous tab |
-| `?`                 | Help                          |
+| Key                 | Action                                              |
+| ------------------- | --------------------------------------------------- |
+| `q`                 | Quit after confirmation                             |
+| `R`                 | Restart into an installed update after confirmation |
+| `s`                 | Sync active project branch                          |
+| `a`                 | Add project by path                                 |
+| `d`                 | Discover projects in a folder                       |
+| `Enter`             | Select active project                               |
+| `j` / `k`           | Navigate projects                                   |
+| `Tab` / `Shift+Tab` | Switch to next / previous tab                       |
+| `?`                 | Help                                                |
 
 In path popups, `Enter` submits and `Esc` cancels. In discovery results, `j` / `k`
 navigate, `Space` selects a repository, `Enter` saves the selection, and `Esc` discards
@@ -64,19 +66,20 @@ and accented row text.
 
 ## Settings
 
-| Key                 | Action                                            |
-| ------------------- | ------------------------------------------------- |
-| `q`                 | Close an editor or selector first; otherwise quit |
-| `s`                 | Sync project                                      |
-| `j` / `k`           | Navigate rows or options                          |
-| `Enter`             | Open selection, advance a role picker, or save    |
-| `Esc`               | Close selection or cancel an edit                 |
-| `a`                 | Add a launch command                              |
-| `e`                 | Edit selected launch command                      |
-| `d`                 | Delete selected launch command                    |
-| `J` / `K`           | Move launch command down / up                     |
-| `Tab` / `Shift+Tab` | Next / previous tab                               |
-| `?`                 | Help                                              |
+| Key                 | Action                                              |
+| ------------------- | --------------------------------------------------- |
+| `q`                 | Close an editor or selector first; otherwise quit   |
+| `R`                 | Restart into an installed update after confirmation |
+| `s`                 | Sync project                                        |
+| `j` / `k`           | Navigate rows or options                            |
+| `Enter`             | Open selection, advance a role picker, or save      |
+| `Esc`               | Close selection or cancel an edit                   |
+| `a`                 | Add a launch command                                |
+| `e`                 | Edit selected launch command                        |
+| `d`                 | Delete selected launch command                      |
+| `J` / `K`           | Move launch command down / up                       |
+| `Tab` / `Shift+Tab` | Next / previous tab                                 |
+| `?`                 | Help                                                |
 
 <a id="usage-settings-options"></a> Role pickers ask for model, reasoning, and, for
 Claude or Codex, speed. See [Settings Scope](@/docs/usage/workflow.md#settings-scope).
@@ -89,6 +92,7 @@ See [Agentty Platform](@/docs/usage/platform.md) and
 | Key                 | Action                                                                  |
 | ------------------- | ----------------------------------------------------------------------- |
 | `q`                 | Quit after confirmation                                                 |
+| `R`                 | Restart into an installed update after confirmation                     |
 | `s`                 | Sync active project branch                                              |
 | `Enter`             | Sign in and connect, cancel a sign-in, check the account, or start/stop |
 | `o`                 | Open the sign-in page or the pairing link in this browser               |

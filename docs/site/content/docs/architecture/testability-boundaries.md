@@ -39,6 +39,7 @@ integration tests exercise supported APIs without exposing private implementatio
 | Browser pages and links        | `BrowserClient`                 |
 | Workspace agents               | `AgentCatalogClient`            |
 | Process sampling               | `ResourceClient`                |
+| Restart into an update         | `ProcessReplacer`               |
 | Trusted Cargo cache fetches    | `CargoCacheClient`              |
 | Remote-control relay link      | `RemoteControlLauncher`         |
 | Paired remote devices          | `DeviceStore`                   |

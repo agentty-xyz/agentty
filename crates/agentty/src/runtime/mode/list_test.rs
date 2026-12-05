@@ -1477,6 +1477,48 @@ async fn test_handle_question_mark_opens_settings_help_on_settings_tab() {
 }
 
 #[tokio::test]
+async fn restart_key_asks_to_restart_and_help_lists_it_once_an_update_is_installed() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app.tabs.set(Tab::Projects);
+    let restart = KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT);
+    let help = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
+    handle(&mut app, help).await.expect("failed to handle key");
+    let help_without_update = std::mem::replace(&mut app.mode, AppMode::List);
+    app.update_status = Some(crate::app::UpdateStatus::Complete {
+        version: "v9.0.0".to_string(),
+    });
+
+    // Act
+    handle(&mut app, help).await.expect("failed to handle key");
+    let help_with_update = std::mem::replace(&mut app.mode, AppMode::List);
+    let event_result = handle(&mut app, restart)
+        .await
+        .expect("failed to handle key");
+
+    // Assert
+    let lists_restart = |mode: &AppMode| {
+        matches!(
+            mode,
+            AppMode::Help {
+                context: HelpContext::List { keybindings },
+                ..
+            } if keybindings.iter().any(|action| action.key == "R")
+        )
+    };
+    assert!(!lists_restart(&help_without_update));
+    assert!(lists_restart(&help_with_update));
+    assert!(matches!(event_result, EventResult::Continue));
+    assert!(matches!(
+        app.mode,
+        AppMode::Confirmation {
+            confirmation_intent: ConfirmationIntent::Restart,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
 async fn test_handle_question_mark_opens_help_overlay() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_test_app().await;
