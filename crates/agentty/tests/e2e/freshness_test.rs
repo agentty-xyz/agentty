@@ -106,6 +106,8 @@ async fn tape_exports_the_stage_before_typing_agentty() -> Result<(), Box<dyn st
         "{PINNED_CLOCK_ENV_VAR}='{PINNED_CLOCK_UNIX_SECONDS}'"
     )));
     assert!(hidden.contains("OPENAI_API_KEY=''"));
+    assert!(hidden.contains("/stub-bin' "), "{hidden}");
+    assert!(!hidden.contains("/usr/bin"), "{hidden}");
     assert!(hidden.contains("Type \"unset NO_COLOR\""));
     assert!(hidden.contains("/home/opencloudtool'\"\n"), "{hidden}");
     assert_eq!(

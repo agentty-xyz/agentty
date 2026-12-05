@@ -357,11 +357,19 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
+    /// Host tools the stage links into `stub_bin`, its only `PATH` entry:
+    /// Agentty runs `git`, the agent stubs run `sed` and `sleep`, and the
+    /// recording's hidden preamble runs `clear`.
+    const HOST_TOOLS: [&str; 4] = ["clear", "git", "sed", "sleep"];
+
     /// Creates the stage's directories, links the built `agentty` into
     /// `stub_bin`, and initializes `workdir` with an empty commit on `main`.
     ///
-    /// A failing `ps` stub keeps host CPU and memory out of the status bar,
-    /// as it does for every `FeatureTest` run.
+    /// `PATH` holds only `stub_bin`, with the few host tools the stage needs
+    /// linked into it. Failing `curl` and `npm` stubs keep the startup
+    /// update check off the network, so the npm registry cannot add an
+    /// update notice, and a failing `ps` stub keeps host CPU and memory out
+    /// of the status bar, as it does for every `FeatureTest` run.
     ///
     /// # Errors
     ///
@@ -391,9 +399,31 @@ impl Stage {
         ] {
             stage.git(&stage.workdir, arguments)?;
         }
-        stage.install_stub("ps", "#!/bin/sh\nexit 1\n")?;
+        for tool in Self::HOST_TOOLS {
+            stage.link_host_tool(tool)?;
+        }
+        for name in ["curl", "npm", "ps"] {
+            stage.install_stub(name, "#!/bin/sh\nexit 1\n")?;
+        }
 
         Ok(stage)
+    }
+
+    /// Links the host's `name`, found on this process's `PATH`, into
+    /// `stub_bin`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `name` is not on `PATH` or cannot be linked.
+    fn link_host_tool(&self, name: &str) -> MarketingResult {
+        let host_path = std::env::var_os("PATH").unwrap_or_default();
+        let tool = std::env::split_paths(&host_path)
+            .map(|directory| directory.join(name))
+            .find(|path| path.is_file())
+            .ok_or_else(|| format!("{name} is not on PATH"))?;
+        std::os::unix::fs::symlink(tool, self.stub_bin.join(name))?;
+
+        Ok(())
     }
 
     /// Runs Git in `directory` without the host's Git configuration.
@@ -460,7 +490,7 @@ impl Stage {
     /// Besides the stage's directories, it pins the wall clock and blanks the
     /// host variables that could change what Agentty shows.
     fn env(&self) -> Vec<(&'static str, String)> {
-        let path = format!("{}:/usr/bin:/bin", self.stub_bin.display());
+        let path = self.stub_bin.display().to_string();
         let mut env = vec![
             ("AGENTTY_ROOT", self.agentty_root.display().to_string()),
             (
