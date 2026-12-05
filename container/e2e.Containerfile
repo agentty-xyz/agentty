@@ -7,21 +7,22 @@
 # `skills/refresh-feature-recordings/references/recording.md`), which keeps committed hashes
 # portable between local recording and CI verification.
 # Every tool is pinned; upgrade pins deliberately and re-verify the committed
-# GIF hash sidecars.
+# GIF hash sidecars. `cargo-nextest` and `prek` are installed by `mise` from the
+# repository's `mise.toml` and `mise.lock`, so their versions and checksums live
+# only there. Build with the repository root as the context, as
+# `skills/maintain-e2e-image/SKILL.md` shows: `.containerignore` limits it to
+# those two files.
 FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS tool-downloads
 
 ARG TARGETARCH
 
+ARG MISE_VERSION=2026.11.14
 ARG RUSTUP_VERSION=1.29.0
-ARG NEXTEST_VERSION=0.9.140
-ARG PREK_VERSION=0.4.14
 ARG TTYD_VERSION=1.7.7
 ARG VHS_VERSION=0.11.0
 
-ARG NEXTEST_SHA256_AMD64=4ee9aaa0d0171a985a5d0eb735b87355894c1c455972e9674fb9fdbd1387c9a3
-ARG NEXTEST_SHA256_ARM64=8b3f4d4560b6b0f83774fecc6be07e47716dbad0eb0bb6c3890f478f4affe4b6
-ARG PREK_SHA256_AMD64=d1eacb826b9f71ce9098636d2c3e96df0ed1cf08c9c17c57bf358b401f5a995d
-ARG PREK_SHA256_ARM64=a0302d10599f40eb1b46bfe28cfe04c2638f0af858787d21c5904acc8047aaff
+ARG MISE_SHA256_AMD64=6fa596291e9758106f761fea4f8e7fac6c3e7ff4714d5c0b9a76e16068db14f6
+ARG MISE_SHA256_ARM64=7bd3b2d5ffff077a7662ba186c09600e5b40c1eee9df0c264ed67642ce0a8698
 ARG RUSTUP_INIT_SHA256_AMD64=4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10
 ARG RUSTUP_INIT_SHA256_ARM64=9732d6c5e2a098d3521fca8145d826ae0aaa067ef2385ead08e6feac88fa5792
 ARG TTYD_SHA256_AMD64=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55
@@ -29,9 +30,10 @@ ARG TTYD_SHA256_ARM64=b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219
 ARG VHS_SHA256_AMD64=99cb634587eaae0473c1ea377db80c3a048c27f99fe0a7febb1a1e8cb7ee5009
 ARG VHS_SHA256_ARM64=af782cddbf844a377df6ea41c0e72339393fa021be3f6cb70a2f47d48675d92b
 
-# Download the architecture-matched, checksum-verified tool bundle. The `prek`
-# pin matches `mise.toml`; Debian bookworm does
-# not package `ttyd`, so its upstream static binary is pinned here too.
+# Download the architecture-matched, checksum-verified tool bundle. Debian
+# bookworm does not package `ttyd`, so its upstream static binary is pinned here
+# too. The `mise` release is pinned with its checksum and must satisfy the
+# `min_version` of `mise.toml`.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
@@ -41,8 +43,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         rust_target=x86_64-unknown-linux-gnu; \
         ttyd_arch=x86_64; \
         vhs_arch=x86_64; \
-        nextest_sha256="${NEXTEST_SHA256_AMD64}"; \
-        prek_sha256="${PREK_SHA256_AMD64}"; \
+        mise_arch=x64; \
+        mise_sha256="${MISE_SHA256_AMD64}"; \
         rustup_init_sha256="${RUSTUP_INIT_SHA256_AMD64}"; \
         ttyd_sha256="${TTYD_SHA256_AMD64}"; \
         vhs_sha256="${VHS_SHA256_AMD64}" \
@@ -51,8 +53,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         rust_target=aarch64-unknown-linux-gnu; \
         ttyd_arch=aarch64; \
         vhs_arch=arm64; \
-        nextest_sha256="${NEXTEST_SHA256_ARM64}"; \
-        prek_sha256="${PREK_SHA256_ARM64}"; \
+        mise_arch=arm64; \
+        mise_sha256="${MISE_SHA256_ARM64}"; \
         rustup_init_sha256="${RUSTUP_INIT_SHA256_ARM64}"; \
         ttyd_sha256="${TTYD_SHA256_ARM64}"; \
         vhs_sha256="${VHS_SHA256_ARM64}" \
@@ -67,11 +69,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         --output /rustup-init \
         "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${rust_target}/rustup-init" \
     && curl --proto "${https_only}" --proto-redir "${https_only}" --fail --location --silent --show-error \
-        --output /nextest.tar.gz \
-        "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-${rust_target}.tar.gz" \
-    && curl --proto "${https_only}" --proto-redir "${https_only}" --fail --location --silent --show-error \
-        --output /prek.tar.gz \
-        "https://github.com/j178/prek/releases/download/v${PREK_VERSION}/prek-${rust_target}.tar.gz" \
+        --output /mise \
+        "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${mise_arch}" \
     && curl --proto "${https_only}" --proto-redir "${https_only}" --fail --location --silent --show-error \
         --output /ttyd \
         "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.${ttyd_arch}" \
@@ -79,10 +78,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         --output /vhs.tar.gz \
         "https://github.com/charmbracelet/vhs/releases/download/v${VHS_VERSION}/vhs_${VHS_VERSION}_Linux_${vhs_arch}.tar.gz" \
     && echo "${rustup_init_sha256} */rustup-init" | sha256sum -c - \
-    && echo "${nextest_sha256} */nextest.tar.gz" | sha256sum -c - \
-    && echo "${prek_sha256} */prek.tar.gz" | sha256sum -c - \
+    && echo "${mise_sha256} */mise" | sha256sum -c - \
     && echo "${ttyd_sha256} */ttyd" | sha256sum -c - \
-    && echo "${vhs_sha256} */vhs.tar.gz" | sha256sum -c -
+    && echo "${vhs_sha256} */vhs.tar.gz" | sha256sum -c - \
+    && install -m 0755 /mise /usr/local/bin/mise \
+    && rm /mise
+
+# Install `cargo-nextest` and `prek` as `mise.lock` records them: `--locked`
+# takes the version, URL and checksum from the lock and fails on a tool without
+# an entry for this platform. Naming the tools installs only them, not the
+# other contributor tools. The binaries are collected under `/downloads`, which
+# the final stage mounts. Changing either file changes the copied layer, so the
+# next build installs the new pins.
+WORKDIR /pins
+COPY mise.toml mise.lock ./
+ENV MISE_DATA_DIR=/pins/data \
+    MISE_YES=1
+RUN mise trust \
+    && mise install --locked prek aqua:nextest-rs/nextest/cargo-nextest \
+    && install -m 0755 "$(mise which prek)" /prek \
+    && install -m 0755 "$(mise which cargo-nextest)" /cargo-nextest
 
 FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818
 
@@ -137,11 +152,8 @@ RUN --mount=from=tool-downloads,target=/downloads \
     install -m 0755 /downloads/rustup-init /tmp/rustup-init \
     && /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
     && rm /tmp/rustup-init \
-    && tar -xzf /downloads/nextest.tar.gz -C "${CARGO_HOME}/bin" \
-    && mkdir /tmp/prek \
-    && tar -xzf /downloads/prek.tar.gz -C /tmp/prek \
-    && install -m 0755 "$(find /tmp/prek -type f -name prek)" /usr/local/bin/prek \
-    && rm -rf /tmp/prek \
+    && install -m 0755 /downloads/cargo-nextest "${CARGO_HOME}/bin/cargo-nextest" \
+    && install -m 0755 /downloads/prek /usr/local/bin/prek \
     && install -m 0755 /downloads/ttyd /usr/local/bin/ttyd \
     && mkdir /tmp/vhs \
     && tar -xzf /downloads/vhs.tar.gz -C /tmp/vhs \

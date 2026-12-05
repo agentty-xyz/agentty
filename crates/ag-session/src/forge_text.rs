@@ -91,9 +91,10 @@
 //!   merge makes, also a `GL-` after a letter, `[issue:12]`, `[work_item:12]`,
 //!   and `/issues/incident/12`, which GitLab links, and which `[issue:12]`
 //!   after a closing keyword closes;
-//! - an escaped line-leading `/` runs no quick action; raw, a quick action ran
-//!   only from the start of a line, none indented, in a list, a quote, a table,
-//!   or a fence;
+//! - an escaped line-leading `/` runs no quick action, also when a person edits
+//!   the cleaned description in the rich text editor and saves it, which keeps
+//!   the escapes; raw, a quick action ran only from the start of a line, none
+//!   indented, in a list, a quote, a table, or a fence;
 //! - a broken `[skip ci]` or `[ci skip]` leaves a pipeline that ran, where the
 //!   raw marker lists one as `skipped`; GitLab ignores `[no ci]`, `[skip
 //!   actions]`, `[actions skip]`, and a `skip-checks:` trailer raw;

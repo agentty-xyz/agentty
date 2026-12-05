@@ -72,7 +72,7 @@ jobs:
             --platform "$PLATFORM" \
             --tag "$candidate_image" \
             --file container/e2e.Containerfile \
-            container
+            .
           test "$(podman image inspect --format '{{.Architecture}}' "$candidate_image")" = "$ARCHITECTURE"
           # Record the image ID so later steps run and push this exact
           # build instead of re-resolving the mutable tag. Guard against
