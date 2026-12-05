@@ -362,13 +362,15 @@ async fn review(
   After two such responses in a row, a third ends the run with `RunOutput::Incomplete`
   holding the partial answer (in a JSON run, the raw text of the latest one) and
   `TurnReport::output_incomplete`; `TurnReport::output_continuations` counts the
-  continuations. A response that finishes resets the count, and a summary request cut
-  short fails like any other failed summary. Text output needs a model whose
-  `Model::supports_text_output` holds (`ModelClient` does), and a bound must suit the
-  provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise the run
-  fails with `ErrorKind::Config` before any request. Providers that state the schema in
-  a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached prefix when a
-  run changes the output mode.
+  continuations. `TurnReport::truncated_tool_call_responses` counts the responses cut
+  off inside a tool call, the one that ends the run incomplete included, apart from
+  `TurnReport::malformed_tool_calls`. A response that finishes resets the count, and a
+  summary request cut short fails like any other failed summary. Text output needs a
+  model whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must
+  suit the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise
+  the run fails with `ErrorKind::Config` before any request. Providers that state the
+  schema in a leading prompt message (Kimi, Qwen, OpenAI-compatible) miss the cached
+  prefix when a run changes the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
