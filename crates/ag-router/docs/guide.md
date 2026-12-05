@@ -229,11 +229,12 @@ The reasoning items of a response are returned as one JSON array in the reasonin
 content of its first call or output, and replayed verbatim before that assistant turn;
 reasoning content that is not such an array is omitted. A stored tool-call identifier
 longer than the API's 64-character `call_id` limit, such as one another provider issued,
-is sent in a shorter form ending in a digest of it, in the call and its result alike,
-the same in every request; the stored conversation keeps the original. Usage reports
-cached input tokens and, where the model reports them, cache writes. An overflow is
-recognized from an HTTP rejection or from a streamed `response.failed`, a response cut
-short reports its `incomplete_details` reason, and a stream that closes before its
+is sent in a form of at most 64 bytes ending in a digest of it, in the call and its
+result alike; the form depends only on the identifier unless it collides with another
+identifier of the same request, and the stored conversation keeps the original. Usage
+reports cached input tokens and, where the model reports them, cache writes. An overflow
+is recognized from an HTTP rejection or from a streamed `response.failed`, a response
+cut short reports its `incomplete_details` reason, and a stream that closes before its
 terminal event is a transport failure. Output text, reasoning summary, and
 function-argument deltas reach a `DeltaObserver`. The current `Task` surface supports
 chat only; other model modes are not yet implemented.
@@ -246,14 +247,15 @@ System messages become top-level `system` blocks, consecutive messages of one ro
 merge, tool results return as `tool_result` blocks, and images as base64 `image` blocks.
 A tool-call identifier outside the API's `^[a-zA-Z0-9_-]+$`, such as another provider's
 `read:0`, is sent as its accepted characters followed by a digest of it, such as
-`read_0_…`, in the call and its result alike and the same in every request, while
-thinking markers still place calls by their stored identifiers. A request without an
-output bound sends `max_tokens` 16,000 (`ProviderSpec::with_fallback_max_tokens`), since
-the API requires one. By default (`StructuredOutputMode::Prompt`) the schema is stated
-in a last `system` block and the answer is free text that local validation checks: under
-the native `output_config.format`, Claude Opus 5.5 looped inside a long JSON string
-until `max_tokens`. `with_structured_output(StructuredOutputMode::JsonSchema)` selects
-the native format instead, and each mode is the other's fallback
+`read_0_…`, in the call and its result alike, depending only on the identifier unless it
+collides with another identifier of the same request, while thinking markers still place
+calls by their stored identifiers. A request without an output bound sends `max_tokens`
+16,000 (`ProviderSpec::with_fallback_max_tokens`), since the API requires one. By
+default (`StructuredOutputMode::Prompt`) the schema is stated in a last `system` block
+and the answer is free text that local validation checks: under the native
+`output_config.format`, Claude Opus 5.5 looped inside a long JSON string until
+`max_tokens`. `with_structured_output(StructuredOutputMode::JsonSchema)` selects the
+native format instead, and each mode is the other's fallback
 (`Router::structured_output_fallback`), which a request picks with
 `GenerationOptions::structured_output`. With `StructuredOutputMode::ForcedTool` the
 answer is a `structured_output` tool whose input is the answer, forced only for a

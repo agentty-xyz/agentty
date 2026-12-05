@@ -15,7 +15,7 @@ fn anthropic_accepts(id: &str) -> bool {
 fn keeps_every_identifier_the_rule_accepts_byte_identical() {
     // Arrange
     let anthropic = ["toolu_01A-b", "call_9"];
-    let responses = ["read:0", "call_ä", &"x".repeat(64)];
+    let responses = ["read:0", "call_ä", &"x".repeat(64), &"ä".repeat(64)];
 
     // Act
     let anthropic_ids = SentCallIds::of_ids(anthropic, CallIdRule::Anthropic);

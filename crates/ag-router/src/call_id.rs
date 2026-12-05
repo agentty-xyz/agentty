@@ -14,8 +14,11 @@ use sha2::{Digest as _, Sha256};
 use crate::model::ModelMessage;
 use crate::tool::ToolCall;
 
-/// Longest identifier a mapped form takes, in bytes: the Responses API's
-/// limit, which also keeps Anthropic identifiers short.
+/// Most characters the Responses API accepts in a call identifier.
+const MAX_RESPONSES_CHARS: usize = 64;
+/// Longest identifier a mapped form takes, in bytes, so within
+/// [`MAX_RESPONSES_CHARS`] characters; it also keeps Anthropic identifiers
+/// short.
 const MAX_SENT_BYTES: usize = 64;
 /// Hexadecimal digits of the digest ending a mapped form.
 const DIGEST_DIGITS: usize = 16;
@@ -34,7 +37,7 @@ impl CallIdRule {
     fn accepts(self, id: &str) -> bool {
         match self {
             Self::Anthropic => !id.is_empty() && id.chars().all(Self::is_anthropic_char),
-            Self::Responses => !id.is_empty() && id.len() <= MAX_SENT_BYTES,
+            Self::Responses => !id.is_empty() && id.chars().count() <= MAX_RESPONSES_CHARS,
         }
     }
 
@@ -68,10 +71,12 @@ impl CallIdRule {
 /// its accepted characters, cut so the whole stays within
 /// [`MAX_SENT_BYTES`], then `_` and the first 16 hexadecimal digits of its
 /// SHA-256 digest, such as `read_0_…`. The form depends only on the
-/// identifier, so every request sends the same one and keeps the prompt
-/// cache. Should a form equal an identifier the request sends unchanged or
-/// another one's form, the identifier's digest is taken again with a
-/// counter until the form is free, so two identifiers never share one.
+/// identifier unless it collides with another identifier of the same
+/// request, so requests send the same one and keep the prompt cache. Should
+/// a form equal an identifier the request sends unchanged or another one's
+/// form, the identifier's digest is taken again with a counter until the
+/// form is free, so two identifiers never share one; that salted form can
+/// change once the identifier it collided with leaves the history.
 #[derive(Debug)]
 pub(crate) struct SentCallIds {
     mapped: HashMap<String, String>,
