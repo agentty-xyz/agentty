@@ -39,10 +39,31 @@ use super::{
     FALLBACK_MODEL_PROFILE, HarnessContext, ModelSelection, NativeHarnessConfig, ResumeOnlyModel,
     RunOptions, bash_environment, chatgpt_auth_file, configuration_status, harness_models,
     model_cost, output_schema, provider_display_name, reasoning_effort, repository, running_model,
-    unicode_environment,
+    system_prompt, unicode_environment,
 };
 use crate::agent::model_profile;
 use crate::agent::native::sandbox::{CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX};
+
+#[test]
+fn the_system_prompt_reads_exactly_as_before_it_became_a_template() {
+    // Arrange
+    let expected = concat!(
+        "You are a coding agent working inside one Git worktree through tools. Use only the tools ",
+        "offered on the current turn: `read` inspects files, `write` applies unified-diff \
+         patches, ",
+        "and `bash` runs shell commands in the worktree. Call a tool immediately when you need \
+         it; ",
+        "never narrate, promise, or defer a tool call. Claim a change or command result only \
+         after ",
+        "the tool reports it."
+    );
+
+    // Act
+    let prompt = system_prompt();
+
+    // Assert
+    assert_eq!(prompt, expected);
+}
 
 #[test]
 /// Asks for the base URL of a keyed provider without a default endpoint,

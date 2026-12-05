@@ -69,16 +69,16 @@ impl RebaseAssistWorkspace {
     /// Returns the prompt note that tells the assist agent which checkout it
     /// is editing and how far its write access extends.
     fn note(self) -> &'static str {
-        match self {
+        let note = match self {
             Self::SessionWorktree => {
-                "You are working inside the session's isolated git worktree; keep every change \
-                 inside this worktree and never touch the repository's main checkout."
+                include_str!("../../template/rebase_assist_session_worktree_note_prompt.txt")
             }
             Self::MainCheckout => {
-                "You are working inside the user's main repository checkout for a user-approved \
-                 sync; change only the conflicted files listed below."
+                include_str!("../../template/rebase_assist_main_checkout_note_prompt.txt")
             }
-        }
+        };
+
+        note.trim_end_matches('\n')
     }
 }
 

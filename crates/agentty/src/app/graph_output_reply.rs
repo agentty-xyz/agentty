@@ -30,6 +30,7 @@ use ag_session::{
     GraphOutputReplyOutcome, GraphResult, GraphResultRef, ResumeExecutionGraphRequest,
     SessionError, SessionMessageKind,
 };
+use askama::Template;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -53,6 +54,16 @@ use crate::presentation::execution_graph::{
 
 /// Run purpose recorded for the reply decision.
 const DECISION_RUN_PURPOSE: &str = "graph output reply decision";
+
+/// Askama view model for the output text a reply decision refers to.
+#[derive(Template)]
+#[template(path = "graph_output_awaiting_prompt.txt", escape = "none")]
+struct GraphOutputAwaitingPromptTemplate<'a> {
+    body: &'a str,
+    node_id: &'a str,
+    objective: &'a str,
+    output_name: &'a str,
+}
 
 /// Validated output a chat reply acts on, as inspected with that reply.
 pub(crate) struct AwaitingOutput {
@@ -90,6 +101,21 @@ impl AwaitingOutput {
             takes_revision_guidance: takes_revision_guidance(&graph.nodes, progress, &node.id),
             body: GraphViewOutput::new(result, body).display().to_string(),
         }
+    }
+
+    /// Renders the producer, its objective, and the output text a reply
+    /// decision judges the user's reply against.
+    fn decision_text(&self) -> String {
+        let template = GraphOutputAwaitingPromptTemplate {
+            body: &self.body,
+            node_id: &self.node.id,
+            objective: &self.node.objective,
+            output_name: &self.reference.output_name,
+        };
+
+        // This template writes borrowed strings into a `String`, whose
+        // formatter cannot fail.
+        template.render().unwrap_or_default()
     }
 
     /// Addresses the graph that owns the output at its inspected revision.
@@ -359,10 +385,7 @@ impl App {
         let decision = GraphOutputReplyDecision {
             agent: output.node.agent,
             folder,
-            output: format!(
-                "Node `{}` ({}) produced output `{}`:\n\n{}",
-                output.node.id, output.node.objective, output.reference.output_name, output.body
-            ),
+            output: output.decision_text(),
             reply: reply.message.clone(),
         };
         let run_client = ag_worker::scoped_client(

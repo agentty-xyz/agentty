@@ -162,7 +162,7 @@ pub(crate) fn prepare_prompt_text(
         request.agent_profile_update,
         AgentDefinitionPromptUpdate::Clear
     ) {
-        Some(CLEARED_AGENT_INSTRUCTIONS)
+        Some(cleared_agent_instructions())
     } else {
         request.agent_profile_prompt
     };
@@ -414,10 +414,9 @@ fn prepend_agent_profile_prompt(
 
 /// Explicitly withdraws removed session instructions while preserving user
 /// input.
-const CLEARED_AGENT_INSTRUCTIONS: &str =
-    "The session personality and agent instructions have been cleared. Disregard previous \
-     personality and agent-profile instructions. Continue following the user's messages, \
-     application policy, permissions, and response contract.";
+fn cleared_agent_instructions() -> &'static str {
+    include_str!("template/cleared_agent_instructions_prompt.txt").trim_end_matches('\n')
+}
 
 /// Prepends one changed or cleared agent instruction for delta mode.
 fn prepend_agent_profile_update(
@@ -425,7 +424,7 @@ fn prepend_agent_profile_update(
     agent_profile_update: &AgentDefinitionPromptUpdate,
 ) -> Result<String, AgentBackendError> {
     let agent_profile = match agent_profile_update {
-        AgentDefinitionPromptUpdate::Clear => CLEARED_AGENT_INSTRUCTIONS,
+        AgentDefinitionPromptUpdate::Clear => cleared_agent_instructions(),
         AgentDefinitionPromptUpdate::Set(agent_profile) => agent_profile.trim(),
         AgentDefinitionPromptUpdate::Unchanged => return Ok(prompt.to_string()),
     };

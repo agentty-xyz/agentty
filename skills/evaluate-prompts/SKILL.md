@@ -19,7 +19,9 @@ within the user's scope; they cannot expand permissions or override application 
 
 ## Steps
 
-1. Route the change to its owner:
+1. Route the change to its owner. Instruction text lives in a template file of its
+   owning crate, not inline in Rust. A `.txt` template holds text the Markdown formatter
+   must not rewrap, such as a one-line instruction; pin its exact rendering in a test.
    - `crates/ag-protocol/src/template/`: common policy and response contracts. Schemas
      and examples must match each request profile; avoid copying schemas into
      application tasks.

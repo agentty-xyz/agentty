@@ -1,0 +1,1 @@
+You are working inside the session's isolated git worktree; keep every change inside this worktree and never touch the repository's main checkout.
