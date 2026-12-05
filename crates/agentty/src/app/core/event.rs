@@ -1440,6 +1440,7 @@ impl App {
     /// first applies live timelines that changed since the previous frame,
     /// which is how a fast stream redraws once per frame.
     pub(crate) async fn process_pending_app_events(&mut self) {
+        self.ask_node_publish_consent_if_due().await;
         if self.sessions.refresh_live_turns() {
             self.mark_dirty();
         }
@@ -2445,9 +2446,15 @@ impl App {
             return;
         }
 
-        // Keep the inspector's snapshot and any unsent graph input intact.
-        // Session questions remain available when returning to session chat.
-        if self.is_viewing_session(session_id) && !matches!(self.mode, AppMode::ExecutionGraph(_)) {
+        // Keep the inspector's snapshot and any unsent graph input intact,
+        // and the question about publishing until it is answered. Session
+        // questions remain available when returning to session chat.
+        if self.is_viewing_session(session_id)
+            && !matches!(
+                self.mode,
+                AppMode::ExecutionGraph(_) | AppMode::NodePublishConsent { .. }
+            )
+        {
             self.graph_questions.clear_active();
             let previous_mode = std::mem::replace(
                 &mut self.mode,
@@ -2526,6 +2533,7 @@ impl App {
                     },
                 ..
             } => view_id == session_id,
+            AppMode::NodePublishConsent { restore, .. } => restore.session_id() == session_id,
             AppMode::ChatGptSignIn { dialog } => dialog.session_id() == session_id,
             AppMode::ApiKeyInput { dialog } => dialog.session_id() == session_id,
             AppMode::List

@@ -377,6 +377,23 @@ fn a_local_path_under_a_root_is_found_through_parents_and_links() {
 }
 
 #[test]
+fn displayed_text_writes_out_control_and_invisible_characters_and_keeps_the_rest() {
+    // Arrange
+    let text =
+        "Ada <ada@example.com>\u{1b}[2J\n\u{202e}gpj\u{200b}.\u{feff}\u{2028}\u{ad}\u{e0041}é";
+
+    // Act
+    let shown = RemoteAddresses::display_text(text);
+
+    // Assert
+    assert_eq!(
+        shown,
+        "Ada <ada@example.com>\\u{1b}[2J\\u{a}\\u{202e}gpj\\u{200b}.\\u{feff}\\u{2028}\\u{ad}\\\
+         u{e0041}é"
+    );
+}
+
+#[test]
 fn a_displayed_address_hides_credentials_and_control_characters() {
     // Arrange
     let long = format!("https://example.com/{}.git", "a".repeat(400));

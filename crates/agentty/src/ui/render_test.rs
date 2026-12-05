@@ -225,6 +225,7 @@ fn render_footer_bar_prefers_session_branch_for_composer_popups() {
     for mode in [
         crate::test_support::chatgpt_sign_in_mode(session_id),
         crate::test_support::api_key_input_mode(session_id),
+        crate::test_support::node_publish_consent_mode(session_id),
     ] {
         // Arrange
         let backend = ratatui::backend::TestBackend::new(120, 3);

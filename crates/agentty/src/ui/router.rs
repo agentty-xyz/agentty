@@ -27,6 +27,7 @@ use crate::presentation::chatgpt_sign_in::{
 };
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
+use crate::presentation::node_publish_consent::NodePublishConsentPrompt;
 use crate::presentation::platform::PlatformTabView;
 use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
@@ -355,7 +356,11 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
 /// paint nothing here.
 fn route_graph_page(frame: &mut Frame, area: Rect, context: &RenderContext<'_>) -> bool {
     let (view, panel) = match context.mode {
-        AppMode::ExecutionGraph(view) => (view, None),
+        AppMode::ExecutionGraph(view)
+        | AppMode::NodePublishConsent {
+            restore: SessionDocumentRestore::Graph(view),
+            ..
+        } => (view, None),
         AppMode::SessionDocument(panel) => match &panel.restore {
             SessionDocumentRestore::Graph(view) => (view, Some(panel)),
             SessionDocumentRestore::View(_) => return false,
@@ -436,12 +441,11 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Confirmation { .. } => Surface::List,
         AppMode::Help { context, .. } => surface_for_help_context(context),
+        AppMode::NodePublishConsent { restore, .. } => document_restore_surface(restore),
         AppMode::Usage(panel) => {
             session_view_surface(panel.restore.session_id(), panel.restore.scroll_offset())
         }
-        AppMode::SessionDocument(panel) => {
-            session_view_surface(panel.restore.session_id(), panel.restore.scroll_offset())
-        }
+        AppMode::SessionDocument(panel) => document_restore_surface(&panel.restore),
         AppMode::View {
             session_id,
             scroll_offset,
@@ -515,6 +519,12 @@ fn session_view_surface(session_id: &str, scroll_offset: Option<usize>) -> Surfa
         scroll_offset,
         session_id,
     }
+}
+
+/// Resolves the session view a document panel restores on exit, painted
+/// behind it.
+fn document_restore_surface(restore: &SessionDocumentRestore) -> Surface<'_> {
+    session_view_surface(restore.session_id(), restore.scroll_offset())
 }
 
 /// Resolves the session view a page restores on exit, painted behind it.
@@ -765,15 +775,21 @@ fn render_mode_overlay(
             locked_upstream_ref.as_deref(),
         )
         .render(frame, area),
-        AppMode::ProjectRemoteConfirmation { prompt, .. } => render_prompt(frame, area, prompt),
-        AppMode::RemoteConfirmation { confirmation, .. } => {
-            render_prompt(frame, area, confirmation);
-        }
+        AppMode::ProjectRemoteConfirmation { prompt, .. } => show_prompt(frame, area, prompt),
+        AppMode::RemoteConfirmation { confirmation, .. } => show_prompt(frame, area, confirmation),
+        AppMode::NodePublishConsent { prompt, .. } => show_consent(frame, area, prompt),
     }
 }
 
+/// Renders the question that asks whether a session's node branches may be
+/// published.
+fn show_consent(frame: &mut Frame, area: Rect, prompt: &NodePublishConsentPrompt) {
+    component::node_publish_consent_overlay::NodePublishConsentOverlay::new(prompt)
+        .render(frame, area);
+}
+
 /// Renders the prompt that confirms where a project publishes.
-fn render_prompt(frame: &mut Frame, area: Rect, prompt: &RemotePrompt) {
+fn show_prompt(frame: &mut Frame, area: Rect, prompt: &RemotePrompt) {
     component::remote_confirmation_overlay::RemoteConfirmationOverlay::new(prompt)
         .render(frame, area);
 }

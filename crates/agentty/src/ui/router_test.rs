@@ -1134,6 +1134,10 @@ fn render_list_backed_modes_forward_frame_time_to_every_overlay() {
             },
             "Launch Configuration",
         ),
+        (
+            crate::test_support::node_publish_consent_mode("session-overlay"),
+            "Publish node branches to GitHub?",
+        ),
     ];
 
     // Act

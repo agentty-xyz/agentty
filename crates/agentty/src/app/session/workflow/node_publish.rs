@@ -157,11 +157,7 @@ impl SessionManager {
                 NodePublishWait::ForgeNotSupported,
             )));
         };
-        let on_forge = match NodePublishCheck::forge(Some(remote.forge_kind)) {
-            Ok(on_forge) => on_forge,
-            Err(wait) => return Ok(Err(NodePublishStatus::Wait(wait))),
-        };
-        let on_remote = match on_forge.remote(refusal) {
+        let on_remote = match NodePublishCheck::forge(remote.forge_kind).remote(refusal) {
             Ok(on_remote) => on_remote,
             Err(problem) => return Ok(Err(NodePublishStatus::Problem(problem))),
         };

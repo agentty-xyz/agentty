@@ -823,8 +823,38 @@ node's details give the address and the branch it merges into, and `v` opens the
 in your browser, but only when it is the one your repository's `origin` remote gives
 that number on that forge; otherwise a notice says it was not opened. `v` reads the
 remote from the session's folder, so once the session has merged or been canceled and
-that folder is gone, the row stays but `v` says it cannot read the remote. A node whose
-worktree Agentty has not decided to publish shows no row.
+that folder is gone, the row stays but `v` says it cannot read the remote. While a
+node's worktree waits for your answer to the question below, its row says
+`waits for your OK to publish (P)`; once you answered no, `publishing is off (P)`.
+
+<a id="usage-node-publishing"></a> Agentty publishes a node's branch only after you
+allowed it for the session. When a session whose graph has nodes with worktrees of their
+own is in view, or its graph is, and you are not typing, Agentty asks once per session
+each time it starts:
+
+```text
+Publish this session's node branches to `origin` at https://github.com/acme/repo?
+Agentty will push each finished node's branch there, as commits by Ada <ada@example.com>,
+and open a draft pull request for it with `gh`.
+```
+
+On GitLab the second paragraph says merge request and `glab`. The question names the
+remote, the address of the repository it resolves to, and the commit identity from your
+Git configuration, each with control and invisible characters written out. `y` allows
+publishing, `n` or `Enter` keeps it off, and `Esc` closes the question without deciding;
+it starts on `n`, and until a frame showed all of it, only `Esc` works. Your answer
+covers that remote and repository under that identity: when the remote moves to another
+repository, the nodes wait for your answer again. An answer starts a publishing check
+and says so in the chat, such as `Publishing is off for this session's node branches.`
+after `n`. Press `P` in the graph view to be asked again while the nodes wait, or after
+`n`. Without a commit name and email in your Git configuration, the question cannot open
+and the chat says so.
+
+Agentty marks a draft ready for review only once the checks of the commit it pushed all
+passed; see [Ready for review](#usage-node-pull-request-ready). Not covered: remotes
+other than `origin`, forges other than GitHub and GitLab, sessions whose remote Agentty
+did not record or you did not confirm, `agentty run`, and paired devices, which never
+ask.
 
 Nodes publish to GitHub and GitLab remotes alike. On GitLab, each node's branch gets a
 draft merge request that keeps its source branch when it merges, whatever the project's

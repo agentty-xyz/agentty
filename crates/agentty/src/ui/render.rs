@@ -265,6 +265,7 @@ fn render_footer_bar(
             context: HelpContext::View { session_id, .. } | HelpContext::Diff { session_id, .. },
             ..
         } => Some(session_id.as_str()),
+        AppMode::NodePublishConsent { restore, .. } => Some(restore.session_id().as_str()),
         AppMode::ChatGptSignIn { dialog } => Some(dialog.session_id().as_str()),
         AppMode::ApiKeyInput { dialog } => Some(dialog.session_id().as_str()),
         _ => None,

@@ -87,6 +87,11 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
         GraphKeyAction::OpenPullRequest => {
             view.notice = app.open_node_pull_request(&view).await;
         }
+        GraphKeyAction::AskPublishConsent => {
+            app.open_node_publish_consent_from_graph(view).await;
+
+            return EventResult::Continue;
+        }
         GraphKeyAction::OpenDocument => {
             app.open_session_document(SessionDocumentRestore::Graph(view))
                 .await;
@@ -110,6 +115,9 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> EventResult {
 
 enum GraphKeyAction {
     None,
+    /// Asks whether to publish the session's node branches, which the
+    /// inspector offers while its worktrees wait for that decision.
+    AskPublishConsent,
     /// Lists the ignored worktree directories the user may free.
     OfferReclaim,
     /// Opens the session notes panel, which restores this inspector.
@@ -192,6 +200,7 @@ fn resolve_key(view: &mut GraphView, key: KeyEvent) -> GraphKeyAction {
         KeyCode::Char('r') => return GraphKeyAction::Refresh,
         KeyCode::Char('N') => return GraphKeyAction::OpenDocument,
         KeyCode::Char('v') => return GraphKeyAction::OpenPullRequest,
+        KeyCode::Char('P') => return GraphKeyAction::AskPublishConsent,
         KeyCode::Char('[' | ']') if !view.graphs.is_empty() => {
             view.is_proposal_selected = false;
             let count = view.graphs.len();

@@ -24,6 +24,8 @@ pub mod launch_configuration_overlay;
 pub mod nerpa_greeting;
 /// Per-session timing of the nerpa greeting's surfacing and dive.
 pub mod nerpa_timeline;
+/// Popup that asks to allow publishing a session's node branches.
+pub(crate) mod node_publish_consent_overlay;
 /// Explicit project discovery invitation, input, and result selection.
 pub mod project_catalog_overlay;
 /// Most-recently-opened project switcher popup.

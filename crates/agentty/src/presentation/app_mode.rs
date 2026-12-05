@@ -929,6 +929,14 @@ pub enum AppMode {
         /// View state restored after the choice or cancel.
         restore_view: ConfirmationViewMode,
     },
+    /// Popup, over the session view or the graph inspector, that asks the
+    /// user to allow publishing the session's node branches.
+    NodePublishConsent {
+        /// The question, what it names, and what its keys do.
+        prompt: Box<super::node_publish_consent::NodePublishConsentPrompt>,
+        /// The page the popup opened over, restored when it closes.
+        restore: super::session_document::SessionDocumentRestore,
+    },
     /// List popup that asks the user to confirm where the project's own
     /// branch syncs before it pulls from or pushes to a remote.
     ProjectRemoteConfirmation {

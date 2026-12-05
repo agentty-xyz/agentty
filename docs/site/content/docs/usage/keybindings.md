@@ -259,6 +259,7 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `f`                              | List ignored worktree directories to free                                                 |
 | `v`                              | Open the selected node's pull request in the browser                                      |
 | `O`                              | Switch the session's orchestrator, and its automatic turns, off or on                     |
+| `P`                              | Answer, or change your answer to, whether to publish the session's node branches          |
 | `Enter`                          | Submit graph input                                                                        |
 | `Ctrl+r`                         | Refresh and reconcile a rejected draft                                                    |
 | `PageUp` / `PageDown` in input   | Scroll the editor notice                                                                  |
@@ -274,6 +275,10 @@ been canceled, `d` discards its worktree and branch instead, asking you to type
 GitLab, only at the address your repository's own remote gives that number; any other
 stored address is refused with a notice. See
 [Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
+
+`P` opens the question about publishing the session's node branches while its worktrees
+wait for your answer, or after you answered no or the remote changed; see
+[Publishing node branches](@/docs/usage/workflow.md#usage-node-publishing).
 
 `f` lists the ignored directories your committed `.gitignore` files name in the
 session's parked worktrees, with their sizes, and deletes them only once you type

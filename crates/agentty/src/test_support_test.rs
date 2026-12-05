@@ -679,6 +679,30 @@ pub(crate) fn chatgpt_sign_in_mode(session_id: &str) -> AppMode {
     }
 }
 
+/// Builds the question that asks to allow publishing the node branches of
+/// `session_id` over its session view.
+pub(crate) fn node_publish_consent_mode(session_id: &str) -> AppMode {
+    AppMode::NodePublishConsent {
+        prompt: Box::new(
+            crate::presentation::node_publish_consent::NodePublishConsentPrompt::new(
+                session_id.into(),
+                ag_forge::ForgeKind::GitHub,
+                ("origin", "https://github.com/acme/repo"),
+                ag_session::CommitIdentity {
+                    name: "Ada".into(),
+                    email: "ada@example.com".into(),
+                },
+            ),
+        ),
+        restore: crate::presentation::session_document::SessionDocumentRestore::View(
+            crate::presentation::app_mode::ConfirmationViewMode {
+                scroll_offset: Some(1),
+                session_id: session_id.into(),
+            },
+        ),
+    }
+}
+
 /// Lists one fixed set of harness models on every refresh.
 struct ListedHarnessModelsProbe {
     options: Vec<HarnessModelOption>,

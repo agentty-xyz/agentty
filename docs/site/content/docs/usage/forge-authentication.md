@@ -12,6 +12,14 @@ forge CLI: HTTPS remotes need Git credentials; SSH remotes need an SSH key.
 
 For the session-view publish flow, see [Workflow](@/docs/usage/workflow.md).
 
+<a id="usage-forge-authentication-node-publishing"></a> Publishing a session's node
+branches, which Agentty asks you to
+[allow once per session](@/docs/usage/workflow.md#usage-node-publishing), uses the same
+two CLIs: `gh` signed in to the remote's host for GitHub, `glab` for GitLab. Node calls
+on GitLab are refused below the
+[minimum versions](#usage-forge-authentication-gitlab-versions) of GitLab 15.6.0 and
+`glab` 1.133.0; `gh` has no minimum Agentty checks.
+
 <!-- more -->
 
 ## GitHub

@@ -233,6 +233,34 @@ async fn trajectory_key_opens_the_page_and_q_restores_the_session_view() {
 }
 
 #[tokio::test]
+async fn the_publish_question_takes_keys_and_esc_leaves_it_undecided() {
+    // Arrange
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    app.mode = crate::test_support::node_publish_consent_mode("sess");
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+    let presentation = PresentationState::default();
+    let is_ticking = app.has_visible_tick_driven_ui();
+
+    // Act
+    let closed = handle_key_event(
+        &mut app,
+        &presentation,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+    )
+    .await;
+
+    // Assert
+    assert!(!is_ticking);
+    assert!(matches!(closed, Ok(EventResult::Continue)));
+    assert!(matches!(
+        &app.mode,
+        AppMode::View { session_id, scroll_offset: Some(1) } if session_id == "sess"
+    ));
+}
+
+#[tokio::test]
 async fn test_handle_key_event_routes_prompt_history_and_restores_draft() {
     // Arrange
     let (mut app, base_dir) = crate::test_support::new_test_app().await;

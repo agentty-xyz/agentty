@@ -183,7 +183,7 @@ fn a_worktree_whose_owner_did_not_succeed_or_that_no_node_uses_is_not_settled() 
 #[derive(Clone, Debug)]
 struct NodePublishFacts {
     consent: NodePublishConsent,
-    forge: Option<ForgeKind>,
+    forge: ForgeKind,
     worktree: NodePublishWorktree,
     base: NodePublishBase,
 }
@@ -192,7 +192,7 @@ struct NodePublishFacts {
 fn ready() -> NodePublishFacts {
     NodePublishFacts {
         consent: NodePublishConsent::Allowed,
-        forge: Some(ForgeKind::GitHub),
+        forge: ForgeKind::GitHub,
         worktree: NodePublishWorktree::Publishable,
         base: NodePublishBase::Trunk,
     }
@@ -200,13 +200,11 @@ fn ready() -> NodePublishFacts {
 
 /// Runs the stages over `facts` as a host does, stopping at the first wait.
 fn decide(facts: NodePublishFacts) -> NodePublishReadiness {
-    let stages = NodePublishCheck::forge(facts.forge).and_then(|on_forge| {
-        on_forge
-            .remote(None)
-            .expect("no refusal was given")
-            .consent(facts.consent)
-            .and_then(|consented| consented.worktree(facts.worktree))
-    });
+    let stages = NodePublishCheck::forge(facts.forge)
+        .remote(None)
+        .expect("no refusal was given")
+        .consent(facts.consent)
+        .and_then(|consented| consented.worktree(facts.worktree));
 
     match stages {
         Ok(checked) => checked.base(facts.base),
@@ -575,16 +573,14 @@ fn progress_of_another_revision_or_graph_settles_nothing() {
 }
 
 #[test]
-fn a_github_or_gitlab_remote_publishes_and_the_forge_comes_before_consent() {
+fn a_github_or_gitlab_remote_publishes_once_the_user_allowed_it() {
     // Arrange
     let cases = [
-        (Some(ForgeKind::GitLab), NodePublishConsent::Allowed),
-        (Some(ForgeKind::GitHub), NodePublishConsent::Allowed),
-        (None, NodePublishConsent::Allowed),
-        (None, NodePublishConsent::Undecided),
-        (Some(ForgeKind::GitLab), NodePublishConsent::Declined),
-        (Some(ForgeKind::GitLab), NodePublishConsent::Undecided),
-        (Some(ForgeKind::GitHub), NodePublishConsent::Undecided),
+        (ForgeKind::GitLab, NodePublishConsent::Allowed),
+        (ForgeKind::GitHub, NodePublishConsent::Allowed),
+        (ForgeKind::GitLab, NodePublishConsent::Declined),
+        (ForgeKind::GitLab, NodePublishConsent::Undecided),
+        (ForgeKind::GitHub, NodePublishConsent::Undecided),
     ];
 
     // Act
@@ -602,8 +598,6 @@ fn a_github_or_gitlab_remote_publishes_and_the_forge_comes_before_consent() {
         [
             NodePublishReadiness::Ready,
             NodePublishReadiness::Ready,
-            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
-            NodePublishReadiness::Wait(NodePublishWait::ForgeNotSupported),
             NodePublishReadiness::Wait(NodePublishWait::Declined),
             NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
             NodePublishReadiness::Wait(NodePublishWait::AwaitingConsent),
@@ -640,10 +634,11 @@ fn a_remote_git_refuses_to_push_to_holds_back_before_any_decision() {
 
     for (refusal, problem) in refusals {
         // Act
-        let held = NodePublishCheck::forge(Some(ForgeKind::GitHub))
-            .map(|on_forge| on_forge.remote(Some(refusal)).map(|_| ()));
+        let held = NodePublishCheck::forge(ForgeKind::GitHub)
+            .remote(Some(refusal))
+            .map(|_| ());
 
         // Assert
-        assert_eq!(held, Ok(Err(problem)), "{refusal:?}");
+        assert_eq!(held, Err(problem), "{refusal:?}");
     }
 }

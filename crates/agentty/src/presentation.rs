@@ -16,6 +16,8 @@ pub(crate) mod graph_chat;
 pub(crate) mod graph_names;
 /// Context-sensitive help actions and keybinding projections.
 pub mod help_action;
+/// The prompt that asks to allow publishing a session's node branches.
+pub mod node_publish_consent;
 /// Platform sign-in and account projection.
 pub mod platform;
 /// Explicit project registration and discovery dialogs.

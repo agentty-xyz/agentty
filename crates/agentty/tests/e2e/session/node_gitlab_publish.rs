@@ -16,11 +16,11 @@ use testty::assertion;
 use testty::region::Region;
 
 use super::execution_graph::{
-    git_quietly, install_claude_stub, launch_restored_calls, seed_claude_worktree_session,
+    SESSION, git_quietly, install_claude_stub, launch_restored_calls, seed_claude_worktree_session,
     standalone_graph,
 };
 use super::fixture::{E2eResult, run_git_stdout, write_glab_stand_in};
-use super::node_base_merged::{GRAPH, complete_node, node};
+use super::node_base_merged::{GRAPH, complete_node, node, node_folder};
 use super::node_check_fixer::{Seed, record_session_publishing_to};
 use crate::common::{self, BuilderEnv, FeatureTest};
 
@@ -28,26 +28,26 @@ use crate::common::{self, BuilderEnv, FeatureTest};
 const GITLAB_ADDRESS: &str = "git@gitlab.com:group/project.git";
 
 /// The fake forge of one scenario, in a directory of its own.
-struct FakeForge {
+pub(super) struct FakeForge {
     /// Directory holding the bare repository and the forge's notes.
     directory: tempfile::TempDir,
 }
 
 impl FakeForge {
     /// An empty fake forge.
-    fn new() -> std::io::Result<Arc<Self>> {
+    pub(super) fn new() -> std::io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             directory: tempfile::TempDir::new()?,
         }))
     }
 
     /// The bare repository standing in for the forge's.
-    fn bare(&self) -> PathBuf {
+    pub(super) fn bare(&self) -> PathBuf {
         self.directory.path().join("forge.git")
     }
 
     /// The commit a branch points at on the forge.
-    fn tip(&self, branch: &str) -> Result<String, Box<dyn std::error::Error>> {
+    pub(super) fn tip(&self, branch: &str) -> Result<String, Box<dyn std::error::Error>> {
         run_git_stdout(
             &self.bare(),
             &["rev-parse", &format!("refs/heads/{branch}")],
@@ -55,21 +55,37 @@ impl FakeForge {
     }
 
     /// The folder the forge's `glab` keeps the merge requests it opened in.
-    fn state(&self) -> PathBuf {
+    pub(super) fn state(&self) -> PathBuf {
         self.directory.path().join("glab-state")
     }
 
     /// Where the forge's `glab` logs the arguments of each merge request it
     /// created.
-    fn create_log(&self) -> PathBuf {
+    pub(super) fn create_log(&self) -> PathBuf {
         self.directory.path().join("glab-create.log")
     }
 }
 
+/// How the session of [`seed_unpublished_nodes`] starts.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Start {
+    /// The user allowed publishing to the GitLab project.
+    Allowed,
+    /// The user was not asked yet.
+    Undecided,
+    /// The user allowed it, and an earlier run pushed `api` and opened its
+    /// merge request without recording it, as a crash between the two does.
+    OpenedBeforeRestart,
+}
+
 /// Seeds the completed graph `stack-graph` whose independent writers `api`
-/// and `ui` committed in worktrees of their own, in a session the user
-/// allowed to publish to the GitLab project `origin` names.
-async fn seed_unpublished_nodes(env: &BuilderEnv, forge: &FakeForge) -> E2eResult {
+/// and `ui` committed in worktrees of their own, in a session whose remote is
+/// the GitLab project `origin` names; `start` says what the user decided.
+pub(super) async fn seed_unpublished_nodes(
+    env: &BuilderEnv,
+    forge: &FakeForge,
+    start: Start,
+) -> E2eResult {
     let database = seed_claude_worktree_session(env).await?;
     let bare = forge.bare();
     let bare_text = bare.to_str().ok_or("UTF-8 forge path")?;
@@ -80,12 +96,32 @@ async fn seed_unpublished_nodes(env: &BuilderEnv, forge: &FakeForge) -> E2eResul
     git_quietly(&env.workdir, &["push", "-q", bare_text, "main:main"])?;
     git_quietly(&env.workdir, &["remote", "add", "origin", GITLAB_ADDRESS])?;
     env.route_origin_to(&env.workdir, GITLAB_ADDRESS, &bare)?;
-    record_session_publishing_to(
-        &database,
-        Seed::Red,
-        (GITLAB_ADDRESS, "https://gitlab.com/group/project"),
-    )
-    .await?;
+    if start == Start::Undecided {
+        // The remote the host recorded and the identity of the user's own
+        // Git configuration, which the question names.
+        database
+            .sessions()
+            .record_session_remote(
+                SESSION,
+                &agentty::infra::db::SessionRemote {
+                    fetch_url: GITLAB_ADDRESS.into(),
+                    push_urls: vec![GITLAB_ADDRESS.into()],
+                },
+                Some(1_700_000_000),
+            )
+            .await?;
+        std::fs::write(
+            env.home_dir.join(".gitconfig"),
+            "[user]\n\tname = Test\n\temail = test@test.com\n",
+        )?;
+    } else {
+        record_session_publishing_to(
+            &database,
+            Seed::Red,
+            (GITLAB_ADDRESS, "https://gitlab.com/group/project"),
+        )
+        .await?;
+    }
     let graph = standalone_graph(GRAPH, &["api", "ui"])?;
     launch_restored_calls(&database, &graph).await?;
     let main = run_git_stdout(&env.workdir, &["rev-parse", "main"])?;
@@ -93,6 +129,9 @@ async fn seed_unpublished_nodes(env: &BuilderEnv, forge: &FakeForge) -> E2eResul
         complete_node(env, &database, (&graph.id, graph.revision), node_id, &main).await?;
     }
     install_fake_glab(env, forge)?;
+    if start == Start::OpenedBeforeRestart {
+        open_api_before_the_restart(env, forge, bare_text)?;
+    }
 
     install_claude_stub(
         env,
@@ -104,6 +143,28 @@ printf '%s\n' '{"type":"system","subtype":"init"}'
 printf '%s\n' '{"type":"result","subtype":"success","result":"{\"answer\":\"Done.\"}","usage":{"input_tokens":5,"output_tokens":9}}'
 "#,
     )
+}
+
+/// Pushes `api`'s branch to the forge and has the forge hold its merge request
+/// `!1`, which nothing recorded.
+fn open_api_before_the_restart(env: &BuilderEnv, forge: &FakeForge, bare_text: &str) -> E2eResult {
+    let branch = node("api").branch();
+    git_quietly(
+        &node_folder(env, "api"),
+        &[
+            "push",
+            "-q",
+            bare_text,
+            &format!("HEAD:refs/heads/{branch}"),
+        ],
+    )?;
+    let state = forge.state();
+    let key = branch.replace('/', "_");
+    std::fs::write(state.join("count"), "1\n")?;
+    std::fs::write(state.join(format!("branch-{key}")), "1\nAdd api\n")?;
+    std::fs::write(state.join("iid-1"), format!("{branch}\nAdd api\n"))?;
+
+    Ok(())
 }
 
 /// Installs the `glab` of `forge`: GitLab 18.1.1 and `glab` 1.140.0, no
@@ -186,7 +247,9 @@ async fn finished_nodes_are_published_as_draft_merge_requests_on_gitlab() -> E2e
     FeatureTest::new("finished_nodes_are_published_on_gitlab")
         .with_git()
         .with_terminal_size(180, 40)
-        .setup(move |env| Box::pin(async move { seed_unpublished_nodes(env, &seeded).await }))
+        .setup(move |env| {
+            Box::pin(async move { seed_unpublished_nodes(env, &seeded, Start::Allowed).await })
+        })
         .run(
             |scenario| {
                 // Act

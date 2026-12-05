@@ -129,6 +129,10 @@ agentty --version            # Show the installed Agentty version
 - **Graphs**: `/graph` requests an execution-graph proposal you can inspect, revise, and
   approve before any node runs. See the
   [workflow guide](https://agentty.xyz/docs/usage/workflow/).
+- **Node branches**: a graph node that works in a worktree of its own can have its
+  branch pushed and a draft pull request or merge request opened for it on GitHub or
+  GitLab, once you answer a question about it. See the
+  [workflow guide](https://agentty.xyz/docs/usage/workflow/#usage-node-publishing).
 - **Harness**: `/model` also lists `ag-harness`, Agentty's built-in agent loop for local
   and hosted models. See
   [Harness agent](https://agentty.xyz/docs/agents/backends/#backends-harness).

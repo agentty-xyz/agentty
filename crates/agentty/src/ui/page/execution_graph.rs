@@ -202,11 +202,11 @@ fn node_list(view: &GraphView, order: &[GraphNodePlacement], width: usize) -> St
         .filter(|children| row.width() + children.width() <= width)
         .unwrap_or_default();
         let _ = writeln!(text, "{row}{children}");
-        if let Some(line) = view.pull_request_of(&graph.nodes[placement.index].id) {
+        if let Some(note) = view.row_note_of(&graph.nodes[placement.index].id) {
             let _ = writeln!(
                 text,
                 "{PULL_REQUEST_INDENT}{}",
-                truncate_with_ellipsis(&line.text, width.saturating_sub(PULL_REQUEST_INDENT.len()))
+                truncate_with_ellipsis(note, width.saturating_sub(PULL_REQUEST_INDENT.len()))
             );
         }
 
@@ -228,10 +228,7 @@ fn pull_request_rows_before(
 
     order[..position]
         .iter()
-        .filter(|placement| {
-            view.pull_request_of(&graph.nodes[placement.index].id)
-                .is_some()
-        })
+        .filter(|placement| view.row_note_of(&graph.nodes[placement.index].id).is_some())
         .count()
 }
 
@@ -550,6 +547,9 @@ fn actions(view: &GraphView) -> Vec<&'static str> {
                 _ => "v open pull request",
             },
         );
+    }
+    if view.publish_hold.is_some() {
+        actions.push("P publish node branches");
     }
     push_orchestrator_hint(view, &mut actions);
 
