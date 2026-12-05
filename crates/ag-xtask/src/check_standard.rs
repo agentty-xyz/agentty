@@ -4,9 +4,10 @@
 //! workspace crate, hook, or repository path that the manifest does not
 //! export, no shared rule is anchored to a repository path, no design
 //! stylesheet uses Sass or imports another file, no design export loads
-//! anything but an exported file beside it, and the protocol schema and its
+//! anything but an exported file beside it, the protocol schema and its
 //! TypeScript types reference nothing outside themselves and name one
-//! protocol version.
+//! protocol version, and every shared tool is pinned in the exported mise
+//! config and locked for the platforms a consumer installs on.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -27,9 +28,14 @@ use crate::repository;
 const MANIFEST: &str = "standards.toml";
 
 /// Manifest schema version this check understands. Version 2 added the
-/// required `[design]` table, version 3 its `tokens` and `assets` keys, and
-/// version 4 the required `[protocol]` table.
-const VERSION: u32 = 4;
+/// required `[design]` table, version 3 its `tokens` and `assets` keys,
+/// version 4 the required `[protocol]` table, and version 5 the required
+/// `[tools]` table.
+const VERSION: u32 = 5;
+
+/// Platforms the exported lock must cover for every shared tool: the ones CI
+/// and a maintainer's machine install on.
+const LOCK_PLATFORMS: [&str; 2] = ["linux-x64", "macos-arm64"];
 
 /// Largest design asset, in bytes, so a consumer copying the design export
 /// never vendors a heavy file by accident.
@@ -177,6 +183,7 @@ impl<'host> StandardCheck<'host> {
         }
         count += self.check_design(root, &context, &manifest.design, &mut errors)?;
         count += self.check_protocol(root, &inventory, &manifest.protocol, &mut errors)?;
+        count += self.check_tools(root, &manifest.tools, &mut errors)?;
         if !errors.is_empty() {
             return Err(errors.join("\n"));
         }
@@ -811,6 +818,109 @@ impl<'host> StandardCheck<'host> {
         );
     }
 
+    /// Checks the shared tools and returns how many documents were checked.
+    /// The exported mise config pins every named tool to a version, and the
+    /// exported lock has an entry for that version on each of
+    /// [`LOCK_PLATFORMS`], so a consumer can generate its own config and lock
+    /// from them. Tool names are the keys the config writes.
+    fn check_tools(
+        &self,
+        root: &Path,
+        tools: &Tools,
+        errors: &mut Vec<String>,
+    ) -> Result<usize, String> {
+        let names: BTreeSet<&String> = tools.names.iter().collect();
+        if names.is_empty() {
+            errors.push(format!("{MANIFEST}: [tools] names no tool"));
+        }
+        if names.len() != tools.names.len() {
+            errors.push(format!("{MANIFEST}: [tools] names a tool more than once"));
+        }
+        let config = self.read_table(root, &tools.config, errors)?;
+        let lock = self.read_table(root, &tools.lock, errors)?;
+        let (Some(config), Some(lock)) = (config, lock) else {
+            return Ok(0);
+        };
+        for name in names {
+            let Some(version) = Self::pin(&config, name) else {
+                errors.push(format!(
+                    "{}: {name} is not pinned to a version",
+                    tools.config
+                ));
+                continue;
+            };
+            let entry = Self::lock_entries(&lock, name).find(|entry| {
+                entry
+                    .get("specifiers")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|specifiers| {
+                        specifiers
+                            .iter()
+                            .any(|specifier| specifier.as_str() == Some(version))
+                    })
+            });
+            let Some(entry) = entry else {
+                errors.push(format!(
+                    "{}: no entry locks {name} at {version}",
+                    tools.lock
+                ));
+                continue;
+            };
+            for platform in LOCK_PLATFORMS {
+                if !entry
+                    .get(&format!("platforms.{platform}"))
+                    .is_some_and(toml::Value::is_table)
+                {
+                    errors.push(format!(
+                        "{}: {name} {version} has no {platform} entry",
+                        tools.lock
+                    ));
+                }
+            }
+        }
+
+        Ok(2)
+    }
+
+    /// Reads an exported TOML file, reporting it as missing or invalid.
+    fn read_table(
+        &self,
+        root: &Path,
+        path: &str,
+        errors: &mut Vec<String>,
+    ) -> Result<Option<toml::Table>, String> {
+        let Some(text) = self.read_export(root, Path::new(path), errors)? else {
+            return Ok(None);
+        };
+        let table = toml::from_str(&text)
+            .map_err(|error| errors.push(format!("{path}: invalid TOML: {error}")))
+            .ok();
+
+        Ok(table)
+    }
+
+    /// Returns the version a mise config pins `name` to, written as a string
+    /// or as a table with a `version`.
+    fn pin<'config>(config: &'config toml::Table, name: &str) -> Option<&'config str> {
+        let pin = config.get("tools")?.get(name)?;
+
+        pin.as_str()
+            .or_else(|| pin.get("version").and_then(toml::Value::as_str))
+    }
+
+    /// Returns the lock entries of `name`, one for each version it locks.
+    fn lock_entries<'lock>(
+        lock: &'lock toml::Table,
+        name: &str,
+    ) -> impl Iterator<Item = &'lock toml::Table> {
+        lock.get("tools")
+            .and_then(|tools| tools.get(name))
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_table)
+    }
+
     /// Checks the protocol schema and its TypeScript types and returns how
     /// many were checked. Each is a regular UTF-8 file that Git lists, within
     /// the size limit, that references nothing outside itself, and both name
@@ -1269,6 +1379,7 @@ struct Manifest {
     rules: Rules,
     skills: Vec<String>,
     toolchain: Toolchain,
+    tools: Tools,
     version: u32,
 }
 
@@ -1289,6 +1400,8 @@ impl Manifest {
                 &self.protocol.types,
                 &self.rules.directory,
                 &self.rules.tests,
+                &self.tools.config,
+                &self.tools.lock,
             ])
             .map(PathBuf::from)
             .chain(
@@ -1345,6 +1458,16 @@ struct Rules {
 #[serde(deny_unknown_fields)]
 struct Toolchain {
     file: String,
+}
+
+/// The mise config that pins the shared tools, its lock, and the tools a
+/// consumer takes from them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tools {
+    config: String,
+    lock: String,
+    names: Vec<String>,
 }
 
 /// Root manifest structure that names the members and shared lints.

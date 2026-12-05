@@ -76,9 +76,10 @@ replaces.
 names the part of these rules that holds in any Cargo workspace, so downstream
 workspaces that follow the same standards can vendor it at a pinned commit instead of
 copying it by hand. It exports the formatter and Clippy configuration, the pinned
-toolchain, the `[workspace.lints]` tables, the ast-grep rules in `lint/rules/shared/`
-with their tests, whole skills, and `AGENTS.md` sections named by heading. Rules that
-name this workspace's crates or paths stay in `lint/rules/workspace/`.
+toolchain, the shared contributor tools, the `[workspace.lints]` tables, the ast-grep
+rules in `lint/rules/shared/` with their tests, whole skills, and `AGENTS.md` sections
+named by heading. Rules that name this workspace's crates or paths stay in
+`lint/rules/workspace/`.
 
 Its `[design]` table lets another workspace's pages share the same look. It has exactly
 four keys:
@@ -103,7 +104,20 @@ describes:
 - `types`: the TypeScript declarations rendered from it,
   `crates/ag-remote/schema/remote_protocol.ts`.
 
-The manifest's `version` is 4 since `[protocol]` was added; a reader of an older version
+Its `[tools]` table lets another workspace install the same contributor tools through
+mise. It has exactly three keys:
+
+- `config`: the mise config that pins them, `mise.toml`.
+- `lock`: the lockfile that holds their checksums, `mise.lock`.
+- `names`: the shared tools, each written as the key `config` uses, such as
+  `aqua:taiki-e/cargo-llvm-cov`. Only the tools every workspace needs are listed; the
+  documentation, audit, API-check and cache tools stay here.
+
+`check-standards` confirms that `config` pins each name to a version and that `lock` has
+an entry for that version on linux-x64 and macos-arm64, so a consumer can generate its
+own config and lock from them.
+
+The manifest's `version` is 5 since `[tools]` was added; a reader of an older version
 rejects it, and every table rejects keys it does not know.
 
 Exported means portable. An exported section, skill, rule, guide, stylesheet, token

@@ -11,16 +11,24 @@ use std::{env, fs, io};
 use tempfile::{TempDir, tempdir};
 
 /// Repository files the fixture writes and its stub `git ls-files` lists.
-const FILES: [(&str, &str); 15] = [
+const FILES: [(&str, &str); 17] = [
     (
         "standards.toml",
-        "version = 4\nfiles = [\"clippy.toml\"]\nskills = []\n\n[toolchain]\nfile = \
+        "version = 5\nfiles = [\"clippy.toml\"]\nskills = []\n\n[toolchain]\nfile = \
          \"rust-toolchain.toml\"\n\n[lints]\nmanifest = \"Cargo.toml\"\n\n[rules]\ndirectory = \
          \"lint/rules/shared\"\ntests = \"lint/rule-tests/shared\"\n\n[[instructions]]\nfile = \
          \"AGENTS.md\"\nsections = [\"Shared\"]\n\n[design]\nguide = \"design/DESIGN.md\"\nfiles \
          = [\"design/tokens.css\"]\ntokens = \"design/tokens.json\"\nassets = \
          [\"design/mark.svg\"]\n\n[protocol]\nschema = \"schema/protocol.json\"\ntypes = \
-         \"schema/protocol.ts\"\n",
+         \"schema/protocol.ts\"\n\n[tools]\nconfig = \"mise.toml\"\nlock = \"mise.lock\"\nnames = \
+         [\"prek\"]\n",
+    ),
+    ("mise.toml", "[tools]\nprek = \"0.4.14\"\n"),
+    (
+        "mise.lock",
+        "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = \
+         [\"0.4.14\"]\n\n[tools.prek.\"platforms.linux-x64\"]\n\n[tools.prek.\"platforms.\
+         macos-arm64\"]\n",
     ),
     (
         "schema/protocol.json",
@@ -143,13 +151,19 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
     fixture
         .write("schema/protocol.ts", "export type ProtocolVersion = 2;\n")
         .expect("protocol types out of step");
+    fixture
+        .write(
+            "mise.lock",
+            "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = [\"0.4.14\"]\n",
+        )
+        .expect("lock without platforms");
     let invalid = fixture.run().expect("invalid standards check");
 
     // Assert
     assert!(valid.status.success(), "{valid:?}");
     assert!(
         String::from_utf8_lossy(&valid.stdout)
-            .contains("Standards manifest passed (9 exported documents).")
+            .contains("Standards manifest passed (11 exported documents).")
     );
     assert!(!invalid.status.success());
     let report = String::from_utf8_lossy(&invalid.stdout);
@@ -159,6 +173,10 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
     );
     assert!(
         report.contains("AGENTS.md:5: names workspace hook check-standards"),
+        "{report}"
+    );
+    assert!(
+        report.contains("mise.lock: prek 0.4.14 has no linux-x64 entry"),
         "{report}"
     );
     assert!(
