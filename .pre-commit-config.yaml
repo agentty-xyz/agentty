@@ -653,10 +653,10 @@ repos:
         pass_filenames: false
       - id: ast-grep
         name: ast-grep rules
-        description: Enforce the repository structure rules in `lint/rules/` across Rust sources.
-        entry: ast-grep scan
+        description: Enforce the repository structure rules in `lint/rules/` across Rust sources, and the tool-install rule across the workflows and composite actions, which ast-grep skips as a hidden directory unless named, and the hook configuration.
+        entry: ast-grep scan . .github
         language: system
-        files: (\.rs|^lint/.*\.yml|^sgconfig\.yml)$
+        files: (\.rs|^lint/.*\.yml|^sgconfig\.yml|^\.github/.*\.ya?ml|^\.pre-commit-config\.yaml)$
         pass_filenames: false
       - id: ast-grep-test
         name: ast-grep rule tests

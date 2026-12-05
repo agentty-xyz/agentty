@@ -61,13 +61,18 @@ that no longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names th
 platforms `mise.lock` covers. Exact pins skip mise's seven-day release age rule, so
 confirm that a new release is at least a week old. CI installs its tools from the same
 two files, so nothing else changes for them; `.pre-commit-config.yaml` pins only the
-tools its hooks install themselves and `mise.toml` does not. The `mise` binary CI runs
-is pinned separately, by the `version` input of the `jdx/mise-action` steps in
-`.github/actions/setup-rust-prek/action.yml` and `.github/workflows/pages.yml`; the
-action verifies the release it downloads, so the pin needs no checksum. If mise reports
-that it is older than `min_version`, run `mise self-update` or upgrade it with your
-package manager; raise `min_version` only when a newer mise feature is needed. Rust
-stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
+tools its hooks install themselves and `mise.toml` does not. The
+`no-tool-install-outside-mise` ast-grep rule fails the `ast-grep` hook, locally and in
+CI, when a workflow, composite action, or hook installs a tool `mise.toml` pins through
+a setup action, `cargo install`, `uv tool install`, a package manager, or a download, or
+pins its wheel in `additional_dependencies`; when `mise.toml` pins another tool, add it
+to the rule's lists. The `mise` binary CI runs is pinned separately, by the `version`
+input of the `jdx/mise-action` steps in `.github/actions/setup-rust-prek/action.yml` and
+`.github/workflows/pages.yml`; the action verifies the release it downloads, so the pin
+needs no checksum. If mise reports that it is older than `min_version`, run
+`mise self-update` or upgrade it with your package manager; raise `min_version` only
+when a newer mise feature is needed. Rust stays on Rustup and `rust-toolchain.toml`;
+mise does not manage it.
 
 ## Automated Updates
 
