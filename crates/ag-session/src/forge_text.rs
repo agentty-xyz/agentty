@@ -88,9 +88,9 @@
 //! and `%{all_commits}`:
 //! - a broken mention, reference, or closing keyword links, notifies, and
 //!   closes nothing in the title, the description, and the commit messages a
-//!   merge makes; the first run showed a `GL-` after a letter, `[issue:12]`,
-//!   `[work_item:12]`, and `/issues/incident/12` still linked, and `[issue:12]`
-//!   closed an issue after a closing keyword, until the cleaners broke them;
+//!   merge makes, also a `GL-` after a letter, `[issue:12]`, `[work_item:12]`,
+//!   and `/issues/incident/12`, which GitLab links, and which `[issue:12]`
+//!   after a closing keyword closes;
 //! - an escaped line-leading `/` runs no quick action; raw, a quick action ran
 //!   only from the start of a line, none indented, in a list, a quote, a table,
 //!   or a fence;

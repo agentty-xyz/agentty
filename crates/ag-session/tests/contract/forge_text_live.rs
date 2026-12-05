@@ -324,7 +324,12 @@ fn the_corpus_names_only_what_cannot_reach_anyone() -> Result<(), serde_json::Er
     for case in &corpus.cases {
         // Act
         let text = case.text.as_str();
-        let named = case.forges.iter().flatten().chain(&case.inert);
+        let named = case
+            .forges
+            .iter()
+            .flatten()
+            .chain(&case.inert)
+            .chain(case.gaps.keys());
 
         // Assert
         assert!(ids.insert(case.id.as_str()), "{} repeats an id", case.id);

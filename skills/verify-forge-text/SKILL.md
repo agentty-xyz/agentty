@@ -235,8 +235,8 @@ reference forms, merge templates, draft and autosquash markers) run only here.
    ```sh
    glab repo create <name> --private
    glab api -X PUT projects/<owner>%2F<name> -f merge_method=merge \
-     -f squash_commit_template='%{title}\n\n%{description}' \
-     -f merge_commit_template='%{title}\n\n%{description}\n\n%{all_commits}'
+     -f squash_commit_template=$'%{title}\n\n%{description}' \
+     -f merge_commit_template=$'%{title}\n\n%{description}\n\n%{all_commits}'
    ```
 
 1. Push this pipeline file to `main`. Branches named `s-*` and changes under
