@@ -78,6 +78,11 @@ impl AppRepositories {
         Arc::clone(&self.repositories.run)
     }
 
+    /// Returns each session's unsent composer draft and queued prompts.
+    pub fn pending_inputs(&self) -> &dyn crate::PendingInputRepository {
+        self.repositories.pending_input.as_ref()
+    }
+
     /// Returns the commands each session's user approved to run outside the
     /// sandbox.
     pub fn sandbox_escapes(&self) -> &dyn crate::SandboxEscapeRepository {
@@ -147,6 +152,9 @@ impl AppRepositories {
                 ),
                 operation: operation.clone(),
                 operation_liveness: operation,
+                pending_input: Arc::new(crate::pending_input::SqlitePendingInputRepository::new(
+                    pool.clone(),
+                )),
                 platform_task: Arc::new(platform_task::SqlitePlatformTaskRepository::new(
                     pool.clone(),
                 )),
@@ -207,6 +215,7 @@ struct RepositorySet {
     node_pull_request: Arc<dyn crate::NodePullRequestRepository>,
     operation: Arc<dyn operation::OperationRepository<crate::DbError>>,
     operation_liveness: Arc<dyn operation::OperationLivenessRepository>,
+    pending_input: Arc<dyn crate::PendingInputRepository>,
     platform_task: Arc<dyn platform_task::PlatformTaskRepository>,
     project: Arc<dyn project::ProjectRepository>,
     remote_device: Arc<dyn remote_device::RemoteDeviceRepository>,

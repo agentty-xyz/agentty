@@ -31,6 +31,7 @@ pub(super) mod post_turn;
 pub(super) mod preparation;
 mod prompt_context;
 pub(super) mod published_branch;
+mod queued_message_store;
 pub(super) mod refresh;
 pub(super) mod review;
 mod sandbox;

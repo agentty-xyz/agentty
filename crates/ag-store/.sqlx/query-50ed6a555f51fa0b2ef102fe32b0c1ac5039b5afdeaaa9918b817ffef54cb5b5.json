@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nDELETE FROM session_queued_message\nWHERE session_id = ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "50ed6a555f51fa0b2ef102fe32b0c1ac5039b5afdeaaa9918b817ffef54cb5b5"
+}

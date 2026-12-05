@@ -505,11 +505,11 @@ impl App {
         intent: MessageIntent,
         prompt: TurnPrompt,
     ) -> Result<(), SessionError> {
-        let status = self
-            .sessions
-            .session_for_id(&session_id)
-            .map(|session| session.status);
-        let plan = MessagePlan::for_prompt(intent, status);
+        let session = self.sessions.session_for_id(&session_id);
+        let status = session.map(|session| session.status);
+        let has_queued_messages =
+            session.is_some_and(|session| !session.queued_messages.is_empty());
+        let plan = MessagePlan::for_prompt(intent, status, has_queued_messages);
 
         match self.execute_message_plan(&session_id, prompt, plan).await {
             Ok(true) => Ok(()),

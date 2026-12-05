@@ -35,16 +35,26 @@ pub(super) enum MessagePlan {
 impl MessagePlan {
     /// Preserves composer intent even when the session is missing or its status
     /// has changed. The selected workflow retains responsibility for rejection.
-    pub(super) fn for_prompt(intent: MessageIntent, status: Option<SessionStatus>) -> Self {
+    /// `has_queued_messages` tells whether the session still holds queued
+    /// chat prompts.
+    pub(super) fn for_prompt(
+        intent: MessageIntent,
+        status: Option<SessionStatus>,
+        has_queued_messages: bool,
+    ) -> Self {
         match intent {
             MessageIntent::Stage => Self::Stage,
             MessageIntent::Start => Self::Start,
-            MessageIntent::FollowUp => Self::for_existing(status),
+            MessageIntent::FollowUp => Self::for_existing(status, has_queued_messages),
         }
     }
 
     /// Routes a validated API message, retaining automatic draft startup.
-    pub(super) fn for_api(status: SessionStatus, is_draft: bool) -> Self {
+    pub(super) fn for_api(
+        status: SessionStatus,
+        is_draft: bool,
+        has_queued_messages: bool,
+    ) -> Self {
         if status == SessionStatus::Draft {
             return if is_draft {
                 Self::StageAndStart
@@ -53,16 +63,22 @@ impl MessagePlan {
             };
         }
 
-        Self::for_existing(Some(status))
+        Self::for_existing(Some(status), has_queued_messages)
     }
 
     /// Defers non-busy eligibility to reply handling, including preparation
     /// prompts that may be accepted before the first worker turn.
-    fn for_existing(status: Option<SessionStatus>) -> Self {
-        if matches!(
+    ///
+    /// A session in `Review` that still holds queued prompts, such as those
+    /// a restart restored, queues the message behind them, so the prompts
+    /// run first and in their order.
+    fn for_existing(status: Option<SessionStatus>, has_queued_messages: bool) -> Self {
+        let is_busy = matches!(
             status,
             Some(SessionStatus::InProgress | SessionStatus::Rebasing)
-        ) {
+        );
+        let waits_behind_queue = has_queued_messages && status == Some(SessionStatus::Review);
+        if is_busy || waits_behind_queue {
             Self::Queue
         } else {
             Self::Resume

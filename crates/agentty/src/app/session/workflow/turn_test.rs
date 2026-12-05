@@ -847,6 +847,7 @@ fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
         fs_client: Arc::new(crate::infra::fs::MockFsClient::new()),
         git_client: Arc::new(ag_git::MockGitClient::new()),
         queued_messages: Arc::default(),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(ag_forge::MockReviewRequestClient::new()),
         session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
         session_id: "worker".into(),

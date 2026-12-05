@@ -278,6 +278,8 @@ pub struct App {
     pub(crate) auto_address_review_iterations: HashMap<SessionId, u8>,
     /// Owns the browser boundary and running `ChatGPT` plan sign-in.
     pub(crate) chatgpt_sign_in: crate::app::chatgpt_sign_in::ChatGptSignIn,
+    /// Store copy of the unsent composer drafts, which a restart restores.
+    pub(crate) composer_drafts: crate::app::composer_draft::ComposerDrafts,
     /// Version label projected to the status bar by frontend snapshots.
     pub(crate) current_version_display_text: String,
     /// Retains automatic focused-review triggers for completed sessions whose
@@ -352,6 +354,7 @@ pub struct App {
     /// Saves prompt composers per session so leaving chat focus with `q` and
     /// reopening the session restores the complete typed draft. Entries are
     /// consumed on restore and removed when their session is deleted.
+    /// Startup fills it with the drafts an earlier run saved.
     pub(crate) prompt_progress: HashMap<SessionId, PromptModeSnapshot>,
     /// Saves partially answered clarification progress per session so
     /// already-submitted answers survive leaving question mode with `q` and

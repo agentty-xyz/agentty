@@ -19,11 +19,17 @@ use crate::domain::session_message::SessionMessageKind;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::test_support::poison_lock;
 
-#[test]
-fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
+#[tokio::test]
+async fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
     // Arrange
     let session = test_session("", Status::InProgress, None, "");
+    let database = database_with_session(&session).await;
     let mut manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
     let queue = Arc::clone(
         &manager
             .session_handles()
@@ -42,7 +48,7 @@ fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
     assert!(poisoned.is_err());
 
     // Act
-    let removed = manager.pop_last_queued_message("session-id");
+    let removed = manager.pop_last_queued_message(&services, "session-id");
 
     // Assert
     assert!(removed.is_none());
@@ -156,6 +162,63 @@ async fn test_enqueue_message_skips_a_poisoned_queue() {
             .expect_err("queue stays poisoned")
             .get_ref()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+/// Ensures queued and retracted chat prompts reach the store by the time
+/// shutdown has waited for background work, oldest first.
+async fn test_queued_and_retracted_prompts_reach_the_store() {
+    // Arrange
+    let session = test_session("Prompt", Status::InProgress, Some("Title"), "");
+    let database = database_with_session(&session).await;
+    let mut session_manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
+    for prompt in ["first", "second", "third"] {
+        session_manager
+            .enqueue_message(&services, "session-id", prompt)
+            .expect("enqueue_message should succeed for InProgress session");
+    }
+    services.wait_for_cleanup_tasks(None).await;
+    let queued = database
+        .pending_inputs()
+        .load_queued_messages("session-id")
+        .await
+        .expect("saved queue");
+
+    // Act
+    let retracted = session_manager.pop_last_queued_message(&services, "session-id");
+    services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    let prompt_texts = |saved: Vec<String>| {
+        saved
+            .iter()
+            .map(|prompt| {
+                serde_json::from_str::<TurnPrompt>(prompt)
+                    .expect("saved prompt")
+                    .text
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(prompt_texts(queued), ["first", "second", "third"]);
+    assert_eq!(
+        retracted.map(|message| message.transcript_text().to_string()),
+        Some("third".to_string())
+    );
+    assert_eq!(
+        prompt_texts(
+            database
+                .pending_inputs()
+                .load_queued_messages("session-id")
+                .await
+                .expect("saved queue")
+        ),
+        ["first", "second"]
     );
 }
 

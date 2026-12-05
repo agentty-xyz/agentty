@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT session_id AS \"session_id!\", text, cursor\nFROM session_composer_draft\nORDER BY session_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "session_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_composer_draft",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_composer_draft",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "cursor",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_composer_draft",
+            "name": "cursor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "349d57e5d4394c426c6e9d5272c4405f2591c3281d5b5c8c0ff6484c07ed9231"
+}

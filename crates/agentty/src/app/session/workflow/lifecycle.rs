@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tracing::warn;
 use uuid::Uuid;
 
+use super::queued_message_store::QueuedMessageStore;
 use super::task::SessionTranscriptMessageAppend;
 use super::task_worktree::TaskWorktreeResources;
 use super::worker::{SessionCommand, TurnMetadata};
@@ -1793,12 +1794,13 @@ impl SessionManager {
         .await
     }
 
-    /// Stages one chat prompt into the in-memory queue for the active turn or
-    /// rebase.
+    /// Stages one chat prompt into the queue for the active turn or rebase.
     ///
-    /// The queue is owned by [`SessionHandles::queued_messages`] and lives
-    /// only for the active app session, so queued prompts are discarded on
-    /// `agentty` restart. The session worker drains the queue between turns
+    /// The queue is owned by [`SessionHandles::queued_messages`], and every
+    /// change to it is written to the store, so a restart restores the
+    /// prompts not sent yet. A session in `Review` that still holds queued
+    /// prompts, such as restored ones, queues the next chat message behind
+    /// them. The session worker drains the queue between turns
     /// without bouncing through `Review` and pauses drainage while the
     /// session sits in `Question`. A session held `InProgress` only by a
     /// graph lease, or already back in `Review`, wakes the worker so the
@@ -1845,11 +1847,14 @@ impl SessionManager {
         // is the correct choice per CLAUDE.md §"Mutex Selection".
         let order = handles.next_queued_work_order();
         let queued_messages = Arc::clone(&handles.queued_messages);
+        let queued_message_store =
+            QueuedMessageStore::for_handles(services.db(), session_id, handles);
         if let Ok(mut guard) = queued_messages.lock() {
             self.worker_service_mut()
                 .trace_queued_message(session_id, order);
             guard.push_back(QueuedMessage::new(order, prompt).with_steering(harness_steers));
         }
+        queued_message_store.spawn_save(services);
         self.wake_queued_message_worker(services, session_id)?;
 
         self.state.sync_session_from_handle(session_id);
@@ -1909,15 +1914,16 @@ impl SessionManager {
     }
 
     /// Retracts the newest queued prompt and immediately releases its trace.
-    /// The live handle and visible snapshot remain synchronized.
-    pub(crate) fn pop_last_queued_message(&mut self, session_id: &str) -> Option<QueuedMessage> {
-        let message = self
-            .session_handles()
-            .get(session_id)?
-            .queued_messages
-            .lock()
-            .ok()?
-            .pop_back()?;
+    /// The live handle, the store copy, and the visible snapshot remain
+    /// synchronized.
+    pub(crate) fn pop_last_queued_message(
+        &mut self,
+        services: &AppServices,
+        session_id: &str,
+    ) -> Option<QueuedMessage> {
+        let handles = self.session_handles().get(session_id)?;
+        let message = handles.queued_messages.lock().ok()?.pop_back()?;
+        QueuedMessageStore::for_handles(services.db(), session_id, handles).spawn_save(services);
         self.worker_service
             .discard_message_trace(session_id, message.order());
         self.state.sync_session_from_handle(session_id);
@@ -3909,6 +3915,9 @@ impl SessionManager {
         if let Ok(mut queued_messages) = handles.queued_messages.lock() {
             queued_messages.clear();
         }
+        QueuedMessageStore::for_handles(services.db(), session_id, handles)
+            .save()
+            .await;
         handles.clear_queued_actions();
 
         match handles.cancel_token.lock() {
