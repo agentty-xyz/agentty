@@ -154,7 +154,8 @@ impl App {
         let sync_context = Self::sync_context_for(&projects, &services, &sessions);
         let (sync_handle, sync_task) =
             sync::SyncHandle::unstarted(event_tx.clone(), services.db().clone(), sync_context);
-        Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
+        let update_gate =
+            Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
         let remote_control = Self::remote_control(&clients, &repositories);
         let platform = Self::platform(&clients);
         let app = Self {
@@ -187,7 +188,8 @@ impl App {
             question_progress: std::collections::HashMap::new(),
             question_reconcile_reload_attempted: None,
             remote_control,
-            restart_requested: false,
+            restart_hold: None,
+            update_gate,
             screen_browser: clients.browser_client,
             screen_clipboard: clients.terminal_clipboard,
             event_rx,
@@ -445,13 +447,15 @@ impl App {
     }
 
     /// Spawns startup background tasks with the initial availability snapshot
-    /// needed for CLI version fallback rows.
+    /// needed for CLI version fallback rows, and returns the gate a restart
+    /// closes to stop the periodic update task.
     fn spawn_startup_background_tasks(
         auto_update: bool,
         event_tx: &mpsc::UnboundedSender<AppEvent>,
         services: &AppServices,
         clients: &AppClients,
-    ) {
+    ) -> crate::app::task::UpdateGate {
+        let update_gate = crate::app::task::UpdateGate::default();
         let agent_cli_version_probe = Self::startup_agent_cli_version_probe(clients);
         AppStartup::spawn_background_tasks(
             auto_update,
@@ -459,7 +463,10 @@ impl App {
             agent_cli_version_probe,
             services.available_agent_kinds(),
             Arc::clone(&clients.version_task_runner),
+            update_gate.clone(),
         );
+
+        update_gate
     }
 
     /// Captures archived sessions for the worktree sweep, reclaims stale agent

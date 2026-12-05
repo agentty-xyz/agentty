@@ -37,9 +37,16 @@ pub(crate) async fn confirm(app: &mut App) -> EventResult {
     app.mode = AppMode::List;
     let readiness = app.restart_readiness().await;
     if matches!(readiness, RestartReadiness::Ready { .. }) {
-        app.request_restart();
+        if app.request_restart() {
+            return EventResult::Quit;
+        }
+        app.mode = refused(
+            "An update is installing. Press R again once it finishes; a restart now would cut it \
+             short."
+                .to_string(),
+        );
 
-        return EventResult::Quit;
+        return EventResult::Continue;
     }
     if let Some(mode) = refusal_mode(readiness) {
         app.mode = mode;
@@ -52,13 +59,17 @@ pub(crate) async fn confirm(app: &mut App) -> EventResult {
 /// when there is nothing to explain.
 fn refusal_mode(readiness: RestartReadiness) -> Option<AppMode> {
     let message = match readiness {
-        RestartReadiness::Busy { running: 1 } => "A session or project sync is still running. \
-                                                  Press R again once it finishes; a restart now \
-                                                  would interrupt it."
+        RestartReadiness::Busy { running: 1 } => "A session, project sync, or agent run is still \
+                                                  running. Press R again once it finishes; a \
+                                                  restart now would interrupt it."
             .to_string(),
         RestartReadiness::Busy { running } => format!(
-            "{running} sessions or project syncs are still running. Press R again once they \
-             finish; a restart now would interrupt them."
+            "{running} sessions, project syncs, or agent runs are still running. Press R again \
+             once they finish; a restart now would interrupt them."
+        ),
+        RestartReadiness::Unchecked { error } => format!(
+            "Agentty could not check for running work, so it will not restart now: {error}. Press \
+             R to try again."
         ),
         RestartReadiness::NpxRun { version } => format!(
             "This Agentty runs through npx, which cannot restart in place. Quit and run the npx \
@@ -67,13 +78,18 @@ fn refusal_mode(readiness: RestartReadiness) -> Option<AppMode> {
         RestartReadiness::Ready { .. } | RestartReadiness::Unavailable => return None,
     };
 
-    Some(AppMode::SyncBlockedPopup {
+    Some(refused(message))
+}
+
+/// Returns the popup that refuses a restart with `message`.
+fn refused(message: String) -> AppMode {
+    AppMode::SyncBlockedPopup {
         default_branch: None,
         is_loading: false,
         message,
         project_name: None,
         title: REFUSED_TITLE.to_string(),
-    })
+    }
 }
 
 #[cfg(test)]

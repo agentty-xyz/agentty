@@ -85,7 +85,9 @@ impl StatusBar {
                 format!("Updating to {version}..."),
                 style::palette::accent(),
             )),
-            Some(UpdateStatus::Complete { version }) => Some((
+            Some(
+                UpdateStatus::Complete { version } | UpdateStatus::RestartManually { version },
+            ) => Some((
                 format!("Updated to {version} — restart to use new version"),
                 style::palette::success(),
             )),

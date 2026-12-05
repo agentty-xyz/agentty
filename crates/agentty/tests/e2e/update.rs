@@ -41,6 +41,11 @@ if [ "$1" = "root" ] && [ "$2" = "--global" ]; then
 fi
 if [ "$1" = "i" ] && [ "$2" = "-g" ] && [ "$3" = "agentty@latest" ]; then
   sleep 4
+  # Put the new version at the launch path, as installers do, once.
+  replacement="$AGENTTY_E2E_RESTART_BINARY.new"
+  if [ -n "$AGENTTY_E2E_RESTART_BINARY" ] && [ -f "$replacement" ]; then
+    mv "$replacement" "$AGENTTY_E2E_RESTART_BINARY"
+  fi
   exit 0
 fi
 exit 1
@@ -135,15 +140,35 @@ async fn test_periodic_auto_update() -> E2eResult {
 /// replaces the process: the restarted app runs its startup update check
 /// again, which the finished process never repeats.
 ///
-/// The npm stub's installer replaces nothing, so the restarted process runs
-/// the same binary; only the restart itself, not a new version, is visible.
+/// The npm stub's install renames a script over the launch path, which
+/// reports v999.0.0 and runs the built binary, so the restart is offered
+/// only because the new binary reports the new version.
 #[tokio::test]
 async fn test_restart_into_installed_update() -> E2eResult {
-    // Arrange, Act, Assert
+    // Arrange
+    let binary_directory = tempfile::tempdir()?;
+    let binary = binary_directory.path().join("agentty");
+    symlink(cargo_bin("agentty"), &binary)?;
+    // The "new version" reports v999.0.0 and otherwise runs the built
+    // binary, which the restarted process then runs from its own path.
+    let replacement = binary_directory.path().join("agentty.new");
+    std::fs::write(
+        &replacement,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'agentty 999.0.0'; exit 0; fi\nexec \
+             '{}' \"$@\"\n",
+            cargo_bin("agentty").display()
+        ),
+    )?;
+    std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700))?;
+
+    // Act, Assert
     FeatureTest::new("restart_into_installed_update")
         .with_git()
+        .binary(binary.clone())
         .setup(|env| Box::pin(async move { setup_periodic_agentty_update(env).await }))
         .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .env("AGENTTY_E2E_RESTART_BINARY", binary.display().to_string())
         .run(
             |scenario| {
                 scenario

@@ -1,5 +1,7 @@
 //! Restart availability and running-work gate tests.
 
+use std::sync::Arc;
+
 use super::RestartReadiness;
 use crate::app::test_support::ProjectSyncContext;
 use crate::app::{App, ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
@@ -32,6 +34,9 @@ async fn restart_is_unavailable_without_an_installed_update() {
             version: "v9.0.0".to_string(),
         }),
         Some(UpdateStatus::Failed {
+            version: "v9.0.0".to_string(),
+        }),
+        Some(UpdateStatus::RestartManually {
             version: "v9.0.0".to_string(),
         }),
     ];
@@ -151,6 +156,69 @@ async fn restart_is_refused_while_a_project_syncs() {
 }
 
 #[tokio::test]
+async fn restart_is_refused_while_an_agent_run_works() {
+    // Arrange
+    let (app, base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    let run = ag_worker::RunInfo {
+        folder: base_dir.path().to_path_buf(),
+        id: "title-run".to_string(),
+        parent_id: None,
+        project_id: Some(app.active_project_id()),
+        purpose: "title".to_string(),
+        session_id: None,
+    };
+    app.services
+        .db()
+        .runs()
+        .create(&run)
+        .await
+        .expect("run record");
+    let worker = app.services.graph_run_worker();
+    let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
+    let coordination = tokio::spawn({
+        let worker = Arc::clone(&worker);
+
+        async move {
+            worker
+                .coordinate_recorded(run, async move {
+                    let _ = finish_rx.await;
+
+                    Ok(())
+                })
+                .await
+        }
+    });
+    while worker.active_runs() == 0 {
+        tokio::task::yield_now().await;
+    }
+
+    // Act
+    let readiness = app.restart_readiness().await;
+
+    // Assert
+    assert_eq!(readiness, RestartReadiness::Busy { running: 1 });
+    finish_tx.send(()).expect("finish the run");
+    coordination
+        .await
+        .expect("coordination task")
+        .expect("coordinated run");
+}
+
+#[tokio::test]
+async fn restart_is_refused_when_running_work_cannot_be_checked() {
+    // Arrange
+    let (mut app, _base_dir, pool) = crate::test_support::new_git_test_app_with_pool().await;
+    app.update_status = Some(installed("v9.0.0"));
+    pool.close().await;
+
+    // Act
+    let readiness = app.restart_readiness().await;
+
+    // Assert
+    assert!(matches!(readiness, RestartReadiness::Unchecked { error } if !error.is_empty()));
+}
+
+#[tokio::test]
 async fn npx_runs_offer_a_message_instead_of_a_restart() {
     // Arrange
     let (app, _base_dir) = app_with_one_session(Some(UpdateStatus::NpxRun {
@@ -178,9 +246,57 @@ async fn request_restart_is_recorded_for_the_runtime() {
     let before = app.is_restart_requested();
 
     // Act
-    app.request_restart();
+    let requested = app.request_restart();
 
     // Assert
     assert!(!before);
+    assert!(requested);
     assert!(app.is_restart_requested());
+    assert!(
+        app.update_gate.close().is_none(),
+        "the update task stays stopped"
+    );
+}
+
+#[tokio::test]
+async fn request_restart_waits_for_a_running_install() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    let installing = app.update_gate.close().expect("open gate");
+
+    // Act
+    let requested = app.request_restart();
+
+    // Assert
+    assert!(!requested);
+    assert!(!app.is_restart_requested());
+    drop(installing);
+}
+
+#[tokio::test]
+async fn turn_requested_after_the_restart_is_confirmed_is_refused() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    app.create_session()
+        .await
+        .expect("failed to create second session");
+    let session_ids = app
+        .sessions
+        .sessions()
+        .iter()
+        .map(|session| session.id.to_string())
+        .collect::<Vec<_>>();
+    for session_id in &session_ids {
+        crate::test_support::set_session_status_for_test(&mut app, session_id, Status::Review);
+    }
+    // A turn before the restart is accepted and leaves a running worker.
+    let accepted_before = app.reply(&session_ids[0], "Start a turn").await;
+    assert!(app.request_restart());
+
+    // Act
+    let accepted_after = app.reply(&session_ids[1], "Start one more turn").await;
+
+    // Assert
+    assert!(accepted_before);
+    assert!(!accepted_after);
 }

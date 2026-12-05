@@ -70,6 +70,27 @@ static NEXT_REVIEW_COMMENT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 /// Monotonic counter used to distinguish stale session-diff loads.
 static NEXT_SESSION_DIFF_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Hand-off between the periodic update task and a restart: the task holds
+/// the gate while it probes and installs, and a confirmed restart closes it
+/// for good, which stops the task. Either side gives way to the other, so a
+/// restart never cuts an install short.
+#[derive(Clone, Default)]
+pub(crate) struct UpdateGate(Arc<tokio::sync::Mutex<()>>);
+
+impl UpdateGate {
+    /// Closes the gate until the returned guard drops, or returns `None`
+    /// while the update task is installing.
+    pub(crate) fn close(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Arc::clone(&self.0).try_lock_owned().ok()
+    }
+
+    /// Holds the gate for one update step, or returns `None` once a restart
+    /// closed it.
+    fn hold(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        self.close()
+    }
+}
+
 /// External version lookup and self-update boundary shared by the periodic
 /// update task and `agentty self update`.
 #[cfg_attr(test, mockall::automock)]
@@ -602,16 +623,21 @@ impl TaskService {
     ///
     /// The injected runner controls external lookups and updates; unit tests
     /// supply an offline runner.
+    ///
+    /// The task stops once `update_gate` is closed, and holds it while it
+    /// installs, so a restart never cuts an install short.
     pub(super) fn spawn_version_check_task(
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
         auto_update: bool,
         version_task_runner: Arc<dyn VersionTaskRunner>,
+        update_gate: UpdateGate,
     ) {
         std::mem::drop(Self::spawn_version_check_task_with_interval(
             app_event_tx,
             auto_update,
             Self::version_check_interval(),
             version_task_runner,
+            update_gate,
         ));
     }
 
@@ -636,6 +662,7 @@ impl TaskService {
         auto_update: bool,
         check_interval: Duration,
         version_task_runner: Arc<dyn VersionTaskRunner>,
+        update_gate: UpdateGate,
     ) -> JoinHandle<()> {
         let app_event_tx = app_event_tx.clone();
         spawn::spawn_detached(async move {
@@ -646,6 +673,10 @@ impl TaskService {
 
             loop {
                 let tick_instant = tick.tick().await;
+                // A restart closed the gate: check and install no more.
+                if update_gate.hold().is_none() {
+                    break;
+                }
 
                 let latest_version_tag = version_task_runner.latest_version_tag().await;
 
@@ -667,6 +698,11 @@ impl TaskService {
                     completed_update_version.as_deref() != Some(newer_version.as_str())
                 }) else {
                     continue;
+                };
+                // Held through the probe and the install; a restart confirmed
+                // meanwhile closed the gate instead, so nothing starts.
+                let Some(_installing) = update_gate.hold() else {
+                    break;
                 };
                 if Self::report_replaced_binary(
                     &app_event_tx,
@@ -751,7 +787,9 @@ impl TaskService {
 
         let version = newer_version.to_string();
         let update_status = match version_task_runner.run_update().await {
-            Ok(version::UpdateOutcome::Installed) => UpdateStatus::Complete { version },
+            Ok(version::UpdateOutcome::Installed) => {
+                Self::installed_update_status(version, version_task_runner).await
+            }
             Ok(version::UpdateOutcome::AlwaysLatest) => UpdateStatus::NpxRun { version },
             Err(_) => UpdateStatus::Failed { version },
         };
@@ -761,6 +799,31 @@ impl TaskService {
         let _ = app_event_tx.send(AppEvent::UpdateStatusChanged { update_status });
 
         update_settled
+    }
+
+    /// Returns the status of a finished install of `version`, offering an
+    /// in-app restart only when the binary a restart runs reports `version`.
+    ///
+    /// An installer can succeed without putting the new version at that path:
+    /// a `pnpm` global install keeps each version in its own directory and
+    /// removes the old one, and `pnpm` and Bun skip the install script that
+    /// places the binary. Running that path could fail or start the old
+    /// version, which would update and ask to restart again.
+    async fn installed_update_status(
+        version: String,
+        version_task_runner: &dyn VersionTaskRunner,
+    ) -> UpdateStatus {
+        let restart_runs_version = version_task_runner
+            .installed_version_tag()
+            .await
+            .is_some_and(|installed_version| {
+                !version::is_newer_than_current_version(&installed_version, &version)
+            });
+        if restart_runs_version {
+            return UpdateStatus::Complete { version };
+        }
+
+        UpdateStatus::RestartManually { version }
     }
 
     /// Requeues one failed focused-review persistence write after a bounded

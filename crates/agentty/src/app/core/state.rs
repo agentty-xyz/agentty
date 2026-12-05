@@ -111,6 +111,12 @@ pub enum UpdateStatus {
         /// Version that was installed.
         version: String,
     },
+    /// The installer finished, but the binary a restart runs does not report
+    /// the new version, so only a manual restart picks it up.
+    RestartManually {
+        /// Version that was installed.
+        version: String,
+    },
     /// Update failed; fall back to manual update hint.
     Failed {
         /// Version whose installation failed.
@@ -361,9 +367,12 @@ pub struct App {
     pub(crate) question_reconcile_reload_attempted: Option<SessionId>,
     /// Owns the remote-control server and its paired-device view.
     pub(crate) remote_control: crate::app::remote_control::RemoteControl,
-    /// Whether the user confirmed a restart into the installed update, which
-    /// the runtime performs once its loop has stopped.
-    pub(crate) restart_requested: bool,
+    /// The closed update gate of a restart the user confirmed, which the
+    /// runtime performs once its loop has stopped; `None` until then.
+    pub(crate) restart_hold: Option<tokio::sync::OwnedMutexGuard<()>>,
+    /// Shared with the periodic update task, which holds it while it
+    /// installs; a confirmed restart closes it.
+    pub(crate) update_gate: crate::app::task::UpdateGate,
     /// Caches generated focused review text per session so it survives mode
     /// switches, is hydrated after restart, and is ready when the user presses
     /// `f`.

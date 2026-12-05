@@ -285,6 +285,7 @@ impl AppStartup {
         agent_availability_probe: Option<Arc<dyn AgentAvailabilityProbe>>,
         fallback_agent_kinds: Vec<AgentKind>,
         version_task_runner: Arc<dyn task::VersionTaskRunner>,
+        update_gate: task::UpdateGate,
     ) {
         if let Some(agent_availability_probe) = agent_availability_probe {
             task::TaskService::spawn_agent_cli_version_task(
@@ -293,7 +294,12 @@ impl AppStartup {
                 fallback_agent_kinds,
             );
         }
-        task::TaskService::spawn_version_check_task(event_tx, auto_update, version_task_runner);
+        task::TaskService::spawn_version_check_task(
+            event_tx,
+            auto_update,
+            version_task_runner,
+            update_gate,
+        );
     }
 
     /// Loads project list entries for the projects tab, hiding projects

@@ -268,6 +268,23 @@ fn test_status_bar_render_asks_npx_runs_to_run_again() {
 }
 
 #[test]
+fn test_status_bar_render_asks_for_a_restart_the_app_cannot_run() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .latest_available_version(Some("v0.1.13".to_string()))
+        .update_status(Some(UpdateStatus::RestartManually {
+            version: "v0.1.13".to_string(),
+        }));
+
+    // Act
+    let terminal = rendered_status_bar(&status_bar, 100);
+
+    // Assert
+    let text = buffer_text(&terminal);
+    assert!(text.contains("Updated to v0.1.13 — restart to use new version"));
+}
+
+#[test]
 fn test_status_bar_render_shows_manual_hint_on_update_failure() {
     // Arrange
     let backend = ratatui::backend::TestBackend::new(80, 1);

@@ -1523,17 +1523,21 @@ agentty self update
 <a id="usage-restart-into-update"></a> Once a newer version is installed, by the
 automatic update or by another command such as `agentty self update`, which Agentty
 notices at its next hourly check, press `R` in any list tab to restart into it after
-confirmation; `?` lists the key while it is available. The restart stops background work
-the way quitting does, closes the database, restores the terminal, and starts the same
-command again in the same terminal, with the same arguments. The active project and tab
-reopen, and sessions keep their state.
+confirmation; `?` lists the key while it is available. Agentty offers it only when the
+binary it would start reports the new version: when an installer leaves that path on the
+old version, as a `pnpm` or Bun global install can, the status bar still asks you to
+restart, and you start Agentty again yourself. Once confirmed, Agentty takes no new
+work, stops background work the way quitting does, closes the database, restores the
+terminal, and starts the same command again in the same terminal, with the same
+arguments. The active project and tab reopen, and sessions keep their state.
 
 The restart is refused while any session runs a turn or another operation, such as a
-sync, rebase, merge, or focused review, or while a project syncs: try again once that
-work finishes. Sessions waiting for your answer do not block it. An `npx` run cannot
-restart in place: quit and run the `npx` command again. When the restart cannot start
-the new binary, Agentty exits with the reason, and starting it again runs the installed
-version.
+sync, rebase, merge, or focused review, while background agent work runs, such as title
+or commit-message generation or a graph reply, while a project syncs, or while an update
+installs: try again once that work finishes. Sessions waiting for your answer do not
+block it. An `npx` run cannot restart in place: quit and run the `npx` command again.
+When the restart cannot start the new binary, Agentty exits with the reason, and
+starting it again runs the installed version.
 
 ## Data Location
 

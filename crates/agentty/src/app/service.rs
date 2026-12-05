@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -89,6 +90,8 @@ pub struct AppServices {
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
     telemetry_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    /// Set once the app stops taking new session work before shutdown.
+    work_stopped: Arc<AtomicBool>,
     worktree_cleanup_lane: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -186,6 +189,7 @@ impl AppServices {
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
             telemetry_task_handles: Arc::default(),
+            work_stopped: Arc::default(),
             worktree_cleanup_lane: Arc::default(),
         }
     }
@@ -443,6 +447,12 @@ impl AppServices {
         Arc::clone(&self.run_worker)
     }
 
+    /// Returns how many isolated agent runs, such as title generation or
+    /// graph replies, are queued or running in the worker.
+    pub(crate) fn active_agent_runs(&self) -> usize {
+        self.run_worker.active_runs()
+    }
+
     /// Captures session ownership before handing work to a background task.
     pub(crate) fn session_run_client(&self, session_id: &str) -> Arc<dyn RunClient> {
         ag_worker::scoped_client(
@@ -524,13 +534,37 @@ impl AppServices {
     }
 
     /// Retains shutdown ownership even after a session mailbox is removed.
+    ///
+    /// A worker started after [`Self::stop_accepting_work`] stops at once, so
+    /// it admits no command.
     pub(crate) fn track_session_worker(&self, session_id: &str, task: SessionWorkerTask) {
         let mut tasks = self
             .session_worker_tasks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.work_stopped.load(Ordering::Acquire) {
+            task.request_shutdown();
+        }
         tasks.retain(|(_, task)| !task.is_finished());
         tasks.push((session_id.to_string(), task));
+    }
+
+    /// Stops taking new session work ahead of a shutdown, such as a restart
+    /// the user confirmed: graph drivers and pending graph reply decisions
+    /// stop, and every session worker, current or later, refuses new
+    /// commands while the one it runs, if any, finishes.
+    pub(crate) fn stop_accepting_work(&self) {
+        let tasks = self
+            .session_worker_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.work_stopped.store(true, Ordering::Release);
+        for (_, task) in tasks.iter() {
+            task.request_shutdown();
+        }
+        drop(tasks);
+        self.stop_graph_drivers(None);
+        self.cancel_graph_reply_decisions(None);
     }
 
     /// Settles worker execution, worktree creation, cleanup, and telemetry

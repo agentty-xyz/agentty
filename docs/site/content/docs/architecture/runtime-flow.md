@@ -694,10 +694,11 @@ Nested utilities run directly under worker supervision instead of queueing behin
 session command that awaits them. Session deletion waits for utilities before removing
 resources. Application shutdown gives workers, setup, cleanup, and telemetry flushing
 one shared five-second grace period; unfinished records remain for startup recovery. A
-restart into an installed update runs the same shutdown, then closes the database,
-restores the terminal, and releases the instance lock; the process is replaced only
-after the async runtime is gone, so every task's guards have stopped their agent process
-groups. See [Run Worker](@/docs/core-components/execution-components/run-worker.md).
+restart into an installed update first stops new work and the update task, then runs the
+same shutdown, closes the database, restores the terminal, and releases the instance
+lock; the process is replaced only after the async runtime is gone, so dropping any run
+the deadline abandoned has killed its process groups. See
+[Run Worker](@/docs/core-components/execution-components/run-worker.md).
 
 ## Execution Traces
 

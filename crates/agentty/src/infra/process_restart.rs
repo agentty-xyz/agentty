@@ -148,8 +148,9 @@ impl Exit {
     /// Call this only after the async runtime has shut down: the application
     /// shutdown has then stopped its workers, closed the database, restored
     /// the terminal, and released the instance lock, and dropping the async
-    /// runtime has dropped every remaining task, whose guards kill their
-    /// agent process groups. Replacing the process runs no destructor, so
+    /// runtime has dropped every remaining task, whose guards kill the
+    /// process groups of agents and commands still running. Replacing the
+    /// process runs no destructor, so
     /// anything still owned here would outlive it.
     pub fn finish(self, command: &RestartCommand) -> ExitCode {
         self.finish_with(command, &ExecProcessReplacer, &mut io::stderr())

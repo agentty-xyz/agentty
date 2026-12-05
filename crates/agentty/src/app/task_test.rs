@@ -25,7 +25,7 @@ use tokio::time::{Instant, sleep};
 use super::{
     MAX_UPDATE_RETRY_DELAY, MockVersionTaskRunner, REVIEW_DEADLINE, RealVersionTaskRunner,
     ReviewAssistLaunch, ReviewAssistTaskInput, SessionDiffTaskInput, SessionDiffTaskSource,
-    TaskService, UpdateBackoff, VERSION_CHECK_INTERVAL, VersionTaskRunner,
+    TaskService, UpdateBackoff, UpdateGate, VERSION_CHECK_INTERVAL, VersionTaskRunner,
     review_comment_anchor_side_order, sorted_review_comment_snapshot,
 };
 use crate::app::error::AppError;
@@ -778,7 +778,12 @@ async fn spawn_version_check_task_emits_none_update_in_tests() {
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
 
     // Act
-    TaskService::spawn_version_check_task(&app_event_tx, true, mock_version_task_runner());
+    TaskService::spawn_version_check_task(
+        &app_event_tx,
+        true,
+        mock_version_task_runner(),
+        UpdateGate::default(),
+    );
     let app_event = tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
         .await
         .expect("timed out waiting for version-check event")
@@ -810,6 +815,7 @@ async fn spawn_version_check_task_repeats_on_interval() {
         false,
         Duration::from_millis(10),
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let startup_event = tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
         .await
@@ -882,6 +888,7 @@ async fn spawn_version_check_task_with_no_update_emits_version_event() {
         false,
         VERSION_CHECK_INTERVAL,
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let app_event = tokio::time::timeout(Duration::from_secs(1), app_event_rx.recv())
         .await
@@ -909,8 +916,8 @@ async fn version_check_task_does_not_repeat_successful_update() {
         .return_const(Some("v999.0.0".to_string()));
     version_task_runner
         .expect_installed_version_tag()
-        .times(1)
-        .return_const(Some(env!("CARGO_PKG_VERSION").to_string()));
+        .times(2)
+        .returning(installed_versions(&[env!("CARGO_PKG_VERSION"), "v999.0.0"]));
     version_task_runner
         .expect_run_update()
         .times(1)
@@ -922,6 +929,7 @@ async fn version_check_task_does_not_repeat_successful_update() {
         true,
         Duration::from_millis(10),
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let mut events = Vec::new();
     for _ in 0..4 {
@@ -954,6 +962,235 @@ async fn version_check_task_does_not_repeat_successful_update() {
                 latest_available_version: Some("v999.0.0".to_string()),
             },
         ]
+    );
+}
+
+#[tokio::test]
+/// Ensures a restart that closed the update gate stops the task before it
+/// checks again.
+async fn version_check_task_stops_once_a_restart_closes_the_gate() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner.expect_latest_version_tag().times(0);
+    let update_gate = UpdateGate::default();
+    let _restart = update_gate.close().expect("open gate");
+
+    // Act
+    let task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        Duration::from_millis(10),
+        Arc::new(version_task_runner),
+        update_gate,
+    );
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("the task stops")
+        .expect("the task finishes cleanly");
+
+    // Assert
+    assert!(app_event_rx.try_recv().is_err());
+}
+
+#[tokio::test]
+/// Ensures a restart confirmed while the task looks up the latest release
+/// stops it before it probes or installs anything.
+async fn version_check_task_installs_nothing_after_a_restart_during_the_lookup() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let update_gate = UpdateGate::default();
+    let restart = Arc::new(Mutex::new(None));
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner.expect_latest_version_tag().returning({
+        let update_gate = update_gate.clone();
+        let restart = Arc::clone(&restart);
+
+        move || {
+            *restart.lock().expect("restart") = update_gate.close();
+
+            Some("v999.0.0".to_string())
+        }
+    });
+    version_task_runner.expect_installed_version_tag().times(0);
+    version_task_runner.expect_run_update().times(0);
+
+    // Act
+    let task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        VERSION_CHECK_INTERVAL,
+        Arc::new(version_task_runner),
+        update_gate,
+    );
+    tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("the task stops")
+        .expect("the task finishes cleanly");
+
+    // Assert
+    assert!(restart.lock().expect("restart").is_some());
+    assert_eq!(
+        app_event_rx.try_recv().ok(),
+        Some(AppEvent::VersionAvailabilityUpdated {
+            latest_available_version: Some("v999.0.0".to_string()),
+        })
+    );
+    assert!(app_event_rx.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// Ensures the task holds the update gate while it installs, so a restart
+/// cannot close it then.
+async fn version_check_task_holds_the_gate_while_installing() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let (finish_tx, finish_rx) = std::sync::mpsc::channel::<()>();
+    let finish_rx = Mutex::new(finish_rx);
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .returning(|| None);
+    version_task_runner
+        .expect_run_update()
+        .times(1)
+        .returning(move || {
+            let _ = finish_rx.lock().expect("finish").recv();
+
+            Ok(UpdateOutcome::Installed)
+        });
+    let update_gate = UpdateGate::default();
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        VERSION_CHECK_INTERVAL,
+        Arc::new(version_task_runner),
+        update_gate.clone(),
+    );
+    let events = next_version_events(&mut app_event_rx, 2).await;
+    let closed_while_installing = update_gate.close().is_some();
+    finish_tx.send(()).expect("finish the install");
+    let settled = next_version_events(&mut app_event_rx, 1).await;
+
+    // Assert
+    assert_eq!(
+        events[1],
+        update_status_event(UpdateStatus::InProgress {
+            version: "v999.0.0".to_string(),
+        })
+    );
+    assert!(!closed_while_installing);
+    assert_eq!(
+        settled,
+        [update_status_event(UpdateStatus::RestartManually {
+            version: "v999.0.0".to_string(),
+        })]
+    );
+    assert!(update_gate.close().is_some(), "the gate reopens after it");
+}
+
+/// Returns a probe that reports `versions` in order, one per call, then
+/// nothing.
+fn installed_versions(versions: &[&str]) -> impl FnMut() -> Option<String> + Send + 'static {
+    let mut versions = versions
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .into_iter();
+
+    move || versions.next()
+}
+
+#[tokio::test]
+/// Ensures an install that leaves the restart binary at the old version, as
+/// a `pnpm` or Bun global install can, asks for a manual restart and is not
+/// installed again.
+async fn version_check_task_asks_for_a_manual_restart_when_the_binary_did_not_change() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(2)
+        .returning(installed_versions(&[
+            env!("CARGO_PKG_VERSION"),
+            env!("CARGO_PKG_VERSION"),
+        ]));
+    version_task_runner
+        .expect_run_update()
+        .times(1)
+        .returning(|| Ok(UpdateOutcome::Installed));
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        Duration::from_millis(10),
+        Arc::new(version_task_runner),
+        UpdateGate::default(),
+    );
+    let events = next_version_events(&mut app_event_rx, 4).await;
+
+    // Assert
+    assert_eq!(
+        events[1..],
+        [
+            update_status_event(UpdateStatus::InProgress {
+                version: "v999.0.0".to_string(),
+            }),
+            update_status_event(UpdateStatus::RestartManually {
+                version: "v999.0.0".to_string(),
+            }),
+            AppEvent::VersionAvailabilityUpdated {
+                latest_available_version: Some("v999.0.0".to_string()),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+/// Ensures an install whose restart binary cannot report a version, such as
+/// a removed one, asks for a manual restart.
+async fn version_check_task_asks_for_a_manual_restart_when_the_binary_is_gone() {
+    // Arrange
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let mut version_task_runner = MockVersionTaskRunner::new();
+    version_task_runner
+        .expect_latest_version_tag()
+        .return_const(Some("v999.0.0".to_string()));
+    version_task_runner
+        .expect_installed_version_tag()
+        .times(2)
+        .returning(installed_versions(&[env!("CARGO_PKG_VERSION")]));
+    version_task_runner
+        .expect_run_update()
+        .times(1)
+        .returning(|| Ok(UpdateOutcome::Installed));
+
+    // Act
+    let _task = TaskService::spawn_version_check_task_with_interval(
+        &app_event_tx,
+        true,
+        VERSION_CHECK_INTERVAL,
+        Arc::new(version_task_runner),
+        UpdateGate::default(),
+    );
+    let events = next_version_events(&mut app_event_rx, 3).await;
+
+    // Assert
+    assert_eq!(
+        events[2],
+        update_status_event(UpdateStatus::RestartManually {
+            version: "v999.0.0".to_string(),
+        })
     );
 }
 
@@ -1002,6 +1239,7 @@ async fn version_check_task_reports_binary_replaced_by_another_command() {
         true,
         Duration::from_millis(10),
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let events = next_version_events(&mut app_event_rx, 3).await;
 
@@ -1033,8 +1271,8 @@ async fn version_check_task_installs_past_an_older_replaced_binary() {
         .return_const(Some("v999.0.0".to_string()));
     version_task_runner
         .expect_installed_version_tag()
-        .times(1)
-        .return_const(Some("v998.0.0".to_string()));
+        .times(2)
+        .returning(installed_versions(&["v998.0.0", "v999.0.0"]));
     version_task_runner
         .expect_run_update()
         .times(1)
@@ -1046,6 +1284,7 @@ async fn version_check_task_installs_past_an_older_replaced_binary() {
         true,
         VERSION_CHECK_INTERVAL,
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let events = next_version_events(&mut app_event_rx, 4).await;
 
@@ -1091,6 +1330,7 @@ async fn version_check_task_reports_npx_runs_once() {
         true,
         Duration::from_millis(10),
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
     let events = next_version_events(&mut app_event_rx, 4).await;
 
@@ -1247,6 +1487,7 @@ fn failing_update_task(
         true,
         VERSION_CHECK_INTERVAL,
         Arc::new(version_task_runner),
+        UpdateGate::default(),
     );
 
     (app_event_rx, task)

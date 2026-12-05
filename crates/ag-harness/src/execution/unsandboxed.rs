@@ -151,6 +151,22 @@ impl BashProcess for UnsandboxedProcess {
     }
 }
 
+impl Drop for UnsandboxedProcess {
+    /// Kills the process group of a command dropped before its cleanup ran,
+    /// such as one a host abandons at its shutdown deadline, so the group
+    /// does not outlive the host. Only a leader not yet reaped keeps the
+    /// group identifier from being reused, so a group whose leader was
+    /// reaped is left to `cleanup`.
+    fn drop(&mut self) {
+        if let (Some(group), Some(child)) = (self.group, &self.child)
+            && child.id().is_some()
+            && let Some(pid) = i32::try_from(group).ok().and_then(Pid::from_raw)
+        {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+}
+
 /// Signals the saved group even after reaping its leader. A macOS group
 /// containing only an exiting/zombie leader can reject killpg with EPERM.
 /// Waiting and retrying distinguishes that race from a live permission

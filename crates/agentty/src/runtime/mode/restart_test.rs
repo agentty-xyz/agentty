@@ -69,9 +69,26 @@ async fn open_refuses_while_a_turn_runs() {
     // Assert
     assert_eq!(
         refusal_message(&app.mode),
-        "A session or project sync is still running. Press R again once it finishes; a restart \
-         now would interrupt it."
+        "A session, project sync, or agent run is still running. Press R again once it finishes; \
+         a restart now would interrupt it."
     );
+}
+
+#[tokio::test]
+async fn open_refuses_when_running_work_cannot_be_checked() {
+    // Arrange
+    let (mut app, _base_dir, pool) = crate::test_support::new_git_test_app_with_pool().await;
+    app.update_status = Some(installed());
+    app.mode = AppMode::List;
+    pool.close().await;
+
+    // Act
+    open(&mut app).await;
+
+    // Assert
+    let message = refusal_message(&app.mode);
+    assert!(message.starts_with("Agentty could not check for running work"));
+    assert!(message.ends_with("Press R to try again."));
 }
 
 #[tokio::test]
@@ -95,7 +112,8 @@ async fn open_counts_every_running_session_in_the_refusal() {
 
     // Assert
     assert!(
-        refusal_message(&app.mode).starts_with("2 sessions or project syncs are still running.")
+        refusal_message(&app.mode)
+            .starts_with("2 sessions, project syncs, or agent runs are still running.")
     );
 }
 
@@ -159,7 +177,23 @@ async fn confirm_refuses_work_that_started_after_the_question() {
     // Assert
     assert!(matches!(result, EventResult::Continue));
     assert!(!app.is_restart_requested());
-    assert!(refusal_message(&app.mode).starts_with("A session or project sync"));
+    assert!(refusal_message(&app.mode).starts_with("A session, project sync, or agent run"));
+}
+
+#[tokio::test]
+async fn confirm_refuses_while_an_update_installs() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_session(Status::Draft, Some(installed())).await;
+    let installing = app.update_gate.close().expect("open gate");
+
+    // Act
+    let result = confirm(&mut app).await;
+
+    // Assert
+    assert!(matches!(result, EventResult::Continue));
+    assert!(!app.is_restart_requested());
+    assert!(refusal_message(&app.mode).starts_with("An update is installing."));
+    drop(installing);
 }
 
 #[tokio::test]

@@ -1183,6 +1183,20 @@ impl BashProcess for NativeProcess {
     }
 }
 
+impl Drop for NativeProcess {
+    /// Kills the launcher's process group when the process is dropped before
+    /// its cleanup ran, such as at a host's shutdown deadline, so the group
+    /// does not outlive the host. A reaped launcher is left alone, since its
+    /// group identifier may already be reused.
+    fn drop(&mut self) {
+        if let Some(id) = self.child.as_ref().and_then(Child::id)
+            && let Some(pid) = i32::try_from(id).ok().and_then(Pid::from_raw)
+        {
+            let _ = kill_process_group(pid, Signal::KILL);
+        }
+    }
+}
+
 #[async_trait]
 trait Inspection: Send + Sync {
     async fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
