@@ -34,8 +34,17 @@ prerequisites and backend authentication; this skill covers contributor tooling 
    versions and checksums `mise.lock` records for Linux and macOS on x64 and arm64. Run
    it after the Rust step: `cargo-public-api` publishes no binary, so mise builds it
    with the toolchain's Cargo, and the lock holds no checksum for it. Do not install
-   these tools by another route; a second copy on `PATH` shadows the pinned one. The
-   `ast-grep` hook still installs its own copy; the mise one serves manual runs.
+   these tools by another route; a second copy on `PATH` shadows the pinned one.
+
+   Hooks run these tools as system tools from `PATH` and pin no version of their own:
+   `ast-grep` and `ast-grep-test` use `ast-grep`, the Bun and Zola hooks use `bun` and
+   `zola`, `validate-prek-config` uses `prek`, the nextest and coverage hooks use
+   `cargo-nextest` and `cargo-llvm-cov`, and the Cargo-subcommand hooks use
+   `cargo-audit`, `cargo-machete`, `cargo-semver-checks`, and `cargo-public-api`. Run
+   them from a shell where mise is activated or through `mise exec -- prek run`. Hooks
+   whose tool `mise.toml` does not pin, such as `mdformat`, `djlint-reformat`, and the
+   `pre-commit-hooks` checks, are installed by `prek` from pins in
+   `.pre-commit-config.yaml`; `rustfmt` and Clippy come from Rustup.
 
    `prek install -f` installs the fast `pre-commit` checks; CI runs the full validation
    gates. `.config/nextest.toml` requires `cargo-nextest` 0.9.115 or newer, so the local
@@ -50,24 +59,26 @@ platform, and commit both files; `mise lock --check` reports a `mise.lock` that 
 longer matches `mise.toml`. `lockfile_platforms` in `mise.toml` names the platforms
 `mise.lock` covers. Exact pins skip mise's seven-day release age rule, so confirm that a
 new release is at least a week old. CI installs its tools from the same two files, so
-nothing else changes for them; `.pre-commit-config.yaml` still pins the tools its hooks
-install themselves. The `mise` binary CI runs is pinned separately, by the `version` and
-`sha256` inputs of `.github/actions/setup-mise/action.yml`, which every workflow reaches
-through that action. Move them together with `min_version` in `mise.toml`, taking the
-checksums from the release's `SHASUMS256.txt` entries for `mise-v<version>-linux-x64`
-and `mise-v<version>-macos-arm64`. If mise reports that it is older than `min_version`,
-run `mise self-update` or upgrade it with your package manager.
+nothing else changes for them; `.pre-commit-config.yaml` pins only the tools its hooks
+install themselves and `mise.toml` does not. The `mise` binary CI runs is pinned
+separately, by the `version` and `sha256` inputs of
+`.github/actions/setup-mise/action.yml`, which every workflow reaches through that
+action. Move them together, taking the checksums from the release's `SHASUMS256.txt`
+entries for `mise-v<version>-linux-x64` and `mise-v<version>-macos-arm64`. `min_version`
+in `mise.toml` is the oldest `mise` the repository needs, not the one CI runs: raise it
+only when a change needs a newer `mise` feature. If mise reports that it is older than
+`min_version`, run `mise self-update` or upgrade it with your package manager.
 
-The `Update mise tools` workflow does all of this every Monday, and on demand from the
-Actions tab: it moves every pin to the newest release at least seven days old,
-regenerates `mise.lock` for every locked platform, and opens or refreshes one pull
-request on the `automation/update-mise-tools` branch, doing nothing when every pin is
-current. It needs the repository setting that lets GitHub Actions create pull requests;
-without it the run fails after pushing the branch, and a maintainer opens the pull
-request from the branch. A pull request opened with the workflow token starts no checks,
-so close and reopen it to run them before merging. To hold a tool back, restore its
-previous pin in `mise.toml` on that branch and run `mise lock`; the next run proposes
-the newer release again.
+The `Update mise tools` workflow prepares the weekly update, every Monday and on demand
+from the Actions tab. It moves every tool pin and the `mise` binary pin to the newest
+release at least seven days old, regenerates `mise.lock` for every locked platform, and
+force-pushes the result to the `automation/update-mise-tools` branch, doing nothing when
+every pin is current. The run always ends green and lists the version changes and the
+compare link in its run summary. The weekly maintainer step is to open the pull request
+from that link, whose description GitHub prefills from the branch's commit message; a
+pull request opened by a person starts its checks like any other. To hold a tool back,
+restore its previous pin in `mise.toml` on that branch and run `mise lock`; the next run
+proposes the newer release again.
 
 Rust stays on Rustup and `rust-toolchain.toml`; mise does not manage it.
 

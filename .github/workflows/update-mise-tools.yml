@@ -2,11 +2,14 @@ name: Update mise tools
 
 # Every Monday, move the pins in `mise.toml`, `mise.lock` and the `mise` binary
 # pin in `.github/actions/setup-mise/action.yml` to the newest releases that are
-# at least a week old, then open or refresh one pull request with the result.
+# at least a week old, and push the result to one fixed branch.
 #
-# A pull request opened or updated with the workflow token starts no workflow
-# run, so its checks do not start by themselves: a maintainer closes and reopens
-# it, which runs the pull-request checks, before merging.
+# The workflow never opens the pull request: the workflow token may neither
+# create one nor start its checks. The run ends green and lists the version
+# changes and a compare link in its summary; the weekly maintainer step is to
+# open the pull request from that link. A pull request opened by a person starts
+# its checks like any other. The branch's single commit message is the pull
+# request description, which GitHub prefills.
 on:
   schedule:
     - cron: "41 6 * * 1"
@@ -32,7 +35,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write # push the fixed update branch
-      pull-requests: write # open or edit the update pull request
 
     steps:
       - name: Checkout
@@ -80,9 +82,10 @@ jobs:
             | "- `\(.key)`: \(.value.requested) to \(.value.bump)"' \
             "$RUNNER_TEMP/outdated.json" > "$RUNNER_TEMP/tool-changes.md"
 
-      # The `mise` binary is pinned by version and checksum in the setup action
-      # and by `min_version` in `mise.toml`; all three move together, to the
-      # newest stable release that is old enough.
+      # The `mise` binary is pinned by version and checksum in the setup action;
+      # both move together, to the newest stable release that is old enough.
+      # `min_version` in `mise.toml` stays: it is the oldest `mise` the repository
+      # needs, and moves only with a change that needs a newer feature.
       - name: Bump the mise binary pin
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,26 +131,25 @@ jobs:
             sed -i "s/$old/$new/" "$action"
           done
           sed -i "s/^        version: $current\$/        version: $latest/" "$action"
-          sed -i "s/^min_version = \"$current\"\$/min_version = \"$latest\"/" mise.toml
           grep -q "^        version: $latest\$" "$action"
-          grep -q "^min_version = \"$latest\"\$" mise.toml
 
           echo "- \`mise\`: $current to $latest (https://github.com/jdx/mise/releases/tag/v$latest)" \
             > "$RUNNER_TEMP/mise-change.md"
 
-      - name: Open or update the pull request
+      - name: Push the update branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           paths=(mise.toml mise.lock .github/actions/setup-mise/action.yml)
           if git diff --quiet -- "${paths[@]}"; then
-            echo "Every tool pin is already current; no pull request to open"
+            echo "Every tool pin is already current; nothing to push" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           title="Update mise tool pins"
           {
+            printf '%s\n\n' "$title"
             cat <<'BODY'
           ## Why?
 
@@ -168,37 +170,27 @@ jobs:
 
           ## Project impact
 
-          Contributors get the new tool versions on their next `mise install`. Raising
-          `min_version` asks them to upgrade `mise` itself when it moves. Nothing else
-          changes, and a failing check on this pull request names the tool to hold back.
-
+          Contributors get the new tool versions on their next `mise install`. Nothing
+          else changes, and a failing check on this pull request names the tool to hold
+          back.
           BODY
-          } > "$RUNNER_TEMP/commit-body.md"
-          {
-            cat "$RUNNER_TEMP/commit-body.md"
-            printf '\nThis pull request is opened with the workflow token, which starts no checks.\n'
-            printf 'Close and reopen it to run them before merging.\n'
-          } > "$RUNNER_TEMP/pr-body.md"
+          } > "$RUNNER_TEMP/commit-message.md"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --create "$UPDATE_BRANCH"
           git add -- "${paths[@]}"
-          { printf '%s\n\n' "$title"; cat "$RUNNER_TEMP/commit-body.md"; } > "$RUNNER_TEMP/commit-message.md"
           git commit --quiet --cleanup=whitespace --file "$RUNNER_TEMP/commit-message.md"
           git push --force \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
             "HEAD:refs/heads/$UPDATE_BRANCH"
 
-          number=$(gh pr list --head "$UPDATE_BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
-          else
-            gh pr create --head "$UPDATE_BRANCH" --base "$GITHUB_REF_NAME" \
-              --title "$title" --body-file "$RUNNER_TEMP/pr-body.md" || {
-              echo "::error::Could not open the pull request. The branch $UPDATE_BRANCH is pushed:" \
-                "open it from https://github.com/$GITHUB_REPOSITORY/compare/$UPDATE_BRANCH." \
-                "Creating one needs the repository setting that lets GitHub Actions create pull requests." >&2
-              exit 1
-            }
-          fi
+          {
+            echo "## Update mise tool pins"
+            echo
+            echo "The branch \`$UPDATE_BRANCH\` is pushed with these changes:"
+            echo
+            cat "$RUNNER_TEMP/tool-changes.md" "$RUNNER_TEMP/mise-change.md"
+            echo
+            echo "Open the pull request: https://github.com/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$UPDATE_BRANCH?expand=1"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

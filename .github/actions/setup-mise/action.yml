@@ -25,9 +25,8 @@ runs:
     # `version` and `sha256` pin the `mise` binary itself, with one checksum per
     # runner platform. This is the only place they live: every workflow reaches
     # `mise` through this action, and the weekly `Update mise tools` workflow moves
-    # them with `min_version` in `mise.toml`, taking each checksum from the
-    # release's `SHASUMS256.txt` entry for `mise-v<version>-linux-x64` and
-    # `mise-v<version>-macos-arm64`. A platform without one falls back to the
+    # them, taking each checksum from the release's `SHASUMS256.txt` entry for
+    # `mise-v<version>-linux-x64` and `mise-v<version>-macos-arm64`. A platform without one falls back to the
     # upstream action's own signature check.
     - name: Install mise
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0

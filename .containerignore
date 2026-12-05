@@ -1,0 +1,5 @@
+# The E2E image build (`container/e2e.Containerfile`) uses the repository root as
+# its context and needs only the mise pins.
+*
+!mise.toml
+!mise.lock
