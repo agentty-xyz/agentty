@@ -19,7 +19,8 @@ use ag_harness::model::{
     ReasoningEffort,
 };
 use ag_harness::provider::{
-    AnthropicConfig, CostTier, ModelConfiguration, ModelProvider, RunningModel,
+    AnthropicConfig, CostTier, DEEPSEEK_FLASH, DEEPSEEK_V4_PRO, ModelConfiguration, ModelProvider,
+    RunningModel,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
@@ -363,6 +364,7 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
         .collect::<Vec<_>>();
     let anthropic = HarnessModelStatus::ApiKeyRequired("anthropic");
     let dashscope = HarnessModelStatus::MissingConfiguration("DASHSCOPE_BASE_URL");
+    let deepseek = HarnessModelStatus::ApiKeyRequired("deepseek");
     let openai = HarnessModelStatus::ApiKeyRequired("openai");
     let ready = HarnessModelStatus::Ready;
     let sign_in = HarnessModelStatus::SignInRequired("ag-harness login chatgpt");
@@ -399,9 +401,16 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::ClaudeOpus55, ModelCost::Premium, anthropic),
             (AgentModel::ClaudeFable52, ModelCost::Premium, anthropic),
             (AgentModel::ClaudeHaiku55, ModelCost::Cheap, anthropic),
+            (AgentModel::DeepSeekV4Pro, ModelCost::Standard, deepseek),
+            (AgentModel::DeepSeekFlash, ModelCost::Cheap, deepseek),
         ]
     );
     assert_eq!(options[0].provider, "OpenAI-compatible server");
+    assert_eq!(options[29].provider, "DeepSeek");
+    assert_eq!(options[30].provider, "DeepSeek");
+    // The harness catalog declares the DeepSeek window.
+    assert_eq!(options[29].context_window, Some(1_048_576));
+    assert_eq!(options[30].context_window, Some(1_048_576));
     assert_eq!(options[1].provider, "Muse");
     assert_eq!(options[3].provider, "Kimi");
     assert_eq!(options[5].provider, "Qwen");
@@ -1241,6 +1250,74 @@ fn gpt_6_2_picks_resolve_to_their_provider_and_catalog_entry() {
             picked.as_str()
         );
     }
+}
+
+#[test]
+/// Resolves each picked `DeepSeek` model to the `DeepSeek` provider and its
+/// catalog entry, and round-trips its registration key to the picked id.
+fn deepseek_picks_resolve_to_the_deepseek_provider_and_catalog_entry() {
+    // Arrange
+    let environment = environment(&[]);
+    let cases = [
+        (AgentModel::DeepSeekV4Pro, DEEPSEEK_V4_PRO),
+        (AgentModel::DeepSeekFlash, DEEPSEEK_FLASH),
+    ];
+
+    for (picked, model) in cases {
+        // Act
+        let selection = ModelSelection::resolve(picked.as_str(), &environment)
+            .expect("a DeepSeek pick should resolve");
+
+        // Assert
+        assert_eq!(selection.provider, ModelProvider::DeepSeek, "{picked:?}");
+        assert_eq!(selection.model, model, "{picked:?}");
+        assert!(selection.catalog_spec().is_some(), "{picked:?}");
+        assert_eq!(
+            ModelSelection::model_id_of(&selection.key()),
+            picked.as_str()
+        );
+    }
+}
+
+#[tokio::test]
+/// Marks the `DeepSeek` models ready once a `DeepSeek` key is stored, and
+/// asks for that key otherwise.
+async fn harness_models_gate_deepseek_on_its_api_key() {
+    // Arrange
+    let base_url = unreachable_base_url();
+    let without_key = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+    let with_key = environment(&[
+        ("DEEPSEEK_API_KEY", "key"),
+        ("OPENAI_COMPATIBLE_BASE_URL", &base_url),
+    ]);
+    let deepseek_statuses = |options: Vec<HarnessModelOption>| {
+        options
+            .into_iter()
+            .filter(|option| option.provider == "DeepSeek")
+            .map(|option| (option.model, option.status))
+            .collect::<Vec<_>>()
+    };
+
+    // Act
+    let missing = deepseek_statuses(harness_models(&without_key, |_| false).await);
+    let configured = deepseek_statuses(harness_models(&with_key, |_| false).await);
+
+    // Assert
+    let required = HarnessModelStatus::ApiKeyRequired("deepseek");
+    assert_eq!(
+        missing,
+        [
+            (AgentModel::DeepSeekV4Pro, required),
+            (AgentModel::DeepSeekFlash, required),
+        ]
+    );
+    assert_eq!(
+        configured,
+        [
+            (AgentModel::DeepSeekV4Pro, HarnessModelStatus::Ready),
+            (AgentModel::DeepSeekFlash, HarnessModelStatus::Ready),
+        ]
+    );
 }
 
 #[test]

@@ -330,6 +330,8 @@ alongside local models stored as `openai-compatible/<model>`:
   `gpt-6-luna`, and `gpt-5.6-terra`.
 - Anthropic API: `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`, and
   `claude-haiku-5-5`.
+- DeepSeek: `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
+  Flash).
 
 Each request fits within an input budget below the model's context window, leaving out
 older turns that no longer fit, including after switching to a smaller model. A turn
@@ -378,9 +380,9 @@ free local model server or a paid hosted provider:
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
 
-`/model` does not list DeepSeek models yet, though Agentty already imports and stores a
-DeepSeek key like the others. The `ag-harness` library serves `deepseek-flash` and
-`deepseek-v4-pro` at `https://api.deepseek.com` by default.
+DeepSeek serves `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
+Flash) at `https://api.deepseek.com` by default. They come last in `/model`, so a new
+session starts on one only when no other harness model is ready.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only
@@ -577,8 +579,8 @@ the Default Smart Model.
 <a id="backends-harness-model"></a> In any session, `/model` lists `ag-harness` after
 the installed agent CLIs. Choosing it lists every harness model: local models first,
 marked `[local]` with their context window and server, then hosted models marked
-`[paid]` with the same descriptions as the other agents' models, with OpenAI and Claude
-models last:
+`[paid]` with the same descriptions as the other agents' models, with OpenAI, Claude,
+and DeepSeek models last:
 
 ```text
 [local] qwen3:latest              runs 32k ctx · Ollama
@@ -594,9 +596,9 @@ next turn replays the session transcript to the new agent.
 
 Price classes follow each provider's list price per million output tokens: `cheap` is at
 most $2.50, `premium` at least $15, and `standard` in between. The cheap models,
-`muse-spark-1.3-contributor`, `qwen-plus`, `qwen3.8-flash`, `qwen3.7-flash`, and
-`gpt-6-luna`, and `claude-haiku-5-5`, suit simple work such as titles and commit
-messages. Meta may train on prompts and completions sent to
+`muse-spark-1.3-contributor`, `qwen-plus`, `qwen3.8-flash`, `qwen3.7-flash`,
+`gpt-6-luna`, `claude-haiku-5-5`, and `deepseek-flash`, suit simple work such as titles
+and commit messages. Meta may train on prompts and completions sent to
 `muse-spark-1.3-contributor`.
 
 Pressing `Enter` on a row that needs an API key or sign-in opens a popup to provide it.

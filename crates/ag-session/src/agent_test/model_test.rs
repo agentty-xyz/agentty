@@ -414,9 +414,26 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
         assert_eq!(model.owner_kind(), AgentKind::Claude, "{model:?}");
     }
     assert_eq!(
-        harness_models.last(),
-        Some(&AgentModel::ClaudeHaiku55),
-        "Claude models follow every other hosted model"
+        &harness_models[harness_models.len() - 3..],
+        [
+            AgentModel::ClaudeHaiku55,
+            AgentModel::DeepSeekV4Pro,
+            AgentModel::DeepSeekFlash,
+        ],
+        "only the DeepSeek models follow the Claude models"
+    );
+    for model in [AgentModel::DeepSeekV4Pro, AgentModel::DeepSeekFlash] {
+        assert_eq!(model.owner_kind(), AgentKind::Harness, "{model:?}");
+        assert!(!AgentKind::Codex.supports_model(model), "{model:?}");
+        assert!(!AgentKind::Claude.supports_model(model), "{model:?}");
+    }
+    assert_eq!(
+        AgentModel::DeepSeekV4Pro.description(),
+        "DeepSeek V4 Pro, DeepSeek's most capable model."
+    );
+    assert_eq!(
+        AgentModel::DeepSeekFlash.description(),
+        "DeepSeek V4.1 Flash, a fast and cheap DeepSeek model."
     );
     assert_eq!(
         AgentModel::OpenAiCompatible(ServedModel::CONFIGURED).owner_kind(),

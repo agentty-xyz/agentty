@@ -332,3 +332,46 @@ fn test_gpt_6_2_selections_round_trip_through_persisted_values() {
     // harness's API-billed provider.
     assert_eq!(model_only_astra, AgentKind::Codex);
 }
+
+#[test]
+/// Round-trips `DeepSeek` selections through their stored agent and model
+/// values, resolves a model-only value to the harness, and keeps stored
+/// harness selections of earlier models unchanged.
+fn test_deepseek_selections_round_trip_through_persisted_values() {
+    // Arrange
+    let selections = [
+        AgentSelection::new(AgentKind::Harness, AgentModel::DeepSeekV4Pro),
+        AgentSelection::new(AgentKind::Harness, AgentModel::DeepSeekFlash),
+    ];
+
+    // Act
+    let restored = selections.map(|selection| {
+        parse_persisted_session_agent_model(
+            Some(selection.kind().to_string().as_str()),
+            selection.model().as_str(),
+        )
+    });
+    let model_only = parse_persisted_session_agent_model(None, "deepseek-flash");
+    let stored_previous = parse_persisted_session_agent_model(Some("harness"), "kimi-k3");
+    let on_codex = parse_persisted_session_agent_model(Some("codex"), "deepseek-v4-pro");
+
+    // Assert
+    assert_eq!(restored, selections);
+    assert_eq!(
+        selections.map(|selection| selection.model().as_str()),
+        ["deepseek-v4-pro", "deepseek-flash"]
+    );
+    assert_eq!(
+        model_only,
+        AgentSelection::new(AgentKind::Harness, AgentModel::DeepSeekFlash)
+    );
+    assert_eq!(
+        stored_previous,
+        AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3)
+    );
+    // Codex cannot run a DeepSeek model, so its default model takes over.
+    assert_eq!(
+        on_codex,
+        AgentSelection::new(AgentKind::Codex, AgentKind::Codex.default_model())
+    );
+}
