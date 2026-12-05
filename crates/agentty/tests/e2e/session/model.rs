@@ -226,6 +226,8 @@ async fn codex_model_picker_lists_current_models() -> E2eResult {
                     assertion::assert_not_visible(frame, "gpt-5.6-sol");
                     assertion::assert_not_visible(frame, "gpt-6-sol");
                     assertion::assert_not_visible(frame, "gpt-5.6-luna");
+                    assertion::assert_text_in_region(frame, "gpt-6.2-sol", &full);
+                    assertion::assert_text_in_region(frame, "gpt-6.2-astra", &full);
                     assertion::assert_text_in_region(frame, "gpt-6-astra", &full);
                     assertion::assert_text_in_region(frame, "gpt-6.1-sol", &full);
                     assertion::assert_text_in_region(frame, "gpt-6-luna", &full);

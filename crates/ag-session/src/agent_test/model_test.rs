@@ -197,6 +197,8 @@ fn test_parse_model_parses_current_claude_models() {
 fn test_codex_models_are_supported_by_codex() {
     // Arrange
     let models = [
+        AgentModel::Gpt62Sol,
+        AgentModel::Gpt62Astra,
         AgentModel::Gpt6Astra,
         AgentModel::Gpt61Sol,
         AgentModel::Gpt6Luna,
@@ -209,8 +211,10 @@ fn test_codex_models_are_supported_by_codex() {
     let unsupported = models.map(|model| AgentKind::Claude.supports_model(model));
 
     // Assert
-    assert_eq!(supported, [true; 5]);
-    assert_eq!(unsupported, [false; 5]);
+    assert_eq!(supported, [true; 7]);
+    assert_eq!(unsupported, [false; 7]);
+    assert_eq!(AgentModel::Gpt62Astra.owner_kind(), AgentKind::Codex);
+    assert!(AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Astra).supports_fast_mode());
 }
 
 #[test]

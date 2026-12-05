@@ -1,6 +1,9 @@
 //! Persisted agent model parsing tests, including retired and legacy values.
 
-use crate::agent::{AgentKind, AgentModel, AgentSelection, parse_persisted_session_agent_model};
+use crate::agent::{
+    AgentKind, AgentModel, AgentSelection, parse_persisted_session_agent_model,
+    resolve_agent_kind_for_model,
+};
 
 #[test]
 /// Ensures the retirement registry maps retired ids to replacements and
@@ -279,4 +282,53 @@ fn test_legacy_missing_and_invalid_agent_values_have_deterministic_fallbacks() {
             AgentSelection::new(expected_agent, expected_model)
         );
     }
+}
+
+#[test]
+/// Round-trips GPT-6.2 selections through their stored agent and model
+/// values, and keeps a stored GPT-6.1 Sol selection on GPT-6.1 Sol.
+fn test_gpt_6_2_selections_round_trip_through_persisted_values() {
+    // Arrange
+    let selections = [
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Sol),
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Astra),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gpt62Sol),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gpt62Astra),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ChatGptGpt62Sol),
+        AgentSelection::new(AgentKind::Harness, AgentModel::ChatGptGpt62Astra),
+    ];
+
+    // Act
+    let restored = selections.map(|selection| {
+        parse_persisted_session_agent_model(
+            Some(selection.kind().to_string().as_str()),
+            selection.model().as_str(),
+        )
+    });
+    let legacy_sol = parse_persisted_session_agent_model(None, "gpt-6.2-sol");
+    let legacy_astra = parse_persisted_session_agent_model(None, "gpt-6.2-astra");
+    let stored_previous = parse_persisted_session_agent_model(Some("codex"), "gpt-6.1-sol");
+    let model_only_astra = resolve_agent_kind_for_model(
+        AgentModel::Gpt62Astra,
+        &[AgentKind::Harness, AgentKind::Codex],
+        AgentKind::Harness,
+    );
+
+    // Assert
+    assert_eq!(restored, selections);
+    assert_eq!(
+        legacy_sol,
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Sol)
+    );
+    assert_eq!(
+        legacy_astra,
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Astra)
+    );
+    assert_eq!(
+        stored_previous,
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt61Sol)
+    );
+    // A model-only setting runs on the installed Codex CLI, not the
+    // harness's API-billed provider.
+    assert_eq!(model_only_astra, AgentKind::Codex);
 }

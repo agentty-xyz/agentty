@@ -381,6 +381,8 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::Qwen37Flash, ModelCost::Cheap, dashscope),
             (AgentModel::ChatGptGpt61Sol, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt61Terra, ModelCost::Plan, sign_in),
+            (AgentModel::ChatGptGpt62Sol, ModelCost::Plan, sign_in),
+            (AgentModel::ChatGptGpt62Astra, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt6Astra, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt6Sol, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt6Luna, ModelCost::Plan, sign_in),
@@ -388,6 +390,8 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::ChatGptGpt56Terra, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt56Luna, ModelCost::Plan, sign_in),
             (AgentModel::Gpt61Sol, ModelCost::Standard, openai),
+            (AgentModel::Gpt62Sol, ModelCost::Standard, openai),
+            (AgentModel::Gpt62Astra, ModelCost::Premium, openai),
             (AgentModel::Gpt6Astra, ModelCost::Premium, openai),
             (AgentModel::Gpt6Luna, ModelCost::Cheap, openai),
             (AgentModel::Gpt56Terra, ModelCost::Standard, openai),
@@ -402,7 +406,9 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     assert_eq!(options[3].provider, "Kimi");
     assert_eq!(options[5].provider, "Qwen");
     assert_eq!(options[9].provider, "ChatGPT plan");
-    assert_eq!(options[17].provider, "OpenAI");
+    assert_eq!(options[19].provider, "OpenAI");
+    assert_eq!(options[20].provider, "OpenAI");
+    assert_eq!(options[21].provider, "OpenAI");
     let sonnet = options
         .iter()
         .find(|option| option.model == AgentModel::ClaudeSonnet55)
@@ -419,6 +425,8 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     );
     // The harness catalog declares the ChatGPT-plan windows.
     assert_eq!(options[9].context_window, Some(500_000));
+    assert_eq!(options[11].context_window, Some(500_000));
+    assert_eq!(options[12].context_window, Some(272_000));
     // The harness catalog declares the Qwen flash window, and Agentty its
     // fitted Qwen3.8-Max and Qwen-Plus profiles.
     assert_eq!(options[7].context_window, Some(1_000_000));
@@ -428,13 +436,20 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     assert_eq!(options[1].context_window, Some(1_048_576));
     assert_eq!(options[4].context_window, Some(262_144));
     // Shared Codex models show the window the harness runs them with.
-    assert_eq!(
-        options[17].context_window,
-        ModelProvider::OpenAi
-            .declared_profile("gpt-6.1-sol", |_| Err(std::env::VarError::NotPresent))
-            .expect("OpenAI profiles read no environment")
-            .map(ModelProfile::context_window_tokens)
-    );
+    for (index, model) in [
+        (19, "gpt-6.1-sol"),
+        (20, "gpt-6.2-sol"),
+        (21, "gpt-6.2-astra"),
+    ] {
+        assert_eq!(
+            options[index].context_window,
+            ModelProvider::OpenAi
+                .declared_profile(model, |_| Err(std::env::VarError::NotPresent))
+                .expect("OpenAI profiles read no environment")
+                .map(ModelProfile::context_window_tokens),
+            "{model}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -462,10 +477,10 @@ async fn harness_models_report_the_chatgpt_sign_in() {
     let signed_out = harness_models(&environment, |_| false).await;
 
     // Assert
-    assert_eq!(plan_statuses(signed_in), [HarnessModelStatus::Ready; 8]);
+    assert_eq!(plan_statuses(signed_in), [HarnessModelStatus::Ready; 10]);
     assert_eq!(
         plan_statuses(signed_out),
-        [HarnessModelStatus::SignInRequired("ag-harness login chatgpt"); 8]
+        [HarnessModelStatus::SignInRequired("ag-harness login chatgpt"); 10]
     );
 }
 
@@ -1180,6 +1195,52 @@ fn chatgpt_selection_never_shares_ids_with_openai() {
     assert_eq!(ModelSelection::from_key(&api.key()), Some(api));
     assert_eq!(ModelSelection::from_key("openai/gpt-6.1-terra"), None);
     assert_eq!(ModelSelection::from_key("chatgpt/kimi-k3"), None);
+}
+
+#[test]
+/// Resolves each picked GPT-6.2 model to the provider its id names and to
+/// that provider's catalog entry, so a plan pick never bills API credits.
+fn gpt_6_2_picks_resolve_to_their_provider_and_catalog_entry() {
+    // Arrange
+    let environment = environment(&[]);
+    let cases = [
+        (
+            AgentModel::ChatGptGpt62Sol,
+            ModelProvider::ChatGpt,
+            "gpt-6.2-sol",
+        ),
+        (
+            AgentModel::ChatGptGpt62Astra,
+            ModelProvider::ChatGpt,
+            "gpt-6.2-astra",
+        ),
+        (AgentModel::Gpt62Sol, ModelProvider::OpenAi, "gpt-6.2-sol"),
+        (
+            AgentModel::Gpt62Astra,
+            ModelProvider::OpenAi,
+            "gpt-6.2-astra",
+        ),
+    ];
+
+    for (picked, provider, model) in cases {
+        // Act
+        let selection = ModelSelection::resolve(picked.as_str(), &environment)
+            .expect("a GPT-6.2 pick should resolve");
+
+        // Assert
+        assert_eq!(selection.provider, provider, "{picked:?}");
+        assert_eq!(selection.model, model, "{picked:?}");
+        assert_eq!(
+            selection.catalog_spec(),
+            provider.model_spec(model),
+            "{picked:?}"
+        );
+        assert!(selection.catalog_spec().is_some(), "{picked:?}");
+        assert_eq!(
+            ModelSelection::model_id_of(&selection.key()),
+            picked.as_str()
+        );
+    }
 }
 
 #[test]

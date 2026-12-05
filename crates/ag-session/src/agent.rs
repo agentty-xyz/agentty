@@ -193,6 +193,18 @@ define_model_catalog! {
             description: "Near-Astra Codex model for complex work at a lower cost.",
             fast: true,
         },
+        /// Codex Sol model backed by `gpt-6.2-sol`.
+        Gpt62Sol = 34 => {
+            id: "gpt-6.2-sol",
+            description: "Latest Codex Sol model for everyday coding work.",
+            fast: true,
+        },
+        /// Codex Astra model backed by `gpt-6.2-astra`.
+        Gpt62Astra = 35 => {
+            id: "gpt-6.2-astra",
+            description: "Most capable GPT-6.2 model for the hardest end-to-end work.",
+            fast: true,
+        },
         /// Codex Luna model backed by `gpt-6-luna`.
         Gpt6Luna = 2 => {
             id: "gpt-6-luna",
@@ -260,6 +272,18 @@ define_model_catalog! {
         Qwen37Flash = 21 => {
             id: "qwen3.7-flash",
             description: "Cheapest Qwen model for short, simple tasks.",
+            fast: false,
+        },
+        /// `gpt-6.2-sol` billed to the user's `ChatGPT` plan.
+        ChatGptGpt62Sol = 36 => {
+            id: "chatgpt/gpt-6.2-sol",
+            description: "GPT-6.2 Sol billed to your ChatGPT plan instead of API credits.",
+            fast: false,
+        },
+        /// `gpt-6.2-astra` billed to the user's `ChatGPT` plan.
+        ChatGptGpt62Astra = 37 => {
+            id: "chatgpt/gpt-6.2-astra",
+            description: "GPT-6.2 Astra billed to your ChatGPT plan instead of API credits.",
             fast: false,
         },
         /// `gpt-6.1-sol` billed to the user's `ChatGPT` plan.
@@ -342,11 +366,11 @@ const ANTIGRAVITY_MODELS: &[AgentModel] = &[
 /// deliberately configured harness provider to paid API usage. The
 /// harness library also catalogs the deprecated `gpt-5.3-codex`, which
 /// Agentty retires to [`AgentModel::Gpt61Sol`] instead of offering it. Cheap
-/// tiers follow their provider's other models, so adding one never changes
-/// which configured model a new session starts on. The standard-priced
-/// `claude-sonnet-5-5` leads the Claude models, so an Anthropic key that
-/// leaves it the first ready model starts sessions on it rather than on a
-/// premium one. A shared model keeps the provider its selection stores, so
+/// tiers and the GPT-6.2 models follow their provider's first model, so
+/// adding one never changes which configured model a new session starts on. The
+/// standard-priced `claude-sonnet-5-5` leads the Claude models, so an Anthropic
+/// key that leaves it the first ready model starts sessions on it rather than
+/// on a premium one. A shared model keeps the provider its selection stores, so
 /// a Claude or Codex CLI selection never moves to the harness, nor the
 /// reverse.
 const HARNESS_MODELS: &[AgentModel] = &[
@@ -360,6 +384,8 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::Qwen37Flash,
     AgentModel::ChatGptGpt61Sol,
     AgentModel::ChatGptGpt61Terra,
+    AgentModel::ChatGptGpt62Sol,
+    AgentModel::ChatGptGpt62Astra,
     AgentModel::ChatGptGpt6Astra,
     AgentModel::ChatGptGpt6Sol,
     AgentModel::ChatGptGpt6Luna,
@@ -367,6 +393,8 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::ChatGptGpt56Terra,
     AgentModel::ChatGptGpt56Luna,
     AgentModel::Gpt61Sol,
+    AgentModel::Gpt62Sol,
+    AgentModel::Gpt62Astra,
     AgentModel::Gpt6Astra,
     AgentModel::Gpt6Luna,
     AgentModel::Gpt56Terra,

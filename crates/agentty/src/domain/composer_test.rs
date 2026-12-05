@@ -820,6 +820,8 @@ fn test_model_stage_suggestion_list_prefers_available_session_agent_when_unset()
         vec![
             "gpt-6-astra".to_string(),
             model_fixture::CODEX_MODEL_ID.to_string(),
+            "gpt-6.2-sol".to_string(),
+            "gpt-6.2-astra".to_string(),
             "gpt-6-luna".to_string(),
             "gpt-5.6-terra".to_string(),
             "gpt-5.3-codex-spark".to_string(),

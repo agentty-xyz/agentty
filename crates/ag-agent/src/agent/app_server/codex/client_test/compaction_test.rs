@@ -68,6 +68,8 @@ fn compaction_timeout_error_includes_timeout_seconds() {
 fn auto_compact_input_token_threshold_uses_1050k_limit_for_codex_models() {
     // Arrange
     let large_context_models = [
+        AgentModel::Gpt62Sol,
+        AgentModel::Gpt62Astra,
         AgentModel::Gpt6Astra,
         AgentModel::Gpt61Sol,
         AgentModel::Gpt6Luna,
@@ -81,7 +83,7 @@ fn auto_compact_input_token_threshold_uses_1050k_limit_for_codex_models() {
     let spark_threshold = policy::auto_compact_input_token_threshold(spark_model);
 
     // Assert
-    assert_eq!(large_context_thresholds, [922_000; 4]);
+    assert_eq!(large_context_thresholds, [922_000; 6]);
     assert_eq!(spark_threshold, 120_000);
 }
 
