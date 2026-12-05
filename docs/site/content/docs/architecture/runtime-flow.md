@@ -632,14 +632,15 @@ when it takes a prompt to send or clears the queue after a stop. A failed write 
 retried once, then reported in the session transcript. A worker that closes leaves the
 stored queue alone. Loading a session's handles for the first time puts the stored
 prompts back in its queue at the lowest submission orders, held: the scheduler treats a
-held front prompt as no message, so other work runs and the prompts wait until the next
-chat message, which recovery's move of an interrupted session to `Review` routes into
-the queue, releases them ahead of itself. When the stored prompts cannot be read, the
-queue starts empty and its writes skip the store so the stored rows survive. The
-foreground compares the open composer and the composers saved for reopening with the
-stored drafts at most once a second, and once more when the event loop ends, and hands
-the ones that changed or went away to a background writer that graceful shutdown waits
-for; startup restores stored drafts as saved composers.
+held front prompt as no message, so other work runs and the prompts wait. The next chat
+message in a status that allows review actions is routed into the queue and releases
+them ahead of itself, and a review-comment reply releases them before it joins the queue
+behind them. When the stored prompts cannot be read, the queue starts empty and its
+writes skip the store so the stored rows survive. The foreground compares the open
+composer and the composers saved for reopening with the stored drafts at most once a
+second, and once more when the event loop ends, and hands the ones that changed or went
+away to a background writer that graceful shutdown waits for; startup restores stored
+drafts as saved composers.
 
 Each Harness session keeps its durable history under `harness/<session id>/` in the
 Agentty root, outside the worktree; deleting, canceling, or rolling back the session

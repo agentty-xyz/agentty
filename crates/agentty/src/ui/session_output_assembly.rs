@@ -336,7 +336,7 @@ impl<'assembly> SessionOutputAssembly<'assembly> {
             &mut queued_lines,
             self.session.transient_messages.messages(),
             &self.session.queued_messages,
-            self.session.can_steer_queued_messages(),
+            QueueHint::for_session(self.session),
             self.inner_width,
         );
 
@@ -485,7 +485,7 @@ impl<'assembly> SessionOutputAssembly<'assembly> {
             &mut self.lines,
             self.session.transient_messages.messages(),
             &self.session.queued_messages,
-            self.session.can_steer_queued_messages(),
+            QueueHint::for_session(self.session),
             self.inner_width,
         );
     }
@@ -835,16 +835,37 @@ fn append_transcript_message(
     }
 }
 
+/// Hint row shown below queued chat, naming the key that acts on it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum QueueHint {
+    /// No key acts on the queued chat.
+    None,
+    /// Queued chat can join the running turn now.
+    SteerNow,
+    /// Prompts restored after a restart wait for the user's next message.
+    RestoredWait,
+}
+
+impl QueueHint {
+    /// Selects the hint for the queued chat of `session`.
+    fn for_session(session: &Session) -> Self {
+        if session.can_steer_queued_messages() {
+            Self::SteerNow
+        } else if session.has_held_queued_messages() {
+            Self::RestoredWait
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// Appends queued actions and chat prompts in submission order, followed by
-/// the send-now hint when `can_steer` reports that queued chat can join the
-/// running turn, and the restored-queue hint while prompts restored after a
-/// restart wait for the user's next message. Returns the pulsing queued-row
-/// indices.
+/// the row `hint` selects. Returns the pulsing queued-row indices.
 fn append_queued_entries(
     lines: &mut OutputLines,
     transient_messages: &[TransientMessage],
     queued_messages: &[QueuedMessage],
-    can_steer: bool,
+    hint: QueueHint,
     inner_width: usize,
 ) -> Vec<usize> {
     let mut queued_line_indices = Vec::new();
@@ -878,13 +899,16 @@ fn append_queued_entries(
     }
 
     if has_rendered_message {
-        if can_steer {
-            lines.extend(session_format::session_output_steer_hint_line(inner_width));
-        }
-        if queued_messages.iter().any(QueuedMessage::is_held) {
-            lines.extend(session_format::session_output_held_queue_hint_line(
-                inner_width,
-            ));
+        match hint {
+            QueueHint::None => {}
+            QueueHint::SteerNow => {
+                lines.extend(session_format::session_output_steer_hint_line(inner_width));
+            }
+            QueueHint::RestoredWait => {
+                lines.extend(session_format::session_output_held_queue_hint_line(
+                    inner_width,
+                ));
+            }
         }
         lines.push(Line::from(""));
     }

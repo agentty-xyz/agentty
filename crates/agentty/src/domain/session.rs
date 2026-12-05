@@ -501,10 +501,12 @@ impl Session {
     }
 
     /// Returns whether the session holds chat prompts restored after a
-    /// restart, which wait for the user's next message and which `Ctrl+c`
-    /// removes one at a time.
+    /// restart while it allows review actions, as in `Review`, `Watching`,
+    /// or `AgentReview`: the prompts then wait for the user's next message
+    /// or review-comment reply, and `Ctrl+c` removes them one at a time.
     pub fn has_held_queued_messages(&self) -> bool {
-        self.status == Status::Review && self.queued_messages.iter().any(QueuedMessage::is_held)
+        self.status.allows_review_actions()
+            && self.queued_messages.iter().any(QueuedMessage::is_held)
     }
 
     /// Returns whether the session can be canceled by the user.

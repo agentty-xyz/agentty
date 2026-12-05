@@ -151,8 +151,8 @@ The full set in **Review**, subject to session and forge availability:
 State-specific differences:
 
 - **AgentReview**: `r` cancels the pending review and starts sync.
-- **Review** with queued messages restored after a restart: `Ctrl+C` removes the newest
-  of them; see
+- **Review**, **Watching**, or **AgentReview** with queued messages restored after a
+  restart: `Ctrl+C` removes the newest of them; see
   [Active Turns](@/docs/usage/workflow.md#active-turns-and-the-message-queue).
 - **Watching**: Same as **Review**; `W` stops watching. See
   [Watching a Review Request](@/docs/usage/workflow.md#usage-review-request-watch).

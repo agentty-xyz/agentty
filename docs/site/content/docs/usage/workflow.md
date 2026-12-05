@@ -153,9 +153,10 @@ stops the turn and cancels queued branch actions. Rebases cannot be interrupted.
 chat survives project switching and an Agentty restart, planned or not. A restart that
 interrupts the turn leaves the session in **Review** with its queued messages still
 listed. They never start on their own, also not after a sync or a review request: your
-next message in that session runs them first, in order, and then itself. Until then,
-`Ctrl+C` removes the newest of them. If saving the queue fails, the session shows a
-notice, because a restart could then lose a queued message or send one again.
+next message or review-comment reply in that session runs them first, in order, and then
+itself. Until then, `Ctrl+C` removes the newest of them while the session is in
+**Review**, **Watching**, or **AgentReview**. If saving the queue fails, the session
+shows a notice, because a restart could then lose a queued message or send one again.
 
 Harnesses that accept input mid-turn, currently Claude and Codex, show `Ctrl+s` below
 queued chat. It sends the queued messages into the running turn, oldest first, so the
