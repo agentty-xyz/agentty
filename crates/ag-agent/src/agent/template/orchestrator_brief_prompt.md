@@ -106,10 +106,21 @@ Each node names an `agent_id`, a new `id` of lowercase letters, digits, and hyph
 most {{ node_id_max_chars }} characters, and a `task` complete enough to act on alone.
 `depends_on` lists the nodes whose validated result it reads, `parent_id` the top-level
 node it is a step of or null, `writes` whether it changes files, and
-`shares_session_worktree` whether a top-level writer works in the session's own
-worktree. Send at most {{ max_structural }} `start_graph` or `expand_graph` directives,
-with at most {{ max_nodes }} nodes each and a `task` of at most {{ task_max_bytes }}
-bytes.
+`shares_session_worktree` whether a top-level writer works in the session's own worktree
+instead of one of its own.
+
+A top-level writer works in a worktree of its own, whose branch can be published as a
+draft pull request, unless `shares_session_worktree` is true. It starts from one branch:
+the base branch, or the branch of the writer it depends on, and it does not see work the
+session's own worktree holds unpublished. List in `depends_on` the writer whose changes
+it builds on; when it builds on two writers that do not depend on each other, make one
+depend on the other. A top-level reader always works in the session's own worktree and
+sees a writer's result, not its files: make a node a step of the writer whose files it
+must read, with `parent_id`. Set `shares_session_worktree` only for a writer that must
+build on the session's own worktree.
+
+Send at most {{ max_structural }} `start_graph` or `expand_graph` directives, with at
+most {{ max_nodes }} nodes each and a `task` of at most {{ task_max_bytes }} bytes.
 
 {% endif %}
 

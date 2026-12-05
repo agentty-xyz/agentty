@@ -8,9 +8,13 @@ use std::sync::Arc;
 use testty::assertion;
 use testty::region::Region;
 
+use super::execution_graph::seed_orchestrated_session;
 use super::fixture::E2eResult;
 use super::node_base_merged::node;
-use super::node_gitlab_publish::{FakeForge, Start, seed_unpublished_nodes};
+use super::node_gitlab_publish::{
+    FakeForge, Start, allow_publishing_to_gitlab, install_fake_glab, route_origin_to_forge,
+    seed_unpublished_nodes,
+};
 use crate::common::{self, FeatureTest};
 
 /// The creation log of `forge`, empty when `glab` never created anything.
@@ -175,6 +179,60 @@ async fn a_restart_opens_exactly_the_one_merge_request_that_is_missing() -> E2eR
                     let created = creations(&checked);
                     assert_eq!(created.matches("mr create ").count(), 1, "{created}");
                     assert!(created.contains(&node("ui").branch()), "{created}");
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// "Also write the changelog" in a session that orchestrates its graphs and
+/// may publish: the chat starts a graph whose writer works in a worktree of
+/// its own, and its branch ends as a draft merge request on the forge.
+#[tokio::test]
+async fn an_also_do_request_of_the_orchestrator_ends_in_a_draft_merge_request() -> E2eResult {
+    // Arrange
+    let forge = FakeForge::new()?;
+    let seeded = Arc::clone(&forge);
+    let checked = Arc::clone(&forge);
+    FeatureTest::new("orchestrated_writer_opens_a_draft")
+        .with_git()
+        .with_terminal_size(180, 40)
+        .setup(move |env| {
+            Box::pin(async move {
+                seed_orchestrated_session(env, false, "finishes").await?;
+                route_origin_to_forge(env, &seeded)?;
+                allow_publishing_to_gitlab(env).await?;
+                install_fake_glab(env, &seeded)
+            })
+        })
+        .run(
+            |scenario| {
+                // Act
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text("Graph controls", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("Enter")
+                    .write_text("Also write the changelog")
+                    .press_key("Enter")
+                    .wait_for_text("Opened draft !1 for node \"changelog\"", 60000)
+                    .capture_labeled("opened", "The writer's branch ended in a draft")
+            },
+            move |_, report| {
+                Box::pin(async move {
+                    // Assert
+                    let opened = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(opened.cols(), opened.rows());
+                    assertion::assert_text_in_region(
+                        &opened,
+                        "https://gitlab.com/group/project/-/merge_requests/1",
+                        &full,
+                    );
+                    let created = creations(&checked);
+                    assert_eq!(created.matches("mr create ").count(), 1, "{created}");
+                    assert!(created.contains("--draft"), "{created}");
                 })
             },
         )

@@ -1087,33 +1087,41 @@ output you asked it to accept, resume a paused graph, add calls to a graph's bud
 the session's pool, add nodes to one of the session's graphs, or start a new one. A new
 graph is approved on the model's word and takes its calls from the pool, up to 48 and at
 least one per node; at most 2 graphs are started or extended per message, with 8 nodes
-each and 32 nodes in the session still to run, and every writer works in the session's
-own worktree. `/graph` still shows you a proposal to approve. Each action shows a
-`[Graph]` notice, and anything the host refuses, such as a node that started since the
-model saw it, shows `[Graph Refused]` with the reason. A cancel of a running node never
-happens on the model's word: the terminal asks you to confirm it once, and declining
-keeps the node running; if the node stops on its own first, the question is closed
-instead. The inspector header shows the session's pool, such as `Calls 20/200`: the
-calls the chat has allotted to graphs, not the calls graphs spend from budgets you
-approved. Press `b` in the graph view, with no spent budget selected, to raise it. When
-a node of an orchestrated session's graph succeeds or fails, or a graph completes, the
-chat shows it once, as nodes settle, such as `[Graph] api of writers succeeded.` or a
-failure with its error; a node's question, or an output awaiting your approval, shows
-its own notice instead, and a canceled or withdrawn node shows none. Work that ran
-before the session's chat began to orchestrate its graphs is never announced. Your next
-message's status tells the model what settled since then. Once nothing in the session
-runs or waits for you, an automatic turn acts on what settled in the last hour on its
-own, also right after Agentty starts; what settled earlier waits for your next message.
-It is shown as `[Automatic Turn] 1 of 3, started by 2 settled events: …`. An automatic
-turn never edits files, commits, pushes, or uses the web; it can only direct graphs:
-start or extend one, resume one, or raise a budget within the pool. The nodes of a graph
-it starts edit, commit, and push as any node does. Canceling, withdrawing, answering,
-and accepting outputs stay with you. Stop one with the same key as any turn; a message
-you send meanwhile waits behind it. After three automatic turns in a row that changed
-something, the chat says once that the orchestrator has settled work it has not acted
-on; send a message to continue. When the pool has fewer than 3 calls left, it says so
-once; press `b` in the graph view to raise the pool, and once what settled is more than
-an hour old, raising the pool says so and leaves it for your next message.
+each and 32 nodes in the session still to run. A writer works in a worktree of its own,
+and its branch becomes a draft pull request once you
+[allowed publishing](#usage-node-publishing). It starts from the base branch, or from
+the branch of the writer it depends on, so it does not see work the session's worktree
+holds unpublished; the model asks for the session's worktree only for a writer that must
+build on that work. A reader that is not a step of a writer works in the session's
+worktree and reads that writer's result, not its files. Graphs that already exist keep
+their worktrees, and a `/graph` proposal keeps its writers in the session's worktree
+unless your request asks for separate pull requests. `/graph` still shows you a proposal
+to approve. Each action shows a `[Graph]` notice, and anything the host refuses, such as
+a node that started since the model saw it, shows `[Graph Refused]` with the reason. A
+cancel of a running node never happens on the model's word: the terminal asks you to
+confirm it once, and declining keeps the node running; if the node stops on its own
+first, the question is closed instead. The inspector header shows the session's pool,
+such as `Calls 20/200`: the calls the chat has allotted to graphs, not the calls graphs
+spend from budgets you approved. Press `b` in the graph view, with no spent budget
+selected, to raise it. When a node of an orchestrated session's graph succeeds or fails,
+or a graph completes, the chat shows it once, as nodes settle, such as
+`[Graph] api of writers succeeded.` or a failure with its error; a node's question, or
+an output awaiting your approval, shows its own notice instead, and a canceled or
+withdrawn node shows none. Work that ran before the session's chat began to orchestrate
+its graphs is never announced. Your next message's status tells the model what settled
+since then. Once nothing in the session runs or waits for you, an automatic turn acts on
+what settled in the last hour on its own, also right after Agentty starts; what settled
+earlier waits for your next message. It is shown as
+`[Automatic Turn] 1 of 3, started by 2 settled events: …`. An automatic turn never edits
+files, commits, pushes, or uses the web; it can only direct graphs: start or extend one,
+resume one, or raise a budget within the pool. The nodes of a graph it starts edit,
+commit, and push as any node does. Canceling, withdrawing, answering, and accepting
+outputs stay with you. Stop one with the same key as any turn; a message you send
+meanwhile waits behind it. After three automatic turns in a row that changed something,
+the chat says once that the orchestrator has settled work it has not acted on; send a
+message to continue. When the pool has fewer than 3 calls left, it says so once; press
+`b` in the graph view to raise the pool, and once what settled is more than an hour old,
+raising the pool says so and leaves it for your next message.
 
 Press `O` in the graph view to switch the session's orchestrator off, and again to
 switch it on; the chat says which with a `[Graph]` notice, and while it is off the graph

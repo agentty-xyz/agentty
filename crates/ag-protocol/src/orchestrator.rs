@@ -123,7 +123,8 @@ pub struct GraphDirectiveNode {
     /// top-level node.
     pub parent_id: Option<String>,
     /// Whether a top-level writer works in the session's own worktree
-    /// rather than one of its own.
+    /// rather than one of its own, whose branch can be published as a draft
+    /// pull request.
     pub shares_session_worktree: bool,
     /// What the node is to do, complete enough to act on alone.
     pub task: String,

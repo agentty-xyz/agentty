@@ -26,10 +26,10 @@ use crate::{
 /// Whether every writer an orchestrator adds works in the session's own
 /// worktree, whatever its directive asks.
 ///
-/// With `false`, a top-level writer works in a standalone worktree unless
-/// its directive sets `shares_session_worktree`; the host does not push a
-/// standalone worktree's branch.
-pub const ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE: bool = true;
+/// With `false`, a top-level writer works in a standalone worktree, whose
+/// branch the host publishes as a draft pull request once the user allowed
+/// it, unless its directive sets `shares_session_worktree`.
+pub const ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE: bool = false;
 
 /// The one output every node an orchestrator adds produces.
 pub const DIRECTIVE_NODE_OUTPUT: &str = "result";
@@ -131,8 +131,8 @@ impl DirectiveNodeRefusal {
 /// A node runs as a task conversation answering with a session turn, and
 /// produces [`DIRECTIVE_NODE_OUTPUT`]. A writer changes files under the
 /// session workflow, and a reader only reads; a top-level writer works in
-/// a standalone worktree only once
-/// [`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`] is off. Each dependency
+/// a standalone worktree unless its directive sets `shares_session_worktree`
+/// or [`ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE`] is on. Each dependency
 /// waits for the validated result of the node it names and reads it as an
 /// input named after that node.
 ///

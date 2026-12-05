@@ -7,7 +7,7 @@ use ag_protocol::{
 
 use super::{
     DIRECTIVE_NODE_OUTPUT, DirectiveBaseNode, DirectiveNodeRefusal, DirectivePublication,
-    DirectiveTarget, ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE, directive_proposal,
+    DirectiveTarget, directive_proposal,
 };
 use crate::{
     AgentDefinition, AgentKind, AgentModel, AgentSelection, EnvId, ExecutionGraphStatus,
@@ -94,11 +94,11 @@ fn directive_nodes_become_task_conversations_with_their_tasks_and_results() {
         writer.execution.post_processing,
         GraphProposalPostProcessing::SessionWorkflow
     );
-    // Until node pull requests land, every writer shares the session
-    // worktree, whatever the directive asks.
+    // A writer gets a worktree of its own, whose branch is published, unless
+    // its directive asks for the session's.
     assert_eq!(
-        writer.environment.is_none(),
-        ORCHESTRATOR_WRITERS_SHARE_SESSION_WORKTREE
+        writer.environment,
+        Some(GraphProposalEnvironment::Standalone)
     );
     assert_eq!(
         writer.dependencies[0].gate,
@@ -411,10 +411,7 @@ fn a_publication_resolves_like_a_generated_proposal_with_its_allotment() {
         writer.execution.workspace_access,
         GraphWorkspaceAccess::ExclusiveWrite
     );
-    assert_eq!(
-        writer.env_id,
-        EnvId::SessionWorktree(SessionId::from("sess"))
-    );
+    assert!(matches!(writer.env_id, EnvId::TaskWorktree(_)));
 }
 
 #[test]
@@ -463,7 +460,7 @@ fn a_publication_that_does_not_resolve_is_refused_with_why() {
 }
 
 #[test]
-fn once_the_switch_flips_standalone_writers_meet_the_worktree_rules() {
+fn a_directive_writer_gets_its_own_worktree_unless_it_asks_for_the_sessions() {
     // Arrange
     let mut shared = node("shared", &[], true);
     shared.shares_session_worktree = true;
@@ -477,9 +474,9 @@ fn once_the_switch_flips_standalone_writers_meet_the_worktree_rules() {
     ];
 
     // Act
-    let flipped = super::convert(&nodes, &agents(), new_graph("impl"), false).expect("converts");
-    let today = directive_proposal(&nodes, &agents(), new_graph("impl")).expect("converts");
-    let (_, launch) = publication(flipped.clone(), None)
+    let by_default = directive_proposal(&nodes, &agents(), new_graph("impl")).expect("converts");
+    let all_shared = super::convert(&nodes, &agents(), new_graph("impl"), true).expect("converts");
+    let (_, launch) = publication(by_default.clone(), None)
         .state()
         .expect("validates");
 
@@ -492,10 +489,10 @@ fn once_the_switch_flips_standalone_writers_meet_the_worktree_rules() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        environments(&flipped),
+        environments(&by_default),
         [Some(GraphProposalEnvironment::Standalone), None, None, None]
     );
-    assert_eq!(environments(&today), [None; 4]);
+    assert_eq!(environments(&all_shared), [None; 4]);
     // The standalone writer and its step share its own worktree.
     assert!(matches!(
         launch.graph.nodes[0].env_id,

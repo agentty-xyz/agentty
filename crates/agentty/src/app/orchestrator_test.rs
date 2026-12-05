@@ -2004,6 +2004,45 @@ fn structural_directives_resolve_to_proposals_the_users_message_frames() {
 }
 
 #[test]
+fn a_directive_writer_gets_its_own_worktree_unless_it_asks_for_the_sessions() {
+    // Arrange
+    let mut scope = scope();
+    scope.agent_ids = ["planner".to_string()].into();
+    let mut own = directive_node("own");
+    own.writes = true;
+    let mut shared = directive_node("shared");
+    shared.writes = true;
+    shared.shares_session_worktree = true;
+    let reader = directive_node("reader");
+    let start = structural(
+        GraphDirectiveKind::StartGraph,
+        None,
+        vec![own, shared, reader],
+    );
+
+    // Act
+    let resolved = scope.resolve(&start);
+
+    // Assert
+    let environments = match resolved {
+        Ok(DirectiveAction::StartGraph { proposal, .. }) => proposal
+            .nodes
+            .iter()
+            .map(|node| node.environment)
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        environments,
+        [
+            Some(ag_protocol::GraphProposalEnvironment::Standalone),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
 fn a_response_starts_or_expands_at_most_two_graphs_and_each_graph_once() {
     // Arrange
     let mut scope = scope();
