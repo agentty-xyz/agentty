@@ -107,6 +107,63 @@ async fn rejected_log_export_shows_a_status_bar_notice() -> Result<(), Box<dyn s
     Ok(())
 }
 
+/// Status-bar warning of a traces URL whose path has no logs or metrics
+/// siblings.
+const LOGS_AND_METRICS_NOT_EXPORTED: &str =
+    "Telemetry: logs and metrics are not being exported (endpoint must end in /v1/traces)";
+
+#[tokio::test]
+async fn custom_traces_path_warns_that_logs_and_metrics_are_not_exported()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: the collector accepts everything, so the warning is the only
+    // telemetry notice.
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let endpoint = format!("{}/otlp/traces?key=private-key", collector.uri());
+
+    // Act
+    FeatureTest::new("telemetry_unexported_signal_notice")
+        .with_terminal_size(120, 24)
+        .args(["--otlp-endpoint".to_string(), endpoint])
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .wait_for_text(LOGS_AND_METRICS_NOT_EXPORTED, 15_000)
+                    .wait_for_stable_frame(300, 5000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    // Shown once, in the status bar, without the endpoint.
+                    let status_bar = Region::top_row(frame.cols());
+                    assertion::assert_text_in_region(
+                        frame,
+                        LOGS_AND_METRICS_NOT_EXPORTED,
+                        &status_bar,
+                    );
+                    assertion::assert_match_count(frame, "Telemetry:", 1);
+                    assertion::assert_not_visible(frame, "127.0.0.1");
+                    assertion::assert_not_visible(frame, "private-key");
+                })
+            },
+        )
+        .await?;
+
+    // Assert: only traces reach the collector.
+    let requests = collector.received_requests().await.unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.url.path() == "/otlp/traces"),
+        "{requests:?}"
+    );
+
+    Ok(())
+}
+
 async fn run_sync_assistance_scenario(capture: bool) -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let (server, exported, _events) = trace_receiver().await;

@@ -1787,12 +1787,9 @@ async fn otlp_endpoint_exports_content_free_turn_traces_and_metrics() {
         .expect("CLI request should run");
 
     // Assert
-    assert!(
-        output.status.success(),
-        "CLI failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stderr, [] as [u8; 0]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "CLI failed: {stderr}");
+    assert_eq!(stderr, format!("{}\n", standard_routes(&collector)));
     let requests = collector.received_requests().await.expect("requests");
     assert!(!requests.is_empty());
     let mut span_names = Vec::new();
@@ -1839,6 +1836,14 @@ async fn otlp_endpoint_exports_content_free_turn_traces_and_metrics() {
             .iter()
             .any(|name| name == "gen_ai.client.token.usage")
     );
+}
+
+/// Returns the startup line of a `/v1/traces` URL on `collector`.
+fn standard_routes(collector: &MockServer) -> String {
+    format!(
+        "Telemetry: exporting traces and metrics to {}/v1/…",
+        collector.uri()
+    )
 }
 
 #[test]
@@ -1916,7 +1921,56 @@ async fn failed_trace_export_warns_without_failing_the_chat() {
     assert!(stderr.contains("OTLP export failed: "), "{stderr}");
     assert!(stderr.contains("traces (HTTP 503) ×"), "{stderr}");
     assert!(stderr.contains("some traces or metrics may be missing."));
-    assert!(!stderr.contains(&collector.uri()), "{stderr}");
+    let startup = standard_routes(&collector);
+    assert_eq!(stderr.lines().next(), Some(startup.as_str()), "{stderr}");
+    assert!(
+        !stderr
+            .lines()
+            .skip(1)
+            .any(|line| line.contains(&collector.uri())),
+        "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_traces_url_without_a_metrics_sibling_is_stated_at_startup() {
+    // Arrange
+    let model_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(response("Hi there", 9, 3))
+        .expect(1)
+        .mount(&model_server)
+        .await;
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let endpoint = format!("{}/traces?key=private-key", collector.uri());
+    let (_storage, mut command) = harness_command().expect("temporary storage should exist");
+
+    // Act
+    let output = command
+        .args(["run", "muse-test", "Hello", "--otlp-endpoint", &endpoint])
+        .args(["--base-url", &model_server.uri()])
+        .env("MODEL_API_KEY", "test-key")
+        .output()
+        .expect("CLI request should run");
+
+    // Assert
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).expect("output should be UTF-8");
+    assert!(stdout.contains("assistant> Hi there\n"), "{stdout}");
+    assert!(!stdout.contains("Telemetry"), "{stdout}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "Telemetry: exporting traces only to {}/traces; metrics need an endpoint ending in \
+             /v1/traces\n",
+            collector.uri()
+        )
+    );
 }
 
 /// Installs `open` and `xdg-open` stand-ins into `directory` that approve

@@ -1328,6 +1328,32 @@ With a collector that forwards logs to Loki, count turns by model in Grafana wit
 sum by (agent, model) (count_over_time({service_name="agentty"} |= "agentty_turn_start" [$__auto]))
 ```
 
+### Signal Routes
+
+`--otlp-endpoint` names the traces URL. Agentty derives the logs and metrics URLs from
+it by replacing a trailing `/v1/traces` with `/v1/logs` and `/v1/metrics`, keeping the
+scheme, host, port, path prefix, and query. Any other path, including one with a
+trailing slash such as `/v1/traces/`, exports traces only. Endpoint environment
+variables, including the per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, are
+ignored; only the header variables are read.
+
+At startup, `agentty run` states the routes once on standard error, leaving its standard
+output unchanged:
+
+```text
+Telemetry: exporting traces, metrics and logs to https://collector.example/v1/…
+Telemetry: exporting traces only to https://collector.example/otlp; logs and metrics need an endpoint ending in /v1/traces
+```
+
+The line shows only the scheme, host, port, and path, never a query string or header.
+The terminal UI shows nothing when every signal is exported; otherwise its status bar
+warns for the whole launch, such as
+`Telemetry: logs and metrics are not being exported (endpoint must end in /v1/traces)`,
+shortened to `Telemetry: traces only` when it does not fit and dropped before an export
+failure notice or the help hint. A signal that is never exported records no export
+failure.
+
 ### Export Failures
 
 OTLP export never changes a session's result. Failures are shown while Agentty runs: the

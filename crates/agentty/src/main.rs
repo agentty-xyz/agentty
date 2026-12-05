@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::ReasoningLevel;
 use ag_git::{GitClient, RealGitClient};
-use ag_telemetry::otlp::{ExportFailure, OtlpError, OtlpExport, Service};
+use ag_telemetry::otlp::{ExportFailure, ExportRoutes, OtlpError, OtlpExport, Service};
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
@@ -512,6 +512,7 @@ async fn run_application<Output>(
     if let Some(telemetry) = &telemetry {
         telemetry.install();
     }
+    let export_routes = interactive_export_routes(telemetry.as_ref(), headless);
     // The terminal UI shows each failure in its status bar; a headless run
     // reports it on standard error, leaving its streamed output untouched.
     let mut export_failures = telemetry
@@ -542,6 +543,9 @@ async fn run_application<Output>(
             app.set_analytics(analytics.clone());
             if let Some(failures) = export_failures {
                 app.show_export_failures(failures);
+            }
+            if let Some(routes) = &export_routes {
+                app.show_export_routes(routes);
             }
             if !headless {
                 let client = HttpPlatformClient::new(&cli.platform_url)?;
@@ -579,6 +583,23 @@ async fn run_application<Output>(
     }
 
     result
+}
+
+/// Returns the routes of `telemetry` for the terminal UI's status bar, which
+/// warns only about signals that are not exported. A headless run instead
+/// states once on standard error which signals go where, and gets `None`.
+fn interactive_export_routes(
+    telemetry: Option<&OtlpExport>,
+    headless: bool,
+) -> Option<ExportRoutes> {
+    let routes = telemetry?.routes();
+    if headless {
+        let _ = writeln!(io::stderr().lock(), "{routes}");
+
+        return None;
+    }
+
+    Some(routes.clone())
 }
 
 /// Writes one line to `output` for each export failure `failures` delivers,

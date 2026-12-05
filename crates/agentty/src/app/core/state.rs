@@ -403,9 +403,19 @@ pub struct App {
     /// first happened; the status bar shows them as one notice.
     pub(crate) export_failure_notices:
         Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
+    /// Signals the OTLP endpoint cannot route, shown in the status bar for
+    /// the whole launch.
+    pub(crate) export_route_notice: Option<crate::domain::export_route_notice::ExportRouteNotice>,
 }
 
 impl App {
+    /// Warns in the status bar about the signals `routes` does not export.
+    /// A launch that exports every signal shows nothing.
+    pub fn show_export_routes(&mut self, routes: &ag_telemetry::otlp::ExportRoutes) {
+        self.export_route_notice =
+            crate::domain::export_route_notice::ExportRouteNotice::new(routes);
+    }
+
     /// Shows each failure `failures` delivers in the status bar while the
     /// app runs. The failures reach the event loop like other background
     /// events; the forwarding task ends when the subscription ends, after

@@ -7,6 +7,7 @@ use crate::app::session_state::SessionGitStatus;
 use crate::app::{App, ProjectSyncStatus, Tab, UpdateStatus, session};
 use crate::domain::agent::{AgentCliInfo, AgentKind, AgentModel, ReasoningLevel};
 use crate::domain::export_failure_notice::ExportFailureNotice;
+use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::harness::HarnessAvailability;
 use crate::domain::project::ProjectListItem;
 use crate::domain::resource::SessionResources;
@@ -40,6 +41,8 @@ pub(crate) struct AppViewSnapshot<'a> {
     pub(crate) default_reasoning_level: ReasoningLevel,
     /// OTLP export failures shown in the status bar.
     pub(crate) export_failure_notices: &'a [ExportFailureNotice],
+    /// Signals the OTLP endpoint cannot route, shown in the status bar.
+    pub(crate) export_route_notice: Option<&'a ExportRouteNotice>,
     pub(crate) frame_time: FrameTime,
     pub(crate) git_branch: Option<&'a str>,
     pub(crate) git_status: Option<(u32, u32)>,
@@ -115,6 +118,7 @@ impl App {
             current_version_display_text: &self.current_version_display_text,
             default_reasoning_level: self.settings.default_smart_reasoning_level,
             export_failure_notices: &self.export_failure_notices,
+            export_route_notice: self.export_route_notice.as_ref(),
             frame_time,
             git_branch: project.git_branch,
             git_status: project.git_status,

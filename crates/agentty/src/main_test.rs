@@ -26,8 +26,8 @@ use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::{
-    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, report_export_failures, run,
-    run_with_analytics,
+    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, interactive_export_routes,
+    report_export_failures, run, run_with_analytics,
 };
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
@@ -469,6 +469,33 @@ async fn export_failures_are_reported_one_line_each_until_the_export_shuts_down(
 }
 
 #[tokio::test]
+async fn only_the_terminal_ui_receives_the_export_routes() {
+    // Arrange
+    let export = OtlpExport::start_with_events(
+        Some("http://127.0.0.1:9/traces"),
+        Service {
+            name: "agentty-test",
+            user_id: None,
+            version: "0.0.0",
+        },
+    )
+    .await
+    .expect("export starts")
+    .expect("endpoint given");
+
+    // Act
+    let interactive = interactive_export_routes(Some(&export), false);
+    let headless = interactive_export_routes(Some(&export), true);
+    let disabled = interactive_export_routes(None, false);
+
+    // Assert
+    assert_eq!(interactive.as_ref(), Some(export.routes()));
+    assert_eq!(headless, None);
+    assert_eq!(disabled, None);
+    export.shutdown().await;
+}
+
+#[tokio::test]
 async fn startup_failure_does_not_wait_for_unresponsive_telemetry_host() {
     // Arrange
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
@@ -880,6 +907,9 @@ async fn startup_runs_application_through_telemetry_wrapper() {
             "{stderr}"
         );
         assert!(!stderr.contains(&server.uri()), "{stderr}");
+        // The terminal UI states the routes in its status bar, never on
+        // standard error.
+        assert!(!stderr.contains("Telemetry: exporting"), "{stderr}");
         let requests = server.received_requests().await.expect("requests");
         assert_eq!(requests.is_empty(), response_status.is_none());
         let expected_events = if response_status.is_some() {

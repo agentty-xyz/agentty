@@ -731,6 +731,8 @@ where
     };
     telemetry.install();
     let failures = telemetry.failures();
+    let mut warning_output = warning_output;
+    let _ = writeln!(warning_output, "{}", telemetry.routes());
     let warning_output = Mutex::new(warning_output);
     let chat = async {
         let result = execute_chat(

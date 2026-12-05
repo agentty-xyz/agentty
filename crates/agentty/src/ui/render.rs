@@ -13,6 +13,7 @@ use crate::app::session_state::SessionGitStatus;
 use crate::app::{ProjectSyncStatus, Tab, UpdateStatus};
 use crate::domain::agent::{AgentCliInfo, AgentKind, ReasoningLevel};
 use crate::domain::export_failure_notice::ExportFailureNotice;
+use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::harness::HarnessAvailability;
 use crate::domain::project::ProjectListItem;
 use crate::domain::resource::SessionResources;
@@ -66,6 +67,8 @@ pub struct RenderContext<'a> {
     pub default_reasoning_level: ReasoningLevel,
     /// OTLP export failures shown in the status bar.
     pub export_failure_notices: &'a [ExportFailureNotice],
+    /// Signals the OTLP endpoint cannot route, shown in the status bar.
+    pub export_route_notice: Option<&'a ExportRouteNotice>,
     /// Whether the in-process harness can run new sessions, and on which
     /// model.
     pub harness_availability: HarnessAvailability,
@@ -194,6 +197,7 @@ pub fn render(frame: &mut Frame, context: RenderContext<'_>) {
         ))
         .project_sync_status(context.project_sync_status.cloned())
         .update_status(context.update_status.cloned())
+        .export_route_notice(context.export_route_notice.cloned())
         .export_failure_notices(context.export_failure_notices.to_vec())
         .render(frame, status_bar_area);
     render_footer_bar(

@@ -37,6 +37,7 @@ use tracing_subscriber::{Layer, Registry};
 use url::Url;
 
 pub use crate::export_failure::{ExportFailure, ExportFailures, FailureReason, Signal};
+pub use crate::export_routes::{ExportRoutes, signal_list};
 
 /// Resource identity attached to every exported span and event.
 #[derive(Clone, Debug)]
@@ -94,6 +95,7 @@ pub struct OtlpExport {
     failures: ExportFailures,
     metrics: Option<SdkMeterProvider>,
     provider: SdkTracerProvider,
+    routes: ExportRoutes,
 }
 
 impl OtlpExport {
@@ -103,7 +105,9 @@ impl OtlpExport {
     /// Starts export only when the host supplied an endpoint. Environment
     /// variables alone never enable tracing or override the endpoint;
     /// `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_HEADERS`
-    /// still supply authentication headers.
+    /// still supply authentication headers. Per-signal endpoint variables,
+    /// such as `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, are ignored too;
+    /// [`Self::routes`] says which signals are exported and where.
     ///
     /// When the traces URL path ends in `/v1/traces`, metrics recorded through
     /// the installed global meter provider are also exported to the sibling
@@ -157,6 +161,14 @@ impl OtlpExport {
     /// read or report them afterwards.
     pub fn failures(&self) -> ExportFailures {
         self.failures.clone()
+    }
+
+    /// Returns which signals this export sends and where, and which it does
+    /// not send because the traces URL path does not end in `/v1/traces`.
+    /// Endpoint environment variables, including per-signal ones such as
+    /// `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, never change these routes.
+    pub fn routes(&self) -> &ExportRoutes {
+        &self.routes
     }
 
     /// Installs the process-wide tracer and meter providers and, when no
@@ -242,6 +254,7 @@ impl OtlpExport {
             return Ok(None);
         };
         let endpoint = Self::validate_endpoint(endpoint)?;
+        let routes = ExportRoutes::new(&endpoint, events);
         let events_endpoint = events
             .then(|| Self::signal_endpoint(&endpoint, "logs"))
             .flatten();
@@ -254,6 +267,7 @@ impl OtlpExport {
                 events_endpoint.as_ref().map(Url::as_str),
                 metrics_endpoint.as_ref().map(Url::as_str),
                 service,
+                routes,
             )
         })
         .await
@@ -288,7 +302,7 @@ impl OtlpExport {
     /// `metrics`, keeping any prefix and query; other paths have no
     /// unambiguous sibling URL.
     fn signal_endpoint(traces: &Url, signal: &str) -> Option<Url> {
-        let prefix = traces.path().strip_suffix("/v1/traces")?;
+        let prefix = crate::export_routes::traces_prefix(traces)?;
         let mut sibling = traces.clone();
         sibling.set_path(&format!("{prefix}/v1/{signal}"));
 
@@ -300,6 +314,7 @@ impl OtlpExport {
         events_endpoint: Option<&str>,
         metrics_endpoint: Option<&str>,
         service: Service,
+        routes: ExportRoutes,
     ) -> Result<Self, OtlpError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let failures = ExportFailures::new();
@@ -398,6 +413,7 @@ impl OtlpExport {
                 .with_sampler(Sampler::AlwaysOn)
                 .with_span_processor(processor)
                 .build(),
+            routes,
         })
     }
 }
