@@ -376,6 +376,7 @@ free local model server or a paid hosted provider:
 | Anthropic    | Paid | `ANTHROPIC_API_KEY`                  | Optional `ANTHROPIC_BASE_URL`         |
 | ChatGPT plan | Plan | `ag-harness login chatgpt` sign-in   | Optional `CHATGPT_BASE_URL`           |
 | DeepSeek     | Paid | `DEEPSEEK_API_KEY`                   | Optional `DEEPSEEK_BASE_URL`          |
+| Z.ai         | Paid | `ZAI_API_KEY`                        | Optional `ZAI_BASE_URL`               |
 
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
@@ -383,6 +384,11 @@ Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/
 DeepSeek serves `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
 Flash) at `https://api.deepseek.com` by default. They come last in `/model`, so a new
 session starts on one only when no other harness model is ready.
+
+`/model` does not list Z.ai models yet, though Agentty already imports and stores a Z.ai
+key like the others. The `ag-harness` library serves `glm-5.3` and `glm-5.3-flash` at
+Z.ai's international `https://api.z.ai/api/paas/v4` by default; set `ZAI_BASE_URL` to
+use another, such as `https://open.bigmodel.cn/api/paas/v4`.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only

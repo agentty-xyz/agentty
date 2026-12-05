@@ -139,6 +139,18 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             conformance::options(None, false, None),
             "openai-compatible-no-tools",
         ),
+        (
+            "zai/glm-5.3-flash",
+            true,
+            conformance::options(Some(Medium), true, Some(512)),
+            "glm-5.3-flash",
+        ),
+        (
+            "zai/glm-5.3",
+            false,
+            conformance::options(Some(Max), true, None),
+            "glm-5.3",
+        ),
     ];
 
     for (model, with_tools, options, fixture) in cases {
@@ -150,6 +162,7 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             "kimi" => preset::kimi(base_url, "test-key", name),
             "muse" => preset::muse(base_url, "test-key", name),
             "qwen" => preset::qwen(base_url, "test-key", name),
+            "zai" => preset::zai(base_url, "test-key", name),
             _ => preset::openai_compatible(base_url, Some("test-key".to_string())),
         };
 

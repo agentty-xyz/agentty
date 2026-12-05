@@ -11,7 +11,7 @@ use crate::model::ReasoningEffort;
 use crate::preset;
 use crate::provider_spec::{
     Auth, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
-    SessionHeader, StructuredOutputMode, ThinkingOptions, WireProtocol,
+    SessionHeader, StructuredOutputMode, ThinkingOptions, ThinkingRetention, WireProtocol,
 };
 
 const BASE_URL: &str = "https://example.com/v1";
@@ -133,6 +133,10 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
             preset::qwen(BASE_URL, "key", "qwen3.8-max"),
             MaxTokensField::MaxTokens,
         ),
+        (
+            preset::zai(BASE_URL, "key", "glm-5.3"),
+            MaxTokensField::MaxTokens,
+        ),
     ];
 
     for (spec, field) in cases {
@@ -226,6 +230,44 @@ fn kimi_k3_1_pro_maps_efforts_and_asks_for_json_schema_output() {
         Some(MaxTokensField::MaxCompletionTokens)
     );
     assert_eq!(k3.max_tokens_field, Some(MaxTokensField::MaxTokens));
+}
+
+#[test]
+fn zai_sends_documented_efforts_json_object_and_preserved_reasoning() {
+    // Arrange
+    let flash = preset::zai(BASE_URL, "key", "glm-5.3-flash");
+    let full = preset::zai(BASE_URL, "key", "glm-5.3");
+    let unknown = preset::zai(BASE_URL, "key", "glm-4.5");
+    let wire_names = [
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "high"),
+        (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "max"),
+        (ReasoningEffort::Max, "max"),
+    ];
+
+    // Act / Assert
+    for spec in [&flash, &full, &unknown] {
+        assert_eq!(spec.id(), "zai");
+        assert_eq!(spec.protocol, WireProtocol::ChatCompletions);
+        assert!(matches!(spec.auth, Auth::Bearer(ref key) if key == "key"));
+        assert_eq!(spec.structured_output, StructuredOutputMode::JsonObject);
+        assert_eq!(spec.overflow_markers, ["prompt too long"]);
+        assert!(!spec.prompt_cache_key && !spec.response_format_with_tools);
+    }
+    for spec in [&flash, &full] {
+        for (effort, name) in wire_names {
+            assert_eq!(effort_name(spec, effort).as_deref(), Some(name));
+        }
+        assert!(spec.replay.reasoning_text);
+        assert_eq!(spec.thinking_retention, ThinkingRetention::Preserved);
+    }
+    assert_eq!(full.model(), Some("glm-5.3"));
+    assert!(flash.image_input);
+    assert!(!full.image_input && !unknown.image_input);
+    assert_eq!(unknown.reasoning, ReasoningMapping::None);
+    assert!(!unknown.replay.reasoning_text);
+    assert_eq!(unknown.thinking_retention, ThinkingRetention::ModelDefault);
 }
 
 #[test]

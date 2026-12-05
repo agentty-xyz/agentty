@@ -135,6 +135,13 @@ async fn test_deepseek_flash_images() -> Result<(), DynError> {
 }
 
 #[tokio::test]
+#[ignore = "requires live Z.ai credentials"]
+async fn test_zai_flash_images() -> Result<(), DynError> {
+    // Act & Assert
+    vision::describes_images(Provider::Zai.client()?, &Provider::Zai.model()).await
+}
+
+#[tokio::test]
 #[ignore = "requires live OpenAI credentials"]
 async fn test_openai_images() -> Result<(), DynError> {
     // Act & Assert

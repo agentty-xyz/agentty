@@ -6,9 +6,9 @@ here when you need the details. The API docs on each type carry the exact signat
 
 ## Overview
 
-One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, `OpenAI`
-(`openai`, through the Responses API, or `chatgpt`, billed to a ChatGPT plan), Anthropic
-Claude (`anthropic`, through the Messages API), and any OpenAI-compatible Chat
+One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, Z.ai GLM,
+`OpenAI` (`openai`, through the Responses API, or `chatgpt`, billed to a ChatGPT plan),
+Anthropic Claude (`anthropic`, through the Messages API), and any OpenAI-compatible Chat
 Completions server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM.
 The host supplies provider credentials and chooses the model explicitly as
 `provider/model`. The model component may itself contain `/`. Every request requires a
@@ -36,11 +36,11 @@ fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unf
 validated locally with `OutputSchema::parse_and_validate`, which first drops leading
 `<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
 only that property. The built-in providers are `preset`s routed as `anthropic`,
-`chatgpt`, `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, and `qwen`; every
-preset except `openai_compatible` is tailored to one model and serves only that model
-(`ProviderSpec::for_model`). A router routes `provider/model` to the specification for
-that model, else to the provider's model-independent one, so it can hold one preset per
-model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
+`chatgpt`, `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, `qwen`, and `zai`;
+every preset except `openai_compatible` is tailored to one model and serves only that
+model (`ProviderSpec::for_model`). A router routes `provider/model` to the specification
+for that model, else to the provider's model-independent one, so it can hold one preset
+per model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
 duplicate specifications the router keeps the first in every build;
 `Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
 no request can be sent with, and every request runs it before any network access,
@@ -51,8 +51,8 @@ errors, and requests follow no redirect, so keys never reach another host.
 ## Responses
 
 The public response contract is always JSON Schema. Muse receives native `json_schema`
-wire requests; `DeepSeek`, Kimi, and Qwen use their supported `json_object` mode plus a
-schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`), which states the schema the
+wire requests; `DeepSeek`, Kimi, Qwen, and Z.ai use their supported `json_object` mode
+plus a schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`), which states the schema the
 same way and sends the `json_schema` response format on requests without tools; all of
 them undergo the same local validation. Tool calls are intermediate responses and are
 never executed by this crate. A response stopped at its output-token limit, or an
@@ -67,9 +67,9 @@ a model writes beside its calls is kept on the first call (`ToolCall::assistant_
 and replayed as that assistant message's `content`. An optional
 `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and Kimi,
 which route requests sharing a key to the backend holding their cached prefix;
-`DeepSeek` and Qwen requests leave it off. A request that asks for another schema than
-the conversation it continues sets `GenerationOptions::prefix_schema` to the
-conversation's schema: `DeepSeek`, Kimi, and Qwen keep stating that one in their leading
+`DeepSeek`, Qwen, and Z.ai requests leave it off. A request that asks for another schema
+than the conversation it continues sets `GenerationOptions::prefix_schema` to the
+conversation's schema: `DeepSeek`, Kimi, Qwen, and Z.ai keep stating that one in their leading
 schema instruction, so the request keeps the cached prefix
 (`Router::keeps_prefix_across_schemas`), and the caller states the requested schema
 after the conversation; Muse receives the requested schema natively. Provider selection
@@ -239,6 +239,22 @@ overflow carries the shared "maximum context length" marker. `DeepSeek` also ser
 Responses and Anthropic Messages APIs; the preset uses Chat Completions because it
 documents the `reasoning_content` replay contract the harness relies on, while its
 Responses API accepts no encrypted reasoning.
+
+## Z.ai
+
+`zai` sends Chat Completions requests to `{base_url}/chat/completions` with a bearer
+key; Z.ai's international base URL is `https://api.z.ai/api/paas/v4`, and its mainland
+platform serves `https://open.bigmodel.cn/api/paas/v4`. Structured answers use
+`json_object` mode, the only one Z.ai documents, with the schema stated in the leading
+system message. GLM-5.3 and GLM-5.3-Flash always think and accept only the `low`,
+`high`, and `max` efforts, so `reasoning_effort` carries `high` for `medium` and `max`
+for `xhigh`. Both clear earlier reasoning unless `thinking.clear_thinking` is `false`,
+so every request sends `"thinking":{"clear_thinking":false,"type":"enabled"}` and
+replays reasoning as `reasoning_content`, with the placeholder for a message without
+any. The output bound is sent as `max_tokens`, and only `glm-5.3-flash` reads images.
+Usage reports cache hits under `prompt_tokens_details.cached_tokens`; an overflow
+carries Z.ai's documented "Prompt too long" message. A model the preset does not know
+gets no reasoning control, replay, or image input.
 
 ## OpenAI
 

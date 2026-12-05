@@ -81,6 +81,7 @@ policy. The built-in ones are `preset`s:
 | `openai`            | `preset::openai`            | OpenAI Responses                           |
 | `openai-compatible` | `preset::openai_compatible` | Chat Completions                           |
 | `qwen`              | `preset::qwen`              | Chat Completions                           |
+| `zai`               | `preset::zai`               | Chat Completions                           |
 
 `openai-compatible` serves any Chat Completions server, such as Ollama, llama.cpp, LM
 Studio, or vLLM, and its API key is optional. Every other preset is tailored to one

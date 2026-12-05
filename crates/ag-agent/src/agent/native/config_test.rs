@@ -507,6 +507,7 @@ fn providers_have_display_names() {
             "Kimi",
             "Qwen",
             "DeepSeek",
+            "Z.ai",
             "OpenAI",
             "ChatGPT plan",
             "Anthropic",
@@ -1421,8 +1422,8 @@ fn served_model_resume_only_harness_keeps_provider_settings_at_their_defaults() 
 /// context profile: the provider catalog's where it declares one, Agentty's
 /// for the others, and the conservative fallback for uncataloged models.
 /// Every model declares tool calls, and all but the text-only Qwen3.7-Flash
-/// and `DeepSeek` V4 Pro declare image input. Metered models carry their list
-/// prices and `ChatGPT` plan models none.
+/// and the text-only `DeepSeek` V4 Pro and GLM-5.3 declare image input.
+/// Metered models carry their list prices and `ChatGPT` plan models none.
 fn registrations_declare_revision_profiles_and_capabilities() {
     // Arrange
     let (_directory, auth_file) = signed_in_auth_file();
@@ -1436,6 +1437,7 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         ("MODEL_API_KEY", "key"),
         ("OPENAI_API_KEY", "sk-key"),
         ("CHATGPT_AUTH_FILE", &auth_file),
+        ("ZAI_API_KEY", "key"),
     ]);
     let models = ModelProvider::all().iter().flat_map(|provider| {
         provider
@@ -1489,7 +1491,7 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         assert!(registration.capabilities().tool_calls, "{model}");
         assert_eq!(
             registration.capabilities().image_input,
-            !matches!(model, "qwen3.7-flash" | "deepseek-v4-pro"),
+            !matches!(model, "qwen3.7-flash" | "deepseek-v4-pro" | "glm-5.3"),
             "{model}"
         );
     }
@@ -1609,6 +1611,7 @@ fn bash_environment_orders_essentials_and_drops_provider_variables() {
         ("OPENAI_BASE_URL", "https://proxy.example/v1"),
         ("OPENAI_COMPATIBLE_API_KEY", "secret"),
         ("PATH", "/usr/bin"),
+        ("ZAI_API_KEY", "secret"),
     ]);
 
     // Act

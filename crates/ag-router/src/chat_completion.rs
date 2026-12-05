@@ -25,7 +25,7 @@ use crate::http::{
 use crate::model::GeneratedResponse;
 use crate::provider_spec::{
     InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping, ReportedCost,
-    StreamUsage, StructuredOutputMode, ThinkingOptions,
+    StreamUsage, StructuredOutputMode, ThinkingOptions, ThinkingRetention,
 };
 use crate::repetition::RepetitionGuard;
 use crate::retry::RetryObserver;
@@ -610,6 +610,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
                 (request.model_reasoning_effort().is_some() || preserve_reasoning).then(|| {
                     Thinking {
+                        clear: None,
                         keep: (enabled && preserve_reasoning).then_some("all"),
                         kind: if enabled { "enabled" } else { "disabled" },
                     }
@@ -617,7 +618,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
             }
             ReasoningMapping::Effort(_)
             | ReasoningMapping::EnableThinking
-            | ReasoningMapping::None => None,
+            | ReasoningMapping::None => (self.policy.thinking_retention
+                == ThinkingRetention::Preserved)
+                .then_some(Thinking {
+                    clear: Some(false),
+                    keep: None,
+                    kind: "enabled",
+                }),
         }
     }
 
@@ -1268,6 +1275,8 @@ struct StreamOptions {
 
 #[derive(Serialize)]
 struct Thinking {
+    #[serde(rename = "clear_thinking", skip_serializing_if = "Option::is_none")]
+    clear: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     keep: Option<&'static str>,
     #[serde(rename = "type")]

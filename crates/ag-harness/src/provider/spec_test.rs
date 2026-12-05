@@ -504,9 +504,14 @@ fn compatible_presets_keep_their_reasoning_families() {
         base_url: BASE_URL.to_string(),
         model: "deepseek-flash".to_string(),
     });
+    let zai = ProviderSpec::zai(super::super::ZaiConfig {
+        api_key: "key".to_string(),
+        base_url: BASE_URL.to_string(),
+        model: "glm-5.3".to_string(),
+    });
 
     // Act
-    let families = [&kimi, &muse, &qwen, &compatible, &deepseek].map(|spec| {
+    let families = [&kimi, &muse, &qwen, &compatible, &deepseek, &zai].map(|spec| {
         (
             spec.reasoning_family().clone(),
             ReasoningFamily::for_provider(spec.name()),
@@ -521,6 +526,8 @@ fn compatible_presets_keep_their_reasoning_families() {
     assert_eq!(families[3].0, ReasoningFamily::Model);
     assert_eq!(families[4].0, ReasoningFamily::Provider);
     assert_eq!(deepseek.name(), "deepseek");
+    assert_eq!(families[5].0, ReasoningFamily::Provider);
+    assert_eq!(zai.name(), "zai");
 }
 
 #[cfg(feature = "providers-openai")]

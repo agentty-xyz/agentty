@@ -30,8 +30,6 @@ mod request;
 
 #[cfg(feature = "providers-anthropic")]
 pub(crate) use label::PROVIDER_ANTHROPIC;
-#[cfg(feature = "providers-compat")]
-pub(crate) use label::PROVIDER_DEEPSEEK;
 pub(crate) use label::{
     ERROR_APPROVAL_DENIED, ERROR_APPROVAL_TIMEOUT, ERROR_BUDGET_LEDGER_COST,
     ERROR_BUDGET_LEDGER_MODEL_REQUESTS, ERROR_BUDGET_LEDGER_TOKENS, ERROR_BUDGET_LEDGER_TOOL_CALLS,
@@ -49,6 +47,8 @@ pub(crate) use label::{
 };
 #[cfg(any(test, feature = "providers-compat"))]
 pub(crate) use label::{PROVIDER_ALIBABA_CLOUD, PROVIDER_META, PROVIDER_MOONSHOT_AI};
+#[cfg(feature = "providers-compat")]
+pub(crate) use label::{PROVIDER_DEEPSEEK, PROVIDER_ZAI};
 #[cfg(feature = "otel")]
 pub use metric::LifecycleMetrics;
 #[cfg(feature = "otel")]
