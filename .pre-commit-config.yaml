@@ -576,7 +576,7 @@ repos:
           api=$(mktemp -d); trap "rm -rf \"$api\"" EXIT;
           for crate in ag-router ag-harness; do
           if ! cargo public-api --color never -ss --all-features -p "$crate" > "$api/$crate.txt"; then
-          echo "cargo public-api failed for $crate; check the cargo-public-api pin in mise.toml and the build output above" >&2;
+          echo "cargo public-api failed for $crate; check the tool version pinned in mise.toml and the build output above" >&2;
           exit 2;
           fi;
           done;
@@ -680,7 +680,7 @@ repos:
         pass_filenames: false
       - id: check-standards
         name: standards manifest
-        description: Check that `standards.toml` names existing exports, that exported instruction sections, skills, shared ast-grep rules, and design files name no workspace crate, hook, or unexported repository path, that design exports load nothing beyond the exported files beside them, and that the protocol schema and its TypeScript types reference nothing outside themselves and name the same protocol version. It runs on every change because any new path or crate can make an export unportable.
+        description: Check that `standards.toml` names existing exports, that exported instruction sections, skills, shared ast-grep rules, and design files name no workspace crate, hook, or unexported repository path, that design exports load nothing beyond the exported files beside them, that the protocol schema and its TypeScript types reference nothing outside themselves and name the same protocol version, and that every shared tool is pinned in `mise.toml` and locked with checksums in `mise.lock` for linux-x64 and macos-arm64. It runs on every change because any new path or crate can make an export unportable.
         entry: cargo run -q --locked -p ag-xtask -- check-standards
         language: system
         always_run: true

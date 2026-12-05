@@ -1,8 +1,8 @@
 # Coding and design standards that another workspace can reuse. Paths are relative to the repository root.
 # The `check-standards` hook keeps every export present and portable.
-# Version 2 added the required `[design]` table, version 3 its `tokens` and `assets` keys, and version 4 the required
-# `[protocol]` table.
-version = 4
+# Version 2 added the required `[design]` table, version 3 its `tokens` and `assets` keys, version 4 the required
+# `[protocol]` table, and version 5 the required `[tools]` table.
+version = 5
 
 # Copied byte-for-byte to the same path.
 files = [".rustfmt.toml", "clippy.toml"]
@@ -59,3 +59,19 @@ assets = [
 [protocol]
 schema = "crates/ag-remote/schema/remote_protocol.json"
 types = "crates/ag-remote/schema/remote_protocol.ts"
+
+# The contributor tools every consumer installs through mise, pinned in `config` and checksummed in `lock`. Each name is
+# a tool key exactly as `config` writes it and has a checksummed lock entry for its pinned version on linux-x64 and
+# macos-arm64. A consumer generates its own config and lock from them. Tools that only this workspace needs stay out of
+# the list.
+[tools]
+config = "mise.toml"
+lock = "mise.lock"
+names = [
+    "prek",
+    "uv",
+    "bun",
+    "ast-grep",
+    "aqua:nextest-rs/nextest/cargo-nextest",
+    "aqua:taiki-e/cargo-llvm-cov",
+]
