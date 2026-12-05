@@ -85,6 +85,25 @@ AG_LIVE_PROVIDERS=kimi AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features::test_context_overflow_recovery -- --exact --ignored --nocapture
 ```
 
+## Compaction
+
+`features::test_compaction_checkpoint` stores three facts under a budget that evicts the
+first, compacts, and requires a resumed handle to answer the first fact from the
+checkpoint. It asks for the evicted fact on a fork, so the session under test replays no
+`unknown` answer to the same question beside its checkpoint. A second compaction then
+covers the recall turn and one more fact turn. Its source is mostly the first summary,
+so a model may write a summary no smaller than it; the harness refuses that summary and
+keeps the first checkpoint, which the case checks before it reports the round as
+`result=inconclusive`. The refusal must also report plausible sizes, a source at least
+the first summary plus the new turns and a summary at least the first summary, so a
+harness that under-measures the source fails instead of turning every round
+inconclusive:
+
+```sh
+AG_LIVE_PROVIDERS=muse \
+cargo test --locked -p ag-harness --test e2e features::test_compaction_checkpoint -- --exact --ignored --nocapture
+```
+
 ## Repeated tool calls
 
 `features::test_repeated_tool_calls` injects three identical `read` calls before the
