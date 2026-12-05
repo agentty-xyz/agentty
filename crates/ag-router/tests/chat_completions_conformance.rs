@@ -557,6 +557,95 @@ async fn text_answers_drop_their_leading_reasoning() -> Result<(), Box<dyn Error
 }
 
 #[tokio::test]
+async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let note = "No reasoning was recorded for this message.";
+    let unreasoned_call = ag_router::ToolCall::from_json("call_a".to_string(), "read", "{}", None)?;
+    let blank_call =
+        ag_router::ToolCall::from_json("call_b".to_string(), "read", "{}", Some(String::new()))?;
+    let reasoned_call = ag_router::ToolCall::from_json(
+        "call_c".to_string(),
+        "read",
+        "{}",
+        Some("Read it.".to_string()),
+    )?;
+    let result = |call_id: &str| ag_router::ModelMessage::ToolResult {
+        call_id: call_id.to_string(),
+        content: "text".to_string(),
+        name: "read".to_string(),
+    };
+    let history = vec![
+        ag_router::ModelMessage::User("Read it.".to_string()),
+        ag_router::ModelMessage::AssistantToolCall(unreasoned_call),
+        result("call_a"),
+        ag_router::ModelMessage::AssistantToolCalls(vec![blank_call]),
+        result("call_b"),
+        ag_router::ModelMessage::AssistantToolCall(reasoned_call),
+        result("call_c"),
+        ag_router::ModelMessage::Assistant("Done.".to_string()),
+        ag_router::ModelMessage::AssistantReasoning {
+            content: "Again.".to_string(),
+            reasoning_content: String::new(),
+        },
+        ag_router::ModelMessage::User("Thanks.".to_string()),
+    ];
+    let replaying = server(200, COMPLETION).await;
+    let plain = server(200, COMPLETION).await;
+    let deepseek = preset::deepseek(
+        format!("{}/v1", replaying.uri()),
+        "test-key",
+        "deepseek-flash",
+    );
+    let request =
+        |model: &str| ag_router::ModelRequest::text_chat(model, history.clone(), Vec::new());
+
+    // Act
+    let _ = Router::new([deepseek])
+        .execute(request("deepseek/deepseek-flash"))
+        .await;
+    let _ = Router::new([custom(&plain)])
+        .execute(request("custom/llama3.3"))
+        .await;
+
+    // Assert
+    let replayed: Value =
+        serde_json::from_slice(&conformance::only_request(&replaying).await?.body)?;
+    let reasoning = |body: &Value| -> Vec<Value> {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|message| message["role"] == "assistant")
+            .map(|message| message["reasoning_content"].clone())
+            .collect()
+    };
+    assert_eq!(
+        reasoning(&replayed),
+        [
+            json!(note),
+            json!(note),
+            json!("Read it."),
+            json!(note),
+            json!(note)
+        ]
+    );
+    let unreplayed: Value = serde_json::from_slice(&conformance::only_request(&plain).await?.body)?;
+    assert_eq!(
+        reasoning(&unreplayed),
+        [
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!("")
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn compat_quirks_apply_only_when_opted_in() -> Result<(), Box<dyn Error>> {
     // Arrange
     let instructions = "[application instructions for this turn]\nBe brief.";

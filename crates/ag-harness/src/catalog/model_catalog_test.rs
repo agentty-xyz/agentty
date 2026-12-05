@@ -618,6 +618,41 @@ fn environment_catalogs_claude_models_after_other_role_candidates() {
     );
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn environment_ranks_deepseek_candidates_after_claude() {
+    // Arrange
+    let environment = lookup(&[
+        ("ANTHROPIC_API_KEY", "claude-key"),
+        ("DEEPSEEK_API_KEY", "deepseek-key"),
+    ]);
+
+    // Act
+    let catalog = ModelCatalog::from_environment_with(environment).expect("valid environment");
+
+    // Assert
+    assert_eq!(
+        ids(catalog.candidates(&Role::SMART)),
+        ["anthropic/claude-opus-5-5", "deepseek/deepseek-v4-pro"]
+    );
+    assert_eq!(
+        ids(catalog.candidates(&Role::CHEAP)),
+        ["anthropic/claude-haiku-5-5", "deepseek/deepseek-flash"]
+    );
+    assert_eq!(
+        ids(catalog.candidates(&Role::VISION)),
+        ["anthropic/claude-opus-5-5"]
+    );
+    assert_eq!(
+        ids(catalog.candidates(&Role::FAST)),
+        ["anthropic/claude-haiku-5-5"]
+    );
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
 fn environment_skips_a_provider_whose_required_base_url_is_absent() {

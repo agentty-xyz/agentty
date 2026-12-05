@@ -162,8 +162,10 @@ pub fn chatgpt(
 /// `DeepSeek` documents no other effort, and maps `medium` and `xhigh` to
 /// `high` itself, so the preset sends that mapping. Every `DeepSeek` model
 /// thinks by default, and a request with tools fails unless every earlier
-/// assistant turn carries its `reasoning_content`, so reasoning replays for
-/// any model. Only `deepseek-flash`, and the retired Flash names now served
+/// assistant message carries non-empty `reasoning_content`, so reasoning
+/// replays for any model, and a message without reasoning, such as one a
+/// model without reasoning wrote before a switch, replays a placeholder in
+/// its place. Only `deepseek-flash`, and the retired Flash names now served
 /// by it, reads images. `DeepSeek` documents no `prompt_cache_key` and
 /// caches prefixes on its own, so the key is not sent; its context-overflow
 /// message carries the shared "maximum context length" marker.

@@ -162,10 +162,25 @@ async fn sends_json_object_with_mapped_effort_and_decodes_cached_and_reasoning_u
 #[tokio::test]
 async fn replays_reasoning_content_with_tool_call_in_continuation() {
     // Arrange
+    let reasoning_content = "I should read the manifest first.";
+
+    // Act & Assert
+    replay_tool_call_turn(Some(reasoning_content), reasoning_content).await;
+}
+
+#[tokio::test]
+async fn replays_placeholder_reasoning_for_tool_call_returned_without_reasoning() {
+    // Act & Assert
+    replay_tool_call_turn(None, "No reasoning was recorded for this message.").await;
+}
+
+/// Answers a `read` request with a call carrying `returned` reasoning, then
+/// checks that the continuation replays the call with `replayed` reasoning.
+async fn replay_tool_call_turn(returned: Option<&str>, replayed: &str) {
+    // Arrange
     let server = MockServer::start().await;
     let prompt = "inspect the manifest";
     let result = r#"{"content":"[workspace]","path":"Cargo.toml"}"#;
-    let reasoning_content = "I should read the manifest first.";
     let arguments = r#"{"path":"Cargo.toml"}"#;
     let tool_call = json!({
         "function": {"arguments": arguments, "name": "read"},
@@ -186,7 +201,7 @@ async fn replays_reasoning_content_with_tool_call_in_continuation() {
                 "finish_reason": "tool_calls",
                 "message": {
                     "content": null,
-                    "reasoning_content": reasoning_content,
+                    "reasoning_content": returned,
                     "tool_calls": [tool_call.clone()]
                 }
             }]
@@ -204,7 +219,7 @@ async fn replays_reasoning_content_with_tool_call_in_continuation() {
                 {"content": prompt, "role": "user"},
                 {
                     "content": null,
-                    "reasoning_content": reasoning_content,
+                    "reasoning_content": replayed,
                     "role": "assistant",
                     "tool_calls": [tool_call]
                 },

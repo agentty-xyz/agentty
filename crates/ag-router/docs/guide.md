@@ -227,13 +227,16 @@ schema stated in the leading system message; `DeepSeek` blanks an answer that is
 valid JSON, which then fails local validation. Efforts go out as `reasoning_effort`
 under the names `DeepSeek` documents: `low`, `high` for `medium`, `high`, and `xhigh`,
 and `max`. Every model thinks by default, and a request with tools fails unless every
-earlier assistant turn carries its `reasoning_content`, so the preset replays it for any
-model. The output bound is sent as `max_tokens`, and only `deepseek-flash` reads images.
-Usage reports cache hits as `prompt_cache_hit_tokens` and reasoning tokens under
-`completion_tokens_details`; an overflow carries the shared "maximum context length"
-marker. `DeepSeek` also serves the Responses and Anthropic Messages APIs; the preset
-uses Chat Completions because it documents the `reasoning_content` replay contract the
-harness relies on, while its Responses API accepts no encrypted reasoning.
+earlier assistant message carries non-empty `reasoning_content`, so the preset replays
+it for any model. A replayed assistant message without reasoning, such as one a model
+without reasoning wrote before a switch, carries a short placeholder instead; every
+preset that replays reasoning text does the same. The output bound is sent as
+`max_tokens`, and only `deepseek-flash` reads images. Usage reports cache hits as
+`prompt_cache_hit_tokens` and reasoning tokens under `completion_tokens_details`; an
+overflow carries the shared "maximum context length" marker. `DeepSeek` also serves the
+Responses and Anthropic Messages APIs; the preset uses Chat Completions because it
+documents the `reasoning_content` replay contract the harness relies on, while its
+Responses API accepts no encrypted reasoning.
 
 ## OpenAI
 

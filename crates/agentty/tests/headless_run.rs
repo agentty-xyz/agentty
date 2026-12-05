@@ -17,11 +17,13 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// Harness provider variables every run starts with, as the PTY scenarios
 /// set them: keys and endpoints blank, and the local model server on a port
 /// nothing listens on, so a host's own keys and Ollama never join a run.
-const PROVIDER_ENV: [(&str, &str); 16] = [
+const PROVIDER_ENV: [(&str, &str); 18] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
     ("DASHSCOPE_BASE_URL", ""),
+    ("DEEPSEEK_API_KEY", ""),
+    ("DEEPSEEK_BASE_URL", ""),
     ("KIMI_API_KEY", ""),
     ("KIMI_BASE_URL", ""),
     ("MODEL_API_BASE_URL", ""),

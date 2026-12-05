@@ -552,7 +552,9 @@ impl ProviderSpec {
     /// Sets whether replayed assistant messages carry their plain-text
     /// reasoning as `reasoning_content`, as thinking-mode models require on
     /// replayed tool calls, and whether that reasoning is kept from responses
-    /// (Chat Completions only). See [`crate::Router::replays_reasoning_text`].
+    /// (Chat Completions only). A replayed assistant message without
+    /// reasoning then carries a short placeholder, since such models reject
+    /// empty reasoning. See [`crate::Router::replays_reasoning_text`].
     #[must_use]
     pub fn with_reasoning_text_replay(mut self, reasoning_text: bool) -> Self {
         self.replay.reasoning_text = reasoning_text;

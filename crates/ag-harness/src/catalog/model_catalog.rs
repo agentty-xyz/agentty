@@ -59,8 +59,8 @@ const SMART_CANDIDATES: Candidates = &[
     (ModelProvider::Muse, MUSE_SPARK_1_3),
     (ModelProvider::Kimi, KIMI_K3),
     (ModelProvider::Qwen, QWEN3_8_MAX),
-    (ModelProvider::DeepSeek, DEEPSEEK_V4_PRO),
     (ModelProvider::Anthropic, CLAUDE_OPUS_5_5),
+    (ModelProvider::DeepSeek, DEEPSEEK_V4_PRO),
 ];
 /// Candidates of [`Role::CHEAP`] in the environment catalog.
 #[cfg(any(
@@ -74,8 +74,8 @@ const CHEAP_CANDIDATES: Candidates = &[
     (ModelProvider::Qwen, QWEN3_8_FLASH),
     (ModelProvider::Qwen, QWEN3_7_FLASH),
     (ModelProvider::Kimi, KIMI_K2_6),
-    (ModelProvider::DeepSeek, DEEPSEEK_FLASH),
     (ModelProvider::Anthropic, CLAUDE_HAIKU_5_5),
+    (ModelProvider::DeepSeek, DEEPSEEK_FLASH),
 ];
 /// Candidates of [`Role::FAST`] in the environment catalog.
 #[cfg(any(
@@ -120,8 +120,8 @@ const DEFAULT_ROLES: &[(Role, Candidates)] = &[
 ///
 /// | Role             | Candidates, in order                                                                                                                                           |
 /// | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-/// | [`Role::SMART`]  | `chatgpt/gpt-6.1-sol`, `openai/gpt-6.1-sol`, `muse/muse-spark-1.3`, `kimi/kimi-k3`, `qwen/qwen3.8-max`, `deepseek/deepseek-v4-pro`, `anthropic/claude-opus-5-5` |
-/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `kimi/kimi-k2.6`, `deepseek/deepseek-flash`, `anthropic/claude-haiku-5-5` |
+/// | [`Role::SMART`]  | `chatgpt/gpt-6.1-sol`, `openai/gpt-6.1-sol`, `muse/muse-spark-1.3`, `kimi/kimi-k3`, `qwen/qwen3.8-max`, `anthropic/claude-opus-5-5`, `deepseek/deepseek-v4-pro` |
+/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `kimi/kimi-k2.6`, `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash` |
 /// | [`Role::FAST`]   | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `anthropic/claude-haiku-5-5`                                            |
 /// | [`Role::VISION`] | the [`Role::SMART`] candidates that read images                                                                                                                |
 ///
@@ -130,7 +130,9 @@ const DEFAULT_ROLES: &[(Role, Candidates)] = &[
 /// resolves to a model a harness can run without an explicit
 /// [`crate::HarnessBuilder::context_budget`]. The `qwen/qwen3.8-max` entry
 /// declares no profile yet, so it is cataloged but not assigned. Plan-billed
-/// `ChatGPT` models come first because they have no per-token charge. Change
+/// `ChatGPT` models come first because they have no per-token charge, and the
+/// newest provider, `DeepSeek`, comes last so that adding its key never
+/// changes the model an existing configuration resolves. Change
 /// any assignment with [`Self::into_builder`] and [`CatalogBuilder::assign`].
 pub struct ModelCatalog {
     entries: BTreeMap<ModelId, CatalogEntry>,
