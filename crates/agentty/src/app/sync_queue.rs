@@ -224,7 +224,7 @@ impl App {
         };
         let Some(access) = self
             .platform
-            .sync_access()
+            .signed_in_access()
             .filter(|access| access.ticket.sign_in == ticket.sign_in)
         else {
             if let Some(project_name) = project_name {
@@ -232,13 +232,19 @@ impl App {
             }
             return;
         };
-        let Some(project_name) = project_name else {
-            let claimed: Vec<SyncStart> = outcomes
-                .into_iter()
-                .filter_map(|(_, outcome)| outcome.ok())
-                .collect();
-            release_claimed_tasks(&access, claimed);
-            return;
+        let project_name = match (project_name, self.platform.sync_access().is_some()) {
+            (Some(project_name), true) => project_name,
+            (maybe_project, _) => {
+                let claimed: Vec<SyncStart> = outcomes
+                    .into_iter()
+                    .filter_map(|(_, outcome)| outcome.ok())
+                    .collect();
+                release_claimed_tasks(&access, claimed);
+                if let Some(project_name) = maybe_project {
+                    self.show_sync_queue_blocked(project_name, SYNC_OFF.to_string());
+                }
+                return;
+            }
         };
 
         let mut failures = Vec::new();
@@ -339,10 +345,10 @@ fn release_claimed_tasks(access: &SyncAccess, starts: Vec<SyncStart>) {
 /// Converts a transport [`SyncQueue`] into the UI-facing summary state.
 fn queue_summary(queue: SyncQueue) -> SyncQueueSummary {
     SyncQueueSummary {
-        blocked_count: queue.blocked.len(),
-        in_progress_count: queue.in_progress.len(),
+        blocked_count: total_count(queue.blocked.len(), queue.more_blocked),
+        in_progress_count: total_count(queue.in_progress.len(), queue.more_in_progress),
         more_ready: queue.more_ready,
-        owner_queue_count: queue.owner_queue.len(),
+        owner_queue_count: total_count(queue.owner_queue.len(), queue.more_owner_queue),
         ready: queue
             .ready
             .into_iter()
@@ -355,6 +361,13 @@ fn queue_summary(queue: SyncQueue) -> SyncQueueSummary {
             })
             .collect(),
     }
+}
+
+/// Combines parsed items and server overflow count without wrapping.
+fn total_count(loaded: usize, more: u64) -> usize {
+    usize::try_from(more)
+        .unwrap_or(usize::MAX)
+        .saturating_add(loaded)
 }
 
 #[cfg(test)]

@@ -56,6 +56,9 @@ fn queue_response() -> SyncQueue {
                 url: None,
             },
         ],
+        more_in_progress: 3,
+        more_blocked: 2,
+        more_owner_queue: 1,
         ..SyncQueue::default()
     }
 }
@@ -570,4 +573,54 @@ async fn queue_claim_handles_stale_ticket_spawn_error_and_clean_success() {
         .await;
     assert!(matches!(ok_app.mode, AppMode::List));
     assert_eq!(ok_app.sessions.sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn queue_claim_releases_tasks_if_sync_is_disabled_mid_claim_and_sums_overflow_counts() {
+    // Arrange
+    let released = Arc::new(Mutex::new(Vec::<(u64, String)>::new()));
+    let released_capture = Arc::clone(&released);
+    let mut client = account_client(true, Ok(queue_response()));
+    client
+        .expect_release_sync_task()
+        .returning(move |_, task_ref, claim_id| {
+            released_capture
+                .lock()
+                .expect("released")
+                .push((task_ref.number, claim_id.expose().to_string()));
+            Ok(())
+        });
+    let (mut app, _dir) = setup_app(client, Some("agentty"), None).await;
+    let project_id = app.active_project_id();
+    let ticket = app.platform.sync_access().expect("sync").ticket;
+    let picker = claiming_picker(project_id);
+    app.mode = AppMode::SyncQueuePicker {
+        picker: Box::new(picker),
+    };
+    app.platform.disable_sync(ticket);
+
+    // Act
+    app.apply_sync_queue_claimed(11, project_id, ticket, vec![(21, Ok(claim_start(21)))])
+        .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while released.lock().expect("released").is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("claimed task should release when Sync turns off");
+
+    // Assert
+    assert!(matches!(
+        &app.mode,
+        AppMode::SyncBlockedPopup { message, .. } if message.contains("no longer offers Sync")
+    ));
+    assert_eq!(
+        released.lock().expect("released").as_slice(),
+        &[(21, "clm_21".to_string())]
+    );
+    let summary = super::queue_summary(queue_response());
+    assert_eq!(summary.in_progress_count, 3);
+    assert_eq!(summary.blocked_count, 2);
+    assert_eq!(summary.owner_queue_count, 1);
 }

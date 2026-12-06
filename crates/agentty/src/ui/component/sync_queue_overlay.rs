@@ -133,12 +133,21 @@ impl SyncQueueOverlay<'_> {
                     .fg(palette::text())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(item.title.clone(), Style::default().fg(palette::text())),
-            Span::styled(
-                format!("  [M{} {}]", item.milestone_number, item.milestone_title),
-                Style::default().fg(palette::text_muted()),
-            ),
         ];
+        if item.human_input_what.is_some() {
+            spans.push(Span::styled(
+                "[input] ",
+                Style::default().fg(palette::warning()),
+            ));
+        }
+        spans.push(Span::styled(
+            item.title.clone(),
+            Style::default().fg(palette::text()),
+        ));
+        spans.push(Span::styled(
+            format!("  [M{} {}]", item.milestone_number, item.milestone_title),
+            Style::default().fg(palette::text_muted()),
+        ));
         if let Some(what) = &item.human_input_what {
             spans.push(Span::styled(
                 format!("  [input required: {what}]"),

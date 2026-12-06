@@ -10,7 +10,11 @@ use crate::presentation::sync_queue_picker::{
 use crate::ui::Component;
 
 fn render(picker: &SyncQueuePicker) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(110, 30)).expect("terminal");
+    render_with_width(picker, 120)
+}
+
+fn render_with_width(picker: &SyncQueuePicker, width: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, 30)).expect("terminal");
     terminal
         .draw(|frame| SyncQueueOverlay { picker }.render(frame, frame.area()))
         .expect("draw");
@@ -84,10 +88,33 @@ fn overlay_renders_loading_claiming_failed_empty_and_ready_states() {
     assert!(claiming_text.contains("Claiming 2 task(s) on Sync..."));
     assert!(failed_text.contains("Could not load queue."));
     assert!(empty_text.contains("No ready tasks match the current filter."));
-    assert!(ready_text.contains("[x] #14 Build picker"));
+    assert!(ready_text.contains("[x] #14 [input] Build picker"));
+    assert!(ready_text.contains("[ ] #15 Add tests"));
     assert!(ready_text.contains("[M25 Integrate]"));
     assert!(ready_text.contains("[input required: Approve migration]"));
     assert!(ready_text.contains("3 more ready tasks are not shown."));
     assert!(ready_text.contains("Enter: spawn 1"));
     assert!(matches!(ready.state, SyncQueuePickerState::Ready { .. }));
+}
+
+#[test]
+fn narrow_terminal_keeps_human_input_marker_visible_before_long_title() {
+    // Arrange
+    let mut ready = picker(None, false);
+    ready.show_queue(SyncQueueSummary {
+        ready: vec![SyncQueueRow {
+            human_input_what: Some("Approve migration".to_string()),
+            milestone_number: 25,
+            milestone_title: "Integrate".to_string(),
+            number: 14,
+            title: "Long title ".repeat(12),
+        }],
+        ..SyncQueueSummary::default()
+    });
+
+    // Act
+    let narrow = render_with_width(&ready, 60);
+
+    // Assert
+    assert!(narrow.contains("#14 [input] Long title"));
 }

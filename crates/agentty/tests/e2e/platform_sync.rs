@@ -1065,7 +1065,7 @@ async fn platform_sync_queue_picker_human_input_required_shows_question_and_url(
                     .compose(&common::switch_to_tab("Projects"))
                     .compose(&common::switch_to_tab("Sessions"))
                     .press_key("t")
-                    .wait_for_text("#16 Ship release", 10000)
+                    .wait_for_text("#16 [input] Ship release", 10000)
                     .press_key("Enter")
                     .wait_for_text("Approve the deployment before starting?", 10000)
                     .capture_labeled("gated", "Queue claim shows question and task URL")
