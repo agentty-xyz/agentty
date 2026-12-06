@@ -232,6 +232,14 @@ impl PlatformClient for ScriptedSync {
             format!("release {} {}", task.number, claim_id.expose()),
         )
     }
+
+    async fn mint_sync_mcp_token(
+        &self,
+        _token: &AccessToken,
+        _project: &str,
+    ) -> Result<crate::infra::platform::SyncMcpGrant, SyncError> {
+        Err(SyncError::SyncDisabled)
+    }
 }
 
 /// Returns the task the scripted platform names.
