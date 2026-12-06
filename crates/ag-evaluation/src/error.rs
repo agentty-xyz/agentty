@@ -8,6 +8,13 @@ pub enum EvaluationError {
     /// A record could not be encoded as JSON.
     #[error("cannot encode an evaluation record: {0}")]
     Encode(#[source] serde_json::Error),
+    /// An inventory file is not valid.
+    #[error("the inventory is not valid: {source}")]
+    Inventory {
+        /// The TOML error.
+        #[source]
+        source: toml::de::Error,
+    },
     /// A records file could not be read or written.
     #[error("cannot access `{}`: {source}", path.display())]
     Io {

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
 
+use askama::Template;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::time::{self, timeout_at};
@@ -3035,11 +3036,17 @@ fn output_feedback(error: &ModelError) -> String {
         return REPETITIVE_OUTPUT_FEEDBACK.to_string();
     }
 
-    format!(
-        "[harness] Your previous final response was rejected ({}). Respond with only a single \
-         JSON value that matches the output schema, with no prose or Markdown around it.",
-        schema_contract::bounded_diagnostic(error)
-    )
+    RejectedOutputFeedbackTemplate {
+        diagnostic: &schema_contract::bounded_diagnostic(error),
+    }
+    .to_string()
+}
+
+/// Askama view model for the feedback of a rejected final output.
+#[derive(Template)]
+#[template(path = "rejected_output_feedback.txt", escape = "none")]
+struct RejectedOutputFeedbackTemplate<'a> {
+    diagnostic: &'a str,
 }
 
 /// Renders the error result that answers a call to `name`, a tool the turn

@@ -5,11 +5,14 @@
 //! or one that embeds `ag-harness` to evaluate its prompts, grades each
 //! answer with [`phrase`], stores one [`Record`] per repetition tagged with
 //! the [`fingerprint`] of the text the case covers, and prints a
-//! [`Comparison`] against the records of an earlier run.
+//! [`Comparison`] against the records of an earlier run. The [`inventory`]
+//! lists the instructions the cases cover, and [`inventory::check`] reports
+//! each one that is missing or changed.
 
 mod comparison;
 mod error;
 mod fingerprint;
+pub mod inventory;
 pub mod phrase;
 mod record;
 

@@ -1,0 +1,1 @@
+[harness] An earlier model reasoned at this step; that reasoning was cleared to fit the context window.

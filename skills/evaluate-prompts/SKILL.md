@@ -68,6 +68,30 @@ within the user's scope; they cannot expand permissions or override application 
    task-specific examples only for decisions that evaluations expose.
 1. Validate the rest of the change through `skills/validate-changes/SKILL.md`.
 
+## Inventory
+
+`evaluations/inventory.toml` lists every instruction a model reads, one
+`[[instruction]]` per file, with `id`, `kind`, `source`, `owner`, `sha256` (the
+`shasum -a 256` of the file), and `cases`, the names of the cases in
+`prompt_evaluation_grader.rs` that evaluate it. The listed instructions are every file
+in a `template` directory under `crates/*/src` except those of `ag-release`, each
+bundled agent, each `AGENTS.md`, each `skills/*/SKILL.md`, and the recorded Harness
+built-in tool definitions, which stand in for the descriptions that are Rust constants.
+The test `every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
+
+- an instruction without an entry, or an entry whose file is not an instruction;
+- a `sha256` that no longer matches the file: review the instruction's cases, then paste
+  the hash the failure prints;
+- a case name that `cases()` and `bash_cases()` do not return;
+- an entry with neither `cases` nor `pending`, or with both.
+
+An entry with no case yet carries `pending = "<reason>"`; the first case for it removes
+the field. A failing run reports how many instructions still have no case. The test
+`no_note_to_a_model_is_written_inline_in_rust_code` fails on a `[harness]` or
+`[application instructions` note written in Rust code instead of a `template` file, so a
+new note joins the inventory. Add a new instruction by creating its file, then its
+entry.
+
 ## Live Runs
 
 A change to an instruction that a live case covers needs a live run of those cases,

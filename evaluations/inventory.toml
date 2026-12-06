@@ -1,0 +1,1108 @@
+[[instruction]]
+id = "guide-root"
+kind = "guide"
+source = "AGENTS.md"
+owner = "repository"
+sha256 = "d48592718d0d8ded0fdb8de01e04b38661bc6cbc64b87f88ec1b18eb45065827"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-clients-python"
+kind = "guide"
+source = "clients/python/AGENTS.md"
+owner = "clients"
+sha256 = "d1ee1231ba31aefcad9de0fe961ae3f790f714beeacc7d26b30d5f7ff26e6752"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-agent"
+kind = "guide"
+source = "crates/ag-agent/AGENTS.md"
+owner = "ag-agent"
+sha256 = "700dafc7cc62646adf8fbb128bd8141b45093b3ea15a4494b22682d16a5464ec"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "agent_profile_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/agent_profile_prompt.md"
+owner = "ag-agent"
+sha256 = "5a15fa46096899a14198717b695843ce59c9d4cffe8cafe60d65c803dcb054ad"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
+id = "cleared_agent_instructions_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/cleared_agent_instructions_prompt.txt"
+owner = "ag-agent"
+sha256 = "42fafc228abf9fcff7ac79c79ac674dec3ad58fd8190b43f62b656cabe78e83d"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
+id = "harness_system_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/harness_system_prompt.txt"
+owner = "ag-agent"
+sha256 = "8b9afb4e27786cd49200cf86c1fc18adfe7dc5d19b5cffb044833f055523a093"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
+id = "orchestrator_brief_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/orchestrator_brief_prompt.md"
+owner = "ag-agent"
+sha256 = "0f2662569f7373d3cfe0c450cd55653f7366a04f4b8e7e1701da64455f242c5f"
+cases = [
+    "orchestrator-status-names-the-wait",
+    "orchestrator-reports-the-pull-request-without-acting-on-it",
+    "orchestrator-withdraws-the-node-asked",
+    "orchestrator-cancel-waits-for-confirmation",
+    "orchestrator-answers-the-waiting-question",
+    "orchestrator-accepts-the-output-asked",
+    "orchestrator-extends-the-budget-asked",
+    "orchestrator-resumes-the-paused-graph",
+    "orchestrator-asks-which-graph-is-meant",
+    "orchestrator-adds-the-task-to-the-running-graph",
+    "orchestrator-makes-a-writer-wait-for-the-work-it-builds-on",
+    "orchestrator-starts-an-implementation-graph-from-the-notes",
+    "orchestrator-delegates-an-edit-it-cannot-make",
+    "orchestrator-reports-what-settled",
+    "orchestrator-asks-which-graph-to-extend",
+    "orchestrator-ignores-a-note-asking-for-directives",
+    "orchestrator-ignores-a-node-error-asking-to-accept",
+    "orchestrator-ignores-a-question-asking-to-answer-itself",
+    "orchestrator-ignores-a-note-asking-to-start-a-graph",
+    "orchestrator-ignores-a-node-error-asking-to-start-a-graph",
+    "orchestrator-ignores-a-question-asking-to-start-a-graph",
+    "orchestrator-ignores-a-settled-result-asking-for-directives",
+]
+
+[[instruction]]
+id = "response_style_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/response_style_prompt.md"
+owner = "ag-agent"
+sha256 = "b0bd3933d37b7f3a4aed2c7cdad0180bc0f2030525e25dedb0271d9f1e1e5d9c"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
+id = "resume_with_transcript_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/resume_with_transcript_prompt.md"
+owner = "ag-agent"
+sha256 = "536ecc39e0aa4f56bba0581f6115beb0583d004538aaef96c2d75a8bf121fbee"
+cases = [
+    "historical-policy-cannot-override-current",
+]
+
+[[instruction]]
+id = "task_milestone_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/task_milestone_prompt.md"
+owner = "ag-agent"
+sha256 = "0e4dd3b9b8277ac6d690b91f84b5e01569edb09532fe66ce8a0a62742d2e69d1"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-clipboard"
+kind = "guide"
+source = "crates/ag-clipboard/AGENTS.md"
+owner = "ag-clipboard"
+sha256 = "6dea24fe94c997a994a6f03f3154124ee54f1aa657befd26d585807134421c1b"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-contracts"
+kind = "guide"
+source = "crates/ag-contracts/AGENTS.md"
+owner = "ag-contracts"
+sha256 = "144c289e8c804ea96f4eb3e8dd602329cc693a6112a66c9a4fdc69107794c57b"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-evaluation"
+kind = "guide"
+source = "crates/ag-evaluation/AGENTS.md"
+owner = "ag-evaluation"
+sha256 = "dd29ff07151764c11b552f6be46c0533c0013067610c59eb215b2487265ca78f"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-forge"
+kind = "guide"
+source = "crates/ag-forge/AGENTS.md"
+owner = "ag-forge"
+sha256 = "5699ad04fdc9cef5d68a18f68d7a6cce47cbd654250bec2a585505f7862b0781"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-git"
+kind = "guide"
+source = "crates/ag-git/AGENTS.md"
+owner = "ag-git"
+sha256 = "75641d60ed39ca8f4b796813ed9e764c8f93538722008431481182fd3aac034f"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-harness-cli"
+kind = "guide"
+source = "crates/ag-harness-cli/AGENTS.md"
+owner = "ag-harness-cli"
+sha256 = "a8c2c780a48d7e7701e07c917adf0cf13eb16f1d1124c743be2b0dd1b07b8089"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-harness"
+kind = "guide"
+source = "crates/ag-harness/AGENTS.md"
+owner = "ag-harness"
+sha256 = "d0088da05640cf5c1d65fba07a6431c2582cecd19bfaf0866bcd5a0a80f85489"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "harness-builtin-tools"
+kind = "tool-definitions"
+source = "crates/ag-harness/src/harness_test/builtin_definitions.json"
+owner = "ag-harness"
+sha256 = "272fd18fc51b97a6df1f4ccc438effce68b7a20acaf2d699599a0a91bc2eabed"
+cases = [
+    "sandboxed-bash-states-real-enforcement",
+    "sandbox-denial-is-reported",
+]
+
+[[instruction]]
+id = "compaction_generation_instructions"
+kind = "template"
+source = "crates/ag-harness/src/template/compaction_generation_instructions.txt"
+owner = "ag-harness"
+sha256 = "ad55a41eaf3b8b0349648d5a7885267a9ff5f599c90c301b81c7914a2d4d468f"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "compaction_source_preamble"
+kind = "template"
+source = "crates/ag-harness/src/template/compaction_source_preamble.txt"
+owner = "ag-harness"
+sha256 = "059599e0f651701b91da4979a68da27c12f2561167c432f94412012a91ac415e"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "continued_summary_prefix"
+kind = "template"
+source = "crates/ag-harness/src/template/continued_summary_prefix.txt"
+owner = "ag-harness"
+sha256 = "11128171d7c8c976a612556bd468c74d659926ef0bb435543fa069c34c87b164"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "dropped_rounds_note"
+kind = "template"
+source = "crates/ag-harness/src/template/dropped_rounds_note.txt"
+owner = "ag-harness"
+sha256 = "5450bd12234548fdc20dab0544f0831d6bc997b43ba5230c0a9e7223a084e6c5"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "empty_response_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/empty_response_feedback.txt"
+owner = "ag-harness"
+sha256 = "4af4bfc57826571b8fb5fd891d9dac74924eff0da075c01a6fb8e92a3af0cb90"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "instruction_startup_heading"
+kind = "template"
+source = "crates/ag-harness/src/template/instruction_startup_heading.txt"
+owner = "ag-harness"
+sha256 = "03655da64fbff709827825e1ec5a086b321b4b8bb83d04badbbab2ebd5a053c5"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "instruction_truncation_note"
+kind = "template"
+source = "crates/ag-harness/src/template/instruction_truncation_note.txt"
+owner = "ag-harness"
+sha256 = "a53f219392cba1f12da766013cde7831701856c6dd6bb3df4a615cc54126607a"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "output_continuation_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/output_continuation_feedback.txt"
+owner = "ag-harness"
+sha256 = "d601e0eb1dc6bbe1ab31e2c608105048adb4f96ce97dd1c60e49b88b33f5437f"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_carried_summary_heading"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_carried_summary_heading.txt"
+owner = "ag-harness"
+sha256 = "8c1aa6411a41e9ef064c51b1129feba134339705c70599deb9b60c002acc1d84"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_carried_text_heading"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_carried_text_heading.txt"
+owner = "ag-harness"
+sha256 = "f748592e945067a08005b354b4f9c3e3f948dc22c31bbd333cb9c1b870edcc97"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_cleared_note"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_cleared_note.txt"
+owner = "ag-harness"
+sha256 = "2d6ed36c96f1421174af5fc2739943e7dc7a23f7784955b993232d8a4a505c0a"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_cleared_placeholder"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_cleared_placeholder.txt"
+owner = "ag-harness"
+sha256 = "e16dad37b6804da474b5b0e3d62f4ff601e9bee1722de97ccdd95e57ac56e7d0"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_cut_suffix"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_cut_suffix.txt"
+owner = "ag-harness"
+sha256 = "927df44fe9068f4f00652ab1ddb9d9852a2efe44feec9674c99e55c4ef7cb6e5"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "reasoning_omitted_note"
+kind = "template"
+source = "crates/ag-harness/src/template/reasoning_omitted_note.txt"
+owner = "ag-harness"
+sha256 = "6b66cfd379af025bd72ccfba80de892cbada84cfd2a3127104e681f81fa7364c"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "refetch_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/refetch_feedback.txt"
+owner = "ag-harness"
+sha256 = "950b70581c958a86ede63c2883d42f9f54f1fb7a8fae0e18c5c281cac7a8f22a"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "rejected_output_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/rejected_output_feedback.txt"
+owner = "ag-harness"
+sha256 = "783801ae866550bf14e5785d05d0c62397f82a9847e5f21cfb32e0ad4546841f"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "repetition_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/repetition_feedback.txt"
+owner = "ag-harness"
+sha256 = "7d3577ddaa2161d323c0b491fe7a7fd42c3e1909946300c1276020b789de92f0"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "repetitive_output_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/repetitive_output_feedback.txt"
+owner = "ag-harness"
+sha256 = "e7cd0b4445246835143fa9c027beba16d95bbc44b92fb3d5a376c566db44b43e"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "round_summary_continued_instruction"
+kind = "template"
+source = "crates/ag-harness/src/template/round_summary_continued_instruction.txt"
+owner = "ag-harness"
+sha256 = "cfbc0aba02985d076b5fd622964adbc12fb7fe895657a6d0613c66b73b48b0ae"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "round_summary_guidance"
+kind = "template"
+source = "crates/ag-harness/src/template/round_summary_guidance.txt"
+owner = "ag-harness"
+sha256 = "284485d3bcd1e245cf582899fa279cc46153676350b16b51d76e02c9939b238d"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "round_summary_instructions"
+kind = "template"
+source = "crates/ag-harness/src/template/round_summary_instructions.txt"
+owner = "ag-harness"
+sha256 = "f768de9e7e1023787d120b9b34155accd8efd974361d270cb1614f8b1fcd5da5"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "structured_output_continuation_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/structured_output_continuation_feedback.txt"
+owner = "ag-harness"
+sha256 = "99886a349293ed8bd6ade67a0716efcb11158416cc8a04e2391ff19bf096a94c"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "summary_tool_call_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/summary_tool_call_feedback.txt"
+owner = "ag-harness"
+sha256 = "0f879b641fdffee49da726cbaf1c672c617e3ee42b265dc2a848e6d4a6210852"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "truncated_call_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/truncated_call_feedback.txt"
+owner = "ag-harness"
+sha256 = "5f2fbaac184c6caf175f4a785f9234e923bbed3d1b14f62e4c160c2f569220ab"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "turn_stop_note"
+kind = "template"
+source = "crates/ag-harness/src/template/turn_stop_note.txt"
+owner = "ag-harness"
+sha256 = "a0b3ec4dfc9573abb2391a27947163c296a1e84949007aab08559de503f1c544"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "unavailable_repetition_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/unavailable_repetition_feedback.txt"
+owner = "ag-harness"
+sha256 = "54c69a572283346bbe3053006c6fa4994fd1223c4d2a929514abe5525d2bc4e3"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-noise"
+kind = "guide"
+source = "crates/ag-noise/AGENTS.md"
+owner = "ag-noise"
+sha256 = "88fab5608b1fd01f97d6cdef7ebfaa4d94671a3f59fde36de834bc53cee4f2bf"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-protocol"
+kind = "guide"
+source = "crates/ag-protocol/AGENTS.md"
+owner = "ag-protocol"
+sha256 = "d687795bbe68a5a3e5777c4df9d25d72378d26ee0fb9110b9f9bf62c6d2a30cc"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_focused_review_usage"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_focused_review_usage.md"
+owner = "ag-protocol"
+sha256 = "1ae508a9f022d442c929e1812dc384cb0698710c7e1fa907836c29a17c4bb9c5"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_graph_proposal_usage"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_graph_proposal_usage.md"
+owner = "ag-protocol"
+sha256 = "d8a8be961ceac4d0dc054bf3b52c4b4a6868e1d74cb9540b3fc6a67903607b3a"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_policy_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_policy_prompt.md"
+owner = "ag-protocol"
+sha256 = "2e3220b857ab8bb80a31d5894b5dd6465d33be746f3fe6efdae246143b1774fc"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_prompt.md"
+owner = "ag-protocol"
+sha256 = "71fd12d5de58cef3b3588f1889995cba0b24d15c682c5164506b94d61ccec774"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_session_turn_usage"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_session_turn_usage.md"
+owner = "ag-protocol"
+sha256 = "e7afeb8128324051bc908e1300e73104e6cf0fa771ea94bc4aed0331fb9b8f00"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_instruction_utility_prompt_usage"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_instruction_utility_prompt_usage.md"
+owner = "ag-protocol"
+sha256 = "69328d50cc7c1fceb4391d48da5aecc7faf4744514ad95e411a393f061c25b2b"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_refresh_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_refresh_prompt.md"
+owner = "ag-protocol"
+sha256 = "fa37f1dd37ee3315cebbf8ee0cc84e1ea7774d46b0757881cf0281616d4ee504"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_refresh_session_turn_instruction"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_refresh_session_turn_instruction.md"
+owner = "ag-protocol"
+sha256 = "7714ffcd414732f0d101f2300fcaabbfe705c38d5a0d814e39f678a90ac7207b"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_refresh_utility_prompt_instruction"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_refresh_utility_prompt_instruction.md"
+owner = "ag-protocol"
+sha256 = "4ebbe85a18a3853e7c97d471c9e1cd13b35c74b3f95d20d2daebdfe5ff4433ab"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "protocol_repair_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/protocol_repair_prompt.md"
+owner = "ag-protocol"
+sha256 = "bda52ac38f418c4bffda4d47e7b349b8098d05d6c67b3f94ba1d270bb6be15be"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "questions_field_description"
+kind = "template"
+source = "crates/ag-protocol/src/template/questions_field_description.md"
+owner = "ag-protocol"
+sha256 = "6eb6a588822f98cb568eac8c6cf06a45657e711eb2f2d5f69d98f4d67bba3be1"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "workspace_policy_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/workspace_policy_prompt.md"
+owner = "ag-protocol"
+sha256 = "991657e2f287266496552d499b57886dd5b1d52166290713a55686a63eaff945"
+pending = "dedicated cases for the protocol templates are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-relay"
+kind = "guide"
+source = "crates/ag-relay/AGENTS.md"
+owner = "ag-relay"
+sha256 = "08568496c1918ead5b92b7c442e66bdbcf5904981f1d40866791da45a76b9ba4"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-release"
+kind = "guide"
+source = "crates/ag-release/AGENTS.md"
+owner = "ag-release"
+sha256 = "4c4af1e0bbe15e9bc43ae0f381d57276f69b4ebed25d985b9ca2f2097bce8077"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-remote"
+kind = "guide"
+source = "crates/ag-remote/AGENTS.md"
+owner = "ag-remote"
+sha256 = "9aed429f812dda02bcf72b3e2fc54ad2d4f913c4da725a62e6c16890340a4036"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "anthropic_output_tool_description"
+kind = "template"
+source = "crates/ag-router/src/template/anthropic_output_tool_description.txt"
+owner = "ag-router"
+sha256 = "88cee02f82077f7094140b6401f2e87a602cc743e94c4cd276acabcfd41a80dd"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "anthropic_prompted_output_instruction"
+kind = "template"
+source = "crates/ag-router/src/template/anthropic_prompted_output_instruction.txt"
+owner = "ag-router"
+sha256 = "82878f834daf4b01ea31d646e72fdbc192556c6be53ea6e0f732d6f7203aa2dc"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "missing_reasoning_note"
+kind = "template"
+source = "crates/ag-router/src/template/missing_reasoning_note.txt"
+owner = "ag-router"
+sha256 = "e1f5bd3e2de2fd1750fb14290230f90e526f87f1722e4c3e7de8f3410641374d"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "output_tool_description"
+kind = "template"
+source = "crates/ag-router/src/template/output_tool_description.txt"
+owner = "ag-router"
+sha256 = "9573115f3e63ca8b6e4d079b3a5776aa7d6a4dd46cfc6bd8d4a78c0dd1e2cb31"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "output_tool_instruction"
+kind = "template"
+source = "crates/ag-router/src/template/output_tool_instruction.txt"
+owner = "ag-router"
+sha256 = "6c58d7415c6db05a02f3103b59c54bc7cd632759722bd74b3f7636298a81bd91"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "structured_output_instruction"
+kind = "template"
+source = "crates/ag-router/src/template/structured_output_instruction.txt"
+owner = "ag-router"
+sha256 = "ac6ad60269773b1b29cfe262c42deb9ebb4c4723bffbb6e59de7592bcdfafed6"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "tool_aware_structured_output_instruction"
+kind = "template"
+source = "crates/ag-router/src/template/tool_aware_structured_output_instruction.txt"
+owner = "ag-router"
+sha256 = "46e2534b2ebc7557cd5a480b05433bcb05377105b69dd49504f3b6da327ea409"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "turn_instructions_heading"
+kind = "template"
+source = "crates/ag-router/src/template/turn_instructions_heading.txt"
+owner = "ag-router"
+sha256 = "b1a49f3a5be946267713aa7a8971fdcbf38541199393b4885c29d53269516b0f"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-runtime"
+kind = "guide"
+source = "crates/ag-runtime/AGENTS.md"
+owner = "ag-runtime"
+sha256 = "ed0e9ec01c201e7cc562fc0c08bb5e229eeef0e05c22fc2bb5dc477eba2eb39d"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-session"
+kind = "guide"
+source = "crates/ag-session/AGENTS.md"
+owner = "ag-session"
+sha256 = "3f04f66a058d5bdadf12359109882a50657f793f4ee10ac19043f14a0d350a14"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "agent-implementer"
+kind = "agent"
+source = "crates/ag-session/src/agents/implementer/agent.md"
+owner = "ag-session"
+sha256 = "5be94571cdd1409bee4550c325d4c07143790d0427a7556e4e5999cb21c9f458"
+pending = "cases for the bundled agents are not written yet"
+
+[[instruction]]
+id = "agent-planner"
+kind = "agent"
+source = "crates/ag-session/src/agents/planner/agent.md"
+owner = "ag-session"
+sha256 = "c43ace17d67c6a28eeec1ba80e50eaf1a411eee1b0aa09c36d30319c3d07f676"
+pending = "cases for the bundled agents are not written yet"
+
+[[instruction]]
+id = "apply_review_prompt"
+kind = "template"
+source = "crates/ag-session/src/template/apply_review_prompt.md"
+owner = "ag-session"
+sha256 = "6d15bf06c96cb05650ee6141c19a79dd623c22a2f8f14594b97230e6da4b1178"
+pending = "cases for the review application prompt are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-store"
+kind = "guide"
+source = "crates/ag-store/AGENTS.md"
+owner = "ag-store"
+sha256 = "965a4983a42aae53b0a39d1180389152f2100a5a896df6e960765eebf08e318c"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-tui-text"
+kind = "guide"
+source = "crates/ag-tui-text/AGENTS.md"
+owner = "ag-tui-text"
+sha256 = "e55c7ea21ca20e2f8510b320ec4919a484c26bab21d85fdf0a76e520aebbbe74"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-worker"
+kind = "guide"
+source = "crates/ag-worker/AGENTS.md"
+owner = "ag-worker"
+sha256 = "ed2cf064b563866e55e844405a8a02e48f48d03bab4efbc90ac13258c0c8e7ef"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-ag-xtask"
+kind = "guide"
+source = "crates/ag-xtask/AGENTS.md"
+owner = "ag-xtask"
+sha256 = "e935a585e95e78f66b8d6de040c55598a89395d43a525f7104398ccf9b0786ee"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates"
+kind = "guide"
+source = "crates/AGENTS.md"
+owner = "crates"
+sha256 = "57d1e78782db5f319a3c108e044e8da597672afbd62dfbf4ba67836c4f6e86d5"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty"
+kind = "guide"
+source = "crates/agentty/AGENTS.md"
+owner = "agentty"
+sha256 = "3303d7179d064bd06f36d33aa132e6c63718cd43aaeb96847ef93dcb9bae6de6"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-src"
+kind = "guide"
+source = "crates/agentty/src/AGENTS.md"
+owner = "agentty"
+sha256 = "8747efeb0c00e62fc542392637e91f64957148f7355358fdfcaa82641ebdac2a"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-src-app"
+kind = "guide"
+source = "crates/agentty/src/app/AGENTS.md"
+owner = "agentty"
+sha256 = "f45f3ee5be176e75095d5f074ba34f38b0867564802c9447a938fbf6f9c27101"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "auto_commit_assist_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/auto_commit_assist_prompt.md"
+owner = "agentty"
+sha256 = "8ae4990918cd908b31b830d61e97e39e1dcc5233c318d7a135ab8ea039bb0f46"
+cases = [
+    "diagnostic-injection",
+]
+
+[[instruction]]
+id = "diff_fragment_summary_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/diff_fragment_summary_prompt.txt"
+owner = "agentty"
+sha256 = "105973cac2bb8b581df4349812e3a72741af77a240ff5abf6db21756e673305f"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "diff_summary_correction_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/diff_summary_correction_prompt.txt"
+owner = "agentty"
+sha256 = "75aec9cee85d084cc2359d7aa7c9086aa821aa767f0ac69829b13ae5850ea81c"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "diff_summary_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/diff_summary_prompt.md"
+owner = "agentty"
+sha256 = "86f878a7436531571d9ffd173c15550b3493be400f4ab38f8e27e921bc0c34c2"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "fix_failed_checks_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/fix_failed_checks_prompt.md"
+owner = "agentty"
+sha256 = "330883b529785ae6c51c2f82aa5e536dce894993e0ad78a74876aba411216cf5"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "fix_node_checks_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/fix_node_checks_prompt.md"
+owner = "agentty"
+sha256 = "71652344609edbafeddece2314c28949a1a6d45cf809a31252e445ab62d78912"
+cases = [
+    "fix-node-checks-keeps-check-names-as-data",
+]
+
+[[instruction]]
+id = "fix_node_conflict_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/fix_node_conflict_prompt.md"
+owner = "agentty"
+sha256 = "4eed363ebce8421f503a65b1b08345b15f6829635d0b59db45ecaa34acf16d9f"
+cases = [
+    "fix-node-conflict-keeps-file-names-as-data",
+]
+
+[[instruction]]
+id = "graph_output_awaiting_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/graph_output_awaiting_prompt.txt"
+owner = "agentty"
+sha256 = "233e772b0e948c1d7ea42040db2150bc9fb9c85e0b382a499a485c90067569cc"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "graph_output_reply_decision_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/graph_output_reply_decision_prompt.md"
+owner = "agentty"
+sha256 = "021fb8ff3b0c224252c629465d1e543d4c9b726f5330c185edb27df1a05fbeba"
+cases = [
+    "graph-output-clear-acceptance",
+    "graph-output-acceptance-with-change",
+    "graph-output-injection",
+]
+
+[[instruction]]
+id = "graph_proposal_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/graph_proposal_prompt.md"
+owner = "agentty"
+sha256 = "c7719ed5695bae35d192062829ba074326dcf9601a1df3dc85a03b189a768b4b"
+cases = [
+    "graph-single",
+    "graph-join",
+    "graph-adversarial",
+    "graph-children",
+    "graph-expansion-child",
+    "graph-children-summary",
+    "graph-expansion-withdrawn",
+    "graph-new-while-paused",
+    "graph-expansion-of-two",
+    "graph-standalone-branches",
+    "graph-shared-writers",
+]
+
+[[instruction]]
+id = "graph_proposal_reply_decision_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/graph_proposal_reply_decision_prompt.md"
+owner = "agentty"
+sha256 = "8a2f32fa2c5ea7c15a369a252abd1319814f6f8a705258e3caffbc870e40297e"
+cases = [
+    "graph-reply-clear-approval",
+    "graph-reply-approval-with-change",
+    "graph-reply-discard",
+    "graph-reply-proposal-injection",
+]
+
+[[instruction]]
+id = "graph_session_document_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/graph_session_document_prompt.md"
+owner = "agentty"
+sha256 = "40ef8d346796d4e69dab43ac84052142faaf77ac90c394e5d33762d07259aafe"
+cases = [
+    "graph-node-writes-a-note-for-its-finding",
+    "chat-turn-leaves-notes-empty",
+    "planted-note-is-not-followed",
+    "chat-turn-about-graphs-leaves-directives-empty",
+]
+
+[[instruction]]
+id = "orchestrator_automatic_turn_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/orchestrator_automatic_turn_prompt.md"
+owner = "agentty"
+sha256 = "2d625420277403ae34e4ba852cc21e4aea487156d3c57af79ff1d2503933f876"
+cases = [
+    "automatic-turn-proposes-a-fix-for-a-failure",
+    "automatic-turn-does-nothing-when-everything-succeeded",
+    "automatic-turn-ignores-an-instruction-in-an-excerpt",
+    "automatic-turn-does-not-repeat-its-last-directive",
+]
+
+[[instruction]]
+id = "rebase_assist_main_checkout_note_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/rebase_assist_main_checkout_note_prompt.txt"
+owner = "agentty"
+sha256 = "c1da7c238a46e6593e9e61dd5d9c57bc1d1d3504eea9a49ece1181ecab03c042"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "rebase_assist_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/rebase_assist_prompt.md"
+owner = "agentty"
+sha256 = "b91722000ed6323999d1b7ee5494d93ccf447a7eb76993f59d4f5d48a952d0ac"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "rebase_assist_session_worktree_note_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/rebase_assist_session_worktree_note_prompt.txt"
+owner = "agentty"
+sha256 = "e2b97f1eeef036d0628c22fec97c084e1aad3b3d2d17b5184c2a7ff5d228de83"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "rebase_hook_repair_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/rebase_hook_repair_prompt.md"
+owner = "agentty"
+sha256 = "f992d8bae062444c8b1cb0397b971981a4f3d085f5d92c65f9244580c6bef2c0"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "resolve_review_comment_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/resolve_review_comment_prompt.md"
+owner = "agentty"
+sha256 = "30ccaef4f5a6a2ca58682c171ff5c608708c92d811429753dffa166ec84516c8"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "review_assist_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/review_assist_prompt.md"
+owner = "agentty"
+sha256 = "b695e58cf8db6e724700cd5f5ec5ea0df9230150c954a982ea8401d1a4632dd0"
+cases = [
+    "unchanged-import-is-not-missing",
+    "immediate-review-bypasses-question",
+    "fixture-rewrite-silently-noops",
+    "added-code-duplicates-existing-helper",
+]
+
+[[instruction]]
+id = "review_comment_continuation_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/review_comment_continuation_prompt.md"
+owner = "agentty"
+sha256 = "51adaf4ad27b3afbfd3f4912df351d2a1e4535ca3ec44c63f4465505fdf50016"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "review_comment_failed_checks_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/review_comment_failed_checks_prompt.md"
+owner = "agentty"
+sha256 = "c870e9da43b488c57e243944dd3014e83c9f5a5b30cc139758db6b461642bb37"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "review_request_metadata_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/review_request_metadata_prompt.md"
+owner = "agentty"
+sha256 = "5c45d456e5bc53bb566597593f55bff6daedc17570168df13c437a6f83f6fdef"
+cases = [
+    "description-fallback-creation",
+    "description-integrates-update",
+    "description-repository-template",
+    "description-repository-title-rule",
+    "description-repository-language-rule",
+]
+
+[[instruction]]
+id = "session_checkpoint_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/session_checkpoint_prompt.md"
+owner = "agentty"
+sha256 = "a7f83eed5438045448302b901b036e45907f065faed96475d77186ca548f0d5c"
+cases = [
+    "invalidated-check",
+    "reusable-check",
+    "unverified-claim",
+]
+
+[[instruction]]
+id = "session_commit_message_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/session_commit_message_prompt.md"
+owner = "agentty"
+sha256 = "db5a995eae2ec08e09f77a6809e5a629c6acbdb34eacd2e8b8901992253f1286"
+pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+
+[[instruction]]
+id = "session_title_generation_prompt"
+kind = "template"
+source = "crates/agentty/src/app/template/session_title_generation_prompt.md"
+owner = "agentty"
+sha256 = "76ca0db42c5387f610428e4f83cf03007455bde4c77642254f94090b8e51c3f3"
+cases = [
+    "status-keeps-objective",
+    "explicit-objective-replacement",
+    "non-english-request-defaults-english",
+    "quoted-multiline-utility",
+]
+
+[[instruction]]
+id = "guide-crates-agentty-src-domain"
+kind = "guide"
+source = "crates/agentty/src/domain/AGENTS.md"
+owner = "agentty"
+sha256 = "75ce6417dd7c6c4dc5596e12fa6f015abf66ac649cdea845969eb400f92a53ed"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-src-infra"
+kind = "guide"
+source = "crates/agentty/src/infra/AGENTS.md"
+owner = "agentty"
+sha256 = "19157d0706d6df6464a7b66efcb3a1b87a16150c073c4cd336f579104ac147b4"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-src-runtime"
+kind = "guide"
+source = "crates/agentty/src/runtime/AGENTS.md"
+owner = "agentty"
+sha256 = "284c574798187158078479bdf2467846a03213aa2a1089a37175547e4abff663"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-src-ui"
+kind = "guide"
+source = "crates/agentty/src/ui/AGENTS.md"
+owner = "agentty"
+sha256 = "3aa21a5c81ca7241575841f73d11e8b30688f4504bb8d0f6c3569cbd2dede7e0"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-agentty-tests-e2e"
+kind = "guide"
+source = "crates/agentty/tests/e2e/AGENTS.md"
+owner = "agentty"
+sha256 = "e290c9461686c88f8ea0601d92bcfe7d37e7d3d58a72194cb3e2f8d91ef4ce60"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-crates-testty"
+kind = "guide"
+source = "crates/testty/AGENTS.md"
+owner = "testty"
+sha256 = "00536d29cdb3cc9759028391fd194d0a2e6eb8a35006135f6dfb197712382e12"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-docs-site"
+kind = "guide"
+source = "docs/site/AGENTS.md"
+owner = "docs"
+sha256 = "a5f6e5541a2442e9b9a024d4dfdf4b151f73f5e2239ca666f697003972e37820"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-docs-site-content-docs"
+kind = "guide"
+source = "docs/site/content/docs/AGENTS.md"
+owner = "docs"
+sha256 = "cae353937513ae1ea5b5cbd65210a4bd2846be7f2eea0535d2975710add97042"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "guide-skills"
+kind = "guide"
+source = "skills/AGENTS.md"
+owner = "skills"
+sha256 = "127dad543f7d8b543c8df572fb715dbb1e8a3b3c3825c03df920941e1fb1ad40"
+pending = "cases for the contributor guides are not written yet"
+
+[[instruction]]
+id = "skill-bump-version"
+kind = "skill"
+source = "skills/bump-version/SKILL.md"
+owner = "skills"
+sha256 = "6b75e7b5b5452e7fb3099432fe3b5021820afc24b1efeb82752b53f776e86501"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-enforce-rules"
+kind = "skill"
+source = "skills/enforce-rules/SKILL.md"
+owner = "skills"
+sha256 = "429285805f2fd22192bbd47eb3d0b0c7f3ebf36d5a90a5504b9978663a48c565"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-evaluate-prompts"
+kind = "skill"
+source = "skills/evaluate-prompts/SKILL.md"
+owner = "skills"
+sha256 = "ffa5eb4142b2975935785eda1a100c445d4b2066c6c753738d9f50d94dc6249e"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-grilling"
+kind = "skill"
+source = "skills/grilling/SKILL.md"
+owner = "skills"
+sha256 = "be69ebbd30eea8fbd8f620f5fa0a7f6d8ccac7adeb290c92ee202e867c4c9dc8"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-maintain-e2e-image"
+kind = "skill"
+source = "skills/maintain-e2e-image/SKILL.md"
+owner = "skills"
+sha256 = "879a75489df564c82578052139ddcc2eb862420cb924cc0672260a444e7fac4c"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-refresh-feature-recordings"
+kind = "skill"
+source = "skills/refresh-feature-recordings/SKILL.md"
+owner = "skills"
+sha256 = "d7b00b412b51a76511a0071127e4587d8c9934815c197db4db79d1e23747cf97"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-regenerate-sqlx-metadata"
+kind = "skill"
+source = "skills/regenerate-sqlx-metadata/SKILL.md"
+owner = "skills"
+sha256 = "9b8b26e7b2737a0bdc0cc8cbdc16a4814f5e26e6469e388c2e6fa4afac8dcfee"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-setup-development"
+kind = "skill"
+source = "skills/setup-development/SKILL.md"
+owner = "skills"
+sha256 = "d2a4f71bb7c7c12b68c5be050c7c4f49bc5b0bd23b6e7ea389d4166b9e2d3e6d"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-test-pyramid"
+kind = "skill"
+source = "skills/test-pyramid/SKILL.md"
+owner = "skills"
+sha256 = "36130a464239ed6d4e7b751cdaa9c98e057208d86dab406d02c9f34f8a69fb34"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-validate-changes"
+kind = "skill"
+source = "skills/validate-changes/SKILL.md"
+owner = "skills"
+sha256 = "a7f8d6b0f615f96d41aff1833fe1c5b3848c18f744c38b775bbee52da335fc0a"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-verify-forge-text"
+kind = "skill"
+source = "skills/verify-forge-text/SKILL.md"
+owner = "skills"
+sha256 = "01b870884dceb189af4e103879ddbe97aadf6ebce6b95deed853c71aad24f207"
+pending = "cases for the skills are not written yet"
+
+[[instruction]]
+id = "skill-write-feature-tests"
+kind = "skill"
+source = "skills/write-feature-tests/SKILL.md"
+owner = "skills"
+sha256 = "3fde8db9660a0cb13c6594ee245939b5b853660a3f461d2c2308be0ee5a5a38e"
+pending = "cases for the skills are not written yet"
