@@ -110,6 +110,11 @@ pub fn check(inventory: &Inventory, discovered: &[Discovered], known_cases: &[&s
                 .problems
                 .push(format!("`{}` is listed twice", entry.source));
         }
+        if entry.owner.trim().is_empty() {
+            report
+                .problems
+                .push(format!("entry `{}` has a blank `owner`", entry.id));
+        }
         match found.get(entry.source.as_str()) {
             None => report.problems.push(format!(
                 "entry `{}` names `{}`, which is not an instruction; remove the entry",

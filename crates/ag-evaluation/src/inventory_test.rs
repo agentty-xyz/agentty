@@ -212,6 +212,21 @@ fn check_fails_on_an_entry_with_cases_that_is_still_pending() {
 }
 
 #[test]
+fn check_fails_on_a_blank_owner() {
+    // Arrange
+    let mut unowned = entry("title", "src/title.md", "abc");
+    unowned.owner = " ".into();
+    let discovered = [found("src/title.md", "abc")];
+
+    // Act
+    let report = check(&inventory(vec![unowned]), &discovered, &KNOWN_CASES);
+
+    // Assert
+    assert_eq!(report.problems.len(), 1);
+    assert!(report.problems[0].contains("blank `owner`"));
+}
+
+#[test]
 fn check_fails_on_a_blank_pending_reason() {
     // Arrange
     let mut blank = entry("title", "src/title.md", "abc");
