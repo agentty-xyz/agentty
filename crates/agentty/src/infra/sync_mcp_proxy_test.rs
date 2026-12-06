@@ -20,7 +20,7 @@ use super::{
     coordinate_tool_call, read_upstream_body,
 };
 use crate::infra::clock::Clock;
-use crate::infra::db::{AppRepositories, Database, NewPlatformTask, PlatformTaskName};
+use crate::infra::db::{AppRepositories, Database, DbError, NewPlatformTask, PlatformTaskName};
 use crate::infra::platform::{
     AccessToken, ClaimId, MockPlatformClient, PlatformError, SyncError, SyncMcpGrant, SyncMcpToken,
 };
@@ -78,8 +78,21 @@ impl StaticHeldTaskSource {
 
 #[async_trait]
 impl HeldTaskSource for StaticHeldTaskSource {
-    async fn held_task(&self) -> Option<HeldTask> {
-        self.held.lock().await.clone()
+    async fn held_task(&self) -> Result<Option<HeldTask>, ProxyError> {
+        Ok(self.held.lock().await.clone())
+    }
+}
+
+/// Held-task lookup double that simulates a store failure.
+struct FailingHeldTaskSource;
+
+#[async_trait]
+impl HeldTaskSource for FailingHeldTaskSource {
+    async fn held_task(&self) -> Result<Option<HeldTask>, ProxyError> {
+        Err(ProxyError::HeldTaskLookup(DbError::InvalidData {
+            entity: "session_platform_task",
+            reason: "corrupt row".to_string(),
+        }))
     }
 }
 
@@ -559,6 +572,80 @@ async fn proxy_forward_json_handles_success_refusal_and_upstream_errors() {
 }
 
 #[tokio::test]
+async fn proxy_forward_json_parses_sse_streams_and_fails_closed_on_held_lookup_errors() {
+    // Arrange
+    let upstream = MockServer::start().await;
+    let url = format!("{}/mcp/agentty", upstream.uri());
+    let mut platform = MockPlatformClient::new();
+    platform
+        .expect_mint_sync_mcp_token()
+        .times(1)
+        .returning(move |_, _| Ok(grant_with("ags_sse", &url, BASE_NOW_MS + 600_000)));
+    let proxy = start_proxy(
+        platform,
+        Arc::new(FakeClock::new(BASE_NOW_MS)),
+        StaticHeldTaskSource::new(None),
+    )
+    .await;
+
+    // Act & Assert — priming empty event + multi-line JSON SSE frame succeeds.
+    Mock::given(method("POST"))
+        .and(path("/mcp/agentty"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "id: 1\ndata:\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":1}\n\n",
+            "text/event-stream; charset=utf-8",
+        ))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    assert_eq!(
+        proxy
+            .forward_json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
+            .await
+            .expect("sse response"),
+        json!({ "jsonrpc": "2.0", "id": 1 })
+    );
+
+    // Invalid UTF-8, empty SSE stream, and malformed JSON data fail cleanly.
+    for (body, is_body_err) in [
+        (b"\xff\xfe".as_slice(), false),
+        (b"event: ping\n\n".as_slice(), false),
+        (b"data: not-json\n\n".as_slice(), true),
+    ] {
+        upstream.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/mcp/agentty"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+        let error = proxy
+            .forward_json(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+            .await
+            .expect_err("invalid sse");
+        if is_body_err {
+            assert!(matches!(error, ProxyError::UpstreamBody(_)));
+        } else {
+            assert!(matches!(error, ProxyError::UpstreamSse));
+        }
+    }
+
+    // Held-task lookup error fails closed (502 / HeldTaskLookup) without
+    // calling upstream.
+    let failing_proxy = start_proxy(
+        MockPlatformClient::new(),
+        Arc::new(FakeClock::new(BASE_NOW_MS)),
+        Arc::new(FailingHeldTaskSource),
+    )
+    .await;
+    let lookup_error = failing_proxy
+        .forward_json(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call" }))
+        .await
+        .expect_err("lookup failure");
+    assert!(matches!(lookup_error, ProxyError::HeldTaskLookup(_)));
+}
+
+#[tokio::test]
 async fn proxy_reports_mint_unreachable_and_oversized_upstream_failures() {
     // Arrange — failing mint yields 502 Bad Gateway over HTTP.
     let mut failing_mint = MockPlatformClient::new();
@@ -654,7 +741,7 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
         StoreHeldTaskSource::new(repositories.clone(), "sess-1", "https://platform.example/");
     let wrong_platform =
         StoreHeldTaskSource::new(repositories.clone(), "sess-1", "https://other.example");
-    assert_eq!(matching_source.held_task().await, None);
+    assert_eq!(matching_source.held_task().await.expect("lookup"), None);
 
     // Act & Assert
     repositories
@@ -667,7 +754,7 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
         })
         .await
         .expect("begin");
-    assert_eq!(matching_source.held_task().await, None);
+    assert_eq!(matching_source.held_task().await.expect("lookup"), None);
 
     repositories
         .platform_tasks()
@@ -685,8 +772,19 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
         )
         .await
         .expect("hold");
-    assert_eq!(matching_source.held_task().await, Some(held_task()));
-    assert_eq!(wrong_platform.held_task().await, None);
+    assert_eq!(
+        matching_source.held_task().await.expect("lookup"),
+        Some(held_task())
+    );
+    assert_eq!(wrong_platform.held_task().await.expect("lookup"), None);
+
+    // Resolved row without claim returns `Ok(None)`.
+    repositories
+        .platform_tasks()
+        .take_platform_task_claim("sess-1", "https://platform.example/")
+        .await
+        .expect("take claim");
+    assert_eq!(matching_source.held_task().await.expect("lookup"), None);
 
     // Secret entropy, redacted Debug, HTTP client builder, and bind errors.
     let client = build_http_client().expect("http client");

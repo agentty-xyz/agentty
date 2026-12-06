@@ -27,7 +27,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::infra::clock::Clock;
-use crate::infra::db::{AppRepositories, PlatformTaskState};
+use crate::infra::db::{AppRepositories, DbError, PlatformTaskState};
 use crate::infra::platform::{
     AccessToken, ClaimId, PlatformClient, SyncError, SyncMcpGrant, SyncMcpToken,
 };
@@ -65,6 +65,9 @@ pub enum ProxyError {
     /// Generating the per-session loopback bearer secret failed.
     #[error("failed to generate Sync MCP proxy bearer secret")]
     Entropy,
+    /// Querying the local store for the session's held task failed.
+    #[error("failed to look up held Sync task: {0}")]
+    HeldTaskLookup(#[source] DbError),
     /// Building the upstream HTTP client failed.
     #[error("failed to build HTTP client for Sync MCP proxy")]
     HttpClient,
@@ -77,6 +80,10 @@ pub enum ProxyError {
     /// Upstream Sync MCP returned a non-JSON body on a direct JSON call.
     #[error("upstream Sync MCP server returned an invalid JSON payload: {0}")]
     UpstreamBody(#[source] serde_json::Error),
+    /// Upstream Sync MCP returned an invalid or empty SSE event stream on a
+    /// direct JSON call.
+    #[error("upstream Sync MCP server returned an invalid SSE stream")]
+    UpstreamSse,
     /// Upstream Sync MCP returned a non-success HTTP status or rejected a
     /// refreshed grant with `401`.
     #[error("upstream Sync MCP server rejected the request with status {status}")]
@@ -93,7 +100,11 @@ pub enum ProxyError {
 #[async_trait]
 pub trait HeldTaskSource: Send + Sync {
     /// Returns the currently held task, or `None` when the session holds none.
-    async fn held_task(&self) -> Option<HeldTask>;
+    ///
+    /// # Errors
+    /// Returns [`ProxyError::HeldTaskLookup`] when the backing lookup fails so
+    /// coordination fails closed instead of bypassing task protections.
+    async fn held_task(&self) -> Result<Option<HeldTask>, ProxyError>;
 }
 
 /// [`HeldTaskSource`] backed by Agentty's `platform_tasks` repository table.
@@ -121,27 +132,32 @@ impl StoreHeldTaskSource {
 
 #[async_trait]
 impl HeldTaskSource for StoreHeldTaskSource {
-    async fn held_task(&self) -> Option<HeldTask> {
-        let row = self
+    async fn held_task(&self) -> Result<Option<HeldTask>, ProxyError> {
+        let Some(row) = self
             .repositories
             .platform_tasks()
             .load_platform_task(&self.session_id)
             .await
-            .ok()??;
+            .map_err(ProxyError::HeldTaskLookup)?
+        else {
+            return Ok(None);
+        };
         if row.platform_url.trim_end_matches('/') != self.platform_url
             || row.state != PlatformTaskState::Resolved
         {
-            return None;
+            return Ok(None);
         }
-        let claim_id = row.claim_id?;
-        let number = row.task_number?;
-        let project = row.task_project?;
+        let (Some(claim_id), Some(number), Some(project)) =
+            (row.claim_id, row.task_number, row.task_project)
+        else {
+            return Ok(None);
+        };
 
-        Some(HeldTask {
+        Ok(Some(HeldTask {
             claim_id: ClaimId::new(claim_id),
             number,
             project,
-        })
+        }))
     }
 }
 
@@ -287,7 +303,7 @@ impl SyncMcpProxy {
                     });
                 }
 
-                serde_json::from_slice(&upstream.body).map_err(ProxyError::UpstreamBody)
+                parse_upstream_json(&upstream)
             }
         }
     }
@@ -480,7 +496,7 @@ impl ProxyState {
         mut request: Value,
         protocol_version: Option<&str>,
     ) -> Result<DispatchOutcome, ProxyError> {
-        let held = self.held_tasks.held_task().await;
+        let held = self.held_tasks.held_task().await?;
         if let Some(refusal) = coordinate_tool_call(&mut request, &self.project, held.as_ref()) {
             return Ok(DispatchOutcome::LocalJson(refusal));
         }
@@ -570,6 +586,58 @@ async fn read_upstream_body(
     }
 
     Ok(body)
+}
+
+/// Extracts a JSON-RPC payload from a plain JSON or `text/event-stream`
+/// upstream response.
+fn parse_upstream_json(upstream: &UpstreamResponse) -> Result<Value, ProxyError> {
+    let is_sse = upstream
+        .content_type
+        .as_deref()
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("text/event-stream"));
+    if !is_sse {
+        return serde_json::from_slice(&upstream.body).map_err(ProxyError::UpstreamBody);
+    }
+
+    let Ok(text) = std::str::from_utf8(&upstream.body) else {
+        return Err(ProxyError::UpstreamSse);
+    };
+    let mut last_json: Option<Value> = None;
+    let mut data_lines = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            flush_sse_event(&mut data_lines, &mut last_json)?;
+            continue;
+        }
+        if let Some(payload) = line.strip_prefix("data:") {
+            data_lines.push(payload.strip_prefix(' ').unwrap_or(payload));
+        }
+    }
+    flush_sse_event(&mut data_lines, &mut last_json)?;
+
+    last_json.ok_or(ProxyError::UpstreamSse)
+}
+
+/// Parses and records the last JSON event accumulated in `data_lines`.
+fn flush_sse_event(
+    data_lines: &mut Vec<&str>,
+    last_json: &mut Option<Value>,
+) -> Result<(), ProxyError> {
+    if data_lines.is_empty() {
+        return Ok(());
+    }
+    let joined = data_lines.join("\n");
+    data_lines.clear();
+    let trimmed = joined.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parsed: Value = serde_json::from_str(trimmed).map_err(ProxyError::UpstreamBody)?;
+    *last_json = Some(parsed);
+
+    Ok(())
 }
 
 /// Axum handler for `POST /mcp`.
