@@ -622,3 +622,52 @@ fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
     assert!(!offline.get_args().any(|arg| arg == "--mcp-config"));
     assert!(!disabled.get_args().any(|arg| arg == "--mcp-config"));
 }
+
+#[test]
+fn test_claude_readonly_sync_mcp_allows_mcp_wildcard_only_online() {
+    // Arrange
+    let temp_directory = tempdir().expect("failed to create temp dir");
+    let config_file = temp_directory.path().join("mcp.json");
+    let backend = ClaudeBackend;
+    let policy = ag_contracts::ExecutionPolicy::default();
+
+    // Act
+    let readonly = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &policy,
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "claude-sonnet-5-5",
+            permission_mode: ag_contracts::PermissionMode::ReadOnly,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run checks",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(&config_file),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("readonly command");
+
+    // Assert
+    let readonly_args = readonly
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        readonly_args
+            .windows(2)
+            .any(|pair| pair[0] == "--mcp-config" && pair[1] == config_file.to_string_lossy())
+    );
+    assert!(
+        readonly_args
+            .iter()
+            .any(|arg| arg == "Read,Glob,Grep,WebSearch,WebFetch,mcp__agentty-sync__*")
+    );
+}

@@ -45,42 +45,61 @@ pub(super) fn apply_claude_tools(
         PermissionMode::ReadOnlyOffline => Some(OFFLINE),
     };
     if let Some(allowed) = read_only_tools {
-        let tools = match policy {
+        let tools: Vec<String> = match policy {
             ToolPolicy::AllowOnly(tools) => tools
                 .iter()
                 .filter(|tool| allowed.contains(&tool.as_str()))
                 .cloned()
-                .collect::<Vec<_>>()
-                .join(","),
-            ToolPolicy::AutoApprove(_) | ToolPolicy::Inherit => allowed.join(","),
+                .collect(),
+            ToolPolicy::AutoApprove(_) | ToolPolicy::Inherit => {
+                allowed.iter().map(|tool| (*tool).to_string()).collect()
+            }
         };
+        let tools_arg = tools.join(",");
+        let mcp_wildcard = (permission_mode == PermissionMode::ReadOnly)
+            .then_some(sync_mcp_name)
+            .flatten();
+        let allowed_arg = join_allowed_tools(tools, mcp_wildcard);
         command
             .arg("--tools")
-            .arg(&tools)
+            .arg(tools_arg)
             .arg("--allowedTools")
-            .arg(tools)
+            .arg(allowed_arg)
             .arg("--permission-mode")
             .arg("plan");
         return;
     }
     match policy {
         ToolPolicy::AllowOnly(tools) => {
-            let tools = tools.join(",");
+            let tools_arg = tools.join(",");
+            let allowed_arg = join_allowed_tools(tools.clone(), sync_mcp_name);
             command
                 .arg("--tools")
-                .arg(&tools)
+                .arg(tools_arg)
                 .arg("--allowedTools")
-                .arg(tools);
+                .arg(allowed_arg);
         }
         ToolPolicy::AutoApprove(tools) => {
-            let mut allowed = tools.clone();
-            if let Some(server_name) = sync_mcp_name {
-                allowed.push(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
-            }
-            command.arg("--allowedTools").arg(allowed.join(","));
+            command
+                .arg("--allowedTools")
+                .arg(join_allowed_tools(tools.clone(), sync_mcp_name));
         }
-        ToolPolicy::Inherit => {}
+        ToolPolicy::Inherit => {
+            if let Some(server_name) = sync_mcp_name {
+                command
+                    .arg("--allowedTools")
+                    .arg(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
+            }
+        }
     }
+}
+
+fn join_allowed_tools(mut allowed: Vec<String>, sync_mcp_name: Option<&str>) -> String {
+    if let Some(server_name) = sync_mcp_name {
+        allowed.push(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
+    }
+
+    allowed.join(",")
 }
 
 #[cfg(test)]

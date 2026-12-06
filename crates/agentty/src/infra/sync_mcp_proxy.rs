@@ -6,9 +6,10 @@
 //! enforces claim coordination against the session's held Sync task without
 //! exposing `agp_` or upstream `ags_` tokens to the agent process.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 use ag_contracts::{McpBearerToken, McpJsonRpcClient, PermissionMode, SessionMcpServer};
@@ -273,6 +274,7 @@ pub struct SyncMcpProxyConfig {
 /// Running loopback Sync MCP proxy server for one session.
 pub struct SyncMcpProxy {
     bearer: BearerSecret,
+    readonly_bearer: BearerSecret,
     shutdown: CancellationToken,
     state: Arc<ProxyState>,
     url: String,
@@ -358,7 +360,7 @@ impl SyncMcpProxy {
         match permission_mode {
             PermissionMode::AutoEdit => Some(self.session_mcp_server()),
             PermissionMode::ReadOnly => Some(SessionMcpServer {
-                bearer_token: McpBearerToken::new(self.bearer.expose().to_string()),
+                bearer_token: McpBearerToken::new(self.readonly_bearer.expose().to_string()),
                 client: Some(Arc::new(ReadOnlySyncMcpClient(Arc::clone(self)))),
                 name: SYNC_MCP_SERVER_NAME.to_string(),
                 url: format!("{}/readonly", self.url),
@@ -381,6 +383,7 @@ impl SyncMcpProxy {
             .map_err(ProxyError::Bind)?;
         let local_addr = listener.local_addr().map_err(ProxyError::Bind)?;
         let url = format!("http://{local_addr}/mcp");
+        let readonly_bearer = BearerSecret::generate()?;
 
         let token_cache = SyncMcpTokenCache::new(
             config.platform,
@@ -393,6 +396,8 @@ impl SyncMcpProxy {
             held_tasks: config.held_tasks,
             http,
             project: config.project,
+            readonly_bearer: readonly_bearer.clone(),
+            readonly_tools: RwLock::default(),
             token_cache,
         });
         let router = Router::new()
@@ -411,6 +416,7 @@ impl SyncMcpProxy {
 
         Ok(Self {
             bearer,
+            readonly_bearer,
             shutdown,
             state,
             url,
@@ -528,12 +534,15 @@ fn is_read_only_tool_definition(entry: &Value) -> bool {
 }
 
 /// Rejects mutating `tools/call` entries when the proxy serves read-only mode.
-fn enforce_readonly_request(request: &Value) -> Option<Value> {
+fn enforce_readonly_request(
+    request: &Value,
+    readonly_tools: &RwLock<HashMap<String, bool>>,
+) -> Option<Value> {
     if let Some(items) = request.as_array() {
         let mut responses = Vec::with_capacity(items.len());
         let mut any_refused = false;
         for item in items {
-            let refusal = enforce_readonly_object(item);
+            let refusal = enforce_readonly_object(item, readonly_tools);
             if refusal.is_some() {
                 any_refused = true;
             }
@@ -543,11 +552,14 @@ fn enforce_readonly_request(request: &Value) -> Option<Value> {
         return finish_batch(items, responses, any_refused);
     }
 
-    enforce_readonly_object(request)
+    enforce_readonly_object(request, readonly_tools)
 }
 
 /// Rejects one mutating or unnamed `tools/call` object in read-only mode.
-fn enforce_readonly_object(request: &Value) -> Option<Value> {
+fn enforce_readonly_object(
+    request: &Value,
+    readonly_tools: &RwLock<HashMap<String, bool>>,
+) -> Option<Value> {
     if request.get("method").and_then(Value::as_str) != Some("tools/call") {
         return None;
     }
@@ -557,7 +569,13 @@ fn enforce_readonly_object(request: &Value) -> Option<Value> {
         .and_then(|params| params.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("<unknown>");
-    if is_read_only_sync_tool_name(tool_name) {
+    let allowed = readonly_tools
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(tool_name)
+        .copied()
+        .unwrap_or_else(|| is_read_only_sync_tool_name(tool_name));
+    if allowed {
         return None;
     }
 
@@ -568,14 +586,24 @@ fn enforce_readonly_object(request: &Value) -> Option<Value> {
 }
 
 /// Filters `tools/list` results in place so read-only callers see only
-/// read-only Sync tools.
-fn filter_readonly_tools_list(payload: &mut Value) {
+/// read-only Sync tools, and caches `annotations.readOnlyHint` overrides so
+/// subsequent `tools/call` checks match `tools/list`.
+fn filter_readonly_tools_list(payload: &mut Value, readonly_tools: &RwLock<HashMap<String, bool>>) {
     if let Some(tools) = payload
         .get_mut("result")
         .and_then(|result| result.get_mut("tools"))
         .and_then(Value::as_array_mut)
     {
-        tools.retain(is_read_only_tool_definition);
+        let mut overrides = readonly_tools
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        tools.retain(|entry| {
+            let allowed = is_read_only_tool_definition(entry);
+            if let Some(name) = entry.get("name").and_then(Value::as_str) {
+                overrides.insert(name.to_string(), allowed);
+            }
+            allowed
+        });
     }
 }
 
@@ -666,6 +694,8 @@ struct ProxyState {
     held_tasks: Arc<dyn HeldTaskSource>,
     http: Client,
     project: String,
+    readonly_bearer: BearerSecret,
+    readonly_tools: RwLock<HashMap<String, bool>>,
     token_cache: SyncMcpTokenCache,
 }
 
@@ -693,7 +723,8 @@ impl ProxyState {
         protocol_version: Option<&str>,
         read_only: bool,
     ) -> Result<DispatchOutcome, ProxyError> {
-        if read_only && let Some(refusal) = enforce_readonly_request(&request) {
+        if read_only && let Some(refusal) = enforce_readonly_request(&request, &self.readonly_tools)
+        {
             return Ok(DispatchOutcome::LocalJson(refusal));
         }
 
@@ -709,7 +740,7 @@ impl ProxyState {
             .await?;
         if is_tools_list && upstream.status.is_success() {
             let mut payload = parse_upstream_json(&upstream)?;
-            filter_readonly_tools_list(&mut payload);
+            filter_readonly_tools_list(&mut payload, &self.readonly_tools);
             return Ok(DispatchOutcome::LocalJson(payload));
         }
 
@@ -874,11 +905,17 @@ async fn handle_mcp_request(
     body: Bytes,
     read_only: bool,
 ) -> Response {
-    if !matches_bearer(&headers, &state.bearer) {
+    let expected_bearer = if read_only {
+        &state.readonly_bearer
+    } else {
+        &state.bearer
+    };
+    if !matches_bearer(&headers, expected_bearer) {
         return unauthorized_response();
     }
-    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-        return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "invalid_json" }));
+    let request = match parse_mcp_body(&body) {
+        Ok(request) => request,
+        Err((status, code)) => return json_response(status, &json!({ "error": code })),
     };
     let protocol_version = headers
         .get(MCP_PROTOCOL_VERSION_HEADER)
@@ -901,6 +938,16 @@ async fn handle_mcp_request(
             )
         }
     }
+}
+
+/// Validates inbound request body size against [`MAX_BODY_BYTES`] before
+/// deserializing JSON-RPC payloads.
+fn parse_mcp_body(body: &[u8]) -> Result<Value, (StatusCode, &'static str)> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
+    }
+
+    serde_json::from_slice::<Value>(body).map_err(|_| (StatusCode::BAD_REQUEST, "invalid_json"))
 }
 
 /// Checks whether `headers` carries an `Authorization: Bearer <secret>` header

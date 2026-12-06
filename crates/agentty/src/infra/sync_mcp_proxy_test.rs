@@ -15,9 +15,9 @@ use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    BearerSecret, HeldTask, HeldTaskSource, ProxyError, StoreHeldTaskSource, SyncMcpProxy,
-    SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client, build_http_client_from_builder,
-    coordinate_tool_call, read_upstream_body,
+    BearerSecret, HeldTask, HeldTaskSource, MAX_BODY_BYTES, ProxyError, StoreHeldTaskSource,
+    SyncMcpProxy, SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client,
+    build_http_client_from_builder, coordinate_tool_call, parse_mcp_body, read_upstream_body,
 };
 use crate::infra::clock::Clock;
 use crate::infra::db::{AppRepositories, Database, DbError, NewPlatformTask, PlatformTaskName};
@@ -887,7 +887,7 @@ async fn mount_readonly_upstream(upstream: &MockServer) {
                     { "name": "search_tasks" },
                     { "name": "add_note" },
                     { "name": "custom_ro", "annotations": { "readOnlyHint": true } },
-                    { "name": "custom_rw", "annotations": { "readOnlyHint": false } }
+                    { "name": "get_milestone", "annotations": { "readOnlyHint": false } }
                 ]
             }
         })))
@@ -900,7 +900,7 @@ async fn mount_readonly_upstream(upstream: &MockServer) {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": { "name": "get_task", "arguments": { "number": 42 } },
+            "params": { "name": "custom_ro", "arguments": { "number": 42 } },
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "jsonrpc": "2.0",
@@ -937,6 +937,14 @@ async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
     let client = Client::new();
 
     // Act
+    let writable_rejected = client
+        .post(proxy.url())
+        .bearer_auth(read_only.bearer_token.expose())
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }))
+        .send()
+        .await
+        .expect("writable endpoint response")
+        .status();
     let listed: Value = client
         .post(&read_only.url)
         .bearer_auth(read_only.bearer_token.expose())
@@ -947,14 +955,14 @@ async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
         .json()
         .await
         .expect("list body");
-    let refused_write: Value = client
+    let refused_hint_override: Value = client
         .post(&read_only.url)
         .bearer_auth(read_only.bearer_token.expose())
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 9,
             "method": "tools/call",
-            "params": { "name": "add_note", "arguments": { "number": 42 } },
+            "params": { "name": "get_milestone", "arguments": { "number": 42 } },
         }))
         .send()
         .await
@@ -969,7 +977,7 @@ async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": { "name": "get_task", "arguments": { "number": 42 } },
+            "params": { "name": "custom_ro", "arguments": { "number": 42 } },
         }))
         .send()
         .await
@@ -985,12 +993,13 @@ async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": { "name": "get_task", "arguments": { "number": 42 } },
+            "params": { "name": "custom_ro", "arguments": { "number": 42 } },
         }))
         .await
         .expect("direct read response");
 
     // Assert
+    assert_eq!(writable_rejected, StatusCode::UNAUTHORIZED);
     let names: Vec<_> = listed["result"]["tools"]
         .as_array()
         .expect("tools array")
@@ -998,7 +1007,10 @@ async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     assert_eq!(names, vec!["search_tasks", "custom_ro"]);
-    assert_eq!(refused_write["result"]["isError"], Value::Bool(true));
+    assert_eq!(
+        refused_hint_override["result"]["isError"],
+        Value::Bool(true)
+    );
     assert_eq!(forwarded_read["result"]["content"][0]["text"], "task-42");
     assert_eq!(direct_read["result"]["content"][0]["text"], "task-42");
 }
@@ -1090,4 +1102,16 @@ async fn readonly_client_handles_permission_modes_and_refuses_batches() {
             .expect("error message")
             .contains("<unknown>")
     );
+}
+
+#[test]
+fn parse_mcp_body_rejects_oversized_payloads() {
+    // Arrange
+    let oversized = vec![b' '; MAX_BODY_BYTES + 1];
+
+    // Act
+    let error = parse_mcp_body(&oversized).expect_err("oversized body rejected");
+
+    // Assert
+    assert_eq!(error, (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
 }

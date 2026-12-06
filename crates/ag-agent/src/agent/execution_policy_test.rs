@@ -128,3 +128,56 @@ fn claude_tool_policy_controls_availability_and_preserves_read_only_permissions(
         vec!["--allowedTools", "Bash,mcp__agentty-sync__*"]
     );
 }
+
+#[test]
+fn claude_sync_mcp_wildcard_applies_to_online_modes() {
+    // Arrange
+    let mcp_cases = [
+        (
+            ToolPolicy::AllowOnly(vec!["Read".into(), "Bash".into()]),
+            PermissionMode::AutoEdit,
+            vec![
+                "--tools",
+                "Read,Bash",
+                "--allowedTools",
+                "Read,Bash,mcp__agentty-sync__*",
+            ],
+        ),
+        (
+            ToolPolicy::Inherit,
+            PermissionMode::AutoEdit,
+            vec!["--allowedTools", "mcp__agentty-sync__*"],
+        ),
+        (
+            ToolPolicy::Inherit,
+            PermissionMode::ReadOnly,
+            vec![
+                "--tools",
+                "Read,Glob,Grep,WebSearch,WebFetch",
+                "--allowedTools",
+                "Read,Glob,Grep,WebSearch,WebFetch,mcp__agentty-sync__*",
+                "--permission-mode",
+                "plan",
+            ],
+        ),
+        (
+            ToolPolicy::Inherit,
+            PermissionMode::ReadOnlyOffline,
+            vec![
+                "--tools",
+                "Read,Glob,Grep",
+                "--allowedTools",
+                "Read,Glob,Grep",
+                "--permission-mode",
+                "plan",
+            ],
+        ),
+    ];
+    for (policy, permissions, expected) in mcp_cases {
+        let mut mcp_command = Command::new("claude");
+        // Act
+        apply_claude_tools(&mut mcp_command, &policy, permissions, Some("agentty-sync"));
+        // Assert
+        assert_eq!(mcp_command.get_args().collect::<Vec<_>>(), expected);
+    }
+}
