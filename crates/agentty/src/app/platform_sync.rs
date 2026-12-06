@@ -117,7 +117,7 @@ pub(crate) enum PlatformTaskUpdate {
     /// A start request was answered, or failed before or without one.
     Started {
         /// The task the session now holds, or why it holds none.
-        result: Result<SyncStart, StartFailure>,
+        result: Box<Result<SyncStart, StartFailure>>,
         /// Session that asked.
         session_id: String,
         /// Sign-in and account answer the request was sent under.
@@ -311,7 +311,7 @@ impl App {
                 session_id,
                 ticket,
             } => {
-                self.apply_platform_task_start(&session_id, result, ticket)
+                self.apply_platform_task_start(&session_id, *result, ticket)
                     .await;
             }
             PlatformTaskUpdate::Lost { error, session_id } => {
@@ -504,6 +504,7 @@ impl App {
                     milestone: task.milestone.as_ref(),
                     number: task.number,
                     project: &task.project,
+                    task_context: None,
                     title: &task.title,
                     url: task.url.as_deref(),
                 },
@@ -596,6 +597,7 @@ impl App {
                             milestone: task.milestone.as_ref(),
                             number: task.number,
                             project: &task.project,
+                            task_context: task.context.as_ref(),
                             title: &task.title,
                             url: task.url.as_deref(),
                         },
@@ -616,37 +618,48 @@ impl App {
             }
             Err(failure) => {
                 let _ = tasks.resolve_platform_task(session_id).await;
-                match failure {
-                    StartFailure::NoRepository => NO_REPOSITORY.to_string(),
-                    StartFailure::SignedOut => SYNC_OFF.to_string(),
-                    StartFailure::Unreadable => UNREADABLE.to_string(),
-                    StartFailure::Sync(SyncError::SyncDisabled) => {
-                        self.platform.disable_sync(ticket);
-
-                        SYNC_DISABLED.to_string()
-                    }
-                    StartFailure::Sync(error @ SyncError::MilestoneRequired { .. }) => {
-                        format!("This session started without a task. {error}")
-                    }
-                    StartFailure::ProjectUnavailable { error, project } => {
-                        self.mark_sync_project_unavailable(session_id, &project)
-                            .await;
-
-                        format!(
-                            "This session started without a task. {error}\nThe Sync project \
-                             chosen for this project is unavailable. Choose it again in the \
-                             Platform tab."
-                        )
-                    }
-                    StartFailure::Sync(error) => format!(
-                        "This session started without a task on the platform's Sync: {error}"
-                    ),
-                }
+                self.failure_start_notice(session_id, failure, ticket).await
             }
         };
         self.resume_platform_task_start(session_id).await;
         self.post_platform_task_notice(session_id, notice);
         self.settle_platform_tasks().await;
+    }
+
+    async fn failure_start_notice(
+        &mut self,
+        session_id: &str,
+        failure: StartFailure,
+        ticket: SyncTicket,
+    ) -> String {
+        match failure {
+            StartFailure::NoRepository => NO_REPOSITORY.to_string(),
+            StartFailure::SignedOut => SYNC_OFF.to_string(),
+            StartFailure::Unreadable => UNREADABLE.to_string(),
+            StartFailure::Sync(SyncError::SyncDisabled) => {
+                self.platform.disable_sync(ticket);
+
+                SYNC_DISABLED.to_string()
+            }
+            StartFailure::Sync(error @ SyncError::MilestoneRequired { .. }) => {
+                format!("This session started without a task. {error}")
+            }
+            StartFailure::Sync(SyncError::HumanInputRequired { message, task }) => {
+                human_input_required_notice(message.as_deref(), &task)
+            }
+            StartFailure::ProjectUnavailable { error, project } => {
+                self.mark_sync_project_unavailable(session_id, &project)
+                    .await;
+
+                format!(
+                    "This session started without a task. {error}\nThe Sync project chosen for \
+                     this project is unavailable. Choose it again in the Platform tab."
+                )
+            }
+            StartFailure::Sync(error) => {
+                format!("This session started without a task on the platform's Sync: {error}")
+            }
+        }
     }
 
     /// Starts the session whose start waited for the platform's Sync, from
@@ -847,7 +860,7 @@ impl App {
             let result = start_platform_task(&access, git_client.as_ref(), request).await;
             let _ = event_tx.send(AppEvent::PlatformTaskUpdated {
                 update: PlatformTaskUpdate::Started {
-                    result,
+                    result: Box::new(result),
                     session_id,
                     ticket: access.ticket,
                 },
@@ -920,22 +933,20 @@ impl App {
     }
 }
 
-/// Returns the milestone of the task `session_id`, or the session it was
-/// forked from, took, which every turn of the session carries as fenced
-/// reference data, whether or not Sync is on now. A session that waits for
-/// its task, or started without one, has none, and so does one whose task
-/// cannot be read.
-pub(crate) async fn load_task_milestone(
+/// Loads the held task's milestone and full Sync context when the session
+/// holds a resolved task.
+pub(crate) async fn load_task_context(
     db: &AppRepositories,
     session_id: &str,
-) -> Option<TaskMilestone> {
-    db.platform_tasks()
-        .load_platform_task(session_id)
-        .await
-        .ok()
-        .flatten()
-        .filter(|task| task.state == PlatformTaskState::Resolved)
-        .and_then(|task| task.milestone)
+) -> (Option<TaskMilestone>, Option<ag_contracts::TaskContext>) {
+    let Ok(Some(task)) = db.platform_tasks().load_platform_task(session_id).await else {
+        return (None, None);
+    };
+    if task.state != PlatformTaskState::Resolved {
+        return (None, None);
+    }
+
+    (task.milestone, task.task_context)
 }
 
 /// Reads the repository of `request` and sends the start request; a
@@ -957,6 +968,7 @@ async fn start_platform_task(
         repository,
         session: request.session,
         takeover: request.takeover,
+        task_number: None,
         title: request.title,
     };
 
@@ -971,6 +983,24 @@ async fn start_platform_task(
             },
             error => StartFailure::Sync(error),
         })
+}
+
+/// Formats a user-facing notice when a Sync task cannot be claimed because it
+/// requires owner human input first.
+pub(crate) fn human_input_required_notice(message: Option<&str>, task: &SyncTask) -> String {
+    let reason = message.map_or_else(
+        || {
+            format!(
+                "Task #{} requires a person's input before starting.",
+                task.number
+            )
+        },
+        str::to_string,
+    );
+    match task.url.as_deref() {
+        Some(url) => format!("{reason}\n\nAnswer it on Sync: {url}"),
+        None => reason,
+    }
 }
 
 /// Sends the finish of a held task with `summary` and its review request,

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT session_id AS \"session_id!: String\", state AS \"state: PlatformTaskState\", platform_url,\n       title, brief, not_duplicates, pending_prompt, task_project, task_number, task_title,\n       task_url, claim_id, holder_session, holder_last_active_at, milestone_number,\n       milestone_title, milestone_goal\nFROM session_platform_task\nWHERE session_id = ?\n",
+  "query": "\nSELECT session_id AS \"session_id!: String\", state AS \"state: PlatformTaskState\", platform_url,\n       title, brief, not_duplicates, pending_prompt, task_project, task_number, task_title,\n       task_url, claim_id, holder_session, holder_last_active_at, milestone_number,\n       milestone_title, milestone_goal, task_context_json\nFROM session_platform_task\nWHERE session_id = ?\n",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,17 @@
             "name": "milestone_goal"
           }
         }
+      },
+      {
+        "name": "task_context_json",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_platform_task",
+            "name": "task_context_json"
+          }
+        }
       }
     ],
     "parameters": {
@@ -211,8 +222,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "ed8d8e5fb5ff451c6a93124ed956722f8045284a2f79d63849113b0d52168254"
+  "hash": "864ebb9ab0f5bf3d0170755c8f23388cdac13b17c8c4bff5f63ebdc208f646c6"
 }

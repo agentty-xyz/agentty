@@ -1698,3 +1698,27 @@ fn render_sync_project_picker_keeps_list_background_and_names_the_project() {
     assert!(handled);
     assert!(text.contains("Project: agentty"));
 }
+
+#[test]
+fn render_sync_queue_picker_keeps_list_background_and_names_the_project() {
+    // Arrange
+    let mode = AppMode::SyncQueuePicker {
+        picker: Box::new(
+            crate::presentation::sync_queue_picker::SyncQueuePicker::loading(
+                1,
+                1,
+                "agentty".to_string(),
+                "agentty".to_string(),
+                None,
+                false,
+            ),
+        ),
+    };
+
+    // Act
+    let (handled, text) = render_list_backed_mode(&mode);
+
+    // Assert
+    assert!(handled);
+    assert!(text.contains("Sync queue"));
+}

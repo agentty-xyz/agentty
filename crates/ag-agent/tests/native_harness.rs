@@ -99,6 +99,7 @@ fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         orchestrator_brief: None,
+        task_context: None,
         task_milestone: None,
         tool_environment: ToolEnvironment::default(),
     }

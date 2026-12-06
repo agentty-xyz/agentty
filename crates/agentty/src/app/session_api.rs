@@ -883,7 +883,62 @@ impl App {
         &mut self,
         request: CreateSessionRequest,
     ) -> Result<PreparedSessionCreation, ApiSessionError> {
-        self.validate_api_session_request(&request)?;
+        let (base_branch, creation_settings) = self.prepare_creation_context(&request).await?;
+        let runs_on_harness = request.mode == CreateSessionMode::Harness;
+        match request.mode {
+            CreateSessionMode::Draft => {
+                let session_id = self
+                    .sessions
+                    .create_draft_session_for_project_with_settings(
+                        &self.services,
+                        request.project_id,
+                        &base_branch,
+                        creation_settings,
+                    )
+                    .await
+                    .map_err(api_error_from_session)?;
+
+                return Ok(PreparedSessionCreation::Persisted(session_id));
+            }
+            CreateSessionMode::Regular | CreateSessionMode::Harness => {}
+        }
+        let settings = self
+            .materialize_session_settings(request.project_id, runs_on_harness, creation_settings)
+            .await?;
+
+        Ok(PreparedSessionCreation::Materialized {
+            base_branch,
+            project_id: request.project_id,
+            settings,
+        })
+    }
+
+    /// Validates and prepares materialized creation inputs for a regular Sync
+    /// queue session in `project_id`.
+    pub(super) async fn prepare_sync_session_creation(
+        &mut self,
+        project_id: i64,
+    ) -> Result<(String, SessionCreationSettings), ApiSessionError> {
+        let request = CreateSessionRequest {
+            inherit_from_session_id: None,
+            mode: CreateSessionMode::Regular,
+            project_id,
+        };
+        let (base_branch, creation_settings) = self.prepare_creation_context(&request).await?;
+        let settings = self
+            .materialize_session_settings(project_id, false, creation_settings)
+            .await?;
+
+        Ok((base_branch, settings))
+    }
+
+    /// Validates `request`, loads inherited settings if any, prepares the
+    /// project page and checkout, and resolves the session base branch.
+    async fn prepare_creation_context(
+        &mut self,
+        request: &CreateSessionRequest,
+    ) -> Result<(String, Option<SessionCreationSettings>), ApiSessionError> {
+        self.validate_api_session_request(request)?;
         // Before the requested project's page loads: this is what keeps a
         // creation that inherits from a session in that session's own
         // project.
@@ -906,37 +961,28 @@ impl App {
         let base_branch = self
             .api_creation_base_branch(request.project_id, base_branch_override)
             .await?;
-        let runs_on_harness = request.mode == CreateSessionMode::Harness;
-        match request.mode {
-            CreateSessionMode::Draft => {
-                let session_id = self
-                    .sessions
-                    .create_draft_session_for_project_with_settings(
-                        &self.services,
-                        request.project_id,
-                        &base_branch,
-                        creation_settings,
-                    )
-                    .await
-                    .map_err(api_error_from_session)?;
 
-                return Ok(PreparedSessionCreation::Persisted(session_id));
-            }
-            CreateSessionMode::Regular | CreateSessionMode::Harness => {}
-        }
+        Ok((base_branch, creation_settings))
+    }
+
+    /// Resolves effective creation settings, overriding to the default harness
+    /// model when `runs_on_harness` is set.
+    async fn materialize_session_settings(
+        &mut self,
+        project_id: i64,
+        runs_on_harness: bool,
+        creation_settings: Option<SessionCreationSettings>,
+    ) -> Result<SessionCreationSettings, ApiSessionError> {
         let settings = self
             .sessions
-            .resolve_session_creation_settings(
-                &self.services,
-                request.project_id,
-                creation_settings,
-            )
+            .resolve_session_creation_settings(&self.services, project_id, creation_settings)
             .await
             .map_err(api_error_from_session)?;
         let harness_model = runs_on_harness
             .then(|| self.services.harness_availability().default_model())
             .flatten();
-        let settings = if let Some(harness_model) = harness_model {
+
+        Ok(if let Some(harness_model) = harness_model {
             SessionCreationSettings {
                 agent: AgentSelection::new(AgentKind::Harness, harness_model),
                 speed_mode: SpeedMode::Normal,
@@ -944,12 +990,6 @@ impl App {
             }
         } else {
             settings
-        };
-
-        Ok(PreparedSessionCreation::Materialized {
-            base_branch,
-            project_id: request.project_id,
-            settings,
         })
     }
 

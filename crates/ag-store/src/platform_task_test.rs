@@ -1,6 +1,8 @@
 //! Platform task repository tests.
 
-use ag_contracts::TaskMilestone;
+use ag_contracts::{
+    TaskContext, TaskContextDependency, TaskContextHumanInput, TaskContextLink, TaskMilestone,
+};
 
 use crate::{
     Database, NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskState,
@@ -50,6 +52,7 @@ fn task_twelve() -> PlatformTaskName<'static> {
         milestone: None,
         number: 12,
         project: "agentty",
+        task_context: None,
         title: "Fix the relay reconnect",
         url: Some("https://platform.example/sync/projects/agentty/tasks/12"),
     }
@@ -754,4 +757,103 @@ async fn recovery_interrupts_unanswered_checks_and_deletion_removes_the_task() {
     assert_eq!(interrupted.state, PlatformTaskState::Interrupted);
     assert_eq!(conflict.state, PlatformTaskState::Conflict);
     assert_eq!(deleted, None);
+}
+
+#[tokio::test]
+async fn a_held_tasks_context_survives_restart_and_forks_without_claiming() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("directory should exist");
+    let path = directory.path().join("agentty.db");
+    let database = Database::open(&path).await.expect("db should open");
+    let project_id = database
+        .projects()
+        .upsert_project("/project", Some("main".to_string()))
+        .await
+        .expect("project should insert");
+    database
+        .sessions()
+        .insert_session("first", "gpt-5.6-sol", "main", "Review", project_id)
+        .await
+        .expect("session should insert");
+    begin(&database, "first").await;
+    let context = TaskContext {
+        acceptance_criteria: vec!["Criterion one".to_string()],
+        brief: "Task brief".to_string(),
+        depends_on: vec![TaskContextDependency {
+            number: 11,
+            state: "done".to_string(),
+            title: "Earlier step".to_string(),
+        }],
+        human_input: Some(TaskContextHumanInput {
+            recorded_at_ms: 42,
+            recorded_by: "octocat".to_string(),
+            text: "Use explicit claims.".to_string(),
+        }),
+        links: vec![
+            TaskContextLink {
+                label: Some("Spec".to_string()),
+                target: "https://example.com/spec".to_string(),
+            },
+            TaskContextLink {
+                label: None,
+                target: "https://example.com/other".to_string(),
+            },
+        ],
+    };
+    database
+        .platform_tasks()
+        .hold_platform_task(
+            "first",
+            PlatformTaskName {
+                task_context: Some(&context),
+                ..task_twelve()
+            },
+            "clm_secret",
+        )
+        .await
+        .expect("task should be held");
+    drop(database);
+
+    // Act
+    let reopened = Database::open(&path).await.expect("db should reopen");
+    let reloaded = reopened
+        .platform_tasks()
+        .load_platform_task("first")
+        .await
+        .expect("task should load")
+        .expect("task should exist");
+    reopened
+        .sessions()
+        .fork_session_snapshot(crate::ForkSessionSnapshot {
+            new_session_id: "forked",
+            source_session_id: "first",
+            status: "Review",
+        })
+        .await
+        .expect("fork should succeed");
+    let forked = reopened
+        .platform_tasks()
+        .load_platform_task("forked")
+        .await
+        .expect("fork task should load")
+        .expect("fork task should exist");
+
+    // Bad JSON falls back to None without failing row loads.
+    sqlx::query("UPDATE session_platform_task SET task_context_json = '{bad' WHERE session_id = ?")
+        .bind("forked")
+        .execute(reopened.pool())
+        .await
+        .expect("corrupt write");
+    let corrupted = reopened
+        .platform_tasks()
+        .load_platform_task("forked")
+        .await
+        .expect("corrupted row should load")
+        .expect("row exists");
+
+    // Assert
+    assert_eq!(reloaded.task_context, Some(context.clone()));
+    assert_eq!(forked.task_context, Some(context));
+    assert_eq!(forked.claim_id, None);
+    assert_eq!(corrupted.task_context, None);
 }

@@ -104,6 +104,14 @@ sha256 = "0e4dd3b9b8277ac6d690b91f84b5e01569edb09532fe66ce8a0a62742d2e69d1"
 pending = "cases for the agent profile templates and the native system prompt are not written yet"
 
 [[instruction]]
+id = "task_context_prompt"
+kind = "template"
+source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
+owner = "ag-agent"
+sha256 = "fbe9328bd2e1410140770f634c164dbc8943dac5548a5fd4bde4a671c774159d"
+pending = "cases for the agent profile templates and the native system prompt are not written yet"
+
+[[instruction]]
 id = "guide-crates-ag-clipboard"
 kind = "guide"
 source = "crates/ag-clipboard/AGENTS.md"

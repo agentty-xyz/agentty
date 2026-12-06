@@ -1028,6 +1028,7 @@ impl SessionWorkerRebaseAssistClient {
                 .await,
             speed_mode,
             // Utility prompts carry no session context.
+            task_context: None,
             task_milestone: None,
             tool_environment: ag_contracts::ToolEnvironment::default(),
         };

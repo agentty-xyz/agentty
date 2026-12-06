@@ -271,6 +271,8 @@ async fn prepare(
             .get_session_usage_checkpoint(&context.session_id)
             .await?,
     );
+    let (task_milestone, task_context) =
+        platform_sync::load_task_context(&context.db, &context.session_id).await;
     let prepared = TurnRequest {
         // Task agents run bounded assignments, and no transcript shows their
         // compaction notices.
@@ -298,7 +300,8 @@ async fn prepare(
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
-        task_milestone: platform_sync::load_task_milestone(&context.db, &context.session_id).await,
+        task_context,
+        task_milestone,
         orchestrator_brief: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };

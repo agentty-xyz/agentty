@@ -6,8 +6,9 @@ use tokio::sync::mpsc;
 
 use crate::contract::{
     AgentChannel, AgentDefinitionPrompt, AgentDefinitionPromptUpdate, AgentError, AgentFuture,
-    AgentRequestKind, HostCacheSharing, SessionRef, StartSessionRequest, TurnContinuation,
-    TurnEvent, TurnRequest, TurnResult, normalize_instruction_conversation_id,
+    AgentRequestKind, HostCacheSharing, SessionRef, StartSessionRequest, TaskContext,
+    TaskContextDependency, TaskContextHumanInput, TaskContextLink, TurnContinuation, TurnEvent,
+    TurnRequest, TurnResult, normalize_instruction_conversation_id,
 };
 
 #[test]
@@ -285,4 +286,55 @@ async fn channels_without_steering_reject_mid_turn_prompts() {
         Err(AgentError::Runtime(message))
             if message == "This agent cannot receive messages during a turn"
     ));
+}
+
+#[test]
+fn task_context_is_empty_only_when_every_field_is_empty() {
+    // Arrange
+    let empty = TaskContext {
+        acceptance_criteria: Vec::new(),
+        brief: "   \n ".to_string(),
+        depends_on: Vec::new(),
+        human_input: None,
+        links: Vec::new(),
+    };
+    let with_brief = TaskContext {
+        brief: "Details".to_string(),
+        ..empty.clone()
+    };
+    let with_criteria = TaskContext {
+        acceptance_criteria: vec!["Done".to_string()],
+        ..empty.clone()
+    };
+    let with_dep = TaskContext {
+        depends_on: vec![TaskContextDependency {
+            number: 1,
+            state: "done".to_string(),
+            title: "Prior".to_string(),
+        }],
+        ..empty.clone()
+    };
+    let with_link = TaskContext {
+        links: vec![TaskContextLink {
+            label: None,
+            target: "https://example.com".to_string(),
+        }],
+        ..empty.clone()
+    };
+    let with_input = TaskContext {
+        human_input: Some(TaskContextHumanInput {
+            recorded_at_ms: 1,
+            recorded_by: "octocat".to_string(),
+            text: "Approved".to_string(),
+        }),
+        ..empty.clone()
+    };
+
+    // Act & Assert
+    assert!(empty.is_empty());
+    assert!(!with_brief.is_empty());
+    assert!(!with_criteria.is_empty());
+    assert!(!with_dep.is_empty());
+    assert!(!with_link.is_empty());
+    assert!(!with_input.is_empty());
 }

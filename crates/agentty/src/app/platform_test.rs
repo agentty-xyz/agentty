@@ -1192,6 +1192,15 @@ impl PlatformClient for RacingPlatform {
         Err(SyncError::SyncDisabled)
     }
 
+    async fn sync_queue(
+        &self,
+        _token: &AccessToken,
+        _project: &str,
+        _repository: Option<String>,
+    ) -> Result<crate::infra::platform::SyncQueue, SyncError> {
+        Err(SyncError::SyncDisabled)
+    }
+
     async fn start_sync_work(
         &self,
         _token: &AccessToken,

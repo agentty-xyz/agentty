@@ -1,14 +1,17 @@
 //! Tests of the platform's Sync routes against a fake platform server.
 
-use ag_contracts::TaskMilestone;
+use ag_contracts::{
+    TaskContext, TaskContextDependency, TaskContextHumanInput, TaskContextLink, TaskMilestone,
+};
 use serde_json::{Value, json};
-use wiremock::matchers::{body_json, header, method, path};
+use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::infra::platform::{
     AccessToken, ClaimId, HttpPlatformClient, PlatformClient, PlatformError, SyncError, SyncHolder,
-    SyncProject, SyncProjects, SyncStart, SyncTask, SyncTaskField, SyncTaskRef, SyncWork,
-    SyncWorkInProgress,
+    SyncHumanInputGate, SyncProject, SyncProjects, SyncQueue, SyncQueueBlockedItem,
+    SyncQueueInProgressItem, SyncQueueMilestone, SyncQueueOwnerItem, SyncQueueReadyItem, SyncStart,
+    SyncTask, SyncTaskField, SyncTaskRef, SyncWork, SyncWorkInProgress,
 };
 
 /// Token the fake platform accepts.
@@ -30,6 +33,7 @@ fn work() -> SyncWork {
         repository: "github.com/agentty-xyz/agentty".to_string(),
         session: "Agentty on studio 3f9c2a".to_string(),
         takeover: None,
+        task_number: None,
         title: "Fix the relay reconnect".to_string(),
     }
 }
@@ -139,6 +143,7 @@ async fn a_start_sends_only_the_work_and_keeps_the_cleaned_answer() {
     assert_eq!(
         start.task,
         SyncTask {
+            context: None,
             milestone: None,
             number: 12,
             project: "agentty".to_string(),
@@ -479,6 +484,7 @@ async fn a_conflict_names_the_task_and_its_holder() {
                     session: expected_session,
                 },
                 task: Box::new(SyncTask {
+                    context: None,
                     milestone: Some(milestone()),
                     number: 12,
                     project: "agentty".to_string(),
@@ -801,6 +807,7 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
             session: None,
         },
         task: Box::new(SyncTask {
+            context: None,
             milestone: None,
             number: 12,
             project: "agentty".to_string(),
@@ -858,6 +865,7 @@ fn a_held_task_names_its_project_and_number_for_later_requests() {
         created: true,
         in_progress: Vec::new(),
         task: SyncTask {
+            context: None,
             milestone: None,
             number: 12,
             project: "agentty".to_string(),
@@ -1032,4 +1040,416 @@ async fn an_unreadable_project_list_is_an_invalid_response() {
         projects,
         Err(SyncError::Failed(PlatformError::InvalidResponse))
     );
+}
+
+#[tokio::test]
+async fn starting_explicit_task_number_omits_title_and_brief_and_parses_task_context() {
+    // Arrange
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .and(body_json(json!({
+            "project": "agentty",
+            "repository": "github.com/agentty-xyz/agentty",
+            "session": "Agentty on studio 3f9c2a",
+            "task_number": 14,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "claim_id": CLAIM,
+            "created": false,
+            "in_progress": [],
+            "task": {
+                "project": "agentty",
+                "number": 14,
+                "title": "Add queue picker",
+                "url": format!("{uri}/sync/projects/agentty/tasks/14"),
+                "brief": "Build queue picker\r\nSupport\tmulti-select\u{200B}.",
+                "acceptance_criteria": ["Lists ready tasks", "Spawns sessions", " "],
+                "depends_on": [
+                    { "number": 0, "title": "Invalid dep", "state": "done" },
+                    { "number": 13, "title": "Add queue route", "state": "done" }
+                ],
+                "links": [
+                    { "label": "PR", "target": "https://github.com/agentty-xyz/agentty/pull/42" },
+                    { "target": "   " }
+                ],
+                "human_input": {
+                    "recorded_at_ms": 1_767_261_600_000_u64,
+                    "recorded_by": "octocat",
+                    "text": "Use `t` shortcut."
+                }
+            },
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&uri).expect("client");
+    let explicit = SyncWork {
+        brief: String::new(),
+        task_number: Some(14),
+        title: String::new(),
+        ..work()
+    };
+
+    // Act
+    let started = client
+        .start_sync_work(&token(), &explicit)
+        .await
+        .expect("explicit start");
+
+    // Assert
+    assert!(!started.created);
+    assert_eq!(started.task.number, 14);
+    assert_eq!(
+        started.task.context,
+        Some(TaskContext {
+            acceptance_criteria: vec![
+                "Lists ready tasks".to_string(),
+                "Spawns sessions".to_string()
+            ],
+            brief: "Build queue picker\nSupport multi-select.".to_string(),
+            depends_on: vec![TaskContextDependency {
+                number: 13,
+                state: "done".to_string(),
+                title: "Add queue route".to_string(),
+            }],
+            human_input: Some(TaskContextHumanInput {
+                recorded_at_ms: 1_767_261_600_000,
+                recorded_by: "octocat".to_string(),
+                text: "Use `t` shortcut.".to_string(),
+            }),
+            links: vec![TaskContextLink {
+                label: Some("PR".to_string()),
+                target: "https://github.com/agentty-xyz/agentty/pull/42".to_string(),
+            }],
+        })
+    );
+}
+
+#[tokio::test]
+async fn explicit_work_rejects_invalid_combinations_and_maps_human_input_required() {
+    // Arrange
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": "human_input_required",
+            "message": "Pick the keybinding",
+            "task": milestone_task_json(&uri),
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&uri).expect("client");
+
+    // Act & Assert invalid local combinations never hit the wire
+    for bad in [
+        SyncWork {
+            task_number: Some(0),
+            title: String::new(),
+            brief: String::new(),
+            ..work()
+        },
+        SyncWork {
+            task_number: Some(14),
+            takeover: Some(14),
+            title: String::new(),
+            brief: String::new(),
+            ..work()
+        },
+        SyncWork {
+            task_number: Some(14),
+            not_duplicates: vec![1],
+            title: String::new(),
+            brief: String::new(),
+            ..work()
+        },
+    ] {
+        assert_eq!(
+            client.start_sync_work(&token(), &bad).await,
+            Err(SyncError::Failed(PlatformError::InvalidRequest))
+        );
+    }
+
+    let missing_task_res = client
+        .start_sync_work(
+            &token(),
+            &SyncWork {
+                task_number: Some(12),
+                title: String::new(),
+                brief: String::new(),
+                ..work()
+            },
+        )
+        .await;
+    assert!(matches!(
+        missing_task_res,
+        Err(SyncError::HumanInputRequired {
+            message: Some(ref msg),
+            ref task,
+        }) if msg == "Pick the keybinding" && task.number == 12
+    ));
+
+    // Display formatting with and without message
+    assert_eq!(
+        SyncError::HumanInputRequired {
+            message: None,
+            task: Box::new(SyncTask {
+                context: None,
+                milestone: None,
+                number: 12,
+                project: "agentty".to_string(),
+                title: "Fix".to_string(),
+                url: None,
+            }),
+        }
+        .to_string(),
+        "Task #12 requires a person's input before it can start."
+    );
+
+    // Malformed human_input_required conflict answers map to InvalidResponse
+    for body in [
+        json!({ "error": "human_input_required" }),
+        json!({ "error": "human_input_required", "task": { "project": "../bad", "number": 1, "title": "x" } }),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/work"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.start_sync_work(&token(), &work()).await,
+            Err(SyncError::Failed(PlatformError::InvalidResponse))
+        );
+    }
+}
+
+fn sample_queue_json(uri: &str) -> serde_json::Value {
+    json!({
+        "project": "agentty",
+        "ready": [
+            {
+                "number": 14,
+                "title": "Add queue picker",
+                "url": format!("{uri}/sync/projects/agentty/tasks/14"),
+                "kind": "task",
+                "repository": "agentty-xyz/agentty",
+                "milestone": { "number": 25, "title": "Integrate Sync" },
+                "human_input_required": { "what": "Pick keybinding", "when": "before_start" }
+            },
+            {
+                "number": 0,
+                "title": "Invalid ready",
+                "kind": "task",
+                "milestone": { "number": 1, "title": "M" }
+            },
+            {
+                "number": 99,
+                "title": "Zero milestone",
+                "kind": "task",
+                "milestone": { "number": 0, "title": "M" }
+            }
+        ],
+        "in_progress": [
+            {
+                "number": 12,
+                "title": "Fix relay",
+                "url": "https://other.example/bad",
+                "repository": "agentty-xyz/agentty",
+                "milestone": { "number": 3, "title": "Relay" },
+                "stale": true,
+                "holder": { "session": "laptop 1", "claimed_at_ms": 1, "last_activity_at_ms": 2 }
+            },
+            { "number": 0, "title": "Bad", "milestone": { "number": 0, "title": "M" }, "holder": { "last_activity_at_ms": 1 } }
+        ],
+        "blocked": [
+            {
+                "number": 16,
+                "title": "Deploy",
+                "repository": "agentty-xyz/agentty",
+                "milestone": { "number": 25, "title": "Integrate Sync" },
+                "reason": "Waiting on #15",
+                "broken": [15]
+            },
+            { "number": 0, "title": "Bad", "milestone": { "number": 1, "title": "M" } }
+        ],
+        "owner_queue": [
+            {
+                "number": 18,
+                "title": "Approve release",
+                "repository": "agentty-xyz/agentty",
+                "milestone": { "number": 25, "title": "Integrate Sync" },
+                "holds_up": 2,
+                "level": "required",
+                "when": "before_start",
+                "what": "Approve schema"
+            },
+            { "number": 0, "title": "Bad", "milestone": { "number": 1, "title": "M" }, "level": "required" }
+        ],
+        "more_ready": 1,
+        "more_in_progress": 0,
+        "more_blocked": 0,
+        "more_owner_queue": 0
+    })
+}
+
+#[tokio::test]
+async fn sync_queue_parses_all_groups_counts_dropped_entries_and_validates_inputs() {
+    // Arrange
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects/agentty/queue"))
+        .and(query_param("repository", "github.com/agentty-xyz/agentty"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sample_queue_json(&uri)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&uri).expect("client");
+
+    // Act
+    let refused_project = client.sync_queue(&token(), "../bad", None).await;
+    let refused_repo = client
+        .sync_queue(&token(), "agentty", Some("bad".to_string()))
+        .await;
+    let queue = client
+        .sync_queue(
+            &token(),
+            "agentty",
+            Some("github.com/agentty-xyz/agentty".to_string()),
+        )
+        .await
+        .expect("queue");
+
+    // Assert
+    assert_eq!(
+        refused_project,
+        Err(SyncError::Failed(PlatformError::InvalidRequest))
+    );
+    assert_eq!(
+        refused_repo,
+        Err(SyncError::Failed(PlatformError::InvalidRequest))
+    );
+    assert_eq!(
+        queue,
+        SyncQueue {
+            project: "agentty".to_string(),
+            ready: vec![SyncQueueReadyItem {
+                human_input_required: Some(SyncHumanInputGate {
+                    what: "Pick keybinding".to_string(),
+                    when: "before_start".to_string(),
+                }),
+                kind: "task".to_string(),
+                milestone: SyncQueueMilestone {
+                    number: 25,
+                    title: "Integrate Sync".to_string(),
+                },
+                number: 14,
+                repository: Some("agentty-xyz/agentty".to_string()),
+                title: "Add queue picker".to_string(),
+                url: Some(format!("{uri}/sync/projects/agentty/tasks/14")),
+            }],
+            in_progress: vec![SyncQueueInProgressItem {
+                holder: SyncHolder {
+                    last_activity_at_ms: 2,
+                    session: Some("laptop 1".to_string()),
+                },
+                milestone: SyncQueueMilestone {
+                    number: 3,
+                    title: "Relay".to_string(),
+                },
+                number: 12,
+                repository: Some("agentty-xyz/agentty".to_string()),
+                stale: true,
+                title: "Fix relay".to_string(),
+                url: None,
+            }],
+            blocked: vec![SyncQueueBlockedItem {
+                broken: vec![15],
+                milestone: SyncQueueMilestone {
+                    number: 25,
+                    title: "Integrate Sync".to_string(),
+                },
+                number: 16,
+                reason: Some("Waiting on #15".to_string()),
+                repository: Some("agentty-xyz/agentty".to_string()),
+                title: "Deploy".to_string(),
+                url: None,
+            }],
+            owner_queue: vec![SyncQueueOwnerItem {
+                holds_up: Some(2),
+                level: "required".to_string(),
+                milestone: SyncQueueMilestone {
+                    number: 25,
+                    title: "Integrate Sync".to_string(),
+                },
+                number: 18,
+                repository: Some("agentty-xyz/agentty".to_string()),
+                title: "Approve release".to_string(),
+                url: None,
+                what: Some("Approve schema".to_string()),
+                when: Some("before_start".to_string()),
+            }],
+            more_ready: 3,
+            more_in_progress: 1,
+            more_blocked: 1,
+            more_owner_queue: 1,
+        }
+    );
+}
+
+#[tokio::test]
+async fn sync_queue_rejects_invalid_responses_and_encodes_colons() {
+    // Arrange
+    let server = MockServer::start().await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+    // Act & Assert
+    for body in [
+        json!({ "project": "../bad", "more_ready": 0, "more_in_progress": 0, "more_blocked": 0, "more_owner_queue": 0 }),
+        json!("bad"),
+    ] {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/sync/projects/agentty/queue"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.sync_queue(&token(), "agentty", None).await,
+            Err(SyncError::Failed(PlatformError::InvalidResponse))
+        );
+    }
+
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects/agentty/queue"))
+        .and(query_param("repository", "github.com:agentty-xyz/agentty"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project": "agentty",
+            "ready": [],
+            "in_progress": [],
+            "blocked": [],
+            "owner_queue": [],
+            "more_ready": 0,
+            "more_in_progress": 0,
+            "more_blocked": 0,
+            "more_owner_queue": 0
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let empty_queue = client
+        .sync_queue(
+            &token(),
+            "agentty",
+            Some("github.com:agentty-xyz/agentty".to_string()),
+        )
+        .await
+        .expect("colon repo queue");
+    assert_eq!(empty_queue.project, "agentty");
 }

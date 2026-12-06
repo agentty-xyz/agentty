@@ -95,8 +95,8 @@ impl SyncProjectChoices {
         self.stale.clear();
     }
 
-    /// Returns the identifier of the next list request.
-    fn next_request(&mut self) -> u64 {
+    /// Returns the identifier of the next list or queue request.
+    pub(crate) fn next_request(&mut self) -> u64 {
         self.requests += 1;
 
         self.requests

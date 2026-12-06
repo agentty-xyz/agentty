@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use testty::assertion;
 use testty::region::Region;
 use testty::scenario::Scenario;
-use wiremock::matchers::{body_partial_json, method, path, path_regex};
+use wiremock::matchers::{body_partial_json, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::common;
@@ -816,6 +816,278 @@ async fn platform_sync_unavailable_project_is_marked_stale() -> E2eResult {
         },
     )
     .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
+async fn mount_multi_select_queue_mocks(server: &MockServer, uri: &str) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects/agentty/queue"))
+        .and(query_param("repository", "github.com/agentty-xyz/agentty"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project": "agentty",
+            "ready": [
+                {
+                    "number": 14,
+                    "title": "Build queue picker",
+                    "url": format!("{uri}/sync/projects/agentty/tasks/14"),
+                    "kind": "task",
+                    "repository": "agentty-xyz/agentty",
+                    "milestone": { "number": 25, "title": "Sync Integration" }
+                },
+                {
+                    "number": 15,
+                    "title": "Inject task context",
+                    "url": format!("{uri}/sync/projects/agentty/tasks/15"),
+                    "kind": "task",
+                    "repository": "agentty-xyz/agentty",
+                    "milestone": { "number": 25, "title": "Sync Integration" }
+                },
+                {
+                    "number": 16,
+                    "title": "Ship release",
+                    "url": format!("{uri}/sync/projects/agentty/tasks/16"),
+                    "kind": "task",
+                    "repository": "agentty-xyz/agentty",
+                    "milestone": { "number": 25, "title": "Sync Integration" },
+                    "human_input_required": { "what": "Approve deployment", "when": "before_start" }
+                }
+            ],
+            "in_progress": [],
+            "blocked": [],
+            "owner_queue": [],
+            "more_ready": 0,
+            "more_in_progress": 0,
+            "more_blocked": 0,
+            "more_owner_queue": 0
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+    for (num, title) in [
+        (14_u64, "Build queue picker"),
+        (15_u64, "Inject task context"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/work"))
+            .and(body_partial_json(json!({
+                "project": PROJECT,
+                "repository": "github.com/agentty-xyz/agentty",
+                "task_number": num,
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "claim_id": format!("clm_{num}"),
+                "created": false,
+                "in_progress": [],
+                "task": {
+                    "project": PROJECT,
+                    "number": num,
+                    "title": title,
+                    "url": format!("{uri}/sync/projects/agentty/tasks/{num}"),
+                    "milestone": {
+                        "number": 25,
+                        "title": "Sync Integration",
+                        "goal": "Integrate sessions cleanly."
+                    },
+                    "brief": format!("Detailed brief for #{num}."),
+                    "acceptance_criteria": ["Passes unit tests"],
+                    "depends_on": [{ "number": 13, "title": "API routes", "state": "done" }],
+                    "links": [{ "label": "Spec", "target": "https://example.com/spec" }],
+                    "human_input": {
+                        "recorded_at_ms": 1_767_261_600_000_u64,
+                        "recorded_by": "octocat",
+                        "text": "Keep `t` shortcut."
+                    }
+                }
+            })))
+            .expect(1)
+            .with_priority(1)
+            .mount(server)
+            .await;
+    }
+    accept_task_requests(server).await;
+}
+
+/// Verify pressing `t` on the Sessions tab opens the repo-filtered Sync queue
+/// picker, displays `human_input_required` badges, spawns isolated sessions for
+/// multi-selected tasks via explicit `task_number` claims, and injects fenced
+/// `<task-milestone>` and `<task-context>` data into turns.
+#[tokio::test]
+async fn platform_sync_queue_picker_spawns_multi_select_sessions_with_full_task_context()
+-> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    let uri = server.uri();
+    mount_multi_select_queue_mocks(&server, &uri).await;
+    let evidence = tempfile::tempdir()?;
+
+    // Act, Assert
+    sync_feature("platform_sync_queue_picker_spawns_multi_select", &server)
+        .env("AGENTTY_TEST_EVIDENCE", evidence.path().to_string_lossy())
+        .setup(move |env| {
+            Box::pin(async move {
+                seed_sync_repository(env, uri).await?;
+
+                seed_recording_claude(env).await
+            })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab_reverse("Platform"))
+                    .wait_for_text("Sync    On", 10000)
+                    .compose(&common::switch_to_tab("Projects"))
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("t")
+                    .wait_for_text("[input required: Approve deployment]", 10000)
+                    .capture_labeled(
+                        "queue",
+                        "Sync queue shows repo-filtered tasks and gate badge",
+                    )
+                    .press_key(" ")
+                    .press_key("j")
+                    .press_key(" ")
+                    .press_key("Enter")
+                    .wait_for_text("Review", 15000)
+                    .wait_for_stable_frame(500, 5000)
+                    .capture_labeled("spawned", "Two isolated sessions spawned from queue")
+            },
+            |_frame, report| {
+                Box::pin(async move {
+                    let queue = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(queue.cols(), queue.rows());
+                    assertion::assert_text_in_region(&queue, "Sync queue", &full);
+                    assertion::assert_text_in_region(&queue, "#14 Build queue picker", &full);
+                    assertion::assert_text_in_region(&queue, "#15 Inject task context", &full);
+                    assertion::assert_text_in_region(
+                        &queue,
+                        "[input required: Approve deployment]",
+                        &full,
+                    );
+
+                    let spawned = common::frame_from_capture(&report.captures[1]);
+                    assertion::assert_text_in_region(&spawned, "Sessions", &full);
+                })
+            },
+        )
+        .await?;
+    server.verify().await;
+    let prompts: Vec<String> = recorded_prompts(evidence.path())
+        .into_iter()
+        .filter(|prompt| prompt.contains("# Response Style"))
+        .collect();
+    assert!(
+        prompts.iter().any(|prompt| {
+            prompt.contains("<task-milestone>")
+                && prompt.contains("<task-context>")
+                && prompt.contains("Detailed brief for #14.")
+                && prompt.contains("Passes unit tests")
+                && prompt.contains("Keep `t` shortcut.")
+        }),
+        "expected full task context in prompt: {prompts:?}"
+    );
+    assert!(
+        prompts
+            .iter()
+            .any(|prompt| prompt.contains("Detailed brief for #15.")),
+        "expected second spawned session prompt: {prompts:?}"
+    );
+
+    Ok(())
+}
+
+/// Verify selecting a gated task whose explicit claim returns `409
+/// human_input_required` displays the question and task URL without spawning a
+/// session.
+#[tokio::test]
+async fn platform_sync_queue_picker_human_input_required_shows_question_and_url() -> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    let uri = server.uri();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/sync/projects/agentty/queue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "project": "agentty",
+            "ready": [{
+                "number": 16,
+                "title": "Ship release",
+                "url": format!("{uri}/sync/projects/agentty/tasks/16"),
+                "kind": "task",
+                "repository": "agentty-xyz/agentty",
+                "milestone": { "number": 25, "title": "Sync Integration" },
+                "human_input_required": { "what": "Approve deployment", "when": "before_start" }
+            }],
+            "in_progress": [],
+            "blocked": [],
+            "owner_queue": [],
+            "more_ready": 0,
+            "more_in_progress": 0,
+            "more_blocked": 0,
+            "more_owner_queue": 0
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/work"))
+        .and(body_partial_json(json!({ "task_number": 16 })))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": "human_input_required",
+            "message": "Approve the deployment before starting?",
+            "task": {
+                "project": PROJECT,
+                "number": 16,
+                "title": "Ship release",
+                "url": format!("{uri}/sync/projects/agentty/tasks/16"),
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Act, Assert
+    sync_feature("platform_sync_queue_human_input_required", &server)
+        .setup(move |env| {
+            Box::pin(async move {
+                seed_sync_repository(env, uri).await?;
+
+                seed_project_settings(env, &[("SyncProject", PROJECT)]).await
+            })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab_reverse("Platform"))
+                    .wait_for_text("Sync    On", 10000)
+                    .compose(&common::switch_to_tab("Projects"))
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .press_key("t")
+                    .wait_for_text("#16 [input] Ship release", 10000)
+                    .press_key("Enter")
+                    .wait_for_text("Approve the deployment before starting?", 10000)
+                    .capture_labeled("gated", "Queue claim shows question and task URL")
+            },
+            |_frame, report| {
+                Box::pin(async move {
+                    let gated = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(gated.cols(), gated.rows());
+                    assertion::assert_text_in_region(
+                        &gated,
+                        "Approve the deployment before starting?",
+                        &full,
+                    );
+                    assertion::assert_text_in_region(
+                        &gated,
+                        "/sync/projects/agentty/tasks/16",
+                        &full,
+                    );
+                })
+            },
+        )
+        .await?;
     server.verify().await;
 
     Ok(())

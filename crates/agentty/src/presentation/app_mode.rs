@@ -830,6 +830,12 @@ pub enum AppMode {
         /// Choices, highlight, and the request the list waits for.
         picker: Box<crate::presentation::sync_project_picker::SyncProjectPicker>,
     },
+    /// Displays the active Sync project's work queue with multi-select task
+    /// spawning, opened from the Sessions list.
+    SyncQueuePicker {
+        /// Queue items, highlight, selection set, and filter state.
+        picker: Box<crate::presentation::sync_queue_picker::SyncQueuePicker>,
+    },
     /// Displays the MRU-ordered project switcher popup above the sessions
     /// list.
     ProjectSwitcher {

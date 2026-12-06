@@ -37,7 +37,8 @@ pub use contract::MockAgentChannel;
 pub use contract::{
     AgentChannel, AgentDefinitionPrompt, AgentDefinitionPromptUpdate, AgentError, AgentFuture,
     AgentRequestKind, ContextCompaction, HostCacheSharing, LiveTranscript, SessionRef,
-    StartSessionRequest, TaskMilestone, TurnContinuation, TurnContinuationParts, TurnEvent,
+    StartSessionRequest, TaskContext, TaskContextDependency, TaskContextHumanInput,
+    TaskContextLink, TaskMilestone, TurnContinuation, TurnContinuationParts, TurnEvent,
     TurnRequest, TurnResult, normalize_instruction_conversation_id,
 };
 pub use execution_policy::{ExecutionPolicy, McpPolicy, ToolPolicy};
