@@ -385,6 +385,41 @@ pub fn coordinate_tool_call(
     if held.project != proxy_project {
         return None;
     }
+    if let Some(items) = request.as_array_mut() {
+        return coordinate_batch(items, held);
+    }
+
+    coordinate_object(request, held)
+}
+
+/// Applies claim coordination across every JSON-RPC request in a batch array.
+fn coordinate_batch(items: &mut [Value], held: &HeldTask) -> Option<Value> {
+    let mut responses = Vec::with_capacity(items.len());
+    let mut any_refused = false;
+    for item in &mut *items {
+        let refusal = coordinate_object(item, held);
+        if refusal.is_some() {
+            any_refused = true;
+        }
+        responses.push(refusal);
+    }
+    if !any_refused {
+        return None;
+    }
+
+    let payload = responses
+        .into_iter()
+        .zip(items.iter())
+        .map(|(refusal, item)| {
+            refusal.unwrap_or_else(|| batch_aborted_response(item.get("id").cloned()))
+        })
+        .collect();
+
+    Some(Value::Array(payload))
+}
+
+/// Applies claim coordination to a single JSON-RPC request object.
+fn coordinate_object(request: &mut Value, held: &HeldTask) -> Option<Value> {
     if request.get("method").and_then(Value::as_str) != Some("tools/call") {
         return None;
     }
@@ -755,6 +790,19 @@ fn tool_error_response(id: Option<Value>, message: &str) -> Value {
             }],
             "isError": true,
         },
+    })
+}
+
+/// Builds a JSON-RPC error entry for sibling batch items aborted because
+/// another item in the batch targeted the held task.
+fn batch_aborted_response(id: Option<Value>) -> Value {
+    json!({
+        "error": {
+            "code": -32000,
+            "message": "Batch aborted because another entry targeted the session's held Sync task.",
+        },
+        "id": id.unwrap_or(Value::Null),
+        "jsonrpc": "2.0",
     })
 }
 

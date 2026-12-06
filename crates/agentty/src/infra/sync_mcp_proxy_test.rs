@@ -268,6 +268,37 @@ fn coordinate_tool_call_enforces_claim_rules_and_leaves_unrelated_calls_alone() 
     );
 }
 
+#[test]
+fn coordinate_tool_call_handles_json_rpc_batches_safely() {
+    // Arrange
+    let held = held_task();
+
+    // Act & Assert — allowed batch injects `claim_id` on `add_note` and
+    // forwards.
+    let mut allowed_batch = json!([
+        { "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} },
+        { "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "add_note", "arguments": { "number": 42, "text": "note" } } },
+    ]);
+    assert!(coordinate_tool_call(&mut allowed_batch, "agentty", Some(&held)).is_none());
+    assert_eq!(
+        allowed_batch[1]["params"]["arguments"]["claim_id"],
+        json!(CLAIM_ID)
+    );
+
+    // Mixed batch containing a held-task refusal aborts locally without
+    // forwarding.
+    let mut mixed_batch = json!([
+        { "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {} },
+        { "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "cancel_task", "arguments": { "number": 42 } } },
+    ]);
+    let refusal = coordinate_tool_call(&mut mixed_batch, "agentty", Some(&held))
+        .expect("batch containing held-task cancel should abort");
+    assert_eq!(refusal[0]["id"], json!(3));
+    assert_eq!(refusal[0]["error"]["code"], json!(-32000));
+    assert_eq!(refusal[1]["id"], json!(4));
+    assert_eq!(refusal[1]["result"]["isError"], json!(true));
+}
+
 #[tokio::test]
 async fn proxy_enforces_loopback_bearer_auth_and_rejects_bad_json() {
     // Arrange
