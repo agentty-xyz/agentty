@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ag_contracts::{AgentDefinitionPromptUpdate, TaskMilestone, TurnRequest};
+use ag_contracts::{AgentDefinitionPromptUpdate, TaskContext, TaskMilestone, TurnRequest};
 use ag_protocol::{
     GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
     ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt, TurnPromptAttachment,
@@ -98,6 +98,17 @@ impl OrchestratorBriefPromptTemplate<'_> {
 struct TaskMilestonePromptTemplate<'a> {
     /// The milestone as one JSON object that cannot close its block.
     milestone: &'a str,
+    /// Remaining turn prompt content.
+    prompt: &'a str,
+}
+
+/// Askama view model for placing the claimed task's full context, fenced as
+/// reference data, before a turn.
+#[derive(Template)]
+#[template(path = "task_context_prompt.md", escape = "none")]
+struct TaskContextPromptTemplate<'a> {
+    /// The task context as one JSON object that cannot close its block.
+    context: &'a str,
     /// Remaining turn prompt content.
     prompt: &'a str,
 }
@@ -293,12 +304,19 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
             .map(|rendered| without_blank_runs_before_status(&rendered))?,
             None => styled,
         };
-        prompt.text = match request.task_milestone.as_ref().and_then(fenced_milestone) {
-            Some(milestone) => render_template(&TaskMilestonePromptTemplate {
-                milestone: &milestone,
+        let with_task_context = match request.task_context.as_ref().and_then(fenced_task_context) {
+            Some(context) => render_template(&TaskContextPromptTemplate {
+                context: &context,
                 prompt: &orchestrated,
             })?,
             None => orchestrated,
+        };
+        prompt.text = match request.task_milestone.as_ref().and_then(fenced_milestone) {
+            Some(milestone) => render_template(&TaskMilestonePromptTemplate {
+                milestone: &milestone,
+                prompt: &with_task_context,
+            })?,
+            None => with_task_context,
         };
     }
 
@@ -371,6 +389,111 @@ fn fenced_milestone(milestone: &TaskMilestone) -> Option<String> {
         escaped_json_string(&title),
         escaped_json_string(&goal)
     ))
+}
+
+#[derive(serde::Serialize)]
+struct FencedTaskContext {
+    brief: String,
+    acceptance_criteria: Vec<String>,
+    depends_on: Vec<FencedTaskDependency>,
+    links: Vec<FencedTaskLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    human_input: Option<FencedTaskHumanInput>,
+}
+
+#[derive(serde::Serialize)]
+struct FencedTaskDependency {
+    number: u64,
+    state: String,
+    title: String,
+}
+
+#[derive(serde::Serialize)]
+struct FencedTaskLink {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    target: String,
+}
+
+#[derive(serde::Serialize)]
+struct FencedTaskHumanInput {
+    recorded_at_ms: u64,
+    recorded_by: String,
+    text: String,
+}
+
+/// Returns `context` as the one-line JSON object its prompt block holds,
+/// or `None` when every field has nothing printable.
+fn fenced_task_context(context: &TaskContext) -> Option<String> {
+    let brief = normalized_text(&context.brief, TaskContext::MAX_BRIEF_CHARS, '\n');
+    let acceptance_criteria: Vec<String> = context
+        .acceptance_criteria
+        .iter()
+        .map(|criterion| {
+            normalized_text(criterion, TaskContext::MAX_ACCEPTANCE_CRITERION_CHARS, ' ')
+        })
+        .filter(|criterion| !criterion.is_empty())
+        .take(TaskContext::MAX_ACCEPTANCE_CRITERIA)
+        .collect();
+    let depends_on: Vec<FencedTaskDependency> = context
+        .depends_on
+        .iter()
+        .take(TaskContext::MAX_DEPENDS_ON)
+        .map(|dep| FencedTaskDependency {
+            number: dep.number,
+            state: normalized_text(&dep.state, 40, ' '),
+            title: normalized_text(&dep.title, TaskContext::MAX_TITLE_CHARS, ' '),
+        })
+        .collect();
+    let links: Vec<FencedTaskLink> = context
+        .links
+        .iter()
+        .filter_map(|link| {
+            let target = normalized_text(&link.target, TaskContext::MAX_LINK_TARGET_CHARS, ' ');
+            if target.is_empty() {
+                return None;
+            }
+            let label = link
+                .label
+                .as_deref()
+                .map(|raw| normalized_text(raw, TaskContext::MAX_LINK_LABEL_CHARS, ' '))
+                .filter(|cleaned| !cleaned.is_empty());
+
+            Some(FencedTaskLink { label, target })
+        })
+        .take(TaskContext::MAX_LINKS)
+        .collect();
+    let human_input = context.human_input.as_ref().and_then(|input| {
+        let recorded_by = normalized_text(&input.recorded_by, TaskContext::MAX_LOGIN_CHARS, ' ');
+        let text = normalized_text(&input.text, TaskContext::MAX_HUMAN_INPUT_TEXT_CHARS, '\n');
+        if recorded_by.is_empty() && text.is_empty() {
+            return None;
+        }
+
+        Some(FencedTaskHumanInput {
+            recorded_at_ms: input.recorded_at_ms,
+            recorded_by,
+            text,
+        })
+    });
+    if brief.is_empty()
+        && acceptance_criteria.is_empty()
+        && depends_on.is_empty()
+        && links.is_empty()
+        && human_input.is_none()
+    {
+        return None;
+    }
+    let payload = FencedTaskContext {
+        brief,
+        acceptance_criteria,
+        depends_on,
+        links,
+        human_input,
+    };
+    let value = serde_json::to_value(payload).ok()?;
+
+    Some(escaped_json(&value))
 }
 
 /// Returns `text` with every line break replaced by `line_break`, tabs by

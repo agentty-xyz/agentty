@@ -9,7 +9,9 @@
 
 use std::fmt;
 
-use ag_contracts::TaskMilestone;
+use ag_contracts::{
+    TaskContext, TaskContextDependency, TaskContextHumanInput, TaskContextLink, TaskMilestone,
+};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
@@ -60,6 +62,8 @@ pub struct PlatformTaskRow {
     pub session_id: String,
     /// Where the task stands.
     pub state: PlatformTaskState,
+    /// Full Sync context for the held task, when available.
+    pub task_context: Option<TaskContext>,
     /// Task number within its project, once the platform named one.
     pub task_number: Option<u64>,
     /// Project of the task, once the platform named one.
@@ -113,6 +117,8 @@ pub struct PlatformTaskName<'a> {
     pub number: u64,
     /// Project of the task.
     pub project: &'a str,
+    /// Full Sync context for the task, when provided.
+    pub task_context: Option<&'a TaskContext>,
     /// Task title.
     pub title: &'a str,
     /// Task page on the platform, when it is one of the platform's pages.
@@ -358,6 +364,7 @@ struct StoredPlatformTask {
     platform_url: String,
     session_id: String,
     state: PlatformTaskState,
+    task_context_json: Option<String>,
     task_number: Option<i64>,
     task_project: Option<String>,
     task_title: Option<String>,
@@ -396,6 +403,10 @@ impl From<StoredPlatformTask> for PlatformTaskRow {
             platform_url: stored.platform_url,
             session_id: stored.session_id,
             state: stored.state,
+            task_context: stored
+                .task_context_json
+                .as_deref()
+                .and_then(decode_task_context),
             task_number: stored.task_number.and_then(|number| number.try_into().ok()),
             task_project: stored.task_project,
             task_title: stored.task_title,
@@ -431,6 +442,137 @@ fn stored_number(number: u64) -> i64 {
     i64::try_from(number).unwrap_or(i64::MAX)
 }
 
+/// Encodes `context` as compact JSON for `task_context_json`.
+fn encode_task_context(context: &TaskContext) -> String {
+    let dependencies: Vec<serde_json::Value> = context
+        .depends_on
+        .iter()
+        .map(|dep| {
+            serde_json::json!({
+                "number": dep.number,
+                "state": dep.state,
+                "title": dep.title,
+            })
+        })
+        .collect();
+    let links: Vec<serde_json::Value> = context
+        .links
+        .iter()
+        .map(|link| {
+            serde_json::json!({
+                "label": link.label,
+                "target": link.target,
+            })
+        })
+        .collect();
+    let human_input = context.human_input.as_ref().map(|input| {
+        serde_json::json!({
+            "recorded_at_ms": input.recorded_at_ms,
+            "recorded_by": input.recorded_by,
+            "text": input.text,
+        })
+    });
+
+    serde_json::json!({
+        "acceptance_criteria": context.acceptance_criteria,
+        "brief": context.brief,
+        "depends_on": dependencies,
+        "human_input": human_input,
+        "links": links,
+    })
+    .to_string()
+}
+
+/// Decodes a stored `task_context_json` column, returning `None` if malformed.
+fn decode_task_context(raw: &str) -> Option<TaskContext> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let object = value.as_object()?;
+    let brief = object
+        .get("brief")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let acceptance_criteria = object
+        .get("acceptance_criteria")
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect()
+        });
+    let depends_on = object
+        .get("depends_on")
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let dep = item.as_object()?;
+                    Some(TaskContextDependency {
+                        number: dep.get("number").and_then(serde_json::Value::as_u64)?,
+                        state: dep
+                            .get("state")
+                            .and_then(serde_json::Value::as_str)?
+                            .to_string(),
+                        title: dep
+                            .get("title")
+                            .and_then(serde_json::Value::as_str)?
+                            .to_string(),
+                    })
+                })
+                .collect()
+        });
+    let links = object
+        .get("links")
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let link = item.as_object()?;
+                    Some(TaskContextLink {
+                        label: link
+                            .get("label")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string),
+                        target: link
+                            .get("target")
+                            .and_then(serde_json::Value::as_str)?
+                            .to_string(),
+                    })
+                })
+                .collect()
+        });
+    let human_input = object
+        .get("human_input")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|input| {
+            Some(TaskContextHumanInput {
+                recorded_at_ms: input
+                    .get("recorded_at_ms")
+                    .and_then(serde_json::Value::as_u64)?,
+                recorded_by: input
+                    .get("recorded_by")
+                    .and_then(serde_json::Value::as_str)?
+                    .to_string(),
+                text: input
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)?
+                    .to_string(),
+            })
+        });
+
+    Some(TaskContext {
+        acceptance_criteria,
+        brief,
+        depends_on,
+        human_input,
+        links,
+    })
+}
+
 #[async_trait]
 impl PlatformTaskRepository for SqlitePlatformTaskRepository {
     async fn begin_platform_task(&self, task: NewPlatformTask<'_>) -> Result<bool, DbError> {
@@ -461,7 +603,7 @@ ON CONFLICT(session_id) DO NOTHING
 SELECT session_id AS "session_id!: String", state AS "state: PlatformTaskState", platform_url,
        title, brief, not_duplicates, pending_prompt, task_project, task_number, task_title,
        task_url, claim_id, holder_session, holder_last_active_at, milestone_number,
-       milestone_title, milestone_goal
+       milestone_title, milestone_goal, task_context_json
 FROM session_platform_task
 WHERE session_id = ?
 "#,
@@ -484,7 +626,7 @@ SELECT task.session_id AS "session_id!: String", task.state AS "state: PlatformT
        task.platform_url, task.title, task.brief, task.not_duplicates, task.pending_prompt,
        task.task_project, task.task_number, task.task_title, task.task_url, task.claim_id,
        task.holder_session, task.holder_last_active_at, task.milestone_number,
-       task.milestone_title, task.milestone_goal
+       task.milestone_title, task.milestone_goal, task.task_context_json
 FROM session_platform_task AS task
 JOIN session ON session.id = task.session_id
 WHERE session.project_id = ? AND task.state != 'resolved' AND session.status = 'Draft'
@@ -563,7 +705,7 @@ UPDATE session_platform_task
 SET state = 'checking', platform_url = ?, not_duplicates = ?, task_project = NULL,
     task_number = NULL, task_title = NULL, task_url = NULL, holder_session = NULL,
     holder_last_active_at = NULL, milestone_number = NULL, milestone_title = NULL,
-    milestone_goal = NULL
+    milestone_goal = NULL, task_context_json = NULL
 WHERE session_id = ? AND state IN ('conflict', 'interrupted')
 ",
             platform_url,
@@ -584,12 +726,16 @@ WHERE session_id = ? AND state IN ('conflict', 'interrupted')
     ) -> Result<bool, DbError> {
         let number = stored_number(task.number);
         let milestone = StoredMilestone::from_name(&task);
+        let task_context_json = task
+            .task_context
+            .filter(|context| !context.is_empty())
+            .map(encode_task_context);
         let result = sqlx::query!(
             r"
 UPDATE session_platform_task
 SET state = 'resolved', task_project = ?, task_number = ?, task_title = ?, task_url = ?,
     claim_id = ?, holder_session = NULL, holder_last_active_at = NULL, milestone_number = ?,
-    milestone_title = ?, milestone_goal = ?
+    milestone_title = ?, milestone_goal = ?, task_context_json = ?
 WHERE session_id = ? AND state = 'checking'
 ",
             task.project,
@@ -600,6 +746,7 @@ WHERE session_id = ? AND state = 'checking'
             milestone.number,
             milestone.title,
             milestone.goal,
+            task_context_json,
             session_id
         )
         .execute(&self.pool)
@@ -622,7 +769,7 @@ WHERE session_id = ? AND state = 'checking'
 UPDATE session_platform_task
 SET state = 'conflict', task_project = ?, task_number = ?, task_title = ?, task_url = ?,
     holder_session = ?, holder_last_active_at = ?, milestone_number = ?, milestone_title = ?,
-    milestone_goal = ?
+    milestone_goal = ?, task_context_json = NULL
 WHERE session_id = ? AND state = 'checking'
 ",
             task.project,
@@ -648,7 +795,8 @@ WHERE session_id = ? AND state = 'checking'
         let result = sqlx::query!(
             r"
 UPDATE session_platform_task
-SET state = 'resolved', milestone_number = NULL, milestone_title = NULL, milestone_goal = NULL
+SET state = 'resolved', milestone_number = NULL, milestone_title = NULL, milestone_goal = NULL,
+    task_context_json = NULL
 WHERE session_id = ? AND state != 'resolved'
 ",
             session_id

@@ -83,6 +83,7 @@ pub(crate) mod spawn;
 mod startup;
 mod sync;
 pub(crate) mod sync_project;
+pub(crate) mod sync_queue;
 pub(crate) mod tab;
 pub(crate) mod task;
 pub(crate) mod trajectory;

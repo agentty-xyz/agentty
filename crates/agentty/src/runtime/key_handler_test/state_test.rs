@@ -455,6 +455,22 @@ fn selector_dispatch_cases() -> Vec<DispatchCase> {
             KeyCode::Esc,
             |mode| matches!(mode, AppMode::List),
         ),
+        (
+            AppMode::SyncQueuePicker {
+                picker: Box::new(
+                    crate::presentation::sync_queue_picker::SyncQueuePicker::loading(
+                        1,
+                        1,
+                        "agentty".to_string(),
+                        "agentty".to_string(),
+                        None,
+                        false,
+                    ),
+                ),
+            },
+            KeyCode::Esc,
+            |mode| matches!(mode, AppMode::List),
+        ),
     ]
 }
 

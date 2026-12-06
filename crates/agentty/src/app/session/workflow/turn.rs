@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, HostCacheSharing, LiveTranscript,
-    SandboxEscapes, TaskMilestone, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
-    UsagePurpose,
+    SandboxEscapes, TaskContext, TaskMilestone, TurnContinuation, TurnEvent, TurnRequest,
+    TurnResult, UsagePurpose,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::ResolvedEnv;
@@ -416,6 +416,7 @@ struct ResolvedTurnSettings {
     reasoning_level: ReasoningLevel,
     response_style: ResponseStyle,
     speed_mode: SpeedMode,
+    task_context: Option<TaskContext>,
     task_milestone: Option<TaskMilestone>,
 }
 
@@ -436,8 +437,8 @@ impl ResolvedTurnContext {
         let speed_mode = load_session_speed_mode(&context.db, &context.session_id).await;
         let host_caches =
             SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id).await;
-        let task_milestone =
-            platform_sync::load_task_milestone(&context.db, &context.session_id).await;
+        let (task_milestone, task_context) =
+            platform_sync::load_task_context(&context.db, &context.session_id).await;
         let continuation = load_turn_continuation(context, replay_transcript).await;
         let agent_profile = AgentDefinitionPrompt::cleared(
             continuation.persisted_instruction_conversation_id()
@@ -453,6 +454,7 @@ impl ResolvedTurnContext {
                 reasoning_level,
                 response_style,
                 speed_mode,
+                task_context,
                 task_milestone,
             },
         }
@@ -515,6 +517,7 @@ async fn prepare_turn_request(
                     response_style: settings.response_style,
                     sandbox_escapes,
                     speed_mode: settings.speed_mode,
+                    task_context: settings.task_context,
                     task_milestone: settings.task_milestone,
                     tool_environment: ag_contracts::ToolEnvironment::default(),
                 },

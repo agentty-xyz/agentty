@@ -13,7 +13,9 @@
 use std::fmt;
 use std::time::Duration;
 
-use ag_contracts::TaskMilestone;
+use ag_contracts::{
+    TaskContext, TaskContextDependency, TaskContextHumanInput, TaskContextLink, TaskMilestone,
+};
 use async_trait::async_trait;
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
@@ -50,6 +52,12 @@ const INSTANCE_ID_CHARS: usize = 64;
 const MAX_SYNC_PROJECT_CHARS: usize = 100;
 /// Longest Sync project repository shown, in characters.
 const MAX_SYNC_REPOSITORY_CHARS: usize = 200;
+/// Longest Sync human-input prompt shown in queue items, in characters.
+const MAX_SYNC_WHAT_CHARS: usize = 200;
+/// Longest Sync blocked reason kept in queue items, in characters.
+const MAX_SYNC_REASON_CHARS: usize = 300;
+/// Longest Sync queue kind or dependency state label, in characters.
+const MAX_SYNC_LABEL_CHARS: usize = 40;
 /// Longest Sync claim accepted, in characters.
 const MAX_SYNC_CLAIM_CHARS: usize = 256;
 /// Longest Sync task page kept, in characters.
@@ -130,6 +138,21 @@ pub trait PlatformClient: Send + Sync {
     /// Sync to the account, and [`SyncError::Failed`] otherwise, including
     /// for an answer Agentty does not understand.
     async fn list_sync_projects(&self, token: &AccessToken) -> Result<SyncProjects, SyncError>;
+
+    /// Reads the ready, in-progress, blocked, and owner-queue work items for
+    /// `project`, optionally filtered to `repository`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::ProjectUnavailable`] when the account has no such
+    /// project, [`SyncError::SyncDisabled`] when the platform does not offer
+    /// Sync to the account, and [`SyncError::Failed`] otherwise, including
+    /// for invalid `project` or `repository` values, which are never sent.
+    async fn sync_queue(
+        &self,
+        token: &AccessToken,
+        project: &str,
+        repository: Option<String>,
+    ) -> Result<SyncQueue, SyncError>;
 
     /// Asks the platform's Sync whether `work` exists in the project it
     /// names, and takes the task for the session when no other session
@@ -317,6 +340,8 @@ pub struct SyncWork {
     pub repository: String,
     /// Label of the session for the account's other sessions.
     pub session: String,
+    /// Explicit open non-checkpoint task number to claim directly.
+    pub task_number: Option<u64>,
     /// Task the session takes over from the session holding it.
     pub takeover: Option<u64>,
     /// The message's first line that is not blank, cut to
@@ -328,12 +353,146 @@ impl SyncWork {
     /// Returns whether every field fits the platform contract; anything
     /// else is never sent.
     fn is_valid(&self) -> bool {
-        is_sync_project(&self.project)
+        let base_valid = is_sync_project(&self.project)
             && platform_sync::is_sync_repository(&self.repository)
-            && (1..=platform_sync::MAX_TITLE_CHARS).contains(&self.title.chars().count())
             && self.brief.chars().count() <= platform_sync::MAX_BRIEF_CHARS
-            && (1..=platform_sync::MAX_SESSION_CHARS).contains(&self.session.chars().count())
+            && (1..=platform_sync::MAX_SESSION_CHARS).contains(&self.session.chars().count());
+        if !base_valid {
+            return false;
+        }
+        if let Some(task_number) = self.task_number {
+            return task_number > 0
+                && self.takeover.is_none()
+                && self.not_duplicates.is_empty()
+                && self.title.chars().count() <= platform_sync::MAX_TITLE_CHARS;
+        }
+
+        (1..=platform_sync::MAX_TITLE_CHARS).contains(&self.title.chars().count())
     }
+}
+
+/// A project's work queue grouped by readiness, filtered optionally by
+/// repository.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SyncQueue {
+    /// Open unclaimed or held tasks that carry an explicit block or broken
+    /// dependencies, ordered by rank.
+    pub blocked: Vec<SyncQueueBlockedItem>,
+    /// Held tasks currently in progress.
+    pub in_progress: Vec<SyncQueueInProgressItem>,
+    /// Blocked entries left out once the response budget was reached.
+    pub more_blocked: u64,
+    /// In-progress entries left out once the response budget was reached.
+    pub more_in_progress: u64,
+    /// Owner-queue entries left out once the response budget was reached.
+    pub more_owner_queue: u64,
+    /// Ready entries left out once the response budget was reached.
+    pub more_ready: u64,
+    /// Tasks waiting on a person's input in Sync's rank order.
+    pub owner_queue: Vec<SyncQueueOwnerItem>,
+    /// Key of the Sync project.
+    pub project: String,
+    /// Ready unclaimed non-checkpoint tasks ordered by milestone rank and
+    /// number.
+    pub ready: Vec<SyncQueueReadyItem>,
+}
+
+/// Milestone reference attached to a Sync queue item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncQueueMilestone {
+    /// Milestone number within its project.
+    pub number: u64,
+    /// Milestone title fit for the terminal.
+    pub title: String,
+}
+
+/// Pre-start or mid-work required human-input gate attached to a ready task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncHumanInputGate {
+    /// Short summary of what input the owner must provide.
+    pub what: String,
+    /// Gate timing (`before_start` or `mid_work`).
+    pub when: String,
+}
+
+/// One ready unclaimed task on a project's Sync queue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncQueueReadyItem {
+    /// Pending required gate when one applies to this task.
+    pub human_input_required: Option<SyncHumanInputGate>,
+    /// Task kind (`task` or `bug`).
+    pub kind: String,
+    /// Milestone the task belongs to.
+    pub milestone: SyncQueueMilestone,
+    /// Task number within its project.
+    pub number: u64,
+    /// Repository the task names, when set.
+    pub repository: Option<String>,
+    /// Task title fit for the terminal.
+    pub title: String,
+    /// Task web page URL on this platform, when valid.
+    pub url: Option<String>,
+}
+
+/// One held task currently in progress on a project's Sync queue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncQueueInProgressItem {
+    /// Holder session metadata.
+    pub holder: SyncHolder,
+    /// Milestone the task belongs to.
+    pub milestone: SyncQueueMilestone,
+    /// Task number within its project.
+    pub number: u64,
+    /// Repository the task names, when set.
+    pub repository: Option<String>,
+    /// Whether Sync considers the claim stale.
+    pub stale: bool,
+    /// Task title fit for the terminal.
+    pub title: String,
+    /// Task web page URL on this platform, when valid.
+    pub url: Option<String>,
+}
+
+/// One blocked task on a project's Sync queue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncQueueBlockedItem {
+    /// Canceled prerequisite task numbers breaking this task.
+    pub broken: Vec<u64>,
+    /// Milestone the task belongs to.
+    pub milestone: SyncQueueMilestone,
+    /// Task number within its project.
+    pub number: u64,
+    /// Explicit block reason, when set.
+    pub reason: Option<String>,
+    /// Repository the task names, when set.
+    pub repository: Option<String>,
+    /// Task title fit for the terminal.
+    pub title: String,
+    /// Task web page URL on this platform, when valid.
+    pub url: Option<String>,
+}
+
+/// One owner-queue item on a project's Sync queue.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncQueueOwnerItem {
+    /// Open tasks blocked downstream by this task, when known.
+    pub holds_up: Option<u64>,
+    /// Forecast human-input level.
+    pub level: String,
+    /// Milestone the task belongs to.
+    pub milestone: SyncQueueMilestone,
+    /// Task number within its project.
+    pub number: u64,
+    /// Repository the task names, when set.
+    pub repository: Option<String>,
+    /// Task title fit for the terminal.
+    pub title: String,
+    /// Task web page URL on this platform, when valid.
+    pub url: Option<String>,
+    /// Prompt or question for the owner, when set.
+    pub what: Option<String>,
+    /// When the input is needed (`before_start`, `mid_work`, `at_landing`).
+    pub when: Option<String>,
 }
 
 /// The Sync projects an account can choose from.
@@ -360,6 +519,8 @@ pub struct SyncProject {
 /// A Sync task, as an answer names it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SyncTask {
+    /// Full bounded Sync context for the task, when provided by the platform.
+    pub context: Option<TaskContext>,
     /// Milestone the task belongs to, when the answer named one within the
     /// contract: its title fit for the terminal, its goal as sent.
     pub milestone: Option<TaskMilestone>,
@@ -467,6 +628,15 @@ pub enum SyncError {
         /// one.
         message: Option<String>,
     },
+    /// The task needs a person's input before a session can claim or finish it.
+    #[error("{}", human_input_required_text(message.as_deref(), task))]
+    HumanInputRequired {
+        /// The platform's question or explanation, fit for the terminal, when
+        /// sent.
+        message: Option<String>,
+        /// The gated task named in the refusal.
+        task: Box<SyncTask>,
+    },
     /// Any other failure, a timeout included.
     #[error("{0}")]
     Failed(PlatformError),
@@ -551,6 +721,20 @@ fn milestone_required_text(message: Option<&str>) -> &str {
     message.unwrap_or(
         "No open milestone of the platform's Sync fits this work. Create one for the new \
          initiative, then start again.",
+    )
+}
+
+/// Returns the text of [`SyncError::HumanInputRequired`]: the platform's
+/// `message`, or a plain statement naming the gated task when none was sent.
+fn human_input_required_text(message: Option<&str>, task: &SyncTask) -> String {
+    message.map_or_else(
+        || {
+            format!(
+                "Task #{} requires a person's input before it can start.",
+                task.number
+            )
+        },
+        str::to_string,
     )
 }
 
@@ -728,6 +912,34 @@ impl PlatformClient for HttpPlatformClient {
         Ok(answer.validate())
     }
 
+    async fn sync_queue(
+        &self,
+        token: &AccessToken,
+        project: &str,
+        repository: Option<String>,
+    ) -> Result<SyncQueue, SyncError> {
+        if !is_sync_project(project)
+            || repository
+                .as_deref()
+                .is_some_and(|repo| !platform_sync::is_sync_repository(repo))
+        {
+            return Err(SyncError::Failed(PlatformError::InvalidRequest));
+        }
+        let path = match repository.as_deref() {
+            Some(repo) => format!(
+                "/api/v1/sync/projects/{project}/queue?repository={}",
+                encode_repo_query(repo)
+            ),
+            None => format!("/api/v1/sync/projects/{project}/queue"),
+        };
+        let request = self.authorized(Method::GET, &path, token);
+        let body = self.send_sync(request).await?;
+        let answer: SyncQueueBody =
+            serde_json::from_slice(&body).map_err(|_| invalid_sync_response())?;
+
+        answer.validate(&self.base_url)
+    }
+
     async fn start_sync_work(
         &self,
         token: &AccessToken,
@@ -736,22 +948,35 @@ impl PlatformClient for HttpPlatformClient {
         if !work.is_valid() {
             return Err(SyncError::Failed(PlatformError::InvalidRequest));
         }
-        let mut body = serde_json::json!({
-            "brief": work.brief,
-            "project": work.project,
-            "repository": work.repository,
-            "session": work.session,
-            "title": work.title,
-        });
-        if let Some(takeover) = work.takeover {
-            body["takeover"] = serde_json::json!(takeover);
-        }
-        if !work.not_duplicates.is_empty() {
-            body["not_duplicates"] = serde_json::json!(work.not_duplicates);
+        let mut body = serde_json::Map::from_iter([
+            ("project".to_string(), serde_json::json!(work.project)),
+            ("repository".to_string(), serde_json::json!(work.repository)),
+            ("session".to_string(), serde_json::json!(work.session)),
+        ]);
+        if let Some(task_number) = work.task_number {
+            body.insert("task_number".to_string(), serde_json::json!(task_number));
+            if !work.title.is_empty() {
+                body.insert("title".to_string(), serde_json::json!(work.title));
+            }
+            if !work.brief.is_empty() {
+                body.insert("brief".to_string(), serde_json::json!(work.brief));
+            }
+        } else {
+            body.insert("brief".to_string(), serde_json::json!(work.brief));
+            body.insert("title".to_string(), serde_json::json!(work.title));
+            if let Some(takeover) = work.takeover {
+                body.insert("takeover".to_string(), serde_json::json!(takeover));
+            }
+            if !work.not_duplicates.is_empty() {
+                body.insert(
+                    "not_duplicates".to_string(),
+                    serde_json::json!(work.not_duplicates),
+                );
+            }
         }
         let request = self
             .authorized(Method::POST, "/api/v1/sync/work", token)
-            .json(&body);
+            .json(&serde_json::Value::Object(body));
         let body = self.send_sync(request).await?;
         let answer: SyncStartBody =
             serde_json::from_slice(&body).map_err(|_| invalid_sync_response())?;
@@ -812,6 +1037,21 @@ impl PlatformClient for HttpPlatformClient {
     }
 }
 
+/// Percent-encodes the `:` and `/` delimiters inside a validated repository
+/// path for the `repository` query parameter.
+fn encode_repo_query(repository: &str) -> String {
+    let mut encoded = String::with_capacity(repository.len());
+    for byte in repository.bytes() {
+        match byte {
+            b'/' => encoded.push_str("%2F"),
+            b':' => encoded.push_str("%3A"),
+            _ => encoded.push(char::from(byte)),
+        }
+    }
+
+    encoded
+}
+
 /// Returns the API path of `route` for `task`. A project an answer named
 /// could change the path a token is sent to unless it is a plain name, so
 /// anything else is refused before any request.
@@ -870,6 +1110,19 @@ fn sync_error_for(
         }
         (StatusCode::CONFLICT, "claim_lost") => SyncError::ClaimLost,
         (StatusCode::CONFLICT, "task_closed") => SyncError::TaskClosed,
+        (StatusCode::CONFLICT, "human_input_required") => {
+            let Some(task) = answer.task else {
+                return invalid_sync_response();
+            };
+            let Ok(task) = task.validate(base_url) else {
+                return invalid_sync_response();
+            };
+
+            SyncError::HumanInputRequired {
+                message: answer.message.as_deref().and_then(sync_message_text),
+                task: Box::new(task),
+            }
+        }
         (StatusCode::CONFLICT, "milestone_required") => SyncError::MilestoneRequired {
             message: answer.message.as_deref().and_then(sync_message_text),
         },
@@ -1240,6 +1493,16 @@ impl SyncStartBody {
 /// The `task` object of Sync answers.
 #[derive(Deserialize)]
 struct SyncTaskField {
+    #[serde(default)]
+    acceptance_criteria: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    brief: Option<String>,
+    #[serde(default)]
+    depends_on: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    human_input: Option<serde_json::Value>,
+    #[serde(default)]
+    links: Option<Vec<serde_json::Value>>,
     /// Read on its own, so a milestone Agentty cannot use leaves the task
     /// without one rather than failing the answer.
     #[serde(default)]
@@ -1254,18 +1517,14 @@ struct SyncTaskField {
 impl SyncTaskField {
     /// Checks that the project is safe in a request path and the title fit
     /// for the terminal, keeps the page only when it is one of the
-    /// platform's own, and keeps the milestone only when it fits the
-    /// contract.
+    /// platform's own, and keeps the milestone and context only when they fit
+    /// the contract.
     fn validate(self, base_url: &str) -> Result<SyncTask, SyncError> {
         let title = display_text(&self.title, platform_sync::MAX_TITLE_CHARS);
         let (true, Some(title)) = (is_sync_project(&self.project) && self.number > 0, title) else {
             return Err(invalid_sync_response());
         };
-        let url = self
-            .url
-            .filter(|url| url.chars().count() <= MAX_SYNC_URL_CHARS)
-            .and_then(|url| parse_page_url(&url).ok())
-            .filter(|url| url.starts_with(&format!("{base_url}/")));
+        let url = validate_task_url(self.url, base_url);
         let milestone = self.milestone.and_then(|milestone| {
             let milestone = sync_milestone(milestone);
             if milestone.is_none() {
@@ -1278,8 +1537,16 @@ impl SyncTaskField {
 
             milestone
         });
+        let context = parse_task_context(
+            self.brief.as_deref(),
+            self.acceptance_criteria,
+            self.depends_on,
+            self.links,
+            self.human_input,
+        );
 
         Ok(SyncTask {
+            context,
             milestone,
             number: self.number,
             project: self.project,
@@ -1287,6 +1554,388 @@ impl SyncTaskField {
             url,
         })
     }
+}
+
+/// Keeps `url` only when it is a valid page URL under `base_url`.
+fn validate_task_url(url: Option<String>, base_url: &str) -> Option<String> {
+    url.filter(|url| url.chars().count() <= MAX_SYNC_URL_CHARS)
+        .and_then(|url| parse_page_url(&url).ok())
+        .filter(|url| url.starts_with(&format!("{base_url}/")))
+}
+
+/// Normalizes multi-line untrusted text from Sync answers to `\n`, drops
+/// control and invisible formatting characters, and caps to `max_chars`.
+fn clean_multiline_text(text: &str, max_chars: usize) -> String {
+    let normalized = text.replace("\r\n", "\n");
+    let cleaned: String = normalized
+        .chars()
+        .filter_map(|character| match character {
+            '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+            '\t' => Some(' '),
+            character if character.is_control() || is_invisible_format(character) => None,
+            character => Some(character),
+        })
+        .collect();
+
+    cleaned
+        .trim()
+        .chars()
+        .take(max_chars)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+/// Builds a bounded cleaned [`TaskContext`] when any context field was sent.
+fn parse_task_context(
+    brief: Option<&str>,
+    acceptance_criteria: Option<Vec<serde_json::Value>>,
+    depends_on: Option<Vec<serde_json::Value>>,
+    links: Option<Vec<serde_json::Value>>,
+    human_input: Option<serde_json::Value>,
+) -> Option<TaskContext> {
+    if brief.is_none()
+        && acceptance_criteria.is_none()
+        && depends_on.is_none()
+        && links.is_none()
+        && human_input.is_none()
+    {
+        return None;
+    }
+
+    let brief = brief.map_or_default(|raw| clean_multiline_text(raw, TaskContext::MAX_BRIEF_CHARS));
+    let acceptance_criteria = acceptance_criteria
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|value| {
+            value
+                .as_str()
+                .and_then(|raw| display_text(raw, TaskContext::MAX_ACCEPTANCE_CRITERION_CHARS))
+        })
+        .take(TaskContext::MAX_ACCEPTANCE_CRITERIA)
+        .collect();
+    let depends_on = depends_on
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let dep: SyncContextDepField = serde_json::from_value(entry).ok()?;
+            if dep.number == 0 {
+                return None;
+            }
+            Some(TaskContextDependency {
+                number: dep.number,
+                state: display_text(&dep.state, MAX_SYNC_LABEL_CHARS)?,
+                title: display_text(&dep.title, TaskContext::MAX_TITLE_CHARS)?,
+            })
+        })
+        .take(TaskContext::MAX_DEPENDS_ON)
+        .collect();
+    let links = links
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| {
+            let link: SyncContextLinkField = serde_json::from_value(entry).ok()?;
+            Some(TaskContextLink {
+                label: link
+                    .label
+                    .as_deref()
+                    .and_then(|raw| display_text(raw, TaskContext::MAX_LINK_LABEL_CHARS)),
+                target: display_text(&link.target, TaskContext::MAX_LINK_TARGET_CHARS)?,
+            })
+        })
+        .take(TaskContext::MAX_LINKS)
+        .collect();
+    let human_input = human_input.and_then(|entry| {
+        let input: SyncContextHumanInputField = serde_json::from_value(entry).ok()?;
+        let recorded_by = display_text(&input.recorded_by, TaskContext::MAX_LOGIN_CHARS)?;
+        let text = clean_multiline_text(&input.text, TaskContext::MAX_HUMAN_INPUT_TEXT_CHARS);
+
+        Some(TaskContextHumanInput {
+            recorded_at_ms: input.recorded_at_ms,
+            recorded_by,
+            text,
+        })
+    });
+
+    Some(TaskContext {
+        acceptance_criteria,
+        brief,
+        depends_on,
+        human_input,
+        links,
+    })
+}
+
+/// One dependency entry inside a start answer's `task.depends_on`.
+#[derive(Deserialize)]
+struct SyncContextDepField {
+    number: u64,
+    state: String,
+    title: String,
+}
+
+/// One link entry inside a start answer's `task.links`.
+#[derive(Deserialize)]
+struct SyncContextLinkField {
+    #[serde(default)]
+    label: Option<String>,
+    target: String,
+}
+
+/// Recorded owner human input inside a start answer's `task.human_input`.
+#[derive(Deserialize)]
+struct SyncContextHumanInputField {
+    recorded_at_ms: u64,
+    recorded_by: String,
+    text: String,
+}
+
+/// Body of `GET /api/v1/sync/projects/{project}/queue`.
+#[derive(Deserialize)]
+struct SyncQueueBody {
+    #[serde(default)]
+    blocked: Vec<serde_json::Value>,
+    #[serde(default)]
+    in_progress: Vec<serde_json::Value>,
+    more_blocked: u64,
+    more_in_progress: u64,
+    more_owner_queue: u64,
+    more_ready: u64,
+    #[serde(default)]
+    owner_queue: Vec<serde_json::Value>,
+    project: String,
+    #[serde(default)]
+    ready: Vec<serde_json::Value>,
+}
+
+impl SyncQueueBody {
+    /// Validates the queue envelope and filters each list entry by entry.
+    fn validate(self, base_url: &str) -> Result<SyncQueue, SyncError> {
+        if !is_sync_project(&self.project) {
+            return Err(invalid_sync_response());
+        }
+        let (ready, dropped_ready) =
+            parse_queue_list(self.ready, |entry| parse_ready_item(entry, base_url));
+        let (in_progress, dropped_in_progress) = parse_queue_list(self.in_progress, |entry| {
+            parse_in_progress_item(entry, base_url)
+        });
+        let (blocked, dropped_blocked) =
+            parse_queue_list(self.blocked, |entry| parse_blocked_item(entry, base_url));
+        let (owner_queue, dropped_owner) =
+            parse_queue_list(self.owner_queue, |entry| parse_owner_item(entry, base_url));
+
+        Ok(SyncQueue {
+            blocked,
+            in_progress,
+            more_blocked: self.more_blocked.saturating_add(dropped_blocked),
+            more_in_progress: self.more_in_progress.saturating_add(dropped_in_progress),
+            more_owner_queue: self.more_owner_queue.saturating_add(dropped_owner),
+            more_ready: self.more_ready.saturating_add(dropped_ready),
+            owner_queue,
+            project: self.project,
+            ready,
+        })
+    }
+}
+
+/// Parses raw queue JSON items one by one, counting dropped entries.
+fn parse_queue_list<T>(
+    entries: Vec<serde_json::Value>,
+    parse: impl Fn(serde_json::Value) -> Option<T>,
+) -> (Vec<T>, u64) {
+    let total = entries.len();
+    let parsed: Vec<T> = entries.into_iter().filter_map(parse).collect();
+    let dropped = u64::try_from(total.saturating_sub(parsed.len())).unwrap_or(u64::MAX);
+
+    (parsed, dropped)
+}
+
+#[derive(Deserialize)]
+struct SyncQueueMilestoneField {
+    number: u64,
+    title: String,
+}
+
+impl SyncQueueMilestoneField {
+    fn validate(self) -> Option<SyncQueueMilestone> {
+        if self.number == 0 {
+            return None;
+        }
+
+        Some(SyncQueueMilestone {
+            number: self.number,
+            title: display_text(&self.title, TaskMilestone::MAX_TITLE_CHARS)?,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct SyncHumanInputGateField {
+    what: String,
+    when: String,
+}
+
+#[derive(Deserialize)]
+struct SyncQueueReadyField {
+    #[serde(default)]
+    human_input_required: Option<SyncHumanInputGateField>,
+    kind: String,
+    milestone: SyncQueueMilestoneField,
+    number: u64,
+    #[serde(default)]
+    repository: Option<String>,
+    title: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+fn parse_ready_item(entry: serde_json::Value, base_url: &str) -> Option<SyncQueueReadyItem> {
+    let item: SyncQueueReadyField = serde_json::from_value(entry).ok()?;
+    if item.number == 0 {
+        return None;
+    }
+
+    Some(SyncQueueReadyItem {
+        human_input_required: item.human_input_required.and_then(|gate| {
+            Some(SyncHumanInputGate {
+                what: display_text(&gate.what, MAX_SYNC_WHAT_CHARS)?,
+                when: display_text(&gate.when, MAX_SYNC_LABEL_CHARS)?,
+            })
+        }),
+        kind: display_text(&item.kind, MAX_SYNC_LABEL_CHARS)?,
+        milestone: item.milestone.validate()?,
+        number: item.number,
+        repository: item
+            .repository
+            .as_deref()
+            .and_then(|repo| display_text(repo, MAX_SYNC_REPOSITORY_CHARS)),
+        title: display_text(&item.title, platform_sync::MAX_TITLE_CHARS)?,
+        url: validate_task_url(item.url, base_url),
+    })
+}
+
+#[derive(Deserialize)]
+struct SyncQueueInProgressField {
+    holder: SyncHolderField,
+    milestone: SyncQueueMilestoneField,
+    number: u64,
+    #[serde(default)]
+    repository: Option<String>,
+    #[serde(default)]
+    stale: bool,
+    title: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+fn parse_in_progress_item(
+    entry: serde_json::Value,
+    base_url: &str,
+) -> Option<SyncQueueInProgressItem> {
+    let item: SyncQueueInProgressField = serde_json::from_value(entry).ok()?;
+    if item.number == 0 {
+        return None;
+    }
+
+    Some(SyncQueueInProgressItem {
+        holder: SyncHolder {
+            last_activity_at_ms: item.holder.last_activity_at_ms,
+            session: session_label_text(item.holder.session.as_deref()),
+        },
+        milestone: item.milestone.validate()?,
+        number: item.number,
+        repository: item
+            .repository
+            .as_deref()
+            .and_then(|repo| display_text(repo, MAX_SYNC_REPOSITORY_CHARS)),
+        stale: item.stale,
+        title: display_text(&item.title, platform_sync::MAX_TITLE_CHARS)?,
+        url: validate_task_url(item.url, base_url),
+    })
+}
+
+#[derive(Deserialize)]
+struct SyncQueueBlockedField {
+    #[serde(default)]
+    broken: Vec<u64>,
+    milestone: SyncQueueMilestoneField,
+    number: u64,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    repository: Option<String>,
+    title: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+fn parse_blocked_item(entry: serde_json::Value, base_url: &str) -> Option<SyncQueueBlockedItem> {
+    let item: SyncQueueBlockedField = serde_json::from_value(entry).ok()?;
+    if item.number == 0 {
+        return None;
+    }
+
+    Some(SyncQueueBlockedItem {
+        broken: item.broken,
+        milestone: item.milestone.validate()?,
+        number: item.number,
+        reason: item
+            .reason
+            .as_deref()
+            .and_then(|reason| display_text(reason, MAX_SYNC_REASON_CHARS)),
+        repository: item
+            .repository
+            .as_deref()
+            .and_then(|repo| display_text(repo, MAX_SYNC_REPOSITORY_CHARS)),
+        title: display_text(&item.title, platform_sync::MAX_TITLE_CHARS)?,
+        url: validate_task_url(item.url, base_url),
+    })
+}
+
+#[derive(Deserialize)]
+struct SyncQueueOwnerField {
+    #[serde(default)]
+    holds_up: Option<u64>,
+    level: String,
+    milestone: SyncQueueMilestoneField,
+    number: u64,
+    #[serde(default)]
+    repository: Option<String>,
+    title: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    what: Option<String>,
+    #[serde(default)]
+    when: Option<String>,
+}
+
+fn parse_owner_item(entry: serde_json::Value, base_url: &str) -> Option<SyncQueueOwnerItem> {
+    let item: SyncQueueOwnerField = serde_json::from_value(entry).ok()?;
+    if item.number == 0 {
+        return None;
+    }
+
+    Some(SyncQueueOwnerItem {
+        holds_up: item.holds_up,
+        level: display_text(&item.level, MAX_SYNC_LABEL_CHARS)?,
+        milestone: item.milestone.validate()?,
+        number: item.number,
+        repository: item
+            .repository
+            .as_deref()
+            .and_then(|repo| display_text(repo, MAX_SYNC_REPOSITORY_CHARS)),
+        title: display_text(&item.title, platform_sync::MAX_TITLE_CHARS)?,
+        url: validate_task_url(item.url, base_url),
+        what: item
+            .what
+            .as_deref()
+            .and_then(|what| display_text(what, MAX_SYNC_WHAT_CHARS)),
+        when: item
+            .when
+            .as_deref()
+            .and_then(|when| display_text(when, MAX_SYNC_LABEL_CHARS)),
+    })
 }
 
 /// The `milestone` object of a Sync task.

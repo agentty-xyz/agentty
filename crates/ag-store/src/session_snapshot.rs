@@ -92,18 +92,20 @@ ORDER BY position, id
         .db_context(FORK_SESSION_SNAPSHOT)?;
 
         // A fork continues the work of its source's task without taking a
-        // task or claim of its own, so it keeps only the task's milestone.
+        // task or claim of its own, so it keeps only the task's milestone and
+        // context.
         sqlx::query!(
             r"
 INSERT INTO session_platform_task (
     session_id, state, platform_url, title, brief, milestone_number, milestone_title,
-    milestone_goal
+    milestone_goal, task_context_json
 )
 SELECT ?, 'resolved', platform_url, title, brief, milestone_number, milestone_title,
-       milestone_goal
+       milestone_goal, task_context_json
 FROM session_platform_task
-WHERE session_id = ? AND state = 'resolved' AND milestone_number IS NOT NULL
-      AND milestone_title IS NOT NULL
+WHERE session_id = ? AND state = 'resolved'
+      AND ((milestone_number IS NOT NULL AND milestone_title IS NOT NULL)
+           OR task_context_json IS NOT NULL)
 ",
             new_session_id,
             source_session_id,

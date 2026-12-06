@@ -1241,6 +1241,7 @@ fn turn_request(folder: &Path, main_checkout: Option<&Path>, prompt: &str) -> Tu
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         orchestrator_brief: None,
+        task_context: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

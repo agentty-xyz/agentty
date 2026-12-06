@@ -102,6 +102,7 @@ fn request() -> TurnRequest {
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
         orchestrator_brief: None,
+        task_context: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

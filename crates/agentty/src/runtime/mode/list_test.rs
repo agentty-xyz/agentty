@@ -2192,3 +2192,16 @@ async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices(
     assert_eq!(app.remote_control.view().selected_device_index, 0);
     assert_eq!(app.platform.view().state, PlatformState::Requesting);
 }
+
+#[tokio::test]
+async fn test_handle_sessions_t_opens_sync_queue_picker_or_requirement_popup() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app.tabs.set(Tab::Sessions);
+
+    // Act
+    press(&mut app, KeyCode::Char('t')).await;
+
+    // Assert
+    assert!(matches!(app.mode, AppMode::SyncBlockedPopup { .. }));
+}
