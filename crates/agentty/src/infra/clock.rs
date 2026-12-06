@@ -36,7 +36,7 @@ const CLOCK_ADVANCE_FILE_ENV_VAR: &str = "AGENTTY_CLOCK_ADVANCE_FILE";
 
 /// Provides monotonic and system-time values used by runtime and persistence
 /// adapters.
-pub(crate) trait Clock: Send + Sync {
+pub trait Clock: Send + Sync {
     /// Returns the UTC offset associated with one Unix timestamp.
     ///
     /// Test clocks default to UTC. Production clocks override this method to

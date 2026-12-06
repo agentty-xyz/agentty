@@ -37,6 +37,9 @@ pub(crate) mod remote_control;
 pub(crate) mod resource;
 /// Total provider-call deadline for focused reviews.
 pub(crate) mod review_deadline;
+/// Session-scoped loopback Sync MCP proxy with credential isolation and claim
+/// coordination.
+pub mod sync_mcp_proxy;
 /// Terminal clipboard boundary for copying text with OSC 52.
 pub(crate) mod terminal_clipboard;
 /// Tmux process boundary used by app orchestration.

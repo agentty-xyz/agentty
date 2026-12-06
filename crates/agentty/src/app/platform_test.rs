@@ -1237,6 +1237,14 @@ impl PlatformClient for RacingPlatform {
     ) -> Result<(), SyncError> {
         Err(SyncError::SyncDisabled)
     }
+
+    async fn mint_sync_mcp_token(
+        &self,
+        _token: &AccessToken,
+        _project: &str,
+    ) -> Result<crate::infra::platform::SyncMcpGrant, SyncError> {
+        Err(SyncError::SyncDisabled)
+    }
 }
 
 #[tokio::test]

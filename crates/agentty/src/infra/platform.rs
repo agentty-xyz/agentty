@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::domain::platform_sync;
-use crate::domain::remote_url::{parse_page_url, parse_relay_url};
+use crate::domain::remote_url::{parse_page_url, parse_platform_url, parse_relay_url};
 
 /// Platform origin used unless `--platform-url` names another.
 pub const DEFAULT_PLATFORM_URL: &str = "https://platform.agentty.xyz";
@@ -209,6 +209,17 @@ pub trait PlatformClient: Send + Sync {
         task: &SyncTaskRef,
         claim_id: &ClaimId,
     ) -> Result<(), SyncError>;
+
+    /// Mints a short-lived Sync MCP token scoped to `project`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Failed`] when the project key is invalid, the
+    /// platform returns an error, or the response omits a valid token or URL.
+    async fn mint_sync_mcp_token(
+        &self,
+        token: &AccessToken,
+        project: &str,
+    ) -> Result<SyncMcpGrant, SyncError>;
 }
 
 /// Bearer token that signs this Agentty in to a platform. Its `Debug` form
@@ -325,6 +336,41 @@ impl fmt::Debug for ClaimId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("ClaimId(<redacted>)")
     }
+}
+
+/// Short-lived project-scoped Sync MCP bearer token. Its `Debug` form hides
+/// the value.
+#[derive(Clone, Eq, PartialEq)]
+pub struct SyncMcpToken(String);
+
+impl SyncMcpToken {
+    /// Wraps an `ags_` token issued by the platform.
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    /// Returns the token for an upstream `Authorization` header.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SyncMcpToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SyncMcpToken(<redacted>)")
+    }
+}
+
+/// Minted Sync MCP endpoint grant returned by `POST
+/// /api/v1/sync/projects/{project}/mcp-token`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SyncMcpGrant {
+    /// Expiration timestamp in Unix milliseconds.
+    pub expires_at_ms: u64,
+    /// Validated Sync MCP Streamable HTTP endpoint URL (`https://` or loopback `http://`).
+    pub mcp_url: String,
+    /// Ephemeral `ags_` bearer token for `mcp_url`.
+    pub token: SyncMcpToken,
 }
 
 /// Work a session's first message describes, as a start request sends it.
@@ -1035,6 +1081,26 @@ impl PlatformClient for HttpPlatformClient {
 
         Ok(())
     }
+
+    async fn mint_sync_mcp_token(
+        &self,
+        token: &AccessToken,
+        project: &str,
+    ) -> Result<SyncMcpGrant, SyncError> {
+        if !is_sync_project(project) {
+            return Err(SyncError::Failed(PlatformError::InvalidRequest));
+        }
+        let request = self.authorized(
+            Method::POST,
+            &format!("/api/v1/sync/projects/{project}/mcp-token"),
+            token,
+        );
+        let body = self.send_sync(request).await?;
+        let answer: SyncMcpGrantBody =
+            serde_json::from_slice(&body).map_err(|_| invalid_sync_response())?;
+
+        answer.validate()
+    }
 }
 
 /// Percent-encodes the `:` and `/` delimiters inside a validated repository
@@ -1688,6 +1754,29 @@ struct SyncContextHumanInputField {
     recorded_at_ms: u64,
     recorded_by: String,
     text: String,
+}
+
+/// Body of `POST /api/v1/sync/projects/{project}/mcp-token`.
+#[derive(Deserialize)]
+struct SyncMcpGrantBody {
+    expires_at_ms: u64,
+    mcp_url: String,
+    token: String,
+}
+
+impl SyncMcpGrantBody {
+    fn validate(self) -> Result<SyncMcpGrant, SyncError> {
+        let mcp_url = parse_platform_url(&self.mcp_url).map_err(|_| invalid_sync_response())?;
+        if !self.token.starts_with("ags_") || self.token.len() <= 4 || self.expires_at_ms == 0 {
+            return Err(invalid_sync_response());
+        }
+
+        Ok(SyncMcpGrant {
+            expires_at_ms: self.expires_at_ms,
+            mcp_url,
+            token: SyncMcpToken::new(self.token),
+        })
+    }
 }
 
 /// Body of `GET /api/v1/sync/projects/{project}/queue`.

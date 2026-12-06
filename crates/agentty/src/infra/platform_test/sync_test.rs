@@ -9,9 +9,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::infra::platform::{
     AccessToken, ClaimId, HttpPlatformClient, PlatformClient, PlatformError, SyncError, SyncHolder,
-    SyncHumanInputGate, SyncProject, SyncProjects, SyncQueue, SyncQueueBlockedItem,
-    SyncQueueInProgressItem, SyncQueueMilestone, SyncQueueOwnerItem, SyncQueueReadyItem, SyncStart,
-    SyncTask, SyncTaskField, SyncTaskRef, SyncWork, SyncWorkInProgress,
+    SyncHumanInputGate, SyncMcpGrant, SyncMcpToken, SyncProject, SyncProjects, SyncQueue,
+    SyncQueueBlockedItem, SyncQueueInProgressItem, SyncQueueMilestone, SyncQueueOwnerItem,
+    SyncQueueReadyItem, SyncStart, SyncTask, SyncTaskField, SyncTaskRef, SyncWork,
+    SyncWorkInProgress,
 };
 
 /// Token the fake platform accepts.
@@ -1452,4 +1453,154 @@ async fn sync_queue_rejects_invalid_responses_and_encodes_colons() {
         .await
         .expect("colon repo queue");
     assert_eq!(empty_queue.project, "agentty");
+}
+
+#[tokio::test]
+async fn mint_sync_mcp_token_accepts_https_and_loopback_urls_and_redacts_secret() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/mcp-token"))
+        .and(header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "mcp_url": "https://sync.agentty.xyz/mcp/agentty/",
+            "token": "ags_ephemeral-secret",
+            "expires_at_ms": 1_800_000_000_000_u64,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+    // Act
+    let grant = client
+        .mint_sync_mcp_token(&token(), "agentty")
+        .await
+        .expect("https grant");
+
+    // Assert
+    assert_eq!(
+        grant,
+        SyncMcpGrant {
+            expires_at_ms: 1_800_000_000_000_u64,
+            mcp_url: "https://sync.agentty.xyz/mcp/agentty".to_string(),
+            token: SyncMcpToken::new("ags_ephemeral-secret".to_string()),
+        }
+    );
+    assert_eq!(grant.token.expose(), "ags_ephemeral-secret");
+    assert_eq!(format!("{:?}", grant.token), "SyncMcpToken(<redacted>)");
+
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/mcp-token"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "mcp_url": "http://127.0.0.1:4100/mcp/agentty",
+            "token": "ags_local-secret",
+            "expires_at_ms": 42_u64,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let loopback_grant = client
+        .mint_sync_mcp_token(&token(), "agentty")
+        .await
+        .expect("loopback grant");
+    assert_eq!(loopback_grant.mcp_url, "http://127.0.0.1:4100/mcp/agentty");
+}
+
+#[tokio::test]
+async fn mint_sync_mcp_token_rejects_bad_project_invalid_responses_and_errors() {
+    // Arrange
+    let server = MockServer::start().await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+
+    // Act & Assert — bad project never dials the server.
+    assert_eq!(
+        client.mint_sync_mcp_token(&token(), "../bad").await,
+        Err(SyncError::Failed(PlatformError::InvalidRequest))
+    );
+
+    for invalid_body in [
+        json!("not-an-object"),
+        json!({
+            "mcp_url": "http://sync.example.com/mcp/agentty",
+            "token": "ags_secret",
+            "expires_at_ms": 100,
+        }),
+        json!({
+            "mcp_url": "ftp://sync.example.com/mcp/agentty",
+            "token": "ags_secret",
+            "expires_at_ms": 100,
+        }),
+        json!({
+            "mcp_url": "https://sync.example.com/mcp/agentty",
+            "token": "agp_wrong-prefix",
+            "expires_at_ms": 100,
+        }),
+        json!({
+            "mcp_url": "https://sync.example.com/mcp/agentty",
+            "token": "ags_",
+            "expires_at_ms": 100,
+        }),
+        json!({
+            "mcp_url": "https://sync.example.com/mcp/agentty",
+            "token": "ags_secret",
+            "expires_at_ms": 0,
+        }),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/projects/agentty/mcp-token"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(invalid_body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.mint_sync_mcp_token(&token(), "agentty").await,
+            Err(SyncError::Failed(PlatformError::InvalidResponse))
+        );
+    }
+
+    for (status, body, expected) in [
+        (
+            401,
+            json!({ "error": "invalid_token" }),
+            SyncError::Failed(PlatformError::InvalidToken),
+        ),
+        (
+            403,
+            json!({ "error": "waitlisted" }),
+            SyncError::Failed(PlatformError::Waitlisted),
+        ),
+        (
+            403,
+            json!({ "error": "sync_disabled" }),
+            SyncError::SyncDisabled,
+        ),
+        (
+            404,
+            json!({ "error": "project_unavailable", "message": "Missing project" }),
+            SyncError::ProjectUnavailable {
+                message: Some("Missing project".to_string()),
+            },
+        ),
+        (
+            503,
+            json!({ "error": "sync_unavailable" }),
+            SyncError::Failed(PlatformError::Rejected {
+                message: None,
+                status: 503,
+            }),
+        ),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/projects/agentty/mcp-token"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client.mint_sync_mcp_token(&token(), "agentty").await,
+            Err(expected)
+        );
+    }
 }

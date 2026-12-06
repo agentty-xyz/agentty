@@ -1,0 +1,714 @@
+//! Loopback Streamable HTTP Sync MCP proxy for agent sessions.
+//!
+//! Each running proxy binds `127.0.0.1:0`, authenticates inbound calls with a
+//! per-session random bearer secret, forwards requests to Sync's MCP URL using
+//! short-lived `ags_` project grants minted through [`PlatformClient`], and
+//! enforces claim coordination against the session's held Sync task without
+//! exposing `agp_` or upstream `ags_` tokens to the agent process.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::Response;
+use axum::routing::post;
+use reqwest::Client;
+use reqwest::header::ACCEPT;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::infra::clock::Clock;
+use crate::infra::db::{AppRepositories, PlatformTaskState};
+use crate::infra::platform::{
+    AccessToken, ClaimId, PlatformClient, SyncError, SyncMcpGrant, SyncMcpToken,
+};
+
+/// Maximum JSON-RPC request body accepted by the loopback `/mcp` endpoint.
+const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Maximum response body buffered from the upstream Sync MCP server (4 MiB).
+const MAX_UPSTREAM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// MCP protocol version header forwarded to Sync's Streamable HTTP server.
+const MCP_PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
+/// Proactive refresh window before a minted `ags_` token expires (5 minutes).
+const REFRESH_LEAD_MS: u64 = 5 * 60 * 1000;
+/// Random bytes used to build the per-session loopback bearer secret.
+const SECRET_BYTES: usize = 32;
+/// Maximum duration waited for a single upstream Sync MCP HTTP call.
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Sync task claim currently held by an Agentty session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldTask {
+    /// Server-issued claim proof required for mutations on this task.
+    pub claim_id: ClaimId,
+    /// Task number within `project`.
+    pub number: u64,
+    /// Project key owning the held task.
+    pub project: String,
+}
+
+/// Errors returned when starting or forwarding through [`SyncMcpProxy`].
+#[derive(Debug, thiserror::Error)]
+pub enum ProxyError {
+    /// Binding the loopback listener failed.
+    #[error("failed to bind loopback Sync MCP proxy listener: {0}")]
+    Bind(#[source] std::io::Error),
+    /// Generating the per-session loopback bearer secret failed.
+    #[error("failed to generate Sync MCP proxy bearer secret")]
+    Entropy,
+    /// Building the upstream HTTP client failed.
+    #[error("failed to build HTTP client for Sync MCP proxy")]
+    HttpClient,
+    /// Minting or refreshing the upstream `ags_` grant failed.
+    #[error("failed to mint Sync MCP token: {0}")]
+    Mint(#[from] SyncError),
+    /// Reaching or reading from the upstream Sync MCP endpoint failed.
+    #[error("failed to reach upstream Sync MCP server: {0}")]
+    Upstream(#[source] reqwest::Error),
+    /// Upstream Sync MCP returned a non-JSON body on a direct JSON call.
+    #[error("upstream Sync MCP server returned an invalid JSON payload: {0}")]
+    UpstreamBody(#[source] serde_json::Error),
+    /// Upstream Sync MCP returned a non-success HTTP status or rejected a
+    /// refreshed grant with `401`.
+    #[error("upstream Sync MCP server rejected the request with status {status}")]
+    UpstreamStatus {
+        /// Upstream HTTP status code.
+        status: u16,
+    },
+    /// Upstream Sync MCP response exceeded the allowed memory bound.
+    #[error("upstream Sync MCP response exceeded size limit")]
+    UpstreamTooLarge,
+}
+
+/// Resolves the Sync task currently claimed by the proxied session, if any.
+#[async_trait]
+pub trait HeldTaskSource: Send + Sync {
+    /// Returns the currently held task, or `None` when the session holds none.
+    async fn held_task(&self) -> Option<HeldTask>;
+}
+
+/// [`HeldTaskSource`] backed by Agentty's `platform_tasks` repository table.
+pub struct StoreHeldTaskSource {
+    platform_url: String,
+    repositories: AppRepositories,
+    session_id: String,
+}
+
+impl StoreHeldTaskSource {
+    /// Creates a store-backed held-task lookup scoped to `session_id` and
+    /// `platform_url`.
+    pub fn new(
+        repositories: AppRepositories,
+        session_id: impl Into<String>,
+        platform_url: impl Into<String>,
+    ) -> Self {
+        Self {
+            platform_url: platform_url.into().trim_end_matches('/').to_string(),
+            repositories,
+            session_id: session_id.into(),
+        }
+    }
+}
+
+#[async_trait]
+impl HeldTaskSource for StoreHeldTaskSource {
+    async fn held_task(&self) -> Option<HeldTask> {
+        let row = self
+            .repositories
+            .platform_tasks()
+            .load_platform_task(&self.session_id)
+            .await
+            .ok()??;
+        if row.platform_url.trim_end_matches('/') != self.platform_url
+            || row.state != PlatformTaskState::Resolved
+        {
+            return None;
+        }
+        let claim_id = row.claim_id?;
+        let number = row.task_number?;
+        let project = row.task_project?;
+
+        Some(HeldTask {
+            claim_id: ClaimId::new(claim_id),
+            number,
+            project,
+        })
+    }
+}
+
+/// Caches a project-scoped [`SyncMcpGrant`] and refreshes it proactively
+/// before expiry.
+pub struct SyncMcpTokenCache {
+    access_token: AccessToken,
+    cached: Mutex<Option<SyncMcpGrant>>,
+    clock: Arc<dyn Clock>,
+    platform: Arc<dyn PlatformClient>,
+    project: String,
+}
+
+impl SyncMcpTokenCache {
+    /// Creates an empty grant cache for `project` backed by `platform` and
+    /// `clock`.
+    pub fn new(
+        platform: Arc<dyn PlatformClient>,
+        access_token: AccessToken,
+        project: impl Into<String>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            access_token,
+            cached: Mutex::new(None),
+            clock,
+            platform,
+            project: project.into(),
+        }
+    }
+
+    /// Returns a fresh [`SyncMcpGrant`], minting a new one when uncached or
+    /// within [`REFRESH_LEAD_MS`] of expiration.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] when minting through [`PlatformClient`] fails.
+    pub async fn grant(&self) -> Result<SyncMcpGrant, SyncError> {
+        let mut guard = self.cached.lock().await;
+        if let Some(existing) = guard.as_ref()
+            && Self::is_fresh(existing, self.now_ms())
+        {
+            return Ok(existing.clone());
+        }
+
+        let fresh = self
+            .platform
+            .mint_sync_mcp_token(&self.access_token, &self.project)
+            .await?;
+        *guard = Some(fresh.clone());
+
+        Ok(fresh)
+    }
+
+    /// Drops any cached grant so the next call forces a fresh mint.
+    pub async fn invalidate(&self) {
+        let mut guard = self.cached.lock().await;
+        *guard = None;
+    }
+
+    /// Drops the cached grant only if it still matches `stale_token`.
+    async fn invalidate_if_matching(&self, stale_token: &SyncMcpToken) {
+        let mut guard = self.cached.lock().await;
+        if let Some(existing) = guard.as_ref()
+            && &existing.token == stale_token
+        {
+            *guard = None;
+        }
+    }
+
+    /// Returns whether `grant` still has more than [`REFRESH_LEAD_MS`] before
+    /// expiring at `now_ms`.
+    fn is_fresh(grant: &SyncMcpGrant, now_ms: u64) -> bool {
+        now_ms.saturating_add(REFRESH_LEAD_MS) < grant.expires_at_ms
+    }
+
+    /// Returns wall-clock Unix milliseconds from the injected [`Clock`].
+    fn now_ms(&self) -> u64 {
+        let elapsed = self
+            .clock
+            .now_system_time()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+
+        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+/// Configuration needed to launch [`SyncMcpProxy`].
+pub struct SyncMcpProxyConfig {
+    /// Platform access token used solely inside Agentty to mint `ags_` tokens.
+    pub access_token: AccessToken,
+    /// Wall-clock source used for token expiration checks.
+    pub clock: Arc<dyn Clock>,
+    /// Lookup for the task claimed by the running session.
+    pub held_tasks: Arc<dyn HeldTaskSource>,
+    /// Platform API client used to mint Sync MCP tokens.
+    pub platform: Arc<dyn PlatformClient>,
+    /// Sync project key that this session's proxy serves.
+    pub project: String,
+}
+
+/// Running loopback Sync MCP proxy server for one session.
+pub struct SyncMcpProxy {
+    bearer: BearerSecret,
+    shutdown: CancellationToken,
+    state: Arc<ProxyState>,
+    url: String,
+}
+
+impl SyncMcpProxy {
+    /// Starts the proxy on `127.0.0.1:0` with a freshly generated bearer
+    /// secret.
+    ///
+    /// # Errors
+    /// Returns [`ProxyError`] if entropy generation, HTTP client construction,
+    /// or binding the loopback TCP listener fails.
+    pub async fn start(config: SyncMcpProxyConfig) -> Result<Self, ProxyError> {
+        let bearer = BearerSecret::generate()?;
+        let http = build_http_client()?;
+
+        Self::start_with_parts(config, bearer, http, SocketAddr::from(([127, 0, 0, 1], 0))).await
+    }
+
+    /// Returns the per-session loopback bearer token expected in
+    /// `Authorization`.
+    pub fn bearer_token(&self) -> &str {
+        self.bearer.expose()
+    }
+
+    /// Sends one JSON-RPC request through coordination and upstream forwarding
+    /// directly without going over loopback HTTP.
+    ///
+    /// # Errors
+    /// Returns [`ProxyError`] when token minting or upstream forwarding fails
+    /// or Sync returns a non-success HTTP status or invalid JSON payload.
+    pub async fn forward_json(&self, request: Value) -> Result<Value, ProxyError> {
+        match self.state.dispatch_request(request, None).await? {
+            DispatchOutcome::LocalJson(value) => Ok(value),
+            DispatchOutcome::Upstream(upstream) => {
+                if !upstream.status.is_success() {
+                    return Err(ProxyError::UpstreamStatus {
+                        status: upstream.status.as_u16(),
+                    });
+                }
+
+                serde_json::from_slice(&upstream.body).map_err(ProxyError::UpstreamBody)
+            }
+        }
+    }
+
+    /// Returns the loopback Streamable HTTP URL (`http://127.0.0.1:{port}/mcp`).
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Internal constructor accepting explicit listener address, secret, and
+    /// HTTP client so tests can exercise bind and failure paths
+    /// deterministically.
+    async fn start_with_parts(
+        config: SyncMcpProxyConfig,
+        bearer: BearerSecret,
+        http: Client,
+        bind_addr: SocketAddr,
+    ) -> Result<Self, ProxyError> {
+        let listener = TcpListener::bind(bind_addr)
+            .await
+            .map_err(ProxyError::Bind)?;
+        let local_addr = listener.local_addr().map_err(ProxyError::Bind)?;
+        let url = format!("http://{local_addr}/mcp");
+
+        let token_cache = SyncMcpTokenCache::new(
+            config.platform,
+            config.access_token,
+            config.project.clone(),
+            config.clock,
+        );
+        let state = Arc::new(ProxyState {
+            bearer: bearer.clone(),
+            held_tasks: config.held_tasks,
+            http,
+            project: config.project,
+            token_cache,
+        });
+        let router = Router::new()
+            .route("/mcp", post(handle_mcp_post))
+            .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+            .with_state(Arc::clone(&state));
+        let shutdown = CancellationToken::new();
+        let server_shutdown = shutdown.clone();
+        tokio::spawn(async move {
+            let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+                server_shutdown.cancelled().await;
+            });
+            let _ = server.await;
+        });
+
+        Ok(Self {
+            bearer,
+            shutdown,
+            state,
+            url,
+        })
+    }
+}
+
+impl Drop for SyncMcpProxy {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+    }
+}
+
+/// Applies session claim coordination to an outbound Sync MCP JSON-RPC payload.
+///
+/// Returns `Some(response)` to short-circuit `claim_task`, `finish_task`,
+/// `release_task`, and `cancel_task` targeting `held` with an MCP tool error
+/// (`isError: true`). Injects `held.claim_id` into `add_note` arguments
+/// targeting `held` when omitted or empty, returning `None` so the updated
+/// request is forwarded upstream.
+pub fn coordinate_tool_call(
+    request: &mut Value,
+    proxy_project: &str,
+    held: Option<&HeldTask>,
+) -> Option<Value> {
+    let held = held?;
+    if held.project != proxy_project {
+        return None;
+    }
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let request_id = request.get("id").cloned();
+    let params = request.get_mut("params")?;
+    let tool_name = params.get("name").and_then(Value::as_str)?.to_string();
+    let arguments = params.get_mut("arguments")?.as_object_mut()?;
+    if let Some(project) = arguments.get("project")
+        && !project.is_null()
+        && project.as_str() != Some(held.project.as_str())
+    {
+        return None;
+    }
+    if arguments.get("number").and_then(Value::as_u64) != Some(held.number) {
+        return None;
+    }
+
+    match tool_name.as_str() {
+        "cancel_task" | "claim_task" | "finish_task" | "release_task" => {
+            let message = format!(
+                "Task #{} in project `{}` is already claimed and managed by this Agentty session; \
+                 `{tool_name}` cannot be called on it from inside the session.",
+                held.number, held.project
+            );
+            Some(tool_error_response(request_id, &message))
+        }
+        "add_note" => {
+            let needs_claim_id = arguments
+                .get("claim_id")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+            if needs_claim_id {
+                arguments.insert(
+                    "claim_id".to_string(),
+                    Value::String(held.claim_id.expose().to_string()),
+                );
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Loopback bearer secret presented by agent child processes to the proxy.
+#[derive(Clone)]
+struct BearerSecret(String);
+
+impl BearerSecret {
+    /// Generates a 32-byte cryptographically random hex secret using
+    /// `getrandom`.
+    fn generate() -> Result<Self, ProxyError> {
+        Self::generate_with(getrandom::fill)
+    }
+
+    /// Generates a secret from `fill`, returning [`ProxyError::Entropy`] on
+    /// failure.
+    fn generate_with(
+        fill: fn(&mut [u8]) -> Result<(), getrandom::Error>,
+    ) -> Result<Self, ProxyError> {
+        let mut bytes = [0_u8; SECRET_BYTES];
+        if fill(&mut bytes).is_err() {
+            return Err(ProxyError::Entropy);
+        }
+
+        Ok(Self(hex::encode(bytes)))
+    }
+
+    /// Returns the hex bearer token string.
+    fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for BearerSecret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BearerSecret(<redacted>)")
+    }
+}
+
+/// Shared state served by the loopback Axum router.
+struct ProxyState {
+    bearer: BearerSecret,
+    held_tasks: Arc<dyn HeldTaskSource>,
+    http: Client,
+    project: String,
+    token_cache: SyncMcpTokenCache,
+}
+
+/// Result of dispatching one JSON-RPC request through [`ProxyState`].
+enum DispatchOutcome {
+    /// Short-circuited locally by claim coordination.
+    LocalJson(Value),
+    /// Forwarded to upstream Sync MCP.
+    Upstream(UpstreamResponse),
+}
+
+/// Raw HTTP response returned by upstream Sync MCP.
+struct UpstreamResponse {
+    body: Vec<u8>,
+    content_type: Option<String>,
+    status: StatusCode,
+}
+
+impl ProxyState {
+    /// Coordinates and dispatches `request`, refreshing the upstream grant once
+    /// if Sync rejects it with `401 Unauthorized`.
+    async fn dispatch_request(
+        &self,
+        mut request: Value,
+        protocol_version: Option<&str>,
+    ) -> Result<DispatchOutcome, ProxyError> {
+        let held = self.held_tasks.held_task().await;
+        if let Some(refusal) = coordinate_tool_call(&mut request, &self.project, held.as_ref()) {
+            return Ok(DispatchOutcome::LocalJson(refusal));
+        }
+
+        let upstream = self
+            .send_upstream_with_retry(&request, protocol_version)
+            .await?;
+
+        Ok(DispatchOutcome::Upstream(upstream))
+    }
+
+    /// Sends `request` upstream with a valid grant, retrying once on HTTP
+    /// `401` and surfacing a second `401` as [`ProxyError::UpstreamStatus`].
+    async fn send_upstream_with_retry(
+        &self,
+        request: &Value,
+        protocol_version: Option<&str>,
+    ) -> Result<UpstreamResponse, ProxyError> {
+        let first_grant = self.token_cache.grant().await?;
+        let first_response = self
+            .send_upstream_once(&first_grant, request, protocol_version)
+            .await?;
+        if first_response.status != StatusCode::UNAUTHORIZED {
+            return Ok(first_response);
+        }
+
+        self.token_cache
+            .invalidate_if_matching(&first_grant.token)
+            .await;
+        let refreshed_grant = self.token_cache.grant().await?;
+        let refreshed_response = self
+            .send_upstream_once(&refreshed_grant, request, protocol_version)
+            .await?;
+        if refreshed_response.status == StatusCode::UNAUTHORIZED {
+            return Err(ProxyError::UpstreamStatus {
+                status: StatusCode::UNAUTHORIZED.as_u16(),
+            });
+        }
+
+        Ok(refreshed_response)
+    }
+
+    /// Sends `request` once to `grant.mcp_url` bearing only `grant.token`.
+    async fn send_upstream_once(
+        &self,
+        grant: &SyncMcpGrant,
+        request: &Value,
+        protocol_version: Option<&str>,
+    ) -> Result<UpstreamResponse, ProxyError> {
+        let mut builder = self
+            .http
+            .post(&grant.mcp_url)
+            .bearer_auth(grant.token.expose())
+            .header(ACCEPT, "application/json, text/event-stream")
+            .json(request);
+        if let Some(version) = protocol_version {
+            builder = builder.header(MCP_PROTOCOL_VERSION_HEADER, version);
+        }
+        let response = builder.send().await.map_err(ProxyError::Upstream)?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body = read_upstream_body(response, MAX_UPSTREAM_RESPONSE_BYTES).await?;
+
+        Ok(UpstreamResponse {
+            body,
+            content_type,
+            status,
+        })
+    }
+}
+
+/// Reads at most `max_bytes` from `response`.
+async fn read_upstream_body(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ProxyError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(ProxyError::Upstream)? {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ProxyError::UpstreamTooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    Ok(body)
+}
+
+/// Axum handler for `POST /mcp`.
+async fn handle_mcp_post(
+    State(state): State<Arc<ProxyState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !matches_bearer(&headers, &state.bearer) {
+        return unauthorized_response();
+    }
+    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "invalid_json" }));
+    };
+    let protocol_version = headers
+        .get(MCP_PROTOCOL_VERSION_HEADER)
+        .and_then(|value| value.to_str().ok());
+
+    match state.dispatch_request(request, protocol_version).await {
+        Ok(DispatchOutcome::LocalJson(payload)) => json_response(StatusCode::OK, &payload),
+        Ok(DispatchOutcome::Upstream(upstream)) => upstream_http_response(upstream),
+        Err(error) => {
+            tracing::warn!(error = %error, "Sync MCP proxy upstream request failed");
+            json_response(
+                StatusCode::BAD_GATEWAY,
+                &json!({
+                    "error": "upstream_unavailable",
+                    "message": error.to_string(),
+                }),
+            )
+        }
+    }
+}
+
+/// Checks whether `headers` carries an `Authorization: Bearer <secret>` header
+/// matching `expected` in constant time.
+fn matches_bearer(headers: &HeaderMap, expected: &BearerSecret) -> bool {
+    let Some(raw) = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(token) = raw
+        .strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))
+    else {
+        return false;
+    };
+
+    constant_time_eq(token.as_bytes(), expected.expose().as_bytes())
+}
+
+/// Compares two byte slices without short-circuiting on mismatched contents.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (lhs, rhs) in left.iter().zip(right.iter()) {
+        diff |= lhs ^ rhs;
+    }
+
+    diff == 0
+}
+
+/// Converts an [`UpstreamResponse`] into an Axum HTTP response without copying
+/// cookies or upstream authentication headers.
+fn upstream_http_response(upstream: UpstreamResponse) -> Response {
+    let mut response = Response::new(axum::body::Body::from(upstream.body));
+    *response.status_mut() = upstream.status;
+    if let Some(content_type) = upstream.content_type
+        && let Ok(header_value) = HeaderValue::from_str(&content_type)
+    {
+        response.headers_mut().insert(CONTENT_TYPE, header_value);
+    }
+
+    response
+}
+
+/// Builds an HTTP `401 Unauthorized` response with `WWW-Authenticate: Bearer`.
+fn unauthorized_response() -> Response {
+    let mut response = json_response(
+        StatusCode::UNAUTHORIZED,
+        &json!({ "error": "unauthorized" }),
+    );
+    response
+        .headers_mut()
+        .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+
+    response
+}
+
+/// Serializes `value` cleanly as an `application/json` HTTP response.
+fn json_response(status: StatusCode, value: &Value) -> Response {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    *response.status_mut() = status;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+    response
+}
+
+/// Builds an MCP `tools/call` result payload flagging a tool execution error.
+fn tool_error_response(id: Option<Value>, message: &str) -> Value {
+    json!({
+        "id": id.unwrap_or(Value::Null),
+        "jsonrpc": "2.0",
+        "result": {
+            "content": [{
+                "text": message,
+                "type": "text",
+            }],
+            "isError": true,
+        },
+    })
+}
+
+/// Builds the upstream HTTP client with redirect following disabled so `ags_`
+/// tokens are never redirected off the validated Sync endpoint.
+fn build_http_client() -> Result<Client, ProxyError> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let builder = Client::builder()
+        .timeout(UPSTREAM_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+
+    build_http_client_from_builder(builder)
+}
+
+/// Finalizes `builder` into a [`Client`].
+fn build_http_client_from_builder(builder: reqwest::ClientBuilder) -> Result<Client, ProxyError> {
+    match builder.build() {
+        Ok(client) => Ok(client),
+        Err(_) => Err(ProxyError::HttpClient),
+    }
+}
+
+#[cfg(test)]
+#[path = "sync_mcp_proxy_test.rs"]
+mod tests;
