@@ -15,9 +15,9 @@ use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    BearerSecret, HeldTask, HeldTaskSource, MAX_BODY_BYTES, ProxyError, StoreHeldTaskSource,
-    SyncMcpProxy, SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client,
-    build_http_client_from_builder, coordinate_tool_call, parse_mcp_body, read_upstream_body,
+    BearerSecret, HeldTask, HeldTaskSource, ProxyError, StoreHeldTaskSource, SyncMcpProxy,
+    SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client, build_http_client_from_builder,
+    coordinate_tool_call, read_upstream_body,
 };
 use crate::infra::clock::Clock;
 use crate::infra::db::{AppRepositories, Database, DbError, NewPlatformTask, PlatformTaskName};
@@ -1102,16 +1102,4 @@ async fn readonly_client_handles_permission_modes_and_refuses_batches() {
             .expect("error message")
             .contains("<unknown>")
     );
-}
-
-#[test]
-fn parse_mcp_body_rejects_oversized_payloads() {
-    // Arrange
-    let oversized = vec![b' '; MAX_BODY_BYTES + 1];
-
-    // Act
-    let error = parse_mcp_body(&oversized).expect_err("oversized body rejected");
-
-    // Assert
-    assert_eq!(error, (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
 }

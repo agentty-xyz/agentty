@@ -14,13 +14,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use ag_contracts::{McpBearerToken, McpJsonRpcClient, PermissionMode, SessionMcpServer};
 use async_trait::async_trait;
-use axum::Router;
-use axum::body::Bytes;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
+use axum::{Json, Router};
 use reqwest::Client;
 use reqwest::header::ACCEPT;
 use serde_json::{Value, json};
@@ -883,18 +883,18 @@ fn flush_sse_event(
 async fn handle_mcp_post(
     State(state): State<Arc<ProxyState>>,
     headers: HeaderMap,
-    body: Bytes,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    handle_mcp_request(state, headers, body, false).await
+    handle_mcp_request(state, headers, payload, false).await
 }
 
 /// Axum handler for `POST /mcp/readonly`.
 async fn handle_readonly_mcp_post(
     State(state): State<Arc<ProxyState>>,
     headers: HeaderMap,
-    body: Bytes,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    handle_mcp_request(state, headers, body, true).await
+    handle_mcp_request(state, headers, payload, true).await
 }
 
 /// Shared handler authenticating loopback bearer tokens and dispatching
@@ -902,7 +902,7 @@ async fn handle_readonly_mcp_post(
 async fn handle_mcp_request(
     state: Arc<ProxyState>,
     headers: HeaderMap,
-    body: Bytes,
+    payload: Result<Json<Value>, JsonRejection>,
     read_only: bool,
 ) -> Response {
     let expected_bearer = if read_only {
@@ -913,9 +913,8 @@ async fn handle_mcp_request(
     if !matches_bearer(&headers, expected_bearer) {
         return unauthorized_response();
     }
-    let request = match parse_mcp_body(&body) {
-        Ok(request) => request,
-        Err((status, code)) => return json_response(status, &json!({ "error": code })),
+    let Ok(Json(request)) = payload else {
+        return json_response(StatusCode::BAD_REQUEST, &json!({ "error": "invalid_json" }));
     };
     let protocol_version = headers
         .get(MCP_PROTOCOL_VERSION_HEADER)
@@ -938,16 +937,6 @@ async fn handle_mcp_request(
             )
         }
     }
-}
-
-/// Validates inbound request body size against [`MAX_BODY_BYTES`] before
-/// deserializing JSON-RPC payloads.
-fn parse_mcp_body(body: &[u8]) -> Result<Value, (StatusCode, &'static str)> {
-    if body.len() > MAX_BODY_BYTES {
-        return Err((StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"));
-    }
-
-    serde_json::from_slice::<Value>(body).map_err(|_| (StatusCode::BAD_REQUEST, "invalid_json"))
 }
 
 /// Checks whether `headers` carries an `Authorization: Bearer <secret>` header

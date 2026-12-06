@@ -39,7 +39,7 @@ async-trait = "0.1"
 anyhow = "1"
 assert_cmd = "2"
 askama = "0.16.1"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 close_fds = "0.3.2"
