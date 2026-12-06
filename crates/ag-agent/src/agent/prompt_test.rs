@@ -12,3 +12,5 @@ mod milestone;
 mod orchestrator;
 #[path = "prompt_test/support_test.rs"]
 mod support;
+#[path = "prompt_test/task_context_test.rs"]
+mod task_context;

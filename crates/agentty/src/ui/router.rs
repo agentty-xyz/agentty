@@ -38,6 +38,7 @@ use crate::ui::component::info_overlay::InfoOverlay;
 use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::component::project_catalog_overlay::ProjectCatalogOverlay;
 use crate::ui::component::sync_project_overlay::SyncProjectOverlay;
+use crate::ui::component::sync_queue_overlay::SyncQueueOverlay;
 use crate::ui::usage_readout::UsageReadout;
 use crate::ui::{
     Component, Page, RenderCacheStore, RenderContext, SessionReviewSnapshot, component, markdown,
@@ -437,6 +438,7 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
         | AppMode::SyncProjectPicker { .. }
+        | AppMode::SyncQueuePicker { .. }
         | AppMode::ProjectRemoteConfirmation { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Confirmation { .. } => Surface::List,
@@ -704,6 +706,7 @@ fn render_mode_overlay(
             InfoOverlay::new("Pre-commit hook warning", message).render(frame, area);
         }
         AppMode::SyncProjectPicker { picker } => SyncProjectOverlay { picker }.render(frame, area),
+        AppMode::SyncQueuePicker { picker } => SyncQueueOverlay { picker }.render(frame, area),
         AppMode::ProjectSwitcher {
             selected_option_index,
         } => render_project_switcher_overlay(frame, area, shared, *selected_option_index),

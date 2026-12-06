@@ -46,6 +46,8 @@ pub mod session_output;
 pub mod status_bar;
 /// Platform Sync project picker popup.
 pub(crate) mod sync_project_overlay;
+/// Platform Sync queue picker popup.
+pub(crate) mod sync_queue_overlay;
 /// Top-level navigation tabs.
 pub mod tab;
 /// Animated terminal loading indicator.

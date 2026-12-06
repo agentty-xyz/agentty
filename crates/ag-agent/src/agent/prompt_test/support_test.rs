@@ -45,6 +45,7 @@ pub(super) fn session_request(
         response_style,
         sandbox_escapes: SandboxEscapes::Unavailable,
         speed_mode: SpeedMode::default(),
+        task_context: None,
         task_milestone,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

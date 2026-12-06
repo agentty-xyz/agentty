@@ -1496,3 +1496,58 @@ async fn creation_rejection_preserves_typed_api_error_even_when_caller_disconnec
     assert_eq!(result, Err(SessionError::NotFound));
     assert!(app.pending_session_creations.is_empty());
 }
+
+#[tokio::test]
+async fn claimed_sync_session_persistence_rejects_false_rows_and_rolls_back_on_error() {
+    // Arrange
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    let project_id = app.active_project_id();
+    let settings = app
+        .sessions
+        .resolve_session_creation_settings(&app.services, project_id, None)
+        .await
+        .expect("settings");
+    let session_id = SessionManager::reserve_session(&app.services, project_id, "main", settings)
+        .await
+        .expect("reserve session");
+    let db = app.services.db();
+    let start = crate::infra::platform::SyncStart {
+        claim_id: crate::infra::platform::ClaimId::new("clm_rollback".to_string()),
+        created: false,
+        in_progress: Vec::new(),
+        task: crate::infra::platform::SyncTask {
+            context: None,
+            milestone: None,
+            number: 14,
+            project: "agentty".to_string(),
+            title: "Rollback test".to_string(),
+            url: None,
+        },
+    };
+    db.platform_tasks()
+        .begin_platform_task(crate::infra::db::NewPlatformTask {
+            brief: "Existing",
+            platform_url: "https://platform.example",
+            session_id: &session_id,
+            title: "Existing",
+        })
+        .await
+        .expect("seed existing task row");
+
+    // Act
+    let persist_err =
+        super::persist_claimed_sync_session(db, &session_id, "https://platform.example", &start)
+            .await
+            .expect_err("duplicate task row should fail persistence");
+    let rolled_back = super::rollback_failed_session::<()>(db, &session_id, Err(persist_err)).await;
+
+    // Assert
+    assert!(rolled_back.is_err());
+    assert!(
+        db.sessions()
+            .load_session_project_id(&session_id)
+            .await
+            .expect("load session")
+            .is_none()
+    );
+}

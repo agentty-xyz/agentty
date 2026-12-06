@@ -73,6 +73,11 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
         {
             open_session_creation_flow(app).await;
         }
+        KeyCode::Char('t')
+            if app.tabs.current() == Tab::Sessions && key.modifiers == KeyModifiers::NONE =>
+        {
+            app.open_sync_queue_picker().await;
+        }
         KeyCode::Char('a') if app.tabs.current() == Tab::Projects => {
             app.open_project_path_input(false);
         }
@@ -100,23 +105,7 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
         },
         KeyCode::Enter => return handle_enter_key(app).await,
         KeyCode::Char('c') if app.tabs.current() == Tab::Sessions => {
-            let mode = match app.selected_session() {
-                Some(session) => {
-                    let task_worktrees = app
-                        .services
-                        .db()
-                        .task_worktrees()
-                        .list_task_worktrees(session.id.as_str())
-                        .await
-                        .map_or(0, |rows| rows.len());
-                    let open_pull_requests = app.stay_open_clause(session.id.as_str(), None).await;
-                    cancel_confirmation_mode(session, task_worktrees, &open_pull_requests)
-                }
-                None => None,
-            };
-            if let Some(mode) = mode {
-                app.mode = mode;
-            }
+            open_cancel_confirmation(app).await;
         }
         KeyCode::Char('r')
             if app.tabs.current() == Tab::Sessions && key.modifiers == KeyModifiers::NONE =>
@@ -135,6 +124,26 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
     }
 
     Ok(EventResult::Continue)
+}
+
+async fn open_cancel_confirmation(app: &mut App) {
+    let mode = match app.selected_session() {
+        Some(session) => {
+            let task_worktrees = app
+                .services
+                .db()
+                .task_worktrees()
+                .list_task_worktrees(session.id.as_str())
+                .await
+                .map_or(0, |rows| rows.len());
+            let open_pull_requests = app.stay_open_clause(session.id.as_str(), None).await;
+            cancel_confirmation_mode(session, task_worktrees, &open_pull_requests)
+        }
+        None => None,
+    };
+    if let Some(mode) = mode {
+        app.mode = mode;
+    }
 }
 
 /// Resolves a terminal key through the active settings overlay's input policy.

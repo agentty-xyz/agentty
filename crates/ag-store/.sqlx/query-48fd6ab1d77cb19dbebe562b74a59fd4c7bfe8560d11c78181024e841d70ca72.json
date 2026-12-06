@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_platform_task\nSET state = 'checking', platform_url = ?, not_duplicates = ?, task_project = NULL,\n    task_number = NULL, task_title = NULL, task_url = NULL, holder_session = NULL,\n    holder_last_active_at = NULL, milestone_number = NULL, milestone_title = NULL,\n    milestone_goal = NULL, task_context_json = NULL\nWHERE session_id = ? AND state IN ('conflict', 'interrupted')\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "48fd6ab1d77cb19dbebe562b74a59fd4c7bfe8560d11c78181024e841d70ca72"
+}

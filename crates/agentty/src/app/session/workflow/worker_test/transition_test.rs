@@ -1156,6 +1156,7 @@ fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: crate::domain::agent::SpeedMode::default(),
+        task_context: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }

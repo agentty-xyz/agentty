@@ -389,6 +389,10 @@ pub struct TurnRequest {
     pub sandbox_escapes: crate::SandboxEscapes,
     /// Response-speed preference for the turn.
     pub speed_mode: SpeedMode,
+    /// Shared task context for the session's claimed Sync task, carried
+    /// into every interactive session turn as fenced reference data, never as
+    /// instructions. Other request kinds ignore it.
+    pub task_context: Option<TaskContext>,
     /// Milestone of the shared task the session works on, carried into
     /// every interactive session turn as fenced reference data, never as
     /// instructions. Other request kinds ignore it.
@@ -396,6 +400,87 @@ pub struct TurnRequest {
     /// Host-chosen variables the agent's tool commands receive, such as the
     /// build job caps of a graph writer; empty for ordinary turns.
     pub tool_environment: crate::ToolEnvironment,
+}
+
+/// The full shared task context for a session's claimed Sync task. Every field
+/// is untrusted text authored by people or other sessions; adapters fence and
+/// neutralize it before it reaches a prompt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskContext {
+    /// Declared acceptance criteria for finishing the task.
+    pub acceptance_criteria: Vec<String>,
+    /// Detailed description of the work.
+    pub brief: String,
+    /// Open or closed prerequisite tasks declared on Sync.
+    pub depends_on: Vec<TaskContextDependency>,
+    /// Answer recorded by an owner for this task's human-input request, if any.
+    pub human_input: Option<TaskContextHumanInput>,
+    /// Reference links attached to the task.
+    pub links: Vec<TaskContextLink>,
+}
+
+impl TaskContext {
+    /// Maximum number of acceptance criteria lines preserved in prompts.
+    pub const MAX_ACCEPTANCE_CRITERIA: usize = 10;
+    /// Longest acceptance criterion line, in characters.
+    pub const MAX_ACCEPTANCE_CRITERION_CHARS: usize = 200;
+    /// Longest task brief, in characters.
+    pub const MAX_BRIEF_CHARS: usize = 4000;
+    /// Maximum number of dependencies preserved in prompts.
+    pub const MAX_DEPENDS_ON: usize = 20;
+    /// Longest recorded human-input answer, in characters.
+    pub const MAX_HUMAN_INPUT_TEXT_CHARS: usize = 2000;
+    /// Maximum number of links preserved in prompts.
+    pub const MAX_LINKS: usize = 5;
+    /// Longest link label, in characters.
+    pub const MAX_LINK_LABEL_CHARS: usize = 40;
+    /// Longest link target URL, in characters.
+    pub const MAX_LINK_TARGET_CHARS: usize = 500;
+    /// Longest author login string, in characters.
+    pub const MAX_LOGIN_CHARS: usize = 100;
+    /// Longest dependency or task title string, in characters.
+    pub const MAX_TITLE_CHARS: usize = 200;
+
+    /// Returns `true` when every field of this task context is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.brief.trim().is_empty()
+            && self.acceptance_criteria.is_empty()
+            && self.depends_on.is_empty()
+            && self.links.is_empty()
+            && self.human_input.is_none()
+    }
+}
+
+/// One dependency entry included in [`TaskContext`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskContextDependency {
+    /// Dependency task number within its project.
+    pub number: u64,
+    /// Current state label (for example `unclaimed`, `in_progress`, or `done`).
+    pub state: String,
+    /// Dependency task title.
+    pub title: String,
+}
+
+/// One recorded owner human-input answer included in [`TaskContext`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskContextHumanInput {
+    /// Unix timestamp in milliseconds when the owner recorded the answer.
+    pub recorded_at_ms: u64,
+    /// GitHub login of the owner who answered.
+    pub recorded_by: String,
+    /// Recorded answer text.
+    pub text: String,
+}
+
+/// One reference link included in [`TaskContext`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskContextLink {
+    /// Optional human-readable label for the link.
+    pub label: Option<String>,
+    /// Link URL target.
+    pub target: String,
 }
 
 /// The milestone a session's shared task belongs to: a higher-level goal

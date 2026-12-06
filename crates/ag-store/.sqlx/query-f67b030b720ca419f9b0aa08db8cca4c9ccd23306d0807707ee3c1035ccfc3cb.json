@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session_platform_task (\n    session_id, state, platform_url, title, brief, milestone_number, milestone_title,\n    milestone_goal, task_context_json\n)\nSELECT ?, 'resolved', platform_url, title, brief, milestone_number, milestone_title,\n       milestone_goal, task_context_json\nFROM session_platform_task\nWHERE session_id = ? AND state = 'resolved'\n      AND ((milestone_number IS NOT NULL AND milestone_title IS NOT NULL)\n           OR task_context_json IS NOT NULL)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "f67b030b720ca419f9b0aa08db8cca4c9ccd23306d0807707ee3c1035ccfc3cb"
+}

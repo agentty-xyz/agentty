@@ -17,11 +17,12 @@ static INSTRUCTION_FINGERPRINT: LazyLock<u64> =
 
 /// Turn templates beside the protocol envelopes whose policy a changed
 /// fingerprint delivers again to every persistent conversation.
-const FINGERPRINTED_TEMPLATES: [&str; 5] = [
+const FINGERPRINTED_TEMPLATES: [&str; 6] = [
     include_str!("template/resume_with_transcript_prompt.md"),
     include_str!("template/agent_profile_prompt.md"),
     include_str!("template/response_style_prompt.md"),
     include_str!("template/task_milestone_prompt.md"),
+    include_str!("template/task_context_prompt.md"),
     include_str!("template/orchestrator_brief_prompt.md"),
 ];
 

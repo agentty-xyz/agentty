@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 
 use super::{
     ConflictView, PlatformTaskUpdate, StartFailure, SyncTicket, conflict_notice, failure_update,
-    held_notice, load_task_milestone,
+    held_notice, load_task_context,
 };
 use crate::app::test_support::TestSessionRunFactory;
 use crate::app::{App, AppRuntimeEvent};
@@ -164,6 +164,15 @@ impl PlatformClient for ScriptedSync {
             .expect("an answer for every list")
     }
 
+    async fn sync_queue(
+        &self,
+        _token: &AccessToken,
+        _project: &str,
+        _repository: Option<String>,
+    ) -> Result<crate::infra::platform::SyncQueue, SyncError> {
+        Err(SyncError::SyncDisabled)
+    }
+
     async fn start_sync_work(
         &self,
         _token: &AccessToken,
@@ -228,6 +237,7 @@ impl PlatformClient for ScriptedSync {
 /// Returns the task the scripted platform names.
 fn task() -> SyncTask {
     SyncTask {
+        context: None,
         milestone: None,
         number: 12,
         project: "agentty".to_string(),
@@ -554,6 +564,7 @@ async fn record_held(app: &App, session_id: &str, platform_url: &str, number: u6
                 milestone: None,
                 number,
                 project: "agentty",
+                task_context: None,
                 title: "Fix",
                 url: None,
             },
@@ -575,6 +586,7 @@ async fn record_conflict(app: &App, session_id: &str) {
                 milestone: None,
                 number: 12,
                 project: "agentty",
+                task_context: None,
                 title: "Fix the relay reconnect",
                 url: None,
             },
@@ -1064,6 +1076,7 @@ async fn after_a_restart_waiting_sessions_wait_for_a_key_whatever_the_account_sa
                     milestone: None,
                     number: 12,
                     project: "agentty",
+                    task_context: None,
                     title: "Fix",
                     url: None,
                 },
@@ -1284,7 +1297,7 @@ async fn an_answered_start_resumes_whatever_holds_the_prompt() {
     // Act
     for session_id in [&canceled, &promptless] {
         app.apply_platform_task_update(PlatformTaskUpdate::Started {
-            result: Err(StartFailure::NoRepository),
+            result: Box::new(Err(StartFailure::NoRepository)),
             session_id: session_id.clone(),
             ticket: ticket(&app),
         })
@@ -1385,7 +1398,7 @@ async fn a_start_that_fails_after_the_answer_keeps_its_prompt_for_a_retry() {
 
     // Act
     app.apply_platform_task_update(PlatformTaskUpdate::Started {
-        result: Err(StartFailure::NoRepository),
+        result: Box::new(Err(StartFailure::NoRepository)),
         session_id: session_id.clone(),
         ticket: ticket(&app),
     })
@@ -1461,7 +1474,7 @@ async fn a_kept_prompt_whose_start_fails_keeps_its_images_for_a_retry() {
 
     // Act
     app.apply_platform_task_update(PlatformTaskUpdate::Started {
-        result: Err(StartFailure::NoRepository),
+        result: Box::new(Err(StartFailure::NoRepository)),
         session_id: session_id.clone(),
         ticket: ticket(&app),
     })
@@ -1505,7 +1518,7 @@ async fn a_start_whose_setup_cannot_be_read_says_so_in_the_session() {
 
     // Act
     app.apply_platform_task_update(PlatformTaskUpdate::Started {
-        result: Err(StartFailure::NoRepository),
+        result: Box::new(Err(StartFailure::NoRepository)),
         session_id: session_id.clone(),
         ticket: ticket(&app),
     })
@@ -1579,7 +1592,7 @@ async fn notices_reach_only_loaded_sessions_and_follow_the_turn() {
         .expect("notice");
     *app.sessions = test_support::session_manager_with_sessions(Vec::new());
     app.apply_platform_task_update(PlatformTaskUpdate::Started {
-        result: conflict().map_err(StartFailure::Sync),
+        result: Box::new(conflict().map_err(StartFailure::Sync)),
         session_id: unloaded.clone(),
         ticket: ticket(&app),
     })
@@ -1784,7 +1797,7 @@ async fn lost_and_closed_tasks_say_so_in_the_session() {
     })
     .await;
     app.apply_platform_task_update(PlatformTaskUpdate::Started {
-        result: Err(StartFailure::NoRepository),
+        result: Box::new(Err(StartFailure::NoRepository)),
         session_id: "missing".to_string(),
         ticket: SyncTicket::default(),
     })
@@ -1861,6 +1874,7 @@ fn notices_name_unlabelled_holders_and_missing_pages_plainly() {
         platform_url: PLATFORM_URL.to_string(),
         session_id: "s".to_string(),
         state: PlatformTaskState::Conflict,
+        task_context: None,
         task_number: Some(12),
         task_project: Some("agentty".to_string()),
         task_title: Some("Fix".to_string()),
@@ -1988,6 +2002,7 @@ async fn only_a_task_the_session_took_gives_its_turns_a_milestone() {
         milestone: Some(&milestone),
         number: 12,
         project: "agentty",
+        task_context: None,
         title: "Fix",
         url: None,
     };
@@ -2013,7 +2028,7 @@ async fn only_a_task_the_session_took_gives_its_turns_a_milestone() {
     // Act
     let mut milestones = Vec::new();
     for session_id in ["held", "conflict", "separate", "plain"] {
-        milestones.push(load_task_milestone(app.services.db(), session_id).await);
+        milestones.push(load_task_context(app.services.db(), session_id).await.0);
     }
 
     // Assert
@@ -2142,4 +2157,36 @@ async fn a_conflict_answered_after_the_project_changed_its_sync_project_asks_not
     // Assert
     assert_eq!(platform.works().len(), 1);
     assert!(notice(&app, &session_id).is_some_and(|notice| notice.contains("changed while")));
+}
+
+#[tokio::test]
+async fn human_input_required_without_message_or_url_uses_default_notice() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(vec![Err(
+        SyncError::HumanInputRequired {
+            message: None,
+            task: Box::new(SyncTask {
+                context: None,
+                milestone: None,
+                number: 12,
+                project: SYNC_PROJECT.to_string(),
+                title: "Blocked task".to_string(),
+                url: None,
+            }),
+        },
+    )]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+
+    // Act
+    let session_id = start_first_message(&mut app, &runs).await;
+    drive_until(&mut app, |app| {
+        notice(app, &session_id).is_some_and(|text| text.contains("requires a person's input"))
+    })
+    .await;
+
+    // Assert
+    assert_eq!(
+        notice(&app, &session_id).as_deref(),
+        Some("Task #12 requires a person's input before starting.")
+    );
 }

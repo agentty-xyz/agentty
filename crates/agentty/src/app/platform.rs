@@ -29,7 +29,7 @@ use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::infra::browser::BrowserClient;
 use crate::infra::platform::{
     AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError,
-    RemoteControlService, SignIn, SyncError, SyncProjects,
+    RemoteControlService, SignIn, SyncError, SyncProjects, SyncQueue, SyncStart,
 };
 use crate::infra::terminal_clipboard::TerminalClipboard;
 use crate::presentation::platform::{
@@ -94,6 +94,26 @@ pub(crate) enum PlatformUpdate {
         request_id: u64,
         /// The projects, or why they could not be listed.
         result: Result<SyncProjects, SyncError>,
+        /// Sign-in and account answer the request was sent under.
+        ticket: SyncTicket,
+    },
+    /// The platform returned the Sync project's queue for the queue picker.
+    SyncQueueLoaded {
+        /// Queue request this answers.
+        request_id: u64,
+        /// Loaded queue, or why it failed.
+        result: Result<SyncQueue, SyncError>,
+        /// Sign-in and account answer the request was sent under.
+        ticket: SyncTicket,
+    },
+    /// Explicit claim attempts finished for selected tasks in the queue picker.
+    SyncQueueClaimed {
+        /// Results for each selected task in queue order.
+        outcomes: Vec<(u64, Result<SyncStart, SyncError>)>,
+        /// Agentty project owning the sessions to spawn.
+        project_id: i64,
+        /// Claim batch request this answers.
+        request_id: u64,
         /// Sign-in and account answer the request was sent under.
         ticket: SyncTicket,
     },
@@ -606,6 +626,20 @@ impl App {
                 result,
                 ticket,
             } => self.apply_sync_projects_listed(request_id, ticket, result),
+            PlatformUpdate::SyncQueueLoaded {
+                request_id,
+                result,
+                ticket,
+            } => self.apply_sync_queue_loaded(request_id, ticket, result),
+            PlatformUpdate::SyncQueueClaimed {
+                outcomes,
+                project_id,
+                request_id,
+                ticket,
+            } => {
+                self.apply_sync_queue_claimed(request_id, project_id, ticket, outcomes)
+                    .await;
+            }
             PlatformUpdate::SignedOut { request_id, result } => {
                 let is_waiting =
                     matches!(self.platform.view.state, PlatformState::SigningOut { .. });

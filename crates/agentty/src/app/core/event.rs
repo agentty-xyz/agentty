@@ -2556,6 +2556,7 @@ impl App {
             | AppMode::ProjectCatalog { .. }
             | AppMode::ProjectSwitcher { .. }
             | AppMode::SyncProjectPicker { .. }
+            | AppMode::SyncQueuePicker { .. }
             | AppMode::ProjectRemoteConfirmation { .. }
             | AppMode::Confirmation { .. }
             | AppMode::SyncBlockedPopup { .. }

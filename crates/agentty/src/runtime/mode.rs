@@ -24,5 +24,6 @@ pub(crate) mod session_output_metric;
 pub(crate) mod session_view;
 pub(crate) mod sync_blocked;
 pub(crate) mod sync_project_picker;
+pub(crate) mod sync_queue_picker;
 pub(crate) mod trajectory;
 pub(crate) mod usage;

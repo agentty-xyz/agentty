@@ -263,6 +263,7 @@ pub(crate) fn session_list_actions(
         can_open_selected_session,
     );
     actions.push(HelpAction::new("project", "p", "Switch project"));
+    actions.push(HelpAction::new("queue", "t", "Open Sync queue"));
     actions.extend(SWITCH_TAB_ACTIONS);
     actions.push(HelpAction::new("help", "?", "Help"));
 

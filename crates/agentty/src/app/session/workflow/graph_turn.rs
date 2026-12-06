@@ -725,6 +725,8 @@ async fn prepare(
         continuation_prompt,
     );
     let effects_prompt = graph_prompt(request, None, &reply_attachments, continuation_prompt);
+    let (task_milestone, task_context) =
+        platform_sync::load_task_context(&context.db, &context.session_id).await;
     let turn = TurnRequest {
         agent_profile: AgentDefinitionPrompt::active(node.definition.prompt.clone(), true),
         // Graph nodes run bounded work whose results their graph keeps, and
@@ -750,7 +752,8 @@ async fn prepare(
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
-        task_milestone: platform_sync::load_task_milestone(&context.db, &context.session_id).await,
+        task_context,
+        task_milestone,
         // Nodes never orchestrate, so their directives are never honoured.
         orchestrator_brief: None,
         tool_environment: task.tool_environment.clone(),
