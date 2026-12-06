@@ -95,6 +95,7 @@ fn test_build_command_request_uses_agent_facing_prompt_text() {
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,
@@ -891,4 +892,48 @@ fn cli_turn_observer_keeps_activity_and_progress_framing_for_each_line_shape() {
             "thought Running a command",
         ]
     );
+}
+
+#[tokio::test]
+async fn claude_turn_materializes_and_cleans_sync_mcp_temp_config() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    let captured_path = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut mock_backend = MockAgentBackend::new();
+    mock_backend.expect_build_command().once().returning({
+        let captured_path = std::sync::Arc::clone(&captured_path);
+        move |build_request| {
+            let path = build_request
+                .sync_mcp_config_path
+                .expect("claude turn should receive temp mcp config")
+                .to_path_buf();
+            assert_eq!(build_request.sync_mcp_name, Some("agentty-sync"));
+            assert!(path.exists());
+            *captured_path.lock().expect("path lock") = Some(path);
+            Ok(subscription_claude_command(None))
+        }
+    });
+    let channel = CliAgentChannel::with_backend(Arc::new(mock_backend), AgentKind::Claude);
+    let (events_tx, _events_rx) = mpsc::unbounded_channel();
+    let mut req = make_turn_request(dir.path().to_path_buf());
+    req.sync_mcp = Some(ag_contracts::SessionMcpServer {
+        bearer_token: ag_contracts::McpBearerToken::new("claude-loopback".to_string()),
+        client: None,
+        name: "agentty-sync".to_string(),
+        url: "http://127.0.0.1:4321/mcp".to_string(),
+    });
+
+    // Act
+    channel
+        .run_turn("sess-claude-mcp".to_string(), req, events_tx)
+        .await
+        .expect("turn should succeed");
+
+    // Assert — temporary MCP config is removed once the turn drops.
+    let path = captured_path
+        .lock()
+        .expect("path lock")
+        .clone()
+        .expect("captured path");
+    assert!(!path.exists());
 }

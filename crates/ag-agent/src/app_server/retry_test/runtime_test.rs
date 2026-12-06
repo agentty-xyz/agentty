@@ -53,6 +53,7 @@ async fn cancellation_during_startup_stops_the_runtime_before_the_first_attempt(
         reasoning_level: ReasoningLevel::default(),
         session_id: "startup-cancellation".into(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let shutdown_count = Arc::new(AtomicUsize::new(0));
@@ -146,6 +147,7 @@ async fn replay_attempt_owns_archive_and_stops_runtime_on_archive_error() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "replay-test".into(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -242,6 +244,7 @@ async fn run_turn_with_restart_retry_uses_live_output_on_retry() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let captured_retry_prompt = Arc::new(Mutex::new(String::new()));
@@ -326,6 +329,7 @@ async fn successful_turn_shuts_down_runtime_when_retention_is_disabled() {
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let shutdown_count = Arc::new(AtomicUsize::new(0));
@@ -378,17 +382,11 @@ async fn successful_turn_shuts_down_runtime_when_retention_is_disabled() {
     assert!(stored_runtime.is_none());
 }
 
-#[tokio::test]
-async fn run_turn_with_restart_retry_restarts_once_after_first_failure() {
-    // Arrange
-    let sessions = AppServerSessionRegistry::new("Test");
-    let folder = tempfile::tempdir().expect("workspace");
-    let history = "previous transcript".repeat(4096);
-    let archives = Arc::new(Mutex::new(Vec::new()));
-    let request = AppServerTurnRequest {
+fn restart_retry_request(folder: &std::path::Path, history: String) -> AppServerTurnRequest {
+    AppServerTurnRequest {
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         provider_call_budget: None,
-        folder: folder.path().to_owned(),
+        folder: folder.to_owned(),
         live_transcript: None,
         main_checkout_root: None,
         model: "model-a".to_string(),
@@ -396,14 +394,25 @@ async fn run_turn_with_restart_retry_restarts_once_after_first_failure() {
         agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
         prompt: "Do work".into(),
         request_kind: session_resume_request_kind(),
-        replay_transcript: Some(history.clone()),
+        replay_transcript: Some(history),
         provider_conversation_id: None,
         persisted_instruction_conversation_id: None,
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn run_turn_with_restart_retry_restarts_once_after_first_failure() {
+    // Arrange
+    let sessions = AppServerSessionRegistry::new("Test");
+    let folder = tempfile::tempdir().expect("workspace");
+    let history = "previous transcript".repeat(4096);
+    let archives = Arc::new(Mutex::new(Vec::new()));
+    let request = restart_retry_request(folder.path(), history.clone());
     let start_count = Arc::new(AtomicUsize::new(0));
     let run_count = Arc::new(AtomicUsize::new(0));
     let shutdown_count = Arc::new(AtomicUsize::new(0));
@@ -513,6 +522,7 @@ async fn run_turn_with_restart_retry_shutdown_signal_interrupts_in_flight_runtim
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let run_count = Arc::new(AtomicUsize::new(0));
@@ -593,6 +603,7 @@ async fn run_turn_with_restart_retry_skips_replay_when_runtime_restores_context(
         reasoning_level: ReasoningLevel::default(),
         session_id: "session-1".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let captured_prompt = Arc::new(Mutex::new(String::new()));
@@ -667,6 +678,7 @@ fn retry_request(session_id: &str) -> AppServerTurnRequest {
         reasoning_level: ReasoningLevel::default(),
         session_id: session_id.to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
@@ -887,6 +899,7 @@ async fn size_rejections_shutdown_without_restarting() {
             reasoning_level: ReasoningLevel::default(),
             session_id: "size-error".into(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp: None,
             tool_environment: ag_contracts::ToolEnvironment::default(),
         };
         let starts = AtomicUsize::new(0);

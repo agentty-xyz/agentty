@@ -136,6 +136,11 @@ impl SessionRunClient {
         cancellation: CancellationToken,
     ) -> Result<TurnResult, AgentError> {
         request.execution_policy = self.execution_policy.clone();
+        if request.execution_policy.mcp == ag_contracts::McpPolicy::Disabled
+            || request.permission_mode == ag_contracts::PermissionMode::ReadOnlyOffline
+        {
+            request.sync_mcp = None;
+        }
         if let Some(host_request_id) = crate::lifecycle::next_turn_request_id() {
             request.continuation = request
                 .continuation

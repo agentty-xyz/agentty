@@ -62,6 +62,7 @@ async fn test_apply_turn_result_syncs_linked_review_request_metadata_after_commi
     let mut sequence = Sequence::new();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -157,6 +158,7 @@ async fn test_apply_turn_result_skips_review_request_metadata_sync_when_auto_pus
     let commit_message = "Refine review metadata sync\n\n- Update the linked review request body.";
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -276,6 +278,7 @@ async fn test_apply_turn_result_skips_background_push_while_sync_is_queued() {
         .returning(|_| Box::pin(async { Ok(true) }));
     mock_git_client.expect_push_session_branch().never();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),

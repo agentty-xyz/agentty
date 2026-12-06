@@ -54,7 +54,7 @@ pub(crate) fn build_codex_app_server_command(
 
 /// Quotes `value` as a TOML basic string, escaping quotes, backslashes, and
 /// every control character TOML forbids there, `U+007F` included.
-fn toml_basic_string(value: &str) -> String {
+pub(crate) fn toml_basic_string(value: &str) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('"');
     for character in value.chars() {

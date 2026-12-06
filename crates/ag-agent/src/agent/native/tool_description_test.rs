@@ -123,6 +123,7 @@ fn undecodable_or_absent_arguments_describe_the_call_by_name() {
         ("read", None),
         ("write", None),
         ("lookup_notes", Some(r#"{"path": "notes.txt"}"#)),
+        ("mcp__agentty-sync__get_task", Some(r#"{"number": 42}"#)),
         ("bad name!", Some("{}")),
     ];
 
@@ -144,6 +145,7 @@ fn undecodable_or_absent_arguments_describe_the_call_by_name() {
             (ActivityKind::Read, None),
             (ActivityKind::FileChange, None),
             (ActivityKind::Tool, None),
+            (ActivityKind::Mcp, None),
             (ActivityKind::Tool, None),
         ]
     );

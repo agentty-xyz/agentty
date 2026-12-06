@@ -257,6 +257,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,

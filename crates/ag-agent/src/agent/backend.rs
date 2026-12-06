@@ -80,6 +80,10 @@ pub struct BuildCommandRequest<'a> {
     pub request_kind: &'a AgentRequestKind,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
+    /// Temporary MCP config file (Claude) or directory (Antigravity) path.
+    pub sync_mcp_config_path: Option<&'a Path>,
+    /// Sync MCP server name when Sync MCP is enabled for this turn.
+    pub sync_mcp_name: Option<&'a str>,
     /// Host-chosen variables the provider's tool commands receive, set in
     /// the environment of the provider process.
     pub tool_environment: &'a ToolEnvironment,

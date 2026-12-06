@@ -1470,6 +1470,28 @@ impl RunOptions {
             None => request,
         }
     }
+
+    /// Registers additional host tool handlers on top of this run's `ToolSet`.
+    ///
+    /// # Errors
+    /// Returns an error when any handler conflicts with an existing tool name.
+    pub(crate) fn extend_tools(
+        mut self,
+        handlers: Vec<Arc<dyn ag_harness::tool::ToolHandler>>,
+    ) -> Result<Self, String> {
+        if handlers.is_empty() {
+            return Ok(self);
+        }
+        let mut builder = self.tools.to_builder();
+        for handler in handlers {
+            builder = builder.handler(handler);
+        }
+        self.tools = builder
+            .build()
+            .map_err(|error| format!("Failed to register MCP tool handlers: {error}"))?;
+
+        Ok(self)
+    }
 }
 
 /// Configures `bash` in the native sandbox with `sandbox`'s grants, the

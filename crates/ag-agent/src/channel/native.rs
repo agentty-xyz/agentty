@@ -434,7 +434,7 @@ async fn session_run_options(
     }
     let profile = req.request_kind.protocol_profile();
 
-    let options = RunOptions::new(
+    let mut options = RunOptions::new(
         profile,
         req.permission_mode,
         environment,
@@ -442,6 +442,18 @@ async fn session_run_options(
         &sandbox,
         escape_approvals.is_some(),
     )?;
+    if let Some(server) = crate::agent::sync_mcp::effective_sync_mcp(
+        req.sync_mcp.as_ref(),
+        &req.execution_policy,
+        req.permission_mode,
+    ) {
+        let handlers = crate::agent::native::load_mcp_tool_handlers(
+            server,
+            req.permission_mode == ag_contracts::PermissionMode::ReadOnly,
+        )
+        .await;
+        options = options.extend_tools(handlers)?;
+    }
 
     Ok((options, escape_approvals))
 }

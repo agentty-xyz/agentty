@@ -96,7 +96,11 @@ async fn app_with_fakes(
     let (mut app, base_dir) = test_support::new_test_app().await;
     let browser = Arc::new(browser);
     let clipboard = Arc::new(clipboard);
-    app.platform = Platform::new(browser.clone(), clipboard.clone());
+    app.platform = Platform::new(
+        browser.clone(),
+        clipboard.clone(),
+        app.services.sync_access_slot(),
+    );
     app.remote_control =
         RemoteControl::new(Arc::new(launcher), browser, clipboard, app.services.db());
 
@@ -217,6 +221,7 @@ fn is_kept_on(app: &App) -> bool {
 /// Signs `app` in with the test token and `access`, with keep on off.
 fn sign_in_directly(app: &mut App, login: Option<&str>, access: PlatformAccess) {
     app.platform.token = Some(token());
+    app.platform.publish_sync_access();
     app.platform.view.state = PlatformState::SignedIn(PlatformAccountView {
         access,
         ..PlatformAccountView::checking(login.map(str::to_string))
@@ -1424,4 +1429,60 @@ async fn sign_in_page_opens_and_copies_through_the_remote_tab_paths() {
         Some("Could not copy the link; select it instead.")
     );
     assert_eq!(sign_in_notice(&app), not_copied);
+}
+
+#[tokio::test]
+async fn sync_access_slot_tracks_sign_in_and_sync_state() {
+    // Arrange
+    let (mut app, _base_dir) = platform_app_with(
+        MockPlatformClient::new(),
+        MockRemoteControlLauncher::new(),
+        MockBrowserClient::new(),
+        MockTerminalClipboard::new(),
+    )
+    .await;
+    let slot = app.services.sync_access_slot();
+    let initial = slot.lock().expect("slot lock").is_some();
+
+    // Act
+    sign_in_directly(&mut app, Some("octocat"), PlatformAccess::Checking);
+    let before_sync = slot.lock().expect("slot lock").is_some();
+    app.apply_platform_update(PlatformUpdate::Refreshed {
+        request_id: 0,
+        login: None,
+        result: Ok(Access::NoRelay),
+        sync: true,
+    })
+    .await;
+    let ticket = slot
+        .lock()
+        .expect("slot lock")
+        .as_ref()
+        .expect("sync access")
+        .ticket;
+    app.platform.disable_sync(ticket);
+    let after_disable = slot.lock().expect("slot lock").is_some();
+    app.apply_platform_update(PlatformUpdate::Refreshed {
+        request_id: 0,
+        login: None,
+        result: Ok(Access::NoRelay),
+        sync: true,
+    })
+    .await;
+    let after_reenable = slot.lock().expect("slot lock").is_some();
+    app.apply_platform_update(PlatformUpdate::Refreshed {
+        request_id: 0,
+        login: None,
+        result: Err(PlatformError::InvalidToken),
+        sync: false,
+    })
+    .await;
+    let after_sign_out = slot.lock().expect("slot lock").is_some();
+
+    // Assert
+    assert!(!initial);
+    assert!(!before_sync);
+    assert!(!after_disable);
+    assert!(after_reenable);
+    assert!(!after_sign_out);
 }

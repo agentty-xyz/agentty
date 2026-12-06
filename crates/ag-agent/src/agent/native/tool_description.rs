@@ -69,6 +69,7 @@ impl ToolDescription {
             "bash" => ActivityKind::Command,
             "read" => ActivityKind::Read,
             "write" => ActivityKind::FileChange,
+            _ if name.starts_with("mcp__") => ActivityKind::Mcp,
             _ => ActivityKind::Tool,
         }
     }

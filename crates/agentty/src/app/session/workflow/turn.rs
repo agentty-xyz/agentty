@@ -497,6 +497,16 @@ async fn prepare_turn_request(
                 &request_kind,
             )
             .await;
+            let permission_mode = if turn_metadata.automatic_batch().is_some() {
+                PermissionMode::ReadOnlyOffline
+            } else if turn_metadata.reads_only && turn_metadata.is_user_chat_turn() {
+                PermissionMode::ReadOnly
+            } else {
+                PermissionMode::AutoEdit
+            };
+            let sync_mcp = context
+                .session_sync_mcp(session_project_id, permission_mode)
+                .await;
 
             PreparedTurnRequest {
                 request: TurnRequest {
@@ -509,7 +519,7 @@ async fn prepare_turn_request(
                     main_checkout_root: env.main_checkout.clone(),
                     model: model.to_string(),
                     orchestrator_brief: None,
-                    permission_mode: PermissionMode::AutoEdit,
+                    permission_mode,
                     agent_profile: settings.agent_profile,
                     prompt: prompt.clone(),
                     reasoning_level: settings.reasoning_level,
@@ -517,6 +527,7 @@ async fn prepare_turn_request(
                     response_style: settings.response_style,
                     sandbox_escapes,
                     speed_mode: settings.speed_mode,
+                    sync_mcp,
                     task_context: settings.task_context,
                     task_milestone: settings.task_milestone,
                     tool_environment: ag_contracts::ToolEnvironment::default(),
@@ -706,6 +717,7 @@ pub(super) fn restrict_automatic_turn(request: &mut TurnRequest) {
     request.provider_call_budget = Some(ag_contracts::ProviderCallBudget::new(
         usize::try_from(SessionOrchestration::AUTOMATIC_TURN_CALLS).unwrap_or(usize::MAX),
     ));
+    request.sync_mcp = None;
 }
 
 /// Returns whether the model of a turn of `turn_metadata` and

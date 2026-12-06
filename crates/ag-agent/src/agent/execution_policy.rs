@@ -35,6 +35,7 @@ pub(super) fn apply_claude_tools(
     command: &mut std::process::Command,
     policy: &ToolPolicy,
     permission_mode: PermissionMode,
+    sync_mcp_name: Option<&str>,
 ) {
     const READ_ONLY: &[&str] = &["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
     const OFFLINE: &[&str] = &["Read", "Glob", "Grep"];
@@ -72,7 +73,11 @@ pub(super) fn apply_claude_tools(
                 .arg(tools);
         }
         ToolPolicy::AutoApprove(tools) => {
-            command.arg("--allowedTools").arg(tools.join(","));
+            let mut allowed = tools.clone();
+            if let Some(server_name) = sync_mcp_name {
+                allowed.push(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
+            }
+            command.arg("--allowedTools").arg(allowed.join(","));
         }
         ToolPolicy::Inherit => {}
     }

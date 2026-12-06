@@ -132,6 +132,12 @@ impl RuntimeClientRuntime for CodexSessionRuntime {
             && self.state.folder == request.folder
             && self.state.model == request.model
             && self.state.permission_mode == request.permission_mode
+            && self.state.sync_mcp.as_ref()
+                == crate::agent::sync_mcp::effective_sync_mcp(
+                    request.sync_mcp.as_ref(),
+                    &request.execution_policy,
+                    request.permission_mode,
+                )
             && self.state.tool_environment == request.tool_environment
     }
 

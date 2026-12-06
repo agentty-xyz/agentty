@@ -19,15 +19,19 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::super::activity::TurnActivity;
-use super::super::worker::{SessionWorkerContext, TurnMetadata};
+use super::super::worker::{
+    SessionSyncMcp, SessionWorkerContext, TurnMetadata, unwrap_started_proxy,
+};
 use super::{
     LiveUsage, MainCheckoutSnapshot, UsageOwner, add_main_checkout_warning, consume_turn_events,
     finish_attempt, fresh_turn_cancel_token, live_transcript_source, load_session_response_style,
-    load_title_reasoning_level, prepare_turn_request, relay_turn_events, take_sandbox_escapes,
+    load_title_reasoning_level, prepare_turn_request, relay_turn_events, restrict_automatic_turn,
+    take_sandbox_escapes,
 };
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
+use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket};
 use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
@@ -38,8 +42,11 @@ use crate::domain::permission::PermissionMode;
 use crate::domain::session::Status;
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
+use crate::domain::setting::SettingName;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{AppRepositories, LEGACY_SESSION_AGENT_CLEAR_MARKER, SessionTurnMetadata};
+use crate::infra::platform::{AccessToken, MockPlatformClient};
+use crate::infra::sync_mcp_proxy::ProxyError;
 use crate::test_support::{enable_tracing_log_fallback, poison_lock};
 
 #[tokio::test]
@@ -823,6 +830,7 @@ async fn update_turn_test_settings(db: &AppRepositories) {
 /// filesystem.
 fn turn_test_context(db: AppRepositories) -> SessionWorkerContext {
     SessionWorkerContext {
+        sync_mcp: SessionSyncMcp::default(),
         agentty_root: PathBuf::from("/agentty-root"),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
@@ -949,4 +957,250 @@ async fn an_automatic_turn_leaves_the_users_approvals_for_their_next_turn() {
         ag_contracts::SandboxEscapes::Ask { approved }
             if approved == BTreeSet::from(["cargo test".to_string()])
     ));
+}
+
+fn test_sync_access(token: &str) -> SyncAccess {
+    SyncAccess {
+        client: Arc::new(MockPlatformClient::new()),
+        platform_url: "https://platform.example".to_string(),
+        ticket: SyncTicket::default(),
+        token: AccessToken::new(token.to_string()),
+    }
+}
+
+#[tokio::test]
+async fn session_sync_mcp_returns_none_when_offline_unauthenticated_or_unconfigured() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project-sync-mcp-none", Some("main".to_string()))
+        .await
+        .expect("project");
+    let sync_access_slot: SyncAccessSlot = Arc::default();
+    let mut context = turn_test_context(db.clone());
+    context.sync_mcp = SessionSyncMcp::new(Arc::clone(&sync_access_slot));
+
+    // Act
+    let offline = context
+        .session_sync_mcp(Some(project_id), PermissionMode::ReadOnlyOffline)
+        .await;
+    let without_access = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await;
+    *sync_access_slot.lock().expect("slot lock") = Some(test_sync_access("agp_one"));
+    let without_project = context
+        .session_sync_mcp(None, PermissionMode::AutoEdit)
+        .await;
+    let without_setting = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await;
+
+    // Assert
+    assert!(offline.is_none());
+    assert!(without_access.is_none());
+    assert!(without_project.is_none());
+    assert!(without_setting.is_none());
+}
+
+#[tokio::test]
+async fn session_sync_mcp_reuses_and_replaces_proxy_for_project_and_token() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project-sync-mcp-cache", Some("main".to_string()))
+        .await
+        .expect("project");
+    db.settings()
+        .upsert_project_setting(project_id, SettingName::SyncProject, "AGTY")
+        .await
+        .expect("sync project");
+    let sync_access_slot: SyncAccessSlot = Arc::new(Mutex::new(Some(test_sync_access("agp_one"))));
+    let mut context = turn_test_context(db.clone());
+    context.sync_mcp = SessionSyncMcp::new(Arc::clone(&sync_access_slot));
+
+    // Act
+    let first = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await
+        .expect("first server");
+    let reused = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await
+        .expect("reused server");
+
+    *sync_access_slot.lock().expect("slot lock") = Some(test_sync_access("agp_two"));
+    let rotated = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await
+        .expect("rotated token server");
+
+    db.settings()
+        .upsert_project_setting(project_id, SettingName::SyncProject, "OTHER")
+        .await
+        .expect("updated sync project");
+    let changed_project = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await
+        .expect("changed project server");
+
+    *sync_access_slot.lock().expect("slot lock") = None;
+    let cleared = context
+        .session_sync_mcp(Some(project_id), PermissionMode::AutoEdit)
+        .await;
+
+    // Assert
+    assert_eq!(first.url, reused.url);
+    assert_eq!(first.bearer_token.expose(), reused.bearer_token.expose());
+    assert_ne!(first.url, rotated.url);
+    assert_ne!(first.bearer_token.expose(), rotated.bearer_token.expose());
+    assert_ne!(rotated.url, changed_project.url);
+    assert!(cleared.is_none());
+}
+
+#[test]
+fn unwrap_started_proxy_returns_none_on_error() {
+    // Arrange
+    enable_tracing_log_fallback();
+    let session_id = crate::domain::session::SessionId::from("sess-proxy-err");
+
+    // Act
+    let outcome = unwrap_started_proxy(&session_id, Err(ProxyError::Entropy));
+
+    // Assert
+    assert!(outcome.is_none());
+}
+
+#[tokio::test]
+async fn restrict_automatic_turn_clears_sync_mcp() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    let context = turn_test_context(db);
+    let turn_metadata = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: false,
+        generated_turn: None,
+        is_user_message: false,
+        forwards_prompt: false,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+    let env = resolved_turn_test_env();
+    let prompt = TurnPrompt::from("test");
+    let mut prepared = prepare_turn_request(
+        &context,
+        &turn_metadata,
+        AgentRequestKind::SessionStart,
+        None,
+        &prompt,
+        &env,
+    )
+    .await;
+    prepared.request.sync_mcp = Some(ag_contracts::SessionMcpServer {
+        bearer_token: ag_contracts::McpBearerToken::new("tok".to_string()),
+        client: None,
+        name: "sync".to_string(),
+        url: "http://127.0.0.1:9/mcp".to_string(),
+    });
+
+    // Act
+    restrict_automatic_turn(&mut prepared.request);
+
+    // Assert
+    assert_eq!(
+        prepared.request.permission_mode,
+        PermissionMode::ReadOnlyOffline
+    );
+    assert!(prepared.request.sync_mcp.is_none());
+}
+
+#[tokio::test]
+async fn prepare_turn_request_scopes_sync_mcp_for_readonly_and_automatic_turns() {
+    // Arrange
+    let db = AppRepositories::in_memory().await.expect("db");
+    let project_id = db
+        .projects()
+        .upsert_project("/tmp/project-sync-mcp-prepare", Some("main".to_string()))
+        .await
+        .expect("project");
+    db.sessions()
+        .insert_session("worker", "kimi-k3", "main", "InProgress", project_id)
+        .await
+        .expect("session");
+    db.settings()
+        .upsert_project_setting(project_id, SettingName::SyncProject, "AGTY")
+        .await
+        .expect("sync project");
+    let sync_access_slot: SyncAccessSlot = Arc::new(Mutex::new(Some(test_sync_access("agp_one"))));
+    let mut context = turn_test_context(db);
+    context.sync_mcp = SessionSyncMcp::new(sync_access_slot);
+    let env = resolved_turn_test_env();
+    let prompt = TurnPrompt::from("test");
+
+    let readonly_meta = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: true,
+        generated_turn: None,
+        is_user_message: true,
+        forwards_prompt: true,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+    let automatic_meta = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: false,
+        generated_turn: None,
+        is_user_message: false,
+        forwards_prompt: false,
+        orchestrator: Some(Box::new(
+            crate::app::orchestrator_brief::OrchestratorScope {
+                automatic_batch: Some("batch-1".into()),
+                ..crate::app::orchestrator_brief::OrchestratorScope::default()
+            },
+        )),
+        review_comment_thread_ids: Vec::new(),
+        session_agent: AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3),
+    };
+
+    // Act
+    let readonly_turn = prepare_turn_request(
+        &context,
+        &readonly_meta,
+        AgentRequestKind::SessionStart,
+        None,
+        &prompt,
+        &env,
+    )
+    .await;
+    let automatic_turn = prepare_turn_request(
+        &context,
+        &automatic_meta,
+        AgentRequestKind::SessionStart,
+        None,
+        &prompt,
+        &env,
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        readonly_turn.request.permission_mode,
+        PermissionMode::ReadOnly
+    );
+    assert!(
+        readonly_turn
+            .request
+            .sync_mcp
+            .expect("readonly sync mcp")
+            .url
+            .ends_with("/mcp/readonly")
+    );
+    assert_eq!(
+        automatic_turn.request.permission_mode,
+        PermissionMode::ReadOnlyOffline
+    );
+    assert!(automatic_turn.request.sync_mcp.is_none());
 }

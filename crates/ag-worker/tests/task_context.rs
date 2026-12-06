@@ -126,6 +126,7 @@ fn request() -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,

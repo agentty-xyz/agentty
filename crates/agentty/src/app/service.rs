@@ -18,6 +18,7 @@ use tracing::{debug, warn};
 
 use crate::analytics::{Analytics, SessionType, TurnOutcome, TurnSelection};
 use crate::app::cargo_cache::CargoCacheWarmer;
+use crate::app::platform_sync::SyncAccessSlot;
 use crate::app::prompt_intent::PromptImagePasteUpdate;
 use crate::app::session::SessionManager;
 use crate::app::session_usage::UsageReportingRunRepository;
@@ -89,6 +90,7 @@ pub struct AppServices {
     session_run_factory: Arc<dyn SessionRunFactory>,
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
+    sync_access: SyncAccessSlot,
     telemetry_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// Set once the app stops taking new session work before shutdown.
     work_stopped: Arc<AtomicBool>,
@@ -188,6 +190,7 @@ impl AppServices {
             review_request_client,
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
+            sync_access: Arc::default(),
             telemetry_task_handles: Arc::default(),
             work_stopped: Arc::default(),
             worktree_cleanup_lane: Arc::default(),
@@ -371,6 +374,12 @@ impl AppServices {
     /// Returns the application repository bundle.
     pub(crate) fn db(&self) -> &AppRepositories {
         &self.repositories
+    }
+
+    /// Returns the shared Sync access slot published by
+    /// [`super::platform::Platform`].
+    pub(crate) fn sync_access_slot(&self) -> SyncAccessSlot {
+        Arc::clone(&self.sync_access)
     }
 
     /// Returns the shared wall-clock used by session workflows.

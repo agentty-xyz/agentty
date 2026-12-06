@@ -51,6 +51,8 @@ fn build_job_caps_reach_the_provider_process_and_codex_shell_commands() {
                 replay_transcript: None,
                 request_kind: &AgentRequestKind::SessionStart,
                 speed_mode: SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &tool_environment,
             })
             .expect("provider command should build");
@@ -124,6 +126,8 @@ fn native_subagent_limits_apply_to_new_resumed_and_utility_sessions() {
                         replay_transcript: None,
                         request_kind,
                         speed_mode: SpeedMode::default(),
+                        sync_mcp_config_path: None,
+                        sync_mcp_name: None,
                         tool_environment: &ToolEnvironment::default(),
                     })
                     .expect("provider command should build");

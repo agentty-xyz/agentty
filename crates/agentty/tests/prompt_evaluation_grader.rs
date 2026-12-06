@@ -4678,6 +4678,7 @@ fn switching_turn(folder: &Path, model: &str, prompt: &str) -> ag_contracts::Tur
         response_style: ag_contracts::ResponseStyle::default(),
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         speed_mode: SpeedMode::Normal,
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,

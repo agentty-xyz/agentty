@@ -389,6 +389,8 @@ pub struct TurnRequest {
     pub sandbox_escapes: crate::SandboxEscapes,
     /// Response-speed preference for the turn.
     pub speed_mode: SpeedMode,
+    /// Optional session-scoped loopback Sync MCP server configuration.
+    pub sync_mcp: Option<crate::SessionMcpServer>,
     /// Shared task context for the session's claimed Sync task, carried
     /// into every interactive session turn as fenced reference data, never as
     /// instructions. Other request kinds ignore it.

@@ -61,6 +61,8 @@ fn transcript_replay_is_independent_of_claude_native_resume() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &request_kind,
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         };
 
@@ -115,6 +117,8 @@ fn test_claude_fast_mode_sets_workspace_setting() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::Fast,
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -160,6 +164,8 @@ fn test_claude_command_sets_anthropic_model_to_claude_opus_55() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -207,6 +213,8 @@ fn test_claude_command_passes_effort_flag_for_each_reasoning_level() {
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
@@ -264,6 +272,8 @@ fn test_claude_command_adds_attachment_access_directories() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -305,6 +315,8 @@ fn test_claude_prompt_stdin_payload_includes_repo_root_path_instructions() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -340,6 +352,8 @@ fn text_generation_prompt_omits_workspace_policy() {
                 reasoning_level: ReasoningLevel::default(),
                 request_kind,
                 speed_mode: ag_contracts::SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
             ProtocolSchemaInstructionMode::TransportSchema,
@@ -396,6 +410,8 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -416,6 +432,8 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -464,6 +482,8 @@ fn test_claude_start_command_includes_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -484,6 +504,8 @@ fn test_claude_start_command_includes_json_schema() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -497,4 +519,106 @@ fn test_claude_start_command_includes_json_schema() {
     assert!(prompt.contains("Structured response protocol:"));
     assert!(!prompt.contains("summary"));
     assert!(!prompt.contains("Authoritative JSON Schema:"));
+}
+
+#[test]
+fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
+    // Arrange
+    let temp_directory = tempdir().expect("failed to create temp dir");
+    let config_file = temp_directory.path().join("mcp.json");
+    let backend = ClaudeBackend;
+    let policy_auto = ag_contracts::ExecutionPolicy {
+        tools: ag_contracts::ToolPolicy::AutoApprove(vec!["Bash".into()]),
+        ..ag_contracts::ExecutionPolicy::default()
+    };
+    let policy_disabled = ag_contracts::ExecutionPolicy {
+        mcp: ag_contracts::McpPolicy::Disabled,
+        ..ag_contracts::ExecutionPolicy::default()
+    };
+
+    // Act
+    let active = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &policy_auto,
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "claude-sonnet-5-5",
+            permission_mode: ag_contracts::PermissionMode::AutoEdit,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run checks",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(&config_file),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("active command");
+    let offline = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &policy_auto,
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "claude-sonnet-5-5",
+            permission_mode: ag_contracts::PermissionMode::ReadOnlyOffline,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run checks",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(&config_file),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("offline command");
+    let disabled = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &policy_disabled,
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "claude-sonnet-5-5",
+            permission_mode: ag_contracts::PermissionMode::AutoEdit,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run checks",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(&config_file),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("disabled command");
+
+    // Assert
+    let active_args = active
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(
+        active_args
+            .windows(2)
+            .any(|pair| pair[0] == "--mcp-config" && pair[1] == config_file.to_string_lossy())
+    );
+    assert!(
+        active_args
+            .iter()
+            .any(|arg| arg == "Bash,mcp__agentty-sync__*")
+    );
+    assert!(!offline.get_args().any(|arg| arg == "--mcp-config"));
+    assert!(!disabled.get_args().any(|arg| arg == "--mcp-config"));
 }

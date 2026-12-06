@@ -12,4 +12,4 @@ mod stdio_transport;
 
 pub(crate) use antigravity::{AntigravityTokenUsage, RealAntigravityClient};
 pub(crate) use codex::RealCodexAppServerClient;
-pub(crate) use command::build_codex_app_server_command;
+pub(crate) use command::{build_codex_app_server_command, toml_basic_string};

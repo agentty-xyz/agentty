@@ -561,7 +561,7 @@ async fn proxy_forward_json_handles_success_refusal_and_upstream_errors() {
     Mock::given(method("POST"))
         .and(path("/mcp/agentty"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
-        .expect(1)
+        .expect(2)
         .mount(&upstream)
         .await;
     assert_eq!(
@@ -571,12 +571,25 @@ async fn proxy_forward_json_handles_success_refusal_and_upstream_errors() {
             .expect("ok json"),
         json!({ "ok": true })
     );
+    let proxy = Arc::new(proxy);
+    let descriptor = proxy.session_mcp_server();
+    assert_eq!(descriptor.name, "agentty-sync");
+    assert_eq!(descriptor.url, proxy.url());
+    assert_eq!(descriptor.bearer_token.expose(), proxy.bearer_token());
+    let client = descriptor.client.as_ref().expect("in-process client");
+    assert_eq!(
+        client
+            .send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+            .await
+            .expect("client send ok"),
+        json!({ "ok": true })
+    );
 
     upstream.reset().await;
     Mock::given(method("POST"))
         .and(path("/mcp/agentty"))
         .respond_with(ResponseTemplate::new(200).set_body_string("not-json"))
-        .expect(1)
+        .expect(2)
         .mount(&upstream)
         .await;
     let body_error = proxy
@@ -584,6 +597,11 @@ async fn proxy_forward_json_handles_success_refusal_and_upstream_errors() {
         .await
         .expect_err("invalid json");
     assert!(matches!(body_error, ProxyError::UpstreamBody(_)));
+    let client_error = client
+        .send(json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }))
+        .await
+        .expect_err("client send error");
+    assert!(client_error.contains("invalid JSON"));
 
     upstream.reset().await;
     Mock::given(method("POST"))
@@ -849,4 +867,227 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
     )
     .await;
     assert!(matches!(bind_result, Err(ProxyError::Bind(_))));
+}
+
+async fn mount_readonly_upstream(upstream: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .and(body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {},
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "tools": [
+                    { "missing_name": true },
+                    { "name": "search_tasks" },
+                    { "name": "add_note" },
+                    { "name": "custom_ro", "annotations": { "readOnlyHint": true } },
+                    { "name": "custom_rw", "annotations": { "readOnlyHint": false } }
+                ]
+            }
+        })))
+        .expect(1)
+        .mount(upstream)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .and(body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "get_task", "arguments": { "number": 42 } },
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": { "content": [{ "type": "text", "text": "task-42" }] }
+        })))
+        .expect(2)
+        .mount(upstream)
+        .await;
+}
+
+#[tokio::test]
+async fn readonly_http_endpoint_filters_tools_list_and_blocks_mutations() {
+    // Arrange
+    let upstream = MockServer::start().await;
+    mount_readonly_upstream(&upstream).await;
+    let mut platform = MockPlatformClient::new();
+    let mcp_url = upstream.uri();
+    platform
+        .expect_mint_sync_mcp_token()
+        .times(1)
+        .returning(move |_, _| Ok(grant_with("ags_readonly", &mcp_url, BASE_NOW_MS + 600_000)));
+    let proxy = Arc::new(
+        start_proxy(
+            platform,
+            Arc::new(FakeClock::new(BASE_NOW_MS)),
+            StaticHeldTaskSource::new(None),
+        )
+        .await,
+    );
+    let read_only = proxy
+        .session_mcp_server_for(ag_contracts::PermissionMode::ReadOnly)
+        .expect("read only server");
+    let client = Client::new();
+
+    // Act
+    let listed: Value = client
+        .post(&read_only.url)
+        .bearer_auth(read_only.bearer_token.expose())
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }))
+        .send()
+        .await
+        .expect("list status")
+        .json()
+        .await
+        .expect("list body");
+    let refused_write: Value = client
+        .post(&read_only.url)
+        .bearer_auth(read_only.bearer_token.expose())
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": { "name": "add_note", "arguments": { "number": 42 } },
+        }))
+        .send()
+        .await
+        .expect("write refusal")
+        .json()
+        .await
+        .expect("write refusal body");
+    let forwarded_read: Value = client
+        .post(&read_only.url)
+        .bearer_auth(read_only.bearer_token.expose())
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "get_task", "arguments": { "number": 42 } },
+        }))
+        .send()
+        .await
+        .expect("read forward")
+        .json()
+        .await
+        .expect("read forward body");
+    let direct_read: Value = read_only
+        .client
+        .as_ref()
+        .expect("readonly client")
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "get_task", "arguments": { "number": 42 } },
+        }))
+        .await
+        .expect("direct read response");
+
+    // Assert
+    let names: Vec<_> = listed["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["search_tasks", "custom_ro"]);
+    assert_eq!(refused_write["result"]["isError"], Value::Bool(true));
+    assert_eq!(forwarded_read["result"]["content"][0]["text"], "task-42");
+    assert_eq!(direct_read["result"]["content"][0]["text"], "task-42");
+}
+
+#[tokio::test]
+async fn readonly_client_handles_permission_modes_and_refuses_batches() {
+    // Arrange
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {}
+        })))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    let mut platform = MockPlatformClient::new();
+    let mcp_url = upstream.uri();
+    platform
+        .expect_mint_sync_mcp_token()
+        .times(1)
+        .returning(move |_, _| Ok(grant_with("ags_empty", &mcp_url, BASE_NOW_MS + 1_000)));
+    platform
+        .expect_mint_sync_mcp_token()
+        .times(1)
+        .returning(|_, _| Err(SyncError::SyncDisabled));
+    let proxy = Arc::new(
+        start_proxy(
+            platform,
+            Arc::new(FakeClock::new(BASE_NOW_MS)),
+            StaticHeldTaskSource::new(None),
+        )
+        .await,
+    );
+
+    // Act
+    let offline = proxy.session_mcp_server_for(ag_contracts::PermissionMode::ReadOnlyOffline);
+    let auto_edit = proxy
+        .session_mcp_server_for(ag_contracts::PermissionMode::AutoEdit)
+        .expect("auto edit server");
+    let read_only = proxy
+        .session_mcp_server_for(ag_contracts::PermissionMode::ReadOnly)
+        .expect("read only server");
+    let client = read_only.client.as_ref().expect("readonly client");
+    let empty_list = client
+        .send(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }))
+        .await
+        .expect("empty tools list");
+    let mint_err = client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "get_task", "arguments": { "number": 42 } },
+        }))
+        .await
+        .expect_err("second call without valid grant fails");
+    let refused_batch = client
+        .send(json!([
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "get_task", "arguments": { "number": 42 } },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": { "arguments": {} },
+            }
+        ]))
+        .await
+        .expect("batch response");
+
+    // Assert
+    assert!(offline.is_none());
+    assert!(auto_edit.url.ends_with("/mcp"));
+    assert!(read_only.url.ends_with("/mcp/readonly"));
+    assert_eq!(empty_list["result"], json!({}));
+    assert_ne!(mint_err, "");
+    assert_eq!(refused_batch[0]["error"]["code"], json!(-32000));
+    assert_eq!(refused_batch[1]["result"]["isError"], Value::Bool(true));
+    assert!(
+        refused_batch[1]["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error message")
+            .contains("<unknown>")
+    );
 }

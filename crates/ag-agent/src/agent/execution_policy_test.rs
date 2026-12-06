@@ -111,8 +111,20 @@ fn claude_tool_policy_controls_availability_and_preserves_read_only_permissions(
     for (policy, permissions, expected) in cases {
         let mut command = Command::new("claude");
         // Act
-        apply_claude_tools(&mut command, &policy, permissions);
+        apply_claude_tools(&mut command, &policy, permissions, None);
         // Assert
         assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
     }
+
+    let mut command = Command::new("claude");
+    apply_claude_tools(
+        &mut command,
+        &ToolPolicy::AutoApprove(vec!["Bash".into()]),
+        PermissionMode::AutoEdit,
+        Some("agentty-sync"),
+    );
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        vec!["--allowedTools", "Bash,mcp__agentty-sync__*"]
+    );
 }

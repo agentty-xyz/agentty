@@ -98,6 +98,7 @@ fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,
@@ -4314,4 +4315,107 @@ async fn session_turn_reports_once_a_recording_that_cannot_be_written() {
         std::fs::read_to_string(&occupied).expect("file"),
         "a file, not a directory"
     );
+}
+
+#[tokio::test]
+async fn session_turn_discovers_and_calls_sync_mcp_tool_without_exposing_secrets() {
+    struct InProcessMcpStub {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ag_contracts::McpJsonRpcClient for InProcessMcpStub {
+        async fn send(&self, request: Value) -> Result<Value, String> {
+            let method = request["method"].as_str().unwrap_or_default().to_string();
+            self.calls.lock().expect("calls lock").push(method.clone());
+            match method.as_str() {
+                "initialize" => Ok(json!({ "jsonrpc": "2.0", "id": 1, "result": {} })),
+                "tools/list" => Ok(json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "result": {
+                        "tools": [{
+                            "name": "add_note",
+                            "description": "Append a note to a Sync task",
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {
+                                    "number": { "type": "integer" },
+                                    "text": { "type": "string" }
+                                }
+                            }
+                        }]
+                    }
+                })),
+                "tools/call" => Ok(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {
+                        "content": [{ "type": "text", "text": "mcp-note-recorded" }]
+                    }
+                })),
+                other => Err(format!("unexpected method {other}")),
+            }
+        }
+    }
+
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        "Use Sync MCP",
+        tool_call(
+            "call-mcp-1",
+            "mcp__agentty-sync__add_note",
+            &json!({ "number": 42, "text": "progress" }),
+        ),
+        2,
+    )
+    .await;
+    respond(&server, "mcp-note-recorded", answer("done"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let cfg = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&cfg));
+    let mcp_stub = Arc::new(InProcessMcpStub {
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let mut request = turn_request(worktree.path(), MUSE_MODEL, "Use Sync MCP");
+    request.sync_mcp = Some(ag_contracts::SessionMcpServer {
+        bearer_token: ag_contracts::McpBearerToken::new("loopback-secret".to_string()),
+        client: Some(Arc::clone(&mcp_stub) as Arc<dyn ag_contracts::McpJsonRpcClient>),
+        name: "agentty-sync".to_string(),
+        url: "http://127.0.0.1:4321/mcp".to_string(),
+    });
+
+    // Act
+    let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+    let result = channel
+        .run_turn("session-mcp".to_string(), request, events_tx)
+        .await
+        .expect("native harness turn should succeed");
+
+    // Assert
+    assert_eq!(result.assistant_message.answer, "done");
+    let recorded_calls = mcp_stub.calls.lock().expect("calls lock").clone();
+    assert_eq!(
+        recorded_calls,
+        vec!["initialize", "tools/list", "tools/call"]
+    );
+    let mcp_activities: Vec<_> = std::iter::from_fn(|| events_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            TurnEvent::Activity(activity) if activity.name == "mcp__agentty-sync__add_note" => {
+                Some(activity.kind)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(mcp_activities, vec![ActivityKind::Mcp, ActivityKind::Mcp]);
+    let bodies = request_bodies(&server).await;
+    assert!(
+        bodies
+            .iter()
+            .any(|body| body.contains("mcp__agentty-sync__add_note"))
+    );
+    assert!(!bodies.iter().any(|body| body.contains("loopback-secret")));
 }

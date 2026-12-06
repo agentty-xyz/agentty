@@ -77,8 +77,13 @@ const UNREADABLE: &str = "This session started without a task on the platform's 
 const SYNC_OFF: &str =
     "The platform's Sync is off for this account now, so this session started without a task.";
 
+/// Shared latest platform Sync access snapshot observed by background session
+/// workers while Sync is enabled for the active sign-in.
+pub(crate) type SyncAccessSlot = Arc<std::sync::Mutex<Option<SyncAccess>>>;
+
 /// What a Sync request needs while the latest account answer enables
 /// Sync.
+#[derive(Clone)]
 pub(crate) struct SyncAccess {
     /// Client for the platform.
     pub(crate) client: Arc<dyn PlatformClient>,

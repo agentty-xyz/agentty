@@ -59,6 +59,8 @@ fn build_command_builds_app_server_runtime_for_start_requests() {
             reasoning_level: ag_contracts::ReasoningLevel::High,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -96,6 +98,8 @@ fn build_command_builds_app_server_runtime_for_resume_requests() {
             reasoning_level: ag_contracts::ReasoningLevel::High,
             request_kind: &session_resume_request_kind(Some("previous assistant output")),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -142,6 +146,8 @@ fn build_command_accepts_gpt_56_luna_model() {
             reasoning_level: ag_contracts::ReasoningLevel::Medium,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -188,6 +194,8 @@ fn build_command_builds_app_server_runtime_for_utility_prompts() {
             reasoning_level: ag_contracts::ReasoningLevel::Low,
             request_kind: &AgentRequestKind::UtilityPrompt,
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
