@@ -37,7 +37,7 @@ jobs:
       - name: Install Zola with `mise`
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          version: 2026.11.14
+          version: 2026.11.16
           install_args: zola
           # The site deploys from this job, so it keeps no tool cache.
           cache: "false"
