@@ -1,1 +1,1 @@
-Not run: your response hit the output limit before this tool call was complete. Resend it with smaller arguments, such as splitting a large write into several calls.
+Not run: your response used its whole output limit before this tool call was complete. Send it again with no other tool call in the same response.

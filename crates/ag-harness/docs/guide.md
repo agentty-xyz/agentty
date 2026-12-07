@@ -355,22 +355,25 @@ async fn review(
   `pause_turn`, arrives as `ModelResponse::Truncated` (a custom `Model` returns a
   `TruncatedResponse`) and continues the turn: a cut-off answer is journaled and
   followed by request-only feedback asking the model to finish in smaller pieces, and
-  each cut-off tool call is answered with an error result asking to resend it smaller,
-  never run; text beside cut-off calls is no part of the answer. A text answer finishes
-  the ones cut short before it, also across tool rounds between them, so the run's text
-  joins them; a join past the response content bound is cut to it and ends incomplete.
-  After two such responses in a row, a third ends the run with `RunOutput::Incomplete`
-  holding the partial answer (in a JSON run, the raw text of the latest one) and
-  `TurnReport::output_incomplete`; `TurnReport::output_continuations` counts the
-  continuations. `TurnReport::truncated_tool_call_responses` counts the responses cut
-  off inside a tool call, the one that ends the run incomplete included, apart from
-  `TurnReport::malformed_tool_calls`. A response that finishes resets the count, and a
-  summary request cut short fails like any other failed summary. Text output needs a
-  model whose `Model::supports_text_output` holds (`ModelClient` does), and a bound must
-  suit the provider (the ChatGPT plan takes none, the OpenAI API at least 16); otherwise
-  the run fails with `ErrorKind::Config` before any request. Providers that state the
-  schema in a leading prompt message (DeepSeek, Kimi, Qwen, Z.ai, Tencent,
-  OpenAI-compatible) miss the cached prefix when a run changes the output mode.
+  each cut-off tool call is never run and is answered with an error result saying the
+  response used its whole output limit before the call was complete and asking to send
+  it again with no other tool call in the same response, with advice to split a large
+  diff for a built-in `write` only; text beside cut-off calls is no part of the answer.
+  A text answer finishes the ones cut short before it, also across tool rounds between
+  them, so the run's text joins them; a join past the response content bound is cut to
+  it and ends incomplete. After two such responses in a row, a third ends the run with
+  `RunOutput::Incomplete` holding the partial answer (in a JSON run, the raw text of the
+  latest one) and `TurnReport::output_incomplete`; `TurnReport::output_continuations`
+  counts the continuations. `TurnReport::truncated_tool_call_responses` counts the
+  responses cut off inside a tool call, the one that ends the run incomplete included,
+  apart from `TurnReport::malformed_tool_calls`. A response that finishes resets the
+  count, and a summary request cut short fails like any other failed summary. Text
+  output needs a model whose `Model::supports_text_output` holds (`ModelClient` does),
+  and a bound must suit the provider (the ChatGPT plan takes none, the OpenAI API at
+  least 16); otherwise the run fails with `ErrorKind::Config` before any request.
+  Providers that state the schema in a leading prompt message (DeepSeek, Kimi, Qwen,
+  Z.ai, Tencent, OpenAI-compatible) miss the cached prefix when a run changes the output
+  mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with

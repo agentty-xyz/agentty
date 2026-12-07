@@ -367,7 +367,15 @@ id = "truncated_call_feedback"
 kind = "template"
 source = "crates/ag-harness/src/template/truncated_call_feedback.txt"
 owner = "ag-harness"
-sha256 = "5f2fbaac184c6caf175f4a785f9234e923bbed3d1b14f62e4c160c2f569220ab"
+sha256 = "ece81c05243dac0e9c4942cf63ec8b73c21a5715d770622c8a30e27ef819928c"
+pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+
+[[instruction]]
+id = "truncated_write_feedback"
+kind = "template"
+source = "crates/ag-harness/src/template/truncated_write_feedback.txt"
+owner = "ag-harness"
+sha256 = "f8687c01098fdf6ee89b21229d6a8829517494260b4de6c06f40928e5b77cc5c"
 pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
 
 [[instruction]]

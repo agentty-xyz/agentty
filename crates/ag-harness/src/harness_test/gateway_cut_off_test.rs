@@ -76,10 +76,13 @@ async fn calls_a_gateway_cut_off_at_the_output_limit_continue_the_turn_instead_o
     assert_eq!(report.tool_calls(), []);
     let answered = tool_results(&server, 2).await;
     assert_eq!(answered.len(), 2);
+    // A cut-off read gets no advice to split a write.
     assert!(
-        answered
-            .iter()
-            .all(|result| result.contains("your response hit the output limit")),
+        answered.iter().all(|result| {
+            result.contains("used its whole output limit")
+                && result.contains("Send it again with no other tool call in the same response.")
+                && !result.contains("split")
+        }),
         "{answered:?}"
     );
 }
