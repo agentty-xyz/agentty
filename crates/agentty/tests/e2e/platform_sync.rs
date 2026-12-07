@@ -6,6 +6,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 
 use ag_session::SettingName;
 use serde_json::{Value, json};
@@ -950,7 +951,15 @@ async fn platform_sync_queue_picker_spawns_multi_select_sessions_with_full_task_
                     .press_key("j")
                     .press_key(" ")
                     .press_key("Enter")
-                    .wait_for_text("Review", 15000)
+                    // Each session reaches `Review` only after its first turn
+                    // ran, so both rows in `Review` prove both prompts are
+                    // recorded; the sessions start concurrently and either can
+                    // finish first.
+                    .eventually(
+                        Duration::from_secs(15),
+                        Duration::from_millis(50),
+                        |frame| assertion::match_match_count(frame, "Review", 2),
+                    )
                     .wait_for_stable_frame(500, 5000)
                     .capture_labeled("spawned", "Two isolated sessions spawned from queue")
             },
@@ -969,6 +978,7 @@ async fn platform_sync_queue_picker_spawns_multi_select_sessions_with_full_task_
 
                     let spawned = common::frame_from_capture(&report.captures[1]);
                     assertion::assert_text_in_region(&spawned, "Sessions", &full);
+                    assertion::assert_match_count(&spawned, "Review", 2);
                 })
             },
         )
