@@ -1764,6 +1764,7 @@ pub fn ag_harness::model::ModelClient::muse(ag_harness::provider::MuseConfig) ->
 pub fn ag_harness::model::ModelClient::openai(ag_harness::provider::OpenAiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::openai_compatible(ag_harness::provider::OpenAiCompatibleConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::qwen(ag_harness::provider::QwenConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
+pub fn ag_harness::model::ModelClient::tencent(ag_harness::provider::TencentConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::with_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ag_harness::model::ModelClient::with_lifecycle_observer(self, impl ag_harness::lifecycle::LifecycleObserver + 'static) -> Self
 pub fn ag_harness::model::ModelClient::with_reported_exchange_recording(self, impl core::convert::Into<std::path::PathBuf>, impl core::ops::function::Fn(&str) + core::marker::Send + core::marker::Sync + 'static) -> Self
@@ -2077,6 +2078,7 @@ pub ag_harness::provider::ModelProvider::Muse
 pub ag_harness::provider::ModelProvider::OpenAi
 pub ag_harness::provider::ModelProvider::OpenAiCompatible
 pub ag_harness::provider::ModelProvider::Qwen
+pub ag_harness::provider::ModelProvider::Tencent
 pub ag_harness::provider::ModelProvider::Zai
 impl ag_harness::provider::ModelProvider
 pub fn ag_harness::provider::ModelProvider::all() -> &'static [Self]
@@ -2293,6 +2295,7 @@ pub fn ag_harness::provider::ProviderSpec::openai(ag_harness::provider::OpenAiCo
 pub fn ag_harness::provider::ProviderSpec::openai_compatible(ag_harness::provider::OpenAiCompatibleConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::qwen(ag_harness::provider::QwenConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::reasoning_family(&self) -> &ag_harness::model::ReasoningFamily
+pub fn ag_harness::provider::ProviderSpec::tencent(ag_harness::provider::TencentConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::validate(&self) -> core::result::Result<(), ag_harness::provider::ProviderSpecError>
 pub fn ag_harness::provider::ProviderSpec::with_auth(self, ag_harness::provider::Auth) -> Self
 pub fn ag_harness::provider::ProviderSpec::with_cache_breakpoints(self, bool) -> Self
@@ -2344,6 +2347,10 @@ impl core::fmt::Debug for ag_harness::provider::RetryPolicy
 pub fn ag_harness::provider::RetryPolicy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_harness::provider::RetryPolicy
 impl core::marker::StructuralPartialEq for ag_harness::provider::RetryPolicy
+pub struct ag_harness::provider::TencentConfig
+pub ag_harness::provider::TencentConfig::api_key: alloc::string::String
+pub ag_harness::provider::TencentConfig::base_url: alloc::string::String
+pub ag_harness::provider::TencentConfig::model: alloc::string::String
 pub struct ag_harness::provider::ThinkingOptions(_)
 impl ag_harness::provider::ThinkingOptions
 pub fn ag_harness::provider::ThinkingOptions::with_disable_supported(self, bool) -> Self
@@ -2395,6 +2402,7 @@ pub const ag_harness::provider::GPT_6_2_ASTRA: &str
 pub const ag_harness::provider::GPT_6_2_SOL: &str
 pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
+pub const ag_harness::provider::HY4_FLASH: &str
 pub const ag_harness::provider::KIMI_K2_6: &str
 pub const ag_harness::provider::KIMI_K3: &str
 pub const ag_harness::provider::KIMI_K3_1_PRO: &str

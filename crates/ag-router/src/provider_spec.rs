@@ -424,7 +424,7 @@ pub(crate) enum MissingReasoning {
     Placeholder,
     /// No `reasoning_content`, for models that take replayed reasoning as
     /// their own earlier thinking and reject none without it, such as
-    /// Z.ai's GLM models.
+    /// Z.ai's GLM models and Tencent's Hy4 flash.
     Omit,
 }
 
@@ -598,7 +598,7 @@ impl ProviderSpec {
 
     /// Sets what a replayed assistant message without reasoning carries
     /// under reasoning-text replay; the placeholder unless a preset, such
-    /// as `zai`, omits the field.
+    /// as `tencent` or `zai`, omits the field.
     #[must_use]
     pub(crate) fn with_missing_reasoning(mut self, missing_reasoning: MissingReasoning) -> Self {
         self.replay.missing_reasoning = missing_reasoning;
@@ -645,7 +645,8 @@ impl ProviderSpec {
     /// replayed tool calls, and whether that reasoning is kept from responses
     /// (Chat Completions only). A replayed assistant message without
     /// reasoning then carries a short placeholder, since such models reject
-    /// empty reasoning; the `zai` preset sends no field instead. See
+    /// empty reasoning; the `tencent` and `zai` presets send no field
+    /// instead. See
     /// [`crate::Router::replays_reasoning_text`].
     #[must_use]
     pub fn with_reasoning_text_replay(mut self, reasoning_text: bool) -> Self {

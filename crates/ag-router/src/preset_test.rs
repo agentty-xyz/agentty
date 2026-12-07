@@ -135,6 +135,10 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
             MaxTokensField::MaxTokens,
         ),
         (
+            preset::tencent(BASE_URL, "key", "hy4-flash"),
+            MaxTokensField::MaxCompletionTokens,
+        ),
+        (
             preset::zai(BASE_URL, "key", "glm-5.3"),
             MaxTokensField::MaxTokens,
         ),
@@ -264,7 +268,8 @@ fn zai_sends_documented_efforts_json_object_and_preserved_reasoning() {
         assert_eq!(spec.thinking_retention, ThinkingRetention::Preserved);
         assert_eq!(spec.replay.missing_reasoning, MissingReasoning::Omit);
     }
-    // Every other preset that replays reasoning sends the placeholder.
+    // Every other preset that replays reasoning, except Tencent's, sends the
+    // placeholder.
     for spec in [
         preset::deepseek(BASE_URL, "key", "deepseek-flash"),
         preset::kimi(BASE_URL, "key", "kimi-k3"),
@@ -323,6 +328,40 @@ fn minimax_sends_messages_with_a_bearer_key_native_efforts_and_no_breakpoints() 
     assert!(flash.image_input);
     assert!(!unknown.image_input);
     assert_eq!(unknown.reasoning, ReasoningMapping::None);
+}
+
+#[test]
+fn tencent_sends_documented_efforts_schema_prompt_and_replayed_reasoning() {
+    // Arrange
+    let flash = preset::tencent(BASE_URL, "key", "hy4-flash");
+    let unknown = preset::tencent(BASE_URL, "key", "hy3");
+    let wire_names = [
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "medium"),
+        (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "high"),
+        (ReasoningEffort::Max, "high"),
+    ];
+
+    // Act / Assert
+    for spec in [&flash, &unknown] {
+        assert_eq!(spec.id(), "tencent");
+        assert_eq!(spec.protocol, WireProtocol::ChatCompletions);
+        assert!(matches!(spec.auth, Auth::Bearer(ref key) if key == "key"));
+        assert_eq!(spec.structured_output, StructuredOutputMode::SchemaPrompt);
+        assert_eq!(spec.overflow_markers, ["number of input tokens exceeds"]);
+        assert!(spec.prompt_cache_key && !spec.response_format_with_tools);
+        // TokenHub documents no `clear_thinking`, so no `thinking` is sent.
+        assert_eq!(spec.thinking_retention, ThinkingRetention::ModelDefault);
+        assert_eq!(spec.replay.missing_reasoning, MissingReasoning::Omit);
+    }
+    for (effort, name) in wire_names {
+        assert_eq!(effort_name(&flash, effort).as_deref(), Some(name));
+    }
+    assert_eq!(flash.model(), Some("hy4-flash"));
+    assert!(flash.replay.reasoning_text && flash.image_input);
+    assert_eq!(unknown.reasoning, ReasoningMapping::None);
+    assert!(!unknown.replay.reasoning_text && !unknown.image_input);
 }
 
 #[test]

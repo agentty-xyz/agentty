@@ -3,13 +3,33 @@
 use std::io::{self, Write};
 
 use ag_harness::OutputSchema;
-use ag_harness::model::{ModelClient, ModelRequest};
+use ag_harness::model::{ModelClient, ModelRequest, ReasoningEffort};
 use serde_json::{Value, json};
 
 use crate::DynError;
 
 /// Requests and prints the validated greeting shared by provider checks.
 pub(crate) async fn request(client: ModelClient, provider_name: &str) -> Result<(), DynError> {
+    send(client, greeting()?, provider_name).await
+}
+
+/// Requests and prints the validated greeting at `effort`, for providers
+/// that take a reasoning effort.
+pub(crate) async fn request_with_effort(
+    client: ModelClient,
+    provider_name: &str,
+    effort: ReasoningEffort,
+) -> Result<(), DynError> {
+    send(
+        client,
+        greeting()?.with_model_reasoning_effort(effort),
+        provider_name,
+    )
+    .await
+}
+
+/// Returns the greeting request, whose answer must be `hello`.
+fn greeting() -> Result<ModelRequest, DynError> {
     let schema = json!({
         "type": "object",
         "properties": {
@@ -21,13 +41,19 @@ pub(crate) async fn request(client: ModelClient, provider_name: &str) -> Result<
         "required": ["message"],
         "additionalProperties": false
     });
-    let schema = OutputSchema::new(schema)?;
-    let response = client
-        .complete(ModelRequest::new(
-            "Return a JSON greeting with the message set to hello.",
-            schema,
-        ))
-        .await?;
+
+    Ok(ModelRequest::new(
+        "Return a JSON greeting with the message set to hello.",
+        OutputSchema::new(schema)?,
+    ))
+}
+
+async fn send(
+    client: ModelClient,
+    request: ModelRequest,
+    provider_name: &str,
+) -> Result<(), DynError> {
+    let response = client.complete(request).await?;
 
     write_output(response.output(), provider_name)?;
 

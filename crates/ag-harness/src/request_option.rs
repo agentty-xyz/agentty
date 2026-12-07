@@ -13,7 +13,7 @@ use crate::schema_contract::OutputSchema;
 ///
 /// A session stores one mode as its default; a run or turn may select
 /// another without changing it. Providers that state the output schema in a
-/// leading prompt message (`DeepSeek`, Kimi, Qwen, Z.ai, and
+/// leading prompt message (`DeepSeek`, Kimi, Qwen, Z.ai, Tencent, and
 /// OpenAI-compatible servers) change
 /// that message when a run selects a mode other than the session default, so
 /// such a run, and the next run in the default mode, miss the cached prompt

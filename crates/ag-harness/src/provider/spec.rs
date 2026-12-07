@@ -19,7 +19,8 @@ use super::{AnthropicConfig, MiniMaxConfig};
 use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
 use super::{
-    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, ZaiConfig,
+    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, TencentConfig,
+    ZaiConfig,
 };
 use crate::model::{ModelMetadataError, ReasoningEffort, ReasoningFamily};
 pub use crate::request_option::StructuredOutputMode;
@@ -602,6 +603,16 @@ impl ProviderSpec {
         Self::preset(
             telemetry::PROVIDER_ALIBABA_CLOUD,
             ag_router::preset::qwen(config.base_url, config.api_key, &config.model),
+        )
+    }
+
+    /// Tencent Hy through `TokenHub`, as
+    /// [`crate::model::ModelClient::tencent`] sends it.
+    #[cfg(feature = "providers-compat")]
+    pub fn tencent(config: TencentConfig) -> Self {
+        Self::preset(
+            telemetry::PROVIDER_TENCENT,
+            ag_router::preset::tencent(config.base_url, config.api_key, &config.model),
         )
     }
 

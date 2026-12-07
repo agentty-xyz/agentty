@@ -1226,6 +1226,7 @@ fn stored_model_identity_parts(
         Some("moonshot_ai") => ModelProvider::Kimi,
         Some("alibaba_cloud") => ModelProvider::Qwen,
         Some("deepseek") => ModelProvider::DeepSeek,
+        Some("tencent") => ModelProvider::Tencent,
         Some("zai") => ModelProvider::Zai,
         Some("minimax") => ModelProvider::MiniMax,
         Some("openai") => ModelProvider::OpenAi,

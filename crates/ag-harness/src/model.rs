@@ -74,7 +74,8 @@ use crate::provider::{AnthropicConfig, MiniMaxConfig};
 use crate::provider::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
 use crate::provider::{
-    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, ZaiConfig,
+    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, TencentConfig,
+    ZaiConfig,
 };
 #[cfg(any(
     feature = "providers-anthropic",
@@ -105,8 +106,8 @@ pub trait Model: Send + Sync {
     /// [`crate::Harness::builder`] derives the request budget and estimator
     /// from this profile unless the host sets an explicit budget.
     /// [`ModelClient`] declares the cataloged profile of Claude, `OpenAI`,
-    /// `ChatGPT`, `DeepSeek`, Kimi, `MiniMax`, Muse, Z.ai GLM, and Qwen flash
-    /// models;
+    /// `ChatGPT`, `DeepSeek`, Kimi, `MiniMax`, Muse, Tencent Hy4 flash, Z.ai
+    /// GLM, and Qwen flash models;
     /// OpenAI-compatible and
     /// uncataloged
     /// models declare none, so hosts set their budget explicitly.
@@ -155,9 +156,9 @@ pub trait Model: Send + Sync {
 
     /// Returns whether the provider replays the plain-text reasoning of
     /// replayed assistant messages, as thinking-mode `DeepSeek`, Kimi, Qwen,
-    /// and GLM models require on replayed tool calls. History another reasoning
-    /// family wrote then replays its reasoning notes as reasoning; otherwise,
-    /// as by default, as assistant text.
+    /// GLM, and Hy models require on replayed tool calls. History another
+    /// reasoning family wrote then replays its reasoning notes as reasoning;
+    /// otherwise, as by default, as assistant text.
     fn replays_reasoning_text(&self) -> bool {
         false
     }
@@ -444,6 +445,21 @@ impl ModelClient {
         let model = config.model.clone();
 
         Self::routed(ProviderSpec::qwen(config), &model, profile)
+    }
+
+    /// Creates a client backed by Tencent Cloud `TokenHub`'s Chat Completions
+    /// API for Hy models.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace.
+    #[cfg(feature = "providers-compat")]
+    pub fn tencent(config: TencentConfig) -> Result<Self, ModelMetadataError> {
+        let profile = provider::tencent_profile(&config.model);
+        let model = config.model.clone();
+
+        Self::routed(ProviderSpec::tencent(config), &model, profile)
     }
 
     /// Creates a client backed by Z.ai's GLM Chat Completions API.

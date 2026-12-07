@@ -769,6 +769,53 @@ fn environment_ranks_minimax_last_among_cheap_candidates() {
     }
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn environment_ranks_tencent_hy4_flash_last_among_cheap_candidates() {
+    // Arrange
+    let alone = lookup(&[("TOKENHUB_API_KEY", "tokenhub-key")]);
+    let others = [
+        ("ANTHROPIC_API_KEY", "claude-key"),
+        ("DEEPSEEK_API_KEY", "deepseek-key"),
+        ("OPENAI_API_KEY", "openai-key"),
+        ("ZAI_API_KEY", "zai-key"),
+    ];
+    let mut with_tencent = others.to_vec();
+    with_tencent.push(("TOKENHUB_API_KEY", "tokenhub-key"));
+    let roles = [Role::SMART, Role::CHEAP, Role::FAST, Role::VISION];
+
+    // Act
+    let catalog = ModelCatalog::from_environment_with(alone).expect("valid environment");
+    let before = ModelCatalog::from_environment_with(lookup(&others)).expect("valid environment");
+    let after =
+        ModelCatalog::from_environment_with(lookup(&with_tencent)).expect("valid environment");
+
+    // Assert
+    assert_eq!(spec_ids(&catalog), ["tencent/hy4-flash"]);
+    assert_eq!(ids(catalog.candidates(&Role::CHEAP)), ["tencent/hy4-flash"]);
+    for role in [Role::SMART, Role::FAST, Role::VISION] {
+        assert_eq!(ids(catalog.candidates(&role)), Vec::<&str>::new(), "{role}");
+    }
+    let cheap = ids(after.candidates(&Role::CHEAP));
+    assert_eq!(cheap.last(), Some(&"tencent/hy4-flash"));
+    assert_eq!(cheap[cheap.len() - 2], "zai/glm-5.3-flash");
+    // Adding the key changes no role's default.
+    for role in roles {
+        let resolved = |catalog: &ModelCatalog| {
+            catalog
+                .resolve(&ModelSelector::Role(role.clone()))
+                .expect("default model")
+                .id()
+                .clone()
+        };
+        assert_eq!(resolved(&after), resolved(&before), "{role}");
+    }
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
 fn environment_skips_a_provider_whose_required_base_url_is_absent() {

@@ -18,6 +18,7 @@ mod model_profile_fixture;
 mod muse;
 mod muse_read;
 mod qwen;
+mod tencent;
 #[path = "support/vision.rs"]
 mod vision;
 mod zai;

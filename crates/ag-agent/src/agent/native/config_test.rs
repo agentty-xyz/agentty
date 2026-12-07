@@ -530,6 +530,7 @@ fn providers_have_display_names() {
             "DeepSeek",
             "Z.ai",
             "MiniMax",
+            "Tencent TokenHub",
             "OpenAI",
             "ChatGPT plan",
             "Anthropic",
@@ -1460,6 +1461,7 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         ("OPENAI_API_KEY", "sk-key"),
         ("CHATGPT_AUTH_FILE", &auth_file),
         ("MINIMAX_API_KEY", "key"),
+        ("TOKENHUB_API_KEY", "key"),
         ("ZAI_API_KEY", "key"),
     ]);
     let models = ModelProvider::all().iter().flat_map(|provider| {
@@ -1636,6 +1638,7 @@ fn bash_environment_orders_essentials_and_drops_provider_variables() {
         ("OPENAI_BASE_URL", "https://proxy.example/v1"),
         ("OPENAI_COMPATIBLE_API_KEY", "secret"),
         ("PATH", "/usr/bin"),
+        ("TOKENHUB_BASE_URL", "https://tokenhub.example/v1"),
         ("ZAI_API_KEY", "secret"),
     ]);
 
