@@ -27,7 +27,7 @@ use ag_harness::{
 use ag_router::RESPONSE_CONTENT_LIMIT_BYTES;
 use async_trait::async_trait;
 use futures_core::Stream;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::context_budget_fixture::unbounded_context_budget;
 
@@ -180,11 +180,12 @@ async fn a_text_answer_cut_short_is_continued_and_joined() -> Result<(), Box<dyn
 async fn tool_calls_cut_short_are_answered_with_errors_and_never_run() -> Result<(), Box<dyn Error>>
 {
     // Arrange
-    let call = ToolCall::from_json("call-1".to_string(), "write", "{}", None)?
+    let write = ToolCall::from_json("call-1".to_string(), "write", "{}", None)?
         .with_assistant_text(Some("Writing".to_string()))?;
+    let read = ToolCall::from_json("call-2".to_string(), "read", "{}", None)?;
     let model = ScriptedModel::new([
         ModelResponse::Truncated(
-            TruncatedResponse::new("max_tokens", "Writing").with_calls(vec![call]),
+            TruncatedResponse::new("max_tokens", "Writing").with_calls(vec![write, read]),
         ),
         ModelResponse::Output(json!({"answer": "done"})),
     ]);
@@ -202,28 +203,59 @@ async fn tool_calls_cut_short_are_answered_with_errors_and_never_run() -> Result
     assert_eq!(outcome.report.truncated_tool_call_responses(), 1);
     assert_eq!(outcome.report.malformed_tool_calls(), 0);
     assert_eq!(outcome.report.tool_calls(), []);
+    // Only a write is told to split; every call is told to come without
+    // the others.
+    let expected = [
+        (
+            "call-1",
+            json!({
+                "error": "Not run: your response used its whole output limit before this tool call \
+                          was complete. Send it again with no other tool call in the same \
+                          response; if its diff is large, split it into smaller writes, one per \
+                          response.",
+                "status": "rejected",
+            }),
+        ),
+        (
+            "call-2",
+            json!({
+                "error": "Not run: your response used its whole output limit before this tool call \
+                          was complete. Send it again with no other tool call in the same \
+                          response.",
+                "status": "rejected",
+            }),
+        ),
+    ];
     let requests = model.requests();
-    let Some(ModelMessage::ToolResult {
-        call_id, content, ..
-    }) = requests[1].messages().last()
-    else {
-        return Err("the cut-off call must be answered".into());
-    };
-    assert_eq!(call_id, "call-1");
-    assert!(content.contains("Not run"), "{content}");
+    let results = requests[1]
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            ModelMessage::ToolResult {
+                call_id, content, ..
+            } => {
+                Some(serde_json::from_str(content).map(|result: Value| (call_id.as_str(), result)))
+            }
+            _ => None,
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(results, expected);
     assert_eq!(feedback(&requests[1]), Vec::<&str>::new());
-    let answered: Vec<_> = events
+    let answered = events
         .iter()
         .filter_map(|event| match &event.kind {
             RunEventKind::ItemCompleted {
                 item: Item::ToolCall(call),
                 ..
-            } => Some(call.output.as_str()),
+            } => Some(serde_json::from_str(&call.output)),
             _ => None,
         })
-        .collect();
-    assert_eq!(answered.len(), 1);
-    assert!(answered[0].contains("smaller arguments"), "{}", answered[0]);
+        .collect::<Result<Vec<Value>, _>>()?;
+    assert_eq!(
+        answered,
+        expected.map(|(_, result)| result),
+        "each cut-off call's item shows the result the model reads"
+    );
 
     Ok(())
 }

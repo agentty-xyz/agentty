@@ -352,8 +352,9 @@ impl TurnReport {
     /// Returns how many responses the provider stopped before they
     /// finished, at their output-token limit or on a paused turn, that the
     /// turn continued: a cut-off answer with a request to finish it in
-    /// smaller pieces, and cut-off tool calls with error results asking to
-    /// resend them smaller. Reports recorded before this field existed
+    /// smaller pieces, and cut-off tool calls with error results naming the
+    /// output limit and asking to send each again with no other tool call
+    /// in the same response. Reports recorded before this field existed
     /// report none.
     pub fn output_continuations(&self) -> usize {
         self.output_continuations
@@ -370,7 +371,8 @@ impl TurnReport {
     /// Returns how many responses the provider stopped at their
     /// output-token limit inside a tool call, so none of their calls ran:
     /// those the turn continued, each call answered with an error result
-    /// asking to resend it smaller, and one the turn ended with as
+    /// asking to send it again with no other tool call in the same
+    /// response, and one the turn ended with as
     /// incomplete. Unlike [`Self::malformed_tool_calls`], which counts
     /// complete calls whose arguments did not decode, it counts responses,
     /// not calls. Reports recorded before this field existed report none.

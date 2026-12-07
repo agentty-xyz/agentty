@@ -117,9 +117,15 @@ const STRUCTURED_OUTPUT_CONTINUATION_FEEDBACK: &str = without_final_newline(incl
 ));
 
 /// Error that answers each call of a response the provider stopped before
-/// it finished; none of its calls run.
+/// it finished, other than a built-in `write`; none of its calls run.
 const TRUNCATED_CALL_FEEDBACK: &str =
     without_final_newline(include_str!("template/truncated_call_feedback.txt"));
+
+/// Error that answers a built-in `write` call of a response the provider
+/// stopped before it finished, the one call whose arguments the model can
+/// split.
+const TRUNCATED_WRITE_FEEDBACK: &str =
+    without_final_newline(include_str!("template/truncated_write_feedback.txt"));
 
 /// Status of the error result answering a host tool call that ran but whose
 /// result was too large to send.
@@ -464,7 +470,8 @@ impl Engine<'_> {
     /// stopped before it finished. A cut-off answer is journaled and
     /// followed by request-only feedback asking the model to finish it in
     /// smaller pieces; cut-off calls are journaled and each answered with an
-    /// error result asking to resend it smaller, without running any.
+    /// error result asking to send it again with no other tool call,
+    /// without running any.
     async fn continue_truncated(
         &self,
         truncated: TruncatedResponse,
@@ -511,7 +518,9 @@ impl Engine<'_> {
     }
 
     /// Records the `calls` of a response cut short and journals them, then
-    /// answers each with an error result asking to resend it smaller.
+    /// answers each with an error result naming the output limit and asking
+    /// to send the call again with no other tool call in the same response;
+    /// only a built-in `write` is also told to split a large diff.
     async fn answer_truncated_calls(
         &self,
         calls: &[ToolCall],
@@ -528,10 +537,16 @@ impl Engine<'_> {
         Self::record_calls(calls, calls.len() > 1, request, rounds).await?;
         for (index, call) in calls.iter().enumerate() {
             let item = self.request_call_item(index, call, &mut call_items).await;
+            // Host handlers cannot take a built-in's name.
+            let feedback = if call.name() == Builtin::Write.name() {
+                TRUNCATED_WRITE_FEEDBACK
+            } else {
+                TRUNCATED_CALL_FEEDBACK
+            };
             let (result, activity) = rejected_call(
                 call.name(),
                 HostToolOutcome::Rejected,
-                TRUNCATED_CALL_FEEDBACK,
+                feedback,
                 Instant::now(),
             );
             let item = item.map(|id| (id, ToolCallItem::new(call, &result, &activity)));
