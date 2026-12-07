@@ -1587,11 +1587,12 @@ generation or a graph reply, while a project syncs, or while an update installs,
 lists that work and offers **Restart When Idle** instead. Once you confirm, running work
 continues, but nothing new starts:
 
-- A message to a session that runs a turn or waits in review joins its queue with a
-  `[Restart]` notice.
-- A new session's first prompt and a message to a session in any other state, such as
-  one waiting on a question, are refused, and the prompt stays in the composer to send
-  later.
+- A follow-up to a session that runs a turn joins its queue as usual, and a reply to a
+  session in `Review` joins its queue instead of starting a turn; both get a `[Restart]`
+  notice.
+- A new session's first prompt and a reply to a session in any other status, such as one
+  waiting on a question, are refused and stay in the composer to send later. Leaving a
+  refused new session's composer, even with `Esc`, keeps the session and its draft.
 - Queued prompts, graph nodes not yet started, even in a running graph, automatic
   orchestrator turns, and automatic focused reviews wait.
 

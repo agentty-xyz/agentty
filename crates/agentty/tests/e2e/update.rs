@@ -175,9 +175,10 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{H
 /// Verify that `R` while a turn runs offers to restart once it ends, that
 /// the status bar then says what the restart waits for, that a new
 /// session's first prompt is refused and stays in the composer meanwhile,
-/// that Agentty restarts by itself, as the idle restart does, once the
-/// scripted turn ends, and that the refused prompt is the session's draft
-/// in the new version.
+/// that leaving that composer with `Esc` keeps the session, that Agentty
+/// restarts by itself, as the idle restart does, once the scripted turn
+/// ends, and that the refused prompt is the session's draft in the new
+/// version.
 #[tokio::test]
 async fn test_restart_once_the_running_turn_ends() -> E2eResult {
     // Arrange
@@ -226,6 +227,10 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                         "held_prompt",
                         "A first prompt refused while the restart waits stays in the composer",
                     )
+                    // Leaving with Esc keeps the new session and its draft.
+                    .press_key("Esc")
+                    .wait_for_text("Projects | Sessions", 5000)
+                    .wait_for_text("No title", 5000)
                     .compose(&turn.release())
                     .wait_for_text("Updating to v999.0.0...", 20000)
                     .capture_labeled("restarted", "Agentty restarted once the turn ended")

@@ -389,7 +389,11 @@ async fn apply_prompt_effect(app: &mut App, prompt_context: &PromptContext, effe
                     session_mode: prompt_context.session_mode,
                 })
                 .await;
-            apply_prompt_workflow_outcome(&mut app.mode, outcome, prompt_context.scroll_offset);
+            if outcome == PromptWorkflowOutcome::ShowSessionListKeepingDraft {
+                exit_to_list_keeping_draft(app);
+            } else {
+                apply_prompt_workflow_outcome(&mut app.mode, outcome, prompt_context.scroll_offset);
+            }
         }
         PromptEffect::CleanupAttachments(attachments) => {
             app.cleanup_prompt_attachments(attachments).await;
@@ -531,7 +535,16 @@ fn apply_prompt_workflow_outcome(
                 session_id,
             };
         }
-        PromptWorkflowOutcome::ShowSessionList => *mode = AppMode::List,
+        PromptWorkflowOutcome::ShowSessionList
+        | PromptWorkflowOutcome::ShowSessionListKeepingDraft => *mode = AppMode::List,
+    }
+}
+
+/// Returns to the sessions list keeping the composer, as `q` does, so its
+/// text stays the session's draft.
+fn exit_to_list_keeping_draft(app: &mut App) {
+    if let Some(snapshot) = take_prompt_snapshot(&mut app.mode) {
+        app.save_prompt_progress(snapshot);
     }
 }
 

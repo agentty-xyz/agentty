@@ -166,6 +166,9 @@ pub(crate) enum PromptWorkflowOutcome {
     ShowSession { session_id: SessionId },
     /// Return to the top-level session list after deleting a blank draft.
     ShowSessionList,
+    /// Return to the top-level session list keeping the new session and its
+    /// composer, the way leaving it with `q` does, so the draft is saved.
+    ShowSessionListKeepingDraft,
 }
 
 /// Presentation action requested after executing `/apply`.
@@ -530,11 +533,25 @@ impl App {
 
     /// Cancels one presentation-owned prompt and returns the requested
     /// navigation effect.
+    ///
+    /// Cancelling a new session's composer deletes the session, except while
+    /// a restart waits and the composer has text: a first prompt refused
+    /// meanwhile then stays as the session's draft, which carries over to
+    /// the new version.
     pub(crate) async fn cancel_prompt(
         &mut self,
         cancellation: PromptCancellation,
     ) -> PromptWorkflowOutcome {
         if cancellation.session_mode == PromptSessionMode::NewDeletable {
+            let keeps_draft = self.services.work_hold().is_held()
+                && self
+                    .mode
+                    .prompt_composer_input()
+                    .is_some_and(|(_, input)| !input.is_empty());
+            if keeps_draft {
+                return PromptWorkflowOutcome::ShowSessionListKeepingDraft;
+            }
+
             self.delete_selected_session_deferred_cleanup().await;
 
             return PromptWorkflowOutcome::ShowSessionList;
