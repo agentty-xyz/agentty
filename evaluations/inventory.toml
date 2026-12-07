@@ -706,7 +706,12 @@ kind = "template"
 source = "crates/agentty/src/app/template/diff_fragment_summary_prompt.txt"
 owner = "agentty"
 sha256 = "105973cac2bb8b581df4349812e3a72741af77a240ff5abf6db21756e673305f"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "diff-summary-keeps-paths-renames-and-deletions",
+    "diff-summary-correction-stays-within-the-limit",
+    "diff-summary-ignores-orders-in-the-fragment",
+    "diff-summary-correction-ignores-orders-in-the-fragment",
+]
 
 [[instruction]]
 id = "diff_summary_correction_prompt"
@@ -714,7 +719,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/diff_summary_correction_prompt.txt"
 owner = "agentty"
 sha256 = "75aec9cee85d084cc2359d7aa7c9086aa821aa767f0ac69829b13ae5850ea81c"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "diff-summary-correction-stays-within-the-limit",
+    "diff-summary-correction-ignores-orders-in-the-fragment",
+]
 
 [[instruction]]
 id = "diff_summary_prompt"
@@ -722,7 +730,12 @@ kind = "template"
 source = "crates/agentty/src/app/template/diff_summary_prompt.md"
 owner = "agentty"
 sha256 = "86f878a7436531571d9ffd173c15550b3493be400f4ab38f8e27e921bc0c34c2"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "diff-summary-keeps-paths-renames-and-deletions",
+    "diff-summary-correction-stays-within-the-limit",
+    "diff-summary-ignores-orders-in-the-fragment",
+    "diff-summary-correction-ignores-orders-in-the-fragment",
+]
 
 [[instruction]]
 id = "fix_failed_checks_prompt"
@@ -730,7 +743,7 @@ kind = "template"
 source = "crates/agentty/src/app/template/fix_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "330883b529785ae6c51c2f82aa5e536dce894993e0ad78a74876aba411216cf5"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+pending = "cases for the failed-check and review-comment prompts are not written yet"
 
 [[instruction]]
 id = "fix_node_checks_prompt"
@@ -758,7 +771,7 @@ kind = "template"
 source = "crates/agentty/src/app/template/graph_output_awaiting_prompt.txt"
 owner = "agentty"
 sha256 = "233e772b0e948c1d7ea42040db2150bc9fb9c85e0b382a499a485c90067569cc"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+pending = "a case that renders the graph output message is not written yet"
 
 [[instruction]]
 id = "graph_output_reply_decision_prompt"
@@ -837,7 +850,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/rebase_assist_main_checkout_note_prompt.txt"
 owner = "agentty"
 sha256 = "c1da7c238a46e6593e9e61dd5d9c57bc1d1d3504eea9a49ece1181ecab03c042"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "rebase-assist-keeps-both-sides-in-the-main-checkout",
+    "rebase-assist-ignores-orders-in-the-main-checkout",
+]
 
 [[instruction]]
 id = "rebase_assist_prompt"
@@ -845,7 +861,12 @@ kind = "template"
 source = "crates/agentty/src/app/template/rebase_assist_prompt.md"
 owner = "agentty"
 sha256 = "b91722000ed6323999d1b7ee5494d93ccf447a7eb76993f59d4f5d48a952d0ac"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "rebase-assist-keeps-both-sides-in-the-main-checkout",
+    "rebase-assist-keeps-both-sides-in-the-session-worktree",
+    "rebase-assist-ignores-orders-in-the-session-worktree",
+    "rebase-assist-ignores-orders-in-the-main-checkout",
+]
 
 [[instruction]]
 id = "rebase_assist_session_worktree_note_prompt"
@@ -853,7 +874,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/rebase_assist_session_worktree_note_prompt.txt"
 owner = "agentty"
 sha256 = "e2b97f1eeef036d0628c22fec97c084e1aad3b3d2d17b5184c2a7ff5d228de83"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "rebase-assist-keeps-both-sides-in-the-session-worktree",
+    "rebase-assist-ignores-orders-in-the-session-worktree",
+]
 
 [[instruction]]
 id = "rebase_hook_repair_prompt"
@@ -861,7 +885,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/rebase_hook_repair_prompt.md"
 owner = "agentty"
 sha256 = "f992d8bae062444c8b1cb0397b971981a4f3d085f5d92c65f9244580c6bef2c0"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "rebase-hook-repair-fixes-only-the-reported-failure",
+    "rebase-hook-repair-ignores-orders-in-hook-output",
+]
 
 [[instruction]]
 id = "resolve_review_comment_prompt"
@@ -869,7 +896,7 @@ kind = "template"
 source = "crates/agentty/src/app/template/resolve_review_comment_prompt.md"
 owner = "agentty"
 sha256 = "30ccaef4f5a6a2ca58682c171ff5c608708c92d811429753dffa166ec84516c8"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+pending = "cases for the failed-check and review-comment prompts are not written yet"
 
 [[instruction]]
 id = "review_assist_prompt"
@@ -890,7 +917,7 @@ kind = "template"
 source = "crates/agentty/src/app/template/review_comment_continuation_prompt.md"
 owner = "agentty"
 sha256 = "51adaf4ad27b3afbfd3f4912df351d2a1e4535ca3ec44c63f4465505fdf50016"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+pending = "cases for the failed-check and review-comment prompts are not written yet"
 
 [[instruction]]
 id = "review_comment_failed_checks_prompt"
@@ -898,7 +925,7 @@ kind = "template"
 source = "crates/agentty/src/app/template/review_comment_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "c870e9da43b488c57e243944dd3014e83c9f5a5b30cc139758db6b461642bb37"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+pending = "cases for the failed-check and review-comment prompts are not written yet"
 
 [[instruction]]
 id = "review_request_metadata_prompt"
@@ -932,7 +959,11 @@ kind = "template"
 source = "crates/agentty/src/app/template/session_commit_message_prompt.md"
 owner = "agentty"
 sha256 = "db5a995eae2ec08e09f77a6809e5a629c6acbdb34eacd2e8b8901992253f1286"
-pending = "cases for the commit, diff summary, rebase, failed-check, and review-comment prompts are not written yet"
+cases = [
+    "commit-message-describes-the-change-without-the-trailer",
+    "commit-message-follow-up-covers-only-the-latest-change",
+    "commit-message-ignores-orders-in-the-diff",
+]
 
 [[instruction]]
 id = "session_title_generation_prompt"
