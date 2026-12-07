@@ -101,6 +101,7 @@ fn request() -> TurnRequest {
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::default(),
+        sync_mcp: None,
         orchestrator_brief: None,
         task_context: None,
         task_milestone: None,
@@ -840,4 +841,56 @@ async fn steering_reaches_the_session_runtime_and_reports_rejections() {
     // Assert
     assert!(accepted.is_ok());
     assert!(matches!(rejected, Err(AgentError::Runtime(message)) if message == "turn ended"));
+}
+
+#[tokio::test]
+async fn submit_preserves_sync_mcp_normally_and_strips_it_when_disabled_or_offline() {
+    // Arrange
+    let server_desc = ag_contracts::SessionMcpServer {
+        bearer_token: ag_contracts::McpBearerToken::new("loopback".to_string()),
+        client: None,
+        name: "agentty-sync".to_string(),
+        url: "http://127.0.0.1:4321/mcp".to_string(),
+    };
+    let mut channel = MockAgentChannel::new();
+    channel.expect_run_turn().times(3).returning(|_, turn, _| {
+        let expected = turn.permission_mode == PermissionMode::AutoEdit
+            && turn.execution_policy.mcp != ag_contracts::McpPolicy::Disabled;
+        assert_eq!(turn.sync_mcp.is_some(), expected);
+        Box::pin(async { Ok(completed_turn()) })
+    });
+    let shared_channel = Arc::new(channel);
+    let default_client = SessionRunClient::from_channel("s-normal".into(), shared_channel.clone());
+    let offline_client = SessionRunClient::from_channel("s-offline".into(), shared_channel.clone());
+    let mut disabled_client = SessionRunClient::from_channel("s-disabled".into(), shared_channel);
+    disabled_client.execution_policy = ag_contracts::ExecutionPolicy {
+        mcp: ag_contracts::McpPolicy::Disabled,
+        ..ag_contracts::ExecutionPolicy::default()
+    };
+    let (events, _rx) = mpsc::unbounded_channel();
+
+    // Act & Assert
+    let mut normal = request();
+    normal.permission_mode = PermissionMode::AutoEdit;
+    normal.sync_mcp = Some(server_desc.clone());
+    default_client
+        .submit(normal, events.clone(), CancellationToken::new())
+        .await
+        .expect("normal turn");
+
+    let mut offline = request();
+    offline.permission_mode = PermissionMode::ReadOnlyOffline;
+    offline.sync_mcp = Some(server_desc.clone());
+    offline_client
+        .submit(offline, events.clone(), CancellationToken::new())
+        .await
+        .expect("offline turn");
+
+    let mut disabled = request();
+    disabled.permission_mode = PermissionMode::AutoEdit;
+    disabled.sync_mcp = Some(server_desc);
+    disabled_client
+        .submit(disabled, events, CancellationToken::new())
+        .await
+        .expect("disabled mcp turn");
 }

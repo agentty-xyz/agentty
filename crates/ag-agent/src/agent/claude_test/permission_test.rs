@@ -62,6 +62,8 @@ fn test_claude_auto_edit_mode_uses_write_capable_allowed_tools() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -148,6 +150,8 @@ fn test_claude_read_only_mode_uses_plan_tools_and_denies_writes() {
                 reasoning_level: ReasoningLevel::default(),
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )

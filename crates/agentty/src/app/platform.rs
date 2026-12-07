@@ -22,7 +22,7 @@ use crate::app::platform_sign_in::{
     forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
     sign_in_with_device_code, sign_out_on_platform, sign_out_text,
 };
-use crate::app::platform_sync::{SyncAccess, SyncTicket};
+use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket};
 use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
 use crate::domain::platform_sync::PlatformTaskChoice;
@@ -154,6 +154,9 @@ pub(crate) struct Platform {
     starts_remote_control_after_check: bool,
     /// The platform's Sync as this launch sees it.
     sync: SyncState,
+    /// Shared snapshot published to session workers whenever Sync access
+    /// changes.
+    sync_access: SyncAccessSlot,
     /// Running sign-in poll or account check, aborted when a later request
     /// replaces it.
     task: Option<JoinHandle<()>>,
@@ -164,10 +167,12 @@ pub(crate) struct Platform {
 
 impl Platform {
     /// Creates a disabled platform that opens and copies sign-in pages
-    /// through `browser` and `clipboard`.
+    /// through `browser` and `clipboard`, publishing active Sync access to
+    /// `sync_access`.
     pub(crate) fn new(
         browser: Arc<dyn BrowserClient>,
         clipboard: Arc<dyn TerminalClipboard>,
+        sync_access: SyncAccessSlot,
     ) -> Self {
         Self {
             browser,
@@ -184,10 +189,21 @@ impl Platform {
             request_id: 0,
             starts_remote_control_after_check: false,
             sync: SyncState::default(),
+            sync_access,
             task: None,
             token: None,
             view: PlatformView::new(String::new()),
         }
+    }
+
+    /// Publishes the current `sync_access()` state to background session
+    /// workers.
+    pub(crate) fn publish_sync_access(&self) {
+        let next = self.sync_access();
+        *self
+            .sync_access
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
     }
 
     /// Returns what a Sync request needs while the latest account answer
@@ -226,6 +242,7 @@ impl Platform {
         }
         self.sync.is_on = false;
         self.view.set_sync(false);
+        self.publish_sync_access();
     }
 
     /// Returns the Sync project each project names.
@@ -365,6 +382,7 @@ impl App {
         self.platform.client = Some(client);
         self.platform.instance_name = instance_name;
         self.platform.view = PlatformView::new(platform_url);
+        self.platform.publish_sync_access();
         self.tabs.enable_platform();
         self.platform.sync.projects = load_saved_sync_projects(self.services.db()).await;
         // The tab lists paired devices before remote control starts.
@@ -376,6 +394,7 @@ impl App {
         .await
         {
             self.platform.token = Some(AccessToken::new(stored.access_token));
+            self.platform.publish_sync_access();
             self.platform.view.state = PlatformState::SignedIn(PlatformAccountView {
                 keep_on: stored.keep_on,
                 ..PlatformAccountView::checking(None)
@@ -681,6 +700,7 @@ impl App {
         )
         .await;
         self.platform.token = Some(sign_in.access_token);
+        self.platform.publish_sync_access();
         self.platform.view.state =
             PlatformState::SignedIn(PlatformAccountView::checking(Some(sign_in.login)));
         if saved.is_err() {
@@ -749,6 +769,7 @@ impl App {
         self.platform.sync.account_answers += 1;
         self.platform.sync.is_on = sync;
         self.platform.view.set_sync(sync);
+        self.platform.publish_sync_access();
         if sync {
             self.settle_platform_tasks().await;
         }
@@ -768,6 +789,7 @@ impl App {
         self.platform.sync.is_on = false;
         self.platform.sync.sign_ins += 1;
         self.platform.sync.projects.clear_stale();
+        self.platform.publish_sync_access();
         let cleared = forget_sign_in(
             self.services.db().settings(),
             self.services.db().platform_tasks(),

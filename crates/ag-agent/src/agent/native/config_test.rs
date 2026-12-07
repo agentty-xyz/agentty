@@ -2642,3 +2642,64 @@ fn assert_claude_accepts(schema: &Value, at: &str) {
         }
     }
 }
+
+struct DuplicateTestToolHandler;
+
+#[async_trait::async_trait]
+impl ag_harness::tool::ToolHandler for DuplicateTestToolHandler {
+    fn definition(&self) -> ag_harness::tool::ToolDefinition {
+        ag_harness::tool::ToolDefinition::new(
+            "read_file",
+            "Duplicate tool name",
+            json!({ "type": "object" }),
+        )
+        .expect("definition")
+    }
+
+    fn effects(&self) -> ag_harness::tool::ToolEffects {
+        ag_harness::tool::ToolEffects::ReadOnly
+    }
+
+    async fn call(
+        &self,
+        _arguments: Value,
+        _context: ag_harness::tool::ToolContext,
+    ) -> Result<ag_harness::tool::ToolOutput, ag_harness::tool::ToolError> {
+        Ok(ag_harness::tool::ToolOutput::new("unused"))
+    }
+}
+
+#[test]
+fn run_options_extend_tools_preserves_empty_and_rejects_duplicate_tool_name() {
+    // Arrange
+    let environment = BTreeMap::from([("PATH".to_string(), "/usr/bin".to_string())]);
+    let sandbox = CommandSandbox::new(
+        Path::new("/data-root"),
+        PathBuf::from("/data-root/session-1/tmp"),
+        &environment,
+    );
+    let options = RunOptions::new(
+        ProtocolRequestProfile::SessionTurn,
+        PermissionMode::AutoEdit,
+        &environment,
+        &ToolEnvironment::default(),
+        &sandbox,
+        false,
+    )
+    .expect("options");
+
+    // Act
+    let unchanged = options
+        .extend_tools(Vec::new())
+        .expect("empty extension succeeds");
+    let duplicate = unchanged.extend_tools(vec![
+        Arc::new(DuplicateTestToolHandler),
+        Arc::new(DuplicateTestToolHandler),
+    ]);
+
+    // Assert
+    assert!(matches!(
+        duplicate,
+        Err(message) if message.contains("Failed to register MCP tool handlers:")
+    ));
+}

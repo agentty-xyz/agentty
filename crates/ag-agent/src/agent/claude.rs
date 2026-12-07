@@ -43,6 +43,8 @@ impl AgentBackend for ClaudeBackend {
             replay_transcript: _replay_transcript,
             reasoning_level,
             speed_mode,
+            sync_mcp_config_path,
+            sync_mcp_name,
             ..
         } = request;
         let mut command = Command::new("claude");
@@ -58,11 +60,17 @@ impl AgentBackend for ClaudeBackend {
             CliPromptAccessRootMode::AttachmentsOnly,
         );
 
+        let strict_mcp = execution_policy.mcp == ag_contracts::McpPolicy::Disabled
+            || !loads_mcp_servers(permission_mode);
+        let active_mcp_name = (!strict_mcp && sync_mcp_config_path.is_some())
+            .then_some(sync_mcp_name)
+            .flatten();
         command.arg("-p");
         super::execution_policy::apply_claude_tools(
             &mut command,
             &execution_policy.tools,
             permission_mode,
+            active_mcp_name,
         );
         append_claude_workspace_settings(
             &mut command,
@@ -75,10 +83,10 @@ impl AgentBackend for ClaudeBackend {
             .arg("--append-system-prompt")
             .arg(ag_protocol::workspace_instructions(folder));
         command.arg("--input-format").arg("stream-json");
-        if execution_policy.mcp == ag_contracts::McpPolicy::Disabled
-            || !loads_mcp_servers(permission_mode)
-        {
+        if strict_mcp {
             command.arg("--strict-mcp-config");
+        } else if let Some(config_path) = sync_mcp_config_path {
+            command.arg("--mcp-config").arg(config_path);
         }
         command.arg("--verbose");
         command

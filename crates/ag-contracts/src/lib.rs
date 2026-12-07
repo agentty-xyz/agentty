@@ -7,6 +7,7 @@ mod command;
 mod contract;
 mod execution_policy;
 mod input_size;
+mod mcp;
 mod notice;
 mod one_shot;
 mod output;
@@ -43,6 +44,7 @@ pub use contract::{
 };
 pub use execution_policy::{ExecutionPolicy, McpPolicy, ToolPolicy};
 pub use input_size::is_input_size_error;
+pub use mcp::{McpBearerToken, McpJsonRpcClient, SessionMcpServer};
 pub use notice::TurnNotice;
 #[cfg(any(test, feature = "test-utils"))]
 pub use one_shot::MockOneShotClient;

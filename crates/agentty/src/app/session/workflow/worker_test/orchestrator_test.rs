@@ -421,6 +421,7 @@ async fn run_turn_in(
     let (app_event_tx, mut app_events) = mpsc::unbounded_channel();
     let repositories = db.clone();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         agentty_root: base_dir.path().to_path_buf(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
@@ -952,6 +953,7 @@ async fn an_automatic_turn_skipped_before_it_runs_gives_its_events_to_the_next_u
     let (db, pool) = claimed_automatic_session().await;
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         db,
         session_id: "sess1".into(),
         transcript: Arc::clone(&transcript),

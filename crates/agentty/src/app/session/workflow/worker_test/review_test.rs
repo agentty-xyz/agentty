@@ -188,6 +188,7 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
                 Box::pin(async move { Ok(pushed_session_branch(updated)) })
             });
         let context = SessionWorkerContext {
+            sync_mcp: super::super::SessionSyncMcp::default(),
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
@@ -284,6 +285,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
         let review_request_client = review_resolution_client(&mut sequence);
         let transcript = empty_transcript();
         let mut context = SessionWorkerContext {
+            sync_mcp: super::super::SessionSyncMcp::default(),
             app_event_tx,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
@@ -477,6 +479,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
     git_client.expect_push_session_branch().never();
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -561,7 +564,6 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
     let db = AppRepositories::in_memory().await.expect("db should open");
     insert_in_progress_session_with_review_request(&db).await;
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    let session_agent = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
     let mut git_client = auto_commit_git_client_with_push_failure("Fix the review comment");
     git_client
         .expect_head_hash()
@@ -569,6 +571,7 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
         .returning(|_| Box::pin(async { Ok("fix-commit".to_string()) }));
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -591,10 +594,9 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
-        session_agent,
+        session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
         status: Arc::new(Mutex::new(Status::InProgress)),
     };
-    let turn_result = fixed_review_turn_result();
 
     // Act
     apply_worker_turn_result(
@@ -605,7 +607,7 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
             review_comment_thread_ids: vec!["thread-42".to_string()],
             ..default_turn_metadata()
         },
-        Ok(turn_result),
+        Ok(fixed_review_turn_result()),
     )
     .await
     .expect("turn result should succeed");
@@ -881,6 +883,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
     review_request_client.expect_resolve_thread().never();
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -978,6 +981,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
     });
     git_client.expect_push_session_branch().never();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1160,6 +1164,7 @@ async fn skipped_review_comment_command_resolves_its_waiting_row() {
     }
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: event_tx,
         ..context
     };
@@ -1219,6 +1224,7 @@ async fn skipped_generated_turn_without_review_threads_retracts_its_progress() {
     }
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: event_tx,
         ..context
     };
@@ -1894,6 +1900,7 @@ async fn only_a_read_only_automatic_turn_keeps_the_focused_review_as_it_starts()
         queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Review).await;
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: event_tx,
         ..context
     };

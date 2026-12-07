@@ -345,6 +345,7 @@ async fn test_run_channel_turn_warns_when_main_checkout_status_changes() {
 
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1010,6 +1011,7 @@ async fn run_turn_with_cargo_cache(
             Ok(())
         });
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),

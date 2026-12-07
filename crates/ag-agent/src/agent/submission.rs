@@ -296,6 +296,7 @@ async fn execute_one_shot_app_server_turns(
         reasoning_level: request.reasoning_level,
         session_id: session_id.to_string(),
         speed_mode: request.speed_mode,
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -462,6 +463,7 @@ async fn attempt_one_shot_app_server_repair(
         reasoning_level: request.reasoning_level,
         session_id: session_id.to_string(),
         speed_mode: request.speed_mode,
+        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let repair_result = if pooled {
@@ -517,6 +519,8 @@ async fn execute_one_shot_command(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        sync_mcp_config_path: None,
+        sync_mcp_name: None,
         // One-shot requests carry no tool environment.
         tool_environment: &ag_contracts::ToolEnvironment::default(),
     };

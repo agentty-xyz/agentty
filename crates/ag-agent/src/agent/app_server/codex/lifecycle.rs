@@ -47,6 +47,8 @@ pub(super) struct CodexRuntimeState {
     pub(super) permission_mode: PermissionMode,
     /// Whether startup restored provider-native context.
     pub(super) restored_context: bool,
+    /// Session-scoped Sync MCP descriptor wired into the runtime, if any.
+    pub(super) sync_mcp: Option<ag_contracts::SessionMcpServer>,
     /// Active provider-native thread identifier.
     pub(super) thread_id: String,
     /// Tool environment the process started with, which its commands keep.
@@ -64,6 +66,7 @@ impl CodexRuntimeState {
             model,
             permission_mode,
             restored_context: false,
+            sync_mcp: None,
             thread_id: String::new(),
             tool_environment: ag_contracts::ToolEnvironment::default(),
             usage: usage::UsageTracker::default(),
@@ -100,7 +103,7 @@ pub(super) async fn runtime_command(
     request: &AppServerTurnRequest,
     listings: offline::Listings,
 ) -> Result<std::process::Command, AppServerError> {
-    let overrides = offline::offline_overrides(request.permission_mode, listings)
+    let mut overrides = offline::offline_overrides(request.permission_mode, listings)
         .await
         .map_err(|reason| {
             AppServerError::Provider(format!(
@@ -116,13 +119,39 @@ pub(super) async fn runtime_command(
         },
     )?;
 
-    Ok(agent::app_server::build_codex_app_server_command(
+    let active_mcp = agent::sync_mcp::effective_sync_mcp(
+        request.sync_mcp.as_ref(),
+        &request.execution_policy,
+        request.permission_mode,
+    );
+    if let Some(server) = active_mcp {
+        let name = &server.name;
+        overrides.push(format!(
+            "mcp_servers.{name}.url={}",
+            agent::app_server::toml_basic_string(&server.url)
+        ));
+        overrides.push(format!(
+            "mcp_servers.{name}.bearer_token_env_var={}",
+            agent::app_server::toml_basic_string(agent::sync_mcp::AGENTTY_SYNC_MCP_TOKEN_ENV)
+        ));
+        overrides.push(format!("mcp_servers.{name}.enabled=true"));
+    }
+
+    let mut command = agent::app_server::build_codex_app_server_command(
         &request.folder,
         &request.model,
         &request.execution_policy,
         &request.tool_environment,
         &overrides,
-    ))
+    );
+    if let Some(server) = active_mcp {
+        command.env(
+            agent::sync_mcp::AGENTTY_SYNC_MCP_TOKEN_ENV,
+            server.bearer_token.expose(),
+        );
+    }
+
+    Ok(command)
 }
 
 /// Starts one pre-built Codex app-server command and bootstraps the session
@@ -153,6 +182,12 @@ pub(super) async fn start_runtime_with_built_command(
     );
 
     state.execution_policy = request.execution_policy.clone();
+    state.sync_mcp = agent::sync_mcp::effective_sync_mcp(
+        request.sync_mcp.as_ref(),
+        &request.execution_policy,
+        request.permission_mode,
+    )
+    .cloned();
     state.tool_environment = request.tool_environment.clone();
 
     let bootstrap_result = async {

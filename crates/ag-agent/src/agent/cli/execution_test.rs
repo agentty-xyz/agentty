@@ -114,6 +114,8 @@ fn build_request<'a>(
         reasoning_level: ReasoningLevel::default(),
         request_kind,
         speed_mode: ag_contracts::SpeedMode::default(),
+        sync_mcp_config_path: None,
+        sync_mcp_name: None,
         tool_environment: &NO_TOOL_ENVIRONMENT,
         replay_transcript: None,
     }

@@ -66,6 +66,7 @@ impl AgentBackend for AntigravityBackend {
             request_kind,
             replay_transcript: _replay_transcript,
             reasoning_level,
+            sync_mcp_config_path,
             ..
         } = request;
         let mut command = Command::new("agy");
@@ -76,6 +77,12 @@ impl AgentBackend for AntigravityBackend {
             attachments,
             CliPromptAccessRootMode::WorkspaceThenAttachments,
         );
+        if let Some(mcp_dir) = sync_mcp_config_path
+            && !permission_mode.is_offline()
+            && request.execution_policy.mcp != ag_contracts::McpPolicy::Disabled
+        {
+            command.arg("--add-dir").arg(mcp_dir);
+        }
 
         command.arg("--sandbox");
         if let Some(settings) = read_only_settings(permission_mode) {

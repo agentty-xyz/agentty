@@ -253,6 +253,8 @@ fn build_command_request<'a>(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        sync_mcp_config_path: None,
+        sync_mcp_name: None,
         tool_environment: &request.tool_environment,
     }
 }
@@ -308,8 +310,23 @@ impl AgentChannel for CliAgentChannel {
                 )
                 .await
                 .map_err(|error| AgentError::Backend(error.to_string()))?;
+                let sync_mcp_config = if kind == AgentKind::Claude {
+                    agent::sync_mcp::effective_sync_mcp(
+                        req.sync_mcp.as_ref(),
+                        &req.execution_policy,
+                        req.permission_mode,
+                    )
+                    .map(agent::sync_mcp::write_claude_mcp_config)
+                    .transpose()?
+                } else {
+                    None
+                };
                 let mut build_request = build_command_request(&req, &prompt_text);
                 build_request.replay_transcript = replay.text.as_deref();
+                build_request.sync_mcp_config_path =
+                    sync_mcp_config.as_ref().map(tempfile::NamedTempFile::path);
+                build_request.sync_mcp_name =
+                    req.sync_mcp.as_ref().map(|server| server.name.as_str());
                 let observer = CliTurnObserver::new(events.clone(), kind, true)
                     .with_usage(&req.model, &req.folder);
                 if let Some(budget) = &req.provider_call_budget {
@@ -702,6 +719,8 @@ async fn execute_cli_repair_turn(
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
         speed_mode: request.speed_mode,
+        sync_mcp_config_path: None,
+        sync_mcp_name: None,
         tool_environment: &request.tool_environment,
     };
     execute_cli_repair_command(backend, kind, build_request, REPAIR_TURN_TIMEOUT, events).await

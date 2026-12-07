@@ -21,6 +21,7 @@ use crate::{agent, app_server_transport};
 
 /// Mutable runtime state retained across Antigravity turns.
 pub(super) struct AntigravityRuntimeState {
+    _sync_mcp_dir: Option<tempfile::TempDir>,
     access_directories: Vec<PathBuf>,
     conversation_id: Option<String>,
     folder: PathBuf,
@@ -30,14 +31,19 @@ pub(super) struct AntigravityRuntimeState {
     protocol_profile: ProtocolRequestProfile,
     reasoning_level: ReasoningLevel,
     restored_context: bool,
+    sync_mcp: Option<ag_contracts::SessionMcpServer>,
     /// Tool environment the process started with, which its commands keep.
     tool_environment: ag_contracts::ToolEnvironment,
 }
 
 impl AntigravityRuntimeState {
     /// Creates runtime state matching one launch request.
-    pub(super) fn new(request: &AppServerTurnRequest) -> Self {
+    pub(super) fn new(
+        request: &AppServerTurnRequest,
+        sync_mcp_dir: Option<tempfile::TempDir>,
+    ) -> Self {
         Self {
+            _sync_mcp_dir: sync_mcp_dir,
             access_directories: prompt_access_directories(&request.folder, &request.prompt),
             conversation_id: request.provider_conversation_id.clone(),
             folder: request.folder.clone(),
@@ -47,6 +53,12 @@ impl AntigravityRuntimeState {
             protocol_profile: request.request_kind.protocol_profile(),
             reasoning_level: request.reasoning_level,
             restored_context: request.provider_conversation_id.is_some(),
+            sync_mcp: agent::sync_mcp::effective_sync_mcp(
+                request.sync_mcp.as_ref(),
+                &request.execution_policy,
+                request.permission_mode,
+            )
+            .cloned(),
             tool_environment: request.tool_environment.clone(),
         }
     }
@@ -61,6 +73,12 @@ impl AntigravityRuntimeState {
             && self.permission_mode == request.permission_mode
             && self.protocol_profile == request.request_kind.protocol_profile()
             && self.reasoning_level == request.reasoning_level
+            && self.sync_mcp.as_ref()
+                == agent::sync_mcp::effective_sync_mcp(
+                    request.sync_mcp.as_ref(),
+                    &request.execution_policy,
+                    request.permission_mode,
+                )
             && self.tool_environment == request.tool_environment
             && required_directories
                 .iter()
@@ -101,6 +119,40 @@ pub(super) fn start_runtime(
     start_runtime_with_backend(request, backend.as_ref())
 }
 
+fn build_antigravity_command(
+    request: &AppServerTurnRequest,
+    backend: &dyn agent::AgentBackend,
+) -> Result<(Option<tempfile::TempDir>, Command), agent::AgentBackendError> {
+    let sync_mcp_dir = agent::sync_mcp::effective_sync_mcp(
+        request.sync_mcp.as_ref(),
+        &request.execution_policy,
+        request.permission_mode,
+    )
+    .map(agent::sync_mcp::write_antigravity_mcp_dir)
+    .transpose()?;
+    let prompt_text = request.prompt.agent_text();
+    let command = backend.build_command(agent::BuildCommandRequest {
+        execution_policy: &request.execution_policy,
+        attachments: &request.prompt.attachments,
+        folder: &request.folder,
+        main_checkout_root: request.main_checkout_root.as_deref(),
+        replay_transcript: None,
+        model: &request.model,
+        permission_mode: request.permission_mode,
+        agent_profile_prompt: None,
+        agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+        prompt: &prompt_text,
+        reasoning_level: request.reasoning_level,
+        request_kind: &request.request_kind,
+        speed_mode: request.speed_mode,
+        sync_mcp_config_path: sync_mcp_dir.as_ref().map(tempfile::TempDir::path),
+        sync_mcp_name: request.sync_mcp.as_ref().map(|server| server.name.as_str()),
+        tool_environment: &request.tool_environment,
+    })?;
+
+    Ok((sync_mcp_dir, command))
+}
+
 fn start_runtime_with_backend(
     request: &AppServerTurnRequest,
     backend: &dyn agent::AgentBackend,
@@ -112,31 +164,13 @@ fn start_runtime_with_backend(
     ),
     AppServerError,
 > {
-    let prompt_text = request.prompt.agent_text();
-    let command = backend
-        .build_command(agent::BuildCommandRequest {
-            execution_policy: &request.execution_policy,
-            attachments: &request.prompt.attachments,
-            folder: &request.folder,
-            main_checkout_root: request.main_checkout_root.as_deref(),
-            replay_transcript: None,
-            model: &request.model,
-            permission_mode: request.permission_mode,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: &prompt_text,
-            reasoning_level: request.reasoning_level,
-            request_kind: &request.request_kind,
-            speed_mode: request.speed_mode,
-            tool_environment: &request.tool_environment,
-        })
-        .map_err(|error| {
-            AppServerError::Provider(format!(
-                "Failed to build Antigravity runtime command: {error}"
-            ))
-        })?;
+    let (sync_mcp_dir, command) = build_antigravity_command(request, backend).map_err(|error| {
+        AppServerError::Provider(format!(
+            "Failed to build Antigravity runtime command: {error}"
+        ))
+    })?;
 
-    start_runtime_with_built_command(command, request)
+    start_runtime_with_built_command(command, request, sync_mcp_dir)
 }
 
 /// Starts one pre-built Antigravity command and constructs its retained
@@ -144,6 +178,7 @@ fn start_runtime_with_backend(
 fn start_runtime_with_built_command(
     mut command: Command,
     request: &AppServerTurnRequest,
+    sync_mcp_dir: Option<tempfile::TempDir>,
 ) -> Result<
     (
         app_server_transport::AppServerRuntimeChild,
@@ -164,7 +199,11 @@ fn start_runtime_with_built_command(
         "Failed reading Antigravity stdout",
     );
 
-    Ok((child, transport, AntigravityRuntimeState::new(request)))
+    Ok((
+        child,
+        transport,
+        AntigravityRuntimeState::new(request, sync_mcp_dir),
+    ))
 }
 
 fn append_conversation_argument(command: &mut Command, conversation_id: &str) {

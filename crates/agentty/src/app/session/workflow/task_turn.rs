@@ -273,6 +273,13 @@ async fn prepare(
     );
     let (task_milestone, task_context) =
         platform_sync::load_task_context(&context.db, &context.session_id).await;
+    let permission_mode = assignment
+        .definition
+        .permission_mode(assignment.role.permission_mode(PermissionMode::AutoEdit));
+    let session_project_id = turn::load_session_project_id(&context.db, &context.session_id).await;
+    let sync_mcp = context
+        .session_sync_mcp(session_project_id, permission_mode)
+        .await;
     let prepared = TurnRequest {
         // Task agents run bounded assignments, and no transcript shows their
         // compaction notices.
@@ -283,9 +290,7 @@ async fn prepare(
         folder: env.folder,
         main_checkout_root: env.main_checkout,
         model: assignment.agent.model().provider_model_str().to_string(),
-        permission_mode: assignment
-            .definition
-            .permission_mode(assignment.role.permission_mode(PermissionMode::AutoEdit)),
+        permission_mode,
         agent_profile,
         prompt: task_prompt(request),
         reasoning_level: turn::load_session_reasoning_level(&context.db, &context.session_id).await,
@@ -300,6 +305,7 @@ async fn prepare(
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
+        sync_mcp,
         task_context,
         task_milestone,
         orchestrator_brief: None,

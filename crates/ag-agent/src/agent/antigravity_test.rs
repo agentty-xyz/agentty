@@ -60,6 +60,8 @@ fn test_antigravity_build_command_sets_the_tool_environment() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &tool_environment,
         },
     )
@@ -98,6 +100,8 @@ fn test_antigravity_build_command_uses_stream_input_mode_with_sandbox() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -183,6 +187,8 @@ fn test_antigravity_read_only_mode_denies_commands_and_writes() {
                 reasoning_level: ReasoningLevel::default(),
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
@@ -243,6 +249,8 @@ fn test_antigravity_build_command_passes_supported_effort() {
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
                 speed_mode: ag_contracts::SpeedMode::default(),
+                sync_mcp_config_path: None,
+                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
@@ -289,6 +297,8 @@ fn test_antigravity_build_command_omits_effort_for_orchestrator() {
             reasoning_level: ReasoningLevel::Max,
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -338,6 +348,8 @@ fn test_antigravity_build_command_uses_hidden_session_folder_directly() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -417,6 +429,8 @@ fn test_antigravity_build_command_rejects_cached_cli_error() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -460,6 +474,8 @@ fn test_antigravity_build_command_adds_workspace_directories() {
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
             speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: None,
+            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -510,4 +526,71 @@ fn test_workspace_access_directories_keep_session_folder_first() {
         workspace_directories,
         vec![session_folder, attachment_directory]
     );
+}
+
+#[test]
+fn test_antigravity_adds_mcp_dir_except_when_offline() {
+    // Arrange
+    let temp_directory = visible_tempdir();
+    let mcp_directory = tempdir().expect("mcp dir");
+    let backend = supported_backend();
+
+    // Act
+    let active = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &ag_contracts::ExecutionPolicy::default(),
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "gemini-3.8-flash",
+            permission_mode: ag_contracts::PermissionMode::AutoEdit,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(mcp_directory.path()),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("active agy");
+    let offline = AgentBackend::build_command(
+        &backend,
+        BuildCommandRequest {
+            execution_policy: &ag_contracts::ExecutionPolicy::default(),
+            attachments: &[],
+            folder: temp_directory.path(),
+            main_checkout_root: None,
+            replay_transcript: None,
+            model: "gemini-3.8-flash",
+            permission_mode: ag_contracts::PermissionMode::ReadOnlyOffline,
+            agent_profile_prompt: None,
+            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
+            prompt: "Run",
+            reasoning_level: ReasoningLevel::default(),
+            request_kind: &session_start_request_kind(),
+            speed_mode: ag_contracts::SpeedMode::default(),
+            sync_mcp_config_path: Some(mcp_directory.path()),
+            sync_mcp_name: Some("agentty-sync"),
+            tool_environment: &ag_contracts::ToolEnvironment::default(),
+        },
+    )
+    .expect("offline agy");
+
+    // Assert
+    let active_args = active
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let offline_args = offline
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let mcp_str = mcp_directory.path().to_string_lossy().into_owned();
+    assert!(active_args.contains(&mcp_str));
+    assert!(!offline_args.contains(&mcp_str));
 }

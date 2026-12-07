@@ -170,6 +170,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
         .returning(|_| Box::pin(async { Ok(true) }));
     mock_git_client.expect_push_session_branch().never();
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1269,6 +1270,7 @@ async fn a_queued_message_drained_as_a_read_only_orchestrator_turn_records_its_k
         .expect_shutdown_session()
         .returning(|_| Box::pin(async { Ok(()) }));
     let context = SessionWorkerContext {
+        sync_mcp: super::super::SessionSyncMcp::default(),
         session_run: SessionRunClient::from_channel("sess1".to_string(), Arc::new(mock_channel)),
         ..context
     };
