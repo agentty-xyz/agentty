@@ -800,6 +800,7 @@ async fn test_process_events_with_handler_returns_handler_error() {
 async fn test_process_events_with_handler_quits_on_first_event_before_drain() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    crate::test_support::settle_startup_version_check(&mut app).await;
     let mut terminal = ();
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     for _ in 0..2 {
@@ -847,6 +848,7 @@ async fn test_process_events_with_handler_quits_on_first_event_before_drain() {
 async fn test_process_events_with_handler_returns_reader_error() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    crate::test_support::settle_startup_version_check(&mut app).await;
     let mut terminal = ();
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let mut tick = tokio::time::interval(Duration::from_mins(1));
@@ -891,6 +893,7 @@ async fn test_process_events_with_handler_returns_reader_error() {
 async fn test_process_events_with_handler_returns_error_when_reader_channel_closes() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    crate::test_support::settle_startup_version_check(&mut app).await;
     let mut terminal = ();
     let (event_tx, mut event_rx) = mpsc::unbounded_channel::<io::Result<Event>>();
     let mut tick = tokio::time::interval(Duration::from_mins(1));
@@ -1131,6 +1134,7 @@ impl Clock for BatchClock {
 async fn idle_tick_marks_the_frame_dirty_after_a_session_refresh() {
     // Arrange
     let mut app = crate::test_support::new_test_app_without_retained_base_dir().await;
+    crate::test_support::settle_startup_version_check(&mut app).await;
     let session_clock = Arc::new(BatchClock {
         elapsed_millis: AtomicUsize::new(0),
         start: std::time::Instant::now(),

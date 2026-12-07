@@ -10,7 +10,7 @@ pub(crate) mod telemetry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{ActivityEvent, ActivityKind, ActivityStatus};
 use ag_git as git;
@@ -22,7 +22,7 @@ use tracing::subscriber::{Interest, Subscriber};
 use tracing::{Event, Level, Metadata, span};
 
 use crate::app;
-use crate::app::{App, SessionManager, SessionState};
+use crate::app::{App, AppEvent, AppRuntimeEvent, SessionManager, SessionState};
 use crate::db::Database;
 use crate::domain::agent::{
     AgentKind, AgentModel, AgentSelection, HarnessModelOption, HarnessModelStatus, ModelCost,
@@ -819,6 +819,37 @@ pub(crate) async fn new_test_app_without_retained_base_dir() -> App {
     let (app, _base_dir) = new_test_app().await;
 
     app
+}
+
+/// Waits for the startup version-check report of a test app, applying it and
+/// every runtime event that arrives before it.
+///
+/// Test apps start a background version check whose report races any loop
+/// signal a test queues; awaiting it first leaves the test's own signals as
+/// the only ready ones.
+///
+/// # Panics
+///
+/// Panics when the report does not arrive within five seconds.
+pub(crate) async fn settle_startup_version_check(app: &mut App) {
+    let wait = async {
+        loop {
+            let event = app.next_runtime_event().await;
+            let is_version_report = matches!(
+                &event,
+                AppRuntimeEvent::App(app_event)
+                    if matches!(**app_event, AppEvent::VersionAvailabilityUpdated { .. })
+            );
+            app.apply_runtime_event(event).await;
+            if is_version_report {
+                break;
+            }
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .expect("the startup version check should report");
 }
 
 /// Copies a minimal committed git repository into `path` for retained-tempdir
