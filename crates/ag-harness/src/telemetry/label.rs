@@ -60,6 +60,10 @@ pub(crate) const PROVIDER_OPENAI_CHATGPT: &str = "openai_chatgpt";
 /// Provider name for any OpenAI-compatible server, which `gen_ai` semantic
 /// conventions do not enumerate.
 pub(crate) const PROVIDER_OPENAI_COMPATIBLE: &str = "openai_compatible";
+/// Provider name for Tencent Cloud `TokenHub`, which `gen_ai` semantic
+/// conventions do not enumerate.
+#[cfg(feature = "providers-compat")]
+pub(crate) const PROVIDER_TENCENT: &str = "tencent";
 /// Provider name for Z.ai, which `gen_ai` semantic conventions do not
 /// enumerate.
 #[cfg(feature = "providers-compat")]

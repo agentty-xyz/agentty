@@ -72,15 +72,44 @@ fn golden_preset(model: &str, base_url: String) -> Result<ProviderSpec, Box<dyn 
         "kimi" => preset::kimi(base_url, "test-key", name),
         "muse" => preset::muse(base_url, "test-key", name),
         "qwen" => preset::qwen(base_url, "test-key", name),
+        "tencent" => preset::tencent(base_url, "test-key", name),
         "zai" => preset::zai(base_url, "test-key", name),
         _ => preset::openai_compatible(base_url, Some("test-key".to_string())),
     })
 }
 
+/// One golden preset request: the `provider/name` model, whether the request
+/// offers tools, its generation options, and the fixture it must match.
+type GoldenCase = (
+    &'static str,
+    bool,
+    ag_router::GenerationOptions,
+    &'static str,
+);
+
 #[tokio::test]
 async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
     // Arrange
-    let cases = [
+    let cases = golden_cases();
+
+    for (model, with_tools, options, fixture) in cases {
+        let server = server(400, "{}").await;
+        let base_url = format!("{}/v1", server.uri());
+        let spec = golden_preset(model, base_url)?;
+
+        // Act
+        let received = execute_golden(&server, spec, model, with_tools, options).await?;
+
+        // Assert
+        conformance::assert_golden(&received, fixture)?;
+    }
+
+    Ok(())
+}
+
+/// Returns the golden request of every Chat Completions preset case.
+fn golden_cases() -> [GoldenCase; 16] {
+    [
         (
             "deepseek/deepseek-flash",
             true,
@@ -154,6 +183,18 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             "openai-compatible-no-tools",
         ),
         (
+            "tencent/hy4-flash",
+            true,
+            conformance::options(Some(Max), true, Some(512)),
+            "tencent-hy4-flash-tools",
+        ),
+        (
+            "tencent/hy4-flash",
+            false,
+            conformance::options(Some(Medium), true, None),
+            "tencent-hy4-flash",
+        ),
+        (
             "zai/glm-5.3-flash",
             true,
             conformance::options(Some(Medium), true, Some(512)),
@@ -165,21 +206,7 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
             conformance::options(Some(Max), true, None),
             "glm-5.3",
         ),
-    ];
-
-    for (model, with_tools, options, fixture) in cases {
-        let server = server(400, "{}").await;
-        let base_url = format!("{}/v1", server.uri());
-        let spec = golden_preset(model, base_url)?;
-
-        // Act
-        let received = execute_golden(&server, spec, model, with_tools, options).await?;
-
-        // Assert
-        conformance::assert_golden(&received, fixture)?;
-    }
-
-    Ok(())
+    ]
 }
 
 #[tokio::test]

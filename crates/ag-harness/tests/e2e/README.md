@@ -73,6 +73,29 @@ AG_LIVE_PROVIDERS=minimax AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
 ```
 
+## Tencent TokenHub
+
+`TOKENHUB_BASE_URL` defaults to TokenHub's international
+`https://tokenhub-intl.tencentcloudmaas.com/v1`, and `TOKENHUB_MODEL` to `hy4-flash`.
+`tencent::test_tencent_reasoning_effort` sends the greeting of `tencent::test_tencent`
+at the low reasoning effort:
+
+```sh
+TOKENHUB_API_KEY=... \
+cargo test --locked -p ag-harness --test e2e tencent:: -- --ignored --nocapture
+```
+
+The feature checks run Tencent only when `AG_LIVE_PROVIDERS` names `tencent`, and print
+a `LIVE ... provider=tencent result=skipped` line when `TOKENHUB_API_KEY` is unset.
+`image::test_tencent_hy4_flash_images` runs the image checks on the selected model.
+These checks have not run live yet, so the overflow cases rely on the documented 960K
+maximum input, read as 983,040 tokens:
+
+```sh
+AG_LIVE_PROVIDERS=tencent AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
+```
+
 ## Kimi
 
 `KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.

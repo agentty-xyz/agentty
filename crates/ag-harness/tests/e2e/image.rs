@@ -149,6 +149,13 @@ async fn test_minimax_flash_images() -> Result<(), DynError> {
 }
 
 #[tokio::test]
+#[ignore = "requires live Tencent TokenHub credentials"]
+async fn test_tencent_hy4_flash_images() -> Result<(), DynError> {
+    // Act & Assert
+    vision::describes_images(Provider::Tencent.client()?, &Provider::Tencent.model()).await
+}
+
+#[tokio::test]
 #[ignore = "requires live OpenAI credentials"]
 async fn test_openai_images() -> Result<(), DynError> {
     // Act & Assert

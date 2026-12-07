@@ -7,14 +7,14 @@ here when you need the details. The API docs on each type carry the exact signat
 ## Overview
 
 One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, Z.ai GLM,
-`OpenAI` (`openai`, through the Responses API, or `chatgpt`, billed to a ChatGPT plan),
-Anthropic Claude (`anthropic`, through the Messages API), MiniMax (`minimax`, through
-its Anthropic-compatible Messages API), and any OpenAI-compatible Chat Completions
-server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM. The host
-supplies provider credentials and chooses the model explicitly as `provider/model`. The
-model component may itself contain `/`. Every request requires a named JSON Schema
-response format. The router returns locally validated JSON or generic function calls for
-the caller to execute.
+Tencent Hy (through TokenHub), `OpenAI` (`openai`, through the Responses API, or
+`chatgpt`, billed to a ChatGPT plan), Anthropic Claude (`anthropic`, through the
+Messages API), MiniMax (`minimax`, through its Anthropic-compatible Messages API), and
+any OpenAI-compatible Chat Completions server (`openai-compatible`), such as Ollama,
+llama.cpp, LM Studio, or vLLM. The host supplies provider credentials and chooses the
+model explicitly as `provider/model`. The model component may itself contain `/`. Every
+request requires a named JSON Schema response format. The router returns locally
+validated JSON or generic function calls for the caller to execute.
 
 ## Provider specifications
 
@@ -38,10 +38,10 @@ validated locally with `OutputSchema::parse_and_validate`, which first drops lea
 `<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
 only that property. The built-in providers are `preset`s routed as `anthropic`,
 `chatgpt`, `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`, `qwen`,
-and `zai`; every preset except `openai_compatible` is tailored to one model and serves
-only that model (`ProviderSpec::for_model`). A router routes `provider/model` to the
-specification for that model, else to the provider's model-independent one, so it can
-hold one preset per model; a model no specification serves fails with
+`tencent`, and `zai`; every preset except `openai_compatible` is tailored to one model
+and serves only that model (`ProviderSpec::for_model`). A router routes `provider/model`
+to the specification for that model, else to the provider's model-independent one, so it
+can hold one preset per model; a model no specification serves fails with
 `ModelError::NoProviderSpec`. Of duplicate specifications the router keeps the first in
 every build; `Router::with_override` replaces one. `ProviderSpec::validate` rejects a
 specification no request can be sent with, and every request runs it before any network
@@ -53,25 +53,25 @@ output or errors, and requests follow no redirect, so keys never reach another h
 
 The public response contract is always JSON Schema. Muse receives native `json_schema`
 wire requests; `DeepSeek`, Kimi, Qwen, and Z.ai use their supported `json_object` mode
-plus a schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`), which states the
-schema the same way and sends the `json_schema` response format on requests without
-tools; all of them undergo the same local validation. Tool calls are intermediate
-responses and are never executed by this crate. A response stopped at its output-token
-limit, or an Anthropic paused turn, returns as `Completion::Truncated` with the text and
-calls it got to; it is never validated, and the call the stop cut short carries `{}` as
-its arguments. A Chat Completions response that reports finishing for its calls is read
-the same way, with `length` as its finish reason, when the arguments of its last call
-are not JSON and its `native_finish_reason`, the provider's own reason a gateway such as
-OpenRouter passes on, reports the output limit (`length` or `max_tokens`, in any letter
-case) or, when there is none, its output tokens reached the bound the request sent. Text
-a model writes beside its calls is kept on the first call (`ToolCall::assistant_text`)
-and replayed as that assistant message's `content`. An optional
-`GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse and Kimi,
-which route requests sharing a key to the backend holding their cached prefix;
-`DeepSeek`, Qwen, and Z.ai requests leave it off. A request that asks for another schema
-than the conversation it continues sets `GenerationOptions::prefix_schema` to the
-conversation's schema: `DeepSeek`, Kimi, Qwen, and Z.ai keep stating that one in their
-leading schema instruction, so the request keeps the cached prefix
+plus a schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`) and Tencent, which
+state the schema the same way and send the `json_schema` response format on requests
+without tools; all of them undergo the same local validation. Tool calls are
+intermediate responses and are never executed by this crate. A response stopped at its
+output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
+the text and calls it got to; it is never validated, and the call the stop cut short
+carries `{}` as its arguments. A Chat Completions response that reports finishing for
+its calls is read the same way, with `length` as its finish reason, when the arguments
+of its last call are not JSON and its `native_finish_reason`, the provider's own reason
+a gateway such as OpenRouter passes on, reports the output limit (`length` or
+`max_tokens`, in any letter case) or, when there is none, its output tokens reached the
+bound the request sent. Text a model writes beside its calls is kept on the first call
+(`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
+optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse,
+Kimi, and Tencent, which reuse a cached prefix for requests sharing a key; `DeepSeek`,
+Qwen, and Z.ai requests leave it off. A request that asks for another schema than the
+conversation it continues sets `GenerationOptions::prefix_schema` to the conversation's
+schema: `DeepSeek`, Kimi, Qwen, Z.ai, and Tencent keep stating that one in their leading
+schema instruction, so the request keeps the cached prefix
 (`Router::keeps_prefix_across_schemas`), and the caller states the requested schema
 after the conversation; Muse receives the requested schema natively. Provider selection
 is explicit; routing does not retry a request on another provider.
@@ -233,8 +233,8 @@ and `max`. Every model thinks by default, and a request with tools fails unless 
 earlier assistant message carries non-empty `reasoning_content`, so the preset replays
 it for any model. A replayed assistant message without reasoning, such as one a model
 without reasoning wrote before a switch, carries a short placeholder instead, as it does
-for Kimi and Qwen; only `zai` omits the field. The output bound is sent as `max_tokens`,
-and only `deepseek-flash` reads images. Usage reports cache hits as
+for Kimi and Qwen; only `tencent` and `zai` omit the field. The output bound is sent as
+`max_tokens`, and only `deepseek-flash` reads images. Usage reports cache hits as
 `prompt_cache_hit_tokens` and reasoning tokens under `completion_tokens_details`; an
 overflow carries the shared "maximum context length" marker. `DeepSeek` also serves the
 Responses and Anthropic Messages APIs; the preset uses Chat Completions because it
@@ -259,6 +259,30 @@ The output bound is sent as `max_tokens`, and only `glm-5.3-flash` reads images.
 reports cache hits under `prompt_tokens_details.cached_tokens`; an overflow carries
 Z.ai's documented "Prompt too long" message. A model the preset does not know gets no
 reasoning control, replay, or image input.
+
+## Tencent
+
+`tencent` sends Chat Completions requests to `{base_url}/chat/completions` with a bearer
+key; Tencent Cloud TokenHub's international base URL is
+`https://tokenhub-intl.tencentcloudmaas.com/v1`. Its Guangzhou site,
+`https://tokenhub.tencentcloudmaas.com/v1`, takes other keys, and recorded costs assume
+the international list prices. TokenHub documents the `json_schema` response format, so
+structured answers state the schema in the leading system message and send that format
+on requests without tools, like Kimi K3.1 Pro; a request with tools carries only the
+schema instruction, since TokenHub documents no response format beside tools. Hy4 flash
+takes the `low`, `medium`, and `high` efforts TokenHub documents as `reasoning_effort`,
+so `xhigh` and `max` go out as `high`, its default depth. TokenHub returns
+`reasoning_content` and asks for it back unchanged, so the preset replays recorded
+reasoning as given, and a message without reasoning carries no `reasoning_content`
+rather than the placeholder. It sends no `thinking` object: Hy4 flash reasons at its
+default depth without one. The output bound is sent as `max_completion_tokens`, which
+TokenHub prefers, and `prompt_cache_key` is sent. Usage reports cache hits under
+`prompt_tokens_details.cached_tokens`; an overflow carries TokenHub's documented "The
+number of input tokens exceeds the model's context limit" message. TokenHub also serves
+the Responses and Anthropic Messages APIs; the preset uses Chat Completions because
+TokenHub documents its fields, including the `reasoning_content` replay contract, in
+full. A model the preset does not know gets no reasoning control, replay, or image
+input.
 
 ## OpenAI
 

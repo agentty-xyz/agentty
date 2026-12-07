@@ -6,7 +6,7 @@ use testty::feature::Redaction;
 /// Harness provider variables every recorded run starts with: keys and
 /// endpoints blank, and the local model server on a port nothing listens
 /// on. A scenario serving a provider sets its variables again.
-pub(crate) const HARNESS_PROVIDER_ENV: [(&str, &str); 22] = [
+pub(crate) const HARNESS_PROVIDER_ENV: [(&str, &str); 24] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
@@ -27,6 +27,8 @@ pub(crate) const HARNESS_PROVIDER_ENV: [(&str, &str); 22] = [
     ("OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS", ""),
     ("OPENAI_COMPATIBLE_MODEL", ""),
     ("OPENAI_COMPATIBLE_REPORTED_COST", ""),
+    ("TOKENHUB_API_KEY", ""),
+    ("TOKENHUB_BASE_URL", ""),
     ("ZAI_API_KEY", ""),
     ("ZAI_BASE_URL", ""),
 ];

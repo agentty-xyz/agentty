@@ -119,6 +119,12 @@ mod openai_compatible;
 ))]
 mod qwen;
 mod spec;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+mod tencent;
 #[cfg(test)]
 #[cfg(feature = "providers-compat")]
 mod test_support;
@@ -266,6 +272,16 @@ pub use spec::{
     ProviderSpec, ProviderSpecError, ReasoningMapping, RetryKind, RetryPolicy,
     StructuredOutputMode, ThinkingOptions, WireProtocol,
 };
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use tencent::HY4_FLASH;
+#[cfg(feature = "providers-compat")]
+pub use tencent::TencentConfig;
+#[cfg(feature = "providers-compat")]
+pub(crate) use tencent::profile as tencent_profile;
 #[cfg(feature = "providers-compat")]
 pub use zai::ZaiConfig;
 #[cfg(feature = "providers-compat")]

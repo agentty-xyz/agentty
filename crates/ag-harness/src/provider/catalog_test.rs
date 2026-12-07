@@ -11,7 +11,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
     ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, minimax, muse, openai,
-    openai_compatible, qwen, zai,
+    openai_compatible, qwen, tencent, zai,
 };
 use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
@@ -36,13 +36,14 @@ fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
 }
 
 /// Providers whose prices tests check on their own: Claude models carry
-/// separate cache prices, and `DeepSeek`, Z.ai, and `MiniMax` have their own
-/// tests.
-const SEPARATELY_PRICED: [ModelProvider; 4] = [
+/// separate cache prices, and `DeepSeek`, Z.ai, `MiniMax`, and Tencent have
+/// their own tests.
+const SEPARATELY_PRICED: [ModelProvider; 5] = [
     ModelProvider::Anthropic,
     ModelProvider::DeepSeek,
     ModelProvider::Zai,
     ModelProvider::MiniMax,
+    ModelProvider::Tencent,
 ];
 
 fn missing_environment(_: &str) -> Result<String, env::VarError> {
@@ -64,6 +65,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             ModelProvider::DeepSeek,
             ModelProvider::Zai,
             ModelProvider::MiniMax,
+            ModelProvider::Tencent,
             ModelProvider::OpenAi,
             ModelProvider::ChatGpt,
             ModelProvider::Anthropic,
@@ -172,6 +174,7 @@ fn provider_identifiers_round_trip_and_display() {
             "deepseek",
             "zai",
             "minimax",
+            "tencent",
             "openai",
             "chatgpt",
             "anthropic",
@@ -596,6 +599,73 @@ fn declares_minimax_limits_capabilities_environment_and_prices() {
 }
 
 #[test]
+fn declares_tencent_limits_capabilities_environment_and_prices() {
+    // Arrange
+    let provider = ModelProvider::Tencent;
+
+    // Act
+    let flash = provider
+        .model_spec(tencent::HY4_FLASH)
+        .expect("Hy4 flash is cataloged");
+    let declared = provider
+        .declared_profile(tencent::HY4_FLASH, missing_environment)
+        .expect("cataloged models read no environment")
+        .expect("Tencent declares a profile");
+    let pricing = provider
+        .pricing(tencent::HY4_FLASH)
+        .expect("Hy4 flash bills per token");
+
+    // Assert
+    let profile = flash.profile().expect("Hy4 flash declares a profile");
+    assert_eq!(profile.context_window_tokens(), 1_048_576);
+    // No estimator is fitted to Hy yet.
+    assert_eq!(
+        profile.estimator(),
+        HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt()
+    );
+    assert_eq!(Some(declared), flash.profile());
+    assert_eq!(flash.max_output(), Some(65_536));
+    let capabilities = flash.capabilities();
+    assert!(capabilities.tool_calls() && capabilities.reasoning());
+    assert!(capabilities.image_input() && !capabilities.structured_output());
+    assert_eq!(provider.known_models(), &["hy4-flash"]);
+    assert_eq!(provider.model_spec("hy3"), None);
+    assert_eq!(provider.api_key_environment(), "TOKENHUB_API_KEY");
+    assert_eq!(provider.base_url_environment(), "TOKENHUB_BASE_URL");
+    assert_eq!(
+        provider.default_base_url(),
+        Some("https://tokenhub-intl.tencentcloudmaas.com/v1")
+    );
+    assert!(provider.requires_api_key() && !provider.requires_sign_in());
+    // Input, output, cache-read, and cache-write prices; TokenHub lists no
+    // cache-write price, so writes bill at the input price.
+    assert_eq!(
+        [
+            pricing.input_per_mtok_micro_usd(),
+            pricing.output_per_mtok_micro_usd(),
+            pricing.cache_read_per_mtok_micro_usd(),
+            pricing.cache_write_per_mtok_micro_usd(),
+        ],
+        [70_000, 281_000, 3_000, 70_000]
+    );
+    assert_eq!(
+        provider.cost_tier_at(
+            tencent::HY4_FLASH,
+            "https://tokenhub-intl.tencentcloudmaas.com/v1"
+        ),
+        Some(CostTier::Cheap)
+    );
+    assert!(matches!(
+        provider.local_server(missing_environment),
+        Ok(None)
+    ));
+    assert!(matches!(
+        provider.running_profile(missing_environment, 1_048_576),
+        Ok(None)
+    ));
+}
+
+#[test]
 fn declares_a_cost_tier_for_every_cataloged_model() {
     // Arrange
     let cataloged = cataloged_models();
@@ -628,6 +698,7 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
             "deepseek-flash",
             "glm-5.3-flash",
             "MiniMax-M3.1-Flash",
+            "hy4-flash",
             "gpt-6-luna",
             "claude-haiku-5-5"
         ]

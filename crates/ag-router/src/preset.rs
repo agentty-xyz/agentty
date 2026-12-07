@@ -2,8 +2,8 @@
 //!
 //! Each preset routes under a fixed identifier: `anthropic`, `chatgpt`,
 //! `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`,
-//! `qwen`, and `zai`. Every preset except [`openai_compatible`] is tailored
-//! to the model it is built for and
+//! `qwen`, `tencent`, and `zai`. Every preset except [`openai_compatible`]
+//! is tailored to the model it is built for and
 //! serves only that model ([`ProviderSpec::for_model`]), so a router serving
 //! several models of one provider holds one preset per model. A preset is
 //! an ordinary specification, so a host can adjust it with the `with_*`
@@ -18,10 +18,10 @@
 //!
 //! A preset given a model it does not know serves it under the provider's
 //! shared policy alone, without the model-specific options: [`kimi`],
-//! [`qwen`], and [`zai`] then send no reasoning control and accept no image
-//! input or reasoning-text replay, [`deepseek`] and [`muse`] accept no image
-//! input, [`minimax`] sends no reasoning control and accepts no image
-//! input, and
+//! [`qwen`], [`tencent`], and [`zai`] then send no reasoning control and
+//! accept no image input or reasoning-text replay, [`deepseek`] and [`muse`]
+//! accept no image input, [`minimax`] sends no reasoning control and accepts
+//! no image input, and
 //! [`anthropic`] sends no reasoning control. Presets
 //! taking both a base URL and a key take them in that order; a key passed
 //! as the base URL fails validation without the key appearing in the error.
@@ -101,6 +101,14 @@ const QWEN_CONTEXT_OVERFLOW: &str = "range of input length";
 /// `response.failed` may carry beside the shared `context_length_exceeded`
 /// code.
 const OPENAI_CONTEXT_OVERFLOW: &str = "exceeds the context window";
+
+/// Tencent `TokenHub`'s documented message of error `400003`, a `400` for
+/// input over the window: "The number of input tokens exceeds the model's
+/// context limit".
+const TENCENT_CONTEXT_OVERFLOW: &str = "number of input tokens exceeds";
+
+/// The Tencent `TokenHub` models the [`tencent`] preset knows: Hy4 flash.
+const TENCENT_MODELS: [&str; 1] = ["hy4-flash"];
 
 /// Z.ai's documented message of error `1261`, a `400` for input over the
 /// window: "Prompt too long".
@@ -390,6 +398,54 @@ pub fn qwen(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
         .with_overflow_marker(QWEN_CONTEXT_OVERFLOW)
         .with_reasoning(reasoning)
         .with_structured_output(StructuredOutputMode::JsonObject)
+}
+
+/// Tencent Hy models through Tencent Cloud `TokenHub`'s Chat Completions
+/// API: the schema in a leading prompt message with the `json_schema`
+/// response format on requests without tools, `prompt_cache_key`, and, for
+/// Hy4 flash, the `low`, `medium`, and `high` efforts as `reasoning_effort`,
+/// plain-text reasoning replayed as `reasoning_content`, and image input.
+///
+/// `TokenHub` documents `reasoning_effort` as `low`, `medium`, or `high`, so
+/// `xhigh` and `max` go out as `high`, Hy4 flash's default depth. It
+/// documents `reasoning_content` as returned by thinking models and to be
+/// sent back unchanged, so recorded reasoning replays as given, and a
+/// message without reasoning, such as one a model without reasoning wrote
+/// before a switch, carries no `reasoning_content` rather than a
+/// placeholder it would read as its own. The output bound goes out as
+/// `max_completion_tokens`, which `TokenHub` prefers over `max_tokens`. No
+/// `thinking` object is sent: Hy4 flash reasons by default at `high` and
+/// `reasoning_effort` sets the depth, so `thinking` stays at the model
+/// default.
+pub fn tencent(
+    base_url: impl Into<String>,
+    api_key: impl Into<String>,
+    model: &str,
+) -> ProviderSpec {
+    let known = TENCENT_MODELS.contains(&model);
+    let reasoning = if known {
+        ReasoningMapping::Effort(
+            EffortNames::default()
+                .with(ReasoningEffort::XHigh, "high")
+                .with(ReasoningEffort::Max, "high"),
+        )
+    } else {
+        ReasoningMapping::None
+    };
+
+    ProviderSpec::new("tencent", WireProtocol::ChatCompletions, base_url)
+        .for_model(model)
+        .with_reasoning_text_replay(known)
+        .with_missing_reasoning(MissingReasoning::Omit)
+        .with_auth(Auth::Bearer(api_key.into()))
+        .with_display_name("Tencent TokenHub")
+        .with_image_input(known)
+        .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
+        .with_max_tokens_field(Some(MaxTokensField::MaxCompletionTokens))
+        .with_overflow_marker(TENCENT_CONTEXT_OVERFLOW)
+        .with_prompt_cache_key(true)
+        .with_reasoning(reasoning)
+        .with_structured_output(StructuredOutputMode::SchemaPrompt)
 }
 
 /// Z.ai GLM through its Chat Completions API: JSON Object mode, the `low`,

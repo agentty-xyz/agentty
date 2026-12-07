@@ -48,7 +48,7 @@ pub(crate) use label::{PROVIDER_ALIBABA_CLOUD, PROVIDER_META, PROVIDER_MOONSHOT_
 #[cfg(feature = "providers-anthropic")]
 pub(crate) use label::{PROVIDER_ANTHROPIC, PROVIDER_MINIMAX};
 #[cfg(feature = "providers-compat")]
-pub(crate) use label::{PROVIDER_DEEPSEEK, PROVIDER_ZAI};
+pub(crate) use label::{PROVIDER_DEEPSEEK, PROVIDER_TENCENT, PROVIDER_ZAI};
 #[cfg(feature = "otel")]
 pub use metric::LifecycleMetrics;
 #[cfg(feature = "otel")]

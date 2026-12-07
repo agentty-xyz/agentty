@@ -378,6 +378,7 @@ free local model server or a paid hosted provider:
 | DeepSeek     | Paid | `DEEPSEEK_API_KEY`                   | Optional `DEEPSEEK_BASE_URL`          |
 | Z.ai         | Paid | `ZAI_API_KEY`                        | Optional `ZAI_BASE_URL`               |
 | MiniMax      | Paid | `MINIMAX_API_KEY`                    | Optional `MINIMAX_BASE_URL`           |
+| Tencent      | Paid | `TOKENHUB_API_KEY`                   | Optional `TOKENHUB_BASE_URL`          |
 
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
@@ -397,6 +398,12 @@ accounts and prices.
 MiniMax key the same way. The `ag-harness` library serves `MiniMax-M3.1-Flash` through
 MiniMax's Anthropic-compatible API at `https://api.minimax.io/anthropic/v1` by default;
 set `MINIMAX_BASE_URL` to use another.
+
+`/model` does not list Tencent models yet either, though Agentty imports and stores a
+Tencent TokenHub key. The `ag-harness` library serves `hy4-flash` (Hy4 flash) at
+TokenHub's international `https://tokenhub-intl.tencentcloudmaas.com/v1` by default; set
+`TOKENHUB_BASE_URL` to use another. Keys from TokenHub's Guangzhou site do not work on
+the international one, and recorded costs assume the international list prices.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only

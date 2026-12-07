@@ -87,6 +87,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -101,6 +102,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -117,6 +119,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -135,6 +138,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::Local => lighter,
         }
     }

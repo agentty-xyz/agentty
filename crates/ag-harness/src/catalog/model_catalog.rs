@@ -33,9 +33,9 @@ use crate::model_profile::ModelProfile;
 ))]
 use crate::provider::{
     CHATGPT_GPT_6_1_SOL, CHATGPT_GPT_6_LUNA, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5_5, DEEPSEEK_FLASH,
-    DEEPSEEK_V4_PRO, GLM_5_3, GLM_5_3_FLASH, GPT_6_1_SOL, GPT_6_LUNA, KIMI_K2_6, KIMI_K3,
-    MINIMAX_M3_1_FLASH, MUSE_SPARK_1_3, ModelConfiguration, ModelConfigurationError, ModelProvider,
-    QWEN3_7_FLASH, QWEN3_8_FLASH, QWEN3_8_MAX,
+    DEEPSEEK_V4_PRO, GLM_5_3, GLM_5_3_FLASH, GPT_6_1_SOL, GPT_6_LUNA, HY4_FLASH, KIMI_K2_6,
+    KIMI_K3, MINIMAX_M3_1_FLASH, MUSE_SPARK_1_3, ModelConfiguration, ModelConfigurationError,
+    ModelProvider, QWEN3_7_FLASH, QWEN3_8_FLASH, QWEN3_8_MAX,
 };
 
 /// Built-in models, by provider and model identifier, in preference order.
@@ -79,6 +79,7 @@ const CHEAP_CANDIDATES: Candidates = &[
     (ModelProvider::DeepSeek, DEEPSEEK_FLASH),
     (ModelProvider::Zai, GLM_5_3_FLASH),
     (ModelProvider::MiniMax, MINIMAX_M3_1_FLASH),
+    (ModelProvider::Tencent, HY4_FLASH),
 ];
 /// Candidates of [`Role::FAST`] in the environment catalog.
 #[cfg(any(
@@ -121,12 +122,12 @@ const DEFAULT_ROLES: &[(Role, Candidates)] = &[
 /// built-in model whose provider the build includes and the environment
 /// configures, with these default role candidates:
 ///
-/// | Role             | Candidates, in order                                                                                                                                                                                                  |
-/// | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-/// | [`Role::SMART`]  | `chatgpt/gpt-6.1-sol`, `openai/gpt-6.1-sol`, `muse/muse-spark-1.3`, `kimi/kimi-k3`, `qwen/qwen3.8-max`, `anthropic/claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `zai/glm-5.3`                                        |
-/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `kimi/kimi-k2.6`, `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`, `zai/glm-5.3-flash`, `minimax/MiniMax-M3.1-Flash` |
-/// | [`Role::FAST`]   | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `anthropic/claude-haiku-5-5`                                                                                                   |
-/// | [`Role::VISION`] | the [`Role::SMART`] candidates that read images                                                                                                                                                                       |
+/// | Role             | Candidates, in order                                                                                                                                                                                                                       |
+/// | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+/// | [`Role::SMART`]  | `chatgpt/gpt-6.1-sol`, `openai/gpt-6.1-sol`, `muse/muse-spark-1.3`, `kimi/kimi-k3`, `qwen/qwen3.8-max`, `anthropic/claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `zai/glm-5.3`                                                             |
+/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `kimi/kimi-k2.6`, `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`, `zai/glm-5.3-flash`, `minimax/MiniMax-M3.1-Flash`, `tencent/hy4-flash` |
+/// | [`Role::FAST`]   | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `anthropic/claude-haiku-5-5`                                                                                                                        |
+/// | [`Role::VISION`] | the [`Role::SMART`] candidates that read images                                                                                                                                                                                            |
 ///
 /// A role keeps only the candidates that are cataloged, declare a context
 /// profile, and have the role's required capabilities, so every default
@@ -134,11 +135,10 @@ const DEFAULT_ROLES: &[(Role, Candidates)] = &[
 /// [`crate::HarnessBuilder::context_budget`]. The `qwen/qwen3.8-max` entry
 /// declares no profile yet, so it is cataloged but not assigned. Plan-billed
 /// `ChatGPT` models come first because they have no per-token charge, and the
-/// newest providers, `DeepSeek`, Z.ai, and then `MiniMax`, come last so that
-/// adding their keys never changes the model an existing configuration
-/// resolves.
-/// Change
-/// any assignment with [`Self::into_builder`] and [`CatalogBuilder::assign`].
+/// newest providers, `DeepSeek`, Z.ai, `MiniMax`, and then Tencent, come last
+/// so that adding their keys never changes the model an existing
+/// configuration resolves. Change any assignment with [`Self::into_builder`]
+/// and [`CatalogBuilder::assign`].
 pub struct ModelCatalog {
     entries: BTreeMap<ModelId, CatalogEntry>,
     requirements: BTreeMap<Role, Capabilities>,

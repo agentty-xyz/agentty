@@ -23,7 +23,7 @@ use ag_harness::model::{
     ModelResponse, flush_exchange_recordings,
 };
 use ag_harness::provider::{
-    CLAUDE_HAIKU_5_5, DEEPSEEK_FLASH, EXCHANGE_DIRECTORY_ENV, GLM_5_3_FLASH, GPT_6_LUNA,
+    CLAUDE_HAIKU_5_5, DEEPSEEK_FLASH, EXCHANGE_DIRECTORY_ENV, GLM_5_3_FLASH, GPT_6_LUNA, HY4_FLASH,
     KimiConfig, MINIMAX_M3_1_FLASH, MUSE_SPARK_1_3, ModelConfiguration, ModelProvider, MuseConfig,
     QWEN_PLUS, QwenConfig,
 };
@@ -61,6 +61,9 @@ pub(crate) enum Provider {
     /// `MiniMax`, which runs only when named and skips without
     /// `MINIMAX_API_KEY`.
     MiniMax,
+    /// Tencent Hy through `TokenHub`, which runs only when named and skips
+    /// without `TOKENHUB_API_KEY`.
+    Tencent,
     Anthropic,
     OpenAi,
     /// A local OpenAI-compatible server, such as Ollama, which needs no key.
@@ -69,20 +72,21 @@ pub(crate) enum Provider {
 
 impl Provider {
     /// Every provider `AG_LIVE_PROVIDERS` can name.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Kimi,
         Self::Muse,
         Self::Qwen,
         Self::DeepSeek,
         Self::Zai,
         Self::MiniMax,
+        Self::Tencent,
         Self::Anthropic,
         Self::OpenAi,
         Self::Local,
     ];
     /// Providers a run selects when `AG_LIVE_PROVIDERS` is unset; hosted
-    /// `DeepSeek`, Z.ai, `MiniMax`, Anthropic, and `OpenAI` models and the
-    /// local server run only when named.
+    /// `DeepSeek`, Z.ai, `MiniMax`, Tencent, Anthropic, and `OpenAI` models and
+    /// the local server run only when named.
     const DEFAULT: [Self; 3] = [Self::Kimi, Self::Muse, Self::Qwen];
 
     /// Providers `AG_LIVE_PROVIDERS` names, before [`Report::providers`]
@@ -108,6 +112,7 @@ impl Provider {
             Self::DeepSeek => "deepseek",
             Self::Zai => "zai",
             Self::MiniMax => "minimax",
+            Self::Tencent => "tencent",
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
             Self::Local => "local",
@@ -115,8 +120,8 @@ impl Provider {
     }
 
     /// Model the provider's checks run on: `DEEPSEEK_MODEL`, `ZAI_MODEL`,
-    /// `MINIMAX_MODEL`, `ANTHROPIC_MODEL`, and `OPENAI_MODEL` replace the
-    /// cheap hosted defaults, and
+    /// `MINIMAX_MODEL`, `TOKENHUB_MODEL`, `ANTHROPIC_MODEL`, and
+    /// `OPENAI_MODEL` replace the cheap hosted defaults, and
     /// `OPENAI_COMPATIBLE_MODEL` the local one.
     pub(crate) fn model(self) -> String {
         match self {
@@ -130,6 +135,7 @@ impl Provider {
             Self::MiniMax => {
                 std::env::var("MINIMAX_MODEL").unwrap_or_else(|_| MINIMAX_M3_1_FLASH.into())
             }
+            Self::Tencent => std::env::var("TOKENHUB_MODEL").unwrap_or_else(|_| HY4_FLASH.into()),
             Self::Anthropic => {
                 std::env::var("ANTHROPIC_MODEL").unwrap_or_else(|_| CLAUDE_HAIKU_5_5.into())
             }
@@ -163,6 +169,8 @@ impl Provider {
                 .client_from_environment(|name| std::env::var(name))?,
             Self::MiniMax => ModelConfiguration::new(ModelProvider::MiniMax, model)
                 .client_from_environment(|name| std::env::var(name))?,
+            Self::Tencent => ModelConfiguration::new(ModelProvider::Tencent, model)
+                .client_from_environment(|name| std::env::var(name))?,
             Self::Anthropic => ModelConfiguration::new(ModelProvider::Anthropic, model)
                 .client_from_environment(|name| std::env::var(name))?,
             Self::OpenAi => ModelConfiguration::new(ModelProvider::OpenAi, model)
@@ -192,6 +200,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::Anthropic
             | Self::OpenAi => 1000,
             Self::Muse | Self::Qwen | Self::Local => 0,
@@ -330,13 +339,14 @@ impl Report {
     /// Providers `AG_LIVE_PROVIDERS` selects for this case. The local entry
     /// is left out, with a printed reason, of a case it does not run and
     /// when no server answers its probe or serves its model, and `DeepSeek`,
-    /// Z.ai, and `MiniMax` when their API key is unset or blank.
+    /// Z.ai, `MiniMax`, and Tencent when their API key is unset or blank.
     pub(crate) async fn providers(&self) -> Result<Vec<Provider>, DynError> {
         let mut providers = Provider::selected();
         for (provider, hosted) in [
             (Provider::DeepSeek, ModelProvider::DeepSeek),
             (Provider::Zai, ModelProvider::Zai),
             (Provider::MiniMax, ModelProvider::MiniMax),
+            (Provider::Tencent, ModelProvider::Tencent),
         ] {
             let key = hosted.api_key_environment();
             if providers.contains(&provider)
@@ -741,6 +751,7 @@ impl Provider {
             | Self::DeepSeek
             | Self::Zai
             | Self::MiniMax
+            | Self::Tencent
             | Self::OpenAi
             | Self::Local => 100,
         };
@@ -1363,14 +1374,19 @@ impl Provider {
     /// Input size whose random words exceed the model's window: Kimi's
     /// 262,144 tokens stay below its two-million tokens-per-minute limit,
     /// which a larger input meets as `429` before the window check, while
-    /// Muse, Qwen, `DeepSeek`, Z.ai, and `MiniMax` need over a million tokens,
-    /// and Claude and `OpenAI` models over a million and about 922,000 input
-    /// tokens.
+    /// Muse, Qwen, `DeepSeek`, Z.ai, `MiniMax`, and Tencent need about a
+    /// million tokens, and Claude and `OpenAI` models over a million and about
+    /// 922,000 input tokens.
     fn overflow_input_bytes(self) -> usize {
         match self {
             Self::Kimi => 1024 * 1024,
             Self::Anthropic | Self::OpenAi => 4 * 1024 * 1024,
-            Self::Muse | Self::Qwen | Self::DeepSeek | Self::Zai | Self::MiniMax => 6 * 1024 * 1024,
+            Self::Muse
+            | Self::Qwen
+            | Self::DeepSeek
+            | Self::Zai
+            | Self::MiniMax
+            | Self::Tencent => 6 * 1024 * 1024,
             Self::Local => unreachable!("the local entry runs no overflow case"),
         }
     }
@@ -1606,13 +1622,15 @@ impl Provider {
     /// live: Kimi names 262,144, Qwen-Plus a range up to 1,000,000, and Muse
     /// accepted 1,024,291 tokens but not about 1.08 million. Claude and
     /// `OpenAI` take their documented 1,000,000 and 922,000 input tokens,
-    /// `DeepSeek` its documented 1,048,576-token window, and Z.ai and
-    /// `MiniMax` their documented 1M windows read as 1,000,000 tokens, none
+    /// `DeepSeek` its documented 1,048,576-token window, Z.ai and `MiniMax`
+    /// their documented 1M windows read as 1,000,000 tokens, and Tencent Hy4
+    /// flash its documented 960K maximum input read as 983,040 tokens, none
     /// yet confirmed live.
     fn window_tokens(self) -> usize {
         match self {
             Self::Kimi => 262_144,
             Self::Muse | Self::DeepSeek => 1_048_576,
+            Self::Tencent => 983_040,
             Self::Qwen | Self::Zai | Self::MiniMax | Self::Anthropic => 1_000_000,
             Self::OpenAi => 922_000,
             Self::Local => unreachable!("the local entry runs no overflow case"),

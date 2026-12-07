@@ -82,6 +82,7 @@ policy. The built-in ones are `preset`s:
 | `openai`            | `preset::openai`            | OpenAI Responses                           |
 | `openai-compatible` | `preset::openai_compatible` | Chat Completions                           |
 | `qwen`              | `preset::qwen`              | Chat Completions                           |
+| `tencent`           | `preset::tencent`           | Chat Completions                           |
 | `zai`               | `preset::zai`               | Chat Completions                           |
 
 `openai-compatible` serves any Chat Completions server, such as Ollama, llama.cpp, LM

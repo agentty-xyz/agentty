@@ -181,6 +181,34 @@ async fn minimax_keys_are_imported_saved_and_served_under_their_variable() {
 }
 
 #[tokio::test]
+async fn tencent_keys_are_imported_saved_and_served_under_their_variable() {
+    // Arrange
+    let root = tempfile::tempdir().expect("data root");
+    let exported = environment(root.path(), &[("TOKENHUB_API_KEY", " exported ")]);
+
+    // Act
+    let imported = with_stored_api_keys(exported).await;
+    let imported_file = read_key_file(&root);
+    let saved = save_api_key(&environment(root.path(), &[]), "tencent", " pasted\n").await;
+    let served = with_stored_api_keys(environment(root.path(), &[])).await;
+
+    // Assert
+    assert_eq!(
+        imported.get("TOKENHUB_API_KEY").map(String::as_str),
+        Some("exported")
+    );
+    assert_eq!(
+        imported_file,
+        json!({"providers": {"tencent": {"api_key": "exported"}}, "version": 1})
+    );
+    assert_eq!(saved, Ok(()));
+    assert_eq!(
+        served.get("TOKENHUB_API_KEY").map(String::as_str),
+        Some("pasted")
+    );
+}
+
+#[tokio::test]
 async fn a_stored_key_wins_over_an_exported_one_without_rewriting_the_file() {
     // Arrange
     let root = tempfile::tempdir().expect("data root");

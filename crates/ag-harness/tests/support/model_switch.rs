@@ -1269,6 +1269,34 @@ async fn zai_replays_turns_of_a_model_without_reasoning_without_reasoning() {
     );
 }
 
+#[cfg(feature = "providers-compat")]
+#[tokio::test]
+async fn tencent_replays_turns_of_a_model_without_reasoning_without_reasoning() {
+    // Arrange
+    let server = wiremock::MockServer::start().await;
+    let client = ag_harness::model::ModelClient::tencent(ag_harness::provider::TencentConfig {
+        api_key: "test".into(),
+        base_url: server.uri(),
+        model: "hy4-flash".into(),
+    })
+    .expect("client");
+
+    // Act
+    let body = switch_from_a_model_without_reasoning(&server, client).await;
+
+    // Assert
+    let assistant: Vec<_> = body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "assistant")
+        .map(|message| message.get("reasoning_content").cloned())
+        .collect();
+    // TokenHub asks for reasoning back unchanged, so none is invented.
+    assert_eq!(assistant, [None, None]);
+    assert_eq!(body.get("thinking"), None);
+}
+
 /// Asserts that the assistant messages of a plain turn, which carry no
 /// reasoning, replay with the placeholder as their reasoning.
 #[cfg(feature = "providers-compat")]

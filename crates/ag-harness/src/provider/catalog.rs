@@ -13,7 +13,8 @@ use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
 use super::{
-    anthropic, chatgpt, deepseek, kimi, minimax, muse, openai, openai_compatible, qwen, zai,
+    anthropic, chatgpt, deepseek, kimi, minimax, muse, openai, openai_compatible, qwen, tencent,
+    zai,
 };
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
@@ -53,18 +54,21 @@ pub enum ModelProvider {
     OpenAiCompatible,
     /// Alibaba Cloud Model Studio's Qwen API.
     Qwen,
+    /// Tencent Cloud `TokenHub`'s Chat Completions API for Tencent Hy models.
+    Tencent,
     /// Z.ai's Chat Completions API for GLM models.
     Zai,
 }
 
 impl ModelProvider {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Muse,
         Self::Kimi,
         Self::Qwen,
         Self::DeepSeek,
         Self::Zai,
         Self::MiniMax,
+        Self::Tencent,
         Self::OpenAi,
         Self::ChatGpt,
         Self::Anthropic,
@@ -88,6 +92,7 @@ impl ModelProvider {
             Self::OpenAi => "openai",
             Self::OpenAiCompatible => "openai-compatible",
             Self::Qwen => "qwen",
+            Self::Tencent => "tencent",
             Self::Zai => "zai",
         }
     }
@@ -134,6 +139,7 @@ impl ModelProvider {
                 qwen::QWEN3_8_FLASH,
                 qwen::QWEN3_7_FLASH,
             ],
+            Self::Tencent => &[tencent::HY4_FLASH],
             Self::Zai => &[zai::GLM_5_3, zai::GLM_5_3_FLASH],
         }
     }
@@ -162,6 +168,7 @@ impl ModelProvider {
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
+            | Self::Tencent
             | Self::Zai => self.pricing(model).map(Pricing::cost_tier),
         }
     }
@@ -197,6 +204,7 @@ impl ModelProvider {
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
+            | Self::Tencent
             | Self::Zai => self.cost_tier(model),
         }
     }
@@ -275,6 +283,7 @@ impl ModelProvider {
             Self::OpenAi => openai::OPENAI_API_KEY_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_API_KEY_ENV,
             Self::Qwen => qwen::DASHSCOPE_API_KEY_ENV,
+            Self::Tencent => tencent::TOKENHUB_API_KEY_ENV,
             Self::Zai => zai::ZAI_API_KEY_ENV,
         }
     }
@@ -306,6 +315,7 @@ impl ModelProvider {
             | Self::Muse
             | Self::OpenAiCompatible
             | Self::Qwen
+            | Self::Tencent
             | Self::Zai => cfg!(feature = "providers-compat"),
         }
     }
@@ -338,6 +348,7 @@ impl ModelProvider {
             Self::OpenAi => openai::OPENAI_BASE_URL_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_BASE_URL_ENV,
             Self::Qwen => qwen::DASHSCOPE_BASE_URL_ENV,
+            Self::Tencent => tencent::TOKENHUB_BASE_URL_ENV,
             Self::Zai => zai::ZAI_BASE_URL_ENV,
         }
     }
@@ -359,7 +370,9 @@ impl ModelProvider {
     /// `https://api.deepseek.com` for [`Self::DeepSeek`], Moonshot AI's
     /// international `https://api.moonshot.ai/v1` for
     /// [`Self::Kimi`], `https://api.minimax.io/anthropic/v1` for
-    /// [`Self::MiniMax`], Z.ai's international `https://api.z.ai/api/paas/v4`
+    /// [`Self::MiniMax`], `TokenHub`'s international
+    /// `https://tokenhub-intl.tencentcloudmaas.com/v1` for
+    /// [`Self::Tencent`], Z.ai's international `https://api.z.ai/api/paas/v4`
     /// for [`Self::Zai`], and Ollama's local endpoint for
     /// [`Self::OpenAiCompatible`]. [`Self::Qwen`] has none, since Model
     /// Studio serves each region from its own endpoint.
@@ -374,6 +387,7 @@ impl ModelProvider {
             Self::OpenAi => Some(openai::DEFAULT_BASE_URL),
             Self::OpenAiCompatible => Some(openai_compatible::DEFAULT_BASE_URL),
             Self::Qwen => None,
+            Self::Tencent => Some(tencent::DEFAULT_BASE_URL),
             Self::Zai => Some(zai::DEFAULT_BASE_URL),
         }
     }
@@ -388,8 +402,9 @@ impl ModelProvider {
     /// the documented window and output limit of each cataloged model, and
     /// [`Self::Qwen`] of its flash models, weighed by the default estimator
     /// under a 50% margin, and `None` for other models. [`Self::DeepSeek`],
-    /// [`Self::MiniMax`], and [`Self::Zai`] declare the same for each
-    /// cataloged model: none has an estimator fitted to benchmark data yet.
+    /// [`Self::MiniMax`], [`Self::Tencent`], and [`Self::Zai`] declare the
+    /// same for each cataloged model: none has an estimator fitted to
+    /// benchmark data yet.
     /// [`Self::OpenAiCompatible`] serves
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
@@ -419,6 +434,7 @@ impl ModelProvider {
                 openai_compatible::profile_from_environment(environment).map(Some)
             }
             Self::Qwen => Ok(qwen::profile(model)),
+            Self::Tencent => Ok(tencent::profile(model)),
             Self::Zai => Ok(zai::profile(model)),
         }
     }
@@ -478,6 +494,7 @@ impl ModelProvider {
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
+            | Self::Tencent
             | Self::Zai => Ok(None),
         }
     }
@@ -507,6 +524,7 @@ impl ModelProvider {
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
+            | Self::Tencent
             | Self::Zai => Ok(None),
         }
     }
@@ -585,6 +603,12 @@ impl ModelProvider {
                 model,
             }),
             #[cfg(feature = "providers-compat")]
+            Self::Tencent => ModelClient::tencent(tencent::TencentConfig {
+                api_key: api_key.unwrap_or_default(),
+                base_url,
+                model,
+            }),
+            #[cfg(feature = "providers-compat")]
             Self::Zai => ModelClient::zai(zai::ZaiConfig {
                 api_key: api_key.unwrap_or_default(),
                 base_url,
@@ -624,6 +648,7 @@ impl ModelProvider {
             Self::OpenAi => (openai::profile(model), openai::max_output_tokens(model)),
             Self::OpenAiCompatible => (None, None),
             Self::Qwen => (qwen::profile(model), qwen::max_output_tokens(model)),
+            Self::Tencent => (tencent::profile(model), tencent::max_output_tokens(model)),
             Self::Zai => (zai::profile(model), zai::max_output_tokens(model)),
         }
     }
@@ -976,7 +1001,10 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// published on 2026-12-05; `DeepSeek` bills half of them off-peak (outside
 /// 01:00-04:00 and 06:00-10:00 UTC on weekdays), which is not modeled, so
 /// recorded costs are an upper bound. Z.ai GLM prices are as published on
-/// 2026-12-05, and `MiniMax`'s on 2026-12-06.
+/// 2026-12-05, and `MiniMax`'s on 2026-12-06. Tencent Hy4 flash prices are
+/// `TokenHub`'s list prices as published on 2026-12-04; a limited-time
+/// `TokenHub` notice settles Hy4 inference at half of them through 2026-12-31,
+/// which is not modeled, so recorded costs may be an upper bound.
 ///
 /// Cached input bills at each provider's published cache-hit price.
 /// Claude models carry Anthropic's 5-minute cache-write price, the
@@ -984,7 +1012,8 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// on their default 30-minute cache-write price; both providers report the
 /// tokens they write. The other models bill cache writes at the input
 /// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, Z.ai, whose
-/// cache storage is free for a limited time, and `MiniMax`'s automatic cache
+/// cache storage is free for a limited time, `MiniMax`'s automatic cache,
+/// and Tencent Hy4 flash, whose cache write `TokenHub` lists no price for,
 /// charge no separate write, and the 5-minute write of Kimi K3 and Kimi
 /// K3.1 Pro costs its input price. Qwen applies its implicit cache's 20%
 /// rate to `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit
@@ -1119,6 +1148,12 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         model: minimax::MINIMAX_M3_1_FLASH,
         pricing: Some(Pricing::built_in_cached(150_000, 600_000, 15_000, None)),
         provider: ModelProvider::MiniMax,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: tencent::HY4_FLASH,
+        pricing: Some(Pricing::built_in_cached(70_000, 281_000, 3_000, None)),
+        provider: ModelProvider::Tencent,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {
