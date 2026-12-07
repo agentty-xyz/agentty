@@ -685,6 +685,22 @@ fn wraps_confirmation_message(mode: &AppMode) -> bool {
     )
 }
 
+/// Paints the dialog of a confirmation `mode`; other modes paint nothing.
+fn render_confirmation_overlay(frame: &mut Frame, area: Rect, mode: &AppMode) {
+    if let AppMode::Confirmation {
+        confirmation_message,
+        confirmation_title,
+        selected_confirmation_index,
+        ..
+    } = mode
+    {
+        ConfirmationOverlay::new(confirmation_title, confirmation_message)
+            .wrap_message(wraps_confirmation_message(mode))
+            .selected_first(*selected_confirmation_index == 0)
+            .render(frame, area);
+    }
+}
+
 /// Paints the overlay portion of modes after their base surface.
 fn render_mode_overlay(
     frame: &mut Frame,
@@ -722,15 +738,7 @@ fn render_mode_overlay(
         AppMode::ProjectSwitcher {
             selected_option_index,
         } => render_project_switcher_overlay(frame, area, shared, *selected_option_index),
-        AppMode::Confirmation {
-            confirmation_message,
-            confirmation_title,
-            selected_confirmation_index,
-            ..
-        } => ConfirmationOverlay::new(confirmation_title, confirmation_message)
-            .wrap_message(wraps_confirmation_message(mode))
-            .selected_first(*selected_confirmation_index == 0)
-            .render(frame, area),
+        AppMode::Confirmation { .. } => render_confirmation_overlay(frame, area, mode),
         AppMode::SyncBlockedPopup {
             default_branch,
             is_loading,

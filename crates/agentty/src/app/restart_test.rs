@@ -8,6 +8,7 @@ use super::{
     RunningWork,
 };
 use crate::app::message_admission::MessagePlan;
+use crate::app::prompt_intent::{PromptSessionMode, PromptSubmission, PromptWorkflowOutcome};
 use crate::app::task::MockVersionTaskRunner;
 use crate::app::test_support::ProjectSyncContext;
 use crate::app::{App, ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
@@ -707,4 +708,26 @@ async fn a_message_sent_while_a_restart_waits_stays_queued_until_it_is_cancelled
     );
     assert!(!app.reply(&session_id, "A host reply").await);
     assert!(app.cancel_pending_restart());
+}
+
+#[tokio::test]
+async fn a_first_prompt_refused_while_a_restart_waits_stays_in_the_composer() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    let session_id = first_session_id(&app);
+    app.start_pending_restart("v9.0.0".to_string(), RunningWork::default());
+
+    // Act
+    let outcome = app
+        .submit_prompt(PromptSubmission {
+            prompt: TurnPrompt::from_text("Start".to_string()),
+            session_id: SessionId::from(session_id.as_str()),
+            session_mode: PromptSessionMode::NewRegular,
+        })
+        .await;
+
+    // Assert
+    assert_eq!(outcome, PromptWorkflowOutcome::KeepPrompt);
+    assert!(transcript(&app, &session_id).contains(NEW_WORK_HELD_MESSAGE));
+    assert_eq!(app.sessions.sessions()[0].status, Status::Draft);
 }

@@ -1289,6 +1289,7 @@ impl AppServices {
         session: GraphDriverSession,
     ) -> Result<(), ag_session::SessionError> {
         let budgets = self.launch_graph_budgets(&request).await?;
+        let work_hold = self.work_hold();
         let executor = GraphExecutor::new(
             self.db().graph_dispatch(),
             Arc::new(self.graph_resources.with_budgets(budgets)),
@@ -1299,7 +1300,10 @@ impl AppServices {
                 session_id: request.graph.session_id.clone(),
                 status,
             }),
-        );
+        )
+        // A restart waiting for running work holds new nodes of a running
+        // pass too; its nodes already running settle.
+        .with_admission_hold(move || work_hold.is_held());
         self.spawn_graph_driver(request, cancellation, executor, session);
 
         Ok(())

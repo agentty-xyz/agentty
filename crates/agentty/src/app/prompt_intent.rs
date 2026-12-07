@@ -265,7 +265,8 @@ impl App {
     ///
     /// Graph work waiting for the session's chat receives the message first,
     /// through the routing session API messages share; otherwise it starts an
-    /// ordinary turn. A rejected graph reply keeps the composer and its draft.
+    /// ordinary turn. A rejected graph reply keeps the composer and its draft,
+    /// as does a first prompt refused while a restart waits for running work.
     pub(crate) async fn submit_prompt(
         &mut self,
         submission: PromptSubmission,
@@ -321,11 +322,16 @@ impl App {
             }
         }
         self.auto_address_review_iterations.remove(&session_id);
-        // The composer clears either way; plan failures already wrote their
-        // transcript notice.
-        let _ = self
+        // Plan failures already wrote their transcript notice. The composer
+        // clears, except for a prompt refused while a restart holds new
+        // work, such as a first prompt, which the user sends once the hold
+        // ends.
+        let submitted = self
             .submit_turn_prompt(session_id.clone(), session_mode, prompt)
             .await;
+        if submitted.is_err() && self.services.work_hold().is_held() {
+            return PromptWorkflowOutcome::KeepPrompt;
+        }
 
         PromptWorkflowOutcome::ShowSession { session_id }
     }

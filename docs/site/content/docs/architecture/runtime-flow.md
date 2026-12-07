@@ -721,10 +721,13 @@ the deadline abandoned has killed its process groups. See
 A restart requested while work runs waits instead. It closes a reversible work hold in
 `AppServices`: session workers stop taking queued messages, new session commands and
 steering are refused, command admission queues messages instead of starting turns, and
-graph drivers start no new dispatch pass. Commands already admitted keep running. The
+graph drivers start no new dispatch pass, while a running pass admits no more nodes
+through the executor's admission hold. Automatic orchestrator turns are not claimed and
+automatic focused reviews stay deferred. Commands already admitted keep running. The
 runtime loop re-checks readiness about once a second; once no work runs, it probes the
 installed binary's version again and then takes the idle restart path above. Cancelling
-releases the hold and wakes the session workers and graph drivers.
+releases the hold, wakes the session workers and graph drivers, and emits an update for
+every loaded session so deferred automatic turns and reviews start.
 
 ## Execution Traces
 

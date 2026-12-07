@@ -568,9 +568,11 @@ impl AppServices {
     }
 
     /// Closes the gate on new session work while a restart waits for running
-    /// work; see [`WorkHold`].
+    /// work, and wakes graph drivers so a running pass sees the hold before
+    /// it starts another node; see [`WorkHold`].
     pub(crate) fn hold_new_work(&self) {
         self.work_hold.set(true);
+        self.wake_graphs();
     }
 
     /// Reopens the gate on new session work after the user cancelled a

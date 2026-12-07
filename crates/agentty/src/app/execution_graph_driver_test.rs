@@ -167,6 +167,77 @@ async fn a_restart_holding_new_work_parks_the_driver_until_it_is_cancelled() {
 }
 
 #[tokio::test]
+async fn a_restart_holding_new_work_stops_a_running_pass_from_starting_more_nodes() {
+    // Arrange: `second` waits for `first`, so one dispatch pass would run
+    // both.
+    let (mut app, _directory) = crate::test_support::new_test_app().await;
+    seed_session(&mut app.sessions, app.services.db()).await;
+    let mut snapshot = utility_graph("held-pass", &["first", "second"]);
+    snapshot.nodes[1].dependencies.push(GraphDependency {
+        gate: GraphCompletionGate::ExecutionSucceeded,
+        node_id: "first".into(),
+    });
+    app.services
+        .db()
+        .graphs()
+        .save_graph(&snapshot, None)
+        .await
+        .expect("graph");
+    let status = Arc::clone(
+        &app.sessions
+            .session_handles_or_err("sess")
+            .expect("handles")
+            .status,
+    );
+    let (started, mut started_rx) = mpsc::unbounded_channel();
+    let runner = Arc::new(StaggeredRunner {
+        fast_fails: false,
+        fast_release: Notify::new(),
+        runs: app.services.db().runs(),
+        slow_release: Notify::new(),
+        started,
+    });
+    app.services
+        .launch_graph_driver(
+            StartExecutionGraphRequest {
+                graph: snapshot,
+                provider_call_limits: BTreeMap::new(),
+            },
+            CancellationToken::new(),
+            runner.clone(),
+            status,
+            driver_session(),
+        )
+        .await
+        .expect("launch");
+    let first = started_rx.recv().await;
+
+    // Act: the hold starts while `first` runs; `first` then settles.
+    app.services.hold_new_work();
+    runner.slow_release.notify_one();
+    let held = tokio::time::timeout(Duration::from_millis(300), started_rx.recv()).await;
+    app.services.release_new_work();
+    let released = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+        .await
+        .expect("second node starts once the hold ends");
+    runner.slow_release.notify_one();
+
+    // Assert
+    assert_eq!(first.as_deref(), Some("first"));
+    assert!(held.is_err(), "no node starts while new work is held");
+    assert_eq!(released.as_deref(), Some("second"));
+    let services = app.services.clone();
+    tokio::time::timeout(Duration::from_secs(5), async move {
+        while !services.live_session_work_graphs("sess").is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("finished graph stops its driver");
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
 async fn waiting_graph_reuses_released_capacity_before_another_wave_finishes() {
     for fast_fails in [false, true] {
         // Arrange

@@ -282,14 +282,16 @@ impl App {
     }
 
     /// Cancels the pending restart and reopens the gate on new work, waking
-    /// session workers so queued prompts start. Returns whether one was
-    /// pending.
+    /// session workers so queued prompts start and looking at every session
+    /// again, so automatic turns and reviews the hold deferred start.
+    /// Returns whether one was pending.
     pub(crate) fn cancel_pending_restart(&mut self) -> bool {
         if self.restart_pending.take().is_none() {
             return false;
         }
         self.services.release_new_work();
         self.sessions.wake_session_workers();
+        self.look_at_every_session();
         self.mark_dirty();
 
         true

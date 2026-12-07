@@ -1248,6 +1248,45 @@ async fn live_graph_holds_automatic_review_until_it_finishes() {
 }
 
 #[tokio::test]
+async fn a_waiting_restart_defers_automatic_review_until_it_is_cancelled() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    let session_id = SessionId::from("sess");
+    app.start_pending_restart("v9.0.0".to_string(), app::restart::RunningWork::default());
+
+    // Act
+    app.apply_app_events(AppEvent::AgentResponseReceived {
+        session_id: session_id.clone(),
+        turn_applied_state: TurnAppliedState {
+            follow_up_tasks: Vec::new(),
+            questions: Vec::new(),
+        },
+    })
+    .await;
+    let was_deferred = app.deferred_auto_review_session_ids.contains(&session_id)
+        && app.pending_session_diff_requests.is_empty();
+    app.cancel_pending_restart();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while app.pending_session_diff_requests.is_empty() {
+            let event = app
+                .next_app_event()
+                .await
+                .expect("cancelling the restart should emit a session update");
+            app.apply_app_events(event).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for the deferred review");
+
+    // Assert
+    assert!(was_deferred);
+    assert!(app.deferred_auto_review_session_ids.is_empty());
+    assert_eq!(app.pending_session_diff_requests.len(), 1);
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
 async fn graph_settling_its_node_holds_automatic_review_until_it_finishes() {
     // Arrange: the node's run is terminal before settlement stores its
     // response, as when a session turn ends inside a graph.

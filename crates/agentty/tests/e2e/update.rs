@@ -14,6 +14,9 @@ type E2eResult = Result<(), Box<dyn std::error::Error>>;
 /// Answer of every call to the held Claude stub.
 const HELD_TURN_ANSWER: &str = "Held turn finished";
 
+/// First prompt of a new session sent while a restart waits.
+const HELD_FIRST_PROMPT: &str = "Start while the restart waits";
+
 /// Mirrors the private app-task E2E interval override.
 const VERSION_CHECK_INTERVAL_MS_ENV_VAR: &str = "AGENTTY_TEST_VERSION_CHECK_INTERVAL_MS";
 
@@ -165,9 +168,10 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{H
 }
 
 /// Verify that `R` while a turn runs offers to restart once it ends, that
-/// the status bar then says what the restart waits for, and that Agentty
-/// restarts by itself, as the idle restart does, once the scripted turn
-/// ends.
+/// the status bar then says what the restart waits for, that a new
+/// session's first prompt is refused and stays in the composer meanwhile,
+/// and that Agentty restarts by itself, as the idle restart does, once the
+/// scripted turn ends.
 #[tokio::test]
 async fn test_restart_once_the_running_turn_ends() -> E2eResult {
     // Arrange
@@ -205,6 +209,17 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                     .press_key("y")
                     .wait_for_text("Restart into v999.0.0 waits for", 5000)
                     .capture_labeled("pending", "The status bar shows the pending restart")
+                    .press_key("a")
+                    .press_key("Enter")
+                    .step(common::wait_for_prompt_composer())
+                    .write_text(HELD_FIRST_PROMPT)
+                    .wait_for_text(HELD_FIRST_PROMPT, 3000)
+                    .press_key("Enter")
+                    .wait_for_text("Agentty restarts into", 5000)
+                    .capture_labeled(
+                        "held_prompt",
+                        "A first prompt refused while the restart waits stays in the composer",
+                    )
                     .compose(&turn.release())
                     .wait_for_text("Updating to v999.0.0...", 20000)
                     .capture_labeled("restarted", "Agentty restarted once the turn ended")
@@ -218,6 +233,8 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                     for (label, text) in [
                         ("offer", "Still running: the turn in"),
                         ("pending", "Restart into v999.0.0 waits for the turn in"),
+                        ("held_prompt", HELD_FIRST_PROMPT),
+                        ("held_prompt", "Tab: focus | Enter: send"),
                     ] {
                         let capture = report
                             .captures

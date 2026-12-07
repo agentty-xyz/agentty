@@ -188,6 +188,9 @@ impl GraphResources {
 /// No automatic retry, acceptance, task completion, or restart replay occurs.
 /// A call drains currently reachable nodes; blocked gates remain persisted.
 pub struct GraphExecutor {
+    /// Says whether the host holds new admissions; see
+    /// [`Self::with_admission_hold`].
+    admission_hold: Option<AdmissionHold>,
     capacity_wake: Arc<Notify>,
     /// Nodes the Env resolver refused a new Env during the current scan,
     /// such as for disk space; they hold no place in the writer queue.
@@ -272,6 +275,7 @@ impl GraphExecutor {
         runner: Arc<dyn GraphNodeRunner>,
     ) -> Self {
         Self {
+            admission_hold: None,
             capacity_wake: Arc::default(),
             env_refused: Arc::default(),
             environment_wake: Arc::default(),
@@ -298,6 +302,29 @@ impl GraphExecutor {
         self.wave_limit = Some(limit);
 
         self
+    }
+
+    /// Asks `is_held` before each scan whether the host holds new
+    /// admissions, such as while it waits for running work to end before a
+    /// restart. A held scan admits nothing and leaves the writer queue, while
+    /// nodes admitted earlier run on and settle; a call then ends as soon as
+    /// none of them runs. Once the hold ends, the host asks for a scan through
+    /// [`Self::rescan`] or calls again.
+    #[must_use]
+    pub fn with_admission_hold(
+        mut self,
+        is_held: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.admission_hold = Some(Arc::new(is_held));
+
+        self
+    }
+
+    /// Returns whether the host holds new admissions now.
+    fn admissions_held(&self) -> bool {
+        self.admission_hold
+            .as_ref()
+            .is_some_and(|is_held| is_held())
     }
 
     /// Dispatches ready branches concurrently and scans again whenever one of
@@ -380,14 +407,20 @@ impl GraphExecutor {
                 // Settlements and rescan requests from here on start the
                 // next scan.
                 settlements.borrow_and_update();
-                let scan = self
-                    .scan(
+                let scan = if self.admissions_held() {
+                    // A held scan admits nothing and no longer follows the
+                    // pool's wakeup.
+                    self.leave_writer_queue();
+                    Ok(false)
+                } else {
+                    self.scan(
                         (graph_id, revision),
                         environments,
                         session_permissions,
                         (&mut work, &mut receipts, &failing),
                     )
-                    .await;
+                    .await
+                };
                 match scan {
                     // Nothing it admitted still runs, nothing more could
                     // start, and nothing settled or asked for a rescan during
@@ -950,6 +983,9 @@ enum GraphNodeAdmission {
 
 /// Executions an executor admitted and has not finished settling.
 type UnsettledExecutions = Arc<Mutex<Vec<GraphExecutionRef>>>;
+
+/// Host predicate saying whether new admissions are held.
+type AdmissionHold = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Lists one admitted execution as unsettled until its node task ends,
 /// including on panic or cancellation.

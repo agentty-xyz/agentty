@@ -585,6 +585,71 @@ async fn wave_limit_settles_each_wave_before_admitting_more_ready_nodes() {
 }
 
 #[tokio::test]
+async fn an_admission_hold_starts_no_more_nodes_while_admitted_ones_settle() {
+    // Arrange: the hold starts while the first wave's node runs.
+    let mut graph = graph();
+    let mut second = graph.nodes[0].clone();
+    second.id = "second".into();
+    graph.nodes.push(second);
+    let mut repository = MockGraphDispatchRepository::new();
+    repository.expect_graph().return_const(Ok(graph.clone()));
+    let claims = Arc::new(Mutex::new(Vec::new()));
+    let observed = claims.clone();
+    repository
+        .expect_claim()
+        .returning(move |_, _, node_id, _, _| {
+            observed.lock().expect("claims").push(node_id.to_string());
+            let mut admitted = dispatch();
+            admitted.node.id = node_id.into();
+            admitted.record.node_id = node_id.into();
+
+            Ok(GraphAdmission::Claimed(Box::new(admitted)))
+        });
+    repository.expect_finish().once().return_const(Ok(()));
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let holds = held.clone();
+    let mut runner = MockGraphNodeRunner::new();
+    runner.expect_supports().return_const(true);
+    runner.expect_run().once().returning(move |_| {
+        holds.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        Ok("response".into())
+    });
+    let is_held = held.clone();
+    let executor = GraphExecutor::new(
+        Arc::new(repository),
+        Arc::new(GraphResources::new(
+            NonZeroUsize::new(2).expect("capacity"),
+            HashMap::new(),
+        )),
+        Arc::new(runner),
+    )
+    .with_wave_limit(NonZeroUsize::MIN)
+    .with_admission_hold(move || is_held.load(std::sync::atomic::Ordering::SeqCst));
+
+    // Act
+    let receipts = executor
+        .run_ready(
+            "graph",
+            graph.revision,
+            &environments(),
+            PermissionMode::ReadOnly,
+        )
+        .await
+        .expect("held pass");
+
+    // Assert: the admitted node settled, and the held scan claimed nothing.
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|receipt| receipt.node_id.as_str())
+            .collect::<Vec<_>>(),
+        ["reader"]
+    );
+    assert_eq!(*claims.lock().expect("claims"), ["reader"]);
+}
+
+#[tokio::test]
 async fn panicked_node_settles_failure_before_releasing_resource_leases() {
     for settlement_fails in [false, true] {
         // Arrange
