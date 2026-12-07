@@ -417,32 +417,17 @@ fn running_work_is_described_by_turn_titles_and_counts() {
         agent_runs: 2,
         install: Some("v9.1.0".to_string()),
         operations: 3,
-        queued_prompts: 2,
         syncs: 1,
         turns: vec!["Fix login".to_string(), "Add tests".to_string()],
-    };
-    let one_queued = RunningWork {
-        queued_prompts: 1,
-        ..RunningWork::default()
     };
 
     // Act
     let single_text = single.describe();
     let several_text = several.describe();
 
-    // Assert: queued prompts do not run, and the restart drops them.
+    // Assert
     assert!(!single.is_idle());
     assert!(RunningWork::default().is_idle());
-    assert!(one_queued.is_idle());
-    assert_eq!(single.dropped_prompts(), None);
-    assert_eq!(
-        one_queued.dropped_prompts().as_deref(),
-        Some("the restart drops 1 queued prompt")
-    );
-    assert_eq!(
-        several.dropped_prompts().as_deref(),
-        Some("the restart drops 2 queued prompts")
-    );
     assert_eq!(
         single_text,
         "the turn in \"Fix login\", 1 session operation"
@@ -467,30 +452,9 @@ fn pending_notice_says_what_the_restart_waits_for() {
     let ended = PendingRestart::new("v9.0.0".to_string(), RunningWork::default());
     let mut unchecked = ended.clone();
     unchecked.wait = PendingWait::Unchecked("database is closed".to_string());
-    let queued = PendingRestart::new(
-        "v9.0.0".to_string(),
-        RunningWork {
-            agent_runs: 1,
-            queued_prompts: 2,
-            ..RunningWork::default()
-        },
-    );
-    let ended_with_queued = PendingRestart::new(
-        "v9.0.0".to_string(),
-        RunningWork {
-            queued_prompts: 1,
-            ..RunningWork::default()
-        },
-    );
 
     // Act
-    let notices = [
-        running.notice(),
-        ended.notice(),
-        unchecked.notice(),
-        queued.notice(),
-        ended_with_queued.notice(),
-    ];
+    let notices = [running.notice(), ended.notice(), unchecked.notice()];
 
     // Assert
     assert_eq!(
@@ -500,10 +464,6 @@ fn pending_notice_says_what_the_restart_waits_for() {
             "Restart into v9.0.0 waits for running work to end — new turns wait; R cancels",
             "Restart into v9.0.0 waits for a check of running work, which failed: database is \
              closed — new turns wait; R cancels",
-            "Restart into v9.0.0 waits for 1 background run — new turns wait, and the restart \
-             drops 2 queued prompts; R cancels",
-            "Restart into v9.0.0 waits for running work to end — new turns wait, and the restart \
-             drops 1 queued prompt; R cancels",
         ]
     );
 }
@@ -748,6 +708,46 @@ async fn a_message_sent_while_a_restart_waits_stays_queued_until_it_is_cancelled
     );
     assert!(!app.reply(&session_id, "A host reply").await);
     assert!(app.cancel_pending_restart());
+}
+
+#[tokio::test]
+async fn a_prompt_queued_while_a_restart_waits_is_stored_before_the_restart() {
+    // A reply to a review-ready session, and a follow-up to a running turn.
+    for (status, plan) in [
+        (Status::Review, MessagePlan::Resume),
+        (Status::InProgress, MessagePlan::Queue),
+    ] {
+        // Arrange
+        let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+        let session_id = first_session_id(&app);
+        crate::test_support::set_session_status_for_test(&mut app, &session_id, status);
+        app.start_pending_restart("v9.0.0".to_string(), RunningWork::default());
+
+        // Act: the runtime waits for background work after a confirmed
+        // restart, before it starts the new version.
+        let accepted = app
+            .execute_message_plan(
+                &SessionId::from(session_id.as_str()),
+                TurnPrompt::from_text("Carry me over".to_string()),
+                plan,
+            )
+            .await
+            .expect("queued");
+        assert!(app.request_restart());
+        app.wait_for_background_cleanup_tasks().await;
+
+        // Assert
+        assert!(accepted);
+        let stored = app
+            .services
+            .db()
+            .pending_inputs()
+            .load_queued_messages(&session_id)
+            .await
+            .expect("stored queue");
+        assert_eq!(stored.len(), 1, "{status:?}");
+        assert!(stored[0].contains("Carry me over"), "{status:?}");
+    }
 }
 
 #[tokio::test]

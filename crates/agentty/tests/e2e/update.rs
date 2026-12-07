@@ -175,8 +175,9 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{H
 /// Verify that `R` while a turn runs offers to restart once it ends, that
 /// the status bar then says what the restart waits for, that a new
 /// session's first prompt is refused and stays in the composer meanwhile,
-/// and that Agentty restarts by itself, as the idle restart does, once the
-/// scripted turn ends.
+/// that Agentty restarts by itself, as the idle restart does, once the
+/// scripted turn ends, and that the refused prompt is the session's draft
+/// in the new version.
 #[tokio::test]
 async fn test_restart_once_the_running_turn_ends() -> E2eResult {
     // Arrange
@@ -228,18 +229,40 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                     .compose(&turn.release())
                     .wait_for_text("Updating to v999.0.0...", 20000)
                     .capture_labeled("restarted", "Agentty restarted once the turn ended")
+                    // The draft session lists last; moving past the end
+                    // keeps it selected.
+                    .wait_for_text("No title", 5000)
+                    .wait_for_stable_frame(300, 3000)
+                    .press_key("j")
+                    .wait_for_stable_frame(300, 3000)
+                    .press_key("j")
+                    .wait_for_stable_frame(300, 3000)
+                    .press_key("Enter")
+                    .wait_for_text("Enter: send", 5000)
+                    .wait_for_text(HELD_FIRST_PROMPT, 5000)
+                    .capture_labeled(
+                        "restored",
+                        "The refused first prompt carried over as the session's draft",
+                    )
             },
             |frame, report| {
                 Box::pin(async move {
                     let full = Region::full(frame.cols(), frame.rows());
-                    // The restarted process checks for updates again.
-                    assertion::assert_text_in_region(frame, "Updating to v999.0.0...", &full);
-                    assertion::assert_not_visible(frame, "waits for");
+                    assertion::assert_text_in_region(frame, HELD_FIRST_PROMPT, &full);
+                    let restarted = report
+                        .captures
+                        .iter()
+                        .find(|capture| capture.label == "restarted")
+                        .expect("missing restarted capture");
+                    let restarted = common::frame_from_capture(restarted);
+                    assertion::assert_not_visible(&restarted, "waits for");
                     for (label, text) in [
                         ("offer", "Still running: the turn in"),
                         ("pending", "Restart into v999.0.0 waits for the turn in"),
                         ("held_prompt", HELD_FIRST_PROMPT),
                         ("held_prompt", "Tab: focus | Enter: send"),
+                        // The restarted process checks for updates again.
+                        ("restarted", "Updating to v999.0.0..."),
                     ] {
                         let capture = report
                             .captures

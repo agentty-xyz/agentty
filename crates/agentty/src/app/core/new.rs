@@ -157,9 +157,10 @@ impl App {
             sync::SyncHandle::unstarted(event_tx.clone(), services.db().clone(), sync_context);
         let update_gate =
             Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
-        let remote_control = Self::remote_control(&clients, &repositories);
         let app = Self {
+            // Both borrow `clients` before its fields move into the struct.
             platform: Self::platform(&clients, services.sync_access_slot()),
+            remote_control: Self::remote_control(&clients, &repositories),
             mode: crate::presentation::app_mode::AppMode::List,
             project_catalog: Box::new(crate::app::project_catalog::ProjectCatalog::new(
                 clients.project_discovery_client,
@@ -188,7 +189,6 @@ impl App {
             sessions: sessions.into(),
             question_progress: std::collections::HashMap::new(),
             question_reconcile_reload_attempted: None,
-            remote_control,
             restart_cancel_notice: None,
             restart_pending: None,
             update_gate,
@@ -224,7 +224,7 @@ impl App {
             graph_questions: GraphQuestionState::default(),
             tmux_client: clients.tmux_client,
         };
-        Ok(app.complete_startup(recoverable, sync_task, sweep).await)
+        Ok(Box::pin(app.complete_startup(recoverable, sync_task, sweep)).await)
     }
 
     /// Splits the loaded startup project context into the project manager and

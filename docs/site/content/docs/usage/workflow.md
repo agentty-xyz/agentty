@@ -1595,16 +1595,17 @@ continues, but nothing new starts:
 - Queued prompts, graph nodes not yet started, even in a running graph, automatic
   orchestrator turns, and automatic focused reviews wait.
 
-The status bar shows what the restart still waits for and how many queued prompts it
-drops: queued prompts do not carry over to the new process, so cancel the restart to
-send them, or send them again after it. When the last work ends, Agentty checks again
-that the installed binary reports the new version and restarts as above; if it no longer
-does, it cancels the restart and says why. Sessions waiting for your answer do not hold
-it up. Press `R` again in a list tab to cancel the waiting restart; work that waited
-then starts. Automatic reviews that waited start after the restart too. An `npx` run
-cannot restart in place: quit and run the `npx` command again. When the restart cannot
-start the new binary, Agentty exits with the reason, and starting it again runs the
-installed version.
+Queued prompts and the prompts kept in a composer carry over to the new version: queued
+prompts come back held until your next message to their session, as described in
+[Active Turns and the Message Queue](@/docs/usage/workflow.md#active-turns-and-the-message-queue),
+and a kept prompt reopens as the session's draft. The status bar shows what the restart
+still waits for. When the last work ends, Agentty checks again that the installed binary
+reports the new version and restarts as above; if it no longer does, it cancels the
+restart and says why. Sessions waiting for your answer do not hold it up. Press `R`
+again in a list tab to cancel the waiting restart; work that waited then starts.
+Automatic reviews that waited start after the restart too. An `npx` run cannot restart
+in place: quit and run the `npx` command again. When the restart cannot start the new
+binary, Agentty exits with the reason, and starting it again runs the installed version.
 
 ## Data Location
 

@@ -96,20 +96,15 @@ pub(crate) async fn poll(app: &mut App, now: Instant) -> EventResult {
 }
 
 /// Opens the confirmation to restart into `version` once `running` ends,
-/// saying that the restart drops queued prompts and how many are queued.
+/// saying that queued prompts carry over to the new version.
 fn open_when_idle(app: &mut App, running: &RunningWork, version: &str) {
-    let queued = match running.queued_prompts {
-        0 => String::new(),
-        1 => " 1 prompt is queued now.".to_string(),
-        count => format!(" {count} prompts are queued now."),
-    };
     app.mode = confirmation(
         ConfirmationIntent::RestartWhenIdle,
         "Restart When Idle",
         format!(
             "Still running: {}. Restart into {version} once this work ends? Until then, nothing \
-             new starts and follow-ups wait in their queue, which the restart drops.{queued} \
-             Press R again to cancel.",
+             new starts and follow-ups wait in their queue; queued prompts carry over to the new \
+             version. Press R again to cancel.",
             running.describe()
         ),
     );

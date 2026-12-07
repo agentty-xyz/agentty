@@ -725,12 +725,14 @@ running or review-ready sessions instead of starting turns and refuses other rep
 and graph drivers start no new dispatch pass, while a running pass admits no more nodes
 through the executor's admission hold, checked before each node it scans. Automatic
 orchestrator turns are not claimed and automatic focused reviews stay deferred. Commands
-already admitted keep running. Queued messages live in memory, so the restart drops
-them. The runtime loop re-checks readiness about once a second; once no work runs, it
-probes the installed binary's version again and then takes the idle restart path above.
-Cancelling releases the hold, wakes the session workers and graph drivers, and emits an
-update for every loaded session and every deferred automatic review so deferred
-automatic turns and reviews start.
+already admitted keep running. A message queued under the hold goes through the same
+queue store as any other, and a refused first prompt stays in its composer, so the
+cleanup wait before the restart writes both, and the new version restores them as a held
+queue and a saved draft. The runtime loop re-checks readiness about once a second; once
+no work runs, it probes the installed binary's version again and then takes the idle
+restart path above. Cancelling releases the hold, wakes the session workers and graph
+drivers, and emits an update for every loaded session and every deferred automatic
+review so deferred automatic turns and reviews start.
 
 ## Execution Traces
 
