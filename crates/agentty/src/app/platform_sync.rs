@@ -48,8 +48,8 @@ use crate::infra::db::{
     PlatformTaskState, SessionPreparationState,
 };
 use crate::infra::platform::{
-    AccessToken, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart, SyncTask, SyncTaskLink,
-    SyncTaskRef, SyncWork,
+    AccessToken, ClaimId, PlatformClient, PlatformError, SyncError, SyncHolder, SyncStart,
+    SyncTask, SyncTaskLink, SyncTaskRef, SyncWork,
 };
 
 /// Shown while the start request runs.
@@ -437,15 +437,21 @@ impl App {
             .unwrap_or_default();
         for task in settled {
             let (task_ref, claim_id) = claim_parts(task.claim);
-            let summary = (task.status != Status::Canceled.to_string())
-                .then(|| finish_summary(task.title.as_deref()));
+            let criteria_met = (task.acceptance_criteria_count > 0).then(|| {
+                (1..=u64::try_from(task.acceptance_criteria_count).unwrap_or(u64::MAX)).collect()
+            });
+            let finish = (task.status != Status::Canceled.to_string()).then(|| FinishSettlement {
+                criteria_met,
+                result_url: task.review_request_url,
+                summary: finish_summary(task.title.as_deref()),
+            });
             send_settlement(
                 &access,
                 self.services.event_sender(),
                 task.session_id,
                 task_ref,
                 claim_id,
-                summary.map(|summary| (summary, task.review_request_url)),
+                finish,
             );
         }
     }
@@ -1074,25 +1080,66 @@ pub(crate) fn human_input_required_notice(message: Option<&str>, task: &SyncTask
     }
 }
 
-/// Sends the finish of a held task with `summary` and its review request,
-/// or its release without one, in the background.
+/// Parameters for settling a held Sync task as finished.
+struct FinishSettlement {
+    /// Acceptance criterion numbers confirmed met, or `None` when omitted.
+    criteria_met: Option<Vec<u64>>,
+    /// Review request URL attached as the finished result, if any.
+    result_url: Option<String>,
+    /// Concise completion summary.
+    summary: String,
+}
+
+/// Sends the finish of a held task with `finish` details, or its release
+/// without one, in the background. When `finish` carries `criteria_met` and
+/// Sync rejects it with `422` (`Rejected`), retries once without
+/// `criteria_met` so finished sessions never stay stranded.
 fn send_settlement(
     access: &SyncAccess,
     event_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     session_id: String,
     task_ref: SyncTaskRef,
     claim_id: ClaimId,
-    summary: Option<(String, Option<String>)>,
+    finish: Option<FinishSettlement>,
 ) {
     let client = Arc::clone(&access.client);
     let ticket = access.ticket;
     let token = access.token.clone();
     spawn::spawn_detached(async move {
-        let result = match summary {
-            Some((summary, result_url)) => {
-                client
-                    .finish_sync_task(&token, &task_ref, &claim_id, &summary, result_url)
-                    .await
+        let result = match finish {
+            Some(finish) => {
+                let first = client
+                    .finish_sync_task(
+                        &token,
+                        &task_ref,
+                        &claim_id,
+                        &finish.summary,
+                        finish.result_url.clone(),
+                        finish.criteria_met.clone(),
+                    )
+                    .await;
+                if finish.criteria_met.is_some()
+                    && matches!(
+                        first,
+                        Err(SyncError::Failed(PlatformError::Rejected {
+                            status: 422,
+                            ..
+                        }))
+                    )
+                {
+                    client
+                        .finish_sync_task(
+                            &token,
+                            &task_ref,
+                            &claim_id,
+                            &finish.summary,
+                            finish.result_url,
+                            None,
+                        )
+                        .await
+                } else {
+                    first
+                }
             }
             None => client.release_sync_task(&token, &task_ref, &claim_id).await,
         };

@@ -532,6 +532,7 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
         settled,
         [
             SettledPlatformTask {
+                acceptance_criteria_count: 0,
                 claim: claim.clone(),
                 review_request_url: None,
                 session_id: "canceled".to_string(),
@@ -539,6 +540,7 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
                 title: None,
             },
             SettledPlatformTask {
+                acceptance_criteria_count: 0,
                 claim: claim.clone(),
                 review_request_url: None,
                 session_id: "done".to_string(),
@@ -546,6 +548,7 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
                 title: None,
             },
             SettledPlatformTask {
+                acceptance_criteria_count: 0,
                 claim,
                 review_request_url: Some(
                     "https://github.com/agentty-xyz/agentty/pull/7".to_string()
@@ -561,6 +564,66 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
     assert_eq!(settled_again, Vec::new());
     assert_eq!(after_other_sign_out.as_deref(), Some("clm_secret"));
     assert_eq!(after_sign_out, None);
+}
+
+#[tokio::test]
+async fn settled_sessions_surface_cached_acceptance_criteria_count_and_ignore_malformed_context() {
+    // Arrange
+    let (database, _) = database_with_sessions(&[
+        ("malformed", "Merged"),
+        ("no_context", "Merged"),
+        ("with_criteria", "Merged"),
+    ])
+    .await;
+    let tasks = database.platform_tasks();
+    let context = TaskContext {
+        acceptance_criteria: vec!["Tests pass".to_string(), "Docs updated".to_string()],
+        brief: "Fix reconnect".to_string(),
+        depends_on: Vec::new(),
+        human_input: None,
+        links: Vec::new(),
+    };
+    for (session_id, task_context) in [
+        ("malformed", None),
+        ("no_context", None),
+        ("with_criteria", Some(&context)),
+    ] {
+        begin(&database, session_id).await;
+        tasks
+            .hold_platform_task(
+                session_id,
+                PlatformTaskName {
+                    task_context,
+                    ..task_twelve()
+                },
+                "clm_secret",
+            )
+            .await
+            .expect("task should be held");
+    }
+    sqlx::query(
+        "UPDATE session_platform_task SET task_context_json = '{not-json' WHERE session_id = \
+         'malformed'",
+    )
+    .execute(database.pool())
+    .await
+    .expect("malformed context should update");
+
+    // Act
+    let settled = tasks
+        .take_settled_platform_tasks(PLATFORM_URL)
+        .await
+        .expect("settled tasks should be taken");
+
+    // Assert
+    let counts = settled
+        .iter()
+        .map(|item| (item.session_id.as_str(), item.acceptance_criteria_count))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        counts,
+        vec![("malformed", 0), ("no_context", 0), ("with_criteria", 2)]
+    );
 }
 
 /// Returns the claim the `review` session holds.
