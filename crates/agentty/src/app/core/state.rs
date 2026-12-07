@@ -974,9 +974,13 @@ impl App {
             .update_session_focused_review(session_id, None, None, None)
             .await?;
 
+        let was_available =
+            self.sessions.state().session_worktree_available(session_id) == Some(true);
         self.sessions
             .start_session(&self.services, session_id, prompt)
             .await?;
+        self.report_platform_task_branch_if_newly_ready(session_id, was_available)
+            .await;
         self.forget_platform_task_prompt(session_id).await;
         self.clear_review_output_for_new_turn(session_id);
         self.clear_diff_comment_progress(session_id);
@@ -1071,9 +1075,13 @@ impl App {
             .update_session_focused_review(session_id, None, None, None)
             .await?;
 
+        let was_available =
+            self.sessions.state().session_worktree_available(session_id) == Some(true);
         self.sessions
             .start_staged_session(&self.services, session_id)
             .await?;
+        self.report_platform_task_branch_if_newly_ready(session_id, was_available)
+            .await;
         self.clear_review_output_for_new_turn(session_id);
         self.clear_diff_comment_progress(session_id);
 

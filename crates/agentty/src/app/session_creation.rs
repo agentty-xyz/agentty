@@ -217,8 +217,11 @@ impl App {
         };
         if let Some(session_id) = &pending.session_id {
             self.refresh_workspace_preparation(session_id).await;
-            if result.is_ok() && self.sessions.session_for_id(session_id).is_some() {
-                self.dispatch_prepared_prompt(session_id).await;
+            if result.is_ok() {
+                self.report_platform_task_branch(session_id).await;
+                if self.sessions.session_for_id(session_id).is_some() {
+                    self.dispatch_prepared_prompt(session_id).await;
+                }
             }
         }
         if let Some(response_tx) = pending.response_tx {
@@ -466,9 +469,13 @@ impl App {
             if self.platform_task_holds_start(session_id, &prompt).await {
                 return Ok(());
             }
+            let was_available =
+                self.sessions.state().session_worktree_available(session_id) == Some(true);
             self.sessions
                 .start_session(&self.services, session_id, prompt)
                 .await?;
+            self.report_platform_task_branch_if_newly_ready(session_id, was_available)
+                .await;
         } else if matches!(status, Status::Review | Status::Watching) {
             if !self
                 .sessions

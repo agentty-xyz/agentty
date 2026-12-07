@@ -11,7 +11,7 @@ use crate::infra::platform::{
     AccessToken, ClaimId, HttpPlatformClient, PlatformClient, PlatformError, SyncError, SyncHolder,
     SyncHumanInputGate, SyncMcpGrant, SyncMcpToken, SyncProject, SyncProjects, SyncQueue,
     SyncQueueBlockedItem, SyncQueueInProgressItem, SyncQueueMilestone, SyncQueueOwnerItem,
-    SyncQueueReadyItem, SyncStart, SyncTask, SyncTaskField, SyncTaskRef, SyncWork,
+    SyncQueueReadyItem, SyncStart, SyncTask, SyncTaskField, SyncTaskLink, SyncTaskRef, SyncWork,
     SyncWorkInProgress,
 };
 
@@ -1600,6 +1600,202 @@ async fn mint_sync_mcp_token_rejects_bad_project_invalid_responses_and_errors() 
             .await;
         assert_eq!(
             client.mint_sync_mcp_token(&token(), "agentty").await,
+            Err(expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn edits_task_links_sends_valid_payloads_and_ignores_empty() {
+    // Arrange
+    let server = MockServer::start().await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+    let claim = ClaimId::new(CLAIM.to_string());
+
+    // Act & Assert: empty updates perform no HTTP request.
+    client
+        .edit_sync_task_links(&token(), &task_ref(), &claim, &[], &[])
+        .await
+        .expect("empty links should succeed");
+
+    // Act & Assert: combined add (labeled + unlabeled) and remove request.
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/tasks/12/links"))
+        .and(header("authorization", format!("Bearer {TOKEN}")))
+        .and(body_json(json!({
+            "claim_id": CLAIM,
+            "add": [
+                { "label": "branch", "target": "wt/fix-relay" },
+                { "target": "https://example.com/spec" },
+                { "label": "pr", "target": "https://github.com/agentty-xyz/agentty/pull/1" }
+            ],
+            "remove": ["wt/old"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "task": {
+                "number": 12,
+                "project": "agentty",
+                "title": "Fix",
+                "milestone": { "number": 1, "title": "M1", "goal": "" }
+            }
+        })))
+        .mount(&server)
+        .await;
+    let links = vec![
+        SyncTaskLink::branch("wt/fix-relay"),
+        SyncTaskLink {
+            label: None,
+            target: "https://example.com/spec".to_string(),
+        },
+        SyncTaskLink::pull_request("https://github.com/agentty-xyz/agentty/pull/1"),
+    ];
+    client
+        .edit_sync_task_links(
+            &token(),
+            &task_ref(),
+            &claim,
+            &links,
+            &["wt/old".to_string()],
+        )
+        .await
+        .expect("combined link edit should succeed");
+
+    // Act & Assert: add-only omits `remove`.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/tasks/12/links"))
+        .and(body_json(json!({
+            "claim_id": CLAIM,
+            "add": [{ "label": "branch", "target": "wt/fix-relay" }]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "task": {} })))
+        .mount(&server)
+        .await;
+    client
+        .edit_sync_task_links(
+            &token(),
+            &task_ref(),
+            &claim,
+            &[SyncTaskLink::branch("wt/fix-relay")],
+            &[],
+        )
+        .await
+        .expect("add-only link edit should succeed");
+
+    // Act & Assert: remove-only omits `add`.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/tasks/12/links"))
+        .and(body_json(json!({
+            "claim_id": CLAIM,
+            "remove": ["wt/old"]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "task": {} })))
+        .mount(&server)
+        .await;
+    client
+        .edit_sync_task_links(&token(), &task_ref(), &claim, &[], &["wt/old".to_string()])
+        .await
+        .expect("remove-only link edit should succeed");
+}
+
+#[tokio::test]
+async fn rejects_invalid_task_links_locally_and_maps_error_answers() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+    let claim = ClaimId::new(CLAIM.to_string());
+    let too_many_add = (1..=6)
+        .map(|index| SyncTaskLink::branch(format!("wt/branch-{index}")))
+        .collect::<Vec<_>>();
+    let too_many_remove = (1..=6)
+        .map(|index| format!("wt/branch-{index}"))
+        .collect::<Vec<_>>();
+
+    // Act & Assert: contract violations are rejected locally before network
+    // I/O.
+    for result in [
+        client
+            .edit_sync_task_links(&token(), &task_ref(), &claim, &too_many_add, &[])
+            .await,
+        client
+            .edit_sync_task_links(&token(), &task_ref(), &claim, &[], &too_many_remove)
+            .await,
+        client
+            .edit_sync_task_links(
+                &token(),
+                &task_ref(),
+                &claim,
+                &[SyncTaskLink::branch("   ")],
+                &[],
+            )
+            .await,
+        client
+            .edit_sync_task_links(&token(), &task_ref(), &claim, &[], &[String::new()])
+            .await,
+        client
+            .edit_sync_task_links(
+                &token(),
+                &SyncTaskRef {
+                    number: 12,
+                    project: "a/b".to_string(),
+                },
+                &claim,
+                &[SyncTaskLink::branch("wt/a")],
+                &[],
+            )
+            .await,
+    ] {
+        assert_eq!(
+            result,
+            Err(SyncError::Failed(PlatformError::InvalidRequest))
+        );
+    }
+    server.verify().await;
+
+    // Act & Assert: HTTP errors map to SyncError variants.
+    for (status, body, expected) in [
+        (409, json!({ "error": "claim_lost" }), SyncError::ClaimLost),
+        (
+            409,
+            json!({ "error": "task_closed" }),
+            SyncError::TaskClosed,
+        ),
+        (
+            403,
+            json!({ "error": "sync_disabled" }),
+            SyncError::SyncDisabled,
+        ),
+        (
+            422,
+            json!({ "error": "invalid_request", "message": "Invalid link target" }),
+            SyncError::Failed(PlatformError::Rejected {
+                message: Some("Invalid link target".to_string()),
+                status: 422,
+            }),
+        ),
+    ] {
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/projects/agentty/tasks/12/links"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            client
+                .edit_sync_task_links(
+                    &token(),
+                    &task_ref(),
+                    &claim,
+                    &[SyncTaskLink::branch("wt/fix-relay")],
+                    &[],
+                )
+                .await,
             Err(expected)
         );
     }

@@ -22,7 +22,7 @@ use crate::infra::browser::MockBrowserClient;
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, MockPlatformClient, PlatformAccount,
     PlatformClient, PlatformError, RegisteredInstance, RemoteControlService, SignIn, SyncError,
-    SyncProjects, SyncStart, SyncTaskRef, SyncWork,
+    SyncProjects, SyncStart, SyncTaskLink, SyncTaskRef, SyncWork,
 };
 use crate::infra::remote_control::{MockRemoteControlLauncher, RemoteControlServer};
 use crate::infra::terminal_clipboard::MockTerminalClipboard;
@@ -1230,6 +1230,17 @@ impl PlatformClient for RacingPlatform {
         _claim_id: &ClaimId,
         _summary: &str,
         _result_url: Option<String>,
+    ) -> Result<(), SyncError> {
+        Err(SyncError::SyncDisabled)
+    }
+
+    async fn edit_sync_task_links(
+        &self,
+        _token: &AccessToken,
+        _task: &SyncTaskRef,
+        _claim_id: &ClaimId,
+        _add: &[SyncTaskLink],
+        _remove: &[String],
     ) -> Result<(), SyncError> {
         Err(SyncError::SyncDisabled)
     }
