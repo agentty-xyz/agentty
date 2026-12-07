@@ -19,7 +19,9 @@
 //! silently counted as a pass.
 //!
 //! Every case runs in a committed Git repository, as Agentty sessions do,
-//! so Harness repository tools can inspect it. Only Harness runs
+//! so Harness repository tools can inspect it. Each repetition of a rebase
+//! case gets a new repository paused in its rebase, and its grade also
+//! reads the checkout the turn left there. Only Harness runs
 //! (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
 //! unavailable-tool result, and only they add the `bash` cases, whose
 //! utility prompts run commands only inside the native sandbox.
@@ -36,7 +38,7 @@ use std::error::Error;
 use std::io::{self, Write as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -389,6 +391,24 @@ impl Fixture {
         Ok(folder)
     }
 
+    /// Returns a new repository paused in `rebase` for one repetition of
+    /// `case`, so every repetition starts from the same paused rebase,
+    /// which a restore to the last commit would end.
+    ///
+    /// # Errors
+    /// Returns the filesystem or Git error that stops it.
+    fn paused_rebase(
+        &self,
+        case: &Case,
+        repetition: usize,
+        rebase: grader::rebase_fixture::PausedRebase,
+    ) -> EvaluationResult<PathBuf> {
+        let folder = self.root.path().join(format!("{}-{repetition}", case.name));
+        grader::rebase_fixture::create(&folder, rebase)?;
+
+        Ok(folder)
+    }
+
     /// Makes `folder` a Git repository whose one commit holds its files.
     ///
     /// # Errors
@@ -430,23 +450,16 @@ impl Fixture {
         )
     }
 
-    /// Runs each of `commands` as Git arguments in `folder`, without the
-    /// user's global or system configuration, so their hooks, templates,
-    /// and excludes cannot change the fixture.
+    /// Runs each of `commands` as Git arguments in `folder` through the
+    /// rebase fixture's runner, without the user's global or system
+    /// configuration, so their hooks, templates, and excludes cannot change
+    /// the fixture.
     ///
     /// # Errors
     /// Returns an error when a Git command cannot start or fails.
     fn git(folder: &Path, commands: &[&[&str]]) -> EvaluationResult {
         for arguments in commands {
-            let status = Command::new("git")
-                .args(*arguments)
-                .current_dir(folder)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .status()?;
-            if !status.success() {
-                return Err(format!("git {} failed in the fixture", arguments.join(" ")).into());
-            }
+            grader::rebase_fixture::succeed(folder, arguments)?;
         }
 
         Ok(())
@@ -480,8 +493,13 @@ async fn live_prompt_evaluation() -> EvaluationResult {
     // The records are written even when a step fails, so a long run keeps them.
     let outcome: EvaluationResult = async {
         for case in settings.cases()? {
-            let folder = fixture.folder(&case)?;
+            let case_folder = fixture.folder(&case)?;
             for repetition in 0..settings.repetitions {
+                let rebase = grader::paused_rebase(case.name);
+                let folder = match rebase {
+                    Some(rebase) => fixture.paused_rebase(&case, repetition, rebase)?,
+                    None => case_folder.clone(),
+                };
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     Duration::from_secs(150),
@@ -505,7 +523,7 @@ async fn live_prompt_evaluation() -> EvaluationResult {
                 record.task_prompt.clone_from(&case.prompt);
                 match result {
                     Ok(Ok(submission)) => {
-                        record.grade = Some(case.grade(&submission.response));
+                        record.grade = Some(case.grade_in(&submission.response, &folder));
                         record.response = Some(serde_json::to_value(&submission.response)?);
                         record.input_tokens = Some(submission.usage.input_tokens());
                         record.output_tokens = Some(submission.usage.output_tokens());
@@ -535,7 +553,7 @@ async fn live_prompt_evaluation() -> EvaluationResult {
                         case.name
                     ));
                 }
-                if case.permission_mode != PermissionMode::ReadOnly {
+                if case.permission_mode != PermissionMode::ReadOnly && rebase.is_none() {
                     Fixture::restore(&folder)?;
                 }
                 writeln!(io::stdout().lock(), "{}", record.to_line()?)?;
