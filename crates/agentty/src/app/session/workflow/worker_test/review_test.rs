@@ -1417,6 +1417,53 @@ async fn review_continuation_merges_targets_without_duplicates_and_rejects_missi
     assert_eq!(metadata.review_comment_thread_ids, vec!["thread-42"]);
 }
 
+/// Pins the exact continuation that `continuation_prompt` in
+/// `tests/prompt_evaluation_grader.rs` copies onto a resumed turn's prompt,
+/// so a change here fails until that copy follows it.
+#[tokio::test]
+async fn review_continuation_appends_the_prompt_evaluation_copy() {
+    // Arrange
+    let (context, db, _, _directory) =
+        queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Review).await;
+    db.reviews()
+        .update_session_review_request("sess1", Some(linked_github_review_request()))
+        .await
+        .expect("link review");
+    let mut metadata = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: false,
+        generated_turn: Some(GeneratedTurnLabels::review_comments(1)),
+        is_user_message: false,
+        forwards_prompt: false,
+        orchestrator: None,
+        review_comment_thread_ids: vec!["thread-42".to_string()],
+        session_agent: context.session_agent,
+    };
+    SessionWorkerService::prepare_review_comment_turn(
+        &context,
+        &mut metadata,
+        &mut TurnPrompt::from_text("Review".to_string()),
+    )
+    .await
+    .expect("initial turn");
+    let mut prompt = TurnPrompt::from_text("Review".to_string());
+
+    // Act
+    SessionWorkerService::prepare_review_comment_turn(&context, &mut metadata, &mut prompt)
+        .await
+        .expect("resumed turn");
+
+    // Assert
+    assert_eq!(
+        prompt.text,
+        format!(
+            "Review\n\n{}",
+            include_str!("../../../template/review_comment_continuation_prompt.md")
+                .replace("{{ thread_ids }}", "[\"thread-42\"]")
+        )
+    );
+}
+
 #[tokio::test]
 async fn review_target_persistence_failure_finishes_the_turn_with_a_visible_error() {
     // Arrange

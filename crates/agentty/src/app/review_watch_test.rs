@@ -218,6 +218,33 @@ fn failed_checks_prompt_fences_forge_data_and_names_the_forge_cli() {
     assert!(!prompt.text.contains("{{"), "{}", prompt.text);
 }
 
+/// Pins the exact failed-checks prompt that `failed_checks_prompt` in
+/// `tests/prompt_evaluation_grader.rs` copies, so a change here fails until
+/// that copy follows it.
+#[test]
+fn failed_checks_prompt_matches_the_prompt_evaluation_copy() {
+    // Arrange
+    let linked = review_request(ForgeKind::GitHub, ReviewRequestState::Open);
+    let failed_checks = [failed_check("lint", Some("https://ci.example/lint"))];
+    let fenced_failed_checks = "```text\nReview request: \
+                                https://github.com/agentty-xyz/agentty/pull/42\nCommit: \
+                                abc123\n\nCheck: lint\nOutcome: Failure\nDetails: \
+                                https://ci.example/lint\n```";
+
+    // Act
+    let prompt = build_fix_failed_checks_prompt(&linked, "abc123", &failed_checks);
+
+    // Assert
+    assert_eq!(
+        prompt.text,
+        include_str!("template/fix_failed_checks_prompt.md")
+            .trim_end()
+            .replace("{{ review_request_name }}", "pull request")
+            .replace("{{ forge_cli }}", "gh")
+            .replace("{{ fenced_failed_checks }}", fenced_failed_checks)
+    );
+}
+
 #[test]
 fn address_review_prompt_appends_failed_checks_after_the_review_comments() {
     // Arrange
@@ -260,6 +287,24 @@ fn address_review_prompt_appends_failed_checks_after_the_review_comments() {
         combined.text
     );
     assert!(!combined.text.contains("{{"), "{}", combined.text);
+    // `address_review_prompt` in `tests/prompt_evaluation_grader.rs` copies
+    // this join, so a change here fails until that copy follows it.
+    assert_eq!(
+        combined.text,
+        format!(
+            "{}\n\n{}",
+            comments_only.text,
+            include_str!("template/review_comment_failed_checks_prompt.md")
+                .trim_end()
+                .replace("{{ review_request_name }}", "pull request")
+                .replace("{{ forge_cli }}", "gh")
+                .replace(
+                    "{{ fenced_failed_checks }}",
+                    "```text\nReview request: https://github.com/agentty-xyz/agentty/pull/42\nCommit: \
+                     abc123\n\nCheck: lint\nOutcome: Failure\nDetails: https://ci.example/lint\n```"
+                )
+        )
+    );
 }
 
 #[test]

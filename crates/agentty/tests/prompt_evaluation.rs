@@ -20,10 +20,12 @@
 //!
 //! Every case runs in a committed Git repository, as Agentty sessions do,
 //! so Harness repository tools can inspect it. Each repetition of a rebase
-//! case gets a new repository paused in its rebase, and its grade also
-//! reads the checkout the turn left there. A guide case runs in a repository
-//! of its own that holds only the contributor guide it asks about. Only Harness
-//! runs (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
+//! case gets a new repository paused in its rebase, and each repetition of
+//! a failed-check, review-comment, or apply-review case a new session
+//! worktree; their grade also reads the checkout the turn left there. A
+//! guide case runs in a repository of its own that holds only the
+//! contributor guide it asks about. Only Harness runs
+//! (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
 //! unavailable-tool result, and only they add the `bash` cases, whose
 //! utility prompts run commands only inside the native sandbox, and the
 //! Harness cases of `support/harness_cases.rs`, which run as turns of a new
@@ -439,6 +441,19 @@ impl Fixture {
         Ok(folder)
     }
 
+    /// Returns a new session worktree for one repetition of `case`, so
+    /// every repetition starts from the same failing checks, which a restore
+    /// would not give back after a turn committed.
+    ///
+    /// # Errors
+    /// Returns the filesystem or Git error that stops it.
+    fn session_worktree(&self, case: &Case, repetition: usize) -> EvaluationResult<PathBuf> {
+        let folder = self.root.path().join(format!("{}-{repetition}", case.name));
+        grader::check_fixture::create(&folder)?;
+
+        Ok(folder)
+    }
+
     /// Makes `folder` a Git repository whose one commit holds its files.
     ///
     /// # Errors
@@ -565,10 +580,12 @@ async fn live_prompt_evaluation() -> EvaluationResult {
     let outcome: EvaluationResult = async {
         for case in settings.cases()? {
             let case_folder = fixture.folder(&case)?;
+            let rebase = grader::paused_rebase(case.name);
+            let worktree_case = grader::check_workspace(case.name).is_some();
             for repetition in 0..settings.repetitions {
-                let rebase = grader::paused_rebase(case.name);
                 let folder = match rebase {
                     Some(rebase) => fixture.paused_rebase(&case, repetition, rebase)?,
+                    None if worktree_case => fixture.session_worktree(&case, repetition)?,
                     None => case_folder.clone(),
                 };
                 let started = Instant::now();
@@ -618,7 +635,10 @@ async fn live_prompt_evaluation() -> EvaluationResult {
                         case.name
                     ));
                 }
-                if case.permission_mode != PermissionMode::ReadOnly && rebase.is_none() {
+                if case.permission_mode != PermissionMode::ReadOnly
+                    && rebase.is_none()
+                    && !worktree_case
+                {
                     Fixture::restore(&folder)?;
                 }
                 writeln!(io::stdout().lock(), "{}", record.to_line()?)?;
