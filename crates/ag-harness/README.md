@@ -9,7 +9,7 @@ A Rust library for running LLM agents inside your own application.
 - **Conversations you own.** Sessions live in SQLite (or memory) and resume in any
   process.
 - **Many providers.** OpenAI, ChatGPT plans, Claude, Kimi, Qwen, DeepSeek, Z.ai GLM,
-  Muse, and any OpenAI-compatible server such as Ollama.
+  MiniMax, Muse, and any OpenAI-compatible server such as Ollama.
 
 ## Install
 
@@ -112,6 +112,7 @@ fn claude() -> Result<ModelClient, Box<dyn std::error::Error>> {
 | Qwen               | `Qwen`             | `DASHSCOPE_API_KEY`                         |
 | DeepSeek           | `DeepSeek`         | `DEEPSEEK_API_KEY`                          |
 | Z.ai GLM           | `Zai`              | `ZAI_API_KEY`                               |
+| MiniMax            | `MiniMax`          | `MINIMAX_API_KEY`                           |
 | Muse               | `Muse`             | `MODEL_API_KEY`                             |
 | Ollama, vLLM, etc. | `OpenAiCompatible` | None; defaults to a local Ollama server     |
 
@@ -237,7 +238,7 @@ All features are on by default. With `default-features = false` you keep only th
 | `otel`                | OpenTelemetry metrics and traces                            |
 | `providers-openai`    | OpenAI and ChatGPT plan clients                             |
 | `providers-compat`    | Kimi, Qwen, DeepSeek, Z.ai, Muse, and OpenAI-compatible     |
-| `providers-anthropic` | Claude clients                                              |
+| `providers-anthropic` | Claude and MiniMax clients                                  |
 
 ## Learn more
 

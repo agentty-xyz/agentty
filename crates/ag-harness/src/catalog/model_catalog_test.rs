@@ -717,6 +717,58 @@ fn environment_ranks_zai_candidates_after_every_other_provider() {
     }
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn environment_ranks_minimax_last_among_cheap_candidates() {
+    // Arrange
+    let alone = lookup(&[("MINIMAX_API_KEY", "minimax-key")]);
+    let others = [
+        ("ANTHROPIC_API_KEY", "claude-key"),
+        ("DEEPSEEK_API_KEY", "deepseek-key"),
+        ("KIMI_API_KEY", "kimi-key"),
+        ("MODEL_API_KEY", "muse-key"),
+        ("OPENAI_API_KEY", "openai-key"),
+        ("ZAI_API_KEY", "zai-key"),
+    ];
+    let mut with_minimax = others.to_vec();
+    with_minimax.push(("MINIMAX_API_KEY", "minimax-key"));
+    let roles = [Role::SMART, Role::CHEAP, Role::FAST, Role::VISION];
+
+    // Act
+    let only = ModelCatalog::from_environment_with(alone).expect("valid environment");
+    let before = ModelCatalog::from_environment_with(lookup(&others)).expect("valid environment");
+    let after =
+        ModelCatalog::from_environment_with(lookup(&with_minimax)).expect("valid environment");
+
+    // Assert
+    assert_eq!(spec_ids(&only), ["minimax/MiniMax-M3.1-Flash"]);
+    assert_eq!(
+        ids(only.candidates(&Role::CHEAP)),
+        ["minimax/MiniMax-M3.1-Flash"]
+    );
+    for role in [Role::SMART, Role::FAST, Role::VISION] {
+        assert_eq!(ids(only.candidates(&role)), Vec::<&str>::new(), "{role}");
+    }
+    let cheap = ids(after.candidates(&Role::CHEAP));
+    assert_eq!(cheap.last(), Some(&"minimax/MiniMax-M3.1-Flash"));
+    assert_eq!(cheap[cheap.len() - 2], "zai/glm-5.3-flash");
+    // Adding the key changes no role's default.
+    for role in roles {
+        let resolved = |catalog: &ModelCatalog| {
+            catalog
+                .resolve(&ModelSelector::Role(role.clone()))
+                .expect("default model")
+                .id()
+                .clone()
+        };
+        assert_eq!(resolved(&after), resolved(&before), "{role}");
+    }
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
 fn environment_skips_a_provider_whose_required_base_url_is_absent() {

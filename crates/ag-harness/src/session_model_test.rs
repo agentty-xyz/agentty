@@ -368,6 +368,43 @@ fn anthropic_thinking_replays_signed_between_claude_models_and_as_notes_elsewher
     );
 }
 
+#[test]
+fn minimax_thinking_replays_signed_only_between_minimax_models() {
+    // Arrange
+    let signed = r#"[{"type":"thinking","thinking":"Check a.txt first.","signature":"sig"},{"type":"text"}]"#;
+    let turn = |provider: &str, model: &str| {
+        turn_from(
+            provider,
+            model,
+            vec![ModelMessage::AssistantReasoning {
+                content: "{}".to_string(),
+                reasoning_content: signed.to_string(),
+            }],
+        )
+    };
+    let note = vec![
+        ModelMessage::Assistant(format!("{SUMMARY}{}", quoted("Check a.txt first."))),
+        ModelMessage::Assistant("{}".to_string()),
+    ];
+
+    // Act
+    let recorded = turn("minimax", "MiniMax-M3.1-Flash");
+    let claude_turn = turn("anthropic", "claude-opus-5-5");
+    let native = project_turn(&recorded, &target("minimax", "MiniMax-M3.1-Flash", false));
+    let to_claude = project_turn(&recorded, &target("anthropic", "claude-opus-5-5", false));
+    let from_claude = project_turn(
+        &claude_turn,
+        &target("minimax", "MiniMax-M3.1-Flash", false),
+    );
+
+    // Assert
+    assert!(matches!(native, Cow::Borrowed(turn) if *turn == recorded));
+    // Both speak Anthropic Messages, but neither accepts the other's
+    // signatures, so each sees the other's thinking as a note.
+    assert_eq!(to_claude.messages, note);
+    assert_eq!(from_claude.messages, note);
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
 fn reasoning_replays_natively_only_within_one_reasoning_family() {

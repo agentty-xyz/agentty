@@ -12,7 +12,9 @@ use ag_router::chatgpt::ChatGptCredentials;
 use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
-use super::{anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible, qwen, zai};
+use super::{
+    anthropic, chatgpt, deepseek, kimi, minimax, muse, openai, openai_compatible, qwen, zai,
+};
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
 
@@ -40,6 +42,8 @@ pub enum ModelProvider {
     DeepSeek,
     /// Moonshot AI's Kimi API.
     Kimi,
+    /// `MiniMax`'s Anthropic-compatible Messages API.
+    MiniMax,
     /// Meta's Model API for Muse models.
     Muse,
     /// `OpenAI`'s Responses API, serving the GPT models Codex runs.
@@ -54,12 +58,13 @@ pub enum ModelProvider {
 }
 
 impl ModelProvider {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Muse,
         Self::Kimi,
         Self::Qwen,
         Self::DeepSeek,
         Self::Zai,
+        Self::MiniMax,
         Self::OpenAi,
         Self::ChatGpt,
         Self::Anthropic,
@@ -78,6 +83,7 @@ impl ModelProvider {
             Self::ChatGpt => "chatgpt",
             Self::DeepSeek => "deepseek",
             Self::Kimi => "kimi",
+            Self::MiniMax => "minimax",
             Self::Muse => "muse",
             Self::OpenAi => "openai",
             Self::OpenAiCompatible => "openai-compatible",
@@ -110,6 +116,7 @@ impl ModelProvider {
             ],
             Self::DeepSeek => &[deepseek::DEEPSEEK_V4_PRO, deepseek::DEEPSEEK_FLASH],
             Self::Kimi => &[kimi::KIMI_K3_1_PRO, kimi::KIMI_K3, kimi::KIMI_K2_6],
+            Self::MiniMax => &[minimax::MINIMAX_M3_1_FLASH],
             Self::Muse => &[muse::MUSE_SPARK_1_3, muse::MUSE_SPARK_1_3_CONTRIBUTOR],
             Self::OpenAi => &[
                 openai::GPT_6_2_SOL,
@@ -151,6 +158,7 @@ impl ModelProvider {
             Self::Anthropic
             | Self::DeepSeek
             | Self::Kimi
+            | Self::MiniMax
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
@@ -185,6 +193,7 @@ impl ModelProvider {
             | Self::ChatGpt
             | Self::DeepSeek
             | Self::Kimi
+            | Self::MiniMax
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
@@ -261,6 +270,7 @@ impl ModelProvider {
             Self::ChatGpt => chatgpt::CHATGPT_AUTH_FILE_ENV,
             Self::DeepSeek => deepseek::DEEPSEEK_API_KEY_ENV,
             Self::Kimi => kimi::KIMI_API_KEY_ENV,
+            Self::MiniMax => minimax::MINIMAX_API_KEY_ENV,
             Self::Muse => muse::MODEL_API_KEY_ENV,
             Self::OpenAi => openai::OPENAI_API_KEY_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_API_KEY_ENV,
@@ -283,12 +293,13 @@ impl ModelProvider {
     }
 
     /// Returns whether this build includes the provider's client family:
-    /// `providers-anthropic` for [`Self::Anthropic`], `providers-openai` for
+    /// `providers-anthropic` for the Anthropic Messages providers,
+    /// [`Self::Anthropic`] and [`Self::MiniMax`], `providers-openai` for
     /// [`Self::OpenAi`] and [`Self::ChatGpt`], and `providers-compat` for
     /// the Chat Completions providers.
     pub const fn is_enabled(self) -> bool {
         match self {
-            Self::Anthropic => cfg!(feature = "providers-anthropic"),
+            Self::Anthropic | Self::MiniMax => cfg!(feature = "providers-anthropic"),
             Self::ChatGpt | Self::OpenAi => cfg!(feature = "providers-openai"),
             Self::DeepSeek
             | Self::Kimi
@@ -313,13 +324,16 @@ impl ModelProvider {
     /// `https://api.anthropic.com/v1`, except `DeepSeek`'s, whose API has
     /// none (`https://api.deepseek.com`). `ANTHROPIC_BASE_URL` may also name
     /// the API origin, as Anthropic's SDKs read it, such as
-    /// `https://api.anthropic.com`; configuration then appends `/v1`.
+    /// `https://api.anthropic.com`, and `MINIMAX_BASE_URL` the
+    /// Anthropic-compatible root `MiniMax` documents for those SDKs,
+    /// `https://api.minimax.io/anthropic`; configuration then appends `/v1`.
     pub const fn base_url_environment(self) -> &'static str {
         match self {
             Self::Anthropic => anthropic::ANTHROPIC_BASE_URL_ENV,
             Self::ChatGpt => chatgpt::CHATGPT_BASE_URL_ENV,
             Self::DeepSeek => deepseek::DEEPSEEK_BASE_URL_ENV,
             Self::Kimi => kimi::KIMI_BASE_URL_ENV,
+            Self::MiniMax => minimax::MINIMAX_BASE_URL_ENV,
             Self::Muse => muse::MODEL_API_BASE_URL_ENV,
             Self::OpenAi => openai::OPENAI_BASE_URL_ENV,
             Self::OpenAiCompatible => openai_compatible::OPENAI_COMPATIBLE_BASE_URL_ENV,
@@ -329,11 +343,11 @@ impl ModelProvider {
     }
 
     /// Returns `base_url` read from the environment in its versioned form:
-    /// an Anthropic origin without the `/v1` version path gains it, and
-    /// every other value is kept as given.
+    /// an Anthropic Messages root without the `/v1` version path gains it,
+    /// and every other value is kept as given.
     fn versioned(self, base_url: String) -> String {
         let trimmed = base_url.trim_end_matches('/');
-        if self != Self::Anthropic || trimmed.ends_with("/v1") {
+        if !matches!(self, Self::Anthropic | Self::MiniMax) || trimmed.ends_with("/v1") {
             return base_url;
         }
 
@@ -344,7 +358,8 @@ impl ModelProvider {
     /// override: `https://api.anthropic.com/v1` for [`Self::Anthropic`],
     /// `https://api.deepseek.com` for [`Self::DeepSeek`], Moonshot AI's
     /// international `https://api.moonshot.ai/v1` for
-    /// [`Self::Kimi`], Z.ai's international `https://api.z.ai/api/paas/v4`
+    /// [`Self::Kimi`], `https://api.minimax.io/anthropic/v1` for
+    /// [`Self::MiniMax`], Z.ai's international `https://api.z.ai/api/paas/v4`
     /// for [`Self::Zai`], and Ollama's local endpoint for
     /// [`Self::OpenAiCompatible`]. [`Self::Qwen`] has none, since Model
     /// Studio serves each region from its own endpoint.
@@ -354,6 +369,7 @@ impl ModelProvider {
             Self::ChatGpt => Some(chatgpt::DEFAULT_BASE_URL),
             Self::DeepSeek => Some(deepseek::DEFAULT_BASE_URL),
             Self::Kimi => Some(kimi::DEFAULT_BASE_URL),
+            Self::MiniMax => Some(minimax::DEFAULT_BASE_URL),
             Self::Muse => Some(muse::DEFAULT_BASE_URL),
             Self::OpenAi => Some(openai::DEFAULT_BASE_URL),
             Self::OpenAiCompatible => Some(openai_compatible::DEFAULT_BASE_URL),
@@ -371,9 +387,9 @@ impl ModelProvider {
     /// 18% (Muse) margin. [`Self::Anthropic`] and [`Self::OpenAi`] declare
     /// the documented window and output limit of each cataloged model, and
     /// [`Self::Qwen`] of its flash models, weighed by the default estimator
-    /// under a 50% margin, and `None` for other models. [`Self::DeepSeek`]
-    /// and [`Self::Zai`] declare the same for each cataloged model: neither
-    /// has an estimator fitted to benchmark data yet.
+    /// under a 50% margin, and `None` for other models. [`Self::DeepSeek`],
+    /// [`Self::MiniMax`], and [`Self::Zai`] declare the same for each
+    /// cataloged model: none has an estimator fitted to benchmark data yet.
     /// [`Self::OpenAiCompatible`] serves
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
@@ -396,6 +412,7 @@ impl ModelProvider {
             Self::ChatGpt => Ok(chatgpt::profile(model)),
             Self::DeepSeek => Ok(deepseek::profile(model)),
             Self::Kimi => Ok(kimi::profile(model)),
+            Self::MiniMax => Ok(minimax::profile(model)),
             Self::Muse => Ok(muse::profile(model)),
             Self::OpenAi => Ok(openai::profile(model)),
             Self::OpenAiCompatible => {
@@ -457,6 +474,7 @@ impl ModelProvider {
             | Self::ChatGpt
             | Self::DeepSeek
             | Self::Kimi
+            | Self::MiniMax
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
@@ -485,6 +503,7 @@ impl ModelProvider {
             | Self::ChatGpt
             | Self::DeepSeek
             | Self::Kimi
+            | Self::MiniMax
             | Self::Muse
             | Self::OpenAi
             | Self::Qwen
@@ -528,6 +547,12 @@ impl ModelProvider {
             }),
             #[cfg(feature = "providers-compat")]
             Self::Kimi => ModelClient::kimi(kimi::KimiConfig {
+                api_key: api_key.unwrap_or_default(),
+                base_url,
+                model,
+            }),
+            #[cfg(feature = "providers-anthropic")]
+            Self::MiniMax => ModelClient::minimax(minimax::MiniMaxConfig {
                 api_key: api_key.unwrap_or_default(),
                 base_url,
                 model,
@@ -594,6 +619,7 @@ impl ModelProvider {
             Self::ChatGpt => (chatgpt::profile(model), chatgpt::max_output_tokens(model)),
             Self::DeepSeek => (deepseek::profile(model), deepseek::max_output_tokens(model)),
             Self::Kimi => (kimi::profile(model), kimi::max_output_tokens(model)),
+            Self::MiniMax => (minimax::profile(model), minimax::max_output_tokens(model)),
             Self::Muse => (muse::profile(model), muse::max_output_tokens(model)),
             Self::OpenAi => (openai::profile(model), openai::max_output_tokens(model)),
             Self::OpenAiCompatible => (None, None),
@@ -950,20 +976,20 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// published on 2026-12-05; `DeepSeek` bills half of them off-peak (outside
 /// 01:00-04:00 and 06:00-10:00 UTC on weekdays), which is not modeled, so
 /// recorded costs are an upper bound. Z.ai GLM prices are as published on
-/// 2026-12-05.
+/// 2026-12-05, and `MiniMax`'s on 2026-12-06.
 ///
 /// Cached input bills at each provider's published cache-hit price.
 /// Claude models carry Anthropic's 5-minute cache-write price, the
 /// breakpoints the Messages requests mark, and `OpenAI` models from GPT-5.6
 /// on their default 30-minute cache-write price; both providers report the
 /// tokens they write. The other models bill cache writes at the input
-/// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, and Z.ai,
-/// whose cache storage is free for a limited time, charge no separate
-/// write, and the 5-minute write of Kimi K3 and Kimi K3.1 Pro costs its
-/// input price. Qwen applies its implicit cache's 20% rate to `qwen-plus`
-/// and `qwen3.7-flash`, but publishes no cache-hit price for `qwen3.8-max`
-/// and `qwen3.8-flash`, whose cached input therefore falls back to the
-/// input price.
+/// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, Z.ai, whose
+/// cache storage is free for a limited time, and `MiniMax`'s automatic cache
+/// charge no separate write, and the 5-minute write of Kimi K3 and Kimi
+/// K3.1 Pro costs its input price. Qwen applies its implicit cache's 20%
+/// rate to `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit
+/// price for `qwen3.8-max` and `qwen3.8-flash`, whose cached input
+/// therefore falls back to the input price.
 ///
 /// Claude Haiku 5.5 also carries its prices for a prompt over 100,000
 /// tokens, and the GPT-6.2 models theirs for a prompt over 272,000 tokens;
@@ -1087,6 +1113,12 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         model: zai::GLM_5_3_FLASH,
         pricing: Some(Pricing::built_in_cached(150_000, 500_000, 30_000, None)),
         provider: ModelProvider::Zai,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: minimax::MINIMAX_M3_1_FLASH,
+        pricing: Some(Pricing::built_in_cached(150_000, 600_000, 15_000, None)),
+        provider: ModelProvider::MiniMax,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {

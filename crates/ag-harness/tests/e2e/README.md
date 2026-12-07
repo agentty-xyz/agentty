@@ -48,6 +48,31 @@ AG_LIVE_PROVIDERS=zai AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
 ```
 
+## MiniMax
+
+`MINIMAX_BASE_URL` defaults to `https://api.minimax.io/anthropic/v1`, and
+`MINIMAX_MODEL` to `MiniMax-M3.1-Flash`.
+
+```sh
+MINIMAX_API_KEY=... \
+cargo test --locked -p ag-harness --test e2e minimax::test_minimax -- --exact --ignored --nocapture
+```
+
+`minimax::test_minimax_with_effort` sends a low effort, so it checks that MiniMax
+accepts `output_config.effort` and the adaptive `thinking` object, which leaves out
+`display`.
+
+The feature checks run MiniMax only when `AG_LIVE_PROVIDERS` names `minimax`, and print
+a `LIVE ... provider=minimax result=skipped` line when `MINIMAX_API_KEY` is unset.
+`image::test_minimax_flash_images` runs the image checks on the selected model. These
+checks have not run live yet, so the overflow cases rely on the documented 1M window,
+read as 1,000,000 tokens:
+
+```sh
+AG_LIVE_PROVIDERS=minimax AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
+```
+
 ## Kimi
 
 `KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.

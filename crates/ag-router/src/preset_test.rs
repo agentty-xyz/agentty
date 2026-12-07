@@ -10,9 +10,9 @@ use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::preset;
 use crate::provider_spec::{
-    Auth, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec, ReasoningMapping,
-    ReportedCost, SessionHeader, StructuredOutputMode, ThinkingOptions, ThinkingRetention,
-    WireProtocol,
+    Auth, CacheBreakpoints, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec,
+    ReasoningMapping, ReportedCost, SessionHeader, StructuredOutputMode, ThinkingDisplay,
+    ThinkingOptions, ThinkingRetention, WireProtocol,
 };
 
 const BASE_URL: &str = "https://example.com/v1";
@@ -285,6 +285,44 @@ fn zai_sends_documented_efforts_json_object_and_preserved_reasoning() {
     assert_eq!(unknown.reasoning, ReasoningMapping::None);
     assert!(!unknown.replay.reasoning_text);
     assert_eq!(unknown.thinking_retention, ThinkingRetention::ModelDefault);
+}
+
+#[test]
+fn minimax_sends_messages_with_a_bearer_key_native_efforts_and_no_breakpoints() {
+    // Arrange
+    let flash = preset::minimax(BASE_URL, "key", "MiniMax-M3.1-Flash");
+    let unknown = preset::minimax(BASE_URL, "key", "MiniMax-M3");
+    let wire_names = [
+        (ReasoningEffort::Low, "low"),
+        (ReasoningEffort::Medium, "medium"),
+        (ReasoningEffort::High, "high"),
+        (ReasoningEffort::XHigh, "xhigh"),
+        (ReasoningEffort::Max, "max"),
+    ];
+
+    // Act / Assert
+    for spec in [&flash, &unknown] {
+        assert_eq!(spec.id(), "minimax");
+        assert_eq!(spec.display_name, "MiniMax");
+        assert_eq!(spec.protocol, WireProtocol::AnthropicMessages);
+        assert!(matches!(spec.auth, Auth::Bearer(ref key) if key == "key"));
+        assert_eq!(spec.structured_output, StructuredOutputMode::Prompt);
+        // `MiniMax` documents no `output_config.format` and no thinking
+        // `display`, so neither is ever sent.
+        assert_eq!(spec.structured_output_fallback(), None);
+        assert_eq!(spec.thinking_display, ThinkingDisplay::ProviderDefault);
+        assert_eq!(spec.cache_breakpoints, CacheBreakpoints::Unmarked);
+        assert_eq!(spec.overflow_markers, Vec::<String>::new());
+        assert!(!spec.replay.reasoning_text);
+        assert!(spec.validate().is_ok());
+    }
+    for (effort, name) in wire_names {
+        assert_eq!(effort_name(&flash, effort).as_deref(), Some(name));
+    }
+    assert_eq!(flash.model(), Some("MiniMax-M3.1-Flash"));
+    assert!(flash.image_input);
+    assert!(!unknown.image_input);
+    assert_eq!(unknown.reasoning, ReasoningMapping::None);
 }
 
 #[test]

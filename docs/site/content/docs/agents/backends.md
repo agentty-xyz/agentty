@@ -377,6 +377,7 @@ free local model server or a paid hosted provider:
 | ChatGPT plan | Plan | `ag-harness login chatgpt` sign-in   | Optional `CHATGPT_BASE_URL`           |
 | DeepSeek     | Paid | `DEEPSEEK_API_KEY`                   | Optional `DEEPSEEK_BASE_URL`          |
 | Z.ai         | Paid | `ZAI_API_KEY`                        | Optional `ZAI_BASE_URL`               |
+| MiniMax      | Paid | `MINIMAX_API_KEY`                    | Optional `MINIMAX_BASE_URL`           |
 
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
@@ -391,6 +392,11 @@ Z.ai's international `https://api.z.ai/api/paas/v4` by default; set `ZAI_BASE_UR
 use another. Recorded costs assume the international endpoint's prices, so they do not
 match the mainland platform, `https://open.bigmodel.cn/api/paas/v4`, which has its own
 accounts and prices.
+
+`/model` does not list MiniMax models yet either, though Agentty imports and stores a
+MiniMax key the same way. The `ag-harness` library serves `MiniMax-M3.1-Flash` through
+MiniMax's Anthropic-compatible API at `https://api.minimax.io/anthropic/v1` by default;
+set `MINIMAX_BASE_URL` to use another.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only

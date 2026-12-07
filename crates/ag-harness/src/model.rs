@@ -62,14 +62,14 @@ pub use crate::model_registry::{
 };
 #[cfg(feature = "providers-anthropic")]
 use crate::output_bound;
-#[cfg(feature = "providers-anthropic")]
-use crate::provider::AnthropicConfig;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
 use crate::provider::{self};
+#[cfg(feature = "providers-anthropic")]
+use crate::provider::{AnthropicConfig, MiniMaxConfig};
 #[cfg(feature = "providers-openai")]
 use crate::provider::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
@@ -105,7 +105,8 @@ pub trait Model: Send + Sync {
     /// [`crate::Harness::builder`] derives the request budget and estimator
     /// from this profile unless the host sets an explicit budget.
     /// [`ModelClient`] declares the cataloged profile of Claude, `OpenAI`,
-    /// `ChatGPT`, `DeepSeek`, Kimi, Muse, Z.ai GLM, and Qwen flash models;
+    /// `ChatGPT`, `DeepSeek`, Kimi, `MiniMax`, Muse, Z.ai GLM, and Qwen flash
+    /// models;
     /// OpenAI-compatible and
     /// uncataloged
     /// models declare none, so hosts set their budget explicitly.
@@ -337,6 +338,35 @@ impl ModelClient {
         let model = config.model.clone();
 
         Self::routed(ProviderSpec::kimi(config), &model, profile)
+    }
+
+    /// Creates a client backed by `MiniMax`'s Anthropic-compatible Messages
+    /// API, authenticated by an API key. Requests are streamed and carry
+    /// their whole history, with signed thinking replayed unchanged, and the
+    /// output schema is stated in the system prompt.
+    ///
+    /// Like [`Self::anthropic`], a request sent with neither a sized nor a
+    /// generation bound sends, for a cataloged model, its output limit
+    /// capped as a sized bound caps it, and 16,000 for a model this catalog
+    /// does not list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace.
+    #[cfg(feature = "providers-anthropic")]
+    pub fn minimax(config: MiniMaxConfig) -> Result<Self, ModelMetadataError> {
+        let profile = provider::minimax_profile(&config.model);
+        let fallback_max_tokens = provider::minimax_max_output_tokens(&config.model)
+            .map(|limit| output_bound::request_output_bound(Some(limit), None, 0, None));
+        let model = config.model.clone();
+        let spec = ProviderSpec::minimax(config);
+        let spec = match fallback_max_tokens {
+            Some(max_tokens) => spec.with_fallback_max_tokens(max_tokens),
+            None => spec,
+        };
+
+        Self::routed(spec, &model, profile)
     }
 
     /// Creates a client backed by Meta's Model API for Muse models.

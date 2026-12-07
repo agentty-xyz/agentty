@@ -619,3 +619,23 @@ async fn anthropic_preset_serves_claude_with_an_api_key_and_cache_writes() {
     );
     assert!(requests[0].headers.get("authorization").is_none());
 }
+
+#[cfg(feature = "providers-anthropic")]
+#[test]
+fn minimax_preset_keeps_its_own_reasoning_family_apart_from_claude() {
+    // Arrange
+    let spec = ProviderSpec::minimax(super::super::MiniMaxConfig {
+        api_key: "minimax-key".to_string(),
+        base_url: BASE_URL.to_string(),
+        model: "MiniMax-M3.1-Flash".to_string(),
+    });
+
+    // Act
+    let family = spec.reasoning_family().clone();
+
+    // Assert
+    assert_eq!(spec.name(), telemetry::PROVIDER_MINIMAX);
+    assert_ne!(spec.name(), telemetry::PROVIDER_ANTHROPIC);
+    assert_eq!(family, ReasoningFamily::Provider);
+    assert!(spec.validate().is_ok());
+}

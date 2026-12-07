@@ -15,7 +15,9 @@
 //! ```
 //!
 //! [`ModelProvider::Anthropic`] serves Claude models through the streamed
-//! Anthropic Messages API with `ANTHROPIC_API_KEY`.
+//! Anthropic Messages API with `ANTHROPIC_API_KEY`, and
+//! [`ModelProvider::MiniMax`] serves `MiniMax` models through `MiniMax`'s
+//! Anthropic-compatible Messages API with `MINIMAX_API_KEY`.
 //! [`ModelProvider::OpenAi`] serves `OpenAI` models through the stateless,
 //! streamed Responses API with `OPENAI_API_KEY`. [`ModelProvider::ChatGpt`]
 //! serves the same API billed to the user's `ChatGPT` plan, authenticated by
@@ -52,8 +54,9 @@
 //! `providers-openai` for [`ModelProvider::OpenAi`] and
 //! [`ModelProvider::ChatGpt`], including the `ChatGPT` sign-in flow,
 //! `providers-compat` for the Chat Completions providers, and
-//! `providers-anthropic` for [`ModelProvider::Anthropic`] and the Anthropic
-//! preset.
+//! `providers-anthropic` for the Anthropic Messages providers,
+//! [`ModelProvider::Anthropic`] and [`ModelProvider::MiniMax`], and the
+//! Anthropic preset.
 //! [`ModelConfiguration::client_from_environment`] returns
 //! `ModelConfigurationError::ProviderDisabled` for a provider whose family
 //! feature is off.
@@ -85,6 +88,12 @@ mod deepseek;
     feature = "providers-openai"
 ))]
 mod kimi;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+mod minimax;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -196,6 +205,18 @@ pub(crate) use kimi::profile as kimi_profile;
     feature = "providers-openai"
 ))]
 pub use kimi::{KIMI_K2_6, KIMI_K3, KIMI_K3_1_PRO};
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use minimax::MINIMAX_M3_1_FLASH;
+#[cfg(feature = "providers-anthropic")]
+pub use minimax::MiniMaxConfig;
+#[cfg(feature = "providers-anthropic")]
+pub(crate) use minimax::{
+    max_output_tokens as minimax_max_output_tokens, profile as minimax_profile,
+};
 #[cfg(feature = "providers-compat")]
 pub use muse::MuseConfig;
 #[cfg(feature = "providers-compat")]

@@ -429,7 +429,7 @@ fn fixture_response(provider: ModelProvider, model: &str) -> (&'static str, Resp
                     .set_body_raw(format!("data: {completed}\n\n"), "text/event-stream"),
             )
         }
-        ModelProvider::Anthropic => (
+        ModelProvider::Anthropic | ModelProvider::MiniMax => (
             "/messages",
             ResponseTemplate::new(200).set_body_json(json!({
                 "id":"response", "model":model, "stop_reason":"end_turn",

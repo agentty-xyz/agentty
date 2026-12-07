@@ -8,12 +8,13 @@ here when you need the details. The API docs on each type carry the exact signat
 
 One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, Z.ai GLM,
 `OpenAI` (`openai`, through the Responses API, or `chatgpt`, billed to a ChatGPT plan),
-Anthropic Claude (`anthropic`, through the Messages API), and any OpenAI-compatible Chat
-Completions server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM.
-The host supplies provider credentials and chooses the model explicitly as
-`provider/model`. The model component may itself contain `/`. Every request requires a
-named JSON Schema response format. The router returns locally validated JSON or generic
-function calls for the caller to execute.
+Anthropic Claude (`anthropic`, through the Messages API), MiniMax (`minimax`, through
+its Anthropic-compatible Messages API), and any OpenAI-compatible Chat Completions
+server (`openai-compatible`), such as Ollama, llama.cpp, LM Studio, or vLLM. The host
+supplies provider credentials and chooses the model explicitly as `provider/model`. The
+model component may itself contain `/`. Every request requires a named JSON Schema
+response format. The router returns locally validated JSON or generic function calls for
+the caller to execute.
 
 ## Provider specifications
 
@@ -36,17 +37,17 @@ fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unf
 validated locally with `OutputSchema::parse_and_validate`, which first drops leading
 `<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
 only that property. The built-in providers are `preset`s routed as `anthropic`,
-`chatgpt`, `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, `qwen`, and `zai`;
-every preset except `openai_compatible` is tailored to one model and serves only that
-model (`ProviderSpec::for_model`). A router routes `provider/model` to the specification
-for that model, else to the provider's model-independent one, so it can hold one preset
-per model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
-duplicate specifications the router keeps the first in every build;
-`Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
-no request can be sent with, and every request runs it before any network access,
-failing with `ModelError::InvalidProviderConfig` naming the field. Header and query
-values, and credentials or a query in the base URL, are never printed by debug output or
-errors, and requests follow no redirect, so keys never reach another host.
+`chatgpt`, `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`, `qwen`,
+and `zai`; every preset except `openai_compatible` is tailored to one model and serves
+only that model (`ProviderSpec::for_model`). A router routes `provider/model` to the
+specification for that model, else to the provider's model-independent one, so it can
+hold one preset per model; a model no specification serves fails with
+`ModelError::NoProviderSpec`. Of duplicate specifications the router keeps the first in
+every build; `Router::with_override` replaces one. `ProviderSpec::validate` rejects a
+specification no request can be sent with, and every request runs it before any network
+access, failing with `ModelError::InvalidProviderConfig` naming the field. Header and
+query values, and credentials or a query in the base URL, are never printed by debug
+output or errors, and requests follow no redirect, so keys never reach another host.
 
 ## Responses
 
@@ -299,35 +300,53 @@ and the answer is free text that local validation checks: under the native
 `max_tokens`. `with_structured_output(StructuredOutputMode::JsonSchema)` selects the
 native format instead, and each mode is the other's fallback
 (`Router::structured_output_fallback`), which a request picks with
-`GenerationOptions::structured_output`. With `StructuredOutputMode::ForcedTool` the
-answer is a `structured_output` tool whose input is the answer, forced only for a
-specification without a reasoning mapping, since thinking forbids a forced tool. The
-native schema keeps only the JSON Schema keywords Anthropic structured outputs support:
-constraints such as `maxItems`, `minimum`, or `maxLength` move into the field's
-`description`, `oneOf` becomes `anyOf`, every object sets `additionalProperties: false`,
-and `anyOf` or `allOf` shapes the API rejects are merged into accepted ones where that
-is safe, while the response is still validated against the full schema. A reasoning
-effort is sent as `output_config.effort` with summarized adaptive thinking. A response's
-signed `thinking` and `redacted_thinking` blocks are returned as one JSON array in the
-reasoning content of its first call or output, with markers where its text and calls
-went, and replayed verbatim in that order; other reasoning content is omitted. Signed
-thinking survives only history that grows, so `Router::replays_turn_instructions` tells
-callers to replay earlier turns' instructions as first sent. Text, thinking, and
-tool-argument deltas reach a `DeltaObserver`, thinking blocks separated by a blank line,
-and a forced-tool answer streams as text, after any text the model wrote before the
-call, which the completion leaves out of the answer. Unless
-`with_cache_breakpoints(false)` turns it off, the last tool definition, the last
-`system` block, and the last message's last block that is not signed thinking carry a
-`cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an earlier
-prefix reads it from the prompt cache. Usage counts cache reads and writes as input and
-reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an incomplete
-response; one that stopped at the output bound keeps the bounded tail of the last
-content it generated, here and for the other protocols, so a runaway response can be
-diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is a
-context overflow, and an HTTP `529` keeps its status for the caller's overload handling.
-A stream `error` event fails as the HTTP status its type stands for, such as `529` for
-`overloaded_error`, and is retried as the policy retries that status, reported to the
-`RetryObserver`, whether or not content had begun.
+`GenerationOptions::structured_output`. `with_native_structured_output(false)` declares
+an Anthropic-compatible API without `output_config.format`: the prompted mode then has
+no fallback, and a specification or request in JSON Schema mode is rejected. With
+`StructuredOutputMode::ForcedTool` the answer is a `structured_output` tool whose input
+is the answer, forced only for a specification without a reasoning mapping, since
+thinking forbids a forced tool. The native schema keeps only the JSON Schema keywords
+Anthropic structured outputs support: constraints such as `maxItems`, `minimum`, or
+`maxLength` move into the field's `description`, `oneOf` becomes `anyOf`, every object
+sets `additionalProperties: false`, and `anyOf` or `allOf` shapes the API rejects are
+merged into accepted ones where that is safe, while the response is still validated
+against the full schema. A reasoning effort is sent as `output_config.effort` with
+summarized adaptive thinking. A response's signed `thinking` and `redacted_thinking`
+blocks are returned as one JSON array in the reasoning content of its first call or
+output, with markers where its text and calls went, and replayed verbatim in that order;
+other reasoning content is omitted. Signed thinking survives only history that grows, so
+`Router::replays_turn_instructions` tells callers to replay earlier turns' instructions
+as first sent. Text, thinking, and tool-argument deltas reach a `DeltaObserver`,
+thinking blocks separated by a blank line, and a forced-tool answer streams as text,
+after any text the model wrote before the call, which the completion leaves out of the
+answer. Unless `with_cache_breakpoints(false)` turns it off, the last tool definition,
+the last `system` block, and the last message's last block that is not signed thinking
+carry a `cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an
+earlier prefix reads it from the prompt cache. Usage counts cache reads and writes as
+input and reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an
+incomplete response; one that stopped at the output bound keeps the bounded tail of the
+last content it generated, here and for the other protocols, so a runaway response can
+be diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is
+a context overflow, and an HTTP `529` keeps its status for the caller's overload
+handling. A stream `error` event fails as the HTTP status its type stands for, such as
+`529` for `overloaded_error`, and is retried as the policy retries that status, reported
+to the `RetryObserver`, whether or not content had begun.
+
+## MiniMax
+
+`minimax` sends the Anthropic Messages requests above to `{base_url}/messages` with a
+bearer key; MiniMax's base URL is `https://api.minimax.io/anthropic/v1`. MiniMax
+recommends this API over its Chat Completions one, and it carries what the preset needs:
+the schema stated in a `system` block, efforts, images, and signed thinking replayed
+verbatim. MiniMax-M3.1-Flash always thinks and takes `low`, `medium`, `high`, `xhigh`,
+and `max` under their own names as `output_config.effort`. It asks for its `thinking`
+blocks back unchanged, so they replay as Claude's do, and reasoning another provider
+wrote is left out. MiniMax caches prefixes on its own and documents no `cache_control`,
+so requests mark no breakpoints. Of `output_config` it documents only `effort`, so the
+preset turns native structured output off and the schema always stays in the prompt, and
+of adaptive thinking it documents no `display`, so requests leave it out. It documents
+no overflow message, so only the shared markers classify one. A model the preset does
+not know gets no reasoning control or image input.
 
 ## ChatGPT plan
 

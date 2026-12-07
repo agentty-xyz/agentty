@@ -82,7 +82,7 @@
 //!
 //! | Module         | Contents                                                   |
 //! | -------------- | ---------------------------------------------------------- |
-//! | [`provider`]   | Built-in Muse, `DeepSeek`, Kimi, Qwen, and Z.ai clients    |
+//! | [`provider`]   | Built-in model clients, such as Kimi, Qwen, and `MiniMax`  |
 //! | [`catalog`]    | Model specs, roles, capabilities, pricing, and selection   |
 //! | [`budget`]     | Budget ledgers, estimates, and reservations                |
 //! | [`model`]      | The [`Model`] trait, requests, registry, context profiles  |

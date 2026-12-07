@@ -26,6 +26,7 @@ fn only_the_compiled_family_is_enabled() {
         (ModelProvider::Qwen, has_compat),
         (ModelProvider::DeepSeek, has_compat),
         (ModelProvider::Zai, has_compat),
+        (ModelProvider::MiniMax, has_anthropic),
         (ModelProvider::OpenAi, has_openai),
         (ModelProvider::ChatGpt, has_openai),
         (ModelProvider::Anthropic, has_anthropic),

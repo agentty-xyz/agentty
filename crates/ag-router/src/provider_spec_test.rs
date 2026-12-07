@@ -609,6 +609,58 @@ fn pairs_prompted_output_with_its_fallback() {
 }
 
 #[test]
+fn messages_without_native_output_keep_structured_output_in_the_prompt() {
+    // Arrange
+    let choosing = |mode| GenerationOptions {
+        structured_output: Some(mode),
+        ..GenerationOptions::default()
+    };
+    let prompted_only = anthropic()
+        .with_display_name("Gateway")
+        .with_native_structured_output(false);
+
+    // Act
+    let refused = prompted_only.validate_generation(&choosing(StructuredOutputMode::JsonSchema));
+    let native_spec = prompted_only
+        .clone()
+        .with_structured_output(StructuredOutputMode::JsonSchema)
+        .validate();
+    let chat_spec = chat().with_native_structured_output(false).validate();
+
+    // Assert
+    assert_eq!(prompted_only.structured_output_fallback(), None);
+    assert!(prompted_only.validate().is_ok());
+    assert!(
+        prompted_only
+            .validate_generation(&choosing(StructuredOutputMode::Prompt))
+            .is_ok()
+    );
+    assert!(matches!(
+        refused,
+        Err(ModelError::UnsupportedGeneration { reason })
+            if reason == "Gateway does not offer `json_schema` structured output"
+    ));
+    assert!(
+        native_spec
+            .expect_err("JSON Schema output needs native output")
+            .to_string()
+            .contains("JSON Schema structured output without native structured output")
+    );
+    assert!(
+        chat_spec
+            .expect_err("only Messages can turn native output off")
+            .to_string()
+            .contains("turning native structured output off")
+    );
+    assert_eq!(
+        prompted_only
+            .with_native_structured_output(true)
+            .structured_output_fallback(),
+        Some(StructuredOutputMode::JsonSchema)
+    );
+}
+
+#[test]
 fn lets_a_request_choose_only_the_mode_or_its_fallback() {
     // Arrange
     let choosing = |mode| GenerationOptions {

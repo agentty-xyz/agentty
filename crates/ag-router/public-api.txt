@@ -73,6 +73,7 @@ pub fn ag_router::preset::anthropic(impl core::convert::Into<alloc::string::Stri
 pub fn ag_router::preset::chatgpt(impl core::convert::Into<alloc::string::String>, alloc::rcs::arc::Arc<dyn ag_router::CredentialSource>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::deepseek(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::kimi(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
+pub fn ag_router::preset::minimax(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::muse(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::openai(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::openai_compatible(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> ag_router::ProviderSpec
@@ -699,6 +700,7 @@ pub fn ag_router::ProviderSpec::with_header(self, impl core::convert::Into<alloc
 pub fn ag_router::ProviderSpec::with_image_input(self, bool) -> Self
 pub fn ag_router::ProviderSpec::with_instruction_placement(self, ag_router::InstructionPlacement) -> Self
 pub fn ag_router::ProviderSpec::with_max_tokens_field(self, core::option::Option<ag_router::MaxTokensField>) -> Self
+pub fn ag_router::ProviderSpec::with_native_structured_output(self, bool) -> Self
 pub fn ag_router::ProviderSpec::with_overflow_marker(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_router::ProviderSpec::with_prompt_cache_key(self, bool) -> Self
 pub fn ag_router::ProviderSpec::with_query(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self

@@ -10,8 +10,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
-    ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, muse, openai, openai_compatible,
-    qwen, zai,
+    ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, minimax, muse, openai,
+    openai_compatible, qwen, zai,
 };
 use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
 use crate::chatgpt_sign_in_fixture::save_chatgpt_sign_in;
@@ -36,11 +36,13 @@ fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
 }
 
 /// Providers whose prices tests check on their own: Claude models carry
-/// separate cache prices, and `DeepSeek` and Z.ai have their own tests.
-const SEPARATELY_PRICED: [ModelProvider; 3] = [
+/// separate cache prices, and `DeepSeek`, Z.ai, and `MiniMax` have their own
+/// tests.
+const SEPARATELY_PRICED: [ModelProvider; 4] = [
     ModelProvider::Anthropic,
     ModelProvider::DeepSeek,
     ModelProvider::Zai,
+    ModelProvider::MiniMax,
 ];
 
 fn missing_environment(_: &str) -> Result<String, env::VarError> {
@@ -61,6 +63,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             ModelProvider::Qwen,
             ModelProvider::DeepSeek,
             ModelProvider::Zai,
+            ModelProvider::MiniMax,
             ModelProvider::OpenAi,
             ModelProvider::ChatGpt,
             ModelProvider::Anthropic,
@@ -168,6 +171,7 @@ fn provider_identifiers_round_trip_and_display() {
             "qwen",
             "deepseek",
             "zai",
+            "minimax",
             "openai",
             "chatgpt",
             "anthropic",
@@ -521,6 +525,77 @@ fn declares_zai_models_environment_and_prices() {
 }
 
 #[test]
+fn declares_minimax_limits_capabilities_environment_and_prices() {
+    // Arrange
+    let provider = ModelProvider::MiniMax;
+
+    // Act
+    let flash = provider
+        .model_spec(minimax::MINIMAX_M3_1_FLASH)
+        .expect("MiniMax-M3.1-Flash is cataloged");
+    let declared = provider
+        .declared_profile(minimax::MINIMAX_M3_1_FLASH, missing_environment)
+        .expect("cataloged models read no environment")
+        .expect("MiniMax declares a profile");
+    let pricing = provider
+        .pricing(minimax::MINIMAX_M3_1_FLASH)
+        .expect("MiniMax-M3.1-Flash bills per token");
+
+    // Assert
+    let profile = flash
+        .profile()
+        .expect("MiniMax-M3.1-Flash declares a profile");
+    assert_eq!(profile.context_window_tokens(), 1_000_000);
+    // No estimator is fitted to MiniMax yet.
+    assert_eq!(
+        profile.estimator(),
+        HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt()
+    );
+    assert_eq!(Some(declared), flash.profile());
+    assert_eq!(flash.max_output(), Some(524_288));
+    let capabilities = flash.capabilities();
+    assert!(capabilities.tool_calls() && capabilities.reasoning() && capabilities.image_input());
+    // MiniMax documents no native `output_config.format`, so the schema
+    // stays in the prompt and the model is no summary candidate.
+    assert!(!capabilities.structured_output());
+    // MiniMax charges no separate cache write, so writes bill at the input
+    // price.
+    assert_eq!(
+        [
+            pricing.input_per_mtok_micro_usd(),
+            pricing.output_per_mtok_micro_usd(),
+            pricing.cache_read_per_mtok_micro_usd(),
+            pricing.cache_write_per_mtok_micro_usd(),
+        ],
+        [150_000, 600_000, 15_000, 150_000]
+    );
+    assert_eq!(
+        provider.cost_tier_at(
+            minimax::MINIMAX_M3_1_FLASH,
+            "https://api.minimax.io/anthropic/v1"
+        ),
+        Some(CostTier::Cheap)
+    );
+    assert_eq!(provider.known_models(), &["MiniMax-M3.1-Flash"]);
+    assert_eq!(provider.api_key_environment(), "MINIMAX_API_KEY");
+    assert_eq!(provider.base_url_environment(), "MINIMAX_BASE_URL");
+    assert_eq!(
+        provider.default_base_url(),
+        Some("https://api.minimax.io/anthropic/v1")
+    );
+    assert!(provider.requires_api_key() && !provider.requires_sign_in());
+    assert_eq!(provider.model_spec("MiniMax-M3"), None);
+    assert!(matches!(
+        provider.local_server(missing_environment),
+        Ok(None)
+    ));
+    assert!(matches!(
+        provider.running_profile(missing_environment, 1_000_000),
+        Ok(None)
+    ));
+}
+
+#[test]
 fn declares_a_cost_tier_for_every_cataloged_model() {
     // Arrange
     let cataloged = cataloged_models();
@@ -552,6 +627,7 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
             "qwen3.7-flash",
             "deepseek-flash",
             "glm-5.3-flash",
+            "MiniMax-M3.1-Flash",
             "gpt-6-luna",
             "claude-haiku-5-5"
         ]
@@ -1332,7 +1408,13 @@ fn declared_capabilities_match_each_client_wire_policy() {
                 != Capabilities::NONE
                     .with_image_input(client.validate_input(&image).is_ok())
                     .with_reasoning(capabilities.reasoning())
-                    .with_structured_output(!client.keeps_prefix_across_schemas())
+                    // Native output: a schema that follows the conversation
+                    // and a mode, or fallback, other than the prompt alone.
+                    .with_structured_output(
+                        !client.keeps_prefix_across_schemas()
+                            && (client.structured_output() != Some(StructuredOutputMode::Prompt)
+                                || client.structured_output_fallback().is_some()),
+                    )
                     .with_tool_calls(true)
         })
         .collect::<Vec<_>>();
@@ -1675,6 +1757,7 @@ fn anthropic_base_url_variable_takes_the_origin_or_the_versioned_url() {
     let versioned =
         anthropic_urls.map(|(value, _)| ModelProvider::Anthropic.versioned(value.to_string()));
     let other = ModelProvider::Kimi.versioned("https://kimi.example".to_string());
+    let minimax = ModelProvider::MiniMax.versioned("https://api.minimax.io/anthropic".to_string());
 
     // Assert
     assert_eq!(
@@ -1682,6 +1765,8 @@ fn anthropic_base_url_variable_takes_the_origin_or_the_versioned_url() {
         anthropic_urls.map(|(_, expected)| expected.to_string())
     );
     assert_eq!(other, "https://kimi.example");
+    // MiniMax documents its Anthropic SDK root, which gains the version too.
+    assert_eq!(minimax, "https://api.minimax.io/anthropic/v1");
     assert_eq!(
         ModelProvider::Anthropic.default_base_url(),
         Some(anthropic::DEFAULT_ANTHROPIC_BASE_URL)

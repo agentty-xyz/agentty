@@ -222,6 +222,7 @@ fn stored_model_identity_maps_supported_providers_and_rejects_incomplete_identit
     let qwen = stored_model_identity_parts(Some("alibaba_cloud"), Some("qwen-model"));
     let deepseek = stored_model_identity_parts(Some("deepseek"), Some("deepseek-flash"));
     let zai = stored_model_identity_parts(Some("zai"), Some("glm-5.3"));
+    let minimax = stored_model_identity_parts(Some("minimax"), Some("MiniMax-M3.1-Flash"));
     let local = stored_model_identity_parts(Some("openai_compatible"), Some("qwen3:latest"));
     let openai = stored_model_identity_parts(Some("openai"), Some("gpt-6.1-sol"));
     let chatgpt = stored_model_identity_parts(Some("openai_chatgpt"), Some("gpt-6.1-sol"));
@@ -235,6 +236,9 @@ fn stored_model_identity_maps_supported_providers_and_rejects_incomplete_identit
     assert!(matches!(qwen, Ok((ModelProvider::Qwen, model)) if model == "qwen-model"));
     assert!(matches!(deepseek, Ok((ModelProvider::DeepSeek, model)) if model == "deepseek-flash"));
     assert!(matches!(zai, Ok((ModelProvider::Zai, model)) if model == "glm-5.3"));
+    assert!(
+        matches!(minimax, Ok((ModelProvider::MiniMax, model)) if model == "MiniMax-M3.1-Flash")
+    );
     assert!(
         matches!(local, Ok((ModelProvider::OpenAiCompatible, model)) if model == "qwen3:latest")
     );
