@@ -158,6 +158,7 @@ pub(super) const TEST_INPUT_WIDTH: u16 = 118;
 pub(super) fn new_test_prompt_context() -> PromptContext {
     PromptContext {
         input_mode: PromptInputMode::Text,
+        is_work_held: false,
         reasoning_level: ReasoningLevel::default(),
         response_style: ResponseStyle::default(),
         scroll_offset: None,

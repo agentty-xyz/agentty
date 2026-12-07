@@ -346,7 +346,7 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
     };
 
     render_surface(frame, area, surface_for_mode(mode), &mut shared, resources);
-    render_mode_overlay(frame, area, mode, &shared, resources);
+    render_mode_overlay(frame, area, mode, &shared, resources.frame_time);
     if let AppMode::SessionDocument(panel) = mode {
         render_session_document_overlay(frame, area, sessions, panel, render_cache_store);
     }
@@ -673,41 +673,13 @@ fn render_surface(
     }
 }
 
-/// Returns whether `mode`'s confirmation wraps its whole message: the
-/// waiting restart lists all the running work it waits for.
-fn wraps_confirmation_message(mode: &AppMode) -> bool {
-    matches!(
-        mode,
-        AppMode::Confirmation {
-            confirmation_intent: ConfirmationIntent::RestartWhenIdle,
-            ..
-        }
-    )
-}
-
-/// Paints the dialog of a confirmation `mode`; other modes paint nothing.
-fn render_confirmation_overlay(frame: &mut Frame, area: Rect, mode: &AppMode) {
-    if let AppMode::Confirmation {
-        confirmation_message,
-        confirmation_title,
-        selected_confirmation_index,
-        ..
-    } = mode
-    {
-        ConfirmationOverlay::new(confirmation_title, confirmation_message)
-            .wrap_message(wraps_confirmation_message(mode))
-            .selected_first(*selected_confirmation_index == 0)
-            .render(frame, area);
-    }
-}
-
 /// Paints the overlay portion of modes after their base surface.
 fn render_mode_overlay(
     frame: &mut Frame,
     area: Rect,
     mode: &AppMode,
     shared: &RouteSharedContext<'_>,
-    resources: FrameResources<'_>,
+    frame_time: FrameTime,
 ) {
     match mode {
         // The notes panel draws after this, with the render caches it needs.
@@ -738,7 +710,17 @@ fn render_mode_overlay(
         AppMode::ProjectSwitcher {
             selected_option_index,
         } => render_project_switcher_overlay(frame, area, shared, *selected_option_index),
-        AppMode::Confirmation { .. } => render_confirmation_overlay(frame, area, mode),
+        AppMode::Confirmation {
+            confirmation_intent,
+            confirmation_message,
+            confirmation_title,
+            selected_confirmation_index,
+            ..
+        } => ConfirmationOverlay::new(confirmation_title, confirmation_message)
+            // The waiting restart lists all the running work it waits for.
+            .wrap_message(*confirmation_intent == ConfirmationIntent::RestartWhenIdle)
+            .selected_first(*selected_confirmation_index == 0)
+            .render(frame, area),
         AppMode::SyncBlockedPopup {
             default_branch,
             is_loading,
@@ -754,7 +736,7 @@ fn render_mode_overlay(
             let popup = InfoOverlay::new(title, &popup_message)
                 .is_loading(*is_loading)
                 .loading_label("Sync in progress...");
-            render_information_overlay(frame, area, popup, resources.frame_time);
+            render_information_overlay(frame, area, popup, frame_time);
         }
         AppMode::ViewInfoPopup {
             is_loading,
@@ -766,14 +748,12 @@ fn render_mode_overlay(
             let popup = InfoOverlay::new(title, message)
                 .is_loading(*is_loading)
                 .loading_label(loading_label);
-            render_information_overlay(frame, area, popup, resources.frame_time);
+            render_information_overlay(frame, area, popup, frame_time);
         }
         AppMode::ChatGptSignIn { dialog } => {
-            render_chatgpt_sign_in_overlay(frame, area, dialog, resources.frame_time);
+            render_chatgpt_sign_in_overlay(frame, area, dialog, frame_time);
         }
-        AppMode::ApiKeyInput { dialog } => {
-            render_api_key_overlay(frame, area, dialog, resources.frame_time);
-        }
+        AppMode::ApiKeyInput { dialog } => render_api_key_overlay(frame, area, dialog, frame_time),
         AppMode::Help {
             context: help_context,
             scroll_offset,

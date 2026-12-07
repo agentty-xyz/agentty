@@ -45,6 +45,9 @@ use crate::ui::input_layout::{move_input_cursor_down, move_input_cursor_up};
 /// normal reply path even though the session still records draft origin.
 struct PromptContext {
     input_mode: PromptInputMode,
+    /// Whether a waiting restart holds new work, so a first prompt is
+    /// refused and kept rather than started.
+    is_work_held: bool,
     /// Effective session reasoning level preselected by `/reasoning`.
     reasoning_level: ReasoningLevel,
     /// Session response style preselected by `/style`.
@@ -289,6 +292,7 @@ fn prompt_context(app: &mut App) -> Option<PromptContext> {
 
     Some(PromptContext {
         input_mode: prompt_input_mode(at_mention_state.as_ref(), input, slash_state),
+        is_work_held: app.services.work_hold().is_held(),
         reasoning_level: session.map_or(
             app.settings.default_smart_reasoning_level,
             Session::effective_reasoning_level,
@@ -389,11 +393,7 @@ async fn apply_prompt_effect(app: &mut App, prompt_context: &PromptContext, effe
                     session_mode: prompt_context.session_mode,
                 })
                 .await;
-            if outcome == PromptWorkflowOutcome::ShowSessionListKeepingDraft {
-                exit_to_list_keeping_draft(app);
-            } else {
-                apply_prompt_workflow_outcome(&mut app.mode, outcome, prompt_context.scroll_offset);
-            }
+            apply_prompt_workflow_outcome(&mut app.mode, outcome, prompt_context.scroll_offset);
         }
         PromptEffect::CleanupAttachments(attachments) => {
             app.cleanup_prompt_attachments(attachments).await;
@@ -535,16 +535,7 @@ fn apply_prompt_workflow_outcome(
                 session_id,
             };
         }
-        PromptWorkflowOutcome::ShowSessionList
-        | PromptWorkflowOutcome::ShowSessionListKeepingDraft => *mode = AppMode::List,
-    }
-}
-
-/// Returns to the sessions list keeping the composer, as `q` does, so its
-/// text stays the session's draft.
-fn exit_to_list_keeping_draft(app: &mut App) {
-    if let Some(snapshot) = take_prompt_snapshot(&mut app.mode) {
-        app.save_prompt_progress(snapshot);
+        PromptWorkflowOutcome::ShowSessionList => *mode = AppMode::List,
     }
 }
 
@@ -1227,7 +1218,9 @@ fn is_prompt_cancel_key(key: KeyEvent) -> bool {
 ///
 /// A composer armed by `/graph` is only disarmed, keeping its draft. Existing
 /// focused-review output is restored into session view because no new prompt
-/// was submitted.
+/// was submitted. While a restart waits, a new session whose first prompt
+/// was refused is kept: the composer returns to the list with its text, as
+/// `q` does, so the draft carries over to the new version.
 fn reduce_prompt_cancel(
     mode: &mut AppMode,
     prompt_context: &PromptContext,
@@ -1242,6 +1235,15 @@ fn reduce_prompt_cancel(
     if let AppMode::Prompt { slash_state, .. } = mode
         && slash_state.graph.disarm()
     {
+        return;
+    }
+
+    let keeps_draft = prompt_context.is_work_held
+        && prompt_context.session_mode == PromptSessionMode::NewDeletable
+        && matches!(mode, AppMode::Prompt { input, .. } if !input.is_empty());
+    if keeps_draft {
+        exit_to_list_saving_progress(mode, effects);
+
         return;
     }
 
