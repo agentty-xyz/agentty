@@ -43,8 +43,9 @@ impl<'a> ConfirmationOverlay<'a> {
         }
     }
 
-    /// Wraps the whole message over as many lines as it needs, growing the
-    /// popup, instead of truncating it to one line.
+    /// Wraps the message over as many lines as it needs, growing the popup,
+    /// instead of truncating it to one line. A message taller than the
+    /// screen allows ends with a `...` line, keeping the choices visible.
     #[must_use]
     pub fn wrap_message(mut self, wraps_message: bool) -> Self {
         self.wraps_message = wraps_message;
@@ -88,9 +89,23 @@ impl Component for ConfirmationOverlay<'_> {
         .width;
         let message_width = overlay::overlay_content_width(popup_width);
         let message_lines = if self.wraps_message {
-            wrap_lines(self.message, message_width)
+            // Rows left for the message once the frame, the blank line and
+            // the choices fit, so the choices never fall off a short screen.
+            let max_message_lines = usize::from(area.height)
+                .saturating_sub(usize::from(overlay::overlay_required_height(2)))
+                .max(1);
+            let mut wrapped = wrap_lines(self.message, message_width)
                 .into_iter()
-                .map(|line| Line::styled(line.to_string(), Style::default().fg(palette::text())))
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>();
+            if wrapped.len() > max_message_lines {
+                wrapped.truncate(max_message_lines - 1);
+                wrapped.push("...".to_string());
+            }
+
+            wrapped
+                .into_iter()
+                .map(|line| Line::styled(line, Style::default().fg(palette::text())))
                 .collect()
         } else {
             vec![Line::from(Span::styled(

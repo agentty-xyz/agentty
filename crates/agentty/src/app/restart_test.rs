@@ -581,19 +581,50 @@ async fn pending_restart_fires_once_work_ends_and_the_update_is_still_installed(
 #[tokio::test]
 async fn pending_restart_waits_while_the_update_task_holds_its_gate() {
     // Arrange
+    // A binary the update task is replacing may report no version.
     let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
-    probe_reports(&mut app, Some("v9.0.0"));
+    probe_reports(&mut app, None);
     app.start_pending_restart("v9.0.0".to_string(), RunningWork::default());
     let checking = app.update_gate.hold().expect("open gate");
 
     // Act
     let step = app.advance_pending_restart(Instant::now()).await;
 
-    // Assert
+    // Assert: the restart neither probes nor gives up meanwhile.
     assert_eq!(step, PendingRestartStep::Waiting);
     assert!(!app.is_restart_requested());
     assert!(app.restart_pending.is_some());
+    assert!(app.restart_cancel_notice.is_none());
     drop(checking);
+}
+
+#[tokio::test]
+async fn the_update_task_cannot_take_the_gate_while_a_pending_restart_probes() {
+    // Arrange
+    let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    let gate = app.update_gate.clone();
+    let update_task_got_gate = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&update_task_got_gate);
+    let mut runner = MockVersionTaskRunner::new();
+    runner.expect_installed_version_tag().returning(move || {
+        *seen.lock().expect("probe record") = Some(gate.hold().is_some());
+
+        Some("v9.0.0".to_string())
+    });
+    app.version_task_runner = Arc::new(runner);
+    app.start_pending_restart("v9.0.0".to_string(), RunningWork::default());
+
+    // Act
+    let step = app.advance_pending_restart(Instant::now()).await;
+
+    // Assert: the gate was held for the probe, then closed for the restart.
+    assert_eq!(
+        *update_task_got_gate.lock().expect("probe record"),
+        Some(false)
+    );
+    assert_eq!(step, PendingRestartStep::Restart);
+    assert!(app.is_restart_requested());
+    assert!(app.update_gate.hold().is_none());
 }
 
 #[tokio::test]

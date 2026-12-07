@@ -371,7 +371,13 @@ impl App {
     /// Restarts into `version` once the installed binary still reports at
     /// least `version`, or cancels the restart when it does not. Keeps
     /// waiting while the update task holds its gate for a check or install.
+    ///
+    /// The gate stays held from the probe until the restart closes it, so
+    /// the update task cannot start replacing the binary while it is probed.
     async fn restart_when_still_installed(&mut self, version: String) -> PendingRestartStep {
+        let Some(update_step) = self.update_gate.hold() else {
+            return PendingRestartStep::Waiting;
+        };
         let installed_version = self.version_task_runner.installed_version_tag().await;
         let is_installed = installed_version
             .as_deref()
@@ -386,9 +392,8 @@ impl App {
                  restart. Press R to try again once an update is installed."
             ));
         }
-        if !self.request_restart() {
-            return PendingRestartStep::Waiting;
-        }
+        self.update_gate.close_holding(update_step);
+        self.services.stop_accepting_work();
 
         PendingRestartStep::Restart
     }
