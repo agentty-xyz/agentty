@@ -30,6 +30,7 @@ use std::sync::Arc;
 use ag_contracts::TaskMilestone;
 use ag_git::GitClient;
 
+use crate::app::session::session_branch;
 use crate::app::{App, AppError, AppEvent, spawn};
 use crate::domain::platform_sync::{
     PlatformTaskChoice, finish_summary, last_active_text, milestone_line, session_label,
@@ -47,8 +48,8 @@ use crate::infra::db::{
     PlatformTaskState, SessionPreparationState,
 };
 use crate::infra::platform::{
-    AccessToken, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart, SyncTask, SyncTaskRef,
-    SyncWork,
+    AccessToken, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart, SyncTask, SyncTaskLink,
+    SyncTaskRef, SyncWork,
 };
 
 /// Shown while the start request runs.
@@ -350,20 +351,7 @@ impl App {
     /// Reports activity of the task `session_id` holds, as each turn
     /// start and end does.
     pub(crate) async fn report_platform_task_activity(&mut self, session_id: &str) {
-        let Some(access) = self.platform.sync_access() else {
-            return;
-        };
-        let task = self
-            .services
-            .db()
-            .platform_tasks()
-            .load_platform_task(session_id)
-            .await
-            .ok()
-            .flatten();
-        let Some((task_ref, claim_id)) =
-            task.and_then(|task| held_claim(&task, &access.platform_url))
-        else {
+        let Some((access, task_ref, claim_id)) = self.held_claim_access(session_id).await else {
             return;
         };
         let event_tx = self.services.event_sender();
@@ -377,6 +365,61 @@ impl App {
                 let _ = event_tx.send(AppEvent::PlatformTaskUpdated { update });
             }
         });
+    }
+
+    /// Adds or removes links on the task `session_id` holds without blocking
+    /// or retrying.
+    pub(crate) async fn report_platform_task_links(
+        &mut self,
+        session_id: &str,
+        add: Vec<SyncTaskLink>,
+        remove: Vec<String>,
+    ) {
+        if add.is_empty() && remove.is_empty() {
+            return;
+        }
+        let Some((access, task_ref, claim_id)) = self.held_claim_access(session_id).await else {
+            return;
+        };
+        let event_tx = self.services.event_sender();
+        let session_id = session_id.to_string();
+        spawn::spawn_detached(async move {
+            let result = access
+                .client
+                .edit_sync_task_links(&access.token, &task_ref, &claim_id, &add, &remove)
+                .await;
+            if let Some(update) = failure_update(&session_id, access.ticket, result) {
+                let _ = event_tx.send(AppEvent::PlatformTaskUpdated { update });
+            }
+        });
+    }
+
+    /// Pushes the worktree branch link for the task `session_id` holds, if any.
+    pub(crate) async fn report_platform_task_branch(&mut self, session_id: &str) {
+        let branch_name = self
+            .sessions
+            .session_branch_name(session_id)
+            .map_or_else(|| session_branch(session_id), str::to_owned);
+        self.report_platform_task_links(
+            session_id,
+            vec![SyncTaskLink::branch(branch_name)],
+            Vec::new(),
+        )
+        .await;
+    }
+
+    /// Pushes the worktree branch link when `session_id`'s worktree newly
+    /// became available during a lazy draft start.
+    pub(crate) async fn report_platform_task_branch_if_newly_ready(
+        &mut self,
+        session_id: &str,
+        was_available: bool,
+    ) {
+        if !was_available
+            && self.sessions.state().session_worktree_available(session_id) == Some(true)
+        {
+            self.report_platform_task_branch(session_id).await;
+        }
     }
 
     /// Finishes the held tasks of sessions that were merged or are done,
@@ -489,6 +532,26 @@ impl App {
             ..message
         });
         self.mark_dirty();
+    }
+
+    /// Returns active Sync credentials together with the held claim of
+    /// `session_id`, if any.
+    async fn held_claim_access(
+        &self,
+        session_id: &str,
+    ) -> Option<(SyncAccess, SyncTaskRef, ClaimId)> {
+        let access = self.platform.sync_access()?;
+        let task = self
+            .services
+            .db()
+            .platform_tasks()
+            .load_platform_task(session_id)
+            .await
+            .ok()
+            .flatten()?;
+        let (task_ref, claim_id) = held_claim(&task, &access.platform_url)?;
+
+        Some((access, task_ref, claim_id))
     }
 
     /// Records that `holder` already works on `task`, which the session
@@ -612,6 +675,9 @@ impl App {
 
                 self.mark_sync_project_available(session_id, &task.project)
                     .await;
+                if self.sessions.state().session_worktree_available(session_id) == Some(true) {
+                    self.report_platform_task_branch(session_id).await;
+                }
 
                 held_notice(&start, self.platform_sync_now_ms())
             }

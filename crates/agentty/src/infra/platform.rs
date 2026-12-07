@@ -19,8 +19,8 @@ use ag_contracts::{
 use async_trait::async_trait;
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::platform_sync;
 use crate::domain::remote_url::{parse_page_url, parse_platform_url, parse_relay_url};
@@ -196,6 +196,20 @@ pub trait PlatformClient: Send + Sync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
+    ) -> Result<(), SyncError>;
+
+    /// Adds or removes reference links on a held `task`, verified by
+    /// `claim_id`.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::report_sync_activity`].
+    async fn edit_sync_task_links(
+        &self,
+        token: &AccessToken,
+        task: &SyncTaskRef,
+        claim_id: &ClaimId,
+        add: &[SyncTaskLink],
+        remove: &[String],
     ) -> Result<(), SyncError>;
 
     /// Gives `task` up, as a session deleted or canceled before it is done
@@ -597,6 +611,35 @@ pub struct SyncTaskRef {
     pub number: u64,
     /// Project of the task.
     pub project: String,
+}
+
+/// One link attached to or added to a Sync task.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SyncTaskLink {
+    /// Optional short human-readable label (for example `"branch"` or
+    /// `"pr"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Link target (a branch name or `http://`/`https://` URL).
+    pub target: String,
+}
+
+impl SyncTaskLink {
+    /// Returns a `"branch"` link targeting `branch_name`.
+    pub fn branch(branch_name: impl Into<String>) -> Self {
+        Self {
+            label: Some("branch".to_string()),
+            target: branch_name.into(),
+        }
+    }
+
+    /// Returns a `"pr"` link targeting the review request web URL `url`.
+    pub fn pull_request(url: impl Into<String>) -> Self {
+        Self {
+            label: Some("pr".to_string()),
+            target: url.into(),
+        }
+    }
 }
 
 /// Answer to a start request: the task the session now holds.
@@ -1063,6 +1106,40 @@ impl PlatformClient for HttpPlatformClient {
         let request = self
             .authorized(Method::POST, &sync_task_path(task, "finish")?, token)
             .json(&body);
+        self.send_sync(request).await?;
+
+        Ok(())
+    }
+
+    async fn edit_sync_task_links(
+        &self,
+        token: &AccessToken,
+        task: &SyncTaskRef,
+        claim_id: &ClaimId,
+        add: &[SyncTaskLink],
+        remove: &[String],
+    ) -> Result<(), SyncError> {
+        if add.is_empty() && remove.is_empty() {
+            return Ok(());
+        }
+        if add.len() > TaskContext::MAX_LINKS
+            || remove.len() > TaskContext::MAX_LINKS
+            || add.iter().any(|link| link.target.trim().is_empty())
+            || remove.iter().any(|target| target.trim().is_empty())
+        {
+            return Err(SyncError::Failed(PlatformError::InvalidRequest));
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("claim_id".to_string(), serde_json::json!(claim_id.expose()));
+        if !add.is_empty() {
+            body.insert("add".to_string(), serde_json::json!(add));
+        }
+        if !remove.is_empty() {
+            body.insert("remove".to_string(), serde_json::json!(remove));
+        }
+        let request = self
+            .authorized(Method::POST, &sync_task_path(task, "links")?, token)
+            .json(&serde_json::Value::Object(body));
         self.send_sync(request).await?;
 
         Ok(())

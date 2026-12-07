@@ -53,6 +53,7 @@ use crate::domain::session::{
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnUpdate, TransientMessageBody};
 use crate::infra::db::DbError;
+use crate::infra::platform::SyncTaskLink;
 use crate::presentation::app_mode::{
     AppMode, ChatFocus, ConfirmationViewMode, DiffPreview, DiffPreviewUnavailableReason,
     DiffReviewComments, HelpContext,
@@ -2976,11 +2977,17 @@ impl App {
                     )
                     .await;
                 }
+                self.report_platform_task_links(
+                    &session_id,
+                    vec![SyncTaskLink::branch(branch_name)],
+                    Vec::new(),
+                )
+                .await;
             }
             Ok(BranchPublishTaskSuccess::PullRequestPublished {
+                branch_name,
                 review_request,
                 upstream_reference,
-                ..
             }) => {
                 self.sessions
                     .apply_published_upstream_ref(&session_id, upstream_reference);
@@ -3003,6 +3010,12 @@ impl App {
                     self.enable_published_review_watch(&session_id, &review_request)
                         .await;
                 }
+                let mut links = vec![SyncTaskLink::branch(branch_name)];
+                if !review_request.summary.web_url.trim().is_empty() {
+                    links.push(SyncTaskLink::pull_request(review_request.summary.web_url));
+                }
+                self.report_platform_task_links(&session_id, links, Vec::new())
+                    .await;
             }
             Err(failure) => {
                 let result_message = TransientMessageBody::Markdown(format!(
@@ -3039,6 +3052,16 @@ impl App {
             return;
         };
 
+        let previous_url = self
+            .sessions
+            .session_for_id(&session_id)
+            .and_then(|session| session.review_request.as_ref())
+            .map(|review_request| review_request.summary.web_url.clone());
+        let discovered_url = task_result
+            .summary
+            .as_ref()
+            .map(|summary| summary.web_url.clone());
+
         if let Some(summary) = task_result.summary {
             let _ = self
                 .sessions
@@ -3067,6 +3090,17 @@ impl App {
                 self.cancel_externally_closed_session(&session_id).await;
             }
             crate::app::session::SyncReviewRequestOutcome::Open { .. } => {
+                if let Some(web_url) = discovered_url
+                    && !web_url.trim().is_empty()
+                    && previous_url.as_deref() != Some(web_url.as_str())
+                {
+                    self.report_platform_task_links(
+                        &session_id,
+                        vec![SyncTaskLink::pull_request(web_url)],
+                        Vec::new(),
+                    )
+                    .await;
+                }
                 // A pull request that just entered the forge's merge queue
                 // moves its session to `Queued` first, so the attention
                 // fetched with it starts no follow-up during the merge.

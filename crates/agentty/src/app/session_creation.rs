@@ -218,6 +218,7 @@ impl App {
         if let Some(session_id) = &pending.session_id {
             self.refresh_workspace_preparation(session_id).await;
             if result.is_ok() && self.sessions.session_for_id(session_id).is_some() {
+                self.report_platform_task_branch(session_id).await;
                 self.dispatch_prepared_prompt(session_id).await;
             }
         }
@@ -466,9 +467,13 @@ impl App {
             if self.platform_task_holds_start(session_id, &prompt).await {
                 return Ok(());
             }
+            let was_available =
+                self.sessions.state().session_worktree_available(session_id) == Some(true);
             self.sessions
                 .start_session(&self.services, session_id, prompt)
                 .await?;
+            self.report_platform_task_branch_if_newly_ready(session_id, was_available)
+                .await;
         } else if matches!(status, Status::Review | Status::Watching) {
             if !self
                 .sessions

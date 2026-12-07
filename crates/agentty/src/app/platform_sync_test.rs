@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_contracts::TaskMilestone;
+use ag_forge::ForgeKind;
 use ag_session::{CreateSessionMode, CreateSessionRequest};
 use ag_worker::test_support::MockAgentBackend;
 use tokio::sync::Notify;
@@ -20,10 +21,13 @@ use super::{
     ConflictView, PlatformTaskUpdate, StartFailure, SyncTicket, conflict_notice, failure_update,
     held_notice, load_task_context,
 };
+use crate::app::branch_publish::BranchPublishTaskSuccess;
+use crate::app::core::{ReviewRequestStatusUpdate, SyncReviewRequestTaskResult};
+use crate::app::session::{SyncReviewRequestOutcome, session_branch};
 use crate::app::test_support::TestSessionRunFactory;
-use crate::app::{App, AppRuntimeEvent};
+use crate::app::{App, AppEvent, AppRuntimeEvent};
 use crate::domain::platform_sync::PlatformTaskChoice;
-use crate::domain::session::Status;
+use crate::domain::session::{ReviewRequest, ReviewRequestState, ReviewRequestSummary, Status};
 use crate::domain::session_message::SessionTranscript;
 use crate::domain::setting::SettingName;
 use crate::domain::transient_message::{TransientMessageLifecycle, TransientMessageSlot};
@@ -34,7 +38,7 @@ use crate::infra::db::{
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, PlatformAccount, PlatformClient,
     PlatformError, RegisteredInstance, SignIn, SyncError, SyncHolder, SyncProjects, SyncStart,
-    SyncTask, SyncTaskRef, SyncWork, SyncWorkInProgress,
+    SyncTask, SyncTaskLink, SyncTaskRef, SyncWork, SyncWorkInProgress,
 };
 use crate::test_support;
 
@@ -59,6 +63,8 @@ struct ScriptedSync {
     calls: Mutex<Vec<String>>,
     /// Released once per start that may answer, when set.
     gate: Option<Arc<Notify>>,
+    /// Answers of link requests in order; `Ok` once they run out.
+    link_answers: Mutex<VecDeque<Result<(), SyncError>>>,
     /// Answers of project list requests in order.
     lists: Mutex<VecDeque<Result<SyncProjects, SyncError>>>,
     /// Answers of finish and release requests in order; `Ok` once they run
@@ -217,6 +223,33 @@ impl PlatformClient for ScriptedSync {
                 task.number,
                 claim_id.expose(),
                 result_url.unwrap_or_default()
+            ),
+        )
+    }
+
+    async fn edit_sync_task_links(
+        &self,
+        _token: &AccessToken,
+        task: &SyncTaskRef,
+        claim_id: &ClaimId,
+        add: &[SyncTaskLink],
+        remove: &[String],
+    ) -> Result<(), SyncError> {
+        let added = add
+            .iter()
+            .map(|link| match &link.label {
+                Some(label) => format!("{label}:{}", link.target),
+                None => link.target.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let removed = remove.join(",");
+        self.answer(
+            &self.link_answers,
+            format!(
+                "links {} {} +[{added}] -[{removed}]",
+                task.number,
+                claim_id.expose()
             ),
         )
     }
@@ -2196,5 +2229,261 @@ async fn human_input_required_without_message_or_url_uses_default_notice() {
     assert_eq!(
         notice(&app, &session_id).as_deref(),
         Some("Task #12 requires a person's input before starting.")
+    );
+}
+
+#[tokio::test]
+async fn a_held_task_reports_branch_and_link_updates_and_handles_refusals() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync {
+        link_answers: Mutex::new(
+            vec![
+                Ok(()),
+                Err(SyncError::ClaimLost),
+                Err(SyncError::TaskClosed),
+                Err(SyncError::SyncDisabled),
+            ]
+            .into(),
+        ),
+        ..ScriptedSync::with_starts(Vec::new())
+    });
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let first = create_session(&mut app, &runs).await;
+    let second = create_session(&mut app, &runs).await;
+    let third = create_session(&mut app, &runs).await;
+    let fourth = create_session(&mut app, &runs).await;
+
+    // Act & Assert: empty updates and unclaimed sessions send nothing.
+    app.report_platform_task_links(&first, Vec::new(), Vec::new())
+        .await;
+    app.report_platform_task_branch(&first).await;
+    assert_eq!(platform.calls(), Vec::<String>::new());
+
+    // Held session pushes its worktree branch, then loses claim on `ClaimLost`.
+    record_held(&app, &first, PLATFORM_URL, 12).await;
+    app.report_platform_task_branch(&first).await;
+    let calls = wait_for_calls(&platform, "links", 1).await;
+    assert_eq!(
+        calls[0],
+        format!(
+            "links 12 clm_secret +[branch:{}] -[]",
+            session_branch(&first)
+        )
+    );
+
+    app.report_platform_task_links(
+        &first,
+        vec![SyncTaskLink::pull_request(
+            "https://github.com/agentty-xyz/agentty/pull/1",
+        )],
+        Vec::new(),
+    )
+    .await;
+    drive_until(&mut app, |app| {
+        notice(app, &first).is_some_and(|text| text.contains("took over task #12"))
+    })
+    .await;
+    assert_eq!(platform_task(&app, &first).await.claim_id, None);
+
+    // `TaskClosed` also clears the claim and informs the session.
+    record_held(&app, &second, PLATFORM_URL, 13).await;
+    app.report_platform_task_links(&second, vec![SyncTaskLink::branch("wt/closed")], Vec::new())
+        .await;
+    drive_until(&mut app, |app| {
+        notice(app, &second).is_some_and(|text| text.contains("finished or canceled elsewhere"))
+    })
+    .await;
+    assert_eq!(platform_task(&app, &second).await.claim_id, None);
+
+    // `SyncDisabled` turns Sync off without dropping remaining local rows
+    // abruptly.
+    record_held(&app, &third, PLATFORM_URL, 14).await;
+    app.report_platform_task_links(
+        &third,
+        vec![SyncTaskLink::branch("wt/disabled")],
+        Vec::new(),
+    )
+    .await;
+    drive_until(&mut app, |app| app.platform.sync_access().is_none()).await;
+
+    // Disabled Sync sends nothing for later sessions.
+    record_held(&app, &fourth, PLATFORM_URL, 15).await;
+    app.report_platform_task_branch(&fourth).await;
+    assert_eq!(platform.calls().len(), 4);
+}
+
+#[tokio::test]
+async fn ready_worktree_start_and_completed_creation_push_the_branch_link() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(vec![Ok(start(true))]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+
+    // Act 1: a start whose session worktree is already ready pushes its branch
+    // link.
+    let started_session = create_session(&mut app, &runs).await;
+    app.sessions
+        .set_session_worktree_available(&started_session, true);
+    app.start_session(&started_session, MESSAGE)
+        .await
+        .expect("start should be accepted");
+    drive_until(&mut app, |app| has_started(app, &started_session)).await;
+    let first_links = drive_until_calls(&mut app, &platform, "links", 1).await;
+    assert_eq!(
+        first_links[0],
+        format!(
+            "links 12 clm_secret +[branch:{}] -[]",
+            session_branch(&started_session)
+        )
+    );
+
+    // Act 2: spawning a claimed Sync session finishes workspace preparation and
+    // pushes its branch link through `complete_session_creation`.
+    let project_id = app.active_project_id();
+    let prepared_session = app
+        .spawn_claimed_sync_session(project_id, PLATFORM_URL, &start(true))
+        .await
+        .expect("claimed sync session should spawn");
+    script_turns(&runs, &app, &prepared_session);
+    let all_links = drive_until_calls(&mut app, &platform, "links", 2).await;
+    assert_eq!(
+        all_links[1],
+        format!(
+            "links 12 clm_secret +[branch:{}] -[]",
+            session_branch(&prepared_session)
+        )
+    );
+
+    // Act 3: starting a held lazy-worktree draft session pushes its branch once
+    // `ensure_session_worktree_ready` marks the worktree available.
+    let lazy_session = create_session(&mut app, &runs).await;
+    record_held(&app, &lazy_session, PLATFORM_URL, 16).await;
+    app.sessions
+        .set_session_worktree_available(&lazy_session, false);
+    app.start_session(&lazy_session, MESSAGE)
+        .await
+        .expect("lazy draft start should succeed");
+    let after_lazy = drive_until_calls(&mut app, &platform, "links", 3).await;
+    assert_eq!(
+        after_lazy[2],
+        format!(
+            "links 16 clm_secret +[branch:{}] -[]",
+            session_branch(&lazy_session)
+        )
+    );
+}
+
+#[tokio::test]
+async fn publishing_and_discovering_review_requests_push_sync_links_once_per_pr_url() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let published_session = create_session(&mut app, &runs).await;
+    let discovered_session = create_session(&mut app, &runs).await;
+    record_held(&app, &published_session, PLATFORM_URL, 21).await;
+    record_held(&app, &discovered_session, PLATFORM_URL, 22).await;
+
+    let open_summary = |web_url: &str| ReviewRequestSummary {
+        display_id: "#9".to_string(),
+        forge_kind: ForgeKind::GitHub,
+        source_branch: "wt/topic".to_string(),
+        state: ReviewRequestState::Open,
+        status_summary: None,
+        target_branch: "main".to_string(),
+        title: "Add early Sync links".to_string(),
+        web_url: web_url.to_string(),
+    };
+
+    // Act 1: pushing a branch sends the pushed branch link.
+    app.apply_app_events(AppEvent::BranchPublishActionCompleted {
+        operation_id: None,
+        result: Box::new(Ok(BranchPublishTaskSuccess::Pushed {
+            branch_name: "wt/custom".to_string(),
+            review_request_creation: None,
+            upstream_reference: "origin/wt/custom".to_string(),
+        })),
+        session_id: published_session.clone().into(),
+    })
+    .await;
+
+    // Act 2: publishing a PR without a URL sends only the branch link; with a
+    // URL it sends both the branch link and the PR link.
+    app.apply_app_events(AppEvent::BranchPublishActionCompleted {
+        operation_id: None,
+        result: Box::new(Ok(BranchPublishTaskSuccess::PullRequestPublished {
+            branch_name: "wt/custom".to_string(),
+            review_request: ReviewRequest {
+                last_refreshed_at: 9,
+                summary: open_summary(" "),
+            },
+            upstream_reference: "origin/wt/custom".to_string(),
+        })),
+        session_id: published_session.clone().into(),
+    })
+    .await;
+    let published_url = "https://github.com/agentty-xyz/agentty/pull/9";
+    app.apply_app_events(AppEvent::BranchPublishActionCompleted {
+        operation_id: None,
+        result: Box::new(Ok(BranchPublishTaskSuccess::PullRequestPublished {
+            branch_name: "wt/custom".to_string(),
+            review_request: ReviewRequest {
+                last_refreshed_at: 10,
+                summary: open_summary(published_url),
+            },
+            upstream_reference: "origin/wt/custom".to_string(),
+        })),
+        session_id: published_session.into(),
+    })
+    .await;
+
+    // Act 3: discovering an open PR sends its URL once; repeats or merges send
+    // nothing.
+    let discovered_url = "https://github.com/agentty-xyz/agentty/pull/15";
+    for (outcome, url) in [
+        (
+            SyncReviewRequestOutcome::Open {
+                display_id: "#15".to_string(),
+                status_summary: None,
+            },
+            discovered_url,
+        ),
+        (
+            SyncReviewRequestOutcome::Open {
+                display_id: "#15".to_string(),
+                status_summary: Some("Checks passed".to_string()),
+            },
+            discovered_url,
+        ),
+        (
+            SyncReviewRequestOutcome::Merged {
+                display_id: "#15".to_string(),
+                session_head_hash: None,
+            },
+            discovered_url,
+        ),
+    ] {
+        app.apply_review_request_status_update(ReviewRequestStatusUpdate {
+            generation: 0,
+            result: Ok(SyncReviewRequestTaskResult {
+                attention: None,
+                outcome,
+                summary: Some(open_summary(url)),
+            }),
+            session_id: discovered_session.clone().into(),
+        })
+        .await;
+    }
+
+    // Assert: 4 link requests (push, branch-only PR publish, PR publish with
+    // URL, and first PR discovery).
+    let calls = drive_until_calls(&mut app, &platform, "links", 4).await;
+    assert_eq!(calls[0], "links 21 clm_secret +[branch:wt/custom] -[]");
+    assert_eq!(calls[1], "links 21 clm_secret +[branch:wt/custom] -[]");
+    assert_eq!(
+        calls[2],
+        format!("links 21 clm_secret +[branch:wt/custom,pr:{published_url}] -[]")
+    );
+    assert_eq!(
+        calls[3],
+        format!("links 22 clm_secret +[pr:{discovered_url}] -[]")
     );
 }
