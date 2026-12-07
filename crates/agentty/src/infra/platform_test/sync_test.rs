@@ -699,6 +699,7 @@ async fn activity_finish_and_release_send_the_claim_to_the_task_route() {
             &claim,
             "Fix the relay reconnect",
             Some("https://github.com/agentty-xyz/agentty/pull/7".to_string()),
+            None,
         )
         .await;
     let release = client
@@ -733,11 +734,67 @@ async fn a_finish_without_a_review_request_sends_only_the_summary() {
             &ClaimId::new(CLAIM.to_string()),
             "Done.",
             None,
+            None,
         )
         .await;
 
     // Assert
     assert_eq!(finish, Err(SyncError::TaskClosed));
+}
+
+#[tokio::test]
+async fn finish_with_criteria_met_serializes_array_and_maps_invalid_request_answer() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/tasks/12/finish"))
+        .and(body_json(json!({
+            "claim_id": CLAIM,
+            "summary": "Done.",
+            "criteria_met": [1, 2]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "task": {} })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = HttpPlatformClient::new(&server.uri()).expect("client");
+    let claim = ClaimId::new(CLAIM.to_string());
+
+    // Act & Assert: confirmed criteria serialize when provided.
+    client
+        .finish_sync_task(
+            &token(),
+            &task_ref(),
+            &claim,
+            "Done.",
+            None,
+            Some(vec![1, 2]),
+        )
+        .await
+        .expect("finish with criteria_met should succeed");
+    server.verify().await;
+
+    // Act & Assert: `422 invalid_request` maps to `PlatformError::Rejected`.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/sync/projects/agentty/tasks/12/finish"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "error": "invalid_request",
+            "message": "Criteria do not match"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let rejected = client
+        .finish_sync_task(&token(), &task_ref(), &claim, "Done.", None, Some(vec![1]))
+        .await;
+    assert_eq!(
+        rejected,
+        Err(SyncError::Failed(PlatformError::Rejected {
+            message: Some("Criteria do not match".to_string()),
+            status: 422,
+        }))
+    );
 }
 
 #[tokio::test]
@@ -762,7 +819,7 @@ async fn task_requests_outside_the_contract_are_never_sent() {
         let activity = client.report_sync_activity(&token(), &task, &claim).await;
         let release = client.release_sync_task(&token(), &task, &claim).await;
         let finish = client
-            .finish_sync_task(&token(), &task, &claim, "Done.", None)
+            .finish_sync_task(&token(), &task, &claim, "Done.", None, None)
             .await;
         for result in [activity, release, finish] {
             assert_eq!(
@@ -773,7 +830,16 @@ async fn task_requests_outside_the_contract_are_never_sent() {
     }
     for summary in [String::new(), "s".repeat(2001)] {
         let finish = client
-            .finish_sync_task(&token(), &task_ref(), &claim, &summary, None)
+            .finish_sync_task(&token(), &task_ref(), &claim, &summary, None, None)
+            .await;
+        assert_eq!(
+            finish,
+            Err(SyncError::Failed(PlatformError::InvalidRequest))
+        );
+    }
+    for criteria in [Vec::new(), vec![0], (1..=11).collect::<Vec<_>>()] {
+        let finish = client
+            .finish_sync_task(&token(), &task_ref(), &claim, "Done.", None, Some(criteria))
             .await;
         assert_eq!(
             finish,

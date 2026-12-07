@@ -1230,6 +1230,7 @@ impl PlatformClient for RacingPlatform {
         _claim_id: &ClaimId,
         _summary: &str,
         _result_url: Option<String>,
+        _criteria_met: Option<Vec<u64>>,
     ) -> Result<(), SyncError> {
         Err(SyncError::SyncDisabled)
     }

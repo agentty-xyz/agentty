@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ag_contracts::TaskMilestone;
+use ag_contracts::{TaskContext, TaskMilestone};
 use ag_forge::ForgeKind;
 use ag_session::{CreateSessionMode, CreateSessionRequest};
 use ag_worker::test_support::MockAgentBackend;
@@ -215,14 +215,16 @@ impl PlatformClient for ScriptedSync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
+        criteria_met: Option<Vec<u64>>,
     ) -> Result<(), SyncError> {
+        let criteria = criteria_met.map_or_default(|numbers| format!(" criteria={numbers:?}"));
         self.answer(
             &self.settle_answers,
             format!(
-                "finish {} {} {summary} {}",
+                "finish {} {} {summary} {}{criteria}",
                 task.number,
                 claim_id.expose(),
-                result_url.unwrap_or_default()
+                result_url.unwrap_or_default(),
             ),
         )
     }
@@ -2512,4 +2514,128 @@ async fn an_unloaded_claimed_session_still_pushes_its_branch_when_setup_finishes
             session_branch(&session_id)
         )
     );
+}
+
+/// Records a held platform task on `session_id` with cached acceptance
+/// `criteria`.
+async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, criteria: Vec<String>) {
+    let tasks = app.services.db().platform_tasks();
+    let context = TaskContext {
+        acceptance_criteria: criteria,
+        brief: "Brief".to_string(),
+        depends_on: Vec::new(),
+        human_input: None,
+        links: Vec::new(),
+    };
+    tasks
+        .begin_platform_task(NewPlatformTask {
+            brief: MESSAGE,
+            platform_url: PLATFORM_URL,
+            session_id,
+            title: "Fix",
+        })
+        .await
+        .expect("task should begin");
+    tasks
+        .hold_platform_task(
+            session_id,
+            PlatformTaskName {
+                milestone: None,
+                number,
+                project: "agentty",
+                task_context: Some(&context),
+                title: "Fix",
+                url: None,
+            },
+            CLAIM,
+        )
+        .await
+        .expect("task should be held");
+}
+
+#[tokio::test]
+async fn settled_sessions_confirm_cached_acceptance_criteria_and_retry_without_on_422() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync {
+        settle_answers: Mutex::new(
+            vec![
+                Ok(()),
+                Err(SyncError::Failed(PlatformError::Rejected {
+                    message: Some("Criteria stale".to_string()),
+                    status: 422,
+                })),
+                Ok(()),
+                Err(SyncError::ClaimLost),
+            ]
+            .into(),
+        ),
+        ..ScriptedSync::with_starts(Vec::new())
+    });
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let confirmed_id = create_session(&mut app, &runs).await;
+    let fallback_id = create_session(&mut app, &runs).await;
+    let lost_id = create_session(&mut app, &runs).await;
+
+    hold_task_with_criteria(
+        &app,
+        &confirmed_id,
+        31,
+        vec!["One".to_string(), "Two".to_string()],
+    )
+    .await;
+    hold_task_with_criteria(&app, &fallback_id, 32, vec!["Stale".to_string()]).await;
+    hold_task_with_criteria(&app, &lost_id, 33, vec!["Lost".to_string()]).await;
+
+    // Act 1: 2 cached criteria send `criteria_met: [1, 2]`.
+    app.services
+        .db()
+        .sessions()
+        .update_session_status_with_timing_at(&confirmed_id, "Merged", 0)
+        .await
+        .expect("confirmed status should update");
+    app.settle_platform_tasks().await;
+    let first = drive_until_calls(&mut app, &platform, "finish", 1).await;
+
+    // Act 2: `422` retries once without `criteria_met` and succeeds cleanly.
+    app.services
+        .db()
+        .sessions()
+        .update_session_status_with_timing_at(&fallback_id, "Merged", 0)
+        .await
+        .expect("fallback status should update");
+    app.settle_platform_tasks().await;
+    let second = drive_until_calls(&mut app, &platform, "finish", 3).await;
+
+    // Act 3: `ClaimLost` does not retry and surfaces the takeover notice.
+    app.services
+        .db()
+        .sessions()
+        .update_session_status_with_timing_at(&lost_id, "Merged", 0)
+        .await
+        .expect("lost status should update");
+    app.settle_platform_tasks().await;
+    let finishes = drive_until_calls(&mut app, &platform, "finish", 4).await;
+    drive_until(&mut app, |app| {
+        notice(app, &lost_id).is_some_and(|text| text.contains("took over task"))
+    })
+    .await;
+
+    // Assert
+    assert_eq!(
+        first,
+        ["finish 31 clm_secret Finished in Agentty.  criteria=[1, 2]"]
+    );
+    assert_eq!(
+        &second[1..],
+        [
+            "finish 32 clm_secret Finished in Agentty.  criteria=[1]",
+            "finish 32 clm_secret Finished in Agentty. ",
+        ]
+    );
+    assert_eq!(
+        finishes[3],
+        "finish 33 clm_secret Finished in Agentty.  criteria=[1]"
+    );
+    assert_eq!(notice(&app, &confirmed_id), None);
+    assert_eq!(notice(&app, &fallback_id), None);
 }

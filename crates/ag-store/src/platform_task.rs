@@ -154,6 +154,9 @@ impl fmt::Debug for PlatformTaskClaim {
 /// the claim taken from it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettledPlatformTask {
+    /// Number of acceptance criteria cached in the task context (`0` when
+    /// none were cached or context could not be parsed).
+    pub acceptance_criteria_count: usize,
     /// Claim the session held, now taken from its row.
     pub claim: PlatformTaskClaim,
     /// Address of the session's review request, when it has one.
@@ -856,7 +859,8 @@ WHERE session_id = ? AND platform_url = ?
             r#"
 SELECT task.session_id AS "session_id!: String", session.status, session.title,
        review.web_url AS "review_request_url?: String", task.claim_id AS "claim_id!: String",
-       task.task_project AS "task_project!: String", task.task_number AS "task_number!: i64"
+       task.task_project AS "task_project!: String", task.task_number AS "task_number!: i64",
+       task.task_context_json AS "task_context_json?: String"
 FROM session_platform_task AS task
 JOIN session ON session.id = task.session_id
 LEFT JOIN session_review_request AS review ON review.session_id = task.session_id
@@ -885,6 +889,11 @@ WHERE session_id = ?
         Ok(rows
             .into_iter()
             .map(|row| SettledPlatformTask {
+                acceptance_criteria_count: row
+                    .task_context_json
+                    .as_deref()
+                    .and_then(decode_task_context)
+                    .map_or(0, |context| context.acceptance_criteria.len()),
                 claim: PlatformTaskClaim {
                     claim_id: row.claim_id,
                     platform_url: platform_url.to_string(),

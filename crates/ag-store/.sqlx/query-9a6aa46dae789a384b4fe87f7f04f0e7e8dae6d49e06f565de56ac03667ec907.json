@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT task.session_id AS \"session_id!: String\", session.status, session.title,\n       review.web_url AS \"review_request_url?: String\", task.claim_id AS \"claim_id!: String\",\n       task.task_project AS \"task_project!: String\", task.task_number AS \"task_number!: i64\"\nFROM session_platform_task AS task\nJOIN session ON session.id = task.session_id\nLEFT JOIN session_review_request AS review ON review.session_id = task.session_id\nWHERE task.claim_id IS NOT NULL AND task.platform_url = ? AND task.task_project IS NOT NULL\n      AND task.task_number IS NOT NULL AND session.status IN ('Merged', 'Done', 'Canceled')\nORDER BY task.session_id\n",
+  "query": "\nSELECT task.session_id AS \"session_id!: String\", session.status, session.title,\n       review.web_url AS \"review_request_url?: String\", task.claim_id AS \"claim_id!: String\",\n       task.task_project AS \"task_project!: String\", task.task_number AS \"task_number!: i64\",\n       task.task_context_json AS \"task_context_json?: String\"\nFROM session_platform_task AS task\nJOIN session ON session.id = task.session_id\nLEFT JOIN session_review_request AS review ON review.session_id = task.session_id\nWHERE task.claim_id IS NOT NULL AND task.platform_url = ? AND task.task_project IS NOT NULL\n      AND task.task_number IS NOT NULL AND session.status IN ('Merged', 'Done', 'Canceled')\nORDER BY task.session_id\n",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "task_number"
           }
         }
+      },
+      {
+        "name": "task_context_json?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_platform_task",
+            "name": "task_context_json"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +102,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "1dc4b09b8f589ecb1649304676308571686258865375c2a7fb3104b74cfa8c36"
+  "hash": "9a6aa46dae789a384b4fe87f7f04f0e7e8dae6d49e06f565de56ac03667ec907"
 }
