@@ -63,6 +63,15 @@ fn anthropic(server: &MockServer, model: &str) -> ProviderSpec {
     preset::anthropic(format!("{}/v1", server.uri()), "test-key", model)
 }
 
+/// Returns the `MiniMax` preset of MiniMax-M3.1-Flash for `server`.
+fn minimax(server: &MockServer) -> ProviderSpec {
+    preset::minimax(
+        format!("{}/v1", server.uri()),
+        "test-key",
+        "MiniMax-M3.1-Flash",
+    )
+}
+
 /// Returns the JSON body `server` received in its one request.
 async fn received_body(server: &MockServer) -> Result<Value, Box<dyn Error>> {
     let request = conformance::only_request(server).await?;
@@ -131,6 +140,82 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
         let received = conformance::only_request(&server).await?;
         conformance::assert_golden(&received, fixture)?;
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn minimax_preset_sends_a_byte_identical_request() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let server = server(400, "{}").await;
+    let request = conformance::golden_request(
+        "minimax/MiniMax-M3.1-Flash",
+        true,
+        conformance::options(Some(XHigh), true, Some(512)),
+    )?;
+
+    // Act
+    let _ = Router::new([minimax(&server)]).execute(request).await;
+
+    // Assert
+    let received = conformance::only_request(&server).await?;
+    conformance::assert_golden(&received, "minimax-m3.1-flash")?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn minimax_replays_signed_thinking_verbatim_without_breakpoints() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let calling = server(200, TOOL_USE).await;
+    let replaying = server(400, "{}").await;
+    let request = |messages| structured("minimax/MiniMax-M3.1-Flash", messages);
+    let first = Router::new([minimax(&calling)])
+        .execute(request(vec![ModelMessage::User(
+            "Find the name".to_string(),
+        )])?)
+        .await?;
+    let Completion::ToolCalls { calls, .. } = first else {
+        return Err("expected tool calls".into());
+    };
+    let mut history = vec![
+        ModelMessage::User("Find the name".to_string()),
+        ModelMessage::AssistantToolCalls(calls.clone()),
+    ];
+    history.extend(calls.iter().map(|call| ModelMessage::ToolResult {
+        call_id: call.id().to_string(),
+        content: r#"{"text":"Ada"}"#.to_string(),
+        name: call.name().to_string(),
+    }));
+    history.push(ModelMessage::AssistantReasoning {
+        content: r#"{"name":"Ada"}"#.to_string(),
+        reasoning_content: "plain reasoning another provider wrote".to_string(),
+    });
+    history.push(ModelMessage::User("And again".to_string()));
+
+    // Act
+    let _ = Router::new([minimax(&replaying)])
+        .execute(request(history)?)
+        .await;
+
+    // Assert
+    let recorded: Value = serde_json::from_str(TOOL_USE)?;
+    let body = received_body(&replaying).await?;
+    assert_eq!(
+        body["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "Find the name"}]},
+            {"role": "assistant", "content": recorded["content"]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "{\"text\":\"Ada\"}"},
+                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "{\"text\":\"Ada\"}"}
+            ]},
+            {"role": "assistant", "content": [{"type": "text", "text": "{\"name\":\"Ada\"}"}]},
+            {"role": "user", "content": [{"type": "text", "text": "And again"}]}
+        ])
+    );
+    assert!(!body.to_string().contains("cache_control"));
 
     Ok(())
 }

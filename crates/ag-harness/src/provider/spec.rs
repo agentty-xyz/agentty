@@ -14,7 +14,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 #[cfg(feature = "providers-anthropic")]
-use super::AnthropicConfig;
+use super::{AnthropicConfig, MiniMaxConfig};
 #[cfg(feature = "providers-openai")]
 use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
@@ -504,6 +504,24 @@ impl ProviderSpec {
         Self::preset(
             telemetry::PROVIDER_ANTHROPIC,
             ag_router::preset::anthropic(config.base_url, config.api_key, &config.model),
+        )
+    }
+
+    /// `MiniMax` models through `MiniMax`'s Anthropic-compatible Messages API,
+    /// authenticated by `config.api_key` as a bearer token: the schema
+    /// stated in the system prompt with no native fallback, which `MiniMax`
+    /// does not document, and, for MiniMax-M3.1-Flash, efforts
+    /// under their own names and image input. Its signed thinking replays
+    /// unchanged between `MiniMax` models, while a switch to or from another
+    /// provider carries it as a short note.
+    /// [`crate::model::ModelClient::minimax`] sends it with the catalog's
+    /// context profile and output limit; served through
+    /// [`crate::model::ModelClient::from_spec`], the host declares both.
+    #[cfg(feature = "providers-anthropic")]
+    pub fn minimax(config: MiniMaxConfig) -> Self {
+        Self::preset(
+            telemetry::PROVIDER_MINIMAX,
+            ag_router::preset::minimax(config.base_url, config.api_key, &config.model),
         )
     }
 

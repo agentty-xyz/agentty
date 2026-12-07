@@ -47,6 +47,10 @@ pub(crate) const PROVIDER_ANTHROPIC: &str = "anthropic";
 pub(crate) const PROVIDER_DEEPSEEK: &str = "deepseek";
 #[cfg(any(test, feature = "providers-compat"))]
 pub(crate) const PROVIDER_META: &str = "meta";
+/// Provider name for `MiniMax`, which `gen_ai` semantic conventions do not
+/// enumerate.
+#[cfg(feature = "providers-anthropic")]
+pub(crate) const PROVIDER_MINIMAX: &str = "minimax";
 #[cfg(any(test, feature = "providers-compat"))]
 pub(crate) const PROVIDER_MOONSHOT_AI: &str = "moonshot_ai";
 pub(crate) const PROVIDER_OPENAI: &str = "openai";

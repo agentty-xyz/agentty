@@ -142,6 +142,13 @@ async fn test_zai_flash_images() -> Result<(), DynError> {
 }
 
 #[tokio::test]
+#[ignore = "requires live MiniMax credentials"]
+async fn test_minimax_flash_images() -> Result<(), DynError> {
+    // Act & Assert
+    vision::describes_images(Provider::MiniMax.client()?, &Provider::MiniMax.model()).await
+}
+
+#[tokio::test]
 #[ignore = "requires live OpenAI credentials"]
 async fn test_openai_images() -> Result<(), DynError> {
     // Act & Assert

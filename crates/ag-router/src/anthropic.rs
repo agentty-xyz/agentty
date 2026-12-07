@@ -57,7 +57,7 @@ use crate::http::{
 use crate::model::{GeneratedResponse, ModelErrorType};
 use crate::provider_spec::{
     CacheBreakpoints, DEFAULT_FALLBACK_MAX_TOKENS, ProviderSpec, ReasoningMapping,
-    StructuredOutputMode, ThinkingBinding,
+    StructuredOutputMode, ThinkingBinding, ThinkingDisplay,
 };
 use crate::reasoning::ReasoningView;
 use crate::repetition::RepetitionGuard;
@@ -328,7 +328,9 @@ impl<'spec> AnthropicBackend<'spec> {
     /// when `messages` replay signed thinking for a model that runs the
     /// thinking-binding check, since the binding behavior travels in the
     /// thinking object; a model whose check every account enforces drops
-    /// invalidated blocks up front. See [`ThinkingBinding`].
+    /// invalidated blocks up front. See [`ThinkingBinding`]. It asks for
+    /// summarized thinking unless the provider documents no `display`
+    /// ([`ThinkingDisplay`]).
     fn thinking(&self, has_effort: bool, messages: &[MessagePayload]) -> Option<Thinking> {
         let binding = self.policy.thinking_binding;
         let replays_thinking = binding != ThinkingBinding::Unchecked
@@ -339,7 +341,8 @@ impl<'spec> AnthropicBackend<'spec> {
 
         (has_effort || replays_thinking).then_some(Thinking {
             block_binding: (binding == ThinkingBinding::Always).then_some(BlockBinding::DROP),
-            display: "summarized",
+            display: (self.policy.thinking_display == ThinkingDisplay::Summarized)
+                .then_some("summarized"),
             kind: "adaptive",
         })
     }
@@ -1327,7 +1330,8 @@ impl BlockBinding {
 struct Thinking {
     #[serde(skip_serializing_if = "Option::is_none")]
     block_binding: Option<BlockBinding>,
-    display: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<&'static str>,
     #[serde(rename = "type")]
     kind: &'static str,
 }

@@ -296,9 +296,34 @@ pub struct ProviderSpec {
     pub(crate) retry: RetryPolicy,
     pub(crate) session_header: SessionHeader,
     pub(crate) stream_usage: StreamUsage,
+    pub(crate) native_structured_output: NativeStructuredOutput,
     pub(crate) structured_output: StructuredOutputMode,
     pub(crate) thinking_binding: ThinkingBinding,
+    pub(crate) thinking_display: ThinkingDisplay,
     pub(crate) thinking_retention: ThinkingRetention,
+}
+
+/// Whether an Anthropic Messages provider accepts native
+/// `output_config.format` structured output.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum NativeStructuredOutput {
+    /// The provider constrains output natively, as Anthropic does.
+    #[default]
+    Accepted,
+    /// The provider documents no native format, so the schema stays in the
+    /// prompt.
+    Unavailable,
+}
+
+/// Whether an Anthropic Messages request's adaptive `thinking` object asks
+/// for summarized thinking, for providers that document no `display`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ThinkingDisplay {
+    /// The object carries `display: "summarized"`, as Claude documents.
+    #[default]
+    Summarized,
+    /// The object leaves `display` out, so the provider's default applies.
+    ProviderDefault,
 }
 
 /// Whether a Chat Completions model keeps the reasoning of earlier
@@ -426,6 +451,7 @@ impl fmt::Debug for ProviderSpec {
             .field("query", &redacted(&self.query))
             .field("display_name", &self.display_name)
             .field("structured_output", &self.structured_output)
+            .field("native_structured_output", &self.native_structured_output)
             .field("reasoning", &self.reasoning)
             .field("max_tokens_field", &self.max_tokens_field)
             .field("fallback_max_tokens", &self.fallback_max_tokens)
@@ -444,6 +470,7 @@ impl fmt::Debug for ProviderSpec {
             .field("retry", &self.retry)
             .field("stream_usage", &self.stream_usage)
             .field("thinking_binding", &self.thinking_binding)
+            .field("thinking_display", &self.thinking_display)
             .field("thinking_retention", &self.thinking_retention)
             .finish()
     }
@@ -534,7 +561,9 @@ impl ProviderSpec {
                 WireProtocol::ChatCompletions => StructuredOutputMode::SchemaPrompt,
                 WireProtocol::Responses => StructuredOutputMode::JsonSchema,
             },
+            native_structured_output: NativeStructuredOutput::Accepted,
             thinking_binding: ThinkingBinding::Unchecked,
+            thinking_display: ThinkingDisplay::Summarized,
             thinking_retention: ThinkingRetention::ModelDefault,
         }
     }
@@ -544,6 +573,15 @@ impl ProviderSpec {
     #[must_use]
     pub(crate) fn with_thinking_binding(mut self, thinking_binding: ThinkingBinding) -> Self {
         self.thinking_binding = thinking_binding;
+
+        self
+    }
+
+    /// Sets whether adaptive thinking asks for summarized thinking, as the
+    /// `minimax` preset declares for an API that documents no `display`.
+    #[must_use]
+    pub(crate) fn with_thinking_display(mut self, thinking_display: ThinkingDisplay) -> Self {
+        self.thinking_display = thinking_display;
 
         self
     }
@@ -808,6 +846,24 @@ impl ProviderSpec {
         self
     }
 
+    /// Sets whether an Anthropic Messages provider accepts native
+    /// `output_config.format` output; on by default. Turn it off for an
+    /// Anthropic-compatible API that does not document it: the prompted
+    /// mode then has no [`Self::structured_output_fallback`], a request
+    /// choosing [`StructuredOutputMode::JsonSchema`] is rejected, and so is
+    /// a specification set to it ([`Self::validate`]). Other protocols
+    /// cannot turn it off.
+    #[must_use]
+    pub fn with_native_structured_output(mut self, enabled: bool) -> Self {
+        self.native_structured_output = if enabled {
+            NativeStructuredOutput::Accepted
+        } else {
+            NativeStructuredOutput::Unavailable
+        };
+
+        self
+    }
+
     /// Returns how the provider is asked for structured output unless a
     /// request chooses [`GenerationOptions::structured_output`].
     pub fn structured_output(&self) -> StructuredOutputMode {
@@ -821,10 +877,13 @@ impl ProviderSpec {
     /// Completions, the `final_output` tool of
     /// [`StructuredOutputMode::ForcedTool`] for the prompted
     /// [`StructuredOutputMode::SchemaPrompt`]. Other modes and protocols
-    /// have none.
+    /// have none, nor does the prompted mode of a provider without native
+    /// output ([`Self::with_native_structured_output`]).
     pub fn structured_output_fallback(&self) -> Option<StructuredOutputMode> {
         match (self.protocol, self.structured_output) {
-            (WireProtocol::AnthropicMessages, StructuredOutputMode::Prompt) => {
+            (WireProtocol::AnthropicMessages, StructuredOutputMode::Prompt)
+                if self.native_structured_output == NativeStructuredOutput::Accepted =>
+            {
                 Some(StructuredOutputMode::JsonSchema)
             }
             (WireProtocol::AnthropicMessages, StructuredOutputMode::JsonSchema) => {
@@ -1090,6 +1149,9 @@ impl ProviderSpec {
         let unsupported = match self.protocol {
             WireProtocol::AnthropicMessages => self.unsupported_by_anthropic(),
             _ if self.fallback_max_tokens.is_some() => Some("a fallback `max_tokens`"),
+            _ if self.native_structured_output == NativeStructuredOutput::Unavailable => {
+                Some("turning native structured output off")
+            }
             _ if self.cache_breakpoints == CacheBreakpoints::Marked => {
                 Some("`cache_control` breakpoints")
             }
@@ -1151,6 +1213,10 @@ impl ProviderSpec {
                 | StructuredOutputMode::Prompt
         ) {
             Some("a structured-output mode other than JSON Schema, a forced tool, or the prompt")
+        } else if self.native_structured_output == NativeStructuredOutput::Unavailable
+            && self.structured_output == StructuredOutputMode::JsonSchema
+        {
+            Some("JSON Schema structured output without native structured output")
         } else if !matches!(
             self.reasoning,
             ReasoningMapping::None | ReasoningMapping::Effort(_)

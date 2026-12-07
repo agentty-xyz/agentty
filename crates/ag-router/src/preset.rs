@@ -1,9 +1,9 @@
 //! [`ProviderSpec`] presets of the built-in providers.
 //!
 //! Each preset routes under a fixed identifier: `anthropic`, `chatgpt`,
-//! `deepseek`, `kimi`, `muse`, `openai`, `openai-compatible`, `qwen`, and
-//! `zai`. Every preset except [`openai_compatible`] is tailored to the model
-//! it is built for and
+//! `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`,
+//! `qwen`, and `zai`. Every preset except [`openai_compatible`] is tailored
+//! to the model it is built for and
 //! serves only that model ([`ProviderSpec::for_model`]), so a router serving
 //! several models of one provider holds one preset per model. A preset is
 //! an ordinary specification, so a host can adjust it with the `with_*`
@@ -20,6 +20,7 @@
 //! shared policy alone, without the model-specific options: [`kimi`],
 //! [`qwen`], and [`zai`] then send no reasoning control and accept no image
 //! input or reasoning-text replay, [`deepseek`] and [`muse`] accept no image
+//! input, [`minimax`] sends no reasoning control and accepts no image
 //! input, and
 //! [`anthropic`] sends no reasoning control. Presets
 //! taking both a base URL and a key take them in that order; a key passed
@@ -31,8 +32,8 @@ use crate::credential::CredentialSource;
 use crate::model::ReasoningEffort;
 use crate::provider_spec::{
     Auth, EffortNames, InstructionPlacement, MaxTokensField, MissingReasoning, ProviderSpec,
-    ReasoningMapping, StructuredOutputMode, ThinkingBinding, ThinkingOptions, ThinkingRetention,
-    WireProtocol,
+    ReasoningMapping, StructuredOutputMode, ThinkingBinding, ThinkingDisplay, ThinkingOptions,
+    ThinkingRetention, WireProtocol,
 };
 
 /// The Anthropic API's `400` message for input over the window, as in
@@ -75,6 +76,9 @@ const ANTHROPIC_ACCOUNT_BINDING_PREFIXES: [&str; 4] = [
 /// Kimi's `400` message for input over the window, as in "Your request
 /// exceeded model token limit: 262144 (requested: 422274)".
 const KIMI_CONTEXT_OVERFLOW: &str = "exceeded model token limit";
+
+/// The `MiniMax` models the [`minimax`] preset knows: MiniMax-M3.1-Flash.
+const MINIMAX_MODELS: [&str; 1] = ["MiniMax-M3.1-Flash"];
 
 /// The Meta Model API's whole `400` message for input over the window. It
 /// names no limit, but every other request validation failure observed live
@@ -255,6 +259,45 @@ pub fn kimi(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
         .with_reasoning(reasoning)
         .with_structured_output(structured_output)
         .with_tool_result_name(true)
+}
+
+/// `MiniMax` through its Anthropic-compatible Messages API, which `MiniMax`
+/// recommends: a bearer key, the schema stated in the system prompt, and,
+/// for MiniMax-M3.1-Flash, the five efforts under their own names as
+/// `output_config.effort` and image input.
+///
+/// MiniMax-M3.1-Flash always thinks, rejects disabled thinking, and asks
+/// for its `thinking` blocks back unchanged in later turns. They carry a
+/// signature, so the Messages backend replays them verbatim in their place
+/// among the text and `tool_use` blocks, as it does Claude's; reasoning
+/// another provider wrote is left out. `MiniMax` caches prefixes on its own
+/// and documents no `cache_control`, so requests mark no breakpoints. Of
+/// `output_config` it documents only `effort`, so structured output stays
+/// in the prompt with no native `output_config.format` fallback, and of
+/// adaptive thinking no `display`, so requests leave it out. It documents
+/// no message for input over the window, so the preset adds no overflow
+/// marker beyond the shared ones.
+pub fn minimax(
+    base_url: impl Into<String>,
+    api_key: impl Into<String>,
+    model: &str,
+) -> ProviderSpec {
+    let known = MINIMAX_MODELS.contains(&model);
+    let reasoning = if known {
+        ReasoningMapping::Effort(EffortNames::default())
+    } else {
+        ReasoningMapping::None
+    };
+
+    ProviderSpec::new("minimax", WireProtocol::AnthropicMessages, base_url)
+        .for_model(model)
+        .with_auth(Auth::Bearer(api_key.into()))
+        .with_cache_breakpoints(false)
+        .with_display_name("MiniMax")
+        .with_image_input(known)
+        .with_reasoning(reasoning)
+        .with_native_structured_output(false)
+        .with_thinking_display(ThinkingDisplay::ProviderDefault)
 }
 
 /// Meta Model API Muse through its Chat Completions API: native JSON Schema

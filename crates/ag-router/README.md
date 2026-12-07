@@ -77,6 +77,7 @@ policy. The built-in ones are `preset`s:
 | `chatgpt`           | `preset::chatgpt`           | OpenAI Responses, billed to a ChatGPT plan |
 | `deepseek`          | `preset::deepseek`          | Chat Completions                           |
 | `kimi`              | `preset::kimi`              | Chat Completions                           |
+| `minimax`           | `preset::minimax`           | Anthropic Messages                         |
 | `muse`              | `preset::muse`              | Chat Completions                           |
 | `openai`            | `preset::openai`            | OpenAI Responses                           |
 | `openai-compatible` | `preset::openai_compatible` | Chat Completions                           |

@@ -12,6 +12,7 @@ mod hosted;
 mod image;
 mod kimi;
 mod local;
+mod minimax;
 #[path = "../support/model_profile.rs"]
 mod model_profile_fixture;
 mod muse;

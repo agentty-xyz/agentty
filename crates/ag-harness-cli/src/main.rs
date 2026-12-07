@@ -1227,6 +1227,7 @@ fn stored_model_identity_parts(
         Some("alibaba_cloud") => ModelProvider::Qwen,
         Some("deepseek") => ModelProvider::DeepSeek,
         Some("zai") => ModelProvider::Zai,
+        Some("minimax") => ModelProvider::MiniMax,
         Some("openai") => ModelProvider::OpenAi,
         Some("openai_chatgpt") => ModelProvider::ChatGpt,
         Some("anthropic") => ModelProvider::Anthropic,

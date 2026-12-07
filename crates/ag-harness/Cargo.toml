@@ -36,7 +36,8 @@ native-sandbox = ["dep:close_fds", "dep:libc", "dep:libproc"]
 # OpenTelemetry request metrics, lifecycle metric and trace observers, and
 # trace-context propagation into spawned turn work.
 otel = ["dep:opentelemetry"]
-# Anthropic Messages clients: Claude models through the Anthropic API.
+# Anthropic Messages clients: Claude models through the Anthropic API, and MiniMax
+# through its Anthropic-compatible API.
 providers-anthropic = []
 # OpenAI-compatible Chat Completions clients: DeepSeek, Kimi, Qwen, Z.ai, Muse,
 # and local or self-hosted servers.
