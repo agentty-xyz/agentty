@@ -413,16 +413,24 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
         assert!(AgentKind::Harness.supports_model(*model), "{model:?}");
         assert_eq!(model.owner_kind(), AgentKind::Claude, "{model:?}");
     }
+    let late_providers = [
+        AgentModel::DeepSeekV4Pro,
+        AgentModel::DeepSeekFlash,
+        AgentModel::Glm53,
+        AgentModel::Glm53Flash,
+        AgentModel::MiniMaxM31Flash,
+        AgentModel::Hy4Flash,
+    ];
     assert_eq!(
-        &harness_models[harness_models.len() - 3..],
-        [
-            AgentModel::ClaudeHaiku55,
-            AgentModel::DeepSeekV4Pro,
-            AgentModel::DeepSeekFlash,
-        ],
-        "only the DeepSeek models follow the Claude models"
+        harness_models[harness_models.len() - late_providers.len() - 1],
+        AgentModel::ClaudeHaiku55
     );
-    for model in [AgentModel::DeepSeekV4Pro, AgentModel::DeepSeekFlash] {
+    assert_eq!(
+        &harness_models[harness_models.len() - late_providers.len()..],
+        late_providers,
+        "only the DeepSeek, GLM, MiniMax, and Tencent models follow the Claude models"
+    );
+    for model in late_providers {
         assert_eq!(model.owner_kind(), AgentKind::Harness, "{model:?}");
         assert!(!AgentKind::Codex.supports_model(model), "{model:?}");
         assert!(!AgentKind::Claude.supports_model(model), "{model:?}");
@@ -434,6 +442,21 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
     assert_eq!(
         AgentModel::DeepSeekFlash.description(),
         "DeepSeek V4.1 Flash, a fast and cheap DeepSeek model."
+    );
+    assert_eq!(
+        [
+            AgentModel::Glm53,
+            AgentModel::Glm53Flash,
+            AgentModel::MiniMaxM31Flash,
+            AgentModel::Hy4Flash,
+        ]
+        .map(|model| model.description()),
+        [
+            "GLM 5.3, Z.ai's most capable model.",
+            "GLM 5.3 Flash, a fast and cheap Z.ai model.",
+            "MiniMax M3.1 Flash, a fast and cheap MiniMax model.",
+            "Hy4 flash, a fast and cheap Tencent model.",
+        ]
     );
     assert_eq!(
         AgentModel::OpenAiCompatible(ServedModel::CONFIGURED).owner_kind(),

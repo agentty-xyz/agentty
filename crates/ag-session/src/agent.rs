@@ -286,6 +286,30 @@ define_model_catalog! {
             description: "DeepSeek V4.1 Flash, a fast and cheap DeepSeek model.",
             fast: false,
         },
+        /// Z.ai GLM 5.3 model backed by `glm-5.3`.
+        Glm53 = 40 => {
+            id: "glm-5.3",
+            description: "GLM 5.3, Z.ai's most capable model.",
+            fast: false,
+        },
+        /// Z.ai GLM 5.3 Flash model backed by `glm-5.3-flash`.
+        Glm53Flash = 41 => {
+            id: "glm-5.3-flash",
+            description: "GLM 5.3 Flash, a fast and cheap Z.ai model.",
+            fast: false,
+        },
+        /// `MiniMax` M3.1 Flash model backed by `MiniMax-M3.1-Flash`.
+        MiniMaxM31Flash = 42 => {
+            id: "MiniMax-M3.1-Flash",
+            description: "MiniMax M3.1 Flash, a fast and cheap MiniMax model.",
+            fast: false,
+        },
+        /// Tencent Hy4 flash model backed by `hy4-flash`.
+        Hy4Flash = 43 => {
+            id: "hy4-flash",
+            description: "Hy4 flash, a fast and cheap Tencent model.",
+            fast: false,
+        },
         /// `gpt-6.2-sol` billed to the user's `ChatGPT` plan.
         ChatGptGpt62Sol = 36 => {
             id: "chatgpt/gpt-6.2-sol",
@@ -382,10 +406,11 @@ const ANTIGRAVITY_MODELS: &[AgentModel] = &[
 /// adding one never changes which configured model a new session starts on. The
 /// standard-priced `claude-sonnet-5-5` leads the Claude models, so an Anthropic
 /// key that leaves it the first ready model starts sessions on it rather than
-/// on a premium one. The `DeepSeek` models come last, so a `DeepSeek` key
-/// starts new sessions on one only when no other model is ready. A shared
-/// model keeps the provider its selection stores, so a Claude or Codex CLI
-/// selection never moves to the harness, nor the reverse.
+/// on a premium one. The `DeepSeek`, Z.ai GLM, `MiniMax`, and Tencent models
+/// come last, in the order their providers were added, so one of their keys
+/// starts new sessions on such a model only when no other model is ready. A
+/// shared model keeps the provider its selection stores, so a Claude or Codex
+/// CLI selection never moves to the harness, nor the reverse.
 const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
@@ -417,6 +442,10 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::ClaudeHaiku55,
     AgentModel::DeepSeekV4Pro,
     AgentModel::DeepSeekFlash,
+    AgentModel::Glm53,
+    AgentModel::Glm53Flash,
+    AgentModel::MiniMaxM31Flash,
+    AgentModel::Hy4Flash,
 ];
 
 /// Id prefix of every [`AgentModel::OpenAiCompatible`] model.
