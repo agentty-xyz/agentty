@@ -332,6 +332,9 @@ alongside local models stored as `openai-compatible/<model>`:
   `claude-haiku-5-5`.
 - DeepSeek: `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
   Flash).
+- Z.ai: `glm-5.3` (GLM 5.3) and `glm-5.3-flash` (GLM 5.3 Flash).
+- MiniMax: `MiniMax-M3.1-Flash` (MiniMax M3.1 Flash).
+- Tencent TokenHub: `hy4-flash` (Hy4 flash).
 
 Each request fits within an input budget below the model's context window, leaving out
 older turns that no longer fit, including after switching to a smaller model. A turn
@@ -383,27 +386,30 @@ free local model server or a paid hosted provider:
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
 
+DeepSeek, Z.ai, MiniMax, and Tencent models come last in `/model`, in that order, so a
+new session starts on one only when no other harness model is ready.
+
 DeepSeek serves `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
-Flash) at `https://api.deepseek.com` by default. They come last in `/model`, so a new
-session starts on one only when no other harness model is ready.
+Flash) at `https://api.deepseek.com` by default.
 
-`/model` does not list Z.ai models yet, though Agentty already imports and stores a Z.ai
-key like the others. The `ag-harness` library serves `glm-5.3` and `glm-5.3-flash` at
-Z.ai's international `https://api.z.ai/api/paas/v4` by default; set `ZAI_BASE_URL` to
-use another. Recorded costs assume the international endpoint's prices, so they do not
-match the mainland platform, `https://open.bigmodel.cn/api/paas/v4`, which has its own
-accounts and prices.
+Z.ai serves `glm-5.3` (GLM 5.3) and `glm-5.3-flash` (GLM 5.3 Flash) at its international
+`https://api.z.ai/api/paas/v4` by default; set `ZAI_BASE_URL` to use another. Recorded
+costs assume the international endpoint's prices, so they do not match the mainland
+platform, `https://open.bigmodel.cn/api/paas/v4`, which has its own accounts and prices.
 
-`/model` does not list MiniMax models yet either, though Agentty imports and stores a
-MiniMax key the same way. The `ag-harness` library serves `MiniMax-M3.1-Flash` through
-MiniMax's Anthropic-compatible API at `https://api.minimax.io/anthropic/v1` by default;
-set `MINIMAX_BASE_URL` to use another.
+MiniMax serves `MiniMax-M3.1-Flash` (MiniMax M3.1 Flash) through its
+Anthropic-compatible API at `https://api.minimax.io/anthropic/v1` by default; set
+`MINIMAX_BASE_URL` to use another.
 
-`/model` does not list Tencent models yet either, though Agentty imports and stores a
-Tencent TokenHub key. The `ag-harness` library serves `hy4-flash` (Hy4 flash) at
-TokenHub's international `https://tokenhub-intl.tencentcloudmaas.com/v1` by default; set
-`TOKENHUB_BASE_URL` to use another. Keys from TokenHub's Guangzhou site do not work on
-the international one, and recorded costs assume the international list prices.
+Tencent TokenHub serves `hy4-flash` (Hy4 flash) at its international
+`https://tokenhub-intl.tencentcloudmaas.com/v1` by default; set `TOKENHUB_BASE_URL` to
+use another. Keys from TokenHub's Guangzhou site do not work on the international one,
+and recorded costs assume the international list prices.
+
+Every reasoning level in `/reasoning` works on these models: a provider that accepts
+fewer efforts receives the nearest one it supports. GLM takes `low`, `high`, and `max`,
+so `medium` is sent as `high` and `xhigh` as `max`; Tencent takes `low`, `medium`, and
+`high`, so `xhigh` and `max` are sent as `high`; MiniMax takes all five.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only
@@ -601,7 +607,7 @@ the Default Smart Model.
 the installed agent CLIs. Choosing it lists every harness model: local models first,
 marked `[local]` with their context window and server, then hosted models marked
 `[paid]` with the same descriptions as the other agents' models, with OpenAI, Claude,
-and DeepSeek models last:
+DeepSeek, Z.ai, MiniMax, and Tencent models last:
 
 ```text
 [local] qwen3:latest              runs 32k ctx · Ollama
@@ -618,8 +624,9 @@ next turn replays the session transcript to the new agent.
 Price classes follow each provider's list price per million output tokens: `cheap` is at
 most $2.50, `premium` at least $15, and `standard` in between. The cheap models,
 `muse-spark-1.3-contributor`, `qwen-plus`, `qwen3.8-flash`, `qwen3.7-flash`,
-`gpt-6-luna`, `claude-haiku-5-5`, and `deepseek-flash`, suit simple work such as titles
-and commit messages. Meta may train on prompts and completions sent to
+`gpt-6-luna`, `claude-haiku-5-5`, `deepseek-flash`, `glm-5.3-flash`,
+`MiniMax-M3.1-Flash`, and `hy4-flash`, suit simple work such as titles and commit
+messages. Meta may train on prompts and completions sent to
 `muse-spark-1.3-contributor`.
 
 Pressing `Enter` on a row that needs an API key or sign-in opens a popup to provide it.

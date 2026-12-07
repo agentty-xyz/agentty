@@ -19,8 +19,8 @@ use ag_harness::model::{
     ReasoningEffort,
 };
 use ag_harness::provider::{
-    AnthropicConfig, CostTier, DEEPSEEK_FLASH, DEEPSEEK_V4_PRO, ModelConfiguration, ModelProvider,
-    RunningModel,
+    AnthropicConfig, CostTier, DEEPSEEK_FLASH, DEEPSEEK_V4_PRO, GLM_5_3, GLM_5_3_FLASH, HY4_FLASH,
+    MINIMAX_M3_1_FLASH, ModelConfiguration, ModelProvider, RunningModel,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
@@ -367,16 +367,8 @@ async fn mount_loaded_window(server: &MockServer, window: u64) {
 /// Lists the configured local model first, then every paid catalog model with
 /// the variable its provider still needs.
 async fn harness_models_list_local_then_paid_models_with_their_status() {
-    // Arrange
-    let environment = environment(&[
-        ("KIMI_API_KEY", "key"),
-        ("MODEL_API_KEY", "key"),
-        ("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url()),
-        ("OPENAI_COMPATIBLE_MODEL", " qwen3:latest "),
-    ]);
-
-    // Act
-    let options = harness_models(&environment, |_| false).await;
+    // Arrange, Act
+    let options = harness_models_with_muse_and_kimi_keys().await;
 
     // Assert
     let summary = options
@@ -386,9 +378,12 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     let anthropic = HarnessModelStatus::ApiKeyRequired("anthropic");
     let dashscope = HarnessModelStatus::MissingConfiguration("DASHSCOPE_BASE_URL");
     let deepseek = HarnessModelStatus::ApiKeyRequired("deepseek");
+    let minimax = HarnessModelStatus::ApiKeyRequired("minimax");
     let openai = HarnessModelStatus::ApiKeyRequired("openai");
     let ready = HarnessModelStatus::Ready;
     let sign_in = HarnessModelStatus::SignInRequired("ag-harness login chatgpt");
+    let tencent = HarnessModelStatus::ApiKeyRequired("tencent");
+    let zai = HarnessModelStatus::ApiKeyRequired("zai");
     assert_eq!(
         summary,
         vec![
@@ -424,14 +419,36 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::ClaudeHaiku55, ModelCost::Cheap, anthropic),
             (AgentModel::DeepSeekV4Pro, ModelCost::Standard, deepseek),
             (AgentModel::DeepSeekFlash, ModelCost::Cheap, deepseek),
+            (AgentModel::Glm53, ModelCost::Standard, zai),
+            (AgentModel::Glm53Flash, ModelCost::Cheap, zai),
+            (AgentModel::MiniMaxM31Flash, ModelCost::Cheap, minimax),
+            (AgentModel::Hy4Flash, ModelCost::Cheap, tencent),
         ]
     );
+}
+
+#[tokio::test]
+/// Names each listed model's provider and shows the context window the
+/// harness catalog or Agentty declares for it.
+async fn harness_models_name_their_providers_and_windows() {
+    // Arrange, Act
+    let options = harness_models_with_muse_and_kimi_keys().await;
+
+    // Assert
     assert_eq!(options[0].provider, "OpenAI-compatible server");
-    assert_eq!(options[29].provider, "DeepSeek");
-    assert_eq!(options[30].provider, "DeepSeek");
-    // The harness catalog declares the DeepSeek window.
-    assert_eq!(options[29].context_window, Some(1_048_576));
-    assert_eq!(options[30].context_window, Some(1_048_576));
+    // The harness catalog declares the DeepSeek, GLM, MiniMax, and Tencent
+    // windows.
+    for (index, provider, window) in [
+        (29, "DeepSeek", 1_048_576),
+        (30, "DeepSeek", 1_048_576),
+        (31, "Z.ai", 1_000_000),
+        (32, "Z.ai", 1_000_000),
+        (33, "MiniMax", 1_000_000),
+        (34, "Tencent TokenHub", 1_048_576),
+    ] {
+        assert_eq!(options[index].provider, provider, "{index}");
+        assert_eq!(options[index].context_window, Some(window), "{index}");
+    }
     assert_eq!(options[1].provider, "Muse");
     assert_eq!(options[3].provider, "Kimi");
     assert_eq!(options[5].provider, "Qwen");
@@ -480,6 +497,19 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             "{model}"
         );
     }
+}
+
+/// Lists the harness models with Muse and Kimi keys, no reachable local
+/// server, and ` qwen3:latest ` as the configured local model.
+async fn harness_models_with_muse_and_kimi_keys() -> Vec<HarnessModelOption> {
+    let environment = environment(&[
+        ("KIMI_API_KEY", "key"),
+        ("MODEL_API_KEY", "key"),
+        ("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url()),
+        ("OPENAI_COMPATIBLE_MODEL", " qwen3:latest "),
+    ]);
+
+    harness_models(&environment, |_| false).await
 }
 
 #[tokio::test]
@@ -1342,6 +1372,102 @@ async fn harness_models_gate_deepseek_on_its_api_key() {
             (AgentModel::DeepSeekFlash, HarnessModelStatus::Ready),
         ]
     );
+}
+
+#[test]
+/// Resolves each picked GLM, `MiniMax`, and Tencent model to its provider and
+/// catalog entry, and round-trips its registration key to the picked id.
+fn glm_minimax_and_tencent_picks_resolve_to_their_provider_and_catalog_entry() {
+    // Arrange
+    let environment = environment(&[]);
+    let cases = [
+        (AgentModel::Glm53, ModelProvider::Zai, GLM_5_3),
+        (AgentModel::Glm53Flash, ModelProvider::Zai, GLM_5_3_FLASH),
+        (
+            AgentModel::MiniMaxM31Flash,
+            ModelProvider::MiniMax,
+            MINIMAX_M3_1_FLASH,
+        ),
+        (AgentModel::Hy4Flash, ModelProvider::Tencent, HY4_FLASH),
+    ];
+
+    for (picked, provider, model) in cases {
+        // Act
+        let selection = ModelSelection::resolve(picked.as_str(), &environment)
+            .expect("a cataloged pick should resolve");
+
+        // Assert
+        assert_eq!(selection.provider, provider, "{picked:?}");
+        assert_eq!(selection.model, model, "{picked:?}");
+        assert!(selection.catalog_spec().is_some(), "{picked:?}");
+        assert_eq!(
+            ModelSelection::model_id_of(&selection.key()),
+            picked.as_str()
+        );
+    }
+}
+
+#[tokio::test]
+/// Marks the GLM, `MiniMax`, and Tencent models ready once their provider's
+/// key is stored, and asks for that key otherwise, each provider on its own.
+async fn harness_models_gate_glm_minimax_and_tencent_on_their_api_keys() {
+    // Arrange
+    let base_url = unreachable_base_url();
+    let cases = [
+        (
+            "ZAI_API_KEY",
+            "zai",
+            vec![AgentModel::Glm53, AgentModel::Glm53Flash],
+        ),
+        (
+            "MINIMAX_API_KEY",
+            "minimax",
+            vec![AgentModel::MiniMaxM31Flash],
+        ),
+        ("TOKENHUB_API_KEY", "tencent", vec![AgentModel::Hy4Flash]),
+    ];
+    let statuses_of = |options: Vec<HarnessModelOption>, models: &[AgentModel]| {
+        options
+            .into_iter()
+            .filter(|option| models.contains(&option.model))
+            .map(|option| (option.model, option.status))
+            .collect::<Vec<_>>()
+    };
+    let without_keys = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+    let missing_options = harness_models(&without_keys, |_| false).await;
+
+    for (variable, provider, models) in cases {
+        let with_key = environment(&[(variable, "key"), ("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+
+        // Act
+        let missing = statuses_of(missing_options.clone(), &models);
+        let configured_options = harness_models(&with_key, |_| false).await;
+        let configured = statuses_of(configured_options.clone(), &models);
+        let others_ready = configured_options
+            .iter()
+            .filter(|option| !models.contains(&option.model))
+            .any(|option| option.status == HarnessModelStatus::Ready);
+
+        // Assert
+        let required = HarnessModelStatus::ApiKeyRequired(provider);
+        assert_eq!(
+            missing,
+            models
+                .iter()
+                .map(|model| (*model, required))
+                .collect::<Vec<_>>(),
+            "{provider}"
+        );
+        assert_eq!(
+            configured,
+            models
+                .iter()
+                .map(|model| (*model, HarnessModelStatus::Ready))
+                .collect::<Vec<_>>(),
+            "{provider}"
+        );
+        assert!(!others_ready, "{variable} readies only {provider} models");
+    }
 }
 
 #[test]

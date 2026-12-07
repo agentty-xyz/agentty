@@ -375,3 +375,45 @@ fn test_deepseek_selections_round_trip_through_persisted_values() {
         AgentSelection::new(AgentKind::Codex, AgentKind::Codex.default_model())
     );
 }
+
+#[test]
+/// Round-trips GLM, `MiniMax`, and Tencent selections through their stored
+/// agent and model values, and resolves model-only values to the harness.
+fn test_glm_minimax_and_tencent_selections_round_trip_through_persisted_values() {
+    // Arrange
+    let selections = [
+        AgentSelection::new(AgentKind::Harness, AgentModel::Glm53),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Glm53Flash),
+        AgentSelection::new(AgentKind::Harness, AgentModel::MiniMaxM31Flash),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Hy4Flash),
+    ];
+
+    // Act
+    let restored = selections.map(|selection| {
+        parse_persisted_session_agent_model(
+            Some(selection.kind().to_string().as_str()),
+            selection.model().as_str(),
+        )
+    });
+    let model_only = selections
+        .map(|selection| parse_persisted_session_agent_model(None, selection.model().as_str()));
+    let on_claude = parse_persisted_session_agent_model(Some("claude"), "glm-5.3");
+
+    // Assert
+    assert_eq!(restored, selections);
+    assert_eq!(model_only, selections);
+    assert_eq!(
+        selections.map(|selection| selection.model().as_str()),
+        [
+            "glm-5.3",
+            "glm-5.3-flash",
+            "MiniMax-M3.1-Flash",
+            "hy4-flash"
+        ]
+    );
+    // Claude cannot run a GLM model, so its default model takes over.
+    assert_eq!(
+        on_claude,
+        AgentSelection::new(AgentKind::Claude, AgentKind::Claude.default_model())
+    );
+}
