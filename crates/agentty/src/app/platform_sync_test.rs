@@ -2487,3 +2487,29 @@ async fn publishing_and_discovering_review_requests_push_sync_links_once_per_pr_
         format!("links 22 clm_secret +[pr:{discovered_url}] -[]")
     );
 }
+
+#[tokio::test]
+async fn an_unloaded_claimed_session_still_pushes_its_branch_when_setup_finishes() {
+    // Arrange
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, _runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let project_id = app.active_project_id();
+    let session_id = app
+        .spawn_claimed_sync_session(project_id, PLATFORM_URL, &start(true))
+        .await
+        .expect("claimed sync session should spawn");
+    // Simulate switching away from the project before setup completes.
+    *app.sessions = test_support::session_manager_with_sessions(Vec::new());
+
+    // Act
+    let calls = drive_until_calls(&mut app, &platform, "links", 1).await;
+
+    // Assert
+    assert_eq!(
+        calls[0],
+        format!(
+            "links 12 clm_secret +[branch:{}] -[]",
+            session_branch(&session_id)
+        )
+    );
+}

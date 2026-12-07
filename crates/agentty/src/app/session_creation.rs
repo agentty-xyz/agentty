@@ -217,9 +217,11 @@ impl App {
         };
         if let Some(session_id) = &pending.session_id {
             self.refresh_workspace_preparation(session_id).await;
-            if result.is_ok() && self.sessions.session_for_id(session_id).is_some() {
+            if result.is_ok() {
                 self.report_platform_task_branch(session_id).await;
-                self.dispatch_prepared_prompt(session_id).await;
+                if self.sessions.session_for_id(session_id).is_some() {
+                    self.dispatch_prepared_prompt(session_id).await;
+                }
             }
         }
         if let Some(response_tx) = pending.response_tx {
