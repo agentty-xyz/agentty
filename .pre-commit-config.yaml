@@ -38,7 +38,7 @@ repos:
         entry: mdformat
         language: python
         additional_dependencies:
-          - mdformat==0.7.22
+          - mdformat==1.0.0
           - mdformat-front-matters==2.0.0
           - mdformat-gfm==1.0.0
         args: ['--wrap', '88']
