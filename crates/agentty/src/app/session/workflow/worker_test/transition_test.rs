@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::future::pending;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -513,22 +513,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         .join("sess1")
         .join("images")
         .join("image-1.png");
-    let image_directory = attachment_path
-        .parent()
-        .expect("attachment should have a parent")
-        .to_path_buf();
-    let mut fs_client = mock_fs_client_with_existing_directories();
-    let expected_attachment_path = attachment_path.clone();
-    fs_client
-        .expect_remove_file()
-        .once()
-        .withf(move |path| path == &expected_attachment_path)
-        .returning(|_| Box::pin(async { Ok(()) }));
-    fs_client
-        .expect_remove_dir()
-        .once()
-        .withf(move |path| path == &image_directory)
-        .returning(|_| Box::pin(async { Ok(()) }));
+    let fs_client = fs_client_expecting_attachment_cleanup(&attachment_path);
 
     let mut mock_git_client = MockGitClient::new();
     mock_git_client
@@ -598,6 +583,29 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         Status::Review
     );
     assert_eq!(persisted_session.status, "Review");
+}
+
+/// Returns a filesystem mock that expects the turn to remove the staged
+/// attachment and then its now-empty image directory once.
+fn fs_client_expecting_attachment_cleanup(attachment_path: &Path) -> fs::MockFsClient {
+    let image_directory = attachment_path
+        .parent()
+        .expect("attachment should have a parent")
+        .to_path_buf();
+    let mut fs_client = mock_fs_client_with_existing_directories();
+    let expected_attachment_path = attachment_path.to_path_buf();
+    fs_client
+        .expect_remove_file()
+        .once()
+        .withf(move |path| path == &expected_attachment_path)
+        .returning(|_| Box::pin(async { Ok(()) }));
+    fs_client
+        .expect_remove_dir()
+        .once()
+        .withf(move |path| path == &image_directory)
+        .returning(|_| Box::pin(async { Ok(()) }));
+
+    fs_client
 }
 
 #[tokio::test]
@@ -747,21 +755,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
                 && request.host_caches == HostCacheSharing::Shared
         })
         .returning(|_session_id, _req, _events| {
-            Box::pin(async {
-                Ok(TurnResult {
-                    assistant_message: AgentResponse {
-                        graph_directives: Vec::new(),
-                        notes: Vec::new(),
-                        answer: "done".to_string(),
-                        questions: Vec::new(),
-                        review_comment_outcomes: Vec::new(),
-                    },
-                    context_reset: false,
-                    harness_report: None,
-                    provider_conversation_id: None,
-                    usage: ag_contracts::TurnUsage::default(),
-                })
-            })
+            Box::pin(async { Ok(successful_turn_result("done")) })
         });
 
     let mut mock_git_client = mock_git_client_detecting_main_repo(base_dir.path().join("main"));

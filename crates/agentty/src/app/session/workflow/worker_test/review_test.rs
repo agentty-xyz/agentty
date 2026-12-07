@@ -344,21 +344,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
                 .expect("operations"),
             Vec::<crate::infra::db::SessionReviewCommentResolutionRow>::new()
         );
-        tokio::time::timeout(Duration::from_secs(1), async {
-            let mut completed = false;
-            while !completed {
-                let event = app_event_rx.recv().await.expect("missing app event");
-                completed = matches!(
-                    event,
-                    AppEvent::PublishedBranchSyncUpdated {
-                        sync_status: PublishedBranchSyncStatus::Succeeded,
-                        ..
-                    }
-                );
-            }
-        })
-        .await
-        .expect("timed out waiting for completed branch sync");
+        wait_for_completed_branch_sync(&mut app_event_rx).await;
         let notice = transcript
             .lock()
             .expect("transcript lock should be available")
@@ -382,6 +368,25 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
             "[Review Comments] Replied to 1 review thread(s) and resolved 1 fixed thread(s)."
         );
     }
+}
+
+/// Waits until the background push reports a succeeded published-branch sync.
+async fn wait_for_completed_branch_sync(app_event_rx: &mut mpsc::UnboundedReceiver<AppEvent>) {
+    tokio::time::timeout(Duration::from_secs(1), async {
+        let mut completed = false;
+        while !completed {
+            let event = app_event_rx.recv().await.expect("missing app event");
+            completed = matches!(
+                event,
+                AppEvent::PublishedBranchSyncUpdated {
+                    sync_status: PublishedBranchSyncStatus::Succeeded,
+                    ..
+                }
+            );
+        }
+    })
+    .await
+    .expect("timed out waiting for completed branch sync");
 }
 
 /// Completes a review turn without publishing, then restores its targets for
