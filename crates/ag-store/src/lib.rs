@@ -6,6 +6,7 @@ mod error;
 mod execution_graph;
 mod node_pull_request;
 mod operation;
+mod pending_input;
 mod platform_task;
 mod project;
 mod remote_device;
@@ -53,6 +54,7 @@ pub use node_pull_request::{
 pub use operation::{
     OperationLivenessRepository, OperationRepository, SessionOperationRow, StalledOperationRow,
 };
+pub use pending_input::{ComposerDraftRow, PendingInputRepository};
 pub use platform_task::{
     NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRepository, PlatformTaskRow,
     PlatformTaskState, SettledPlatformTask,

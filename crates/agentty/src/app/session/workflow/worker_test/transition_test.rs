@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::future::pending;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -100,6 +100,7 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         git_client: Arc::new(MockGitClient::new()),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -181,6 +182,7 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         git_client: Arc::new(MockGitClient::new()),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -276,6 +278,7 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         git_client: Arc::new(MockGitClient::new()),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -396,6 +399,7 @@ async fn test_apply_turn_result_reports_background_push_failures() {
         git_client: Arc::new(mock_git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -509,22 +513,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         .join("sess1")
         .join("images")
         .join("image-1.png");
-    let image_directory = attachment_path
-        .parent()
-        .expect("attachment should have a parent")
-        .to_path_buf();
-    let mut fs_client = mock_fs_client_with_existing_directories();
-    let expected_attachment_path = attachment_path.clone();
-    fs_client
-        .expect_remove_file()
-        .once()
-        .withf(move |path| path == &expected_attachment_path)
-        .returning(|_| Box::pin(async { Ok(()) }));
-    fs_client
-        .expect_remove_dir()
-        .once()
-        .withf(move |path| path == &image_directory)
-        .returning(|_| Box::pin(async { Ok(()) }));
+    let fs_client = fs_client_expecting_attachment_cleanup(&attachment_path);
 
     let mut mock_git_client = MockGitClient::new();
     mock_git_client
@@ -559,6 +548,7 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         git_client: Arc::new(mock_git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -593,6 +583,29 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
         Status::Review
     );
     assert_eq!(persisted_session.status, "Review");
+}
+
+/// Returns a filesystem mock that expects the turn to remove the staged
+/// attachment and then its now-empty image directory once.
+fn fs_client_expecting_attachment_cleanup(attachment_path: &Path) -> fs::MockFsClient {
+    let image_directory = attachment_path
+        .parent()
+        .expect("attachment should have a parent")
+        .to_path_buf();
+    let mut fs_client = mock_fs_client_with_existing_directories();
+    let expected_attachment_path = attachment_path.to_path_buf();
+    fs_client
+        .expect_remove_file()
+        .once()
+        .withf(move |path| path == &expected_attachment_path)
+        .returning(|_| Box::pin(async { Ok(()) }));
+    fs_client
+        .expect_remove_dir()
+        .once()
+        .withf(move |path| path == &image_directory)
+        .returning(|_| Box::pin(async { Ok(()) }));
+
+    fs_client
 }
 
 #[tokio::test]
@@ -635,7 +648,6 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
     expect_clean_main_checkout_snapshot(&mut mock_git_client, base_dir.path().join("main"));
 
     let cancel_token = Arc::new(Mutex::new(CancellationToken::new()));
-    let transcript = empty_transcript();
     let context = SessionWorkerContext {
         sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
@@ -655,8 +667,9 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         folder: base_dir.path().to_path_buf(),
         fs_client: Arc::new(mock_fs_client_with_existing_directories()),
         git_client: Arc::new(mock_git_client),
-        transcript: Arc::clone(&transcript),
+        transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -686,7 +699,7 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
         error_message.contains("[Stopped]"),
         "error should contain [Stopped], got: {error_message}"
     );
-    let output_text = transcript_text(&transcript);
+    let output_text = transcript_text(&context.transcript);
     assert!(
         output_text.contains("[Stopped]"),
         "stopped message should be appended to transcript, got: {output_text}"
@@ -742,21 +755,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
                 && request.host_caches == HostCacheSharing::Shared
         })
         .returning(|_session_id, _req, _events| {
-            Box::pin(async {
-                Ok(TurnResult {
-                    assistant_message: AgentResponse {
-                        graph_directives: Vec::new(),
-                        notes: Vec::new(),
-                        answer: "done".to_string(),
-                        questions: Vec::new(),
-                        review_comment_outcomes: Vec::new(),
-                    },
-                    context_reset: false,
-                    harness_report: None,
-                    provider_conversation_id: None,
-                    usage: ag_contracts::TurnUsage::default(),
-                })
-            })
+            Box::pin(async { Ok(successful_turn_result("done")) })
         });
 
     let mut mock_git_client = mock_git_client_detecting_main_repo(base_dir.path().join("main"));
@@ -797,6 +796,7 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
         git_client: Arc::new(mock_git_client),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -905,6 +905,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
         git_client: Arc::new(mock_git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -1002,6 +1003,7 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
         git_client: Arc::new(mock_git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -1105,6 +1107,7 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
         git_client: Arc::new(mock_git_client),
         transcript: Arc::clone(&transcript),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
         session_update_versions: Arc::default(),
         session_id: "sess1".into(),
@@ -1215,6 +1218,7 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         git_client: Arc::new(MockGitClient::new()),
         transcript: empty_transcript(),
         queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -1323,6 +1327,7 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             git_client: Arc::new(MockGitClient::new()),
             transcript: empty_transcript(),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::default(),
             review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
             session_update_versions: Arc::default(),

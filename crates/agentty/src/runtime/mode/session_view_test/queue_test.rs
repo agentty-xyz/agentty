@@ -10,12 +10,13 @@ use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use super::super::end_in_progress_turn;
 use super::support::{handle, new_test_app_with_session, queued_message};
 use crate::app::test_support::{SteerableSessionChannel, TestSessionRunFactory};
-use crate::domain::session::Status;
+use crate::domain::session::{QueuedMessage, Status};
 use crate::domain::transient_message::{
     TransientMessage, TransientMessageAnchor, TransientMessageBody, TransientMessageLifecycle,
     TransientMessageSlot,
 };
-use crate::presentation::app_mode::{AppMode, DiffCommentTarget, DiffLineComments};
+use crate::domain::turn_prompt::TurnPrompt;
+use crate::presentation::app_mode::{AppMode, DiffCommentTarget, DiffLineComments, HelpContext};
 use crate::runtime::EventResult;
 use crate::test_support::telemetry::TRACER_PROVIDER_LOCK;
 
@@ -391,6 +392,78 @@ async fn ctrl_s_sends_queued_chat_into_the_running_turn() {
     );
     assert_eq!(app.sessions.sessions()[0].queued_messages, Vec::new());
     channel.release.cancel();
+}
+
+/// Prompts restored after a restart wait in `Review`, where help offers
+/// `Ctrl+c` to remove the newest of them.
+#[tokio::test]
+async fn ctrl_c_removes_the_newest_restored_prompt_in_review() {
+    // Arrange
+    let (mut app, _base_dir, session_id) = new_test_app_with_session().await;
+    app.sessions.sessions_mut()[0].status = Status::Review;
+    let handles = crate::domain::session::SessionHandles::new(Status::Review);
+    let queued_messages = std::sync::Arc::clone(&handles.queued_messages);
+    for (order, text) in [(0, "older"), (1, "newer")] {
+        queued_messages
+            .lock()
+            .expect("queue")
+            .push_back(QueuedMessage::restored(
+                order,
+                TurnPrompt::from_text(text.to_string()),
+            ));
+    }
+    app.sessions
+        .session_handles_mut()
+        .insert(session_id.clone().into(), handles);
+    app.sessions.sync_from_handles();
+    let view = || AppMode::View {
+        session_id: session_id.clone().into(),
+        scroll_offset: None,
+    };
+    app.mode = view();
+    let backend = ratatui::backend::TestBackend::new(120, 30);
+    let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+
+    // Act
+    handle(
+        &mut app,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+    )
+    .await
+    .expect("help key should be handled");
+    let help_offers_removal = matches!(
+        &app.mode,
+        AppMode::Help {
+            context: HelpContext::View {
+                can_remove_held_queued_messages: true,
+                ..
+            },
+            ..
+        }
+    );
+    app.mode = view();
+    let result = handle(
+        &mut app,
+        &mut terminal,
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    )
+    .await
+    .expect("remove key should be handled");
+
+    // Assert
+    assert!(help_offers_removal);
+    assert!(matches!(result, EventResult::Continue));
+    assert_eq!(
+        queued_messages
+            .lock()
+            .expect("queue")
+            .iter()
+            .map(|message| message.transcript_text().to_string())
+            .collect::<Vec<_>>(),
+        ["older"]
+    );
+    assert_eq!(app.sessions.sessions()[0].status, Status::Review);
 }
 
 /// Polls handle-backed snapshots until the only session reaches `status`.

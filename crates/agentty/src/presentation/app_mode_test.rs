@@ -296,6 +296,7 @@ fn test_help_context_view_keybindings_for_in_progress_show_sync_and_queue_and_hi
         can_fork_session: true,
         can_merge_session_branch: true,
         can_open_worktree: true,
+        can_remove_held_queued_messages: false,
         can_start_staged_session: false,
         can_steer_queued_messages: false,
         can_view_review_comments: false,
@@ -334,6 +335,7 @@ fn test_help_context_restore_mode_ignores_help_only_view_fields() {
         can_fork_session: true,
         can_merge_session_branch: true,
         can_open_worktree: true,
+        can_remove_held_queued_messages: false,
         can_start_staged_session: false,
         can_steer_queued_messages: false,
         can_view_review_comments: false,
@@ -444,6 +446,7 @@ fn test_help_context_view_keybindings_include_publish_pull_request_action() {
         can_fork_session: true,
         can_merge_session_branch: true,
         can_open_worktree: true,
+        can_remove_held_queued_messages: false,
         can_start_staged_session: false,
         can_steer_queued_messages: false,
         can_view_review_comments: false,
@@ -470,6 +473,7 @@ fn test_help_context_view_keybindings_include_the_pull_request_merge() {
         can_fork_session: false,
         can_merge_session_branch: false,
         can_open_worktree: false,
+        can_remove_held_queued_messages: false,
         can_start_staged_session: false,
         can_steer_queued_messages: false,
         can_view_review_comments: true,
@@ -710,6 +714,71 @@ fn into_input_attachments_returns_images_saved_in_diff_restore_targets() {
             vec![PathBuf::from("/tmp/answer.png")],
             vec![PathBuf::from("/tmp/prompt.png")],
             Vec::new(),
+        ]
+    );
+}
+
+#[test]
+fn prompt_composer_input_finds_the_open_composer_and_the_one_a_page_restores() {
+    // Arrange
+    let usage_mode = |restore| {
+        AppMode::Usage(Box::new(super::UsagePanel {
+            restore,
+            scroll_offset: 0,
+            usage: crate::domain::session_usage::SessionUsage::default(),
+        }))
+    };
+    let modes = [
+        prompt_mode_snapshot("open", "open draft").into_prompt_mode(),
+        AppMode::DiffLoading {
+            fallback_view_scroll_offset: None,
+            request_id: 1,
+            restore: Some(Box::new(DiffRestoreTarget::Prompt(prompt_mode_snapshot(
+                "diff",
+                "diff draft",
+            )))),
+            session_id: "diff".into(),
+            sidebar_focus: DiffSidebarFocus::Files,
+        },
+        AppMode::DiffLoading {
+            fallback_view_scroll_offset: None,
+            request_id: 2,
+            restore: None,
+            session_id: "view".into(),
+            sidebar_focus: DiffSidebarFocus::Files,
+        },
+        usage_mode(UsageRestore::Prompt(Box::new(prompt_mode_snapshot(
+            "usage",
+            "usage draft",
+        )))),
+        usage_mode(UsageRestore::View(ConfirmationViewMode {
+            scroll_offset: None,
+            session_id: "usage-view".into(),
+        })),
+        crate::test_support::api_key_input_mode("api-key"),
+        crate::test_support::chatgpt_sign_in_mode("sign-in"),
+        AppMode::List,
+    ];
+
+    // Act
+    let inputs = modes.map(|mode| {
+        mode.prompt_composer_input()
+            .map(|(session_id, input)| (session_id.to_string(), input.text().to_string()))
+    });
+
+    // Assert
+    let draft = |session_id: &str, text: &str| Some((session_id.to_string(), text.to_string()));
+    assert_eq!(
+        inputs,
+        [
+            draft("open", "open draft"),
+            draft("diff", "diff draft"),
+            None,
+            draft("usage", "usage draft"),
+            None,
+            draft("api-key", "draft"),
+            draft("sign-in", "draft"),
+            None,
         ]
     );
 }

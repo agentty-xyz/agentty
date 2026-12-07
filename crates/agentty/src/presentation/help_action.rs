@@ -141,6 +141,8 @@ pub(crate) struct ViewHelpState {
     /// Whether the current session currently has a local worktree directory
     /// available to open.
     pub(crate) can_open_worktree: ViewActionAvailability,
+    /// Whether `Ctrl+c` removes queued prompts restored after a restart.
+    pub(crate) can_remove_held_queued_messages: ViewActionAvailability,
     /// Whether the current draft session has staged prompts and can launch.
     pub(crate) can_start_staged_session: ViewActionAvailability,
     /// Whether queued chat messages can join the running turn now.
@@ -461,6 +463,14 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
     );
 
     append_view_stop_action(&mut actions, action_set);
+
+    if state.can_remove_held_queued_messages.is_enabled() {
+        actions.push(HelpAction::new(
+            "remove queued",
+            "Ctrl+c",
+            "Remove the newest queued chat message restored after a restart",
+        ));
+    }
 
     if action_set.stop_session.is_enabled() && state.can_steer_queued_messages.is_enabled() {
         actions.push(HelpAction::new(

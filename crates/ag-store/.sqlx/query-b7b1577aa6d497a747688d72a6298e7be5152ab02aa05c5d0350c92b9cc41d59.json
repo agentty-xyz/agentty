@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\nSELECT prompt\nFROM session_queued_message\nWHERE session_id = ?\nORDER BY position\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "prompt",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "session_queued_message",
+            "name": "prompt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b7b1577aa6d497a747688d72a6298e7be5152ab02aa05c5d0350c92b9cc41d59"
+}

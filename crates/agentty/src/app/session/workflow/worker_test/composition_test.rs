@@ -64,6 +64,7 @@ async fn workers_reuse_channels_and_recompose_after_model_switch_and_shutdown() 
         child_pid: context.child_pid,
         folder: context.folder,
         queued_messages: context.queued_messages,
+        queued_message_save_lock: context.queued_message_save_lock,
         queued_work_sequence: Arc::default(),
         review_request_client: context.review_request_client,
         session_agent: model_fixture::codex_selection(),

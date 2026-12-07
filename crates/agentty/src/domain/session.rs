@@ -500,6 +500,15 @@ impl Session {
                 .is_some_and(QueuedMessage::is_steerable)
     }
 
+    /// Returns whether the session holds chat prompts restored after a
+    /// restart while it allows review actions, as in `Review`, `Watching`,
+    /// or `AgentReview`: the prompts then wait for the user's next message
+    /// or review-comment reply, and `Ctrl+c` removes them one at a time.
+    pub fn has_held_queued_messages(&self) -> bool {
+        self.status.allows_review_actions()
+            && self.queued_messages.iter().any(QueuedMessage::is_held)
+    }
+
     /// Returns whether the session can be canceled by the user.
     ///
     /// Running sessions can be canceled from the list after their active turn
@@ -877,6 +886,7 @@ pub(crate) fn status_message(
 /// across both kinds of work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueuedMessage {
+    held: bool,
     order: u64,
     prompt: TurnPrompt,
     steerable: bool,
@@ -889,11 +899,34 @@ impl QueuedMessage {
         let transcript_text = prompt.transcript_text();
 
         Self {
+            held: false,
             order,
             prompt,
             steerable: false,
             transcript_text,
         }
+    }
+
+    /// Creates one prompt restored from the store after a restart.
+    ///
+    /// It is held: the worker leaves it queued until the user sends their
+    /// next message in the session, which releases it.
+    pub(crate) fn restored(order: u64, prompt: TurnPrompt) -> Self {
+        Self {
+            held: true,
+            ..Self::new(order, prompt)
+        }
+    }
+
+    /// Returns whether the prompt waits for the user's next message before
+    /// it can run.
+    pub(crate) fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// Lets a held prompt run in its queue position.
+    pub(crate) fn release(&mut self) {
+        self.held = false;
     }
 
     /// Marks whether the prompt can join the running turn instead of
@@ -934,6 +967,18 @@ impl QueuedMessage {
     }
 }
 
+/// What the writes of one session's queued prompts know about the stored
+/// copy, guarded by [`SessionHandles::queued_message_save_lock`].
+#[derive(Debug, Default)]
+pub struct QueuedMessageSaveState {
+    /// Whether loading the stored prompts failed. The live queue then lacks
+    /// them, so writes skip the store instead of overwriting them.
+    pub is_unread: bool,
+    /// Whether the user has been told that the last write failed or was
+    /// skipped, so the next one stays quiet until a write succeeds.
+    pub is_warned: bool,
+}
+
 /// Shared runtime handles for one active session worker.
 pub struct SessionHandles {
     /// Serializes branch-publish ownership with queued branch operations.
@@ -953,9 +998,16 @@ pub struct SessionHandles {
     /// In-memory queue of prompts staged while the current turn is running.
     ///
     /// Pushed by the chat composer when the user submits while the session is
-    /// `InProgress`; popped by the session worker between turns. The queue is
-    /// session-local and discarded on app restart.
+    /// `InProgress`; popped by the session worker between turns. Every change
+    /// is also written to the store, so a restart restores the prompts not
+    /// sent yet.
     pub queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
+    /// Serializes the writes of [`Self::queued_messages`] to the store and
+    /// guards what those writes learned about the stored copy.
+    ///
+    /// The guard is held across the store write, so this is intentionally
+    /// an async mutex rather than [`std::sync::Mutex`].
+    pub queued_message_save_lock: Arc<AsyncMutex<QueuedMessageSaveState>>,
     /// Monotonic submission order shared by queued chat and workflow actions.
     pub queued_work_sequence: Arc<AtomicU64>,
     /// Shared mutable status synchronized with persistence/UI.
@@ -986,6 +1038,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::default(),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),
@@ -1002,6 +1055,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::default(),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),
@@ -1024,6 +1078,7 @@ impl SessionHandles {
             child_pid: Arc::new(Mutex::new(None)),
             queued_actions: Arc::new(Mutex::new(TransientMessageStore::default())),
             queued_messages: Arc::new(Mutex::new(VecDeque::new())),
+            queued_message_save_lock: Arc::default(),
             queued_work_sequence: Arc::new(AtomicU64::new(0)),
             status: Arc::new(Mutex::new(status)),
             steerable_turn: Arc::default(),

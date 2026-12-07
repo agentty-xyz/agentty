@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::SessionTaskService;
+use super::queued_message_store::QueuedMessageStore;
 use crate::app::AppEvent;
 use crate::app::orchestrator_brief::SteeredPrompts;
 use crate::app::service::SessionUpdateVersionMap;
@@ -47,6 +48,8 @@ pub(super) struct QueuedMessageSteering {
     /// Keeps the worker on the steered turn until this delivery settles.
     pub(super) delivery: SteeringDelivery,
     pub(super) message_traces: Arc<Mutex<HashMap<(SessionId, u64), QueuedTrace>>>,
+    /// Store copy of the queue, written after prompts leave or return.
+    pub(super) queued_message_store: QueuedMessageStore,
     pub(super) queued_messages: Arc<Mutex<VecDeque<QueuedMessage>>>,
     pub(super) session_id: SessionId,
     pub(super) session_run: SessionRunClient,
@@ -94,13 +97,18 @@ impl QueuedMessageSteering {
     /// Waits for earlier deliveries of the same session. When one of them
     /// returned an older prompt to the queue, `messages` follow it there
     /// instead of overtaking it.
+    ///
+    /// The store forgets the prompts while they are delivered and learns of
+    /// any that return to the queue.
     pub(super) async fn run(self, messages: Vec<SteeredMessage>) {
         let _order = self.delivery.deliveries.order.lock().await;
+        self.queued_message_store.save().await;
         if messages
             .first()
             .is_some_and(|steered| self.has_older_queued_message(&steered.message))
         {
             self.restore(messages.into_iter());
+            self.queued_message_store.save().await;
 
             return;
         }
@@ -112,7 +120,9 @@ impl QueuedMessageSteering {
                 .steer(steered.message.prompt().clone())
                 .await
             {
-                if self.restore(std::iter::once(steered).chain(messages)) {
+                let is_restored = self.restore(std::iter::once(steered).chain(messages));
+                self.queued_message_store.save().await;
+                if is_restored {
                     self.report_rejection(&error).await;
                 }
 

@@ -13,17 +13,23 @@ use super::support::{
     database_with_session, session_manager_with_one_session, test_services,
     test_services_with_event_receiver, test_session,
 };
-use crate::app::{AppEvent, SessionManager};
+use crate::app::{AppEvent, AppServices, SessionManager};
 use crate::domain::session::{QueuedMessage, Status};
 use crate::domain::session_message::SessionMessageKind;
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::test_support::poison_lock;
 
-#[test]
-fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
+#[tokio::test]
+async fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
     // Arrange
     let session = test_session("", Status::InProgress, None, "");
+    let database = database_with_session(&session).await;
     let mut manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
     let queue = Arc::clone(
         &manager
             .session_handles()
@@ -42,7 +48,7 @@ fn retracting_from_a_poisoned_queue_preserves_its_pending_message() {
     assert!(poisoned.is_err());
 
     // Act
-    let removed = manager.pop_last_queued_message("session-id");
+    let removed = manager.pop_last_queued_message(&services, "session-id");
 
     // Assert
     assert!(removed.is_none());
@@ -157,6 +163,151 @@ async fn test_enqueue_message_skips_a_poisoned_queue() {
             .get_ref()
             .is_empty()
     );
+}
+
+#[tokio::test]
+/// Ensures queued and retracted chat prompts reach the store by the time
+/// shutdown has waited for background work, oldest first.
+async fn test_queued_and_retracted_prompts_reach_the_store() {
+    // Arrange
+    let session = test_session("Prompt", Status::InProgress, Some("Title"), "");
+    let database = database_with_session(&session).await;
+    let mut session_manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
+    for prompt in ["first", "second", "third"] {
+        session_manager
+            .enqueue_message(&services, "session-id", prompt)
+            .expect("enqueue_message should succeed for InProgress session");
+    }
+    services.wait_for_cleanup_tasks(None).await;
+    let queued = database
+        .pending_inputs()
+        .load_queued_messages("session-id")
+        .await
+        .expect("saved queue");
+
+    // Act
+    let retracted = session_manager.pop_last_queued_message(&services, "session-id");
+    services.wait_for_cleanup_tasks(None).await;
+
+    // Assert
+    let prompt_texts = |saved: Vec<String>| {
+        saved
+            .iter()
+            .map(|prompt| {
+                serde_json::from_str::<TurnPrompt>(prompt)
+                    .expect("saved prompt")
+                    .text
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(prompt_texts(queued), ["first", "second", "third"]);
+    assert_eq!(
+        retracted.map(|message| message.transcript_text().to_string()),
+        Some("third".to_string())
+    );
+    assert_eq!(
+        prompt_texts(
+            database
+                .pending_inputs()
+                .load_queued_messages("session-id")
+                .await
+                .expect("saved queue")
+        ),
+        ["first", "second"]
+    );
+}
+
+/// Ensures the user's next message releases the prompts restored after a
+/// restart, which stay ahead of it, in every status that queues it behind
+/// them.
+#[tokio::test]
+async fn test_next_message_releases_restored_prompts_ahead_of_it() {
+    for status in [Status::Review, Status::Watching, Status::AgentReview] {
+        // Arrange
+        let (mut session_manager, services) = manager_with_restored_prompt(status).await;
+
+        // Act
+        session_manager
+            .enqueue_message(&services, "session-id", "next")
+            .expect("enqueue_message should succeed");
+
+        // Assert
+        assert_eq!(
+            queued_texts_and_holds(&session_manager),
+            [("restored".to_string(), false), ("next".to_string(), false)],
+            "{status:?}"
+        );
+    }
+}
+
+/// Ensures a review-comment reply, such as one sent from Diff mode, releases
+/// the prompts restored after a restart so they run ahead of it.
+#[tokio::test]
+async fn test_review_comment_reply_releases_restored_prompts() {
+    // Arrange
+    let (mut session_manager, services) = manager_with_restored_prompt(Status::Watching).await;
+
+    // Act
+    session_manager
+        .reply_to_review_comments(
+            &services,
+            "session-id",
+            "review reply",
+            vec!["thread-42".to_string()],
+        )
+        .await;
+
+    // Assert
+    assert!(
+        queued_texts_and_holds(&session_manager)
+            .iter()
+            .all(|(_, is_held)| !is_held)
+    );
+}
+
+/// Builds a manager whose only session, in `status`, holds one prompt
+/// restored after a restart, with services over its store.
+async fn manager_with_restored_prompt(status: Status) -> (SessionManager, AppServices) {
+    let session = test_session("Prompt", status, Some("Title"), "");
+    let database = database_with_session(&session).await;
+    let session_manager = session_manager_with_one_session(session);
+    let services = test_services(
+        &database,
+        Arc::new(git::MockGitClient::new()),
+        Arc::new(forge::MockReviewRequestClient::new()),
+    );
+    let handles = session_manager
+        .session_handles()
+        .get("session-id")
+        .expect("handles");
+    let order = handles.next_queued_work_order();
+    handles
+        .queued_messages
+        .lock()
+        .expect("queue")
+        .push_back(QueuedMessage::restored(
+            order,
+            TurnPrompt::from_text("restored".to_string()),
+        ));
+
+    (session_manager, services)
+}
+
+/// Returns each queued prompt's text and whether it is held.
+fn queued_texts_and_holds(session_manager: &SessionManager) -> Vec<(String, bool)> {
+    session_manager
+        .session_handles()
+        .get("session-id")
+        .expect("handles")
+        .queued_message_snapshot()
+        .iter()
+        .map(|message| (message.transcript_text().to_string(), message.is_held()))
+        .collect()
 }
 
 #[tokio::test]

@@ -40,7 +40,8 @@ use crate::app::service::test_support::accepting_session_commands;
 use crate::app::session::SessionError;
 use crate::app::session::workflow::steering::SteeringDeliveries;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
-use crate::domain::session::Status;
+use crate::domain::session::{QueuedMessage, Status};
+use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::AppRepositories;
 use crate::infra::fs;
 use crate::test_support::telemetry::TRACER_PROVIDER_LOCK;
@@ -127,7 +128,7 @@ async fn test_process_queued_message_clears_queue_when_user_stops_running_turn()
         .expect("queued message should be available");
     let turn_result =
         SessionWorkerService::process_queued_message(&context, &run_client, message, false).await;
-    SessionWorkerService::clear_queued_messages_after_stop(&context, turn_result.as_ref());
+    SessionWorkerService::clear_queued_messages_after_stop(&context, turn_result.as_ref()).await;
 
     // Assert — first prompt was dispatched, the stopped result propagated,
     // and the remaining queued prompt was cleared.
@@ -196,6 +197,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
             0,
             "queued follow-up",
         )]))),
+        queued_message_save_lock: Arc::default(),
         review_request_client: Arc::new(forge::MockReviewRequestClient::new()),
 
         session_update_versions: Arc::default(),
@@ -283,7 +285,7 @@ async fn test_clear_queued_messages_drops_all_pending_prompts() {
     let context = queue_helper_context(Arc::clone(&queue)).await;
 
     // Act
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
 
     // Assert
     assert!(queue.lock().expect("queue lock").is_empty());
@@ -300,7 +302,7 @@ async fn test_clear_queued_messages_updates_shared_queue_state() {
 
     // Act
     let has_queued_before_clear = !queue.lock().expect("queue lock").is_empty();
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
     let has_queued_after_clear = !queue.lock().expect("queue lock").is_empty();
 
     // Assert
@@ -460,6 +462,57 @@ async fn test_next_scheduled_work_pauses_queued_work_for_question() {
     );
 }
 
+/// Prompts restored after a restart stay queued while other work for the
+/// session runs, and run in their order once the user's next message
+/// releases them.
+#[tokio::test]
+async fn test_restored_prompts_wait_for_release_while_other_work_runs() {
+    // Arrange
+    let queued = VecDeque::from([
+        QueuedMessage::restored(0, TurnPrompt::from_text("restored".to_string())),
+        QueuedMessage::restored(1, TurnPrompt::from_text("also restored".to_string())),
+    ]);
+    let (context, _db, queue_handle, _base_dir) =
+        queue_test_context(MockAgentChannel::new(), queued, Status::Review).await;
+    let mut commands = VecDeque::from([
+        ScheduledSessionCommand::queued(
+            SessionCommand::Rebase {
+                base_branch: "main".to_string(),
+                operation_id: "queued-rebase".to_string(),
+            },
+            2,
+        ),
+        ScheduledSessionCommand::immediate(resume_command("review-request")),
+    ]);
+
+    // Act
+    let sync = ag_worker::next_work(&context, &mut commands);
+    let review = ag_worker::next_work(&context, &mut commands);
+    let held = ag_worker::next_work(&context, &mut commands);
+    queue_handle
+        .lock()
+        .expect("queue lock")
+        .iter_mut()
+        .for_each(QueuedMessage::release);
+    let first = ag_worker::next_work(&context, &mut commands);
+    let second = ag_worker::next_work(&context, &mut commands);
+
+    // Assert
+    assert!(
+        matches!(sync, Some(ScheduledSessionWork::Command(command)) if command.queued_order == Some(2))
+    );
+    assert!(
+        matches!(review, Some(ScheduledSessionWork::Command(command)) if command.command.operation_id() == "review-request")
+    );
+    assert!(held.is_none());
+    assert!(
+        matches!(first, Some(ScheduledSessionWork::Message(message)) if message.transcript_text() == "restored")
+    );
+    assert!(
+        matches!(second, Some(ScheduledSessionWork::Message(message)) if message.transcript_text() == "also restored")
+    );
+}
+
 #[tokio::test]
 async fn review_commands_wait_for_question_answers_even_when_immediate() {
     for queued in [false, true] {
@@ -600,7 +653,7 @@ async fn test_clear_queued_messages_tolerates_a_poisoned_queue() {
     assert!(poisoned.is_err());
 
     // Act
-    context.clear_queued_messages();
+    context.clear_queued_messages().await;
 
     // Assert
     assert_eq!(

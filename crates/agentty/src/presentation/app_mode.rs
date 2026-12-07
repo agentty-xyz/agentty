@@ -1099,6 +1099,36 @@ impl AppMode {
         }
     }
 
+    /// Returns the session and input of the prompt composer this mode holds,
+    /// whether open or saved behind a diff, usage panel, or popup that
+    /// restores it.
+    pub(crate) fn prompt_composer_input(&self) -> Option<(&SessionId, &InputState)> {
+        let snapshot = match self {
+            Self::Prompt {
+                input, session_id, ..
+            } => return Some((session_id, input)),
+            Self::Diff { restore, .. } | Self::DiffLoading { restore, .. } => {
+                let Some(DiffRestoreTarget::Prompt(snapshot)) = restore.as_deref() else {
+                    return None;
+                };
+
+                snapshot
+            }
+            Self::Usage(panel) => {
+                let UsageRestore::Prompt(snapshot) = &panel.restore else {
+                    return None;
+                };
+
+                snapshot.as_ref()
+            }
+            Self::ApiKeyInput { dialog } => &dialog.restore,
+            Self::ChatGptSignIn { dialog } => &dialog.restore,
+            _ => return None,
+        };
+
+        Some((&snapshot.session_id, &snapshot.input))
+    }
+
     /// Returns the open `@`-mention lookup of the prompt composer, question
     /// answer, or diff comment currently being edited.
     pub(crate) fn active_at_mention_mut(&mut self) -> Option<ActiveAtMention<'_>> {
@@ -1164,6 +1194,8 @@ pub enum HelpContext {
         can_merge_session_branch: bool,
         /// Whether the session worktree may be opened externally.
         can_open_worktree: bool,
+        /// Whether `Ctrl+c` removes queued prompts restored after a restart.
+        can_remove_held_queued_messages: bool,
         /// Whether a staged draft session may begin its first turn.
         can_start_staged_session: bool,
         /// Whether queued chat messages may join the running turn now.
@@ -1226,6 +1258,7 @@ impl HelpContext {
                 can_fork_session,
                 can_merge_session_branch,
                 can_open_worktree,
+                can_remove_held_queued_messages,
                 can_start_staged_session,
                 can_steer_queued_messages,
                 can_view_review_comments,
@@ -1242,6 +1275,9 @@ impl HelpContext {
                         *can_merge_session_branch,
                     ),
                     can_open_worktree: ViewActionAvailability::from_bool(*can_open_worktree),
+                    can_remove_held_queued_messages: ViewActionAvailability::from_bool(
+                        *can_remove_held_queued_messages,
+                    ),
                     can_start_staged_session: ViewActionAvailability::from_bool(
                         *can_start_staged_session,
                     ),
