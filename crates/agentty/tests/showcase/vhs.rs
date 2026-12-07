@@ -10,50 +10,12 @@
 
 use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tokio::fs;
 use tokio::process::Command;
 
-use crate::ShowcaseResult;
-
-/// A VHS theme with the background VHS pads its frames with.
-#[derive(Clone, Copy)]
-pub(crate) struct Theme {
-    /// Name VHS knows the theme by.
-    pub(crate) name: &'static str,
-    /// The theme's `background` in VHS's `themes.json`.
-    pub(crate) background: &'static str,
-}
-
-/// The `Dracula` theme of the marketing demo.
-pub(crate) const DRACULA: Theme = Theme {
-    name: "Dracula",
-    background: "#1e1f29",
-};
-
-/// The `OneDark` theme of the feature recordings.
-pub(crate) const ONE_DARK: Theme = Theme {
-    name: "OneDark",
-    background: "#1e2127",
-};
-
-/// The VHS settings that shape a recording's frames, shared by its tape and
-/// its GIF encode.
-pub(crate) struct Canvas {
-    /// Terminal font size in points.
-    pub(crate) font_size: u32,
-    /// GIF width in pixels, padding included.
-    pub(crate) width: u32,
-    /// GIF height in pixels, padding included.
-    pub(crate) height: u32,
-    /// Theme-colored border around the terminal, in pixels.
-    pub(crate) padding: u32,
-    /// Frames VHS captures per second.
-    pub(crate) framerate: u32,
-    /// Terminal colors and the padding's background.
-    pub(crate) theme: Theme,
-}
+use crate::marketing::{Canvas, MarketingResult};
 
 impl Canvas {
     /// Returns the tape's `Set` lines for this canvas.
@@ -116,7 +78,7 @@ impl Canvas {
 ///
 /// Generation is always explicit, so a missing recorder is an error rather
 /// than a skipped run.
-pub(crate) async fn require_installed() -> ShowcaseResult {
+pub(crate) async fn require_installed() -> MarketingResult {
     let installed = Command::new("vhs")
         .arg("--version")
         .output()
@@ -137,11 +99,7 @@ pub(crate) async fn require_installed() -> ShowcaseResult {
 /// encode is nonempty, so a failed run keeps the previous asset. The
 /// same-named PNG poster is then removed: it shows the previous recording and
 /// must be re-extracted.
-pub(crate) async fn record(
-    gif_path: &Path,
-    canvas: &Canvas,
-    tape: &str,
-) -> ShowcaseResult<PathBuf> {
+pub(crate) async fn record(gif_path: &Path, canvas: &Canvas, tape: &str) -> MarketingResult {
     let (Some(directory), Some(stem)) = (gif_path.parent(), gif_path.file_stem()) else {
         return Err(format!("Invalid GIF path: {}", gif_path.display()).into());
     };
@@ -183,7 +141,7 @@ pub(crate) async fn record(
         _ => {}
     }
 
-    Ok(gif_path.to_path_buf())
+    Ok(())
 }
 
 /// Encodes the VHS `frames` of `canvas` into `gif_path` in two passes.
@@ -191,7 +149,7 @@ pub(crate) async fn record(
 /// Both passes stream the frames: the first reduces all of them to one
 /// 256-color palette, as VHS's `palettegen` does, and the second maps every
 /// frame onto it with `paletteuse`'s default dithering.
-async fn encode_gif(canvas: &Canvas, frames: &Path, gif_path: &Path) -> ShowcaseResult {
+async fn encode_gif(canvas: &Canvas, frames: &Path, gif_path: &Path) -> MarketingResult {
     let (inputs, composition) = canvas.composition(frames);
     let palette = frames.join("palette.png");
 
@@ -213,7 +171,7 @@ async fn encode_gif(canvas: &Canvas, frames: &Path, gif_path: &Path) -> Showcase
 }
 
 /// Runs one quiet, non-interactive `ffmpeg` pass with `arguments`.
-async fn run_ffmpeg(arguments: &[OsString]) -> ShowcaseResult {
+async fn run_ffmpeg(arguments: &[OsString]) -> MarketingResult {
     let status = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"])
         .args(arguments)
