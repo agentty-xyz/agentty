@@ -1585,19 +1585,26 @@ While any session runs a turn or another operation, such as a sync, rebase, merg
 focused review, while background agent work runs, such as title or commit-message
 generation or a graph reply, while a project syncs, or while an update installs, `R`
 lists that work and offers **Restart When Idle** instead. Once you confirm, running work
-continues, but nothing new starts: a new session's first prompt or a reply is refused,
-and a first prompt stays in the composer to send later; a message to a session waits in
-its queue with a `[Restart]` notice; and queued prompts, graph nodes not yet started,
-even in a running graph, automatic orchestrator turns, and automatic focused reviews
-wait. The status bar shows what the restart still waits for. When the last work ends,
-Agentty checks again that the installed binary reports the new version and restarts as
-above; if it no longer does, it cancels the restart and says why. Sessions waiting for
-your answer do not hold it up. Press `R` again in a list tab to cancel the waiting
-restart; work that waited then starts. Prompts still queued when the restart happens do
-not carry over to the new process; automatic reviews that waited start after it. An
-`npx` run cannot restart in place: quit and run the `npx` command again. When the
-restart cannot start the new binary, Agentty exits with the reason, and starting it
-again runs the installed version.
+continues, but nothing new starts:
+
+- A message to a session that runs a turn or waits in review joins its queue with a
+  `[Restart]` notice.
+- A new session's first prompt and a message to a session in any other state, such as
+  one waiting on a question, are refused, and the prompt stays in the composer to send
+  later.
+- Queued prompts, graph nodes not yet started, even in a running graph, automatic
+  orchestrator turns, and automatic focused reviews wait.
+
+The status bar shows what the restart still waits for and how many queued prompts it
+drops: queued prompts do not carry over to the new process, so cancel the restart to
+send them, or send them again after it. When the last work ends, Agentty checks again
+that the installed binary reports the new version and restarts as above; if it no longer
+does, it cancels the restart and says why. Sessions waiting for your answer do not hold
+it up. Press `R` again in a list tab to cancel the waiting restart; work that waited
+then starts. Automatic reviews that waited start after the restart too. An `npx` run
+cannot restart in place: quit and run the `npx` command again. When the restart cannot
+start the new binary, Agentty exits with the reason, and starting it again runs the
+installed version.
 
 ## Data Location
 

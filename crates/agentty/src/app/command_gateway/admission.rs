@@ -11,6 +11,7 @@ use crate::app::message_admission::{MessageIntent, MessagePlan};
 use crate::app::restart::{NEW_WORK_HELD_MESSAGE, PROMPT_HELD_NOTICE};
 use crate::app::session_api::api_error_from_app;
 use crate::app::{App, AppError};
+use crate::domain::session::Status;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
 
@@ -269,13 +270,14 @@ impl App {
     /// Returns whether the workflow accepted the prompt, without waiting for
     /// worker completion or changing the caller's acknowledgement policy.
     ///
-    /// While a restart waits for running work, a follow-up joins the
-    /// session's queue, where it waits, with a notice saying why; a first
-    /// prompt is refused, and a draft is still staged.
+    /// While a restart waits for running work, a follow-up to a running turn
+    /// or to a review-ready session joins the session's queue, with a notice
+    /// saying why; a first prompt and a reply in any other status, such as
+    /// an answer to a question, are refused, and a draft is still staged.
     ///
     /// # Errors
     /// Returns the workflow's error, or a workflow error saying why a first
-    /// prompt cannot start while a restart waits.
+    /// prompt or reply cannot start while a restart waits.
     pub(in crate::app) async fn execute_message_plan(
         &mut self,
         session_id: &SessionId,
@@ -283,13 +285,21 @@ impl App {
         plan: MessagePlan,
     ) -> Result<bool, AppError> {
         let is_work_held = self.services.work_hold().is_held();
+        // Only a review-ready session's worker drains its queue once the
+        // hold ends; a reply in any other status would wait there for good.
+        let is_review = self
+            .sessions
+            .session_for_id(session_id)
+            .is_some_and(|session| session.status == Status::Review);
         let plan = match plan {
-            MessagePlan::StageAndStart | MessagePlan::Start if is_work_held => {
+            MessagePlan::Resume if is_work_held && is_review => MessagePlan::Queue,
+            MessagePlan::StageAndStart | MessagePlan::Start | MessagePlan::Resume
+                if is_work_held =>
+            {
                 return Err(AppError::Session(
                     crate::app::session::SessionError::Workflow(NEW_WORK_HELD_MESSAGE.to_string()),
                 ));
             }
-            MessagePlan::Resume if is_work_held => MessagePlan::Queue,
             plan => plan,
         };
         match plan {

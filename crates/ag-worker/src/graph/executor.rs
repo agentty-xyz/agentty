@@ -552,9 +552,12 @@ impl GraphExecutor {
         self.refused_writers().clear();
         Self::refused(&self.env_refused).clear();
         for (index, node) in graph.nodes.iter().enumerate() {
-            if self
-                .wave_limit
-                .is_some_and(|limit| receipts.len() - initial_receipt_count >= limit.get())
+            // A hold that starts during the scan admits nothing more, as a
+            // full wave does.
+            if self.admissions_held()
+                || self
+                    .wave_limit
+                    .is_some_and(|limit| receipts.len() - initial_receipt_count >= limit.get())
             {
                 cut_short = true;
                 unreached_from = index;

@@ -1609,6 +1609,12 @@ impl App {
         {
             return Ok(());
         }
+        // Refused before the claim, so a retry after the hold ends runs it.
+        if self.services.work_hold().is_held() {
+            return Err(ApiSessionError::Operation(
+                crate::app::restart::NEW_WORK_HELD_MESSAGE.to_string(),
+            ));
+        }
         self.sessions
             .validate_agent_task_admission(session_id, request.assignment.role)
             .map_err(api_error_from_session)?;

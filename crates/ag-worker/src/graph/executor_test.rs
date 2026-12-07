@@ -650,6 +650,72 @@ async fn an_admission_hold_starts_no_more_nodes_while_admitted_ones_settle() {
 }
 
 #[tokio::test]
+async fn an_admission_hold_that_starts_during_a_scan_admits_no_later_node() {
+    // Arrange: both nodes are ready in one scan; the hold starts when the
+    // first is claimed, before the scan reaches the second. A runner would
+    // start only after the scan moved on, so it cannot order the hold.
+    let mut graph = graph();
+    let mut second = graph.nodes[0].clone();
+    second.id = "second".into();
+    graph.nodes.push(second);
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let holds = held.clone();
+    let mut repository = MockGraphDispatchRepository::new();
+    repository.expect_graph().return_const(Ok(graph.clone()));
+    let claims = Arc::new(Mutex::new(Vec::new()));
+    let observed = claims.clone();
+    repository
+        .expect_claim()
+        .returning(move |_, _, node_id, _, _| {
+            observed.lock().expect("claims").push(node_id.to_string());
+            holds.store(true, std::sync::atomic::Ordering::SeqCst);
+            let mut admitted = dispatch();
+            admitted.node.id = node_id.into();
+            admitted.record.node_id = node_id.into();
+
+            Ok(GraphAdmission::Claimed(Box::new(admitted)))
+        });
+    repository.expect_finish().once().return_const(Ok(()));
+    let mut runner = MockGraphNodeRunner::new();
+    runner.expect_supports().return_const(true);
+    runner
+        .expect_run()
+        .once()
+        .returning(|_| Ok("response".into()));
+    let is_held = held.clone();
+    let executor = GraphExecutor::new(
+        Arc::new(repository),
+        Arc::new(GraphResources::new(
+            NonZeroUsize::new(2).expect("capacity"),
+            HashMap::new(),
+        )),
+        Arc::new(runner),
+    )
+    .with_admission_hold(move || is_held.load(std::sync::atomic::Ordering::SeqCst));
+
+    // Act
+    let receipts = executor
+        .run_ready(
+            "graph",
+            graph.revision,
+            &environments(),
+            PermissionMode::ReadOnly,
+        )
+        .await
+        .expect("held scan");
+
+    // Assert: the scan stopped at the second node, which was never claimed.
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|receipt| receipt.node_id.as_str())
+            .collect::<Vec<_>>(),
+        ["reader"]
+    );
+    assert_eq!(*claims.lock().expect("claims"), ["reader"]);
+}
+
+#[tokio::test]
 async fn panicked_node_settles_failure_before_releasing_resource_leases() {
     for settlement_fails in [false, true] {
         // Arrange

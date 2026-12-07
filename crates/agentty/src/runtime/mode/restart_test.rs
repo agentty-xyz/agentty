@@ -7,7 +7,8 @@ use super::{confirm, confirm_when_idle, open, poll};
 use crate::app::restart::RunningWork;
 use crate::app::task::MockVersionTaskRunner;
 use crate::app::{App, UpdateStatus};
-use crate::domain::session::Status;
+use crate::domain::session::{QueuedMessage, Status};
+use crate::domain::turn_prompt::TurnPrompt;
 use crate::presentation::app_mode::{AppMode, ConfirmationIntent};
 use crate::runtime::EventResult;
 
@@ -79,19 +80,32 @@ async fn open_asks_before_restarting_when_only_questions_wait() {
 
 #[tokio::test]
 async fn open_offers_to_restart_once_running_turns_end() {
-    // Arrange
-    let (mut app, _base_dir) = app_with_session(Status::InProgress, Some(installed())).await;
-    app.sessions.sessions_mut()[0].title = Some("Fix login".to_string());
+    for (queued, says) in [
+        (0, " "),
+        (1, " 1 prompt is queued now. "),
+        (2, " 2 prompts are queued now. "),
+    ] {
+        // Arrange
+        let (mut app, _base_dir) = app_with_session(Status::InProgress, Some(installed())).await;
+        let session = &mut app.sessions.sessions_mut()[0];
+        session.title = Some("Fix login".to_string());
+        session.queued_messages = (1..=queued)
+            .map(|order| QueuedMessage::new(order, TurnPrompt::from_text("Later".to_string())))
+            .collect();
 
-    // Act
-    open(&mut app).await;
+        // Act
+        open(&mut app).await;
 
-    // Assert
-    assert_eq!(
-        when_idle_message(&app.mode),
-        "Still running: the turn in \"Fix login\". Restart into v9.0.0 once this work ends? Until \
-         then, nothing new starts and queued prompts wait. Press R again to cancel."
-    );
+        // Assert: the restart drops queued prompts, and says how many wait.
+        assert_eq!(
+            when_idle_message(&app.mode),
+            format!(
+                "Still running: the turn in \"Fix login\". Restart into v9.0.0 once this work \
+                 ends? Until then, nothing new starts and follow-ups wait in their queue, which \
+                 the restart drops.{says}Press R again to cancel."
+            )
+        );
+    }
 }
 
 #[tokio::test]

@@ -556,6 +556,40 @@ async fn failed_automation_invalidation_settles_the_claim_without_model_executio
     }
 }
 
+#[tokio::test]
+async fn an_agent_task_refused_while_a_restart_waits_is_not_claimed() {
+    // Arrange
+    let (mut app, _directory, _pool) = new_git_test_app_with_pool().await;
+    let session_id = SessionId::from(app.create_session().await.expect("session"));
+    app.start_pending_restart(
+        "v9.0.0".to_string(),
+        crate::app::restart::RunningWork::default(),
+    );
+    let service = app.session_service();
+
+    // Act
+    let result = app
+        .drive_session_request(service.submit_agent_task(&session_id, planner_request()))
+        .await;
+
+    // Assert: nothing was claimed, so a retry after the hold ends runs it.
+    assert!(
+        result
+            .expect_err("held")
+            .to_string()
+            .contains(crate::app::restart::NEW_WORK_HELD_MESSAGE)
+    );
+    assert!(
+        app.services
+            .db()
+            .tasks()
+            .load_task("automation-task")
+            .await
+            .expect("task")
+            .is_none()
+    );
+}
+
 async fn seed_pending_review(app: &mut App) -> (SessionId, Uuid) {
     let session_id = SessionId::from("role-session");
     let request_id = Uuid::new_v4();

@@ -417,17 +417,32 @@ fn running_work_is_described_by_turn_titles_and_counts() {
         agent_runs: 2,
         install: Some("v9.1.0".to_string()),
         operations: 3,
+        queued_prompts: 2,
         syncs: 1,
         turns: vec!["Fix login".to_string(), "Add tests".to_string()],
+    };
+    let one_queued = RunningWork {
+        queued_prompts: 1,
+        ..RunningWork::default()
     };
 
     // Act
     let single_text = single.describe();
     let several_text = several.describe();
 
-    // Assert
+    // Assert: queued prompts do not run, and the restart drops them.
     assert!(!single.is_idle());
     assert!(RunningWork::default().is_idle());
+    assert!(one_queued.is_idle());
+    assert_eq!(single.dropped_prompts(), None);
+    assert_eq!(
+        one_queued.dropped_prompts().as_deref(),
+        Some("the restart drops 1 queued prompt")
+    );
+    assert_eq!(
+        several.dropped_prompts().as_deref(),
+        Some("the restart drops 2 queued prompts")
+    );
     assert_eq!(
         single_text,
         "the turn in \"Fix login\", 1 session operation"
@@ -452,9 +467,30 @@ fn pending_notice_says_what_the_restart_waits_for() {
     let ended = PendingRestart::new("v9.0.0".to_string(), RunningWork::default());
     let mut unchecked = ended.clone();
     unchecked.wait = PendingWait::Unchecked("database is closed".to_string());
+    let queued = PendingRestart::new(
+        "v9.0.0".to_string(),
+        RunningWork {
+            agent_runs: 1,
+            queued_prompts: 2,
+            ..RunningWork::default()
+        },
+    );
+    let ended_with_queued = PendingRestart::new(
+        "v9.0.0".to_string(),
+        RunningWork {
+            queued_prompts: 1,
+            ..RunningWork::default()
+        },
+    );
 
     // Act
-    let notices = [running.notice(), ended.notice(), unchecked.notice()];
+    let notices = [
+        running.notice(),
+        ended.notice(),
+        unchecked.notice(),
+        queued.notice(),
+        ended_with_queued.notice(),
+    ];
 
     // Assert
     assert_eq!(
@@ -464,6 +500,10 @@ fn pending_notice_says_what_the_restart_waits_for() {
             "Restart into v9.0.0 waits for running work to end — new turns wait; R cancels",
             "Restart into v9.0.0 waits for a check of running work, which failed: database is \
              closed — new turns wait; R cancels",
+            "Restart into v9.0.0 waits for 1 background run — new turns wait, and the restart \
+             drops 2 queued prompts; R cancels",
+            "Restart into v9.0.0 waits for running work to end — new turns wait, and the restart \
+             drops 1 queued prompt; R cancels",
         ]
     );
 }
@@ -708,6 +748,36 @@ async fn a_message_sent_while_a_restart_waits_stays_queued_until_it_is_cancelled
     );
     assert!(!app.reply(&session_id, "A host reply").await);
     assert!(app.cancel_pending_restart());
+}
+
+#[tokio::test]
+async fn a_reply_outside_review_is_refused_while_a_restart_waits_instead_of_queued() {
+    // Arrange: no worker drains a queue of a session waiting on a question.
+    let (mut app, _base_dir) = app_with_one_session(Some(installed("v9.0.0"))).await;
+    let session_id = first_session_id(&app);
+    crate::test_support::set_session_status_for_test(&mut app, &session_id, Status::Question);
+    app.start_pending_restart("v9.0.0".to_string(), RunningWork::default());
+
+    // Act
+    let refused = app
+        .execute_message_plan(
+            &SessionId::from(session_id.as_str()),
+            TurnPrompt::from_text("An answer".to_string()),
+            MessagePlan::Resume,
+        )
+        .await;
+
+    // Assert
+    assert_eq!(
+        refused.map_err(|error| error.to_string()),
+        Err(NEW_WORK_HELD_MESSAGE.to_string())
+    );
+    let handles = app
+        .sessions
+        .session_handles_or_err(&session_id)
+        .expect("handles");
+    assert!(handles.queued_messages.lock().expect("queue").is_empty());
+    assert!(!transcript(&app, &session_id).contains("[Restart]"));
 }
 
 #[tokio::test]

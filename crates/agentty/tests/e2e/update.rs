@@ -1,10 +1,12 @@
 //! Automatic Agentty update E2E tests.
 
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::time::Duration;
 
 use assert_cmd::cargo::cargo_bin;
 use testty::assertion;
 use testty::region::Region;
+use testty::step::Step;
 
 use crate::common;
 use crate::common::{BuilderEnv, FeatureTest, ReleaseGate};
@@ -16,6 +18,9 @@ const HELD_TURN_ANSWER: &str = "Held turn finished";
 
 /// First prompt of a new session sent while a restart waits.
 const HELD_FIRST_PROMPT: &str = "Start while the restart waits";
+
+/// Follow-up queued behind the held turn while a restart waits.
+const HELD_FOLLOW_UP: &str = "Run after the held turn";
 
 /// Mirrors the private app-task E2E interval override.
 const VERSION_CHECK_INTERVAL_MS_ENV_VAR: &str = "AGENTTY_TEST_VERSION_CHECK_INTERVAL_MS";
@@ -245,6 +250,100 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                         let region = Region::full(captured_frame.cols(), captured_frame.rows());
                         assertion::assert_text_in_region(&captured_frame, text, &region);
                     }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Verify that a follow-up sent while a restart waits stays queued with a
+/// `[Restart]` notice, and that cancelling the restart with `R` clears the
+/// status-bar notice and lets the queued prompt run once the turn ends.
+#[tokio::test]
+async fn test_cancelling_a_waiting_restart_starts_queued_prompts() -> E2eResult {
+    // Arrange
+    let binary = restartable_binary()?;
+    let turn = ReleaseGate::new()?;
+    let hold = turn.shell_wait();
+
+    // Act, Assert
+    FeatureTest::new("cancelling_a_waiting_restart_starts_queued_prompts")
+        .with_git()
+        .binary(binary.path.clone())
+        .setup(move |env| {
+            Box::pin(async move {
+                setup_periodic_agentty_update(env).await?;
+
+                install_held_claude_stub(env, &hold).await
+            })
+        })
+        .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
+        .env(
+            "AGENTTY_E2E_RESTART_BINARY",
+            binary.path.display().to_string(),
+        )
+        .run(
+            move |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::create_session_with_prompt_and_return_to_list(
+                        "Keep this turn running",
+                    ))
+                    .wait_for_text("Updated to v999.0.0", 15000)
+                    .write_text("R")
+                    .wait_for_text("Restart When Idle", 5000)
+                    .press_key("y")
+                    .wait_for_text("Restart into v999.0.0 waits for", 5000)
+                    .compose(&common::open_selected_session_view())
+                    .press_key("Enter")
+                    .step(common::wait_for_prompt_composer())
+                    .write_text(HELD_FOLLOW_UP)
+                    .wait_for_text(HELD_FOLLOW_UP, 3000)
+                    .press_key("Enter")
+                    .wait_for_text("≡ queued ›", 5000)
+                    .wait_for_text("[Restart]", 5000)
+                    .capture_labeled("held", "The follow-up waits in the queue for the restart")
+                    .compose(&common::return_to_session_list())
+                    .write_text("R")
+                    .step(common::wait_for_frame_text(&["Sessions"], &["waits for"]))
+                    .capture_labeled("cancelled", "Cancelling the restart clears its notice")
+                    .compose(&turn.release())
+                    .compose(&common::open_selected_session_view())
+                    .step(Step::eventually(
+                        Duration::from_secs(20),
+                        Duration::from_millis(50),
+                        |frame| {
+                            let full = Region::full(frame.cols(), frame.rows());
+                            assertion::match_text_in_region(frame, HELD_FOLLOW_UP, &full)?;
+                            assertion::match_not_visible(frame, "≡ queued")?;
+                            if frame.find_text(HELD_TURN_ANSWER).len() >= 2 {
+                                return Ok(());
+                            }
+
+                            assertion::match_text_in_region(
+                                frame,
+                                "the queued follow-up answered too",
+                                &full,
+                            )
+                        },
+                    ))
+                    .capture_labeled("started", "The queued follow-up ran after the turn")
+            },
+            |frame, report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    assertion::assert_text_in_region(frame, HELD_FOLLOW_UP, &full);
+                    assertion::assert_not_visible(frame, "≡ queued");
+                    assert!(frame.find_text(HELD_TURN_ANSWER).len() >= 2);
+                    let cancelled = report
+                        .captures
+                        .iter()
+                        .find(|capture| capture.label == "cancelled")
+                        .expect("missing cancelled capture");
+                    let cancelled = common::frame_from_capture(cancelled);
+                    assertion::assert_not_visible(&cancelled, "waits for");
                 })
             },
         )

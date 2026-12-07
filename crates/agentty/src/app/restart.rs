@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use crate::app::session::SessionTaskService;
 use crate::app::{App, UpdateStatus};
 use crate::domain::session::Status;
 use crate::infra::version;
@@ -14,10 +15,11 @@ pub(crate) const NEW_WORK_HELD_MESSAGE: &str =
      Press `R` in the session list to cancel the restart.";
 
 /// What a session's chat says when a prompt the user sent waits in its
-/// queue because a restart waits.
-pub(crate) const PROMPT_HELD_NOTICE: &str =
-    "This prompt waits in the queue: Agentty restarts into the new version once running work \
-     ends. Press `R` in the session list to cancel the restart and send it now.";
+/// queue because a restart waits; the restart does not keep queued prompts.
+pub(crate) const PROMPT_HELD_NOTICE: &str = "This prompt waits in the queue until Agentty \
+                                             restarts into the new version once running work \
+                                             ends, and the restart drops it. Press `R` in the \
+                                             session list to cancel the restart and send it now.";
 
 /// Shortest time between two checks of the running work a restart waits for.
 const PENDING_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -64,6 +66,9 @@ pub(crate) struct RunningWork {
     /// Other sessions with an unfinished operation, such as a sync, a merge,
     /// or a turn of a project that is not loaded.
     pub(crate) operations: usize,
+    /// Prompts waiting in loaded sessions' queues, which do not run and
+    /// which the restart drops.
+    pub(crate) queued_prompts: usize,
     /// Running project syncs.
     pub(crate) syncs: usize,
     /// Titles of the loaded project's sessions whose turn runs.
@@ -71,7 +76,7 @@ pub(crate) struct RunningWork {
 }
 
 impl RunningWork {
-    /// Returns whether nothing runs.
+    /// Returns whether nothing runs. Queued prompts do not run.
     pub(crate) fn is_idle(&self) -> bool {
         self.turns.is_empty()
             && self.operations == 0
@@ -116,6 +121,16 @@ impl RunningWork {
 
         parts.join(", ")
     }
+
+    /// Says what the restart does to queued prompts, such as `the restart
+    /// drops 2 queued prompts`; `None` while none is queued.
+    pub(crate) fn dropped_prompts(&self) -> Option<String> {
+        match self.queued_prompts {
+            0 => None,
+            1 => Some("the restart drops 1 queued prompt".to_string()),
+            count => Some(format!("the restart drops {count} queued prompts")),
+        }
+    }
 }
 
 /// A restart the user asked for once running work ends, while it waits.
@@ -158,18 +173,22 @@ impl PendingRestart {
     }
 
     /// Returns the status-bar notice of this restart, which says what it
-    /// waits for and how to cancel it.
+    /// waits for, how many queued prompts it drops, and how to cancel it.
     pub(crate) fn notice(&self) -> String {
-        let waiting_for = match &self.wait {
-            PendingWait::Running(running) if running.is_idle() => "running work to end".to_string(),
-            PendingWait::Running(running) => running.describe(),
-            PendingWait::Unchecked(error) => {
-                format!("a check of running work, which failed: {error}")
+        let (waiting_for, dropped) = match &self.wait {
+            PendingWait::Running(running) if running.is_idle() => {
+                ("running work to end".to_string(), running.dropped_prompts())
             }
+            PendingWait::Running(running) => (running.describe(), running.dropped_prompts()),
+            PendingWait::Unchecked(error) => (
+                format!("a check of running work, which failed: {error}"),
+                None,
+            ),
         };
+        let dropped = dropped.map_or_default(|dropped| format!(", and {dropped}"));
 
         format!(
-            "Restart into {} waits for {waiting_for} — new turns wait; R cancels",
+            "Restart into {} waits for {waiting_for} — new turns wait{dropped}; R cancels",
             self.version
         )
     }
@@ -292,6 +311,15 @@ impl App {
         self.services.release_new_work();
         self.sessions.wake_session_workers();
         self.look_at_every_session();
+        // Deferred reviews of sessions in projects that are not loaded start
+        // from their own update.
+        for session_id in &self.deferred_auto_review_session_ids {
+            SessionTaskService::emit_session_updated(
+                &self.services.event_sender(),
+                &self.services.session_update_versions(),
+                session_id,
+            );
+        }
         self.mark_dirty();
 
         true
@@ -400,7 +428,9 @@ impl App {
             .map(|operation| operation.session_id)
             .collect::<HashSet<_>>();
         let mut turns = Vec::new();
+        let mut queued_prompts = 0;
         for session in self.sessions.sessions() {
+            queued_prompts += session.queued_messages.len();
             match session.status {
                 Status::InProgress | Status::AgentReview => {
                     busy_sessions.remove(session.id.as_str());
@@ -422,6 +452,7 @@ impl App {
             agent_runs: self.services.active_agent_runs(),
             install: None,
             operations: busy_sessions.len(),
+            queued_prompts,
             syncs,
             turns,
         })

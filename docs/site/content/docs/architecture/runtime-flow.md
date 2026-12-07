@@ -719,15 +719,18 @@ the deadline abandoned has killed its process groups. See
 [Run Worker](@/docs/core-components/execution-components/run-worker.md).
 
 A restart requested while work runs waits instead. It closes a reversible work hold in
-`AppServices`: session workers stop taking queued messages, new session commands and
-steering are refused, command admission queues messages instead of starting turns, and
-graph drivers start no new dispatch pass, while a running pass admits no more nodes
-through the executor's admission hold. Automatic orchestrator turns are not claimed and
-automatic focused reviews stay deferred. Commands already admitted keep running. The
-runtime loop re-checks readiness about once a second; once no work runs, it probes the
-installed binary's version again and then takes the idle restart path above. Cancelling
-releases the hold, wakes the session workers and graph drivers, and emits an update for
-every loaded session so deferred automatic turns and reviews start.
+`AppServices`: session workers stop taking queued messages, new session commands,
+agent-task claims, and steering are refused, command admission queues follow-ups to
+running or review-ready sessions instead of starting turns and refuses other replies,
+and graph drivers start no new dispatch pass, while a running pass admits no more nodes
+through the executor's admission hold, checked before each node it scans. Automatic
+orchestrator turns are not claimed and automatic focused reviews stay deferred. Commands
+already admitted keep running. Queued messages live in memory, so the restart drops
+them. The runtime loop re-checks readiness about once a second; once no work runs, it
+probes the installed binary's version again and then takes the idle restart path above.
+Cancelling releases the hold, wakes the session workers and graph drivers, and emits an
+update for every loaded session and every deferred automatic review so deferred
+automatic turns and reviews start.
 
 ## Execution Traces
 
