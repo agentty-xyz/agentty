@@ -7,6 +7,8 @@
 mod conformance;
 #[path = "support/delivery.rs"]
 mod delivery;
+#[path = "support/mock.rs"]
+mod mock;
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -32,7 +34,7 @@ async fn server(status: u16, body: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(conformance::reply(status, body, "application/json"))
+        .respond_with(mock::reply(status, body, "application/json"))
         .mount(&server)
         .await;
 
@@ -868,7 +870,7 @@ async fn event_stream_server(body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(conformance::reply(200, body, "text/event-stream"))
+        .respond_with(mock::reply(200, body, "text/event-stream"))
         .mount(&server)
         .await;
 

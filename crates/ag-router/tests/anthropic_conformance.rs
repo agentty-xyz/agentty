@@ -10,6 +10,8 @@
 mod conformance;
 #[path = "support/delivery.rs"]
 mod delivery;
+#[path = "support/mock.rs"]
+mod mock;
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -42,7 +44,7 @@ async fn server(status: u16, body: &str) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(status, body, "application/json"))
+        .respond_with(mock::reply(status, body, "application/json"))
         .mount(&server)
         .await;
 
@@ -502,18 +504,14 @@ async fn a_rejected_thinking_binding_is_sent_once_more_dropping_invalidated_bloc
     let rejecting = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(
-            400,
-            rejection.clone(),
-            "application/json",
-        ))
+        .respond_with(mock::reply(400, rejection.clone(), "application/json"))
         .up_to_n_times(1)
         .with_priority(1)
         .mount(&rejecting)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(200, MESSAGE, "application/json"))
+        .respond_with(mock::reply(200, MESSAGE, "application/json"))
         .with_priority(2)
         .mount(&rejecting)
         .await;
@@ -964,13 +962,13 @@ async fn retries_an_overloaded_response_under_the_spec_policy_and_reports_it()
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(529, OVERLOADED, "application/json"))
+        .respond_with(mock::reply(529, OVERLOADED, "application/json"))
         .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(200, MESSAGE, "application/json"))
+        .respond_with(mock::reply(200, MESSAGE, "application/json"))
         .mount(&server)
         .await;
     let policy = RetryPolicy::default()
@@ -1104,7 +1102,7 @@ async fn event_stream_server(body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(200, body, "text/event-stream"))
+        .respond_with(mock::reply(200, body, "text/event-stream"))
         .mount(&server)
         .await;
 
@@ -1355,13 +1353,13 @@ async fn retries_a_stream_that_fails_before_any_content_under_the_spec_policy()
     ]);
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(200, failed_early, "text/event-stream"))
+        .respond_with(mock::reply(200, failed_early, "text/event-stream"))
         .up_to_n_times(1)
         .mount(&overloaded)
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
-        .respond_with(conformance::reply(
+        .respond_with(mock::reply(
             200,
             event_stream(MESSAGE)?,
             "text/event-stream",

@@ -4,6 +4,8 @@
 
 #[path = "support/delivery.rs"]
 mod delivery;
+#[path = "support/mock.rs"]
+mod mock;
 
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
@@ -18,7 +20,7 @@ use ag_router::{
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 /// Message the Responses API gives an input over the window, as recorded in
 /// Codex CLI's own stream fixtures.
@@ -144,7 +146,7 @@ async fn mount_stream(server: &MockServer, events: &[Value]) {
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
         .and(bearer_token("sk-test"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(stream(events), "text/event-stream"))
+        .respond_with(mock::reply(200, stream(events), "text/event-stream"))
         .mount(server)
         .await;
 }
@@ -578,18 +580,17 @@ async fn classifies_context_overflow_before_and_after_the_stream_starts()
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(
-            ResponseTemplate::new(400).set_body_raw(
-                json!({"error": {
-                    "message": CONTEXT_OVERFLOW_MESSAGE,
-                    "type": "invalid_request_error",
-                    "param": "input",
-                    "code": "context_length_exceeded"
-                }})
-                .to_string(),
-                "application/json",
-            ),
-        )
+        .respond_with(mock::reply(
+            400,
+            json!({"error": {
+                "message": CONTEXT_OVERFLOW_MESSAGE,
+                "type": "invalid_request_error",
+                "param": "input",
+                "code": "context_length_exceeded"
+            }})
+            .to_string(),
+            "application/json",
+        ))
         .mount(&server)
         .await;
     let streamed_message_only = [json!({
@@ -1078,7 +1079,7 @@ async fn retries_a_server_error_by_default_and_reports_it() -> Result<(), Box<dy
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(ResponseTemplate::new(503))
+        .respond_with(mock::reply(503, Vec::new(), "application/json"))
         .up_to_n_times(1)
         .mount(&server)
         .await;

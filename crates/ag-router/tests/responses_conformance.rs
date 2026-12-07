@@ -5,6 +5,8 @@
 
 #[path = "support/conformance.rs"]
 mod conformance;
+#[path = "support/mock.rs"]
+mod mock;
 
 use std::error::Error;
 use std::fmt::Write as _;
@@ -55,7 +57,7 @@ async fn server(status: u16, body: String) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(conformance::reply(status, body, "text/event-stream"))
+        .respond_with(mock::reply(status, body, "text/event-stream"))
         .mount(&server)
         .await;
 
