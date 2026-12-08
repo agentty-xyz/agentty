@@ -1,0 +1,112 @@
+{% component render_docs_nav(section_path, current_permalink, nested=false) %}
+{% set docs_nav_section = get_section(path=section_path) %}
+{% if nested %}<h3 class="docs-nav-heading">{{ docs_nav_section.title }}</h3>{% endif %}
+{% if docs_nav_section.pages | length > 0 %}
+    {% if nested %}
+        <ul class="docs-nav-list docs-nav-list--nested">
+    {% else %}
+        <ul class="docs-nav-list">
+    {% endif %}
+        {% for docs_page in docs_nav_section.pages %}
+            <li>
+                <a class="docs-nav-link {% if docs_page.permalink == current_permalink %}is-active{% endif %}"
+                   {% if docs_page.permalink == current_permalink %}aria-current="page"{% endif %}
+                   href="{{ docs_page.permalink }}">{{ docs_page.title }}</a>
+            </li>
+        {% endfor %}
+    </ul>
+{% endif %}
+{% for subsection_path in docs_nav_section.subsections %}
+    {{ <render_docs_nav section_path={subsection_path} current_permalink={current_permalink} nested={true} /> }}
+{% endfor %}
+{% endcomponent render_docs_nav %}
+{# Render the blog sidebar from the section tree so post navigation stays aligned with content files. #}
+{% component render_blog_nav(section_path, current_permalink, nested=false) %}
+{% set blog_nav_section = get_section(path=section_path) %}
+{% if nested %}<h3 class="docs-nav-heading">{{ blog_nav_section.title }}</h3>{% endif %}
+{% if blog_nav_section.pages | length > 0 %}
+    {% if nested %}
+        <ul class="docs-nav-list docs-nav-list--nested">
+    {% else %}
+        <ul class="docs-nav-list">
+    {% endif %}
+        {% for blog_post in blog_nav_section.pages %}
+            <li>
+                <a class="docs-nav-link {% if blog_post.permalink == current_permalink %}is-active{% endif %}"
+                   {% if blog_post.permalink == current_permalink %}aria-current="page"{% endif %}
+                   href="{{ blog_post.permalink }}">{{ blog_post.title }}</a>
+            </li>
+        {% endfor %}
+    </ul>
+{% endif %}
+{% for subsection_path in blog_nav_section.subsections %}
+    {{ <render_blog_nav section_path={subsection_path} current_permalink={current_permalink} nested={true} /> }}
+{% endfor %}
+{% endcomponent render_blog_nav %}
+{% component render_section_listing(section_path, show_heading=false) %}
+{% set docs_listing_section = get_section(path=section_path) %}
+{% if show_heading %}<h2 class="docs-section-title">{{ docs_listing_section.title }}</h2>{% endif %}
+{% if docs_listing_section.pages | length > 0 %}
+    <section class="docs-cards">
+        {% for docs_page in docs_listing_section.pages %}
+            <article class="docs-card">
+                <h3 class="docs-card-title">
+                    <a class="docs-card-link" href="{{ docs_page.permalink }}">{{ docs_page.title }}</a>
+                </h3>
+                {% if docs_page.summary %}
+                    <p class="docs-card-description">{{ docs_page.summary | safe }}</p>
+                {% elif docs_page.description %}
+                    <p class="docs-card-description">{{ docs_page.description }}</p>
+                {% endif %}
+            </article>
+        {% endfor %}
+    </section>
+{% endif %}
+{% for subsection_path in docs_listing_section.subsections %}
+    {{ <render_section_listing section_path={subsection_path} show_heading={true} /> }}
+{% endfor %}
+{% endcomponent render_section_listing %}
+{# Render the blog landing page from a section tree so new subsections can list themselves automatically. #}
+{% component render_blog_listing(section_path, show_heading=false) %}
+{% set blog_listing_section = get_section(path=section_path) %}
+{% if show_heading %}<h2 class="docs-section-title">{{ blog_listing_section.title }}</h2>{% endif %}
+{% if blog_listing_section.pages | length > 0 %}
+    <section class="blog-listing">
+        {% for blog_post in blog_listing_section.pages %}
+            <article class="blog-preview">
+                <header class="blog-preview-header">
+                    {% if blog_post.date %}
+                        <p class="blog-preview-date">{{ blog_post.date | date(format="%B %d, %Y") }}</p>
+                    {% endif %}
+                    <h3 class="blog-preview-title">
+                        <a class="blog-preview-link" href="{{ blog_post.permalink }}">{{ blog_post.title }}</a>
+                    </h3>
+                </header>
+                {% if blog_post.summary %}
+                    <div class="blog-preview-summary">{{ blog_post.summary | safe }}</div>
+                {% elif blog_post.description %}
+                    <p class="blog-preview-summary">{{ blog_post.description }}</p>
+                {% endif %}
+            </article>
+        {% endfor %}
+    </section>
+{% endif %}
+{% for subsection_path in blog_listing_section.subsections %}
+    {{ <render_blog_listing section_path={subsection_path} show_heading={true} /> }}
+{% endfor %}
+{% endcomponent render_blog_listing %}
+{# Render a recursive page outline shared by documentation and blog pages. #}
+{% component render_page_toc(items, nested=false) %}
+{% if items | length > 0 %}
+    <ul class="docs-outline-list {% if nested %}docs-outline-list--nested{% endif %}">
+        {% for heading in items %}
+            <li class="docs-outline-item">
+                <a class="docs-outline-link" href="{{ heading.permalink | safe }}">{{ heading.title }}</a>
+                {% if heading.children | length > 0 %}
+                    {{ <render_page_toc items={heading.children} nested={true} /> }}
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
+{% endif %}
+{% endcomponent render_page_toc %}

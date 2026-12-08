@@ -1,27 +1,4 @@
 {% extends "base.html" %}
-{% import "macros/navigation.html" as navigation %}
-{% macro render_docs_nav(section_path, current_permalink, nested=false) %}
-    {% set docs_nav_section = get_section(path=section_path) %}
-    {% if nested %}<h3 class="docs-nav-heading">{{ docs_nav_section.title }}</h3>{% endif %}
-    {% if docs_nav_section.pages | length > 0 %}
-        {% if nested %}
-            <ul class="docs-nav-list docs-nav-list--nested">
-        {% else %}
-            <ul class="docs-nav-list">
-        {% endif %}
-            {% for docs_page in docs_nav_section.pages %}
-                <li>
-                    <a class="docs-nav-link {% if docs_page.permalink == current_permalink %}is-active{% endif %}"
-                       {% if docs_page.permalink == current_permalink %}aria-current="page"{% endif %}
-                       href="{{ docs_page.permalink }}">{{ docs_page.title }}</a>
-                </li>
-            {% endfor %}
-        </ul>
-    {% endif %}
-    {% for subsection_path in docs_nav_section.subsections %}
-        {{ self::render_docs_nav(section_path=subsection_path, current_permalink=current_permalink, nested=true) }}
-    {% endfor %}
-{% endmacro render_docs_nav %}
 {% block main_width_class %}
     site-container-full
 {% endblock main_width_class %}
@@ -829,7 +806,7 @@ var renderCounter = 0;
                     <ul class="docs-search__results" data-docs-search-results hidden>
                     </ul>
                 </div>
-                {{ self::render_docs_nav(section_path="docs/_index.md", current_permalink=page.permalink) }}
+                {{ <render_docs_nav section_path="docs/_index.md" current_permalink={page.permalink} /> }}
             </div>
         </details>
     </aside>
@@ -850,7 +827,7 @@ var renderCounter = 0;
             <div class="docs-nav-disclosure-content">
                 <h2 class="docs-sidebar-title">On this page</h2>
                 {% if page.toc and page.toc | length > 0 %}
-                    {{ navigation::render_page_toc(items=page.toc) }}
+                    {{ <render_page_toc items={page.toc} /> }}
                 {% else %}
                     <p class="docs-outline-empty">No headings in this document.</p>
                 {% endif %}

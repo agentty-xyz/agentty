@@ -24,11 +24,11 @@
     {% endif %}
     {% set seo_suffix = " | " ~ config.title %}
     {% if page or seo_entry.components | length > 1 %}
-        {% if current_path is starting_with("/docs/") %}
+        {% if current_path is starting_with(pat="/docs/") %}
             {% set seo_suffix = seo_suffix ~ " Docs" %}
-        {% elif current_path is starting_with("/blog/") %}
+        {% elif current_path is starting_with(pat="/blog/") %}
             {% set seo_suffix = seo_suffix ~ " Blog" %}
-        {% elif current_path is starting_with("/features/") %}
+        {% elif current_path is starting_with(pat="/features/") %}
             {% set seo_suffix = seo_suffix ~ " Features" %}
         {% endif %}
     {% endif %}
@@ -75,7 +75,7 @@
 {% if seo_type == "article" %}
     <meta property="article:published_time" content="{{ page.date }}">
     <meta property="article:modified_time"
-          content="{{ page.updated | default(value=page.date) }}">
+          content="{{ page.updated or page.date }}">
 {% endif %}
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{ seo_title }}">
@@ -120,7 +120,7 @@
                     }
                 {% else %}
                     {
-                        "@type": {% if seo_type == "article" %}"BlogPosting"{% elif current_path is starting_with("/docs/") %}"TechArticle"{% else %}"WebPage"{% endif %},
+                        "@type": {% if seo_type == "article" %}"BlogPosting"{% elif current_path is starting_with(pat="/docs/") %}"TechArticle"{% else %}"WebPage"{% endif %},
                         "@id": {{ seo_main_id | json_encode | safe }},
                         "headline": {{ seo_entry.title | json_encode | safe }},
                         "name": {{ seo_title | json_encode | safe }},
@@ -131,7 +131,7 @@
                         "isPartOf": {"@id": {{ seo_website_id | json_encode | safe }}},
                         {% if seo_type == "article" %}
                             "datePublished": {{ page.date | json_encode | safe }},
-                            "dateModified": {{ page.updated | default(value=page.date) | json_encode | safe }},
+                            "dateModified": {{ (page.updated or page.date) | json_encode | safe }},
                             "author": {"@type": "Organization", "name": {{ config.title | json_encode | safe }}, "url": {{ seo_site_url | json_encode | safe }}},
                             "publisher": {"@type": "Organization", "name": {{ config.title | json_encode | safe }}, "url": {{ seo_site_url | json_encode | safe }}},
                         {% endif %}

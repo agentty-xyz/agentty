@@ -73,13 +73,14 @@
                 aria-label="Copy command">copy</button>
     </div>
 </div>
+{# A Markdown page includes this partial, and Markdown ends a raw HTML block at a blank line: keep the `noscript` block free of one, and the `djlint:on` line below is the blank line that starts the script. `djlint` would restore the first and drop the second. #}
+{# djlint:off #}
 <noscript>
     <style>
         .install-tabs,
         .install-command .copy-btn {
             display: none;
         }
-
         .install-fallback pre {
             white-space: pre-wrap;
             overflow-wrap: anywhere;
@@ -113,6 +114,7 @@
         <pre><code>{{ shell_install_command }}</code></pre>
     </details>
 </noscript>
+{# djlint:on #}
 <script>
 (function () {
   var tabs = document.querySelectorAll('.install-tab');
