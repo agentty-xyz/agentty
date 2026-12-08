@@ -23,7 +23,7 @@ repos:
         stages: [pre-commit]
 
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 45.3.2
+    rev: 45.6.3
     hooks:
       # Validates `.github/renovate.json5`, the only file this hook selects here.
       - id: renovate-config-validator
@@ -48,7 +48,7 @@ repos:
         description: Format HTML files and embedded CSS blocks.
         entry: python -X cpu_count=1 -m djlint --reformat --format-css
         language: python
-        additional_dependencies: [djlint==1.36.4]
+        additional_dependencies: [djlint==1.54.2]
         files: \.html?$
       - id: rustfmt-fix
         name: rustfmt fix
