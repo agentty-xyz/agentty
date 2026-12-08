@@ -40,7 +40,7 @@ duplicate commit, tag, push, or pull workflow steps here.
 1. **Version Bump**
 
    - Run
-     `cargo run -p ag-release -- prepare X.Y.Z --date "$(TZ=America/Los_Angeles date +%F)"`.
+     `cargo run -p xtask -- release prepare X.Y.Z --date "$(TZ=America/Los_Angeles date +%F)"`.
      It moves `[workspace.package].version` and every versioned internal path dependency
      to the selected version, refreshes `Cargo.lock`, and adds the
      `## [vX.Y.Z] - YYYY-MM-DD` changelog heading below `## [Unreleased]`. The Pacific

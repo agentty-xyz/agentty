@@ -8,7 +8,7 @@ prek run coverage --all-files --hook-stage manual
 ```
 
 The hook runs the `test-workspace` selection, so CI does not run that suite separately.
-It generates a fresh `coverage.lcov`, then `ag-xtask check-coverage` fails unless every
+It generates a fresh `coverage.lcov`, then `xtask check-coverage` fails unless every
 coverable production line and function is covered. Failed or empty generation fails the
 gate; an old report cannot satisfy it. CI retains `coverage.lcov` as an artifact, even
 after a failed gate, so platform-specific gaps can be checked locally.
@@ -61,9 +61,9 @@ both hooks do.
 
 Native Harness Sandbox qualifies only the macOS launcher, and pull requests run it only
 when they touch `ag-harness`, its workspace dependencies, or shared build and CI
-configuration. `crates/ag-xtask/tests/harness_sandbox_filter.rs` fails when the filter's
-crate list drifts from Cargo's dependency graph. The coverage job installs Bubblewrap
-and runs every `ag-harness` sandbox suite, so it is the Linux qualification.
+configuration. `xtask/tests/harness_sandbox_filter.rs` fails when the filter's crate
+list drifts from Cargo's dependency graph. The coverage job installs Bubblewrap and runs
+every `ag-harness` sandbox suite, so it is the Linux qualification.
 
 ## SonarQube Issues
 
@@ -72,5 +72,5 @@ quality gate grades new code by rating and can pass a pull request that still ad
 issues, so the coverage job waits for the gate, reads the analysis's `new_violations`
 count, and annotates each issue. Fix the reported code. Add a rule exception to
 `sonar-project.properties` only with a comment explaining why the rule does not apply.
-Pull requests from forks are not scanned. `crates/ag-xtask/tests/sonar_issue_gate.rs`
-runs that step with a stub `curl` and saved responses.
+Pull requests from forks are not scanned. `xtask/tests/sonar_issue_gate.rs` runs that
+step with a stub `curl` and saved responses.

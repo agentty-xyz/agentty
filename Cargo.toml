@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.25.0"
@@ -152,8 +152,8 @@ unused_async = "warn"
 unused_peekable = "warn"
 debug_assert_with_mut_call = "warn"
 
-# Release configuration read by `crates/ag-release`, which
-# `.github/workflows/release.yml` runs; see `crates/ag-release/README.md`.
+# Release configuration read by `xtask release`, which
+# `.github/workflows/release.yml` runs; see `xtask/README.md`.
 # Linux glibc builds run on Ubuntu 26.04. Their binaries reference glibc 2.34
 # symbols, plus 2.39 `pidfd` functions that Rust links weakly and does without,
 # so they run on Ubuntu 22.04's glibc 2.35, which the dry run's install test
@@ -189,8 +189,8 @@ homebrew-description = "Agentic development environment for structured, controll
 homebrew-description = "PTY-driven end-to-end testing framework and CLI for terminal UIs"
 npm-scope = "@agentty-xyz"
 
-# `ag-release workflow` generates `.github/workflows/release.yml` from these
-# settings; `ag-release` itself is built from this workspace.
+# `xtask release workflow` generates `.github/workflows/release.yml` from these
+# settings; `xtask` itself is built from this workspace.
 [workspace.metadata.release.workflow]
 node-version = "24.x"
 smoke-paths = [".github/workflows/publish-npm-oidc.yml"]
@@ -248,7 +248,7 @@ lto = true # Enables Link-time Optimization.
 opt-level = "s" # Prioritizes small binary size. Use `3` if you prefer speed.
 strip = true # Ensures debug symbols are removed.
 
-# The profile `ag-release build` uses for published release binaries.
+# The profile `xtask release build` uses for published release binaries.
 [profile.dist]
 inherits = "release"
 lto = "thin"

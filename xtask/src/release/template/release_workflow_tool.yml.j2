@@ -1,0 +1,29 @@
+
+      # Installs the toolchain that a `rust-toolchain.toml` pins; without one,
+      # the runner's default toolchain builds.
+      - name: Install the Rust toolchain
+        run: |
+          if [ -f rust-toolchain.toml ] || [ -f rust-toolchain ]; then
+            rustup toolchain install --profile minimal --no-self-update
+          fi
+
+      # Release jobs restore no build cache, so a release cannot read state that
+      # another workflow wrote. The binary goes next to `cargo`, a directory that
+      # is on `PATH` on every runner image; `~/.cargo/bin` does not exist on macOS
+      # runners.
+[%- if let Some(tool) = tool %]
+      - name: Install `xtask`
+        env:
+          XTASK_GIT: [= tool.git =]
+          XTASK_REV: [= tool.rev =]
+        run: |
+          cargo install --locked --quiet --git "$XTASK_GIT" --rev "$XTASK_REV" \
+            --root "$RUNNER_TEMP/xtask" xtask
+          cp "$RUNNER_TEMP/xtask/bin/xtask" "$(dirname "$(command -v cargo)")/"
+[%- else %]
+      - name: Build `xtask`
+        run: |
+          cargo build --locked --quiet --package xtask
+          target_dir="$(cargo metadata --format-version 1 --no-deps | jq --raw-output .target_directory)"
+          cp "$target_dir/debug/xtask" "$(dirname "$(command -v cargo)")/"
+[%- endif %]

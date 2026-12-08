@@ -6646,7 +6646,7 @@ fn discovery_finds_each_kind_of_instruction_and_skips_the_rest() {
     ];
     let others = [
         "README.md",
-        "crates/ag-release/src/template/release_note.md.j2",
+        "xtask/src/release/template/release_note.md.j2",
         "crates/ag-protocol/src/lib.rs",
         "crates/ag-session/src/agents/planner/notes.md",
         "skills/validate/references/more.md",

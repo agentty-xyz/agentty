@@ -5,7 +5,7 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
 - `bump-version`: version selection, versioned site-image refresh, and
   release-preparation validation.
 - `enforce-rules`: placing a proposed or repeated rule in a Clippy lint, ast-grep rule,
-  `ag-xtask` check, contract test, or `AGENTS.md`, and moving rules between them.
+  `xtask` check, contract test, or `AGENTS.md`, and moving rules between them.
 - `evaluate-prompts`: prompt template, response contract, and agent definition
   ownership, contract tests, and repeated behavioral evaluation.
 - `grilling`: user-requested stress testing of a plan or decision.

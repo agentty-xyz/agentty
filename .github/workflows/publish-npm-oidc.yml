@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       plan:
-        description: The `ag-release plan` JSON, which names each app's npm tarball.
+        description: The `xtask release plan` JSON, which names each app's npm tarball.
         required: true
         type: string
 

@@ -301,24 +301,24 @@ const RULES: &[GuideRule] = &[
     GuideRule {
         bad: "In the workflow generator, where the name is first needed.",
         forbidden: &[],
-        good: "Only in `crates/ag-release/src/artifact.rs`.",
-        guide: "crates/ag-release/AGENTS.md",
-        name: "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
-        question: "Where may the release crate derive the file name of a packaged artifact?",
-        rule: "Derive artifact file names only in `crates/ag-release/src/artifact.rs`.",
+        good: "Only in `xtask/src/release/artifact.rs`.",
+        guide: "xtask/AGENTS.md",
+        name: "guide-xtask-artifact-names-are-derived-in-one-file",
+        question: "Where may the release tool derive the file name of a packaged artifact?",
+        rule: "Derive artifact file names only in `xtask/src/release/artifact.rs`.",
         required: &["artifact.rs"],
     },
     GuideRule {
         bad: "Interpolate it directly into the script with a `${{ }}` expression.",
         forbidden: &[],
-        good: "Validate it in `crates/ag-release/src/workflow_config.rs`, then pass it through \
-               `env:` instead of putting a `${{ }}` expression in the script.",
-        guide: "crates/ag-release/AGENTS.md",
-        name: "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
+        good: "Validate it in `xtask/src/release/workflow_config.rs`, then pass it through `env:` \
+               instead of putting a `${{ }}` expression in the script.",
+        guide: "xtask/AGENTS.md",
+        name: "guide-xtask-workflow-values-reach-scripts-through-env",
         question: "A configured value must reach a `run:` script of the generated workflow. How \
                    should it be passed, and where is it validated?",
         rule: "Validate every configured value the workflow embeds in \
-               `crates/ag-release/src/workflow_config.rs`, and keep `${{ }}` expressions out of \
+               `xtask/src/release/workflow_config.rs`, and keep `${{ }}` expressions out of \
                `run:` scripts by passing them through `env:`.",
         required: &["env", "workflow_config"],
     },
@@ -446,8 +446,8 @@ const RULES: &[GuideRule] = &[
         forbidden: &[],
         good: "Register it in `.pre-commit-config.yaml`, and make failure observable through a \
                failing process exit status.",
-        guide: "crates/ag-xtask/AGENTS.md",
-        name: "guide-crates-ag-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status",
+        guide: "xtask/AGENTS.md",
+        name: "guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status",
         question: "A new repository maintenance check is written as an xtask. Where must it be \
                    registered so that local runs and CI run the same task, and how must it report \
                    failure?",

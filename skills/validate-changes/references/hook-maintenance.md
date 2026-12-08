@@ -5,32 +5,30 @@
 `check-instructions` validates instruction aliases, literal repository paths, local
 Markdown link targets, and hook IDs used in `prek run` commands across `AGENTS.md`
 files, `CONTRIBUTING.md`, and every Markdown file under `skills/`, and rejects
-parent-relative paths in `AGENTS.md` files. It runs through
-`ag-xtask check-instructions` on every default check invocation, including when
-referenced files are moved or deleted. Its unit and public CLI tests cover valid and
-broken instruction fixtures; validate checker changes with the affected-package recipe
-in `skills/validate-changes/SKILL.md` for `ag-xtask`, whose CLI suites the coverage gate
-includes.
+parent-relative paths in `AGENTS.md` files. It runs through `xtask check-instructions`
+on every default check invocation, including when referenced files are moved or deleted.
+Its unit and public CLI tests cover valid and broken instruction fixtures; validate
+checker changes with the affected-package recipe in `skills/validate-changes/SKILL.md`
+for `xtask`, whose CLI suites the coverage gate includes.
 
 ## Test and Coverage Hooks
 
-`crates/ag-xtask/tests/test_focused.rs` and `crates/ag-xtask/tests/coverage_hook.rs`
-execute the cataloged `test-focused`, `coverage`, and `coverage-focused` commands with a
-stub runner to verify selection, required inputs, arguments, stale-report removal,
-isolation of coverage build settings from `check-coverage`, and failure propagation.
-`crates/ag-xtask/tests/harness_feature_hooks.rs` checks that
-`clippy-ag-harness-features` and `coverage-ag-harness-features` build every selection
-without default features under selected feature unification, keep it and the coverage
-build settings away from `check-coverage`, and propagate failures.
-`crates/ag-xtask/tests/coverage_hook.rs` also checks that all four coverage hooks pool
-their raw profiles, delete them after passing and failing runs, and build with absolute
-source paths.
+`xtask/tests/test_focused.rs` and `xtask/tests/coverage_hook.rs` execute the cataloged
+`test-focused`, `coverage`, and `coverage-focused` commands with a stub runner to verify
+selection, required inputs, arguments, stale-report removal, isolation of coverage build
+settings from `check-coverage`, and failure propagation.
+`xtask/tests/harness_feature_hooks.rs` checks that `clippy-ag-harness-features` and
+`coverage-ag-harness-features` build every selection without default features under
+selected feature unification, keep it and the coverage build settings away from
+`check-coverage`, and propagate failures. `xtask/tests/coverage_hook.rs` also checks
+that all four coverage hooks pool their raw profiles, delete them after passing and
+failing runs, and build with absolute source paths.
 
 The coverage hooks set `CARGO_PROFILE_DEV_TRIM_PATHS=none`, so reports name sources by
 absolute path and `.cargo/rustc-wrapper.sh` keeps those workspace builds out of the
-compiler cache that worktrees share. `crates/ag-xtask/tests/rustc_wrapper.rs` runs the
-wrapper with a stub cache and compiler to verify that rule, registration of the checkout
-with the cache server, and failure fallbacks.
+compiler cache that worktrees share. `xtask/tests/rustc_wrapper.rs` runs the wrapper
+with a stub cache and compiler to verify that rule, registration of the checkout with
+the cache server, and failure fallbacks.
 
 The coverage hooks set `LLVM_PROFILE_FILE_NAME` to a name with a `%9m` merge pool and no
 `%p`, so the test processes of one binary merge their counters into at most nine files.

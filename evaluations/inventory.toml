@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "d48592718d0d8ded0fdb8de01e04b38661bc6cbc64b87f88ec1b18eb45065827"
+sha256 = "9651ea3d9e27973e070e2fbf2a193300147ecd77bda80195cb55b02270a1df93"
 cases = [
     "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
@@ -636,17 +636,6 @@ sha256 = "08568496c1918ead5b92b7c442e66bdbcf5904981f1d40866791da45a76b9ba4"
 cases = ["guide-crates-ag-relay-admission-is-the-embedders-policy-not-relay-state"]
 
 [[instruction]]
-id = "guide-crates-ag-release"
-kind = "guide"
-source = "crates/ag-release/AGENTS.md"
-owner = "ag-release"
-sha256 = "4c4af1e0bbe15e9bc43ae0f381d57276f69b4ebed25d985b9ca2f2097bce8077"
-cases = [
-    "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
-    "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
-]
-
-[[instruction]]
 id = "guide-crates-ag-remote"
 kind = "guide"
 source = "crates/ag-remote/AGENTS.md"
@@ -808,12 +797,16 @@ sha256 = "ed2cf064b563866e55e844405a8a02e48f48d03bab4efbc90ac13258c0c8e7ef"
 cases = ["guide-crates-ag-worker-heartbeat-timing-comes-from-an-injected-clock"]
 
 [[instruction]]
-id = "guide-crates-ag-xtask"
+id = "guide-xtask"
 kind = "guide"
-source = "crates/ag-xtask/AGENTS.md"
-owner = "ag-xtask"
-sha256 = "e935a585e95e78f66b8d6de040c55598a89395d43a525f7104398ccf9b0786ee"
-cases = ["guide-crates-ag-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status"]
+source = "xtask/AGENTS.md"
+owner = "xtask"
+sha256 = "7000dd67b2d5a91d161306d1737f977cd0a43fe600d696678c5919e489ae50b6"
+cases = [
+    "guide-xtask-artifact-names-are-derived-in-one-file",
+    "guide-xtask-workflow-values-reach-scripts-through-env",
+    "guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status",
+]
 
 [[instruction]]
 id = "guide-crates"
@@ -1213,7 +1206,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "127dad543f7d8b543c8df572fb715dbb1e8a3b3c3825c03df920941e1fb1ad40"
+sha256 = "ed91db1d7a4e94474e4dd58f1febab4b6563e49aace5fec61bdac4283c939592"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -1221,7 +1214,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "6b75e7b5b5452e7fb3099432fe3b5021820afc24b1efeb82752b53f776e86501"
+sha256 = "38fcfe4e710c143390be815969a0f0afe114673c31cc66b81989243c408a0588"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1229,7 +1222,7 @@ id = "skill-enforce-rules"
 kind = "skill"
 source = "skills/enforce-rules/SKILL.md"
 owner = "skills"
-sha256 = "429285805f2fd22192bbd47eb3d0b0c7f3ebf36d5a90a5504b9978663a48c565"
+sha256 = "e2b43a2c64d8d87e50d3bc7f1ea7e275dcc18e8c5411e5399ec251bbaf978ed9"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1237,7 +1230,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "2de41c6eb23f80ee06b48baaaf04fc18927d9e28f8287f23b8e02aca978cc780"
+sha256 = "8f4bcad7a56c16481af3168626be71987857b83250a3ef8dc1725d2153a8b79a"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1277,7 +1270,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "d2a4f71bb7c7c12b68c5be050c7c4f49bc5b0bd23b6e7ea389d4166b9e2d3e6d"
+sha256 = "deb483ff52041fef098bcae2d83b2611a7e68934c038f3638c3db3e04bbdd227"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1285,7 +1278,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "36130a464239ed6d4e7b751cdaa9c98e057208d86dab406d02c9f34f8a69fb34"
+sha256 = "1a80ae8d69c1627da9cc0aac0a6c10a64e81593f7944983212688e6a6d057bd8"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1301,7 +1294,7 @@ id = "skill-verify-forge-text"
 kind = "skill"
 source = "skills/verify-forge-text/SKILL.md"
 owner = "skills"
-sha256 = "01b870884dceb189af4e103879ddbe97aadf6ebce6b95deed853c71aad24f207"
+sha256 = "76b9486149dc7d6ccd98ec0160ce4bf2954c7b5c6fd14123c188f2f1c1839639"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]

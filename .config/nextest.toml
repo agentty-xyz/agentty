@@ -54,7 +54,7 @@ not (
   or (package(=ag-harness) and test(/^bash::tests::(coding_grant_limits_reject_the_next_entry|coding_grants_validate_and_record_only_what_they_set)$/))
   or (package(=ag-harness) and test(=sandbox::tests::socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse))
   or (package(=ag-harness) and test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))
-  or (package(=ag-release) and binary(=cli) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
+  or (package(=xtask) and binary(=release) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
 )
 '''
 

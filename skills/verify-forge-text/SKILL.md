@@ -26,11 +26,11 @@ lists what differs there.
   name, or a token. The stand-ins hold two hyphens in a row, which no GitHub login or
   organization can, so they name nobody. The command replaces them with the real names
   when it sends the corpus.
-- Run `mise exec -- cargo run -q -p ag-xtask -- forge-text` from the repository root.
-  Its files (the cleaned corpora, one clone and one state file per process) live in one
-  run directory outside the checkout, named by `--dir`. The command checks that names
-  stay plain and files stay inside that directory, and hands every argument to `gh` and
-  `git` as its own entry, never through a shell.
+- Run `mise exec -- cargo run -q -p xtask -- forge-text` from the repository root. Its
+  files (the cleaned corpora, one clone and one state file per process) live in one run
+  directory outside the checkout, named by `--dir`. The command checks that names stay
+  plain and files stay inside that directory, and hands every argument to `gh` and `git`
+  as its own entry, never through a shell.
 
 ## Files
 
@@ -51,10 +51,10 @@ lists what differs there.
   control with none (or an inert one with one), an observation of another input or of
   text the cleaners no longer produce, and a corpus naming a mention, URL, or issue
   outside the stand-ins.
-- `forge-text collect` (`crates/ag-xtask/src/forge_text/`) sends the cases and saves
-  what the forge rendered and did; `forge-text classify` turns that into
-  `observed/github.json` or `observed/gitlab.json`; `forge-text rich` is GitLab's one
-  step by hand. `--forge github` is the default.
+- `forge-text collect` (`xtask/src/forge_text/`) sends the cases and saves what the
+  forge rendered and did; `forge-text classify` turns that into `observed/github.json`
+  or `observed/gitlab.json`; `forge-text rich` is GitLab's one step by hand.
+  `--forge github` is the default.
 
 ## Effects
 
@@ -128,7 +128,7 @@ rendered mention or a timeline entry stands in for one.
    timelines and the workflow runs.
 
    ```sh
-   mise exec -- cargo run -q -p ag-xtask -- forge-text collect --dir <dir> \
+   mise exec -- cargo run -q -p xtask -- forge-text collect --dir <dir> \
      --repo <owner>/<name> --slot <slot> [--only <id>,<id>] [--variants cleaned,control] \
      [--suffix=<suffix>]
    ```
@@ -136,7 +136,7 @@ rendered mention or a timeline entry stands in for one.
 1. Write the observations:
 
    ```sh
-   mise exec -- cargo run -q -p ag-xtask -- forge-text classify --dir <dir> \
+   mise exec -- cargo run -q -p xtask -- forge-text classify --dir <dir> \
      --repo <owner>/<name> --date <date> --slots <slot>,<slot>
    ```
 

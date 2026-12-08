@@ -1,6 +1,6 @@
 ---
 name: enforce-rules
-description: Turn a proposed or existing project rule into the cheapest automated check that enforces it, measure and fix current violations, and promote or demote rules between Clippy lints, ast-grep rules, ag-xtask checks, contract tests, and AGENTS.md instructions.
+description: Turn a proposed or existing project rule into the cheapest automated check that enforces it, measure and fix current violations, and promote or demote rules between Clippy lints, ast-grep rules, xtask checks, contract tests, and AGENTS.md instructions.
 ---
 
 # Enforce Rules
@@ -16,10 +16,10 @@ explanation of the levels, the hooks that report each one, and the exception pol
 Read it first; the steps below use its level numbers:
 
 - **Level 1:** rustc and Clippy lints and formatter configuration.
-- **Level 2:** ast-grep rules, `ag-xtask` checks, and contract tests.
+- **Level 2:** ast-grep rules, `xtask` checks, and contract tests.
 - **Level 3:** the nearest `AGENTS.md`.
 
-Write an `ag-xtask` task only when the rule needs more than one file's syntax. Put every
+Write an `xtask` task only when the rule needs more than one file's syntax. Put every
 exception in the check's configuration as that page describes, never at the call site.
 
 ## Placing a Rule
@@ -35,7 +35,7 @@ exception in the check's configuration as that page describes, never at the call
      sites usually belong at level 3.
    - ast-grep: add the draft rule to its directory under `lint/rules/` (see below) and
      run `prek run ast-grep --all-files`; it lists every match.
-   - `ag-xtask` or contract test: implement the check first and let it list violations.
+   - `xtask` or contract test: implement the check first and let it list violations.
 1. Decide what to do with the existing violations:
    - A handful: fix them in the same change.
    - Many but mechanical: fix them in the same change, or in a preceding one when the
@@ -75,19 +75,18 @@ exception in the check's configuration as that page describes, never at the call
   case covering each branch of the rule; `prek run ast-grep-test --all-files` runs them.
   Rule tests ignore `files` and `ignores`, so keep path scoping simple.
 
-## Writing ag-xtask Checks
+## Writing xtask Checks
 
-Follow `crates/ag-xtask/AGENTS.md`: one module per check, a mockable boundary for
-filesystem, process, and Git access, 100% coverage, and registration in
-`.pre-commit-config.yaml` with a `files` filter that fires when any input changes.
-Extend an existing check when the rule shares its inputs, as dependency rules do with
-`check-execution-boundary`.
+Follow `xtask/AGENTS.md`: one module per check, a mockable boundary for filesystem,
+process, and Git access, 100% coverage, and registration in `.pre-commit-config.yaml`
+with a `files` filter that fires when any input changes. Extend an existing check when
+the rule shares its inputs, as dependency rules do with `check-execution-boundary`.
 
 ## Moving a Rule Later
 
 - **Up to level 1:** when Clippy or rustc gains a lint that covers an ast-grep rule or
-  `ag-xtask` check, enable the lint and delete the custom rule in the same change.
-- **Within level 2:** move an ast-grep rule to `ag-xtask` when it starts needing facts
+  `xtask` check, enable the lint and delete the custom rule in the same change.
+- **Within level 2:** move an ast-grep rule to `xtask` when it starts needing facts
   outside one file, such as whether a sibling directory exists.
 - **Down to level 3:** when a rule keeps needing exceptions that its configuration
   cannot express, delete it and restore a short instruction stating the judgement.
