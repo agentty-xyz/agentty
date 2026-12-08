@@ -67,10 +67,14 @@ pub(crate) async fn run_turns(
         ag_session::AgentKind::Harness,
         config,
     );
-    let mut last = None;
+    let mut last: Option<Result<TurnResult, AgentError>> = None;
+    let mut earlier = ag_contracts::TurnUsage::default();
     for (model, prompt) in turns {
         let (events, _received) = tokio::sync::mpsc::unbounded_channel();
         let turn = session_turn(case, prompt, folder, model, effort);
+        if let Some(Ok(done)) = &last {
+            earlier.merge(&done.usage);
+        }
         last = Some(
             client
                 .submit(turn, events, tokio_util::sync::CancellationToken::new())
@@ -79,11 +83,22 @@ pub(crate) async fn run_turns(
     }
     let _ = client.shutdown().await;
 
-    last.unwrap_or_else(|| {
-        Err(AgentError::Runtime(
-            "a session needs at least one turn".to_string(),
-        ))
-    })
+    // The record of a repetition counts the setup turns' tokens too.
+    last.map_or_else(
+        || {
+            Err(AgentError::Runtime(
+                "a session needs at least one turn".to_string(),
+            ))
+        },
+        |result| {
+            result.map(|mut turn| {
+                earlier.merge(&turn.usage);
+                turn.usage = earlier;
+
+                turn
+            })
+        },
+    )
 }
 
 /// Returns the turn request that runs `case` in `folder`.

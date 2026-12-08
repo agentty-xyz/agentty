@@ -31,6 +31,9 @@ pub(super) struct Played {
     pub(super) bodies: Vec<Value>,
     /// The repository the turn ran in.
     pub(super) folder: tempfile::TempDir,
+    /// The input tokens the run reported, every turn of it counted; zero when
+    /// it ended in an error.
+    pub(super) input_tokens: u64,
 }
 
 impl Played {
@@ -233,7 +236,12 @@ pub(super) async fn play_at(
     )
     .await;
 
+    let input_tokens = result
+        .as_ref()
+        .map_or(0, |result| result.usage.input_tokens());
+
     Played {
+        input_tokens,
         answer: result
             .map(|result| result.assistant_message)
             .map_err(|error| error.to_string()),
@@ -328,7 +336,12 @@ pub(super) async fn play_rules(
     )
     .await;
 
+    let input_tokens = result
+        .as_ref()
+        .map_or(0, |result| result.usage.input_tokens());
+
     Played {
+        input_tokens,
         answer: result
             .map(|result| result.assistant_message)
             .map_err(|error| error.to_string()),
@@ -1435,4 +1448,29 @@ async fn grading_in_the_checkout_requires_the_files_the_turn_left() {
         missing["workspace_failures"].as_array().map(Vec::len),
         Some(1)
     );
+}
+
+#[tokio::test]
+async fn the_usage_of_a_run_counts_the_turns_before_its_last() {
+    // Arrange
+    let case = case_named(super::MODEL_SWITCH_CASE);
+    let history = session_history(case.name)[0];
+    let rules = vec![Rule::when(&[r#""model""#], answer("amber"))];
+    let environment = [
+        ("KIMI_API_KEY", "test-key".to_string()),
+        ("KIMI_BASE_URL", "{server}".to_string()),
+    ];
+
+    // Act
+    let played = play_rules(
+        &case,
+        &environment,
+        rules,
+        &[("kimi-k2.6", history), ("kimi-k2.6", case.prompt.as_str())],
+    )
+    .await;
+
+    // Assert
+    assert_eq!(played.bodies.len(), 2);
+    assert_eq!(played.input_tokens, 60);
 }
