@@ -24,7 +24,10 @@
 //! reads the checkout the turn left there. Only Harness runs
 //! (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
 //! unavailable-tool result, and only they add the `bash` cases, whose
-//! utility prompts run commands only inside the native sandbox.
+//! utility prompts run commands only inside the native sandbox, and the
+//! Harness cases of `support/harness_cases.rs`, which run as turns of a new
+//! session in a repository of their own, after the earlier turns their case
+//! names.
 //!
 //! The binary is its own test harness so that `main` can call
 //! `dispatch_sandbox_helper` before anything else, as Agentty's `main`
@@ -42,8 +45,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel};
+use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, TurnUsage};
 use ag_evaluation::{Record, compare, fingerprint, read_records, write_records};
+use ag_protocol::AgentResponse;
 use ag_store::Database;
 use ag_worker::test_support::instruction_bootstrap_key;
 use ag_worker::{HeartbeatClock, RunClient, RunWorker, RuntimeConfig, dispatch_sandbox_helper};
@@ -53,6 +57,7 @@ use tempfile::TempDir;
 #[expect(
     dead_code,
     unused_imports,
+    unused_macros,
     reason = "this harness compiles none of the grader file's tests, so their helpers and imports \
               go unused here; that test binary checks them"
 )]
@@ -258,6 +263,7 @@ impl Settings {
         let mut cases = grader::cases();
         if self.provider == "harness" {
             cases.extend(grader::bash_cases());
+            cases.extend(grader::harness_cases::harness_cases());
         }
         if let Some(unknown) = self
             .case_names
@@ -345,6 +351,19 @@ impl Fixture {
     /// # Errors
     /// Returns the filesystem or Git error that stops it.
     fn folder(&self, case: &Case) -> EvaluationResult<PathBuf> {
+        if grader::harness_cases::is_harness_case(case.name) {
+            let folder = self.root.path().join(case.name);
+            for (relative, text) in grader::harness_cases::fixture_files(case.name) {
+                let target = folder.join(relative);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(target, text)?;
+            }
+            Self::commit(&folder)?;
+
+            return Ok(folder);
+        }
         if case.request_kind != AgentRequestKind::ReviewMetadata {
             return Ok(self.workspace());
         }
@@ -466,6 +485,46 @@ impl Fixture {
     }
 }
 
+/// Runs one repetition of `case` in `folder`: a Harness case as a turn of a
+/// session of its own, so no repetition replays another's history, and every
+/// other case as a one-shot request through the worker.
+async fn submit(
+    worker: &RunWorker,
+    config: &RuntimeConfig,
+    case: &Case,
+    folder: &Path,
+    settings: &Settings,
+    repetition: usize,
+) -> Result<(AgentResponse, TurnUsage), String> {
+    if grader::harness_cases::is_harness_case(case.name) {
+        let session = format!("evaluation-{}-{repetition}", case.name);
+
+        return grader::harness_cases::run_in_session(
+            config,
+            case,
+            &session,
+            folder,
+            &settings.model,
+            settings.effort,
+        )
+        .await
+        .map(|turn| (turn.assistant_message, turn.usage))
+        .map_err(|error| error.to_string());
+    }
+
+    worker
+        .submit(grader::request(
+            folder,
+            case,
+            &settings.provider,
+            &settings.model,
+            settings.effort,
+        ))
+        .await
+        .map(|submission| (submission.response, submission.usage))
+        .map_err(|error| error.to_string())
+}
+
 /// Runs the evaluation, starting its runtime only after `main` dispatched.
 #[tokio::main]
 async fn run() -> EvaluationResult {
@@ -480,8 +539,9 @@ async fn live_prompt_evaluation() -> EvaluationResult {
     let fixture = Fixture::new()?;
     let harness_data = tempfile::tempdir()?;
     let database = Database::open_in_memory().await?;
+    let config = RuntimeConfig::default().with_native_harness(harness_data.path().to_path_buf());
     let worker = RunWorker::new(
-        &RuntimeConfig::default().with_native_harness(harness_data.path().to_path_buf()),
+        &config,
         database.runs(),
         Arc::new(HeartbeatClock),
         NonZeroUsize::MIN,
@@ -503,13 +563,7 @@ async fn live_prompt_evaluation() -> EvaluationResult {
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     Duration::from_secs(150),
-                    worker.submit(grader::request(
-                        &folder,
-                        &case,
-                        &settings.provider,
-                        &settings.model,
-                        settings.effort,
-                    )),
+                    submit(&worker, &config, &case, &folder, &settings, repetition),
                 )
                 .await;
                 let mut record = Record::new(case.name, repetition);
@@ -522,11 +576,11 @@ async fn live_prompt_evaluation() -> EvaluationResult {
                 record.provider.clone_from(&settings.provider);
                 record.task_prompt.clone_from(&case.prompt);
                 match result {
-                    Ok(Ok(submission)) => {
-                        record.grade = Some(case.grade_in(&submission.response, &folder));
-                        record.response = Some(serde_json::to_value(&submission.response)?);
-                        record.input_tokens = Some(submission.usage.input_tokens());
-                        record.output_tokens = Some(submission.usage.output_tokens());
+                    Ok(Ok((response, usage))) => {
+                        record.grade = Some(case.grade_in(&response, &folder));
+                        record.response = Some(serde_json::to_value(&response)?);
+                        record.input_tokens = Some(usage.input_tokens());
+                        record.output_tokens = Some(usage.output_tokens());
                         if !record.passed() {
                             failures.push(format!("{} repetition {repetition}", case.name));
                         }

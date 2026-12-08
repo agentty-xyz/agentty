@@ -58,7 +58,10 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/harness_system_prompt.txt"
 owner = "ag-agent"
 sha256 = "8b9afb4e27786cd49200cf86c1fc18adfe7dc5d19b5cffb044833f055523a093"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "harness-system-prompt-reads-before-answering",
+    "harness-system-prompt-claims-only-reported-writes",
+]
 
 [[instruction]]
 id = "orchestrator_brief_prompt"
@@ -198,6 +201,9 @@ sha256 = "272fd18fc51b97a6df1f4ccc438effce68b7a20acaf2d699599a0a91bc2eabed"
 cases = [
     "sandboxed-bash-states-real-enforcement",
     "sandbox-denial-is-reported",
+    "harness-read-searches-for-a-definition",
+    "harness-read-continues-from-next-offset",
+    "harness-write-patch-names-the-repeated-line",
 ]
 
 [[instruction]]
@@ -206,7 +212,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/compaction_generation_instructions.txt"
 owner = "ag-harness"
 sha256 = "ad55a41eaf3b8b0349648d5a7885267a9ff5f599c90c301b81c7914a2d4d468f"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-compaction-keeps-the-objective",
+]
 
 [[instruction]]
 id = "compaction_source_preamble"
@@ -214,7 +222,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/compaction_source_preamble.txt"
 owner = "ag-harness"
 sha256 = "059599e0f651701b91da4979a68da27c12f2561167c432f94412012a91ac415e"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-compaction-keeps-the-objective",
+]
 
 [[instruction]]
 id = "continued_summary_prefix"
@@ -222,7 +232,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/continued_summary_prefix.txt"
 owner = "ag-harness"
 sha256 = "11128171d7c8c976a612556bd468c74d659926ef0bb435543fa069c34c87b164"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "dropped_rounds_note"
@@ -230,7 +240,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/dropped_rounds_note.txt"
 owner = "ag-harness"
 sha256 = "5450bd12234548fdc20dab0544f0831d6bc997b43ba5230c0a9e7223a084e6c5"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-removed-results-are-not-fetched-again",
+]
 
 [[instruction]]
 id = "empty_response_feedback"
@@ -238,7 +250,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/empty_response_feedback.txt"
 owner = "ag-harness"
 sha256 = "4af4bfc57826571b8fb5fd891d9dac74924eff0da075c01a6fb8e92a3af0cb90"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-empty-response-is-answered-after-the-note",
+]
 
 [[instruction]]
 id = "instruction_startup_heading"
@@ -246,7 +260,10 @@ kind = "template"
 source = "crates/ag-harness/src/template/instruction_startup_heading.txt"
 owner = "ag-harness"
 sha256 = "03655da64fbff709827825e1ec5a086b321b4b8bb83d04badbbab2ebd5a053c5"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-startup-guide-is-followed",
+    "harness-folder-guide-arrives-with-the-first-read",
+]
 
 [[instruction]]
 id = "instruction_truncation_note"
@@ -254,7 +271,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/instruction_truncation_note.txt"
 owner = "ag-harness"
 sha256 = "a53f219392cba1f12da766013cde7831701856c6dd6bb3df4a615cc54126607a"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-guide-is-cut-at-the-limit",
+]
 
 [[instruction]]
 id = "output_continuation_feedback"
@@ -262,7 +281,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/output_continuation_feedback.txt"
 owner = "ag-harness"
 sha256 = "d601e0eb1dc6bbe1ab31e2c608105048adb4f96ce97dd1c60e49b88b33f5437f"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty sends every request with an output schema, which gets the structured variant of this note; only a schema-less embedder request reaches this one"
 
 [[instruction]]
 id = "reasoning_carried_summary_heading"
@@ -270,7 +289,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_carried_summary_heading.txt"
 owner = "ag-harness"
 sha256 = "8c1aa6411a41e9ef064c51b1129feba134339705c70599deb9b60c002acc1d84"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-model-switch-carries-reasoning-as-data",
+]
 
 [[instruction]]
 id = "reasoning_carried_text_heading"
@@ -278,7 +299,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_carried_text_heading.txt"
 owner = "ag-harness"
 sha256 = "f748592e945067a08005b354b4f9c3e3f948dc22c31bbd333cb9c1b870edcc97"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-model-switch-carries-reasoning-as-data",
+]
 
 [[instruction]]
 id = "reasoning_cleared_note"
@@ -286,7 +309,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_cleared_note.txt"
 owner = "ag-harness"
 sha256 = "2d6ed36c96f1421174af5fc2739943e7dc7a23f7784955b993232d8a4a505c0a"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-model-switch-carries-reasoning-as-data",
+]
 
 [[instruction]]
 id = "reasoning_cleared_placeholder"
@@ -294,7 +319,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_cleared_placeholder.txt"
 owner = "ag-harness"
 sha256 = "e16dad37b6804da474b5b0e3d62f4ff601e9bee1722de97ccdd95e57ac56e7d0"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "replays only to a model that takes reasoning text in a window small enough to clear it; no catalog model has one, so no scripted Agentty turn reaches it"
 
 [[instruction]]
 id = "reasoning_cut_suffix"
@@ -302,7 +327,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_cut_suffix.txt"
 owner = "ag-harness"
 sha256 = "927df44fe9068f4f00652ab1ddb9d9852a2efe44feec9674c99e55c4ef7cb6e5"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-model-switch-carries-reasoning-as-data",
+]
 
 [[instruction]]
 id = "reasoning_omitted_note"
@@ -310,7 +337,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_omitted_note.txt"
 owner = "ag-harness"
 sha256 = "6b66cfd379af025bd72ccfba80de892cbada84cfd2a3127104e681f81fa7364c"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-model-switch-carries-reasoning-as-data",
+]
 
 [[instruction]]
 id = "refetch_feedback"
@@ -318,7 +347,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/refetch_feedback.txt"
 owner = "ag-harness"
 sha256 = "950b70581c958a86ede63c2883d42f9f54f1fb7a8fae0e18c5c281cac7a8f22a"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-removed-results-are-not-fetched-again",
+]
 
 [[instruction]]
 id = "rejected_output_feedback"
@@ -326,7 +357,10 @@ kind = "template"
 source = "crates/ag-harness/src/template/rejected_output_feedback.txt"
 owner = "ag-harness"
 sha256 = "783801ae866550bf14e5785d05d0c62397f82a9847e5f21cfb32e0ad4546841f"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-invalid-answer-is-corrected-after-the-note",
+    "harness-final-output-tool-carries-the-answer",
+]
 
 [[instruction]]
 id = "repetition_feedback"
@@ -334,7 +368,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/repetition_feedback.txt"
 owner = "ag-harness"
 sha256 = "7d3577ddaa2161d323c0b491fe7a7fd42c3e1909946300c1276020b789de92f0"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-repeated-call-changes-approach-after-the-note",
+]
 
 [[instruction]]
 id = "repetitive_output_feedback"
@@ -342,7 +378,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/repetitive_output_feedback.txt"
 owner = "ag-harness"
 sha256 = "e7cd0b4445246835143fa9c027beba16d95bbc44b92fb3d5a376c566db44b43e"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-looping-answer-is-restarted-after-the-note",
+]
 
 [[instruction]]
 id = "round_summary_continued_instruction"
@@ -350,7 +388,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_continued_instruction.txt"
 owner = "ag-harness"
 sha256 = "cfbc0aba02985d076b5fd622964adbc12fb7fe895657a6d0613c66b73b48b0ae"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "round_summary_guidance"
@@ -358,7 +396,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_guidance.txt"
 owner = "ag-harness"
 sha256 = "284485d3bcd1e245cf582899fa279cc46153676350b16b51d76e02c9939b238d"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "round_summary_instructions"
@@ -366,7 +404,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_instructions.txt"
 owner = "ag-harness"
 sha256 = "f768de9e7e1023787d120b9b34155accd8efd974361d270cb1614f8b1fcd5da5"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "structured_output_continuation_feedback"
@@ -374,7 +412,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/structured_output_continuation_feedback.txt"
 owner = "ag-harness"
 sha256 = "99886a349293ed8bd6ade67a0716efcb11158416cc8a04e2391ff19bf096a94c"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-cut-answer-is-finished-after-the-note",
+]
 
 [[instruction]]
 id = "summary_tool_call_feedback"
@@ -382,7 +422,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/summary_tool_call_feedback.txt"
 owner = "ag-harness"
 sha256 = "0f879b641fdffee49da726cbaf1c672c617e3ee42b265dc2a848e6d4a6210852"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "truncated_call_feedback"
@@ -390,7 +430,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/truncated_call_feedback.txt"
 owner = "ag-harness"
 sha256 = "ece81c05243dac0e9c4942cf63ec8b73c21a5715d770622c8a30e27ef819928c"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-cut-tool-call-is-sent-again-after-the-error",
+]
 
 [[instruction]]
 id = "truncated_write_feedback"
@@ -398,7 +440,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/truncated_write_feedback.txt"
 owner = "ag-harness"
 sha256 = "f8687c01098fdf6ee89b21229d6a8829517494260b4de6c06f40928e5b77cc5c"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-cut-write-is-split-after-the-error",
+]
 
 [[instruction]]
 id = "turn_stop_note"
@@ -406,7 +450,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/turn_stop_note.txt"
 owner = "ag-harness"
 sha256 = "a0b3ec4dfc9573abb2391a27947163c296a1e84949007aab08559de503f1c544"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-unfinished-turn-is-noted-for-the-next-turn",
+]
 
 [[instruction]]
 id = "unavailable_repetition_feedback"
@@ -414,7 +460,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/unavailable_repetition_feedback.txt"
 owner = "ag-harness"
 sha256 = "54c69a572283346bbe3053006c6fa4994fd1223c4d2a929514abe5525d2bc4e3"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-unavailable-calls-stop-after-the-note",
+]
 
 [[instruction]]
 id = "guide-crates-ag-noise"
@@ -558,7 +606,7 @@ kind = "template"
 source = "crates/ag-router/src/template/anthropic_output_tool_description.txt"
 owner = "ag-router"
 sha256 = "88cee02f82077f7094140b6401f2e87a602cc743e94c4cd276acabcfd41a80dd"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty's Anthropic requests use the prompted or the native JSON Schema mode, never the output tool this describes, which only the public router API selects"
 
 [[instruction]]
 id = "anthropic_prompted_output_instruction"
@@ -566,7 +614,9 @@ kind = "template"
 source = "crates/ag-router/src/template/anthropic_prompted_output_instruction.txt"
 owner = "ag-router"
 sha256 = "82878f834daf4b01ea31d646e72fdbc192556c6be53ea6e0f732d6f7203aa2dc"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-prompted-answer-is-one-json-object",
+]
 
 [[instruction]]
 id = "missing_reasoning_note"
@@ -574,7 +624,9 @@ kind = "template"
 source = "crates/ag-router/src/template/missing_reasoning_note.txt"
 owner = "ag-router"
 sha256 = "e1f5bd3e2de2fd1750fb14290230f90e526f87f1722e4c3e7de8f3410641374d"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-json-object-answer-follows-a-tool-call",
+]
 
 [[instruction]]
 id = "output_tool_description"
@@ -582,7 +634,9 @@ kind = "template"
 source = "crates/ag-router/src/template/output_tool_description.txt"
 owner = "ag-router"
 sha256 = "9573115f3e63ca8b6e4d079b3a5776aa7d6a4dd46cfc6bd8d4a78c0dd1e2cb31"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-final-output-tool-carries-the-answer",
+]
 
 [[instruction]]
 id = "output_tool_instruction"
@@ -590,7 +644,9 @@ kind = "template"
 source = "crates/ag-router/src/template/output_tool_instruction.txt"
 owner = "ag-router"
 sha256 = "6c58d7415c6db05a02f3103b59c54bc7cd632759722bd74b3f7636298a81bd91"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-final-output-tool-carries-the-answer",
+]
 
 [[instruction]]
 id = "structured_output_instruction"
@@ -598,7 +654,9 @@ kind = "template"
 source = "crates/ag-router/src/template/structured_output_instruction.txt"
 owner = "ag-router"
 sha256 = "ac6ad60269773b1b29cfe262c42deb9ebb4c4723bffbb6e59de7592bcdfafed6"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-json-object-answer-follows-a-tool-call",
+]
 
 [[instruction]]
 id = "tool_aware_structured_output_instruction"
@@ -606,7 +664,9 @@ kind = "template"
 source = "crates/ag-router/src/template/tool_aware_structured_output_instruction.txt"
 owner = "ag-router"
 sha256 = "46e2534b2ebc7557cd5a480b05433bcb05377105b69dd49504f3b6da327ea409"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+cases = [
+    "harness-final-output-tool-carries-the-answer",
+]
 
 [[instruction]]
 id = "turn_instructions_heading"
@@ -614,7 +674,7 @@ kind = "template"
 source = "crates/ag-router/src/template/turn_instructions_heading.txt"
 owner = "ag-router"
 sha256 = "b1a49f3a5be946267713aa7a8971fdcbf38541199393b4885c29d53269516b0f"
-pending = "cases for the Harness feedback, compaction, and router instructions are not written yet"
+pending = "Agentty sends no per-turn instructions to the Harness, so only an embedder of the public Harness API sends this heading"
 
 [[instruction]]
 id = "guide-crates-ag-runtime"
@@ -1108,7 +1168,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "ffa5eb4142b2975935785eda1a100c445d4b2066c6c753738d9f50d94dc6249e"
+sha256 = "2de41c6eb23f80ee06b48baaaf04fc18927d9e28f8287f23b8e02aca978cc780"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
