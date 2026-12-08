@@ -7,7 +7,7 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Expr, ExprLit, Fields, FnArg, GenericArgument, Generics, ImplItem, Item, ItemImpl,
-    ItemStruct, Lit, Meta, PatType, PathArguments, ReturnType, Signature, TraitItem, Type,
+    ItemStruct, Lit, Meta, PatType, PathArguments, ReturnType, Safety, Signature, TraitItem, Type,
     TypeParamBound, Visibility,
 };
 
@@ -374,7 +374,7 @@ fn row(
     let mut qualities: Vec<String> = [
         (signature.asyncness.is_some() || future, "async"),
         (signature.constness.is_some(), "const"),
-        (signature.unsafety.is_some(), "unsafe"),
+        (matches!(signature.safety, Safety::Unsafe(_)), "unsafe"),
     ]
     .into_iter()
     .filter(|(present, _)| *present)

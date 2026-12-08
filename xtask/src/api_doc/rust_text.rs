@@ -6,8 +6,8 @@ use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::token::Plus;
 use syn::{
-    GenericArgument, GenericParam, Generics, Pat, PathArguments, Receiver, ReturnType, Type,
-    TypeParamBound, WherePredicate,
+    GenericArgument, GenericParam, Generics, Pat, PathArguments, PointerMutability, Receiver,
+    ReceiverKind, ReturnType, Type, TypeParamBound, WherePredicate,
 };
 
 /// Writes the type `kind`.
@@ -31,10 +31,9 @@ pub(super) fn type_text(kind: &Type) -> String {
         Type::Array(array) => format!("[{}; {}]", type_text(&array.elem), tokens_text(&array.len)),
         Type::Ptr(pointer) => format!(
             "*{} {}",
-            if pointer.mutability.is_some() {
-                "mut"
-            } else {
-                "const"
+            match pointer.mutability {
+                PointerMutability::Mut(_) => "mut",
+                PointerMutability::Const(_) => "const",
             },
             type_text(&pointer.elem)
         ),
@@ -44,7 +43,7 @@ pub(super) fn type_text(kind: &Type) -> String {
         Type::Tuple(tuple) => format!("({})", list(tuple.elems.iter().map(type_text))),
         Type::ImplTrait(implemented) => format!("impl {}", bounds_text(&implemented.bounds)),
         Type::TraitObject(object) => format!("dyn {}", bounds_text(&object.bounds)),
-        Type::BareFn(function) => format!(
+        Type::FnPtr(function) => format!(
             "{}fn({}){}",
             if function.unsafety.is_some() {
                 "unsafe "
@@ -99,20 +98,16 @@ pub(super) fn generics_text(generics: &Generics) -> String {
 /// Writes the receiver of a method: `self`, `&self`, `&mut self`, or
 /// `self` with its explicit type.
 pub(super) fn receiver_text(receiver: &Receiver) -> String {
-    match (&receiver.reference, &receiver.colon_token) {
-        (Some((_, lifetime)), _) => format!(
+    match &receiver.kind {
+        ReceiverKind::Reference(_, lifetime, mutability) => format!(
             "&{}{}self",
             lifetime
                 .as_ref()
                 .map_or_else(String::new, |lifetime| format!("{lifetime} ")),
-            if receiver.mutability.is_some() {
-                "mut "
-            } else {
-                ""
-            }
+            if mutability.is_some() { "mut " } else { "" }
         ),
-        (None, Some(_)) => format!("self: {}", type_text(&receiver.ty)),
-        (None, None) => "self".to_string(),
+        ReceiverKind::Typed(_, kind) => format!("self: {}", type_text(kind)),
+        _ => "self".to_string(),
     }
 }
 
@@ -166,7 +161,7 @@ fn path_text(path: &syn::Path) -> String {
                 ),
                 PathArguments::Parenthesized(arguments) => format!(
                     "({}){}",
-                    list(arguments.inputs.iter().map(type_text)),
+                    list(arguments.inputs.iter().map(|input| type_text(&input.ty))),
                     return_text(&arguments.output)
                 ),
             };
@@ -187,11 +182,7 @@ fn bounds_text(bounds: &Punctuated<TypeParamBound, Plus>) -> String {
         .map(|bound| match bound {
             TypeParamBound::Trait(bound) => format!(
                 "{}{}",
-                if matches!(bound.modifier, syn::TraitBoundModifier::Maybe(_)) {
-                    "?"
-                } else {
-                    ""
-                },
+                if bound.maybe.is_some() { "?" } else { "" },
                 path_text(&bound.path)
             ),
             other => tokens_text(other),
