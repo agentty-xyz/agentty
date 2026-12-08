@@ -44,7 +44,8 @@
                     <div class="site-nav-left">
                         <a class="site-brand" href="{{ config.base_url }}">
                             {# `static/mark.svg` is the design token generator's copy of the shared brand mark. #}
-                            <span class="site-brand-icon" aria-hidden="true">{{ load_data(path="static/mark.svg", format="plain") | safe }}</span>
+                            <span class="site-brand-icon"
+                                  aria-hidden="true">{{ load_data(path="static/mark.svg", format="plain") | safe }}</span>
                             agentty
                         </a>
                         <div class="site-nav-links">
@@ -191,7 +192,7 @@
                 <span class="badge">preview</span>
                 Agentty Platform is opening up: your sessions from any browser, and reviews for your pull requests.
                 <a href="{{ config.extra.platform_url }}"
-                   data-analytics-event="platform_waitlist_clicked">Join the waitlist &rarr;</a>
+                   data-analytics-event="platform_waitlist_clicked">Join the waitlist →</a>
             </p>
         </aside>
         <main id="main-content"
@@ -261,7 +262,9 @@
                            autocomplete="off"
                            placeholder="Search docs, features, and posts..." />
                 </label>
-                <p class="search-status" data-search-status aria-live="polite">Type at least two characters to search.</p>
+                <p class="search-status"
+                   data-search-status
+                   aria-live="polite">Type at least two characters to search.</p>
                 <div class="search-results" data-search-results></div>
             </dialog>
         </div>
