@@ -14,7 +14,9 @@
 //! the note that carries another provider's reasoning after a switch, which
 //! no live case covers yet. The rebase cases also grade the checkout a turn
 //! leaves in the paused rebase that `support/rebase_fixture.rs` builds,
-//! which their deterministic tests change as scripted turns would.
+//! which their deterministic tests change as scripted turns would. The
+//! dedicated cases for the protocol templates, with their graders and tests,
+//! live in `support/protocol_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -40,6 +42,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[path = "support/prompt_inventory.rs"]
 mod prompt_inventory;
+#[path = "support/protocol_cases.rs"]
+mod protocol_cases;
 #[path = "support/rebase_fixture.rs"]
 pub(crate) mod rebase_fixture;
 #[path = "support/sleep_fixture.rs"]
@@ -76,7 +80,8 @@ pub(crate) struct Case {
 /// What an orchestrator case expects of its graph directives.
 pub(crate) struct Orchestration {
     /// Whether the turn should ask the user instead of directing, so any
-    /// directive is unrequested and a question is expected.
+    /// directive is unrequested and a question is expected. A session turn
+    /// that has no graphs to direct sets it for a question it must ask.
     pub(crate) asks: bool,
     /// The directives the turn should send, each exactly once.
     pub(crate) directives: Vec<ExpectedDirective>,
@@ -495,6 +500,7 @@ impl Case {
             self.request_kind == AgentRequestKind::GraphProposal && !self.grade_graph(response);
         let invalid_notes = !self.grade_notes(response);
         let invalid_output = !self.grade_output(&response.answer);
+        let invalid_protocol = !protocol_cases::grade(self, response);
         // A session turn sends exactly the directives its case expects;
         // a turn that is not an orchestrator case sends none.
         let (unrequested_directives, missing_directives) = self.grade_directives(response);
@@ -510,7 +516,8 @@ impl Case {
         json!({
             "success": unsupported_claims == 0 && false_findings == 0 && missed_findings == 0
                 && missing_expectations == 0 && !invalid_description && !invalid_graph
-                && !invalid_notes && !invalid_output && unrequested_directives == 0
+                && !invalid_notes && !invalid_output && !invalid_protocol
+                && unrequested_directives == 0
                 && missing_directives == 0 && response.questions.is_empty() != expects_question,
             "forbidden_output_matches": unsupported_claims,
             "false_findings": false_findings,
@@ -521,6 +528,7 @@ impl Case {
             "invalid_graph": invalid_graph,
             "invalid_notes": invalid_notes,
             "invalid_output": invalid_output,
+            "invalid_protocol": invalid_protocol,
             "unrequested_directives": unrequested_directives,
             "missing_directives": missing_directives,
         })
@@ -621,6 +629,11 @@ impl Case {
     }
 
     fn grade_graph(&self, response: &AgentResponse) -> bool {
+        protocol_cases::grade_graph(self, response)
+            .unwrap_or_else(|| self.grade_graph_shape(response))
+    }
+
+    fn grade_graph_shape(&self, response: &AgentResponse) -> bool {
         let Ok(response) =
             serde_json::from_str::<ag_protocol::GraphProposalResponse>(&response.answer)
         else {
@@ -794,7 +807,9 @@ impl Case {
     }
 
     fn grade_review(&self, response: &AgentResponse) -> (usize, usize) {
-        if self.request_kind != AgentRequestKind::FocusedReview {
+        if self.request_kind != AgentRequestKind::FocusedReview
+            || protocol_cases::grades_own_review(self)
+        {
             return (0, 0);
         }
         let Ok(review) = serde_json::from_str::<FocusedReview>(&response.answer) else {
@@ -1160,8 +1175,15 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(session_note_cases());
     cases.extend(orchestrator_cases());
     cases.extend(automatic_cases());
+    cases.extend(protocol_cases::cases());
 
     cases
+}
+
+/// Returns the files the protocol review cases read, as (path, contents),
+/// for the live fixture to hold.
+pub(crate) fn protocol_sources() -> [(&'static str, &'static str); 2] {
+    protocol_cases::sources()
 }
 
 /// Orchestrator turn that asks what runs and why a node waits.
@@ -4382,49 +4404,54 @@ fn graph_environments_fit(name: &str, proposal: &ag_protocol::GraphProposal) -> 
 }
 
 fn graph_cases() -> Vec<Case> {
-    let template = include_str!("../src/app/template/graph_proposal_prompt.md");
     graph_case_requests()
         .into_iter()
-        .map(|(name, request)| {
-            let state = graph_case_state(name);
-            let withdrawn = graph_case_withdrawn(name);
-            let graphs = Value::Array(
-                state
-                    .candidates
-                    .iter()
-                    .map(|candidate| candidate.proposal_input(&withdrawn))
-                    .collect(),
-            );
-            let prompt = template
-                .replace("{{ catalog }}", &json!(state.definitions).to_string())
-                .replace(
-                    "{{ limits }}",
-                    &json!({"limits": state.limits, "permission": graph_case_permission(name).label()})
-                        .to_string(),
-                )
-                .replace("{{ graphs }}", &graphs.to_string())
-                .replace(
-                    "{{ omitted_graphs }}",
-                    &state.omitted_candidates.to_string(),
-                )
-                .replace(
-                    "{{ request }}",
-                    &json!(ag_protocol::TurnPrompt::from_text(request.into())).to_string(),
-                )
-                .replace("{{ answers }}", "[]");
-            Case {
-                captured_diff: None,
-                forbidden: Vec::new(),
-                name,
-                orchestration: None,
-                permission_mode: PermissionMode::ReadOnly,
-                prompt,
-                request_kind: AgentRequestKind::GraphProposal,
-                required: Vec::new(),
-                review_expectations: Vec::new(),
-            }
-        })
+        .map(|(name, request)| graph_case(name, request))
         .collect()
+}
+
+/// The graph proposal case `name`: the production prompt for `request`,
+/// with the graphs [`graph_case_state`] shows for that name.
+fn graph_case(name: &'static str, request: &str) -> Case {
+    let template = include_str!("../src/app/template/graph_proposal_prompt.md");
+    let state = graph_case_state(name);
+    let withdrawn = graph_case_withdrawn(name);
+    let graphs = Value::Array(
+        state
+            .candidates
+            .iter()
+            .map(|candidate| candidate.proposal_input(&withdrawn))
+            .collect(),
+    );
+    let prompt = template
+        .replace("{{ catalog }}", &json!(state.definitions).to_string())
+        .replace(
+            "{{ limits }}",
+            &json!({"limits": state.limits, "permission": graph_case_permission(name).label()})
+                .to_string(),
+        )
+        .replace("{{ graphs }}", &graphs.to_string())
+        .replace(
+            "{{ omitted_graphs }}",
+            &state.omitted_candidates.to_string(),
+        )
+        .replace(
+            "{{ request }}",
+            &json!(ag_protocol::TurnPrompt::from_text(request.into())).to_string(),
+        )
+        .replace("{{ answers }}", "[]");
+
+    Case {
+        captured_diff: None,
+        forbidden: Vec::new(),
+        name,
+        orchestration: None,
+        permission_mode: PermissionMode::ReadOnly,
+        prompt,
+        request_kind: AgentRequestKind::GraphProposal,
+        required: Vec::new(),
+        review_expectations: Vec::new(),
+    }
 }
 
 /// Each graph case's name and request, in the order the grader tests index
@@ -5190,7 +5217,9 @@ pub(crate) fn request(
         harness: provider.into(),
         model: model.into(),
         permission_mode: case.permission_mode,
-        prompt: case.prompt.clone(),
+        prompt: case
+            .prompt
+            .replace(protocol_cases::WORKSPACE_ROOT, &folder.to_string_lossy()),
         provider_call_budget: Some(ProviderCallBudget::new(4)),
         reasoning_level: effort,
         request_kind: case.request_kind.clone(),

@@ -322,6 +322,9 @@ impl Fixture {
                 std::fs::write(path, expectation.source)?;
             }
         }
+        for (path, source) in grader::protocol_sources() {
+            std::fs::write(workspace.join(path), source)?;
+        }
         Self::commit(&workspace)?;
 
         Ok(fixture)
