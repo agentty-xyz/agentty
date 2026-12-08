@@ -12,9 +12,6 @@ use std::path::{Component, Path};
 use ag_evaluation::inventory::{Discovered, digest};
 use ignore::WalkBuilder;
 
-/// Crate whose `template` directory holds release artifacts, not instructions.
-const RELEASE_CRATE: &str = "ag-release";
-
 /// Golden file of the definitions the Harness advertises for its built-ins.
 const BUILTIN_DEFINITIONS: &str = "crates/ag-harness/src/harness_test/builtin_definitions.json";
 
@@ -45,8 +42,8 @@ pub(crate) fn is_instruction(path: &Path) -> bool {
         )
         || matches!(
             parts.as_slice(),
-            ["crates", krate, "src", ..]
-                if *krate != RELEASE_CRATE && parents.contains(&"template")
+            ["crates", _, "src", ..]
+                if parents.contains(&"template")
         )
 }
 

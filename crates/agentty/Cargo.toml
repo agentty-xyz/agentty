@@ -7,7 +7,7 @@ license.workspace = true
 description.workspace = true
 repository.workspace = true
 
-# `cargo binstall agentty` installs the GitHub release archives; `ag-release`
+# `cargo binstall agentty` installs the GitHub release archives; `xtask release`
 # checks that these match the archive names.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"

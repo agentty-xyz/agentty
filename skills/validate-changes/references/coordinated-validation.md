@@ -19,7 +19,7 @@ packages, hooks, paths, and reason before running checks.
 Preview that plan without running checks or writing reuse stamps:
 
 ```sh
-cargo run --locked -q -p ag-xtask -- validate --plan
+cargo run --locked -q -p xtask -- validate --plan
 ```
 
 Use `--base` with an existing ref to compare against a different branch. Explicit
@@ -51,10 +51,10 @@ checkout and free of tracked source files, with downloaded registry and compiler
 in their default shared locations; target artifacts are excluded from input
 fingerprints.
 
-Direct `ag-xtask validate` invocation accepts ordered `--hook` IDs and optional
-`--reuse`; fresh execution is the default. Reuse applies only to allowlisted
-deterministic hooks whose package selection, tracked and untracked source, Git state and
-configuration (only the checked-out branch's `branch.<name>.*` section), tool versions,
-and environment all match. Changes or failures invalidate success, and inputs changing
-during execution cannot produce a successful stamp. Coverage always runs fresh.
-Repository-required hooks still apply.
+Direct `xtask validate` invocation accepts ordered `--hook` IDs and optional `--reuse`;
+fresh execution is the default. Reuse applies only to allowlisted deterministic hooks
+whose package selection, tracked and untracked source, Git state and configuration (only
+the checked-out branch's `branch.<name>.*` section), tool versions, and environment all
+match. Changes or failures invalidate success, and inputs changing during execution
+cannot produce a successful stamp. Coverage always runs fresh. Repository-required hooks
+still apply.

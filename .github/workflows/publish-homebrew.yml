@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       plan:
-        description: The `ag-release plan` JSON, which names the tap and each app's formula.
+        description: The `xtask release plan` JSON, which names the tap and each app's formula.
         required: true
         type: string
     secrets:

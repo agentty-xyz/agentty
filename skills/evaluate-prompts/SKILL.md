@@ -74,10 +74,10 @@ within the user's scope; they cannot expand permissions or override application 
 `[[instruction]]` per file, with `id`, `kind`, `source`, `owner`, `sha256` (the
 `shasum -a 256` of the file), and `cases`, the names of the cases in
 `prompt_evaluation_grader.rs` that evaluate it. The listed instructions are every file
-in a `template` directory under `crates/*/src` except those of `ag-release`, each
-bundled agent, each `AGENTS.md`, each `skills/*/SKILL.md`, and the recorded Harness
-built-in tool definitions, which stand in for the descriptions that are Rust constants.
-The test `every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
+in a `template` directory under `crates/*/src`, each bundled agent, each `AGENTS.md`,
+each `skills/*/SKILL.md`, and the recorded Harness built-in tool definitions, which
+stand in for the descriptions that are Rust constants. The test
+`every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
 
 - an instruction without an entry, or an entry whose file is not an instruction;
 - a `sha256` that no longer matches the file: review the instruction's cases, then paste

@@ -53,7 +53,7 @@ repos:
       - id: rustfmt-fix
         name: rustfmt fix
         description: Format Rust files changed since the fork from `origin/main`, or the whole workspace when formatter configuration or the toolchain changes.
-        entry: cargo run -q --locked -p ag-xtask -- fmt
+        entry: cargo run -q --locked -p xtask -- fmt
         language: system
         always_run: true
         pass_filenames: false
@@ -124,7 +124,7 @@ repos:
       - id: clippy
         name: clippy
         description: Lint affected packages across all targets and features, then Agentty's explicit PTY targets when affected; shared files select the workspace.
-        entry: cargo run -q --locked -p ag-xtask -- clippy
+        entry: cargo run -q --locked -p xtask -- clippy
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
         require_serial: true
@@ -145,7 +145,7 @@ repos:
       - id: clippy-agentty-e2e
         name: clippy agentty e2e
         description: Lint Agentty PTY suites when Agentty or its dependencies change; shared files select them conservatively.
-        entry: cargo run -q --locked -p ag-xtask -- clippy --agentty-e2e
+        entry: cargo run -q --locked -p xtask -- clippy --agentty-e2e
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
         require_serial: true
@@ -153,7 +153,7 @@ repos:
       - id: cargo-check
         name: cargo check affected
         description: Compile-check affected packages and Clippy's PTY target selection without linting, to catch compile errors before tests; shared files select the workspace.
-        entry: cargo run -q --locked -p ag-xtask -- clippy --check
+        entry: cargo run -q --locked -p xtask -- clippy --check
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
         require_serial: true
@@ -198,7 +198,7 @@ repos:
       - id: validate
         name: coordinated affected-package validation
         description: Run cataloged clippy and focused tests for changed packages and dependents, with optional explicit package selection and build coordination.
-        entry: cargo run --locked -q -p ag-xtask -- validate
+        entry: cargo run --locked -q -p xtask -- validate
         language: system
         always_run: true
         pass_filenames: false
@@ -239,14 +239,6 @@ repos:
         name: cargo nextest ag-protocol src
         description: Source tests for `crates/ag-protocol/src`.
         entry: cargo nextest run --locked --timings --profile ci -p ag-protocol --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-release-src
-        name: cargo nextest ag-release src
-        description: Source tests for `crates/ag-release/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-release --bin ag-release
         language: system
         always_run: true
         pass_filenames: false
@@ -349,10 +341,10 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: test-ag-xtask-src
-        name: cargo nextest ag-xtask src
-        description: Source tests for `crates/ag-xtask/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-xtask --bin ag-xtask
+      - id: test-xtask-src
+        name: cargo nextest xtask src
+        description: Source tests for `xtask/src`.
+        entry: cargo nextest run --locked --timings --profile ci -p xtask --bin xtask
         language: system
         always_run: true
         pass_filenames: false
@@ -378,7 +370,7 @@ repos:
       - id: e2e-container
         name: agentty e2e in the pinned container
         description: Run or record Agentty feature tests, or re-record the marketing assets named by `AGENTTY_MARKETING_ASSETS`, in the pinned E2E image with Podman; concurrent local runs wait for the host lock.
-        entry: cargo run -q --locked -p ag-xtask -- e2e-container
+        entry: cargo run -q --locked -p xtask -- e2e-container
         language: system
         always_run: true
         pass_filenames: false
@@ -410,7 +402,7 @@ repos:
           "(/rustc/|/(tests|benches)/|/(tests\.rs|[0-9a-zA-Z_-]+[_-]tests?\.rs)$|/target/llvm-cov-target/|/\.cargo/(registry|git)/|/\.rustup/toolchains/)"
           --output-path coverage.lcov;
           test -s coverage.lcov;
-          cargo run -q --locked -p ag-xtask -- check-coverage coverage.lcov'
+          cargo run -q --locked -p xtask -- check-coverage coverage.lcov'
         language: system
         always_run: true
         pass_filenames: false
@@ -452,7 +444,7 @@ repos:
           --output-path "$report" ${filter_args[@]+"${filter_args[@]}"};
           test -s "$report";
           check_status=0;
-          cargo run -q --locked -p ag-xtask -- check-coverage "${check_args[@]}" || check_status=$?;
+          cargo run -q --locked -p xtask -- check-coverage "${check_args[@]}" || check_status=$?;
           if [[ $check_status -ne 0 && -n "${AGENTTY_SANDBOX:-}" ]]; then
           echo "This coverage result is incomplete inside the command sandbox: gaps in code that only the skipped tests exercise are expected. Rerun outside the sandbox, or rely on the CI coverage gate, before treating a gap above as real." >&2; fi;
           exit "$check_status"'
@@ -529,7 +521,7 @@ repos:
           "(/rustc/|/(tests|benches)/|/(tests\.rs|[0-9a-zA-Z_-]+[_-]tests?\.rs)$|/target/llvm-cov-target/|/\.cargo/(registry|git)/|/\.rustup/toolchains/)"
           --output-path "$report";
           test -s "$report";
-          env -u CARGO_RESOLVER_FEATURE_UNIFICATION cargo run -q --locked -p ag-xtask -- check-coverage "$report" --path crates/ag-harness/'
+          env -u CARGO_RESOLVER_FEATURE_UNIFICATION cargo run -q --locked -p xtask -- check-coverage "$report" --path crates/ag-harness/'
         language: system
         always_run: true
         pass_filenames: false
@@ -537,7 +529,7 @@ repos:
       - id: check-slow-tests
         name: slow-test ratchet
         description: Report the slowest tests in the CI nextest JUnit report and fail on any test over 5 s that `.config/slow-tests.yaml` does not list.
-        entry: cargo run -q --locked -p ag-xtask -- slow-tests target/nextest/ci/junit.xml --max-seconds 5 --allowlist .config/slow-tests.yaml
+        entry: cargo run -q --locked -p xtask -- slow-tests target/nextest/ci/junit.xml --max-seconds 5 --allowlist .config/slow-tests.yaml
         language: system
         always_run: true
         pass_filenames: false
@@ -579,7 +571,7 @@ repos:
         name: cargo semver-checks
         description: Check each published library crate's public API against its newest crates.io release for changes the workspace version allows, or the optional AGENTTY_SEMVER_RELEASE_TYPE, skipping new crates without a release and the `agentty` application, which no crate depends on.
         entry: >-
-          bash -eu -o pipefail -c 'cargo run -q --locked -p ag-xtask -- semver-checks --exclude agentty
+          bash -eu -o pipefail -c 'cargo run -q --locked -p xtask -- semver-checks --exclude agentty
           ${AGENTTY_SEMVER_RELEASE_TYPE:+--release-type "$AGENTTY_SEMVER_RELEASE_TYPE"}'
         language: system
         always_run: true
@@ -635,28 +627,28 @@ repos:
       - id: check-execution-boundary
         name: execution boundary
         description: Verify model execution flows only through worker-owned crates and agent CLIs launch only from `ag-agent`.
-        entry: cargo run -q --locked -p ag-xtask -- check-execution-boundary
+        entry: cargo run -q --locked -p xtask -- check-execution-boundary
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
         pass_filenames: false
       - id: check-manifests
         name: check manifests
         description: Verify member manifests inherit every dependency from `[workspace.dependencies]`, never enable Tokio's `full` feature, and avoid dependencies banned for their crate.
-        entry: cargo run -q --locked -p ag-xtask -- check-manifests
+        entry: cargo run -q --locked -p xtask -- check-manifests
         language: system
         files: (^|/)Cargo\.toml$
         pass_filenames: false
       - id: check-release-workflow
         name: check release workflow
-        description: Verify `.github/workflows/release.yml` is what `ag-release workflow` generates from `[workspace.metadata.release]`; run `cargo run -p ag-release -- workflow` to regenerate it.
-        entry: cargo run -q --locked -p ag-release -- workflow --check
+        description: Verify `.github/workflows/release.yml` is what `xtask release workflow` generates from `[workspace.metadata.release]`; run `cargo run -p xtask -- release workflow` to regenerate it.
+        entry: cargo run -q --locked -p xtask -- release workflow --check
         language: system
-        files: ^(Cargo\.toml|\.github/workflows/release\.yml|crates/ag-release/.*)$
+        files: ^(Cargo\.toml|\.github/workflows/release\.yml|xtask/(Cargo\.toml|askama\.toml|src/release\.rs|src/release/.*))$
         pass_filenames: false
       - id: check-module-routers
         name: check module routers
         description: Verify each `module.rs` paired with a `module/` directory only declares child modules and re-exports.
-        entry: cargo run -q --locked -p ag-xtask -- check-module-routers
+        entry: cargo run -q --locked -p xtask -- check-module-routers
         language: system
         files: \.rs$
         pass_filenames: false
@@ -677,7 +669,7 @@ repos:
       - id: check-migrations
         name: check migrations
         description: Verify SQL migration files are named `NNN_description.sql` with unique prefix numbers and that migrations existing at the fork point from `origin/main` (or `AGENTTY_MIGRATION_BASE`) are unchanged.
-        entry: cargo run -q --locked -p ag-xtask -- check-migrations
+        entry: cargo run -q --locked -p xtask -- check-migrations
         language: system
         types: [sql]
         pass_filenames: false
@@ -691,28 +683,28 @@ repos:
       - id: check-instructions
         name: instruction integrity
         description: Check instruction links, literal repository paths, aliases, and documented hook names, including untracked instructions.
-        entry: cargo run -q --locked -p ag-xtask -- check-instructions
+        entry: cargo run -q --locked -p xtask -- check-instructions
         language: system
         always_run: true
         pass_filenames: false
       - id: check-standards
         name: standards manifest
         description: Check that `standards.toml` names existing exports, that exported instruction sections, skills, shared ast-grep rules, and design files name no workspace crate, hook, or unexported repository path, that design exports load nothing beyond the exported files beside them, that the protocol schema and its TypeScript types reference nothing outside themselves and name the same protocol version, and that every shared tool is pinned in `mise.toml` and locked with checksums in `mise.lock` for linux-x64 and macos-arm64. It runs on every change because any new path or crate can make an export unportable.
-        entry: cargo run -q --locked -p ag-xtask -- check-standards
+        entry: cargo run -q --locked -p xtask -- check-standards
         language: system
         always_run: true
         pass_filenames: false
       - id: check-design-tokens
         name: design tokens
-        description: Check that the stylesheets, brand asset copies, and `theme-color` values generated from `design/` are current, that hand-written stylesheets and the web surfaces' scripts and templates name no raw colour, and that the colour pairs the token file lists keep their contrast minimum in both themes at each contrast level their group applies to; `cargo run -p ag-xtask -- design-tokens` regenerates them. It runs on every change because any new stylesheet, script, or template must use tokens too.
-        entry: cargo run -q --locked -p ag-xtask -- design-tokens --check
+        description: Check that the stylesheets, brand asset copies, and `theme-color` values generated from `design/` are current, that hand-written stylesheets and the web surfaces' scripts and templates name no raw colour, and that the colour pairs the token file lists keep their contrast minimum in both themes at each contrast level their group applies to; `cargo run -p xtask -- design-tokens` regenerates them. It runs on every change because any new stylesheet, script, or template must use tokens too.
+        entry: cargo run -q --locked -p xtask -- design-tokens --check
         language: system
         always_run: true
         pass_filenames: false
       - id: check-api-docs
         name: API reference tables
-        description: Check that the tables between `api-docs` markers in the documentation pages that set `[extra] api_reference = true` render the same as their sources, committed JSON Schemas and crate Rust sources; `cargo run -q --locked -p ag-xtask -- api-docs` rewrites them.
-        entry: cargo run -q --locked -p ag-xtask -- api-docs --check
+        description: Check that the tables between `api-docs` markers in the documentation pages that set `[extra] api_reference = true` render the same as their sources, committed JSON Schemas and crate Rust sources; `cargo run -q --locked -p xtask -- api-docs` rewrites them.
+        entry: cargo run -q --locked -p xtask -- api-docs --check
         language: system
         files: ^(crates/.*\.json|crates/[^/]+/src/.*\.rs|docs/site/content/.*\.md)$
         pass_filenames: false

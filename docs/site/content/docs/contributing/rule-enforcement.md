@@ -1,6 +1,6 @@
 +++
 title = "Rule Enforcement"
-description = "How Agentty enforces project rules with Clippy, ast-grep, ag-xtask checks, contract tests, and AGENTS.md guidance, and how to add exceptions."
+description = "How Agentty enforces project rules with Clippy, ast-grep, xtask checks, contract tests, and AGENTS.md guidance, and how to add exceptions."
 weight = 2
 +++
 
@@ -20,12 +20,12 @@ their own failure messages.
 | ----- | ------------------------------------------------------------------- | ----------------------------------------------------------- |
 | 1     | `[workspace.lints]` in `Cargo.toml`, `clippy.toml`, `.rustfmt.toml` | Anything a rustc or Clippy lint, or a formatter, covers     |
 | 2     | ast-grep rules in `lint/rules/`                                     | One file's syntax: banned calls, imports, attributes        |
-| 2     | `ag-xtask` `check-*` tasks                                          | Cross-file facts: manifests, the dependency graph, Git      |
+| 2     | `xtask` `check-*` tasks                                             | Cross-file facts: manifests, the dependency graph, Git      |
 | 2     | Contract tests in the owning crate                                  | Facts only running code can see, such as SQLite query plans |
 | 3     | The nearest `AGENTS.md`                                             | Judgement no tool can decide                                |
 
-Level 1 is preferred over level 2, and an ast-grep rule over a new `ag-xtask` task. A
-rule moves to a lower level when a tool gains the ability to check it, and back to
+Level 1 is preferred over level 2, and an ast-grep rule over a new `xtask` task. A rule
+moves to a lower level when a tool gains the ability to check it, and back to
 `AGENTS.md` when its exceptions stop fitting the check's configuration.
 
 ## Where Failures Appear
@@ -40,7 +40,7 @@ local runs and CI fail the same way:
   rejects installing a tool that `mise.toml` pins any other way than through `mise`.
   `rustup` and `actions/setup-node` for npm publishing stay allowed, and the generated
   `release.yml` is ignored.
-- **`ag-xtask` checks:** a dedicated hook per check, such as `check-manifests`,
+- **`xtask` checks:** a dedicated hook per check, such as `check-manifests`,
   `check-execution-boundary`, or `check-instructions`.
 - **Contract tests:** the owning crate's ordinary test suite.
 
@@ -54,8 +54,7 @@ ast-grep rules reject `#[expect(clippy::...)]` and `ast-grep-ignore` comments.
 
 - **Clippy:** a lint threshold in `clippy.toml`, or the lint stays off.
 - **ast-grep:** a narrower `files` or `ignores` scope, explained in the rule's `note`.
-- **`ag-xtask` and contract tests:** a named allowlist constant with one reason per
-  entry.
+- **`xtask` and contract tests:** a named allowlist constant with one reason per entry.
 - **SonarQube:** a rule exception in `sonar-project.properties`, with a comment
   explaining why the rule does not apply.
 

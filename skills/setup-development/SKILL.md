@@ -106,8 +106,8 @@ hook checks the file; run it with
 - **Public API snapshots:** the `public-api` hook needs the `cargo-public-api` pin in
   `mise.toml`, which moves together with the nightly the same way.
 
-- **`ag-release` tests:** its npm package tests install and run the package with Node.js
-  18 or newer and `npm`, which GitHub-hosted runners provide.
+- **`xtask release` tests:** its npm package tests install and run the package with
+  Node.js 18 or newer and `npm`, which GitHub-hosted runners provide.
 
 - **Timing collector:** changes under `.github/actions/test-timing/` or to the hook
   catalog also run `test-timing-action` on Bun. In CI, the JavaScript action itself runs

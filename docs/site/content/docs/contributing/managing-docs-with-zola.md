@@ -50,7 +50,7 @@ documentation maintainable as it grows.
 - Treat `design/tokens.json` at the repository root as the source of truth for color,
   typography and its type scale, spacing, column width, control height, radius, shadow,
   and motion tokens and for the self-hosted monospace face.
-  `cargo run -p ag-xtask -- design-tokens` generates `sass/_tokens.scss`,
+  `cargo run -p xtask -- design-tokens` generates `sass/_tokens.scss`,
   `sass/_fonts.scss`, and the `theme-color` value in `templates/partials/seo.html` from
   it; never edit those by hand. Keep only site-specific layout sizes, such as the
   sidebar width, in `sass/site.scss`. Extend an existing token before adding a raw
@@ -103,7 +103,7 @@ crate, named by a file under its `src/`. To add one:
    optional `omit=` list of rows to leave out, which fails when it names a row the
    source does not have:
    `<!-- api-docs:begin requests crates/ag-remote/schema/remote_protocol.json#RemoteRequest omit=list_sessions (generated: edit the source, not this table) -->`.
-1. Run `cargo run -q --locked -p ag-xtask -- api-docs`, then the `mdformat` hook, and
+1. Run `cargo run -q --locked -p xtask -- api-docs`, then the `mdformat` hook, and
    commit the result.
 
 `fields` lists the properties of an object with their type and whether they are

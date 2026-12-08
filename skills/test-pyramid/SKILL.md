@@ -134,7 +134,7 @@ use `target/nextest/ci/junit.xml`, and CI keeps that report as an artifact. Rank
 binaries, and modules and see the duration histogram with:
 
 ```sh
-cargo run --locked -q -p ag-xtask -- slow-tests target/nextest/local/junit.xml
+cargo run --locked -q -p xtask -- slow-tests target/nextest/local/junit.xml
 ```
 
 Treat any level-1 or level-2 test over 0.5 s as a fixture problem first. The coverage

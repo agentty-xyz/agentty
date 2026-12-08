@@ -38,10 +38,9 @@ the module docstrings directly.
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
 | `agentty`        | Application composition and TUI                                   |
 | `testty`         | PTY assertions and visual recordings                              |
-| `ag-release`     | Release planning, archives, installers, notes, and the workflow   |
-| `ag-xtask`       | Workspace maintenance checks                                      |
 
-All crates live under `crates/`. See
+All crates live under `crates/`; repository tooling, from maintenance checks to release
+planning, packaging, and the release workflow, is the root `xtask/` package. See
 [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
 harness sessions calls first in `main` so its executable serves as the native sandbox
