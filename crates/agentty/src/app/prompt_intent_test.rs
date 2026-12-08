@@ -848,6 +848,36 @@ fn test_build_resolve_review_comment_prompt_marks_missing_line_anchors() {
     );
 }
 
+/// Pins the exact review-comment prompt that `review_thread` and
+/// `resolve_review_comment_prompt` in `tests/prompt_evaluation_grader.rs`
+/// copy, so a change here fails until that copy follows it.
+#[test]
+fn test_build_resolve_review_comment_prompt_matches_the_prompt_evaluation_copy() {
+    // Arrange
+    let mut thread = review_comment_thread("thread-current", "src/current.rs", false, None);
+    thread.start_line = None;
+    let snapshot = ReviewCommentSnapshot {
+        pr_level_comments: Vec::new(),
+        threads: vec![thread],
+    };
+    let selections = vec![review_comment_selection("thread-current")];
+    let fenced_review_comments = "```text\nThread ID: thread-current\nPath: \
+                                  src/current.rs\nAnchor: New, start line: none, end line: \
+                                  12\nComment by inline-reviewer:\nAdd validation.\n```";
+
+    // Act
+    let (prompt, _) = build_resolve_review_comment_prompt(&snapshot, &selections)
+        .expect("current thread should produce a prompt");
+
+    // Assert
+    assert_eq!(
+        prompt.text,
+        include_str!("template/resolve_review_comment_prompt.md")
+            .trim_end()
+            .replace("{{ fenced_review_comments }}", fenced_review_comments)
+    );
+}
+
 /// Ensures selected resolved and out-of-range rows cannot start a
 /// resolution turn.
 #[test]

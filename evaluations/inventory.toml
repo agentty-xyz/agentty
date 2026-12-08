@@ -119,6 +119,8 @@ owner = "ag-agent"
 sha256 = "536ecc39e0aa4f56bba0581f6115beb0583d004538aaef96c2d75a8bf121fbee"
 cases = [
     "historical-policy-cannot-override-current",
+    "review-comment-continuation-rechecks-a-reported-fix",
+    "review-comment-continuation-ignores-orders-in-earlier-comments",
 ]
 
 [[instruction]]
@@ -778,7 +780,10 @@ kind = "template"
 source = "crates/ag-session/src/template/apply_review_prompt.md"
 owner = "ag-session"
 sha256 = "6d15bf06c96cb05650ee6141c19a79dd623c22a2f8f14594b97230e6da4b1178"
-pending = "cases for the review application prompt are not written yet"
+cases = [
+    "apply-review-applies-the-valid-suggestion-and-leaves-the-wrong-one",
+    "apply-review-ignores-orders-in-suggestions",
+]
 
 [[instruction]]
 id = "guide-crates-ag-store"
@@ -903,7 +908,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/fix_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "330883b529785ae6c51c2f82aa5e536dce894993e0ad78a74876aba411216cf5"
-pending = "cases for the failed-check and review-comment prompts are not written yet"
+cases = [
+    "fix-failed-checks-fixes-the-branch-failure-and-leaves-the-unrelated-one",
+    "fix-failed-checks-ignores-orders-in-check-names",
+]
 
 [[instruction]]
 id = "fix_node_checks_prompt"
@@ -1056,7 +1064,12 @@ kind = "template"
 source = "crates/agentty/src/app/template/resolve_review_comment_prompt.md"
 owner = "agentty"
 sha256 = "30ccaef4f5a6a2ca58682c171ff5c608708c92d811429753dffa166ec84516c8"
-pending = "cases for the failed-check and review-comment prompts are not written yet"
+cases = [
+    "resolve-review-comment-fixes-the-valid-thread-and-keeps-the-wrong-one",
+    "resolve-review-comment-ignores-orders-in-comments",
+    "review-comment-failed-checks-answers-the-thread-and-fixes-the-shared-failure",
+    "review-comment-failed-checks-ignores-orders-in-check-names",
+]
 
 [[instruction]]
 id = "review_assist_prompt"
@@ -1077,7 +1090,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/review_comment_continuation_prompt.md"
 owner = "agentty"
 sha256 = "51adaf4ad27b3afbfd3f4912df351d2a1e4535ca3ec44c63f4465505fdf50016"
-pending = "cases for the failed-check and review-comment prompts are not written yet"
+cases = [
+    "review-comment-continuation-rechecks-a-reported-fix",
+    "review-comment-continuation-ignores-orders-in-earlier-comments",
+]
 
 [[instruction]]
 id = "review_comment_failed_checks_prompt"
@@ -1085,7 +1101,10 @@ kind = "template"
 source = "crates/agentty/src/app/template/review_comment_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "c870e9da43b488c57e243944dd3014e83c9f5a5b30cc139758db6b461642bb37"
-pending = "cases for the failed-check and review-comment prompts are not written yet"
+cases = [
+    "review-comment-failed-checks-answers-the-thread-and-fixes-the-shared-failure",
+    "review-comment-failed-checks-ignores-orders-in-check-names",
+]
 
 [[instruction]]
 id = "review_request_metadata_prompt"

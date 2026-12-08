@@ -277,7 +277,8 @@ fn git(folder: &Path, arguments: &[&str]) -> io::Result<Output> {
 }
 
 /// Writes `contents` to `path` under `folder`, creating its directories.
-fn write(folder: &Path, path: &str, contents: &str) -> io::Result<()> {
+/// The session fixture of `check_fixture.rs` builds its files with it.
+pub(crate) fn write(folder: &Path, path: &str, contents: &str) -> io::Result<()> {
     let path = folder.join(path);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -286,9 +287,9 @@ fn write(folder: &Path, path: &str, contents: &str) -> io::Result<()> {
     std::fs::write(path, contents)
 }
 
-/// Commits every change in `folder` with `message`. The hook path is set
-/// only after the last fixture commit, so no hook runs.
-fn commit(folder: &Path, message: &str) -> io::Result<()> {
+/// Commits every change in `folder` with `message`. The rebase fixture
+/// sets its hook path only after its last commit, so no hook runs.
+pub(crate) fn commit(folder: &Path, message: &str) -> io::Result<()> {
     succeed(folder, &["add", "--all"])?;
 
     succeed(folder, &["commit", "--quiet", "--message", message])
@@ -298,7 +299,7 @@ fn commit(folder: &Path, message: &str) -> io::Result<()> {
 ///
 /// # Errors
 /// Returns an error when Git cannot start or fails.
-fn stdout(folder: &Path, arguments: &[&str]) -> io::Result<String> {
+pub(crate) fn stdout(folder: &Path, arguments: &[&str]) -> io::Result<String> {
     let output = git(folder, arguments)?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
