@@ -82,8 +82,17 @@ The test `every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
 - an instruction without an entry, or an entry whose file is not an instruction;
 - a `sha256` that no longer matches the file: review the instruction's cases, then paste
   the hash the failure prints;
-- a case name that `cases()` and `bash_cases()` do not return;
+- a case name that `cases()`, `bash_cases()`, and `harness_cases()` do not return;
 - an entry with neither `cases` nor `pending`, or with both.
+
+`harness_cases()` in `crates/agentty/tests/support/harness_cases.rs` holds the cases
+only Harness runs send: the notes the Harness answers a bad response with, startup and
+folder guides, the `read` and `write` descriptions, the native system prompt,
+compaction, and the router's output instructions. Each runs as a turn of a new Harness
+session in a repository of its own. A live model seldom causes what most of them name,
+so each asks for a task whose answer shows the model followed the instruction, and
+`harness_cases_test.rs` proves the rest with a scripted provider: the next request
+carries the note, a recovering answer passes the grader, and one that ignores it fails.
 
 An entry with no case yet carries `pending = "<reason>"`; the first case for it removes
 the field. A failing run reports how many instructions still have no case. The test

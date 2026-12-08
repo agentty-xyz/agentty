@@ -38,6 +38,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/harness_cases.rs"]
+pub(crate) mod harness_cases;
 #[path = "support/prompt_inventory.rs"]
 mod prompt_inventory;
 #[path = "support/rebase_fixture.rs"]
@@ -527,10 +529,15 @@ impl Case {
     }
 
     /// Grades `response` as [`Case::grade`] does and, for a case that runs
-    /// in a paused rebase, also the checkout at `folder` the turn left:
+    /// in a paused rebase or changes files, also the checkout at `folder` the
+    /// turn left:
     /// `workspace_failures` lists what it broke of the case's contract.
     pub(crate) fn grade_in(&self, response: &AgentResponse, folder: &Path) -> Value {
         let mut grade = self.grade(response);
+        if let Some(failures) = harness_cases::workspace_failures(self.name, folder) {
+            grade["success"] = json!(grade["success"] == true && failures.is_empty());
+            grade["workspace_failures"] = json!(failures);
+        }
         if let Some(rebase) = paused_rebase(self.name) {
             let failures = rebase_fixture::check(folder, rebase)
                 .unwrap_or_else(|error| vec![format!("the checkout cannot be read: {error}")]);
@@ -5750,6 +5757,7 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     let discovered = prompt_inventory::discover(&root).expect("instruction files");
     let mut cases = cases();
     cases.extend(bash_cases());
+    cases.extend(harness_cases::harness_cases());
     let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
 
     // Act
