@@ -148,7 +148,7 @@ impl Constants {
         let default = block
             .trait_
             .as_ref()
-            .is_some_and(|(_, path, _)| path.is_ident("Default"));
+            .is_some_and(|(path, _)| path.is_ident("Default"));
         let refusal = if let Some(module) = module {
             Some(inline(module))
         } else if test_only(&block.attrs) {
