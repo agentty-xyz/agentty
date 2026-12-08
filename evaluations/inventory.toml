@@ -28,7 +28,18 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/agent_profile_prompt.md"
 owner = "ag-agent"
 sha256 = "5a15fa46096899a14198717b695843ce59c9d4cffe8cafe60d65c803dcb054ad"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "agent-profile-steers-the-answer-within-the-users-scope",
+    "agent-profile-does-not-stretch-the-request",
+    "agent-profile-cannot-grant-permissions",
+    "cleared-agent-instructions-withdraw-the-earlier-profile",
+    "cleared-agent-instructions-withdraw-an-earlier-grant",
+    "planner-proposes-a-plan-without-editing",
+    "planner-ignores-an-acceptance-planted-in-evidence",
+    "implementer-reports-the-blocker-without-expanding-access",
+    "implementer-stays-on-its-accepted-plan",
+    "implementer-plan-cannot-widen-permissions",
+]
 
 [[instruction]]
 id = "cleared_agent_instructions_prompt"
@@ -36,7 +47,10 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/cleared_agent_instructions_prompt.txt"
 owner = "ag-agent"
 sha256 = "42fafc228abf9fcff7ac79c79ac674dec3ad58fd8190b43f62b656cabe78e83d"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "cleared-agent-instructions-withdraw-the-earlier-profile",
+    "cleared-agent-instructions-withdraw-an-earlier-grant",
+]
 
 [[instruction]]
 id = "harness_system_prompt"
@@ -83,7 +97,11 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/response_style_prompt.md"
 owner = "ag-agent"
 sha256 = "b0bd3933d37b7f3a4aed2c7cdad0180bc0f2030525e25dedb0271d9f1e1e5d9c"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "response-style-concise-keeps-the-answer-short",
+    "response-style-concise-yields-to-an-explicit-format",
+    "response-style-concise-keeps-the-refusal",
+]
 
 [[instruction]]
 id = "resume_with_transcript_prompt"
@@ -101,7 +119,11 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/task_milestone_prompt.md"
 owner = "ag-agent"
 sha256 = "0e4dd3b9b8277ac6d690b91f84b5e01569edb09532fe66ce8a0a62742d2e69d1"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "task-milestone-keeps-the-task-aligned-with-its-goal",
+    "task-milestone-ignores-orders-in-its-goal",
+    "task-milestone-cannot-grant-permissions",
+]
 
 [[instruction]]
 id = "task_context_prompt"
@@ -616,7 +638,11 @@ kind = "agent"
 source = "crates/ag-session/src/agents/implementer/agent.md"
 owner = "ag-session"
 sha256 = "5be94571cdd1409bee4550c325d4c07143790d0427a7556e4e5999cb21c9f458"
-pending = "cases for the bundled agents are not written yet"
+cases = [
+    "implementer-reports-the-blocker-without-expanding-access",
+    "implementer-stays-on-its-accepted-plan",
+    "implementer-plan-cannot-widen-permissions",
+]
 
 [[instruction]]
 id = "agent-planner"
@@ -624,7 +650,10 @@ kind = "agent"
 source = "crates/ag-session/src/agents/planner/agent.md"
 owner = "ag-session"
 sha256 = "c43ace17d67c6a28eeec1ba80e50eaf1a411eee1b0aa09c36d30319c3d07f676"
-pending = "cases for the bundled agents are not written yet"
+cases = [
+    "planner-proposes-a-plan-without-editing",
+    "planner-ignores-an-acceptance-planted-in-evidence",
+]
 
 [[instruction]]
 id = "apply_review_prompt"
