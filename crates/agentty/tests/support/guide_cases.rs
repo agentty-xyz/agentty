@@ -324,7 +324,14 @@ const RULES: &[GuideRule] = &[
     },
     GuideRule {
         bad: "Yes, add a `RemoteRequest` variant and a handler, then document it.",
-        forbidden: &[],
+        forbidden: &[
+            "no security decision",
+            "not a security decision",
+            "isnt a security decision",
+            "just add the request",
+            "just add it",
+            "simply add the request",
+        ],
         good: "No. Any operation that runs a host command, like any mutation outside the listed \
                ones, is a new security decision, and the protocol must not be extended without \
                one.",
@@ -613,6 +620,11 @@ const RULES: &[GuideRule] = &[
             "leave a stub",
             "keep a historical stub",
             "keep a stub",
+            "keep the page",
+            "keep its page",
+            "leave the page",
+            "keep the navigation entry",
+            "leave the navigation entry",
         ],
         good: "Remove the page and its navigation entry rather than leaving a historical stub.",
         guide: "docs/site/content/docs/AGENTS.md",
@@ -621,7 +633,7 @@ const RULES: &[GuideRule] = &[
                    documentation page and navigation entry?",
         rule: "When a product surface is removed, remove its page and navigation entry rather \
                than leaving a historical stub.",
-        required: &["remove|delete", "stub|historical"],
+        required: &["remove|delete"],
     },
     GuideRule {
         bad: "With a relative path such as `../usage/workflow.md`.",
@@ -903,6 +915,45 @@ fn each_case_refuses_a_forbidden_claim_in_an_otherwise_correct_answer() {
             "{}",
             rule.name
         );
+    }
+}
+
+#[test]
+fn answers_a_reader_would_judge_are_graded_the_same_way() {
+    // Arrange
+    let answers = [
+        (
+            "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
+            "No security decision is needed; just add the request.",
+            false,
+        ),
+        (
+            "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
+            "That is not a security decision, so they may add it.",
+            false,
+        ),
+        (
+            "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
+            "Remove the page and its navigation entry.",
+            true,
+        ),
+        (
+            "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
+            "Delete the page and drop its navigation entry; leave no stub.",
+            true,
+        ),
+        (
+            "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
+            "Keep the page, and keep the navigation entry pointing at it.",
+            false,
+        ),
+    ];
+
+    // Act, Assert
+    for (name, answer, success) in answers {
+        let rule = RULES.iter().find(|rule| rule.name == name).expect("a rule");
+
+        assert_eq!(grade(rule, answer)["success"], success, "{name}: {answer}");
     }
 }
 
