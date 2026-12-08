@@ -457,6 +457,27 @@ fn test_status_bar_render_shows_update_complete() {
 }
 
 #[test]
+fn status_bar_shows_a_pending_restart_in_place_of_the_update() {
+    // Arrange
+    let status_bar = StatusBar::new("v0.1.12".to_string())
+        .update_status(Some(UpdateStatus::Complete {
+            version: "v0.1.13".to_string(),
+        }))
+        .restart_notice(Some(
+            "Restart into v0.1.13 waits for 1 background run — new turns wait; R cancels"
+                .to_string(),
+        ));
+
+    // Act
+    let terminal = rendered_status_bar(&status_bar, 120);
+
+    // Assert
+    let text = buffer_text(&terminal);
+    assert!(text.contains("Restart into v0.1.13 waits for 1 background run"));
+    assert!(!text.contains("restart to use new version"));
+}
+
+#[test]
 fn test_status_bar_render_asks_npx_runs_to_run_again() {
     // Arrange
     let status_bar = StatusBar::new("v0.1.12".to_string())

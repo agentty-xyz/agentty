@@ -248,6 +248,30 @@ async fn waiting_items_of_every_graph_are_listed_in_the_order_they_arose() {
 }
 
 #[tokio::test]
+async fn a_waiting_restart_refuses_graph_replies_from_the_terminal_and_the_api() {
+    // Arrange
+    let (repository, counts, _) = two_questions();
+    let (mut app, _directory) = app_with(repository).await;
+    app.services.hold_new_work();
+
+    // Act
+    let terminal = reply(&mut app, GraphReplyBinding::Next).await;
+    let remote = send_remote(&mut app, "Docs only").await;
+
+    // Assert: nothing reaches a graph, and the reply stays to send later.
+    assert_eq!(
+        terminal,
+        Some(GraphReplyOutcome::Rejected(
+            ag_session::SessionError::Operation(
+                crate::app::restart::NEW_WORK_HELD_MESSAGE.to_string()
+            )
+        ))
+    );
+    assert!(remote.is_err());
+    assert_eq!(received(&counts), [0, 0]);
+}
+
+#[tokio::test]
 async fn replies_answer_the_item_that_arose_first_or_the_one_the_user_moved_to() {
     // Arrange
     let (repository, counts, _) = two_questions();

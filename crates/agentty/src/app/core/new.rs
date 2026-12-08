@@ -157,9 +157,10 @@ impl App {
             sync::SyncHandle::unstarted(event_tx.clone(), services.db().clone(), sync_context);
         let update_gate =
             Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
-        let remote_control = Self::remote_control(&clients, &repositories);
-        let platform = Self::platform(&clients, services.sync_access_slot());
         let app = Self {
+            // Both borrow `clients` before its fields move into the struct.
+            platform: Self::platform(&clients, services.sync_access_slot()),
+            remote_control: Self::remote_control(&clients, &repositories),
             mode: crate::presentation::app_mode::AppMode::List,
             project_catalog: Box::new(crate::app::project_catalog::ProjectCatalog::new(
                 clients.project_discovery_client,
@@ -183,13 +184,13 @@ impl App {
             pending_focused_review_persistence: std::collections::HashMap::new(),
             pending_session_creations: std::collections::HashMap::new(),
             pending_session_diff_requests: std::collections::HashMap::new(),
-            platform,
             projects,
             services,
             sessions: sessions.into(),
             question_progress: std::collections::HashMap::new(),
             question_reconcile_reload_attempted: None,
-            remote_control,
+            restart_cancel_notice: None,
+            restart_pending: None,
             update_gate,
             screen_browser: clients.browser_client,
             screen_clipboard: clients.terminal_clipboard,
@@ -211,6 +212,7 @@ impl App {
             session_progress_messages: std::collections::HashMap::new(),
             session_usage_totals: std::collections::HashMap::new(),
             update_status: None,
+            version_task_runner: Arc::clone(&clients.version_task_runner),
             export_failure_notices: Vec::new(),
             export_route_notice: None,
             // Build the runner before `sync_handle` moves into the struct.
@@ -222,7 +224,7 @@ impl App {
             graph_questions: GraphQuestionState::default(),
             tmux_client: clients.tmux_client,
         };
-        Ok(app.complete_startup(recoverable, sync_task, sweep).await)
+        Ok(Box::pin(app.complete_startup(recoverable, sync_task, sweep)).await)
     }
 
     /// Splits the loaded startup project context into the project manager and

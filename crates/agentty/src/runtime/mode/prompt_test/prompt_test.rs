@@ -2755,3 +2755,58 @@ async fn test_prompt_attachment_helpers_ignore_non_prompt_mode() {
         [] as [crate::domain::composer::PromptAttachment; 0]
     );
 }
+
+#[tokio::test]
+async fn esc_keeps_a_new_session_and_its_draft_while_a_restart_waits() {
+    // Arrange
+    let (mut app, _base_dir) = new_test_prompt_app("Kept first prompt", None).await;
+    let session_id = app.sessions.sessions()[0].id.clone();
+    app.services.hold_new_work();
+    let context = prompt_context(&mut app).expect("expected prompt context");
+    assert_eq!(context.session_mode, PromptSessionMode::NewDeletable);
+
+    // Act: the runtime flushes composer drafts and waits for background work
+    // before it restarts.
+    run_prompt_cancel(&mut app, &context).await;
+    app.flush_composer_drafts();
+    app.wait_for_background_cleanup_tasks().await;
+
+    // Assert
+    assert!(matches!(app.mode, AppMode::List));
+    assert_eq!(app.sessions.sessions().len(), 1);
+    assert_eq!(
+        app.prompt_progress
+            .get(session_id.as_str())
+            .map(|snapshot| snapshot.input.text()),
+        Some("Kept first prompt")
+    );
+    let drafts = app
+        .services
+        .db()
+        .pending_inputs()
+        .load_composer_drafts()
+        .await
+        .expect("stored drafts");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].session_id, session_id.as_str());
+    assert_eq!(drafts[0].text, "Kept first prompt");
+}
+
+#[tokio::test]
+async fn esc_deletes_a_new_session_unless_a_restart_waits_and_it_has_text() {
+    for (text, is_held) in [("", true), ("Unsent", false)] {
+        // Arrange
+        let (mut app, _base_dir) = new_test_prompt_app(text, None).await;
+        if is_held {
+            app.services.hold_new_work();
+        }
+        let context = prompt_context(&mut app).expect("expected prompt context");
+
+        // Act
+        run_prompt_cancel(&mut app, &context).await;
+
+        // Assert
+        assert!(matches!(app.mode, AppMode::List), "{text:?}");
+        assert!(app.sessions.sessions().is_empty(), "{text:?}");
+    }
+}

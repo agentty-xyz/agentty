@@ -98,6 +98,13 @@ impl UpdateGate {
         true
     }
 
+    /// Closes the gate for good while `step`, a hold of it, keeps the update
+    /// task out until the gate is closed.
+    pub(crate) fn close_holding(&self, step: tokio::sync::OwnedMutexGuard<()>) {
+        self.closed.cancel();
+        drop(step);
+    }
+
     /// Returns whether a restart closed the gate.
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.is_cancelled()

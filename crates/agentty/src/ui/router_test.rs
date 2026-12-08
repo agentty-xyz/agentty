@@ -422,22 +422,7 @@ fn render_list_backed_mode_with_live_usage(
                 frame.area(),
                 mode,
                 &shared,
-                FrameResources {
-                    active_prompt_outputs: &active_prompt_outputs,
-                    color_support: style::ColorSupport::Enabled,
-                    diff_layout_cache: &diff_layout_cache,
-                    nerpa_timeline: &NerpaTimeline::default(),
-                    markdown_render_cache: &markdown_render_cache,
-                    output_layout_cache: &output_layout_cache,
-                    review_snapshot: None,
-                    session_git_statuses: &HashMap::new(),
-                    session_progress_messages: &session_progress_messages,
-                    session_update_versions: &session_update_versions,
-                    usage: no_usage(),
-                    frame_time: FrameTime::new(90, 90_000, -28_800),
-                    graph_chat: None,
-                    graph_reply: None,
-                },
+                FrameTime::new(90, 90_000, -28_800),
             );
             handled = true;
         })
@@ -917,7 +902,7 @@ fn render_help_mode_restores_markdown_diff_preview_background() {
                 &mut shared,
                 resources,
             );
-            render_mode_overlay(frame, frame.area(), &mode, &shared, resources);
+            render_mode_overlay(frame, frame.area(), &mode, &shared, resources.frame_time);
             handled = true;
         })
         .expect("failed to draw diff help mode");

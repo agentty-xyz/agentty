@@ -425,6 +425,32 @@ async fn confirming_restart_quits_the_loop_for_the_restart() {
 }
 
 #[tokio::test]
+async fn confirming_restart_when_idle_starts_waiting_and_keeps_the_loop() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app_with_mock_tmux_client().await;
+    app.update_status = Some(crate::app::UpdateStatus::InProgress {
+        version: "v9.1.0".to_string(),
+    });
+    app.mode = AppMode::Confirmation {
+        confirmation_intent: ConfirmationIntent::RestartWhenIdle,
+        confirmation_message: "Still running: the install of v9.1.0.".to_string(),
+        confirmation_title: "Restart When Idle".to_string(),
+        restore_view: None,
+        session_id: None,
+        selected_confirmation_index: 0,
+    };
+
+    // Act
+    let event_result = handle_confirmation_decision(&mut app, ConfirmationDecision::Confirm).await;
+
+    // Assert
+    assert!(matches!(event_result, Ok(EventResult::Continue)));
+    assert!(matches!(app.mode, AppMode::List));
+    assert!(app.restart_pending.is_some());
+    assert!(!app.is_restart_requested());
+}
+
+#[tokio::test]
 async fn confirming_sync_all_returns_to_the_list() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_test_app_with_mock_tmux_client().await;

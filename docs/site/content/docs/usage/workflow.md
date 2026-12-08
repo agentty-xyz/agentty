@@ -1581,13 +1581,32 @@ terminal, and starts the same command again in the same terminal, with the same
 arguments. The active project and tab reopen, and sessions keep their state, including
 unsent composer drafts and queued messages.
 
-The restart is refused while any session runs a turn or another operation, such as a
-sync, rebase, merge, or focused review, while background agent work runs, such as title
-or commit-message generation or a graph reply, while a project syncs, or while an update
-installs: try again once that work finishes. Sessions waiting for your answer do not
-block it. An `npx` run cannot restart in place: quit and run the `npx` command again.
-When the restart cannot start the new binary, Agentty exits with the reason, and
-starting it again runs the installed version.
+While any session runs a turn or another operation, such as a sync, rebase, merge, or
+focused review, while background agent work runs, such as title or commit-message
+generation or a graph reply, while a project syncs, or while an update installs, `R`
+lists that work and offers **Restart When Idle** instead. Once you confirm, running work
+continues, but nothing new starts:
+
+- A follow-up to a session that runs a turn joins its queue as usual, and a reply to a
+  session in `Review` joins its queue instead of starting a turn; both get a `[Restart]`
+  notice.
+- A new session's first prompt and a reply to a session in any other status, such as one
+  waiting on a question, are refused and stay in the composer to send later. Leaving a
+  refused new session's composer, even with `Esc`, keeps the session and its draft.
+- Queued prompts, graph nodes not yet started, even in a running graph, automatic
+  orchestrator turns, and automatic focused reviews wait.
+
+Queued prompts and the prompts kept in a composer carry over to the new version: queued
+prompts come back held until your next message to their session, as described in
+[Active Turns and the Message Queue](@/docs/usage/workflow.md#active-turns-and-the-message-queue),
+and a kept prompt reopens as the session's draft. The status bar shows what the restart
+still waits for. When the last work ends, Agentty checks again that the installed binary
+reports the new version and restarts as above; if it no longer does, it cancels the
+restart and says why. Sessions waiting for your answer do not hold it up. Press `R`
+again in a list tab to cancel the waiting restart; work that waited then starts.
+Automatic reviews that waited start after the restart too. An `npx` run cannot restart
+in place: quit and run the `npx` command again. When the restart cannot start the new
+binary, Agentty exits with the reason, and starting it again runs the installed version.
 
 ## Data Location
 

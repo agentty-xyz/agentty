@@ -1893,13 +1893,17 @@ impl SessionManager {
     /// join the turn that was running when they were taken. Nothing
     /// is taken while the worker runs anything but a chat turn, such as an
     /// agent-task or graph turn in its own conversation, or while the
-    /// session's turn token is cancelled. Returns whether any prompt was
-    /// taken.
+    /// session's turn token is cancelled, or while a restart waits for
+    /// running work, which holds queued prompts. Returns whether any prompt
+    /// was taken.
     pub(crate) fn steer_queued_messages(
         &mut self,
         services: &AppServices,
         session_id: &str,
     ) -> bool {
+        if services.work_hold().is_held() {
+            return false;
+        }
         let Some(handles) = self.session_handles().get(session_id) else {
             return false;
         };

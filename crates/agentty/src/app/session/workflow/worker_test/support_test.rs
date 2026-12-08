@@ -30,8 +30,8 @@ use crate::app::AppEvent;
 use crate::app::branch_publish::BranchPublishTaskSession;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::service::{HarnessModels, WorkHold};
 use crate::app::session::SessionError;
 use crate::app::test_support::TestSessionRunFactory;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
@@ -1594,6 +1594,7 @@ pub(super) fn spawn_session_worker(
             run_client,
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
         },
         wakeup,
         receiver,

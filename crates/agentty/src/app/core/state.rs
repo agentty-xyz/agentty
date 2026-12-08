@@ -370,6 +370,12 @@ pub struct App {
     pub(crate) question_reconcile_reload_attempted: Option<SessionId>,
     /// Owns the remote-control server and its paired-device view.
     pub(crate) remote_control: crate::app::remote_control::RemoteControl,
+    /// Why Agentty cancelled the pending restart itself, shown in the status
+    /// bar until the user presses `R` again.
+    pub(crate) restart_cancel_notice: Option<String>,
+    /// The restart the user asked for once running work ends, while it
+    /// waits.
+    pub(crate) restart_pending: Option<crate::app::restart::PendingRestart>,
     /// Shared with the periodic update task, which holds it while it
     /// installs; a confirmed restart closes it for good, and the runtime
     /// performs the restart once its loop has stopped.
@@ -419,6 +425,8 @@ pub struct App {
     pub(super) tmux_client: Arc<dyn TmuxClient>,
     /// Stores the current auto-update progress state when an update is running.
     pub(crate) update_status: Option<UpdateStatus>,
+    /// Probes the installed binary again when a pending restart is due.
+    pub(crate) version_task_runner: Arc<dyn task::VersionTaskRunner>,
     /// OTLP export failures, one per signal and reason, in the order they
     /// first happened; the status bar shows them as one notice.
     pub(crate) export_failure_notices:

@@ -1519,6 +1519,43 @@ async fn restart_key_asks_to_restart_and_help_lists_it_once_an_update_is_install
 }
 
 #[tokio::test]
+async fn restart_key_cancels_a_pending_restart_which_help_offers() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
+    app.update_status = Some(crate::app::UpdateStatus::InProgress {
+        version: "v9.1.0".to_string(),
+    });
+    app.start_pending_restart(
+        "v9.1.0".to_string(),
+        crate::app::restart::RunningWork::default(),
+    );
+    let restart = KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT);
+    let help = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
+
+    // Act
+    handle(&mut app, help).await.expect("failed to handle key");
+    let help_while_pending = std::mem::replace(&mut app.mode, AppMode::List);
+    let event_result = handle(&mut app, restart)
+        .await
+        .expect("failed to handle key");
+
+    // Assert
+    assert!(matches!(
+        help_while_pending,
+        AppMode::Help {
+            context: HelpContext::List { ref keybindings },
+            ..
+        } if keybindings
+            .iter()
+            .any(|action| action.key == "R" && action.popup_label == "Cancel pending restart")
+    ));
+    assert!(matches!(event_result, EventResult::Continue));
+    assert!(app.restart_pending.is_none());
+    assert!(!app.services.work_hold().is_held());
+    assert!(matches!(app.mode, AppMode::List));
+}
+
+#[tokio::test]
 async fn test_handle_question_mark_opens_help_overlay() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_test_app().await;

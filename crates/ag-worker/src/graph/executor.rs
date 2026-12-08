@@ -188,6 +188,9 @@ impl GraphResources {
 /// No automatic retry, acceptance, task completion, or restart replay occurs.
 /// A call drains currently reachable nodes; blocked gates remain persisted.
 pub struct GraphExecutor {
+    /// Says whether the host holds new admissions; see
+    /// [`Self::with_admission_hold`].
+    admission_hold: Option<AdmissionHold>,
     capacity_wake: Arc<Notify>,
     /// Nodes the Env resolver refused a new Env during the current scan,
     /// such as for disk space; they hold no place in the writer queue.
@@ -272,6 +275,7 @@ impl GraphExecutor {
         runner: Arc<dyn GraphNodeRunner>,
     ) -> Self {
         Self {
+            admission_hold: None,
             capacity_wake: Arc::default(),
             env_refused: Arc::default(),
             environment_wake: Arc::default(),
@@ -298,6 +302,29 @@ impl GraphExecutor {
         self.wave_limit = Some(limit);
 
         self
+    }
+
+    /// Asks `is_held` before each scan whether the host holds new
+    /// admissions, such as while it waits for running work to end before a
+    /// restart. A held scan admits nothing and leaves the writer queue, while
+    /// nodes admitted earlier run on and settle; a call then ends as soon as
+    /// none of them runs. Once the hold ends, the host asks for a scan through
+    /// [`Self::rescan`] or calls again.
+    #[must_use]
+    pub fn with_admission_hold(
+        mut self,
+        is_held: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.admission_hold = Some(Arc::new(is_held));
+
+        self
+    }
+
+    /// Returns whether the host holds new admissions now.
+    fn admissions_held(&self) -> bool {
+        self.admission_hold
+            .as_ref()
+            .is_some_and(|is_held| is_held())
     }
 
     /// Dispatches ready branches concurrently and scans again whenever one of
@@ -381,7 +408,7 @@ impl GraphExecutor {
                 // next scan.
                 settlements.borrow_and_update();
                 let scan = self
-                    .scan(
+                    .scan_unless_held(
                         (graph_id, revision),
                         environments,
                         session_permissions,
@@ -397,9 +424,7 @@ impl GraphExecutor {
                         // Every node task has ended or is ending; awaiting
                         // them misses no failure, and a settlement or rescan
                         // request during the scan or the drain scans again.
-                        while let Some(result) = work.0.join_next().await {
-                            Self::record_failure(&mut failure, result);
-                        }
+                        Self::drain(&mut work, &mut failure).await;
                         if !failed(&failure) && !matches!(settlements.has_changed(), Ok(true)) {
                             return GraphPass {
                                 receipts,
@@ -415,9 +440,7 @@ impl GraphExecutor {
                 // Start nothing more. Leave the queue first: the drain does
                 // not follow the pool's wakeup, and nothing queues again.
                 self.leave_writer_queue();
-                while let Some(result) = work.0.join_next().await {
-                    Self::record_failure(&mut failure, result);
-                }
+                Self::drain(&mut work, &mut failure).await;
 
                 return GraphPass {
                     receipts,
@@ -426,9 +449,7 @@ impl GraphExecutor {
             }
             if self.wave_limit.is_some() {
                 // A wave settles whole before the next one starts.
-                while let Some(result) = work.0.join_next().await {
-                    Self::record_failure(&mut failure, result);
-                }
+                Self::drain(&mut work, &mut failure).await;
             } else {
                 self.await_rescan(&context, &mut work, &mut settlements, &mut failure)
                     .await;
@@ -466,6 +487,14 @@ impl GraphExecutor {
         }
     }
 
+    /// Awaits every node task in `work`, keeping the first failure among
+    /// them in `failure`.
+    async fn drain(work: &mut GraphWave, failure: &mut Option<OneShotError>) {
+        while let Some(result) = work.0.join_next().await {
+            Self::record_failure(failure, result);
+        }
+    }
+
     /// How many nodes this executor admitted whose tasks have not ended.
     fn running_count(&self) -> usize {
         self.running.load(std::sync::atomic::Ordering::SeqCst)
@@ -482,6 +511,33 @@ impl GraphExecutor {
         if let Ok(Err(error)) = result {
             failure.get_or_insert(error);
         }
+    }
+
+    /// Runs [`Self::scan`] unless the host holds new admissions. A held scan
+    /// admits nothing, returning `Ok(false)`, and no longer follows the
+    /// pool's wakeup.
+    ///
+    /// # Errors
+    /// Fails as [`Self::scan`] does.
+    async fn scan_unless_held(
+        &self,
+        graph: (&str, NonZeroU64),
+        environments: &Arc<dyn GraphEnvResolver>,
+        session_permissions: PermissionMode,
+        progress: (
+            &mut GraphWave,
+            &mut Vec<GraphExecutionRecord>,
+            &Arc<std::sync::atomic::AtomicBool>,
+        ),
+    ) -> Result<bool, OneShotError> {
+        if self.admissions_held() {
+            self.leave_writer_queue();
+
+            return Ok(false);
+        }
+
+        self.scan(graph, environments, session_permissions, progress)
+            .await
     }
 
     /// Scans `graph_id` at `revision` once in declaration order, starting in
@@ -519,9 +575,12 @@ impl GraphExecutor {
         self.refused_writers().clear();
         Self::refused(&self.env_refused).clear();
         for (index, node) in graph.nodes.iter().enumerate() {
-            if self
-                .wave_limit
-                .is_some_and(|limit| receipts.len() - initial_receipt_count >= limit.get())
+            // A hold that starts during the scan admits nothing more, as a
+            // full wave does.
+            if self.admissions_held()
+                || self
+                    .wave_limit
+                    .is_some_and(|limit| receipts.len() - initial_receipt_count >= limit.get())
             {
                 cut_short = true;
                 unreached_from = index;
@@ -950,6 +1009,9 @@ enum GraphNodeAdmission {
 
 /// Executions an executor admitted and has not finished settling.
 type UnsettledExecutions = Arc<Mutex<Vec<GraphExecutionRef>>>;
+
+/// Host predicate saying whether new admissions are held.
+type AdmissionHold = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Lists one admitted execution as unsettled until its node task ends,
 /// including on panic or cancellation.

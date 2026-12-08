@@ -73,6 +73,75 @@ fn test_confirmation_overlay_render_preserves_choices_for_long_message() {
 }
 
 #[test]
+fn confirmation_overlay_wraps_the_whole_message_above_the_choices_when_asked() {
+    // Arrange
+    let backend = ratatui::backend::TestBackend::new(80, 24);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    let message = "Still running: the turn in \"Fix login\". Restart into v9.0.0 once this work \
+                   ends? Until then, nothing new starts and queued prompts wait.";
+    let overlay = ConfirmationOverlay::new("Restart When Idle", message).wrap_message(true);
+
+    // Act
+    terminal
+        .draw(|frame| overlay.render(frame, frame.area()))
+        .expect("failed to draw");
+
+    // Assert
+    let buffer = terminal.backend().buffer();
+    let rows = (0..buffer.area.height)
+        .map(|row| {
+            (0..buffer.area.width)
+                .map(|column| buffer[(column, row)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let text = rows.join("\n");
+    assert!(text.contains("Still running"));
+    assert!(text.contains("wait."));
+    assert!(!text.contains("..."));
+    let row_of = |needle: &str| rows.iter().position(|row| row.contains(needle));
+    assert!(row_of("wait.") < row_of("Yes"));
+}
+
+#[test]
+fn a_wrapped_message_too_tall_for_the_screen_ends_with_an_ellipsis_above_the_choices() {
+    // Arrange
+    let backend = ratatui::backend::TestBackend::new(80, 24);
+    let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
+    let titles = (1..=12)
+        .map(|index| format!("\"Session {index} with a long title that keeps going\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = format!(
+        "Still running: turns in {titles}. Restart into v9.0.0 once this work ends? Press R again \
+         to cancel."
+    );
+    let overlay = ConfirmationOverlay::new("Restart When Idle", &message).wrap_message(true);
+
+    // Act
+    terminal
+        .draw(|frame| overlay.render(frame, frame.area()))
+        .expect("failed to draw");
+
+    // Assert
+    let buffer = terminal.backend().buffer();
+    let rows = (0..buffer.area.height)
+        .map(|row| {
+            (0..buffer.area.width)
+                .map(|column| buffer[(column, row)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let row_of = |needle: &str| rows.iter().position(|row| row.contains(needle));
+    assert!(row_of("Still running").is_some());
+    assert!(row_of("to cancel.").is_none());
+    let ellipsis = row_of("...").expect("message ends with an ellipsis");
+    let choices = row_of("Yes").expect("choices stay visible");
+    assert!(ellipsis < choices);
+    assert!(rows[choices].contains("No"));
+}
+
+#[test]
 fn confirmation_overlay_renders_custom_binary_choice_labels() {
     // Arrange
     let backend = ratatui::backend::TestBackend::new(80, 20);

@@ -688,6 +688,36 @@ async fn review_interrupted_by_a_turn_that_defers_its_trigger_restarts_once_the_
 }
 
 #[tokio::test]
+async fn automatic_review_waits_while_a_restart_holds_new_work_and_manual_review_starts() {
+    for is_manual in [false, true] {
+        // Arrange: the hold starts while the review diff loads.
+        let (mut app, _base_dir, session_id) = review_app_with_mock_backend().await;
+        app.services.hold_new_work();
+        let target = test_review_target(&app, &session_id);
+
+        // Act
+        app.apply_review_diff_update(
+            SessionDiffUpdate {
+                request_id: 1,
+                result: Ok("+held change".to_string()),
+                session_id: session_id.clone(),
+            },
+            None,
+            is_manual,
+            target,
+        )
+        .await;
+
+        // Assert: only an automatic review keeps its trigger for later.
+        assert_eq!(app.review_is_loading(&session_id), is_manual);
+        assert_eq!(
+            app.deferred_auto_review_session_ids.contains(&session_id),
+            !is_manual
+        );
+    }
+}
+
+#[tokio::test]
 async fn interrupted_review_restarts_after_unchanged_follow_up_turn() {
     // Arrange
     let (mut app, _base_dir, session_id) = review_app_with_mock_backend().await;

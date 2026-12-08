@@ -1248,6 +1248,82 @@ async fn live_graph_holds_automatic_review_until_it_finishes() {
 }
 
 #[tokio::test]
+async fn a_waiting_restart_defers_automatic_review_until_it_is_cancelled() {
+    // Arrange: a loaded session, and one of a project that is not loaded;
+    // each review starts by loading its diff.
+    let diff_loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&diff_loads);
+    let mut git_client = ag_git::MockGitClient::new();
+    git_client.expect_diff().returning(move |_, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async { Ok(String::new()) })
+    });
+    git_client
+        .expect_detect_git_info()
+        .returning(|_| Box::pin(async { None }));
+    let clients = crate::test_support::test_app_clients().with_git_client(Arc::new(git_client));
+    let (mut app, base_dir) = crate::test_support::new_test_app_with_clients(clients).await;
+    app::execution_graph::tests::seed_session(&mut app.sessions, app.services.db()).await;
+    let session_id = SessionId::from("sess");
+    let inactive_session_id = SessionId::from("inactive-held-session");
+    let inactive_project_id = app
+        .services
+        .db()
+        .projects()
+        .upsert_project(&base_dir.path().join("inactive").to_string_lossy(), None)
+        .await
+        .expect("failed to insert inactive project");
+    app.services
+        .db()
+        .sessions()
+        .insert_session(
+            inactive_session_id.as_str(),
+            model_fixture::CODEX_MODEL_ID,
+            "main",
+            "Review",
+            inactive_project_id,
+        )
+        .await
+        .expect("failed to insert inactive session");
+    persist_inactive_review_settings(&app, inactive_project_id).await;
+    app.start_pending_restart("v9.0.0".to_string(), app::restart::RunningWork::default());
+
+    // Act
+    for id in [&session_id, &inactive_session_id] {
+        app.apply_app_events(AppEvent::AgentResponseReceived {
+            session_id: id.clone(),
+            turn_applied_state: TurnAppliedState {
+                follow_up_tasks: Vec::new(),
+                questions: Vec::new(),
+            },
+        })
+        .await;
+    }
+    let were_deferred = [&session_id, &inactive_session_id]
+        .iter()
+        .all(|id| app.deferred_auto_review_session_ids.contains(*id))
+        && app.pending_session_diff_requests.is_empty()
+        && diff_loads.load(std::sync::atomic::Ordering::SeqCst) == 0;
+    app.cancel_pending_restart();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while diff_loads.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            let event = app
+                .next_app_event()
+                .await
+                .expect("cancelling the restart should emit session updates");
+            app.apply_app_events(event).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for the deferred reviews");
+
+    // Assert: both reviews started loading their diffs.
+    assert!(were_deferred);
+    assert!(!app.deferred_auto_review_session_ids.contains(&session_id));
+    app.services.wait_for_cleanup_tasks(None).await;
+}
+
+#[tokio::test]
 async fn graph_settling_its_node_holds_automatic_review_until_it_finishes() {
     // Arrange: the node's run is terminal before settlement stores its
     // response, as when a session turn ends inside a graph.

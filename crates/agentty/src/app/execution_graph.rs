@@ -1289,6 +1289,7 @@ impl AppServices {
         session: GraphDriverSession,
     ) -> Result<(), ag_session::SessionError> {
         let budgets = self.launch_graph_budgets(&request).await?;
+        let work_hold = self.work_hold();
         let executor = GraphExecutor::new(
             self.db().graph_dispatch(),
             Arc::new(self.graph_resources.with_budgets(budgets)),
@@ -1299,7 +1300,10 @@ impl AppServices {
                 session_id: request.graph.session_id.clone(),
                 status,
             }),
-        );
+        )
+        // A restart waiting for running work holds new nodes of a running
+        // pass too; its nodes already running settle.
+        .with_admission_hold(move || work_hold.is_held());
         self.spawn_graph_driver(request, cancellation, executor, session);
 
         Ok(())
@@ -1404,7 +1408,13 @@ impl AppServices {
             if cancellation.is_cancelled() {
                 return false;
             }
-            let current_permission = load_permission().await;
+            // A restart waiting for running work holds new passes; reopening
+            // the gate wakes the driver.
+            let current_permission = if self.work_hold().is_held() {
+                None
+            } else {
+                load_permission().await
+            };
             let Some(permission) = current_permission else {
                 // A parked driver scans again only after outside input, so it
                 // holds no place in the writer queue meanwhile.

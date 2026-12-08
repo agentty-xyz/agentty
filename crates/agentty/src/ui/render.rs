@@ -127,6 +127,9 @@ pub struct RenderContext<'a> {
     pub table_state: &'a mut TableState,
     /// Background auto-update progress state for the status bar.
     pub update_status: Option<&'a UpdateStatus>,
+    /// A restart waiting for running work, or why Agentty cancelled it,
+    /// shown in the status bar instead of the update progress.
+    pub restart_notice: Option<&'a str>,
     /// Working directory for the active project.
     pub working_dir: &'a Path,
     /// One coherent wall-clock snapshot used by this render pass.
@@ -197,6 +200,7 @@ pub fn render(frame: &mut Frame, context: RenderContext<'_>) {
         ))
         .project_sync_status(context.project_sync_status.cloned())
         .update_status(context.update_status.cloned())
+        .restart_notice(context.restart_notice.map(str::to_string))
         .export_route_notice(context.export_route_notice.cloned())
         .export_failure_notices(context.export_failure_notices.to_vec())
         .render(frame, status_bar_area);

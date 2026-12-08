@@ -348,11 +348,13 @@ fn open_list_help_overlay(app: &mut App) {
 }
 
 /// Projects current list-mode action availability into keybinding entries,
-/// with the restart action while an installed update offers one.
+/// with the restart action while an installed update offers one, or its
+/// cancel action while a restart waits for running work.
 fn list_keybindings(app: &App) -> Vec<HelpAction> {
     let mut actions = tab_keybindings(app);
-    if app.restart_offer_version().is_some() {
-        insert_restart_action(&mut actions);
+    let is_restart_pending = app.restart_pending.is_some();
+    if is_restart_pending || app.restart_offer_version().is_some() {
+        insert_restart_action(&mut actions, is_restart_pending);
     }
 
     actions

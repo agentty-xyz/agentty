@@ -19,7 +19,7 @@ use crate::infra::process_restart::Exit;
 use crate::runtime::latency::CycleTiming;
 use crate::runtime::screen_selection::ScreenAction;
 use crate::runtime::synchronized_writer::{FrameHold, SynchronizedWriter};
-use crate::runtime::{FRAME_INTERVAL, PresentationState, event, terminal};
+use crate::runtime::{FRAME_INTERVAL, PresentationState, event, mode, terminal};
 use crate::ui::style;
 
 /// Fallback redraw cadence for visible spinner and timer UI when no new
@@ -272,6 +272,13 @@ where
     async fn run_cycle(&mut self) -> io::Result<EventResult> {
         let reduce_started_at = self.clock.now_instant();
         self.app.process_pending_app_events().await;
+        // A restart that waited for running work fires once it ended.
+        if matches!(
+            mode::restart::poll(self.app, reduce_started_at).await,
+            EventResult::Quit
+        ) {
+            return Ok(EventResult::Quit);
+        }
         self.app.reconcile_terminal_session_input_mode().await;
         self.app.reconcile_open_session_question_mode().await;
         self.app.load_visible_session_usage().await;

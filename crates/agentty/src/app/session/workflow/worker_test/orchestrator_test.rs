@@ -32,8 +32,8 @@ use crate::app::orchestrator_brief::{
     APPLIED_DIRECTIVE_KINDS, OrchestratorBriefSource, OrchestratorScope, OrchestratorTurn,
     ScopedGraph, ScopedNode, SteeredPrompts, TurnOrchestration,
 };
-use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::service::{HarnessModels, WorkHold};
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::domain::session::{SessionId, Status};
 use crate::domain::transient_message::GeneratedTurnLabels;
@@ -1255,6 +1255,7 @@ async fn a_read_only_orchestrator_turn_shares_the_session_worktree_with_graph_re
             run_client: Arc::new(ag_worker::MockRunClient::new()),
             steerable_turn: Arc::default(),
             steering_deliveries: Arc::default(),
+            work_hold: WorkHold::default(),
         };
         let mut turn_metadata = default_turn_metadata();
         turn_metadata.is_user_message = true;

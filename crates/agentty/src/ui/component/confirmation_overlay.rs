@@ -1,6 +1,6 @@
 //! Centered binary-choice popup for confirmations and explicit choices.
 
-use ag_tui_text::text_util::truncate_with_ellipsis;
+use ag_tui_text::text_util::{truncate_with_ellipsis, wrap_lines};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
@@ -19,13 +19,15 @@ const OVERLAY_WIDTH_PERCENT: u16 = 40;
 /// Centered binary-choice popup used for confirmations and explicit choices.
 ///
 /// The message body is truncated to a single visible line so confirmation
-/// choices remain visible even when session titles are very long.
+/// choices remain visible even when session titles are very long, unless
+/// the popup wraps it; see [`Self::wrap_message`].
 pub struct ConfirmationOverlay<'a> {
     first_option_label: &'a str,
     message: &'a str,
     second_option_label: &'a str,
     selected_first: bool,
     title: &'a str,
+    wraps_message: bool,
 }
 
 impl<'a> ConfirmationOverlay<'a> {
@@ -37,7 +39,18 @@ impl<'a> ConfirmationOverlay<'a> {
             second_option_label: "No",
             selected_first: false,
             title,
+            wraps_message: false,
         }
+    }
+
+    /// Wraps the message over as many lines as it needs, growing the popup,
+    /// instead of truncating it to one line. A message taller than the
+    /// screen allows ends with a `...` line, keeping the choices visible.
+    #[must_use]
+    pub fn wrap_message(mut self, wraps_message: bool) -> Self {
+        self.wraps_message = wraps_message;
+
+        self
     }
 
     /// Sets the two visible option labels.
@@ -66,15 +79,50 @@ impl Component for ConfirmationOverlay<'_> {
         let min_overlay_width = u16::try_from(option_width)
             .unwrap_or(u16::MAX)
             .max(MIN_OVERLAY_WIDTH);
-        let popup_area = overlay::centered_popup_area(
+        let popup_width = overlay::centered_popup_area(
             area,
             OVERLAY_WIDTH_PERCENT,
             OVERLAY_HEIGHT_PERCENT,
             min_overlay_width,
             MIN_OVERLAY_HEIGHT,
+        )
+        .width;
+        let message_width = overlay::overlay_content_width(popup_width);
+        let message_lines = if self.wraps_message {
+            // Rows left for the message once the frame, the blank line and
+            // the choices fit, so the choices never fall off a short screen.
+            let max_message_lines = usize::from(area.height)
+                .saturating_sub(usize::from(overlay::overlay_required_height(2)))
+                .max(1);
+            let mut wrapped = wrap_lines(self.message, message_width)
+                .into_iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>();
+            if wrapped.len() > max_message_lines {
+                wrapped.truncate(max_message_lines - 1);
+                wrapped.push("...".to_string());
+            }
+
+            wrapped
+                .into_iter()
+                .map(|line| Line::styled(line, Style::default().fg(palette::text())))
+                .collect()
+        } else {
+            vec![Line::from(Span::styled(
+                truncate_with_ellipsis(self.message, message_width),
+                Style::default().fg(palette::text()),
+            ))]
+        };
+        // The message, a blank line, and the options.
+        let min_overlay_height =
+            overlay::overlay_required_height(message_lines.len() + 2).max(MIN_OVERLAY_HEIGHT);
+        let popup_area = overlay::centered_popup_area(
+            area,
+            OVERLAY_WIDTH_PERCENT,
+            OVERLAY_HEIGHT_PERCENT,
+            min_overlay_width,
+            min_overlay_height,
         );
-        let message_width = overlay::overlay_content_width(popup_area.width);
-        let message = truncate_with_ellipsis(self.message, message_width);
 
         let selected_option_style = style::selection_style();
         let unselected_option_style = Style::default().fg(palette::text());
@@ -89,20 +137,19 @@ impl Component for ConfirmationOverlay<'_> {
             selected_option_style
         };
 
-        let paragraph = Paragraph::new(vec![
-            Line::from(Span::styled(message, Style::default().fg(palette::text()))),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled(format!(" {} ", self.first_option_label), first_option_style),
-                Span::styled("   ", Style::default()),
-                Span::styled(
-                    format!(" {} ", self.second_option_label),
-                    second_option_style,
-                ),
-            ]),
-        ])
-        .alignment(Alignment::Center)
-        .block(overlay::overlay_block(self.title, palette::warning()));
+        let mut lines = message_lines;
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {} ", self.first_option_label), first_option_style),
+            Span::styled("   ", Style::default()),
+            Span::styled(
+                format!(" {} ", self.second_option_label),
+                second_option_style,
+            ),
+        ]));
+        let paragraph = Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .block(overlay::overlay_block(self.title, palette::warning()));
 
         overlay::clear_popup_area(frame, popup_area);
         frame.render_widget(paragraph, popup_area);

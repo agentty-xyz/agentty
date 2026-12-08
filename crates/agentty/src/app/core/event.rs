@@ -2873,15 +2873,18 @@ impl App {
     ///
     /// A session whose graph is still working keeps its trigger until the
     /// graph finishes, fails, or stops, so the review covers the whole graph
-    /// rather than the diff between two nodes.
+    /// rather than the diff between two nodes. While a restart holds new
+    /// work, every trigger waits, for the restarted app or for the update
+    /// that cancelling the restart emits.
     async fn start_or_defer_auto_reviews(&mut self, session_ids: &HashSet<SessionId>) {
         let mut loaded_session_ids = HashSet::new();
+        let is_work_held = self.services.work_hold().is_held();
 
         for session_id in session_ids {
             if self.role_review_suppression.contains_key(session_id) {
                 continue;
             }
-            if self.services.graph_holds_automatic_review(session_id).await {
+            if is_work_held || self.services.graph_holds_automatic_review(session_id).await {
                 self.defer_auto_review_session(session_id).await;
 
                 continue;

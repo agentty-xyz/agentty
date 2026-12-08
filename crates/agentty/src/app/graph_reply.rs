@@ -241,6 +241,14 @@ impl App {
                 position
             }
         };
+        // A reply starts agent work, which a waiting restart holds; the
+        // composer keeps the reply to send once the hold ends.
+        if self.services.work_hold().is_held() {
+            return Some(
+                self.reject_graph_reply(session_id, crate::app::restart::NEW_WORK_HELD_MESSAGE)
+                    .await,
+            );
+        }
         let reply = replies.swap_remove(position);
         let outcome = match reply.kind {
             PendingGraphReplyKind::Output(output) => {

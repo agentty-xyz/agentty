@@ -48,6 +48,10 @@ const LIST_BASE_ACTIONS: [HelpAction; 2] = [
 /// an `npx` run has one.
 const RESTART_ACTION: HelpAction = HelpAction::new("restart", "R", "Restart into new version");
 
+/// List-mode shortcut that cancels a restart waiting for running work.
+const CANCEL_RESTART_ACTION: HelpAction =
+    HelpAction::new("cancel restart", "R", "Cancel pending restart");
+
 /// Tab-cycling shortcuts shared by every list-mode tab.
 const SWITCH_TAB_ACTIONS: [HelpAction; 2] = [
     HelpAction::new("next tab", "Tab", "Next tab"),
@@ -272,16 +276,22 @@ pub(crate) fn session_list_actions(
     actions
 }
 
-/// Inserts the restart action right after the shared list actions of one
-/// list-mode action set, or first when the set has none.
-pub(crate) fn insert_restart_action(actions: &mut Vec<HelpAction>) {
+/// Inserts the restart action, or its cancel action while a restart is
+/// pending, right after the shared list actions of one list-mode action
+/// set, or first when the set has none.
+pub(crate) fn insert_restart_action(actions: &mut Vec<HelpAction>, is_restart_pending: bool) {
     let last_base_action = LIST_BASE_ACTIONS[LIST_BASE_ACTIONS.len() - 1];
     let position = actions
         .iter()
         .position(|action| *action == last_base_action)
         .map_or(0, |index| index + 1);
+    let action = if is_restart_pending {
+        CANCEL_RESTART_ACTION
+    } else {
+        RESTART_ACTION
+    };
 
-    actions.insert(position, RESTART_ACTION);
+    actions.insert(position, action);
 }
 
 /// Returns help actions for the projects page.

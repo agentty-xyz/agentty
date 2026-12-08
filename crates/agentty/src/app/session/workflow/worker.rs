@@ -41,7 +41,8 @@ use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GraphActivityRegistry, is_graph_lease_kind};
 use crate::app::orchestrator_brief::{OrchestratorScope, TurnOrchestration};
 use crate::app::platform_sync::{SyncAccess, SyncAccessSlot};
-use crate::app::service::{HarnessModels, SessionUpdateVersionMap};
+use crate::app::restart::NEW_WORK_HELD_MESSAGE;
+use crate::app::service::{HarnessModels, SessionUpdateVersionMap, WorkHold};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, AppServices, SessionManager, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection};
@@ -449,6 +450,8 @@ struct SessionWorkerHost {
     /// Deliveries of queued prompts into this worker's chat turns, settled
     /// before the worker selects more work.
     steering_deliveries: Arc<SteeringDeliveries>,
+    /// Closed while a restart waits: queued prompts then stay queued.
+    work_hold: WorkHold,
 }
 
 /// What a read-only orchestrator turn says while `writers`, named as
@@ -603,11 +606,23 @@ impl ag_worker::WorkQueue for SessionWorkerHost {
         ag_worker::WorkQueue::paused(&self.context)
     }
 
+    /// Hides queued prompts while a restart waits, so none starts a turn;
+    /// commands admitted earlier still run.
     fn message_order(&self) -> Option<u64> {
+        if self.work_hold.is_held() {
+            return None;
+        }
+
         self.context.next_queued_message_order()
     }
 
+    /// Keeps queued prompts queued while a restart waits, also when the
+    /// worker shuts down for the restart.
     fn pop_message(&self) -> Option<QueuedMessage> {
+        if self.work_hold.is_held() {
+            return None;
+        }
+
         self.context.pop_queued_message()
     }
 }
@@ -1621,6 +1636,7 @@ impl SessionWorkerService {
         runtime: SessionWorkerRuntime,
         command: SessionCommand,
     ) -> Result<(), SessionError> {
+        Self::refuse_while_work_held(services)?;
         let session_id = runtime.session_id.clone();
         let worker = self.ensure_session_worker(services, &runtime);
 
@@ -1643,6 +1659,7 @@ impl SessionWorkerService {
         command: SessionCommand,
         task: Option<ag_session::SubmitTaskRequest>,
     ) -> Result<bool, SessionError> {
+        Self::refuse_while_work_held(services)?;
         let session_id = runtime.session_id.clone();
         let operation_id = command.operation_id().to_string();
         let claimed = if let Some(task) = task {
@@ -1668,6 +1685,20 @@ impl SessionWorkerService {
         Ok(true)
     }
 
+    /// Refuses new session work while the gate a restart closes is closed:
+    /// a restart waits for running work, or was confirmed.
+    ///
+    /// # Errors
+    /// Returns [`SessionError::Workflow`] saying why while the gate is
+    /// closed.
+    fn refuse_while_work_held(services: &AppServices) -> Result<(), SessionError> {
+        if services.work_hold().is_held() {
+            return Err(SessionError::Workflow(NEW_WORK_HELD_MESSAGE.to_string()));
+        }
+
+        Ok(())
+    }
+
     /// Hands an already durable claim to its serial owner exactly once.
     async fn enqueue_claimed_command(
         &mut self,
@@ -1675,6 +1706,7 @@ impl SessionWorkerService {
         runtime: SessionWorkerRuntime,
         command: SessionCommand,
     ) -> Result<(), SessionError> {
+        Self::refuse_while_work_held(services)?;
         let session_id = runtime.session_id.clone();
         let operation_id = command.operation_id().to_string();
 
@@ -1712,6 +1744,7 @@ impl SessionWorkerService {
         session_id: &SessionId,
         command: SessionCommand,
     ) -> Result<u64, SessionError> {
+        Self::refuse_while_work_held(services)?;
         let worker = self.workers.get(session_id).cloned().ok_or_else(|| {
             SessionError::Workflow(
                 "Cannot queue session action because the active session worker is unavailable"
@@ -1810,6 +1843,14 @@ impl SessionWorkerService {
         }
     }
 
+    /// Wakes every session worker, such as after the gate on new work
+    /// reopened.
+    fn wake_session_workers(&self) {
+        for worker in self.workers.values() {
+            worker.wake();
+        }
+    }
+
     /// Queues a first turn behind a foreground completion gate, then persists
     /// its operation. Dropping the returned sender skips the turn; sending
     /// `()` releases it after the foreground metadata is ready.
@@ -1823,6 +1864,7 @@ impl SessionWorkerService {
         runtime: SessionWorkerRuntime,
         command: SessionCommand,
     ) -> Result<oneshot::Sender<()>, SessionError> {
+        Self::refuse_while_work_held(services)?;
         let operation_id = command.operation_id().to_string();
         let operation_kind = command.kind();
         let worker = self.ensure_session_worker(services, &runtime);
@@ -1881,6 +1923,7 @@ impl SessionWorkerService {
                 run_client: services.session_run_client(&runtime.session_id),
                 steerable_turn: Arc::clone(&runtime.steerable_turn),
                 steering_deliveries,
+                work_hold: services.work_hold(),
             },
             Arc::clone(&runtime.queued_work_sequence),
         );
@@ -3339,6 +3382,12 @@ impl SessionManager {
         self.wake_session_worker(session_id);
 
         Ok(())
+    }
+
+    /// Wakes every session worker, so queued prompts a pending restart held
+    /// start once the user cancels it.
+    pub(crate) fn wake_session_workers(&self) {
+        self.worker_service.wake_session_workers();
     }
 
     /// Drops worker queues for touched sessions that reached terminal status.

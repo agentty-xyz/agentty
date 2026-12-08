@@ -35,8 +35,8 @@ use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::AppEvent;
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::GraphActivityRegistry;
-use crate::app::service::HarnessModels;
 use crate::app::service::test_support::accepting_session_commands;
+use crate::app::service::{HarnessModels, WorkHold};
 use crate::app::session::SessionError;
 use crate::app::session::workflow::steering::SteeringDeliveries;
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
@@ -63,6 +63,7 @@ async fn abandoned_foreground_gate_releases_its_writer_before_waking_graph_drive
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
     let (ready, ready_rx) = oneshot::channel();
     let mut command = ScheduledSessionCommand::immediate(resume_command("not-persisted"));
@@ -91,6 +92,38 @@ async fn abandoned_foreground_gate_releases_its_writer_before_waking_graph_drive
         "writer releases before notification"
     );
     assert!(!awakened.has_changed().expect("one release notification"));
+}
+
+#[tokio::test]
+async fn queued_prompts_wait_while_a_restart_holds_new_work() {
+    // Arrange
+    let (app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let queue = Arc::new(Mutex::new(VecDeque::from([queued_message(1, "Later")])));
+    let host = SessionWorkerHost {
+        context: queue_helper_context(Arc::clone(&queue)).await,
+        graph_resources: test_graph_resources(),
+        graph_wake: watch::channel(0).0,
+        message_traces: Arc::default(),
+        run_client: auto_commit_run_client(),
+        steerable_turn: Arc::default(),
+        steering_deliveries: Arc::default(),
+        work_hold: app.services.work_hold(),
+    };
+    app.services.hold_new_work();
+
+    // Act
+    let held_order = ag_worker::WorkQueue::message_order(&host);
+    let held_message = ag_worker::WorkQueue::pop_message(&host);
+    app.services.release_new_work();
+    let released_order = ag_worker::WorkQueue::message_order(&host);
+    let released_message = ag_worker::WorkQueue::pop_message(&host);
+
+    // Assert
+    assert_eq!(held_order, None);
+    assert!(held_message.is_none());
+    assert_eq!(released_order, Some(1));
+    assert!(released_message.is_some());
+    assert!(queue.lock().expect("queue").is_empty());
 }
 
 #[tokio::test]
@@ -832,6 +865,7 @@ async fn root_span_reports_cancellation_during_successful_post_processing() {
         run_client,
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
 
     // Act
@@ -904,6 +938,7 @@ async fn each_session_turn_reaches_its_agent_named_after_its_operation() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
 
     // Act
@@ -950,6 +985,7 @@ async fn chat_turn_is_steerable_only_while_it_runs() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::clone(&steerable_turn),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
 
     // Act
@@ -992,6 +1028,7 @@ async fn chat_turn_execution_waits_for_its_steering_deliveries() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::clone(&steerable_turn),
         steering_deliveries,
+        work_hold: WorkHold::default(),
     };
 
     // Act
@@ -1042,6 +1079,7 @@ async fn untracked_queued_message_gets_a_completed_turn_trace() {
         run_client: auto_commit_run_client(),
         steerable_turn: Arc::default(),
         steering_deliveries: Arc::default(),
+        work_hold: WorkHold::default(),
     };
     let initiator = Span::root("test.untracked.message", Vec::new());
     let initiating_trace_id = initiator.context().span().span_context().trace_id();

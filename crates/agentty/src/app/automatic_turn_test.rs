@@ -799,3 +799,34 @@ async fn the_app_looks_at_every_loaded_session_once_it_runs() {
         Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
     ));
 }
+
+#[tokio::test]
+async fn a_waiting_restart_claims_no_automatic_turn_and_cancelling_it_looks_again() {
+    // Arrange: an awaited turn, which a waiting restart must not claim.
+    let mut repository = ag_store::MockSessionOrchestrationRepository::new();
+    repository.expect_awaits_automatic_turn().never();
+    repository.expect_claim_automatic_turn().never();
+    let (mut app, _directory) = orchestrated_app(None).await;
+    app.services
+        .set_session_orchestration_repository(Arc::new(repository));
+    app.start_pending_restart(
+        "v9.0.0".to_string(),
+        crate::app::restart::RunningWork::default(),
+    );
+    while let Ok(Some(_)) =
+        tokio::time::timeout(std::time::Duration::from_millis(20), app.next_app_event()).await
+    {}
+
+    // Act
+    start(&mut app).await;
+    app.cancel_pending_restart();
+    let looked = app.next_app_event().await;
+
+    // Assert: the mock checks that nothing was read or claimed.
+    let session = app.sessions.session_for_id("sess").expect("session");
+    assert!(!session.has_pending_worker_work());
+    assert!(matches!(
+        looked,
+        Some(crate::app::AppEvent::SessionUpdated { session_id, .. }) if session_id.as_str() == "sess"
+    ));
+}

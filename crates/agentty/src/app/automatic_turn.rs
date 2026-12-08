@@ -335,8 +335,12 @@ impl App {
     }
 
     /// Starts an automatic turn in `session_id` when it may, or says once
-    /// why automatic turns stopped.
+    /// why automatic turns stopped. While a restart holds new work, nothing
+    /// is claimed: cancelling the restart looks at every session again.
     async fn start_automatic_turn(&mut self, session_id: &SessionId) {
+        if self.services.work_hold().is_held() {
+            return;
+        }
         let Some(session) = self.sessions.session_for_id(session_id) else {
             return;
         };

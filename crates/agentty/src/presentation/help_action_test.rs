@@ -44,8 +44,8 @@ fn restart_action_follows_the_shared_list_actions_or_comes_first() {
     let mut other_actions = vec![HelpAction::new("help", "?", "Help")];
 
     // Act
-    insert_restart_action(&mut list_actions);
-    insert_restart_action(&mut other_actions);
+    insert_restart_action(&mut list_actions, false);
+    insert_restart_action(&mut other_actions, true);
 
     // Assert
     let keys = list_actions
@@ -56,6 +56,7 @@ fn restart_action_follows_the_shared_list_actions_or_comes_first() {
     assert_eq!(keys, ["q", "s", "R"]);
     assert_eq!(list_actions[2].popup_label, "Restart into new version");
     assert_eq!(other_actions[0].key, "R");
+    assert_eq!(other_actions[0].popup_label, "Cancel pending restart");
 }
 
 #[test]

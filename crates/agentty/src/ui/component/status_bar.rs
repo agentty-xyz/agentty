@@ -33,6 +33,7 @@ pub struct StatusBar {
     latest_available_version: Option<String>,
     project_name: Option<String>,
     project_sync_status: Option<ProjectSyncStatus>,
+    restart_notice: Option<String>,
     update_status: Option<UpdateStatus>,
 }
 
@@ -46,8 +47,18 @@ impl StatusBar {
             latest_available_version: None,
             project_name: None,
             project_sync_status: None,
+            restart_notice: None,
             update_status: None,
         }
+    }
+
+    /// Sets the notice of a restart waiting for running work, or of one
+    /// Agentty cancelled, shown in place of the update progress.
+    #[must_use]
+    pub(crate) fn restart_notice(mut self, restart_notice: Option<String>) -> Self {
+        self.restart_notice = restart_notice;
+
+        self
     }
 
     /// Sets the OTLP export failures, one per signal and reason, shown as one
@@ -102,11 +113,16 @@ impl StatusBar {
         self
     }
 
-    /// Builds the update progress text and color when an update is active.
+    /// Builds the update progress text and color when an update is active,
+    /// or the restart notice, which takes its place.
     ///
     /// Returns `None` for [`UpdateStatus::Failed`] so the caller falls back
     /// to the manual update hint.
     fn update_progress_text(&self) -> Option<(String, ratatui::style::Color)> {
+        if let Some(restart_notice) = &self.restart_notice {
+            return Some((restart_notice.clone(), style::palette::warning()));
+        }
+
         match &self.update_status {
             Some(UpdateStatus::InProgress { version }) => Some((
                 format!("Updating to {version}..."),

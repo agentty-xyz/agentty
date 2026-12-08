@@ -52,6 +52,7 @@ pub(crate) fn render_app(
             latest_available_version: snapshot.latest_available_version,
             local_harness_models: &snapshot.local_harness_models,
             update_status: snapshot.update_status,
+            restart_notice: snapshot.restart_notice.as_deref(),
             mode: snapshot.mode,
             mru_project_order: snapshot.mru_project_order,
             platform: snapshot.platform,
