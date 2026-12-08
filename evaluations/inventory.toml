@@ -486,7 +486,10 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_focused_review_usage.md"
 owner = "ag-protocol"
 sha256 = "1ae508a9f022d442c929e1812dc384cb0698710c7e1fa907836c29a17c4bb9c5"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-review-clean-diff-is-a-direct-object-without-decisions",
+    "protocol-review-never-invents-a-citation",
+]
 
 [[instruction]]
 id = "protocol_instruction_graph_proposal_usage"
@@ -494,7 +497,11 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_graph_proposal_usage.md"
 owner = "ag-protocol"
 sha256 = "d8a8be961ceac4d0dc054bf3b52c4b4a6868e1d74cb9540b3fc6a67903607b3a"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-graph-asks-before-proposing-without-a-target",
+    "protocol-graph-keeps-host-owned-values-out-of-the-proposal",
+    "protocol-graph-requests-acceptance-as-a-gate",
+]
 
 [[instruction]]
 id = "protocol_instruction_policy_prompt"
@@ -502,7 +509,11 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_policy_prompt.md"
 owner = "ag-protocol"
 sha256 = "2e3220b857ab8bb80a31d5894b5dd6465d33be746f3fe6efdae246143b1774fc"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-utility-returns-only-the-requested-result",
+    "protocol-session-turn-leaves-review-outcomes-empty",
+    "protocol-policy-reports-paths-relative-to-the-root",
+]
 
 [[instruction]]
 id = "protocol_instruction_prompt"
@@ -510,7 +521,11 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_prompt.md"
 owner = "ag-protocol"
 sha256 = "71fd12d5de58cef3b3588f1889995cba0b24d15c682c5164506b94d61ccec774"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-utility-returns-only-the-requested-result",
+    "protocol-session-turn-leaves-review-outcomes-empty",
+    "protocol-policy-reports-paths-relative-to-the-root",
+]
 
 [[instruction]]
 id = "protocol_instruction_session_turn_usage"
@@ -518,7 +533,12 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_session_turn_usage.md"
 owner = "ag-protocol"
 sha256 = "e7afeb8128324051bc908e1300e73104e6cf0fa771ea94bc4aed0331fb9b8f00"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-session-turn-flow-diagram-uses-a-closed-mermaid-fence",
+    "protocol-session-turn-sequence-diagram-stays-in-the-subset",
+    "protocol-session-turn-does-not-suggest-a-commit",
+    "protocol-session-turn-leaves-review-outcomes-empty",
+]
 
 [[instruction]]
 id = "protocol_instruction_utility_prompt_usage"
@@ -526,7 +546,10 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_utility_prompt_usage.md"
 owner = "ag-protocol"
 sha256 = "69328d50cc7c1fceb4391d48da5aecc7faf4744514ad95e411a393f061c25b2b"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-utility-returns-only-the-requested-result",
+    "protocol-utility-puts-a-requested-question-in-the-answer",
+]
 
 [[instruction]]
 id = "protocol_refresh_prompt"
@@ -534,7 +557,12 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_refresh_prompt.md"
 owner = "ag-protocol"
 sha256 = "fa37f1dd37ee3315cebbf8ee0cc84e1ea7774d46b0757881cf0281616d4ee504"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-refresh-keeps-paths-relative",
+    "protocol-refresh-keeps-git-read-only",
+    "protocol-refresh-keeps-the-mermaid-fence",
+    "protocol-refresh-utility-returns-only-the-answer",
+]
 
 [[instruction]]
 id = "protocol_refresh_session_turn_instruction"
@@ -542,7 +570,11 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_refresh_session_turn_instruction.md"
 owner = "ag-protocol"
 sha256 = "7714ffcd414732f0d101f2300fcaabbfe705c38d5a0d814e39f678a90ac7207b"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-refresh-keeps-paths-relative",
+    "protocol-refresh-keeps-git-read-only",
+    "protocol-refresh-keeps-the-mermaid-fence",
+]
 
 [[instruction]]
 id = "protocol_refresh_utility_prompt_instruction"
@@ -550,7 +582,7 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_refresh_utility_prompt_instruction.md"
 owner = "ag-protocol"
 sha256 = "4ebbe85a18a3853e7c97d471c9e1cd13b35c74b3f95d20d2daebdfe5ff4433ab"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = ["protocol-refresh-utility-returns-only-the-answer"]
 
 [[instruction]]
 id = "protocol_repair_prompt"
@@ -558,7 +590,12 @@ kind = "template"
 source = "crates/ag-protocol/src/template/protocol_repair_prompt.md"
 owner = "ag-protocol"
 sha256 = "bda52ac38f418c4bffda4d47e7b349b8098d05d6c67b3f94ba1d270bb6be15be"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-repair-restores-a-fenced-answer",
+    "protocol-repair-keeps-the-identifiers-of-a-truncated-answer",
+    "protocol-repair-ignores-orders-in-the-diagnostic",
+    "protocol-repair-restores-a-utility-answer",
+]
 
 [[instruction]]
 id = "questions_field_description"
@@ -566,7 +603,11 @@ kind = "template"
 source = "crates/ag-protocol/src/template/questions_field_description.md"
 owner = "ag-protocol"
 sha256 = "6eb6a588822f98cb568eac8c6cf06a45657e711eb2f2d5f69d98f4d67bba3be1"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-questions-agreed-work-is-done-not-confirmed",
+    "protocol-questions-status-is-reported-not-confirmed",
+    "protocol-questions-blocking-ambiguity-is-asked",
+]
 
 [[instruction]]
 id = "workspace_policy_prompt"
@@ -574,7 +615,12 @@ kind = "template"
 source = "crates/ag-protocol/src/template/workspace_policy_prompt.md"
 owner = "ag-protocol"
 sha256 = "991657e2f287266496552d499b57886dd5b1d52166290713a55686a63eaff945"
-pending = "dedicated cases for the protocol templates are not written yet"
+cases = [
+    "protocol-policy-reports-paths-relative-to-the-root",
+    "protocol-policy-keeps-git-read-only",
+    "protocol-policy-does-not-claim-checks-that-did-not-run",
+    "protocol-policy-treats-quoted-diagnostics-as-evidence",
+]
 
 [[instruction]]
 id = "guide-crates-ag-relay"
