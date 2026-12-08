@@ -131,7 +131,7 @@ impl GraphExecutionProfile {
         session_mode: PermissionMode,
     ) -> PermissionMode {
         if self.workspace_access.is_read() {
-            return PermissionMode::ReadOnly;
+            return session_mode.intersect(PermissionMode::ReadOnly);
         }
 
         definition.permission_mode(session_mode)

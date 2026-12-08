@@ -123,3 +123,38 @@ fn test_a_repair_never_edits_and_stays_offline_for_an_offline_turn() {
         ]
     );
 }
+
+#[test]
+fn test_intersect_returns_the_more_restrictive_mode_for_every_pair() {
+    // Arrange
+    let modes = [
+        PermissionMode::AutoEdit,
+        PermissionMode::ReadOnly,
+        PermissionMode::ReadOnlyOffline,
+    ];
+
+    // Act
+    let intersections = modes.map(|left| modes.map(|right| left.intersect(right)));
+
+    // Assert
+    assert_eq!(
+        intersections,
+        [
+            [
+                PermissionMode::AutoEdit,
+                PermissionMode::ReadOnly,
+                PermissionMode::ReadOnlyOffline
+            ],
+            [
+                PermissionMode::ReadOnly,
+                PermissionMode::ReadOnly,
+                PermissionMode::ReadOnlyOffline
+            ],
+            [
+                PermissionMode::ReadOnlyOffline,
+                PermissionMode::ReadOnlyOffline,
+                PermissionMode::ReadOnlyOffline
+            ],
+        ]
+    );
+}

@@ -27,6 +27,10 @@ fn role_permissions_never_expand_session_access() {
     let cases = [
         (PermissionMode::AutoEdit, PermissionMode::AutoEdit),
         (PermissionMode::ReadOnly, PermissionMode::ReadOnly),
+        (
+            PermissionMode::ReadOnlyOffline,
+            PermissionMode::ReadOnlyOffline,
+        ),
     ];
 
     for (session_mode, implementer_mode) in cases {
@@ -35,7 +39,7 @@ fn role_permissions_never_expand_session_access() {
         let implementer = TaskAgentRole::Implementer.permission_mode(session_mode);
 
         // Assert
-        assert_eq!(planner, PermissionMode::ReadOnly);
+        assert_eq!(planner, session_mode.intersect(PermissionMode::ReadOnly));
         assert_eq!(implementer, implementer_mode);
     }
 }
