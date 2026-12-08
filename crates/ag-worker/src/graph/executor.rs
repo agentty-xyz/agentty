@@ -407,20 +407,14 @@ impl GraphExecutor {
                 // Settlements and rescan requests from here on start the
                 // next scan.
                 settlements.borrow_and_update();
-                let scan = if self.admissions_held() {
-                    // A held scan admits nothing and no longer follows the
-                    // pool's wakeup.
-                    self.leave_writer_queue();
-                    Ok(false)
-                } else {
-                    self.scan(
+                let scan = self
+                    .scan_unless_held(
                         (graph_id, revision),
                         environments,
                         session_permissions,
                         (&mut work, &mut receipts, &failing),
                     )
-                    .await
-                };
+                    .await;
                 match scan {
                     // Nothing it admitted still runs, nothing more could
                     // start, and nothing settled or asked for a rescan during
@@ -430,9 +424,7 @@ impl GraphExecutor {
                         // Every node task has ended or is ending; awaiting
                         // them misses no failure, and a settlement or rescan
                         // request during the scan or the drain scans again.
-                        while let Some(result) = work.0.join_next().await {
-                            Self::record_failure(&mut failure, result);
-                        }
+                        Self::drain(&mut work, &mut failure).await;
                         if !failed(&failure) && !matches!(settlements.has_changed(), Ok(true)) {
                             return GraphPass {
                                 receipts,
@@ -448,9 +440,7 @@ impl GraphExecutor {
                 // Start nothing more. Leave the queue first: the drain does
                 // not follow the pool's wakeup, and nothing queues again.
                 self.leave_writer_queue();
-                while let Some(result) = work.0.join_next().await {
-                    Self::record_failure(&mut failure, result);
-                }
+                Self::drain(&mut work, &mut failure).await;
 
                 return GraphPass {
                     receipts,
@@ -459,9 +449,7 @@ impl GraphExecutor {
             }
             if self.wave_limit.is_some() {
                 // A wave settles whole before the next one starts.
-                while let Some(result) = work.0.join_next().await {
-                    Self::record_failure(&mut failure, result);
-                }
+                Self::drain(&mut work, &mut failure).await;
             } else {
                 self.await_rescan(&context, &mut work, &mut settlements, &mut failure)
                     .await;
@@ -499,6 +487,14 @@ impl GraphExecutor {
         }
     }
 
+    /// Awaits every node task in `work`, keeping the first failure among
+    /// them in `failure`.
+    async fn drain(work: &mut GraphWave, failure: &mut Option<OneShotError>) {
+        while let Some(result) = work.0.join_next().await {
+            Self::record_failure(failure, result);
+        }
+    }
+
     /// How many nodes this executor admitted whose tasks have not ended.
     fn running_count(&self) -> usize {
         self.running.load(std::sync::atomic::Ordering::SeqCst)
@@ -515,6 +511,33 @@ impl GraphExecutor {
         if let Ok(Err(error)) = result {
             failure.get_or_insert(error);
         }
+    }
+
+    /// Runs [`Self::scan`] unless the host holds new admissions. A held scan
+    /// admits nothing, returning `Ok(false)`, and no longer follows the
+    /// pool's wakeup.
+    ///
+    /// # Errors
+    /// Fails as [`Self::scan`] does.
+    async fn scan_unless_held(
+        &self,
+        graph: (&str, NonZeroU64),
+        environments: &Arc<dyn GraphEnvResolver>,
+        session_permissions: PermissionMode,
+        progress: (
+            &mut GraphWave,
+            &mut Vec<GraphExecutionRecord>,
+            &Arc<std::sync::atomic::AtomicBool>,
+        ),
+    ) -> Result<bool, OneShotError> {
+        if self.admissions_held() {
+            self.leave_writer_queue();
+
+            return Ok(false);
+        }
+
+        self.scan(graph, environments, session_permissions, progress)
+            .await
     }
 
     /// Scans `graph_id` at `revision` once in declaration order, starting in

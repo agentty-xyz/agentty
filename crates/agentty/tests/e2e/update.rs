@@ -172,6 +172,22 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"{H
     .await
 }
 
+/// Breaks the pinned clock's timestamp ties by insertion order: each new
+/// session gets a later creation second, so with equal `updated_at` the
+/// newest session lists first.
+async fn order_sessions_by_creation(env: &BuilderEnv) -> E2eResult {
+    let database = common::open_database(env).await?;
+    sqlx::query(
+        "CREATE TRIGGER e2e_order_sessions_by_creation AFTER INSERT ON session BEGIN UPDATE \
+         session SET created_at = created_at + (SELECT COUNT(*) FROM session) WHERE id = NEW.id; \
+         END",
+    )
+    .execute(database.pool())
+    .await?;
+
+    Ok(())
+}
+
 /// Verify that `R` while a turn runs offers to restart once it ends, that
 /// the status bar then says what the restart waits for, that a new
 /// session's first prompt is refused and stays in the composer meanwhile,
@@ -193,8 +209,9 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
         .setup(move |env| {
             Box::pin(async move {
                 setup_periodic_agentty_update(env).await?;
+                install_held_claude_stub(env, &hold).await?;
 
-                install_held_claude_stub(env, &hold).await
+                order_sessions_by_creation(env).await
             })
         })
         .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
@@ -234,13 +251,9 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                     .compose(&turn.release())
                     .wait_for_text("Updating to v999.0.0...", 20000)
                     .capture_labeled("restarted", "Agentty restarted once the turn ended")
-                    // The draft session lists last; moving past the end
-                    // keeps it selected.
+                    // With timestamps tied by the pinned clock, the draft,
+                    // created last, lists first and is selected on startup.
                     .wait_for_text("No title", 5000)
-                    .wait_for_stable_frame(300, 3000)
-                    .press_key("j")
-                    .wait_for_stable_frame(300, 3000)
-                    .press_key("j")
                     .wait_for_stable_frame(300, 3000)
                     .press_key("Enter")
                     .wait_for_text("Enter: send", 5000)
