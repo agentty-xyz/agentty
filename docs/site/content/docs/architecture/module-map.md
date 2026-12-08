@@ -1,19 +1,19 @@
 +++
 title = "Module Map"
-description = "Layer-level ownership map for the workspace crates and the agentty application layers."
+description = "Layer-level ownership map for the workspace packages and the agentty application layers."
 weight = 3
 +++
 
-<a id="architecture-module-map-introduction"></a> This guide maps the workspace crates
+<a id="architecture-module-map-introduction"></a> This guide maps the workspace packages
 and the `agentty` application layers to their responsibilities so contributors can
 quickly choose the correct module when implementing changes. For file-level detail, read
 the module docstrings directly.
 
 <!-- more -->
 
-## Workspace Crates
+## Workspace Packages
 
-| Crate            | Responsibility                                                    |
+| Package          | Responsibility                                                    |
 | ---------------- | ----------------------------------------------------------------- |
 | `ag-clipboard`   | Host clipboard reads                                              |
 | `ag-contracts`   | Transport-independent execution types and interfaces              |
@@ -39,8 +39,11 @@ the module docstrings directly.
 | `agentty`        | Application composition and TUI                                   |
 | `testty`         | PTY assertions and visual recordings                              |
 
-All crates live under `crates/`; repository tooling, from maintenance checks to release
-planning, packaging, and the release workflow, is the root `xtask/` package. See
+Packages that ship binaries (`agentty`, `ag-harness-cli`, `testty`, which also keeps its
+library) live under `apps/` and libraries under `crates/`; a check enforces that split.
+Logic more than one package uses belongs in a library, and an app keeps only logic
+nothing else uses. Repository tooling, from maintenance checks to release planning,
+packaging, and the release workflow, is the root `xtask/` package. See
 [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
 harness sessions calls first in `main` so its executable serves as the native sandbox
@@ -51,7 +54,7 @@ project's Cargo cache through it outside the sandbox, `app/` decides when, and, 
 the cache root the host passes to `RuntimeConfig::with_trusted_cargo_cache`, `ag-agent`
 copies from it into each sandboxed session's `CARGO_HOME`.
 
-## Application Layers (`crates/agentty/src/`)
+## Application Layers (`apps/agentty/src/`)
 
 | Layer                | Owns                                                            |
 | -------------------- | --------------------------------------------------------------- |

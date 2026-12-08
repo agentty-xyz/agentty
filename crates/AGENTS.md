@@ -1,7 +1,8 @@
 # Workspace Crates
 
-`crates/` contains the Rust workspace members. Treat manifests and module roots as the
-source of truth for the member and module inventory.
+`crates/` contains the library members of the Rust workspace and `apps/` the binaries;
+the conventions below apply to both. Treat manifests and module roots as the source of
+truth for the member and module inventory.
 
 ## Rust Conventions
 
@@ -58,7 +59,7 @@ source of truth for the member and module inventory.
 
 - Choose each test's level and fixture with `skills/test-pyramid/SKILL.md`; the Tests
   and Boundaries rules above govern how test files are written.
-- Put Agentty PTY workflows in `crates/agentty/tests/e2e/`.
+- Put Agentty PTY workflows in `apps/agentty/tests/e2e/`.
 
 ## Tokio
 

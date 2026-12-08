@@ -227,6 +227,7 @@ impl<'host> InstructionCheck<'host> {
 
     fn is_root_reference(&self, target: &str) -> bool {
         const PREFIXES: &[&str] = &[
+            "apps/",
             "crates/",
             "docs/",
             "skills/",

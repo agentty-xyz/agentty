@@ -16,8 +16,14 @@ fn check_execution_boundary(workspace: &Path) -> io::Result<Output> {
         .output()
 }
 
-fn write_package(workspace: &Path, name: &str, dependencies: &str, source: &str) -> io::Result<()> {
-    let package = workspace.join("crates").join(name);
+fn write_package(
+    workspace: &Path,
+    directory: &str,
+    name: &str,
+    dependencies: &str,
+    source: &str,
+) -> io::Result<()> {
+    let package = workspace.join(directory).join(name);
     fs::create_dir_all(package.join("src"))?;
     fs::write(
         package.join("Cargo.toml"),
@@ -60,14 +66,15 @@ fn cli_rejects_a_workspace_that_bypasses_the_worker() {
     let directory = tempdir().expect("workspace");
     fs::write(
         directory.path().join("Cargo.toml"),
-        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"apps/*\", \"crates/*\"]\nresolver = \"3\"\n",
     )
     .expect("workspace manifest");
-    write_package(directory.path(), "ag-runtime", "", "").expect("runtime package");
+    write_package(directory.path(), "crates", "ag-runtime", "", "").expect("runtime package");
     write_package(
         directory.path(),
+        "apps",
         "agentty",
-        "ag-runtime = { path = \"../ag-runtime\" }\n",
+        "ag-runtime = { path = \"../../crates/ag-runtime\" }\n",
         "fn launch() { std::process::Command::new(\"claude\"); }\n",
     )
     .expect("application package");

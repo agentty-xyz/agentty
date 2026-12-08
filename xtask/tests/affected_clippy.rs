@@ -28,7 +28,7 @@ impl Fixture {
         let metadata = metadata.map_or_else(
             || {
                 format!(
-                    r#"{{"target_directory":"target","workspace_members":["core","agentty","other"],"packages":[{{"id":"core","name":"core","manifest_path":"{root}/crates/core/Cargo.toml","dependencies":[]}},{{"id":"agentty","name":"agentty","manifest_path":"{root}/crates/agentty/Cargo.toml","dependencies":[{{"name":"core","path":"{root}/crates/core","kind":"dev"}}]}},{{"id":"other","name":"other","manifest_path":"{root}/crates/other/Cargo.toml","dependencies":[]}}]}}"#
+                    r#"{{"target_directory":"target","workspace_members":["core","agentty","other"],"packages":[{{"id":"core","name":"core","manifest_path":"{root}/crates/core/Cargo.toml","dependencies":[]}},{{"id":"agentty","name":"agentty","manifest_path":"{root}/apps/agentty/Cargo.toml","dependencies":[{{"name":"core","path":"{root}/crates/core","kind":"dev"}}]}},{{"id":"other","name":"other","manifest_path":"{root}/crates/other/Cargo.toml","dependencies":[]}}]}}"#
                 )
             },
             str::to_string,
@@ -272,7 +272,7 @@ fn pty_lint_includes_development_dependencies_and_shared_files() -> Result<(), B
 
     // Act
     for files in [
-        vec!["--agentty-e2e", "crates/agentty/src/lib.rs"],
+        vec!["--agentty-e2e", "apps/agentty/src/lib.rs"],
         vec!["--agentty-e2e", "crates/core/src/lib.rs"],
         vec!["--agentty-e2e", "Cargo.lock"],
         vec!["--agentty-e2e"],

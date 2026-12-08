@@ -2725,7 +2725,7 @@ documented for it.
 - testty: `testty run <scenario.yaml>` executes a declarative YAML scenario against any
   binary, so non-Rust projects can drive TUI end-to-end tests without a Rust harness.
   The process exit code is the pass/fail signal. See
-  `crates/testty/docs/scenarios-yaml.md`.
+  `apps/testty/docs/scenarios-yaml.md`.
 - testty: new `testty::spec` module (`ScenarioSpec`, `StepSpec`, `ExpectSpec`,
   `SpecError`, `LoweredScenario`) deserializes a scenario from YAML and lowers it onto
   the runtime engine shared with the Rust authoring API. `StepSpec`, `ExpectSpec`, and
@@ -2970,7 +2970,7 @@ This release supersedes `v0.9.4`, whose release workflow did not complete succes
 - testty: remove the `testty::prelude` wildcard re-export module. Public items are now
   reached only through their owning module paths (for example,
   `use testty::scenario::Scenario;`); see
-  [`crates/testty/docs/upgrading.md`](crates/testty/docs/upgrading.md) for the migration
+  [`apps/testty/docs/upgrading.md`](apps/testty/docs/upgrading.md) for the migration
   note.
 
 ### Contributors
@@ -3148,7 +3148,7 @@ This release supersedes `v0.9.4`, whose release workflow did not complete succes
   updated together: any caller constructing `AssertionResult` directly must add the new
   `failure: None` field, and any caller exhaustively destructuring `AssertionResult`
   with a `let AssertionResult { passed, description } = ...` pattern (the destructuring
-  contract pinned in `crates/testty/tests/public_api.rs`) must add the new `failure`
+  contract pinned in `apps/testty/tests/public_api.rs`) must add the new `failure`
   binding (or a `..` rest pattern).
 - testty: mark `PtySessionError` as `#[non_exhaustive]` and add the new
   `PtySessionError::Assertion(Box<AssertionFailure>)` variant so structured predicate

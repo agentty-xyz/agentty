@@ -14,7 +14,7 @@ uses it, and so can any program that embeds `ag-harness` to evaluate its own pro
   defaulted so older files still load, and never reuse or retype a field.
 - Report telemetry a run cannot measure as `None`, never as zero.
 - Keep phrase grading conservative and deterministic. A change to it moves the grade of
-  every case; run the case graders in `crates/agentty/tests/prompt_evaluation_grader.rs`
+  every case; run the case graders in `apps/agentty/tests/prompt_evaluation_grader.rs`
   and review which verdicts changed.
 
 ## Integration

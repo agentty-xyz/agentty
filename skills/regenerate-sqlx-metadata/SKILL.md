@@ -13,8 +13,8 @@ Preserve the committed metadata so checked macros keep working offline.
 ## Steps
 
 1. Identify the crate that owns the changed queries. The committed metadata directories
-   are `crates/ag-store/.sqlx/`, `crates/ag-harness/.sqlx/`, and
-   `crates/agentty/.sqlx/`; keep the cache in the crate containing the checked queries.
+   are `crates/ag-store/.sqlx/`, `crates/ag-harness/.sqlx/`, and `apps/agentty/.sqlx/`;
+   keep the cache in the crate containing the checked queries.
 
 1. For store queries, run from the repository root:
 
@@ -56,14 +56,14 @@ Preserve the committed metadata so checked macros keep working offline.
      DATABASE_URL="${sqlx_database_url}" cargo sqlx database reset -y
    )
    (
-     cd crates/agentty
+     cd apps/agentty
      AGENTTY_STORE_DATABASE_URL="${sqlx_database_url}" cargo sqlx prepare -- --all-targets
    )
    ```
 
-   `crates/agentty/sqlx.toml` reads the same store variable, so leave `DATABASE_URL`
-   unset here; otherwise the harness queries compiled as a dependency are checked
-   against the store database and fail.
+   `apps/agentty/sqlx.toml` reads the same store variable, so leave `DATABASE_URL` unset
+   here; otherwise the harness queries compiled as a dependency are checked against the
+   store database and fail.
 
 1. Review the changed `.sqlx/` files together with the query changes, then validate
    through `skills/validate-changes/SKILL.md`.

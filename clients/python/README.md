@@ -12,7 +12,7 @@ client is not published; install it from this repository.
 The client needs Python 3.12 or later and an `ag-harness` binary:
 
 ```sh
-cargo install --locked --path crates/ag-harness-cli
+cargo install --locked --path apps/ag-harness-cli
 pip install ./clients/python
 ```
 
@@ -72,9 +72,9 @@ asyncio.run(main())
   server that stops raises `ServerClosed`.
 
 `ag_harness.protocol` holds `TypedDict` types for every protocol message. They are
-generated from the server's schema, `crates/ag-harness-cli/schema/serve_protocol.json`.
+generated from the server's schema, `apps/ag-harness-cli/schema/serve_protocol.json`.
 The
-[`serve` documentation](../../crates/ag-harness-cli/README.md#serve-a-protocol-unstable)
+[`serve` documentation](../../apps/ag-harness-cli/README.md#serve-a-protocol-unstable)
 describes the protocol.
 
 ## Develop

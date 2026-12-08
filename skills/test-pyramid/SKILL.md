@@ -25,22 +25,22 @@ iteration most.
    parsers, formatting, prompt rendering, reducers, and key-to-intent mapping over mode
    state. No database, Git, temporary directory, subprocess, `App` startup, or real
    time. Build state directly, as `new_test_prompt_mode` does in
-   `crates/agentty/src/runtime/mode/prompt_test/`, not as its `new_test_prompt_app`
-   cases do (a full `App`, ≈100–200 ms each). When code takes `&mut App` but the
-   behavior is a state transformation, extract a pure step (mode and input to new mode
-   and intents) and test that.
+   `apps/agentty/src/runtime/mode/prompt_test/`, not as its `new_test_prompt_app` cases
+   do (a full `App`, ≈100–200 ms each). When code takes `&mut App` but the behavior is a
+   state transformation, extract a pure step (mode and input to new mode and intents)
+   and test that.
 1. **Boundary unit**. Workflow orchestration through injected traits with `mockall`
    mocks or scripted worker facilities. Add an in-memory database only when persisted
    state is the subject, and a real Git repository only when Git behavior is the
    subject.
-1. **Crate contract** (`crates/*/tests/`). One test per public contract rule, using the
-   crate's public API in process. Leave argument permutations and error branches to
-   levels 1–2.
+1. **Crate contract** (`crates/*/tests/` and `apps/*/tests/`). One test per public
+   contract rule, using the crate's public API in process. Leave argument permutations
+   and error branches to levels 1–2.
 1. **CLI subprocess** (crate `tests/` that spawn the built binary, such as
-   `crates/ag-harness-cli/tests/cli/main.rs`; ≈0.5–1 s). One test per command-line
+   `apps/ag-harness-cli/tests/cli/main.rs`; ≈0.5–1 s). One test per command-line
    contract: arguments, exit status, and output streams. Keep parsing and branch logic
    below.
-1. **PTY scenario** (`crates/agentty/tests/e2e/`, `FeatureTest`; ≈1–12 s). One scenario
+1. **PTY scenario** (`apps/agentty/tests/e2e/`, `FeatureTest`; ≈1–12 s). One scenario
    per user-visible journey, asserting rendering and wiring. Do not re-check ordering,
    validation, or error permutations already pinned below.
 
@@ -52,7 +52,7 @@ decision: follow root `AGENTS.md` and the required procedure in
 
 Gated suites hold only tests that need their environment; place everything else at one
 of the levels. The native sandbox suite (`crates/ag-harness/tests/sandbox.rs`) runs in
-its own serialized test group, `crates/agentty/tests/prompt_evaluation.rs` calls live
+its own serialized test group, `apps/agentty/tests/prompt_evaluation.rs` calls live
 providers as an ignored manual check, and `protocol_compliance_e2e` runs with the PTY
 suite. Their hooks are defined in `.pre-commit-config.yaml`. Asset generators are not
 tests: the marketing GIFs come from the `showcase` binary, which only the
@@ -60,14 +60,14 @@ tests: the marketing GIFs come from the `showcase` binary, which only the
 
 ## Compile Cost
 
-Test code compiles with its crate. Most of `crates/agentty/src/` (≈150k of ≈230k lines)
-is test code in one lib-test unit that dominates the CI coverage build, and any test
-edit there rebuilds it. Put logic and its tests in the smallest owning crate. Each
-top-level `tests/*.rs` file or `tests/<name>/main.rs` is a separate binary, and a
-library edit rebuilds every binary linking that library; merging ten `ag-store` binaries
-into one more than halved the CPU of rebuilding its tests. Add a module to the crate's
-existing binary, such as `crates/ag-store/tests/contract/main.rs`, instead of a new
-top-level file.
+Test code compiles with its crate. Most of `apps/agentty/src/` (≈150k of ≈230k lines) is
+test code in one lib-test unit that dominates the CI coverage build, and any test edit
+there rebuilds it. Put logic and its tests in the smallest owning crate. Each top-level
+`tests/*.rs` file or `tests/<name>/main.rs` is a separate binary, and a library edit
+rebuilds every binary linking that library; merging ten `ag-store` binaries into one
+more than halved the CPU of rebuilding its tests. Add a module to the crate's existing
+binary, such as `crates/ag-store/tests/contract/main.rs`, instead of a new top-level
+file.
 
 ## Before Adding a Test
 
@@ -88,7 +88,7 @@ top-level file.
   as about ten pure tests.
 - Use the cached fixtures: `Database::in_memory` and `AppRepositories::in_memory` load a
   migrated-schema snapshot at little cost, and `setup_test_git_repo` in
-  `crates/agentty/src/` copies a committed template repository. Keep
+  `apps/agentty/src/` copies a committed template repository. Keep
   `Database::open_in_memory`, which replays every migration (several times slower under
   coverage), for tests of migrations or production construction, and run Git commands
   directly only when Git behavior is the subject.

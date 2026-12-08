@@ -47,7 +47,8 @@ flowchart LR
 ```text
 crates/
 ├── ag-router        # structured chat routing + provider transports
-├── ag-harness       # library + standalone ag-harness-sandbox helper binary
+└── ag-harness       # library + standalone ag-harness-sandbox helper binary
+apps/
 └── ag-harness-cli   # interactive terminal host and unstable stdio protocol server
 clients/
 └── python           # async Python client of that protocol, with client-run tools
@@ -605,7 +606,7 @@ methods and wire types may change in any release.
 - `shutdown` and the end of input cancel runs in flight and wait for their `Completed`
   events before exiting.
 
-`crates/ag-harness-cli/schema/serve_protocol.json` is the generated schema of every
+`apps/ag-harness-cli/schema/serve_protocol.json` is the generated schema of every
 message, printed by `serve --print-schema`; each method's result is a closed object
 named in `x-method-results`, each server request's answer in `x-server-request-results`,
 and a unit test fails when the file is stale.

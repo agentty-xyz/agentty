@@ -197,7 +197,8 @@ fn placeholders_identifiers_and_multiple_backticks_are_ignored() {
     fixture.write(
         "AGENTS.md",
         "# Instructions\n`crates/<name>/src/lib.rs` `crates/example/{module}.rs` \
-         `crates/*/Cargo.toml`\n`crates/ag-store/migrations/NNN_description.sql` \
+         `crates/*/Cargo.toml` \
+         `apps/<name>/src/main.rs`\n`crates/ag-store/migrations/NNN_description.sql` \
          `std::fs::read()` `linux/arm64`\n``docs/not-a-reference.md``\n",
     );
 

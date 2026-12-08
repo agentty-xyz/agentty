@@ -26,7 +26,7 @@ tests = "lint/rule-tests/shared"
 # Instruction sections, named by exact heading text. A section runs to the next heading of the same or a higher level.
 [[instructions]]
 file = "AGENTS.md"
-sections = ["Shared Gates", "Writing Instructions"]
+sections = ["Repository Layout", "Shared Gates", "Writing Instructions"]
 
 [[instructions]]
 file = "crates/AGENTS.md"

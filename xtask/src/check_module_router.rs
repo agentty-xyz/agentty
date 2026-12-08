@@ -8,8 +8,8 @@ use crate::file_system::{FileSystem, RealFileSystem};
 /// Top-level item keywords a router module may contain.
 const ROUTER_ITEMS: [&str; 3] = ["extern", "mod", "use"];
 
-/// Validates module routers under the workspace `crates/` directory and in the
-/// sibling `xtask/` package.
+/// Validates module routers under the workspace `crates/` and `apps/`
+/// directories and in the sibling `xtask/` package.
 ///
 /// # Errors
 /// Returns an error when a source directory or file is unreadable, or when a
@@ -31,6 +31,7 @@ impl ModuleRouterCheck<'_> {
     fn run(&self, crates: &Path) -> Result<(), String> {
         let mut violations = Vec::new();
         let mut members = self.read_dir(crates)?;
+        members.extend(self.read_dir(&crates.with_file_name("apps"))?);
         members.push(crates.with_file_name("xtask"));
         for member in members {
             let sources = member.join("src");

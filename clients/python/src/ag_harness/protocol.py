@@ -1,4 +1,4 @@
-# Generated from `crates/ag-harness-cli/schema/serve_protocol.json`; do not edit. Regenerate with:
+# Generated from `apps/ag-harness-cli/schema/serve_protocol.json`; do not edit. Regenerate with:
 #   AG_HARNESS_SERVE_SCHEMA_UPDATE=1 cargo test --locked -p ag-harness-cli --bin ag-harness serve::protocol::tests::committed
 """One line of the UNSTABLE `ag-harness serve` JSON-RPC 2.0 protocol: a client request or answer, or a server response, error response, `run/event` notification, or `approval/decide` or `tool/call` request. The protocol may change in any release."""
 

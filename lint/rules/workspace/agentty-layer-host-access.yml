@@ -4,19 +4,19 @@ severity: error
 message: Agentty app, domain, runtime, presentation, and UI code must not touch the host directly.
 note: |
   Route filesystem, process, wall-clock, and blocking-sleep access through an injected
-  `infra` trait (see `crates/agentty/src/infra/`) so orchestration stays deterministic
+  `infra` trait (see `apps/agentty/src/infra/`) so orchestration stays deterministic
   under test.
 files:
-  - crates/agentty/src/app/**/*.rs
-  - crates/agentty/src/app.rs
-  - crates/agentty/src/domain/**/*.rs
-  - crates/agentty/src/domain.rs
-  - crates/agentty/src/presentation/**/*.rs
-  - crates/agentty/src/presentation.rs
-  - crates/agentty/src/runtime/**/*.rs
-  - crates/agentty/src/runtime.rs
-  - crates/agentty/src/ui/**/*.rs
-  - crates/agentty/src/ui.rs
+  - apps/agentty/src/app/**/*.rs
+  - apps/agentty/src/app.rs
+  - apps/agentty/src/domain/**/*.rs
+  - apps/agentty/src/domain.rs
+  - apps/agentty/src/presentation/**/*.rs
+  - apps/agentty/src/presentation.rs
+  - apps/agentty/src/runtime/**/*.rs
+  - apps/agentty/src/runtime.rs
+  - apps/agentty/src/ui/**/*.rs
+  - apps/agentty/src/ui.rs
 ignores:
   - "**/*_test.rs"
   - "**/*_test/**"

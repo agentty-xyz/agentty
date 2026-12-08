@@ -117,11 +117,11 @@ stays fixed for captures.
 Published feature GIFs carry a `.{name}.hash` sidecar of their captured frames and
 recording settings, and `TESTTY_GIF_MODE=check` fails when the UI moves without a
 refreshed GIF. The hand-scripted marketing recordings (`demo`, `sessions`, and
-`tab_tour`) carry the same hash: one script in `crates/agentty/tests/support/` drives
-both their VHS tape and a PTY proof, and the e2e suite fails a stale recording with the
+`tab_tour`) carry the same hash: one script in `apps/agentty/tests/support/` drives both
+their VHS tape and a PTY proof, and the e2e suite fails a stale recording with the
 `AGENTTY_MARKETING_ASSETS` command that re-records it and writes its sidecar.
 
-Follow `crates/agentty/tests/e2e/AGENTS.md` for PTY scenarios and
+Follow `apps/agentty/tests/e2e/AGENTS.md` for PTY scenarios and
 `skills/refresh-feature-recordings/SKILL.md` for published recordings.
 
 ## Headless worker boundaries

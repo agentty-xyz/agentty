@@ -208,8 +208,8 @@ weights first. The homepage feature card in `index.html` is hardcoded and curate
 separately. To add a feature:
 
 1. Add an E2E test with the `FeatureTest` builder and `.zola(...)` in
-   `crates/agentty/tests/e2e/`, following `skills/write-feature-tests/SKILL.md`. Its
-   first run writes `content/features/<name>.md` with this front matter:
+   `apps/agentty/tests/e2e/`, following `skills/write-feature-tests/SKILL.md`. Its first
+   run writes `content/features/<name>.md` with this front matter:
    ```toml
    +++
    title = "Feature title"

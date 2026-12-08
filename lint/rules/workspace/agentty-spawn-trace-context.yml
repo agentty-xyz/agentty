@@ -10,12 +10,12 @@ note: |
   Collect `spawn_traced` handles instead of a `JoinSet`. Add a traced blocking helper to
   `spawn.rs` when blocking work first needs the caller's trace.
 files:
-  - crates/agentty/src/app/**/*.rs
-  - crates/agentty/src/app.rs
-  - crates/agentty/src/runtime/**/*.rs
-  - crates/agentty/src/runtime.rs
+  - apps/agentty/src/app/**/*.rs
+  - apps/agentty/src/app.rs
+  - apps/agentty/src/runtime/**/*.rs
+  - apps/agentty/src/runtime.rs
 ignores:
-  - crates/agentty/src/app/spawn.rs
+  - apps/agentty/src/app/spawn.rs
   - "**/*_test.rs"
   - "**/*_test/**"
 rule:

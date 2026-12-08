@@ -282,14 +282,14 @@ fn test_wrap_verbatim_spans_handles_wide_characters() {
 #[test]
 fn test_render_markdown_highlights_file_lookups_in_user_prompt_block() {
     // Arrange
-    let input = " › check @crates/agentty/src/ui/markdown.rs";
+    let input = " › check @apps/agentty/src/ui/markdown.rs";
 
     // Act
     let lines = render_markdown(input, 80);
 
     // Assert
     assert!(lines[1].spans.iter().any(|span| {
-        span.content.as_ref() == "@crates/agentty/src/ui/markdown.rs"
+        span.content.as_ref() == "@apps/agentty/src/ui/markdown.rs"
             && span.style == user_prompt_lookup_style()
     }));
 }

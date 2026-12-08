@@ -4,7 +4,7 @@ description = "Reference for what an execution graph node receives in its prompt
 weight = 9
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-session/src/session_document.rs", "crates/agentty/src/app/session/workflow/session_document.rs"]
+api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-session/src/session_document.rs", "apps/agentty/src/app/session/workflow/session_document.rs"]
 +++
 
 This page is the field-level reference for a graph node's inputs and outputs. The
@@ -53,7 +53,7 @@ is `{version, author, kind, text}`: `author` is
 `{"kind": "main_chat"}`, and `kind` is `note` or `replace`. Only `text` is the author's,
 escaped. The section ends by inviting up to 5<!--=SESSION_DOCUMENT_NOTES_PER_RESPONSE-->
 notes of at most 2048<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES--> bytes. From
-`crates/agentty/src/app/session/workflow/session_document_test.rs`, text shortened:
+`apps/agentty/src/app/session/workflow/session_document_test.rs`, text shortened:
 
 ```json
 {"version":1,"author":{"kind":"graph_node","execution_id":"attempt-1","graph_id":"graph","node_id":"plan"},"kind":"note","text":"Done."}

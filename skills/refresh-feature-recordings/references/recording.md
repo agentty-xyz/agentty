@@ -88,7 +88,7 @@ Three hand-scripted recordings are not `FeatureTest` scenarios and have no hash 
 | `sessions` | `docs/site/static/features/sessions.gif` |
 | `tab_tour` | `docs/site/static/features/tab_tour.gif` |
 
-They come from the `showcase` target in `crates/agentty/tests/showcase/`, a plain binary
+They come from the `showcase` target in `apps/agentty/tests/showcase/`, a plain binary
 without the test harness, so no test run records them. Name one or more assets in
 `AGENTTY_MARKETING_ASSETS` to re-record them in order:
 

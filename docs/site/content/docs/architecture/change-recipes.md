@@ -14,11 +14,10 @@ comments identify the exact files.
 
 1. Keep frontend-neutral request/result models and programmatic operations in
    `ag-session`.
-1. Update Agentty orchestration in `crates/agentty/src/app/session/` and adapt it
-   through `crates/agentty/src/app/session_api.rs`.
+1. Update Agentty orchestration in `apps/agentty/src/app/session/` and adapt it through
+   `apps/agentty/src/app/session_api.rs`.
 1. Route background-callable operations through the bounded actor in
-   `crates/agentty/src/app/session_runtime.rs`; do not share `App` behind an async
-   mutex.
+   `apps/agentty/src/app/session_runtime.rs`; do not share `App` behind an async mutex.
 1. Keep persistence in `ag-store` domain modules and Git operations behind `GitClient`.
 1. Preserve the session-branch invariant: an unpublished branch holds one evolving
    commit, created by the first file-changing turn and amended by later ones; a
@@ -91,17 +90,17 @@ and dispatch through the public API.
 
 ## Add a Keybinding or Mode Interaction
 
-1. For text editing, add the semantic command in `crates/agentty/src/domain/input.rs`
-   and map terminal keys once in `crates/agentty/src/runtime/mode/input_key.rs`.
+1. For text editing, add the semantic command in `apps/agentty/src/domain/input.rs` and
+   map terminal keys once in `apps/agentty/src/runtime/mode/input_key.rs`.
 1. Let context-specific input modes intercept only their own actions before falling back
    to the shared mapping.
 1. Change prompt composer state in the pure reducer of
-   `crates/agentty/src/runtime/mode/prompt.rs` and request app work as an effect, so
-   unit tests need no `App`.
-1. Update other handlers in `crates/agentty/src/runtime/mode/`, or the cross-mode
-   overlay dispatch in `crates/agentty/src/runtime/key_handler.rs`.
-1. Extend `crates/agentty/src/presentation/app_mode.rs` for a new mode and
-   `crates/agentty/src/presentation/help_action.rs` for help content.
+   `apps/agentty/src/runtime/mode/prompt.rs` and request app work as an effect, so unit
+   tests need no `App`.
+1. Update other handlers in `apps/agentty/src/runtime/mode/`, or the cross-mode overlay
+   dispatch in `apps/agentty/src/runtime/key_handler.rs`.
+1. Extend `apps/agentty/src/presentation/app_mode.rs` for a new mode and
+   `apps/agentty/src/presentation/help_action.rs` for help content.
 1. Update `docs/site/content/docs/usage/keybindings.md`.
 
 ## Add or Change Database Schema
@@ -113,9 +112,8 @@ and dispatch through the public API.
 
 ## Change What a Platform's Sync Receives
 
-1. Build every value a Sync request sends in
-   `crates/agentty/src/domain/platform_sync.rs` and check it again in
-   `crates/agentty/src/infra/platform.rs` before sending.
+1. Build every value a Sync request sends in `apps/agentty/src/domain/platform_sync.rs`
+   and check it again in `apps/agentty/src/infra/platform.rs` before sending.
 1. Keep answer text in session transient output only, never in a transcript or prompt.
    The one exception is the held task's milestone, which reaches session turns only
    through `TurnRequest::task_milestone`, fenced and escaped by
@@ -125,11 +123,11 @@ and dispatch through the public API.
 
 ## Add a New UI Page or Component
 
-1. Add the page in `crates/agentty/src/ui/page/` or component in
-   `crates/agentty/src/ui/component/`, and wire pages into
-   `crates/agentty/src/ui/router.rs`.
-1. For a new `AppMode`, extend `crates/agentty/src/presentation/app_mode.rs` and add a
-   key handler in `crates/agentty/src/runtime/mode/`.
+1. Add the page in `apps/agentty/src/ui/page/` or component in
+   `apps/agentty/src/ui/component/`, and wire pages into
+   `apps/agentty/src/ui/router.rs`.
+1. For a new `AppMode`, extend `apps/agentty/src/presentation/app_mode.rs` and add a key
+   handler in `apps/agentty/src/runtime/mode/`.
 
 ## Change run execution
 

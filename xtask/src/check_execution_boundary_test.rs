@@ -293,6 +293,9 @@ fn real_workspace_collects_sorted_production_sources() {
     fs::create_dir_all(source_root.join("test_support")).expect("test support");
     fs::create_dir_all(crates.join("docs-only")).expect("crate without sources");
     fs::write(crates.join("README.md"), "Workspace crates").expect("non-crate entry");
+    let app_root = directory.path().join("apps/tool/src");
+    fs::create_dir_all(&app_root).expect("app sources");
+    fs::write(app_root.join("main.rs"), "fn main() {}").expect("app root");
     fs::write(source_root.join("lib.rs"), "mod app;").expect("crate root");
     fs::write(source_root.join("app/state.rs"), "struct State;").expect("nested source");
     fs::write(source_root.join("app_test.rs"), "AgentChannel").expect("test source");
@@ -311,6 +314,11 @@ fn real_workspace_collects_sorted_production_sources() {
         Ok(vec![
             source("example", "example/src/app/state.rs", "struct State;"),
             source("example", "example/src/lib.rs", "mod app;"),
+            SourceFile {
+                crate_name: "tool".to_string(),
+                path: app_root.join("main.rs"),
+                text: "fn main() {}".to_string(),
+            },
         ])
     );
 }
@@ -322,6 +330,7 @@ fn real_workspace_reports_unreadable_sources() {
     let crates = directory.path().join("crates");
     let source_root = crates.join("example/src");
     fs::create_dir_all(&source_root).expect("source root");
+    fs::create_dir_all(directory.path().join("apps")).expect("apps directory");
     fs::write(source_root.join("lib.rs"), [0xff, 0xfe]).expect("invalid UTF-8 source");
     let workspace = RealWorkspace {
         cargo: OsString::from("cargo"),
