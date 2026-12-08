@@ -51,7 +51,7 @@ impl TaskAgentRole {
     /// retain the host permission ceiling unchanged.
     pub fn permission_mode(self, session_permission_mode: PermissionMode) -> PermissionMode {
         match self {
-            Self::Planner => PermissionMode::ReadOnly,
+            Self::Planner => session_permission_mode.intersect(PermissionMode::ReadOnly),
             Self::Implementer => session_permission_mode,
         }
     }

@@ -359,3 +359,32 @@ fn test_parse_agent_definition_truncates_large_prompt_at_utf8_boundary() {
             .is_char_boundary(agent_profile.prompt.len())
     );
 }
+
+#[test]
+fn a_definition_never_widens_the_session_mode_for_every_session_mode() {
+    // Arrange
+    let modes = [
+        crate::PermissionMode::AutoEdit,
+        crate::PermissionMode::ReadOnly,
+        crate::PermissionMode::ReadOnlyOffline,
+    ];
+    let mut read_only = crate::AgentDefinition::bundled("planner").expect("bundled planner");
+    read_only.read_only = true;
+    let mut writable = crate::AgentDefinition::bundled("implementer").expect("bundled implementer");
+    writable.read_only = false;
+
+    // Act
+    let read_only_modes = modes.map(|mode| read_only.permission_mode(mode));
+    let writable_modes = modes.map(|mode| writable.permission_mode(mode));
+
+    // Assert
+    assert_eq!(
+        read_only_modes,
+        [
+            crate::PermissionMode::ReadOnly,
+            crate::PermissionMode::ReadOnly,
+            crate::PermissionMode::ReadOnlyOffline
+        ]
+    );
+    assert_eq!(writable_modes, modes);
+}

@@ -55,6 +55,31 @@ impl PermissionMode {
         self == Self::ReadOnlyOffline
     }
 
+    /// Returns the mode that allows only what both `self` and `other` allow.
+    ///
+    /// The modes form a chain from least to most restrictive: `AutoEdit`,
+    /// `ReadOnly`, `ReadOnlyOffline`. Each restricts everything the one before
+    /// it does, so the intersection is the more restrictive of the two and
+    /// never wider than either.
+    #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        if self.restriction_rank() >= other.restriction_rank() {
+            self
+        } else {
+            other
+        }
+    }
+
+    /// Returns the position of this mode in the chain of restrictions, where a
+    /// higher rank allows less.
+    fn restriction_rank(self) -> u8 {
+        match self {
+            Self::AutoEdit => 0,
+            Self::ReadOnly => 1,
+            Self::ReadOnlyOffline => 2,
+        }
+    }
+
     /// Returns the mode a protocol repair of a turn in this mode runs in: a
     /// repair never edits, and the repair of an offline turn stays offline.
     #[must_use]

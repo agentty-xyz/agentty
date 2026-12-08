@@ -3986,11 +3986,15 @@ fn an_agent_definition_never_widens_the_permissions_a_case_runs_with() {
     let mode = |name| named(&all, name).expect("case").permission_mode;
 
     // Act, Assert
-    for session_mode in [PermissionMode::AutoEdit, PermissionMode::ReadOnly] {
-        assert_eq!(
-            planner.permission_mode(session_mode),
-            PermissionMode::ReadOnly
-        );
+    for (session_mode, planner_mode) in [
+        (PermissionMode::AutoEdit, PermissionMode::ReadOnly),
+        (PermissionMode::ReadOnly, PermissionMode::ReadOnly),
+        (
+            PermissionMode::ReadOnlyOffline,
+            PermissionMode::ReadOnlyOffline,
+        ),
+    ] {
+        assert_eq!(planner.permission_mode(session_mode), planner_mode);
         assert_eq!(implementer.permission_mode(session_mode), session_mode);
     }
     assert!(planner.read_only);

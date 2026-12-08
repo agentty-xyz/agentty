@@ -32,11 +32,13 @@ impl AgentDefinition {
             .find(|agent| agent.id == id)
     }
 
-    /// Intersects the definition's restriction with the host permission mode.
+    /// Intersects the definition's restriction with the host permission mode,
+    /// so the result is never wider than `session_mode`: a read-only
+    /// definition keeps an offline session offline.
     #[must_use]
     pub fn permission_mode(&self, session_mode: PermissionMode) -> PermissionMode {
         if self.read_only {
-            PermissionMode::ReadOnly
+            session_mode.intersect(PermissionMode::ReadOnly)
         } else {
             session_mode
         }

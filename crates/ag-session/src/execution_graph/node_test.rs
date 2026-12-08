@@ -8,6 +8,13 @@ use crate::{
     GraphPostProcessing, GraphWorkspaceAccess, PermissionMode,
 };
 
+/// Every session mode, including the one no selector offers.
+const ALL_PERMISSION_MODES: [PermissionMode; 3] = [
+    PermissionMode::AutoEdit,
+    PermissionMode::ReadOnly,
+    PermissionMode::ReadOnlyOffline,
+];
+
 #[test]
 fn profiles_reject_incompatible_paths_effects_and_blank_identities() {
     // Arrange
@@ -94,12 +101,12 @@ fn profiles_preserve_permission_ceilings_for_every_session_mode() {
         GraphWorkspaceAccess::ExclusiveWrite,
     ] {
         for read_only in [false, true] {
-            for session_mode in PermissionMode::ALL {
+            for session_mode in ALL_PERMISSION_MODES {
                 let mut node = reader("node");
                 node.execution.workspace_access = access;
                 node.definition.read_only = read_only;
                 let expected = if read_only || access != GraphWorkspaceAccess::ExclusiveWrite {
-                    PermissionMode::ReadOnly
+                    session_mode.intersect(PermissionMode::ReadOnly)
                 } else {
                     session_mode
                 };
