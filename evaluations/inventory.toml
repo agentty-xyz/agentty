@@ -4,7 +4,12 @@ kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
 sha256 = "d48592718d0d8ded0fdb8de01e04b38661bc6cbc64b87f88ec1b18eb45065827"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
+    "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
+    "guide-root-a-branch-only-behind-main-is-left-alone",
+    "guide-root-model-work-goes-through-the-worker-runtime-and-harness",
+]
 
 [[instruction]]
 id = "guide-clients-python"
@@ -12,7 +17,7 @@ kind = "guide"
 source = "clients/python/AGENTS.md"
 owner = "clients"
 sha256 = "d1ee1231ba31aefcad9de0fe961ae3f790f714beeacc7d26b30d5f7ff26e6752"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-clients-python-generated-protocol-types-are-regenerated-not-edited"]
 
 [[instruction]]
 id = "guide-crates-ag-agent"
@@ -20,7 +25,7 @@ kind = "guide"
 source = "crates/ag-agent/AGENTS.md"
 owner = "ag-agent"
 sha256 = "700dafc7cc62646adf8fbb128bd8141b45093b3ea15a4494b22682d16a5464ec"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-agent-only-the-runtime-composes-adapters"]
 
 [[instruction]]
 id = "agent_profile_prompt"
@@ -142,7 +147,7 @@ kind = "guide"
 source = "crates/ag-clipboard/AGENTS.md"
 owner = "ag-clipboard"
 sha256 = "6dea24fe94c997a994a6f03f3154124ee54f1aa657befd26d585807134421c1b"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-clipboard-writes-need-a-specified-copy-feature"]
 
 [[instruction]]
 id = "guide-crates-ag-contracts"
@@ -150,7 +155,7 @@ kind = "guide"
 source = "crates/ag-contracts/AGENTS.md"
 owner = "ag-contracts"
 sha256 = "144c289e8c804ea96f4eb3e8dd602329cc693a6112a66c9a4fdc69107794c57b"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-contracts-wire-payloads-belong-in-the-protocol-crate"]
 
 [[instruction]]
 id = "guide-crates-ag-evaluation"
@@ -158,7 +163,7 @@ kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
 sha256 = "dd29ff07151764c11b552f6be46c0533c0013067610c59eb215b2487265ca78f"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
 id = "guide-crates-ag-forge"
@@ -166,7 +171,7 @@ kind = "guide"
 source = "crates/ag-forge/AGENTS.md"
 owner = "ag-forge"
 sha256 = "5699ad04fdc9cef5d68a18f68d7a6cce47cbd654250bec2a585505f7862b0781"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-forge-every-cli-command-names-its-repository-and-host"]
 
 [[instruction]]
 id = "guide-crates-ag-git"
@@ -174,7 +179,7 @@ kind = "guide"
 source = "crates/ag-git/AGENTS.md"
 owner = "ag-git"
 sha256 = "75641d60ed39ca8f4b796813ed9e764c8f93538722008431481182fd3aac034f"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-git-workflow-policy-stays-in-the-callers"]
 
 [[instruction]]
 id = "guide-crates-ag-harness-cli"
@@ -182,7 +187,7 @@ kind = "guide"
 source = "crates/ag-harness-cli/AGENTS.md"
 owner = "ag-harness-cli"
 sha256 = "a8c2c780a48d7e7701e07c917adf0cf13eb16f1d1124c743be2b0dd1b07b8089"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-harness-cli-writes-stay-an-explicit-opt-in"]
 
 [[instruction]]
 id = "guide-crates-ag-harness"
@@ -190,7 +195,7 @@ kind = "guide"
 source = "crates/ag-harness/AGENTS.md"
 owner = "ag-harness"
 sha256 = "d0088da05640cf5c1d65fba07a6431c2582cecd19bfaf0866bcd5a0a80f85489"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-harness-tools-are-denied-until-a-trusted-git-is-given"]
 
 [[instruction]]
 id = "harness-builtin-tools"
@@ -470,7 +475,7 @@ kind = "guide"
 source = "crates/ag-noise/AGENTS.md"
 owner = "ag-noise"
 sha256 = "88fab5608b1fd01f97d6cdef7ebfaa4d94671a3f59fde36de834bc53cee4f2bf"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-noise-the-cipher-suite-stays-within-webcrypto"]
 
 [[instruction]]
 id = "guide-crates-ag-protocol"
@@ -478,7 +483,7 @@ kind = "guide"
 source = "crates/ag-protocol/AGENTS.md"
 owner = "ag-protocol"
 sha256 = "d687795bbe68a5a3e5777c4df9d25d72378d26ee0fb9110b9f9bf62c6d2a30cc"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-protocol-schema-and-parser-share-one-request-profile"]
 
 [[instruction]]
 id = "protocol_instruction_focused_review_usage"
@@ -628,7 +633,7 @@ kind = "guide"
 source = "crates/ag-relay/AGENTS.md"
 owner = "ag-relay"
 sha256 = "08568496c1918ead5b92b7c442e66bdbcf5904981f1d40866791da45a76b9ba4"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-relay-admission-is-the-embedders-policy-not-relay-state"]
 
 [[instruction]]
 id = "guide-crates-ag-release"
@@ -636,7 +641,10 @@ kind = "guide"
 source = "crates/ag-release/AGENTS.md"
 owner = "ag-release"
 sha256 = "4c4af1e0bbe15e9bc43ae0f381d57276f69b4ebed25d985b9ca2f2097bce8077"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
+    "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
+]
 
 [[instruction]]
 id = "guide-crates-ag-remote"
@@ -644,7 +652,10 @@ kind = "guide"
 source = "crates/ag-remote/AGENTS.md"
 owner = "ag-remote"
 sha256 = "9aed429f812dda02bcf72b3e2fc54ad2d4f913c4da725a62e6c16890340a4036"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
+    "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",
+]
 
 [[instruction]]
 id = "anthropic_output_tool_description"
@@ -728,7 +739,7 @@ kind = "guide"
 source = "crates/ag-runtime/AGENTS.md"
 owner = "ag-runtime"
 sha256 = "ed0e9ec01c201e7cc562fc0c08bb5e229eeef0e05c22fc2bb5dc477eba2eb39d"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-runtime-provider-transports-are-never-returned"]
 
 [[instruction]]
 id = "guide-crates-ag-session"
@@ -736,7 +747,7 @@ kind = "guide"
 source = "crates/ag-session/AGENTS.md"
 owner = "ag-session"
 sha256 = "3f04f66a058d5bdadf12359109882a50657f793f4ee10ac19043f14a0d350a14"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-session-one-lifecycle-graph-owns-the-transitions"]
 
 [[instruction]]
 id = "agent-implementer"
@@ -775,7 +786,10 @@ kind = "guide"
 source = "crates/ag-store/AGENTS.md"
 owner = "ag-store"
 sha256 = "965a4983a42aae53b0a39d1180389152f2100a5a896df6e960765eebf08e318c"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-crates-ag-store-write-transactions-start-with-begin-write",
+    "guide-crates-ag-store-boolean-columns-carry-the-schema-contract-check",
+]
 
 [[instruction]]
 id = "guide-crates-ag-tui-text"
@@ -783,7 +797,7 @@ kind = "guide"
 source = "crates/ag-tui-text/AGENTS.md"
 owner = "ag-tui-text"
 sha256 = "e55c7ea21ca20e2f8510b320ec4919a484c26bab21d85fdf0a76e520aebbbe74"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-tui-text-styling-changes-bump-the-cache-version"]
 
 [[instruction]]
 id = "guide-crates-ag-worker"
@@ -791,7 +805,7 @@ kind = "guide"
 source = "crates/ag-worker/AGENTS.md"
 owner = "ag-worker"
 sha256 = "ed2cf064b563866e55e844405a8a02e48f48d03bab4efbc90ac13258c0c8e7ef"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-worker-heartbeat-timing-comes-from-an-injected-clock"]
 
 [[instruction]]
 id = "guide-crates-ag-xtask"
@@ -799,7 +813,7 @@ kind = "guide"
 source = "crates/ag-xtask/AGENTS.md"
 owner = "ag-xtask"
 sha256 = "e935a585e95e78f66b8d6de040c55598a89395d43a525f7104398ccf9b0786ee"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-ag-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status"]
 
 [[instruction]]
 id = "guide-crates"
@@ -807,7 +821,10 @@ kind = "guide"
 source = "crates/AGENTS.md"
 owner = "crates"
 sha256 = "57d1e78782db5f319a3c108e044e8da597672afbd62dfbf4ba67836c4f6e86d5"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-crates-a-std-mutex-is-the-default-for-short-synchronous-sections",
+    "guide-crates-test-level-comes-from-the-test-pyramid-skill",
+]
 
 [[instruction]]
 id = "guide-crates-agentty"
@@ -815,7 +832,7 @@ kind = "guide"
 source = "crates/agentty/AGENTS.md"
 owner = "agentty"
 sha256 = "3303d7179d064bd06f36d33aa132e6c63718cd43aaeb96847ef93dcb9bae6de6"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-reusable-repositories-and-migrations-belong-in-the-store"]
 
 [[instruction]]
 id = "guide-crates-agentty-src"
@@ -823,7 +840,7 @@ kind = "guide"
 source = "crates/agentty/src/AGENTS.md"
 owner = "agentty"
 sha256 = "8747efeb0c00e62fc542392637e91f64957148f7355358fdfcaa82641ebdac2a"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-src-setting-keys-come-from-setting-name"]
 
 [[instruction]]
 id = "guide-crates-agentty-src-app"
@@ -831,7 +848,7 @@ kind = "guide"
 source = "crates/agentty/src/app/AGENTS.md"
 owner = "agentty"
 sha256 = "f45f3ee5be176e75095d5f074ba34f38b0867564802c9447a938fbf6f9c27101"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-app-background-work-emits-events-to-the-foreground-reducer"]
 
 [[instruction]]
 id = "auto_commit_assist_prompt"
@@ -1127,7 +1144,7 @@ kind = "guide"
 source = "crates/agentty/src/domain/AGENTS.md"
 owner = "agentty"
 sha256 = "75ce6417dd7c6c4dc5596e12fa6f015abf66ac649cdea845969eb400f92a53ed"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-domain-selection-models-are-reused-from-the-session-crate"]
 
 [[instruction]]
 id = "guide-crates-agentty-src-infra"
@@ -1135,7 +1152,7 @@ kind = "guide"
 source = "crates/agentty/src/infra/AGENTS.md"
 owner = "agentty"
 sha256 = "19157d0706d6df6464a7b66efcb3a1b87a16150c073c4cd336f579104ac147b4"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-infra-external-access-sits-behind-an-injectable-trait"]
 
 [[instruction]]
 id = "guide-crates-agentty-src-runtime"
@@ -1143,7 +1160,7 @@ kind = "guide"
 source = "crates/agentty/src/runtime/AGENTS.md"
 owner = "agentty"
 sha256 = "284c574798187158078479bdf2467846a03213aa2a1089a37175547e4abff663"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-runtime-key-changes-keep-the-keybindings-page-aligned"]
 
 [[instruction]]
 id = "guide-crates-agentty-src-ui"
@@ -1151,7 +1168,7 @@ kind = "guide"
 source = "crates/agentty/src/ui/AGENTS.md"
 owner = "agentty"
 sha256 = "3aa21a5c81ca7241575841f73d11e8b30688f4504bb8d0f6c3569cbd2dede7e0"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-ui-shared-widgets-live-in-component-and-implement-it"]
 
 [[instruction]]
 id = "guide-crates-agentty-tests-e2e"
@@ -1159,7 +1176,7 @@ kind = "guide"
 source = "crates/agentty/tests/e2e/AGENTS.md"
 owner = "agentty"
 sha256 = "e290c9461686c88f8ea0601d92bcfe7d37e7d3d58a72194cb3e2f8d91ef4ce60"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-agentty-e2e-visible-scenarios-are-built-with-feature-test"]
 
 [[instruction]]
 id = "guide-crates-testty"
@@ -1167,7 +1184,7 @@ kind = "guide"
 source = "crates/testty/AGENTS.md"
 owner = "testty"
 sha256 = "00536d29cdb3cc9759028391fd194d0a2e6eb8a35006135f6dfb197712382e12"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-crates-testty-a-public-api-break-needs-a-major-version"]
 
 [[instruction]]
 id = "guide-docs-site"
@@ -1175,7 +1192,10 @@ kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
 sha256 = "a5f6e5541a2442e9b9a024d4dfdf4b151f73f5e2239ca666f697003972e37820"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
+    "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",
+]
 
 [[instruction]]
 id = "guide-docs-site-content-docs"
@@ -1183,7 +1203,10 @@ kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
 sha256 = "cae353937513ae1ea5b5cbd65210a4bd2846be7f2eea0535d2975710add97042"
-pending = "cases for the contributor guides are not written yet"
+cases = [
+    "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
+    "guide-docs-site-content-internal-links-use-checked-zola-targets",
+]
 
 [[instruction]]
 id = "guide-skills"
@@ -1191,7 +1214,7 @@ kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
 sha256 = "127dad543f7d8b543c8df572fb715dbb1e8a3b3c3825c03df920941e1fb1ad40"
-pending = "cases for the contributor guides are not written yet"
+cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
 id = "skill-bump-version"

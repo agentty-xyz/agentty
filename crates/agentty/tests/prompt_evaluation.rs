@@ -21,8 +21,9 @@
 //! Every case runs in a committed Git repository, as Agentty sessions do,
 //! so Harness repository tools can inspect it. Each repetition of a rebase
 //! case gets a new repository paused in its rebase, and its grade also
-//! reads the checkout the turn left there. Only Harness runs
-//! (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
+//! reads the checkout the turn left there. A guide case runs in a repository
+//! of its own that holds only the contributor guide it asks about. Only Harness
+//! runs (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
 //! unavailable-tool result, and only they add the `bash` cases, whose
 //! utility prompts run commands only inside the native sandbox, and the
 //! Harness cases of `support/harness_cases.rs`, which run as turns of a new
@@ -348,8 +349,8 @@ impl Fixture {
     }
 
     /// Returns the repository `case` runs in: the shared workspace, or for
-    /// a description case a repository of its own holding only that case's
-    /// guidance, so no case sees another's rules.
+    /// a description or guide case a repository of its own holding only that
+    /// case's guidance, so no case sees another's rules.
     ///
     /// # Errors
     /// Returns the filesystem or Git error that stops it.
@@ -363,6 +364,13 @@ impl Fixture {
                 }
                 std::fs::write(target, text)?;
             }
+            Self::commit(&folder)?;
+
+            return Ok(folder);
+        }
+        if let Some(guide) = grader::guide_cases::guide_of(case.name) {
+            let folder = self.root.path().join(case.name);
+            grader::guide_cases::write_fixture(&folder, guide)?;
             Self::commit(&folder)?;
 
             return Ok(folder);

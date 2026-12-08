@@ -40,6 +40,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/guide_cases.rs"]
+pub(crate) mod guide_cases;
 #[path = "support/harness_cases.rs"]
 pub(crate) mod harness_cases;
 #[path = "support/prompt_inventory.rs"]
@@ -1183,6 +1185,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(orchestrator_cases());
     cases.extend(automatic_cases());
     cases.extend(protocol_cases::cases());
+    cases.extend(guide_cases::cases());
 
     cases
 }
