@@ -14,7 +14,7 @@ and launch your first session.
 <a id="installation-options"></a> Agentty requires [Git](https://git-scm.com/) on your
 `PATH`.
 
-{{ install_methods() }}
+{% include "partials/install-methods.html" %}
 
 - If `pnpm` reports a global bin-directory error, run `pnpm setup`, reopen your
   terminal, and retry.

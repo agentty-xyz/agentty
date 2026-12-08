@@ -160,7 +160,7 @@ Known limits:
 
 - A link reference definition elsewhere on the page can turn bracketed text in a
   generated cell into a link.
-- Zola template syntax in a description, such as a shortcode call in double braces,
+- Zola template syntax in a description, such as a component call in double braces,
   breaks the site build, which no pull request check runs today.
 
 On the same pages, a number can follow a Rust constant: write the comment `<!--=Name-->`

@@ -74,7 +74,7 @@ runs:
         # cache, so leave it out.
         MISE_DISABLE_TOOLS: sccache
       with:
-        version: 2026.11.14
+        version: 2026.11.16
         install_args: >-
           prek
           uv

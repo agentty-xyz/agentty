@@ -55,13 +55,13 @@
                                    {% if nav_path == "/" %}aria-current="page"{% endif %}>home</a>
                                 <a class="site-nav-link"
                                    href="{{ features_section.permalink }}"
-                                   {% if nav_path is starting_with("/features/") %}aria-current="page"{% endif %}>features</a>
+                                   {% if nav_path is starting_with(pat="/features/") %}aria-current="page"{% endif %}>features</a>
                                 <a class="site-nav-link"
                                    href="{{ docs_section.permalink }}"
-                                   {% if nav_path is starting_with("/docs/") %}aria-current="page"{% endif %}>docs</a>
+                                   {% if nav_path is starting_with(pat="/docs/") %}aria-current="page"{% endif %}>docs</a>
                                 <a class="site-nav-link"
                                    href="{{ blog_section.permalink }}"
-                                   {% if nav_path is starting_with("/blog/") %}aria-current="page"{% endif %}>blog</a>
+                                   {% if nav_path is starting_with(pat="/blog/") %}aria-current="page"{% endif %}>blog</a>
                             {% endblock nav_links %}
                         </div>
                     </div>

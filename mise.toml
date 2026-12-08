@@ -16,10 +16,10 @@ minimum_release_age = "7d"
 
 [tools]
 # Check runner and the hooks' JavaScript runtime.
-prek = "0.4.14"
+prek = "0.5.12"
 uv = "0.13.10"
 bun = "1.4.5"
-ast-grep = "0.51.1"
+ast-grep = "0.51.3"
 
 # Rust tooling. A release supports a range of rustdoc JSON formats, so bump
 # `cargo-semver-checks` and `cargo-public-api` together with the pinned nightly.
@@ -34,5 +34,5 @@ ast-grep = "0.51.1"
 "cargo:cargo-public-api" = "0.52.0"
 
 # Documentation site and shared build cache.
-zola = "0.22.1"
+zola = "0.23.6"
 sccache = "0.20.1"

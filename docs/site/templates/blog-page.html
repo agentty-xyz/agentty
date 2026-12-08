@@ -1,28 +1,4 @@
 {% extends "base.html" %}
-{% import "macros/navigation.html" as navigation %}
-{# Render the blog sidebar from the section tree so post navigation stays aligned with content files. #}
-{% macro render_blog_nav(section_path, current_permalink, nested=false) %}
-    {% set blog_nav_section = get_section(path=section_path) %}
-    {% if nested %}<h3 class="docs-nav-heading">{{ blog_nav_section.title }}</h3>{% endif %}
-    {% if blog_nav_section.pages | length > 0 %}
-        {% if nested %}
-            <ul class="docs-nav-list docs-nav-list--nested">
-        {% else %}
-            <ul class="docs-nav-list">
-        {% endif %}
-            {% for blog_post in blog_nav_section.pages %}
-                <li>
-                    <a class="docs-nav-link {% if blog_post.permalink == current_permalink %}is-active{% endif %}"
-                       {% if blog_post.permalink == current_permalink %}aria-current="page"{% endif %}
-                       href="{{ blog_post.permalink }}">{{ blog_post.title }}</a>
-                </li>
-            {% endfor %}
-        </ul>
-    {% endif %}
-    {% for subsection_path in blog_nav_section.subsections %}
-        {{ self::render_blog_nav(section_path=subsection_path, current_permalink=current_permalink, nested=true) }}
-    {% endfor %}
-{% endmacro render_blog_nav %}
 {% block main_width_class %}
     site-container-full
 {% endblock main_width_class %}
@@ -36,7 +12,7 @@
             <summary>Blog</summary>
             <div class="docs-nav-disclosure-content">
                 <h2 class="docs-sidebar-title">Blog</h2>
-                {{ self::render_blog_nav(section_path="blog/_index.md", current_permalink=page.permalink) }}
+                {{ <render_blog_nav section_path="blog/_index.md" current_permalink={page.permalink} /> }}
             </div>
         </details>
     </aside>
@@ -59,7 +35,7 @@
             <div class="docs-nav-disclosure-content">
                 <h2 class="docs-sidebar-title">On this page</h2>
                 {% if page.toc and page.toc | length > 0 %}
-                    {{ navigation::render_page_toc(items=page.toc) }}
+                    {{ <render_page_toc items={page.toc} /> }}
                 {% else %}
                     <p class="docs-outline-empty">No headings in this post.</p>
                 {% endif %}
