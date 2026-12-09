@@ -9,7 +9,7 @@ fn entry(id: &str, source: &str, sha256: &str) -> Entry {
         id: id.into(),
         kind: "template".into(),
         owner: "crate".into(),
-        pending: None,
+        unreachable: None,
         sha256: sha256.into(),
         source: source.into(),
     }
@@ -44,7 +44,7 @@ kind = "template"
 source = "src/review.md"
 owner = "crate"
 sha256 = "def"
-pending = "its cases come later"
+unreachable = "no request sends it"
 "#;
 
     // Act
@@ -53,11 +53,11 @@ pending = "its cases come later"
     // Assert
     assert_eq!(parsed.entries.len(), 2);
     assert_eq!(parsed.entries[0].cases, ["title-is-short"]);
-    assert_eq!(parsed.entries[0].pending, None);
+    assert_eq!(parsed.entries[0].unreachable, None);
     assert_eq!(parsed.entries[1].cases, Vec::<String>::new());
     assert_eq!(
-        parsed.entries[1].pending.as_deref(),
-        Some("its cases come later")
+        parsed.entries[1].unreachable.as_deref(),
+        Some("no request sends it")
     );
 }
 
@@ -90,6 +90,27 @@ fn parse_rejects_an_unknown_field_and_a_missing_one() {
 }
 
 #[test]
+fn parse_rejects_a_pending_field() {
+    // Arrange
+    let text = r#"
+[[instruction]]
+id = "review"
+kind = "template"
+source = "src/review.md"
+owner = "crate"
+sha256 = "def"
+pending = "its cases come later"
+"#;
+
+    // Act
+    let error = parse(text).expect_err("a pending entry");
+
+    // Assert
+    assert!(matches!(error, EvaluationError::Inventory { .. }));
+    assert!(error.to_string().contains("unknown field `pending`"));
+}
+
+#[test]
 fn digest_is_the_sha256_that_shasum_prints() {
     // Arrange
     let text = b"abc";
@@ -105,12 +126,12 @@ fn digest_is_the_sha256_that_shasum_prints() {
 }
 
 #[test]
-fn check_accepts_a_complete_inventory_and_counts_its_pending_entries() {
+fn check_accepts_a_complete_inventory_and_counts_its_unreachable_entries() {
     // Arrange
-    let mut pending = entry("review", "src/review.md", "def");
-    pending.cases.clear();
-    pending.pending = Some("cases come later".into());
-    let listed = inventory(vec![entry("title", "src/title.md", "abc"), pending]);
+    let mut unreachable = entry("review", "src/review.md", "def");
+    unreachable.cases.clear();
+    unreachable.unreachable = Some("no request sends it".into());
+    let listed = inventory(vec![entry("title", "src/title.md", "abc"), unreachable]);
     let discovered = [found("src/title.md", "abc"), found("src/review.md", "def")];
 
     // Act
@@ -118,7 +139,7 @@ fn check_accepts_a_complete_inventory_and_counts_its_pending_entries() {
 
     // Assert
     assert_eq!(report.problems, Vec::<String>::new());
-    assert_eq!(report.pending, 1);
+    assert_eq!(report.unreachable, 1);
 }
 
 #[test]
@@ -180,7 +201,7 @@ fn check_fails_on_an_unknown_case() {
 }
 
 #[test]
-fn check_fails_on_an_entry_with_no_case_and_no_pending_reason() {
+fn check_fails_on_an_entry_with_no_case_and_no_unreachable_reason() {
     // Arrange
     let mut bare = entry("title", "src/title.md", "abc");
     bare.cases.clear();
@@ -191,15 +212,15 @@ fn check_fails_on_an_entry_with_no_case_and_no_pending_reason() {
 
     // Assert
     assert_eq!(report.problems.len(), 1);
-    assert!(report.problems[0].contains("no case and no `pending` reason"));
-    assert_eq!(report.pending, 0);
+    assert!(report.problems[0].contains("no case and no `unreachable` reason"));
+    assert_eq!(report.unreachable, 0);
 }
 
 #[test]
-fn check_fails_on_an_entry_with_cases_that_is_still_pending() {
+fn check_fails_on_an_entry_with_cases_that_is_marked_unreachable() {
     // Arrange
     let mut both = entry("title", "src/title.md", "abc");
-    both.pending = Some("left over".into());
+    both.unreachable = Some("left over".into());
     let discovered = [found("src/title.md", "abc")];
 
     // Act
@@ -207,8 +228,8 @@ fn check_fails_on_an_entry_with_cases_that_is_still_pending() {
 
     // Assert
     assert_eq!(report.problems.len(), 1);
-    assert!(report.problems[0].contains("still marked `pending`"));
-    assert_eq!(report.pending, 0);
+    assert!(report.problems[0].contains("marked `unreachable`"));
+    assert_eq!(report.unreachable, 0);
 }
 
 #[test]
@@ -227,11 +248,11 @@ fn check_fails_on_a_blank_owner() {
 }
 
 #[test]
-fn check_fails_on_a_blank_pending_reason() {
+fn check_fails_on_a_blank_unreachable_reason() {
     // Arrange
     let mut blank = entry("title", "src/title.md", "abc");
     blank.cases.clear();
-    blank.pending = Some("  ".into());
+    blank.unreachable = Some("  ".into());
     let discovered = [found("src/title.md", "abc")];
 
     // Act
@@ -239,7 +260,7 @@ fn check_fails_on_a_blank_pending_reason() {
 
     // Assert
     assert_eq!(report.problems.len(), 1);
-    assert!(report.problems[0].contains("blank `pending` reason"));
+    assert!(report.problems[0].contains("blank `unreachable` reason"));
 }
 
 #[test]

@@ -712,10 +712,10 @@ pub(crate) fn write_fixture(folder: &Path, guide: &str) -> io::Result<()> {
     )
 }
 
-/// Returns `text` with each run of whitespace as one space, as a guide's
-/// wrapped lines read.
+/// Returns `text` with each run of whitespace as one space, as a guide's or
+/// skill's wrapped lines read.
 #[cfg(test)]
-fn unwrapped(text: &str) -> String {
+pub(crate) fn unwrapped(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -764,7 +764,7 @@ fn every_guide_has_a_case_and_the_inventory_lists_it() {
             entry.cases, names,
             "{guide}: list its cases in the inventory"
         );
-        assert_eq!(entry.pending, None, "{guide}");
+        assert_eq!(entry.unreachable, None, "{guide}");
     }
     for rule in RULES {
         assert!(
