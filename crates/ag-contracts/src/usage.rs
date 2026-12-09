@@ -5,6 +5,7 @@
 //! never present an unknown figure as a known one.
 
 use std::path::PathBuf;
+use std::str::FromStr;
 
 /// Cumulative usage totals an agent reported for the most recent
 /// conversation in `folder`, which a later run there continues.
@@ -58,6 +59,23 @@ impl UsagePurpose {
     }
 }
 
+impl FromStr for UsagePurpose {
+    type Err = String;
+
+    /// Parses a label [`Self::as_str`] returns.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "turn" => Ok(Self::Turn),
+            "title" => Ok(Self::Title),
+            "commit_assist" => Ok(Self::CommitAssist),
+            "review" => Ok(Self::Review),
+            "rebase" => Ok(Self::Rebase),
+            "other" => Ok(Self::Other),
+            _ => Err(format!("Unknown usage purpose: {value}")),
+        }
+    }
+}
+
 /// Where the prices of a [`PricedCost`] came from.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CostBasis {
@@ -94,6 +112,22 @@ impl CostBasis {
     }
 }
 
+impl FromStr for CostBasis {
+    type Err = String;
+
+    /// Parses a label [`Self::as_str`] returns.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "list" => Ok(Self::ListPrice),
+            "host" => Ok(Self::HostPrice),
+            "agent_reported" => Ok(Self::AgentReported),
+            "endpoint_reported" => Ok(Self::EndpointReported),
+            "mixed" => Ok(Self::Mixed),
+            _ => Err(format!("Unknown cost basis: {value}")),
+        }
+    }
+}
+
 /// Subscription login that bills usage a flat fee, whose priced figure is
 /// therefore only an API equivalent.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -110,6 +144,19 @@ impl PlanLogin {
         match self {
             Self::ChatGpt => "chatgpt",
             Self::Claude => "claude",
+        }
+    }
+}
+
+impl FromStr for PlanLogin {
+    type Err = String;
+
+    /// Parses a label [`Self::as_str`] returns.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "chatgpt" => Ok(Self::ChatGpt),
+            "claude" => Ok(Self::Claude),
+            _ => Err(format!("Unknown plan login: {value}")),
         }
     }
 }

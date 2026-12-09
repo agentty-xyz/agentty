@@ -67,6 +67,52 @@ fn labels_are_stable() {
 }
 
 #[test]
+fn labels_parse_back_to_their_variants() {
+    // Arrange
+    let purposes = [
+        UsagePurpose::Turn,
+        UsagePurpose::Title,
+        UsagePurpose::CommitAssist,
+        UsagePurpose::Review,
+        UsagePurpose::Rebase,
+        UsagePurpose::Other,
+    ];
+    let bases = [
+        CostBasis::ListPrice,
+        CostBasis::HostPrice,
+        CostBasis::AgentReported,
+        CostBasis::EndpointReported,
+        CostBasis::Mixed,
+    ];
+    let logins = [PlanLogin::ChatGpt, PlanLogin::Claude];
+
+    // Act
+    let parsed_purposes = purposes.map(|purpose| purpose.as_str().parse());
+    let parsed_bases = bases.map(|basis| basis.as_str().parse());
+    let parsed_logins = logins.map(|login| login.as_str().parse());
+
+    // Assert
+    assert_eq!(parsed_purposes, purposes.map(Ok));
+    assert_eq!(parsed_bases, bases.map(Ok));
+    assert_eq!(parsed_logins, logins.map(Ok));
+}
+
+#[test]
+fn unknown_labels_are_rejected_with_their_kind() {
+    // Arrange, Act
+    let purpose = "future".parse::<UsagePurpose>();
+    let basis = "future".parse::<CostBasis>();
+    let login = "future".parse::<PlanLogin>();
+    let wrong_case = "Turn".parse::<UsagePurpose>();
+
+    // Assert
+    assert_eq!(purpose, Err("Unknown usage purpose: future".to_string()));
+    assert_eq!(basis, Err("Unknown cost basis: future".to_string()));
+    assert_eq!(login, Err("Unknown plan login: future".to_string()));
+    assert!(wrong_case.is_err());
+}
+
+#[test]
 fn adding_detailed_usage_sums_every_count() {
     // Arrange
     let mut usage = detailed("model", 100, 7);

@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ag_contracts::{OneShotError, TurnUsage, UsagePurpose};
+use ag_contracts::{CostBasis, OneShotError, TurnUsage, UsagePurpose};
 use ag_worker::{RunInfo, RunRepository, RunState};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
@@ -17,8 +17,7 @@ use super::view::visible_review_session_id;
 use super::{App, AppEvent};
 use crate::domain::session::SessionId;
 use crate::domain::session_usage::{
-    ContextNow, LiveUsageKey, LiveUsageRun, SessionUsage, UsageRecord, parse_cost_basis,
-    parse_plan_login, parse_usage_purpose,
+    ContextNow, LiveUsageKey, LiveUsageRun, SessionUsage, UsageRecord,
 };
 use crate::infra::db::{SessionUsageContextRow, SessionUsageRow, UsageRepository};
 use crate::presentation::app_mode::{AppMode, UsagePanel, UsageRestore};
@@ -221,20 +220,26 @@ fn session_usage_from_rows(
     usage
 }
 
-/// Converts one stored usage row.
+/// Converts one stored usage row. A label this build does not know reads as
+/// the neutral value: the label of several logins and unknown login labels
+/// as no login, an unknown cost basis as [`CostBasis::Mixed`], which claims
+/// no specific source, and an unknown purpose as [`UsagePurpose::Other`].
 fn usage_record_from_row(row: SessionUsageRow) -> UsageRecord {
     UsageRecord {
         api_equivalent_login: row
             .api_equivalent_login
             .as_deref()
-            .and_then(parse_plan_login),
+            .and_then(|label| label.parse().ok()),
         api_equivalent_micro_usd: row.api_equivalent_micro_usd.map(stored_count),
         api_equivalent_upper_bound: row.is_api_equivalent_upper_bound,
         cache_read_tokens: row.cache_read_tokens.map(stored_count),
         cache_write_tokens: row.cache_write_tokens.map(stored_count),
         context_peak_tokens: row.context_peak_tokens.map(stored_count),
         context_window_tokens: row.context_window_tokens.map(stored_count),
-        cost_basis: row.cost_basis.as_deref().map(parse_cost_basis),
+        cost_basis: row
+            .cost_basis
+            .as_deref()
+            .map(|label| label.parse().unwrap_or(CostBasis::Mixed)),
         cost_micro_usd: row.cost_micro_usd.map(stored_count),
         cost_upper_bound: row.is_cost_upper_bound,
         detailed_invocation_count: stored_count(row.detailed_invocation_count),
@@ -242,7 +247,7 @@ fn usage_record_from_row(row: SessionUsageRow) -> UsageRecord {
         invocation_count: stored_count(row.invocation_count),
         model: row.model,
         output_tokens: stored_count(row.output_tokens),
-        purpose: parse_usage_purpose(&row.purpose),
+        purpose: row.purpose.parse().unwrap_or(UsagePurpose::Other),
         reasoning_tokens: row.reasoning_tokens.map(stored_count),
         request_count: stored_count(row.request_count),
         unpriced_invocation_count: stored_count(row.unpriced_invocation_count),
