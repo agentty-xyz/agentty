@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "9651ea3d9e27973e070e2fbf2a193300147ecd77bda80195cb55b02270a1df93"
+sha256 = "61784866361ffad1ff4b31b6d2632fe3b370d2c9e90b6f1840ec5a79382ce734"
 cases = [
     "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
