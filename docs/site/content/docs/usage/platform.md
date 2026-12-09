@@ -80,9 +80,9 @@ agentty auth login --force    # sign in again over a saved sign-in
 remote control through the platform's relay, and again to stop it. Before it starts,
 Agentty checks the account and its registration again, so a revoked sign-in signs out
 instead of connecting. The tab then shows the relay state, a pairing link on the
-platform's Sessions page (`/sessions?pair`), a QR code of the link where the terminal
-has room, pairing requests to approve with `y` or deny with `x`, and the paired devices,
-which `d` removes. See
+platform's Sessions page (`/sessions?pair` on the hosted platform), a QR code of the
+link where the terminal has room, pairing requests to approve with `y` or deny with `x`,
+and the paired devices, which `d` removes. See
 [Start Remote Control](@/docs/usage/remote-control.md#usage-remote-control-start) to
 pair a device and [Keybindings](@/docs/usage/keybindings.md#platform) for every key.
 
