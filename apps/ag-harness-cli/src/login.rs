@@ -1,32 +1,11 @@
 //! `ag-harness login chatgpt`: browser sign-in that stores a `ChatGPT` plan
 //! credential for the `chatgpt` provider.
 
-use std::path::PathBuf;
 use std::{env, io};
 
-use ag_harness::provider::{ChatGptSignIn, chatgpt_auth_file_in};
+use ag_harness::provider::{ChatGptSignIn, chatgpt_shared_auth_file};
 
 use crate::CliError;
-
-/// Environment variable naming the data directory `ag-harness` shares with
-/// Agentty, `~/.agentty` by default.
-const AGENTTY_ROOT_ENV: &str = "AGENTTY_ROOT";
-
-/// Returns the `ChatGPT` credential file `ag-harness` signs in to and reads,
-/// shared with Agentty through [`chatgpt_auth_file_in`]: `CHATGPT_AUTH_FILE`,
-/// else `auth/chatgpt.json` under `AGENTTY_ROOT` or `~/.agentty`, or `None`
-/// when none of them is set. Like Agentty, a data-directory variable is used
-/// as given unless it is empty.
-pub(crate) fn chatgpt_auth_file(
-    environment: &mut impl FnMut(&str) -> Result<String, env::VarError>,
-) -> Option<PathBuf> {
-    let set = |value: Result<String, env::VarError>| value.ok().filter(|value| !value.is_empty());
-    let data_dir = set(environment(AGENTTY_ROOT_ENV))
-        .map(PathBuf::from)
-        .or_else(|| set(environment("HOME")).map(|home| PathBuf::from(home).join(".agentty")));
-
-    chatgpt_auth_file_in(environment, data_dir.as_deref())
-}
 
 /// Opens a URL for the user, such as in the default browser.
 pub(crate) trait Browser {
@@ -65,7 +44,8 @@ pub(crate) async fn login(
     output: &mut (impl io::Write + ?Sized),
     port: u16,
 ) -> Result<(), CliError> {
-    let auth_file = chatgpt_auth_file(&mut environment).ok_or(CliError::ChatGptAuthFileLocation)?;
+    let auth_file =
+        chatgpt_shared_auth_file(&mut environment).ok_or(CliError::ChatGptAuthFileLocation)?;
     let sign_in =
         ChatGptSignIn::from_environment_with_auth_file(&mut environment, auth_file).with_port(port);
     let auth_file = sign_in.auth_file().to_path_buf();

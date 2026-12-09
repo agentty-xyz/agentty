@@ -4,7 +4,6 @@
 use std::env;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use ag_harness::provider::{ChatGptCredentials, ChatGptSignInError};
@@ -12,7 +11,7 @@ use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{Browser, chatgpt_auth_file, login};
+use super::{Browser, login};
 use crate::CliError;
 
 /// Browser that answers the sign-in like an approving user: it requests
@@ -257,52 +256,5 @@ async fn login_rejects_an_unreadable_sign_in_and_falls_back_to_a_free_port() {
         unlocated
             .to_string()
             .contains("CHATGPT_AUTH_FILE, AGENTTY_ROOT, or HOME")
-    );
-}
-
-#[test]
-fn chatgpt_auth_file_prefers_the_named_file_then_agentty_root_then_home() {
-    // Arrange
-    let lookup = |values: &'static [(&'static str, &'static str)]| {
-        move |name: &str| {
-            values
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_string())
-                .ok_or(env::VarError::NotPresent)
-        }
-    };
-    let mut named = lookup(&[
-        ("CHATGPT_AUTH_FILE", "/tmp/sign-in.json"),
-        ("AGENTTY_ROOT", "/data/agentty"),
-    ]);
-    let mut root = lookup(&[
-        ("CHATGPT_AUTH_FILE", " "),
-        ("AGENTTY_ROOT", "/data/agentty"),
-    ]);
-    // A data directory is used as given, as Agentty's `home.rs` reads it.
-    let mut spaced_root = lookup(&[("AGENTTY_ROOT", "/data ")]);
-    let mut home = lookup(&[("AGENTTY_ROOT", ""), ("HOME", "/home/user")]);
-    let mut nothing = lookup(&[]);
-
-    // Act
-    let locations = [
-        chatgpt_auth_file(&mut named),
-        chatgpt_auth_file(&mut root),
-        chatgpt_auth_file(&mut spaced_root),
-        chatgpt_auth_file(&mut home),
-        chatgpt_auth_file(&mut nothing),
-    ];
-
-    // Assert
-    assert_eq!(
-        locations,
-        [
-            Some(PathBuf::from("/tmp/sign-in.json")),
-            Some(PathBuf::from("/data/agentty/auth/chatgpt.json")),
-            Some(PathBuf::from("/data /auth/chatgpt.json")),
-            Some(PathBuf::from("/home/user/.agentty/auth/chatgpt.json")),
-            None,
-        ]
     );
 }

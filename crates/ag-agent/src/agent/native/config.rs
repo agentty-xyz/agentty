@@ -25,7 +25,7 @@ use ag_harness::model::{
 use ag_harness::provider::{
     ChatGptConfig, CostTier, EXCHANGE_DIRECTORY_ENV, LocalServerKind, ModelConfiguration,
     ModelConfigurationError, ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV, RunningModel,
-    chatgpt_auth_file_in,
+    agentty_data_dir, chatgpt_shared_auth_file,
 };
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
@@ -105,9 +105,6 @@ const SESSION_COMMAND_TIMEOUT: Duration = Duration::from_secs(3600);
 const OPENAI_COMPATIBLE_MODEL_ENV: &str = "OPENAI_COMPATIBLE_MODEL";
 /// Command that stores the sign-in [`ModelProvider::ChatGpt`] needs.
 const CHATGPT_SIGN_IN_COMMAND: &str = "ag-harness login chatgpt";
-/// Environment variable naming Agentty's data directory, `~/.agentty` by
-/// default.
-const AGENTTY_ROOT_ENV: &str = "AGENTTY_ROOT";
 /// Name of the global instruction file in Agentty's data directory, which
 /// harness sessions read before the repository's own `AGENTS.md`.
 const INSTRUCTION_FILE: &str = "AGENTS.md";
@@ -783,27 +780,17 @@ pub(super) fn lookup(
 }
 
 /// Returns the `ChatGPT` credential file Agentty signs in to and reads,
-/// shared with `ag-harness login chatgpt` through [`chatgpt_auth_file_in`]:
-/// `CHATGPT_AUTH_FILE`, else `auth/chatgpt.json` under `AGENTTY_ROOT` or
-/// `~/.agentty`, or `None` when none of them is set. A data-directory
-/// variable is used as given unless it is empty, as `agentty`'s data
-/// directory reads it.
+/// shared with `ag-harness login chatgpt` through
+/// [`chatgpt_shared_auth_file`]: `CHATGPT_AUTH_FILE`, else `auth/chatgpt.json`
+/// under `AGENTTY_ROOT` or `~/.agentty`, or `None` when none of them is set.
 pub(super) fn chatgpt_auth_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    chatgpt_auth_file_in(lookup(environment), agentty_home(environment).as_deref())
+    chatgpt_shared_auth_file(lookup(environment))
 }
 
-/// Returns Agentty's data directory as `agentty` reads it: `AGENTTY_ROOT`,
-/// else `~/.agentty`, each used as given unless empty, or `None` when
-/// neither variable is set.
+/// Returns Agentty's data directory as `agentty` reads it, through
+/// [`agentty_data_dir`].
 pub(super) fn agentty_home(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let set = |name: &str| {
-        environment
-            .get(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-
-    set(AGENTTY_ROOT_ENV).or_else(|| set("HOME").map(|home| home.join(".agentty")))
+    agentty_data_dir(lookup(environment))
 }
 
 /// Keeps the variables whose name and value are both valid Unicode.
