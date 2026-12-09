@@ -215,12 +215,12 @@ or review steps directly in a checkout.
   delete safe after a squash merge.
 - Disk is a budget: every worktree keeps its own build output, and its `target/` takes
   10 to 21 GB. Before starting a batch of subagents, run `df -h`; with less than about
-  50 GB free, or less than the batch's worktrees need at that size each, remove merged
-  worktrees and their `target/` before starting more. A subagent removes its worktree's
-  `target/` once its work is pushed and no rebase or fix is expected, or when it stops
-  with it pushed. Collection touches only the worktrees and build output this session
-  created, plus leftovers the user confirmed idle above; never the user's own checkouts
-  or another tool's worktrees.
+  50 GB free, or less than 21 GB per worktree in the batch, remove merged worktrees and
+  their `target/` before starting more. A subagent removes its worktree's `target/` once
+  its work is pushed and no rebase or fix is expected, or when it stops with it pushed.
+  Collection touches only the worktrees and build output this session created, plus
+  leftovers the user confirmed idle above; never the user's own checkouts or another
+  tool's worktrees.
 
 ## Instruction Files
 
