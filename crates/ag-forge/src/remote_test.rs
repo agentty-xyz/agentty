@@ -4,6 +4,7 @@
 use crate::model::{ForgeKind, ForgeRemote, ReviewRequestError};
 use crate::remote::{
     ParsedRemote, detect_remote, display_safe_remote_url, parse_remote_url, remote_repository_path,
+    strip_port,
 };
 
 #[test]
@@ -290,4 +291,20 @@ fn parsed_remote_rejects_empty_namespace_and_project() {
 
     // Assert
     assert!(parsed.iter().all(Option::is_none));
+}
+
+#[test]
+fn strip_port_removes_the_port_and_keeps_a_bare_host() {
+    // Arrange: hosts with and without a port.
+    let cases = [
+        ("github.com", "github.com"),
+        ("github.com:443", "github.com"),
+        ("git.example.com:22", "git.example.com"),
+        ("", ""),
+    ];
+
+    // Act, Assert
+    for (host, expected) in cases {
+        assert_eq!(strip_port(host), expected, "{host:?}");
+    }
 }

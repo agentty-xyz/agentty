@@ -4,7 +4,7 @@
 use crate::model::{
     AGENTTY_REVIEW_REPLY_MARKER_PREFIX, ForgeKind, ForgeRemote, ReviewComment,
     ReviewCommentAnchorSide, ReviewCommentThread, ReviewRequestError, ReviewRequestState,
-    ReviewRequestSummary,
+    ReviewRequestSummary, is_github_host,
 };
 use crate::remote::detect_remote;
 
@@ -475,4 +475,22 @@ fn github_creation_url_without_target_compares_source_branch() {
         url,
         "https://github.com/owner/project/compare/feature?expand=1"
     );
+}
+
+#[test]
+fn github_host_is_only_github_com() {
+    // Arrange: hosts and whether each is GitHub.
+    let cases = [
+        ("github.com", true),
+        ("ssh.github.com", false),
+        ("gist.github.com", false),
+        ("github.example.com", false),
+        ("gitlab.com", false),
+        ("", false),
+    ];
+
+    // Act, Assert
+    for (host, expected) in cases {
+        assert_eq!(is_github_host(host), expected, "{host:?}");
+    }
 }

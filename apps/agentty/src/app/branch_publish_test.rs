@@ -1296,6 +1296,11 @@ fn branch_push_failure_handles_multiple_auth_error_formats() {
                 expected_cli_guidance: None,
             },
             AuthGuidanceCase {
+                name: "github subdomain is not the github host",
+                error: "Git push failed: fatal: could not read Username for 'https://ssh.github.com:443/openai/agentty': terminal prompts disabled",
+                expected_cli_guidance: None,
+            },
+            AuthGuidanceCase {
                 name: "non-forge host falls back to generic guidance",
                 error: "Git push failed: fatal: could not read Username for 'https://example.com/openai/agentty': terminal prompts disabled",
                 expected_cli_guidance: None,

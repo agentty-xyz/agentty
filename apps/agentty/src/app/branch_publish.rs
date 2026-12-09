@@ -1216,8 +1216,8 @@ fn detected_forge_kind_from_push_auth_url(detail_message: &str) -> Option<forge:
         return None;
     }
 
-    let host = strip_port(host);
-    if is_github_host(host) {
+    let host = forge::strip_port(host);
+    if forge::is_github_host(host) {
         return Some(forge::ForgeKind::GitHub);
     }
 
@@ -1226,11 +1226,6 @@ fn detected_forge_kind_from_push_auth_url(detail_message: &str) -> Option<forge:
     }
 
     None
-}
-
-/// Returns whether `host` is a GitHub-style forge host.
-fn is_github_host(host: &str) -> bool {
-    host == "github.com" || host.ends_with(".github.com")
 }
 
 /// Attempts to infer one forge kind from host-like tokens inside free-form
@@ -1242,7 +1237,7 @@ fn detected_forge_kind_from_text(detail_message: &str) -> Option<forge::ForgeKin
             continue;
         }
 
-        if is_github_host(normalized_host) {
+        if forge::is_github_host(normalized_host) {
             return Some(forge::ForgeKind::GitHub);
         }
 
@@ -1267,7 +1262,7 @@ fn normalized_host_token(token: &str) -> &str {
     let token = token.rsplit_once('@').map_or(token, |(_, host)| host);
     let token = token.split('/').next().unwrap_or(token);
 
-    strip_port(token)
+    forge::strip_port(token)
 }
 
 /// Extracts one remote host from one `git push` authentication prompt.
@@ -1298,11 +1293,6 @@ fn extract_host_from_prompt<'detail>(
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
 
     Some(host)
-}
-
-/// Removes one explicit host port, if present.
-fn strip_port(host: &str) -> &str {
-    host.split(':').next().unwrap_or(host)
 }
 
 #[cfg(test)]

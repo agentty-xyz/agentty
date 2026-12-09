@@ -12,7 +12,7 @@ use super::{
     ReviewRequestHead, ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
     ReviewRequestMetadataEdit, ReviewRequestOperations, ReviewRequestState, ReviewRequestSummary,
     SyncReviewRequestMetadataConfig, UpdateReviewRequestInput, is_branch_name, is_full_object_id,
-    map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
+    is_github_host, map_parse_error, normalize_provider_label, operation_failed, parse_remote_url,
     status_summary_parts, strip_port,
 };
 
@@ -145,7 +145,7 @@ impl GitHubReviewRequestAdapter {
     /// Returns normalized GitHub remote metadata when `repo_url` is supported.
     pub(crate) fn detect_remote(repo_url: &str) -> Option<ForgeRemote> {
         let parsed_remote = parse_remote_url(repo_url)?;
-        if strip_port(&parsed_remote.host) != "github.com" {
+        if !is_github_host(strip_port(&parsed_remote.host)) {
             return None;
         }
 

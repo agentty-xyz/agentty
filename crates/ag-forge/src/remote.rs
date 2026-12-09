@@ -76,6 +76,12 @@ pub fn remote_repository_path(repo_url: &str) -> Option<String> {
     (is_host && is_path).then(|| format!("{host}/{path}"))
 }
 
+/// Removes any `:port` suffix from `host`, cutting at the first `:`: it is
+/// meant for hostnames, not bracketed IPv6 addresses.
+pub fn strip_port(host: &str) -> &str {
+    host.split(':').next().unwrap_or(host)
+}
+
 /// Parsed remote components extracted from one git remote URL.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ParsedRemote {
@@ -168,11 +174,6 @@ pub(crate) fn parse_remote_url(repo_url: &str) -> Option<ParsedRemote> {
     let strip_transport_port = scheme.eq_ignore_ascii_case("ssh");
 
     ParsedRemote::from_parts(trimmed_url, host, path, strip_transport_port)
-}
-
-/// Removes any `:port` suffix from `host`.
-pub(crate) fn strip_port(host: &str) -> &str {
-    host.split(':').next().unwrap_or(host)
 }
 
 /// Removes URL userinfo so repository remotes are safe to retain or display.
