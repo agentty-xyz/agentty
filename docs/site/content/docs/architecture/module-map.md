@@ -26,6 +26,7 @@ the module docstrings directly.
 | `ag-git`         | Worktrees, captured diff parsing, sync, rebase, merge, lease push |
 | `ag-harness`     | Native model loop, tools, durable sessions                        |
 | `ag-harness-cli` | Companion harness CLI                                             |
+| `ag-layout`      | Repository layout check: `apps/` binaries, `crates/` libraries    |
 | `ag-noise`       | Noise handshakes and encrypted sessions for remote control        |
 | `ag-protocol`    | Response schemas, parsing, prompt envelopes                       |
 | `ag-relay`       | Embeddable remote-control relay: device streams and admission     |

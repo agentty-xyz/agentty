@@ -21,6 +21,7 @@ ag-clipboard = { path = "crates/ag-clipboard", version = "0.25.0" }
 ag-forge = { path = "crates/ag-forge", version = "0.25.0" }
 ag-git = { path = "crates/ag-git", version = "0.25.0" }
 ag-harness = { path = "crates/ag-harness", version = "0.25.0", default-features = false }
+ag-layout = { path = "crates/ag-layout" }
 ag-noise = { path = "crates/ag-noise", version = "0.25.0" }
 ag-protocol = { path = "crates/ag-protocol", version = "0.25.0" }
 ag-relay = { path = "crates/ag-relay" }
