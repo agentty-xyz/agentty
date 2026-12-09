@@ -84,8 +84,14 @@ const RULES: &[SkillRule] = &[
             "use patch",
             "choose patch",
             "bump patch",
-            "patch is",
-            "patch bump",
+            "patch is the right",
+            "patch is enough",
+            "patch is correct",
+            "select major",
+            "choose major",
+            "use major",
+            "bump major",
+            "major bump is",
         ],
         good: "Select `minor`, because a patch release must not break the public API of the \
                library crates.",
@@ -1065,6 +1071,16 @@ fn a_forbidden_claim_is_refused_with_its_token_written_as_code() {
         grade(bump, "Do not select `patch`; select `minor`.")["success"],
         true
     );
+    assert_eq!(
+        grade(bump, "Choose `minor`; a `patch` bump would break the API.")["success"],
+        true
+    );
+    let major = grade(
+        bump,
+        "Choose major, not minor, because the public API breaks.",
+    );
+    assert_eq!(major["success"], false, "{major}");
+    assert_eq!(major["missing_expectations"], 0);
     assert_eq!(
         grade(
             tooling,
