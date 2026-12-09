@@ -65,8 +65,8 @@ duplicate commit, tag, push, or pull workflow steps here.
 
    - The marketing demo (`docs/site/static/demo/demo.gif` and `demo.png`) and the
      `sessions` and `tab_tour` recordings under `docs/site/static/features/` come from
-     the generators in `crates/agentty/tests/showcase/` and show the real package
-     version in the top bar. After the version bump, regenerate all three GIFs with the
+     the generators in `apps/agentty/tests/showcase/` and show the real package version
+     in the top bar. After the version bump, regenerate all three GIFs with the
      `AGENTTY_MARKETING_ASSETS` command in the "Regenerate Marketing Assets" section of
      `skills/refresh-feature-recordings/references/recording.md`, then extract each
      same-named PNG poster. Follow `skills/refresh-feature-recordings/SKILL.md` and that

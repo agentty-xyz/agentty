@@ -41,8 +41,21 @@ directly, including for retries or nested calls.
 
 Follow
 `docs/site/content/docs/core-components/execution-components/execution-boundary.md` for
-the execution contract and `crates/agentty/src/app/AGENTS.md` for workflow integration
+the execution contract and `apps/agentty/src/app/AGENTS.md` for workflow integration
 rules.
+
+## Repository Layout
+
+- `apps/*` hold binaries: each package there builds at least one binary, and every
+  released app lives there.
+- `crates/*` hold libraries: no package there is released as an app, depends on a
+  package under `apps/`, or builds a binary other than a helper that only its own
+  library starts and its manifest declares.
+- Logic that more than one package uses belongs in a library under `crates/`; an app
+  keeps only the logic that nothing else uses.
+- Packages outside both directories, such as repository tooling, are not governed by
+  this rule.
+- A repository check can enforce the first two rules; review enforces the third.
 
 ## Non-Negotiable Gates
 
@@ -63,7 +76,7 @@ apply only here.
 ### Agentty Gates
 
 - Agentty UI features demonstrable in a PTY scenario require `FeatureTest` E2E coverage
-  under `crates/agentty/tests/e2e/`; follow `crates/agentty/tests/e2e/AGENTS.md`. For
+  under `apps/agentty/tests/e2e/`; follow `apps/agentty/tests/e2e/AGENTS.md`. For
   behavior requiring live backends or unavailable infrastructure, report the exact
   coverage gap and test the supported boundaries deterministically.
 - When changes affect published feature captures or recording settings, use
@@ -186,17 +199,17 @@ or review steps directly in a checkout.
 - Review a branch locally before its pull request exists, never by opening a draft to
   review it there. Once its checks pass and its work is committed, run Agentty's focused
   review on `git diff <base branch>...HEAD`, such as `origin/main` or a stack layer's
-  parent: follow `crates/agentty/src/app/template/review_assist_prompt.md` with the
-  criteria `crates/agentty/src/app/review_rules.rs` selects for the changed paths and
-  the conversation as session history, in a separate read-only agent when the harness
-  offers one. Handle its suggestions as
-  `crates/ag-session/src/template/apply_review_prompt.md` describes, and repeat for at
-  most three rounds while actionable suggestions remain; only then open the pull
-  request. An open pull request needs no further review unless its diff changed since
-  the review, such as a fix for a failing check: then review that change before marking
-  it ready or merging it. A rebase that leaves the diff unchanged needs no new review.
-  When the task includes merging, merge a reviewed pull request as soon as every
-  required check is green and the merge rules in "Git and Releases" allow it.
+  parent: follow `apps/agentty/src/app/template/review_assist_prompt.md` with the
+  criteria `apps/agentty/src/app/review_rules.rs` selects for the changed paths and the
+  conversation as session history, in a separate read-only agent when the harness offers
+  one. Handle its suggestions as `crates/ag-session/src/template/apply_review_prompt.md`
+  describes, and repeat for at most three rounds while actionable suggestions remain;
+  only then open the pull request. An open pull request needs no further review unless
+  its diff changed since the review, such as a fix for a failing check: then review that
+  change before marking it ready or merging it. A rebase that leaves the diff unchanged
+  needs no new review. When the task includes merging, merge a reviewed pull request as
+  soon as every required check is green and the merge rules in "Git and Releases" allow
+  it.
 - Remove a worktree once the pull request for its branch has merged and nothing is
   working in it. Merged means `gh pr view <branch> --json state` reads `MERGED`: a pull
   request waiting in the merge queue is still open, and a squash merge leaves the branch

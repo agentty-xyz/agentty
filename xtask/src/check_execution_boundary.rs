@@ -41,8 +41,8 @@ trait Workspace {
     /// dependencies.
     fn dependencies(&self) -> Result<Vec<Dependency>, String>;
 
-    /// Returns non-test Rust sources under each crate's `src` directory, and
-    /// under the sibling `xtask` package's.
+    /// Returns non-test Rust sources under each crate's and app's `src`
+    /// directory, and under the sibling `xtask` package's.
     fn production_sources(&self, crates: &Path) -> Result<Vec<SourceFile>, String>;
 }
 
@@ -280,6 +280,7 @@ impl Workspace for RealWorkspace {
     fn production_sources(&self, crates: &Path) -> Result<Vec<SourceFile>, String> {
         let mut sources = Vec::new();
         let mut crate_paths = Self::read_dir(crates)?;
+        crate_paths.extend(Self::read_dir(&crates.with_file_name("apps"))?);
         crate_paths.push(crates.with_file_name("xtask"));
         for crate_path in crate_paths {
             let source_root = crate_path.join("src");

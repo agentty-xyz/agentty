@@ -6,6 +6,7 @@ mod cargo_environment;
 mod check_coverage;
 mod check_execution_boundary;
 mod check_instruction;
+mod check_layout;
 mod check_manifest;
 mod check_migration;
 mod check_module_router;
@@ -54,6 +55,10 @@ enum Command {
     /// Validates instruction references, aliases, and documented hook names.
     #[command(name = "check-instructions")]
     Instructions,
+    /// Validates that `apps/` packages build binaries and `crates/` packages
+    /// are libraries that build no undeclared binary and depend on no app.
+    #[command(name = "check-layout")]
+    Layout,
     /// Validates that member manifests inherit workspace dependencies, do not
     /// enable Tokio's `full` feature, and avoid banned dependencies.
     #[command(name = "check-manifests")]
@@ -117,6 +122,7 @@ fn main() -> ExitCode {
         Some(Command::Coverage(options)) => check_coverage::run(&options),
         Some(Command::ExecutionBoundary) => check_execution_boundary::run(),
         Some(Command::Instructions) => check_instruction::run(),
+        Some(Command::Layout) => check_layout::run(),
         Some(Command::Manifests) => check_manifest::run(),
         None | Some(Command::Migrations) => check_migration::run(),
         Some(Command::ModuleRouters) => check_module_router::run(),

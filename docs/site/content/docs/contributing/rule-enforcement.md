@@ -41,7 +41,7 @@ local runs and CI fail the same way:
   `rustup` and `actions/setup-node` for npm publishing stay allowed, and the generated
   `release.yml` is ignored.
 - **`xtask` checks:** a dedicated hook per check, such as `check-manifests`,
-  `check-execution-boundary`, or `check-instructions`.
+  `check-layout`, `check-execution-boundary`, or `check-instructions`.
 - **Contract tests:** the owning crate's ordinary test suite.
 
 Each failure message names the fix. Read it before looking anywhere else.

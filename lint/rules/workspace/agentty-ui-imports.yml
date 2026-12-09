@@ -4,10 +4,10 @@ severity: error
 message: Agentty UI code renders app snapshots and must not reach infrastructure, the runtime layer, or persistence.
 note: |
   Pass the data a page needs through its render context, built by `app`. See
-  `crates/agentty/src/ui/AGENTS.md`.
+  `apps/agentty/src/ui/AGENTS.md`.
 files:
-  - crates/agentty/src/ui/**/*.rs
-  - crates/agentty/src/ui.rs
+  - apps/agentty/src/ui/**/*.rs
+  - apps/agentty/src/ui.rs
 ignores:
   - "**/*_test.rs"
   - "**/*_test/**"

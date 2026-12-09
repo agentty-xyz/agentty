@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "3dbdc916c998e8fc7a28ea54ea90bbfbeecd73cbc1878fc33e11735af32b6185"
+sha256 = "9341a8f2949b50f55cf2a38d0144212f6aabb9b4ec8abdee3e6c805605e1ed0f"
 cases = [
     "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
@@ -16,7 +16,7 @@ id = "guide-clients-python"
 kind = "guide"
 source = "clients/python/AGENTS.md"
 owner = "clients"
-sha256 = "d1ee1231ba31aefcad9de0fe961ae3f790f714beeacc7d26b30d5f7ff26e6752"
+sha256 = "2da03d3c0010f782a9de47f091172228ea96d60efa615755dda8b5f07229428b"
 cases = ["guide-clients-python-generated-protocol-types-are-regenerated-not-edited"]
 
 [[instruction]]
@@ -162,7 +162,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "dd29ff07151764c11b552f6be46c0533c0013067610c59eb215b2487265ca78f"
+sha256 = "399d61862c33f5b1e27d0f0eb08f6dcbc49937aa5b46c335af29b9b22b9f115e"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -184,9 +184,9 @@ cases = ["guide-crates-ag-git-workflow-policy-stays-in-the-callers"]
 [[instruction]]
 id = "guide-crates-ag-harness-cli"
 kind = "guide"
-source = "crates/ag-harness-cli/AGENTS.md"
+source = "apps/ag-harness-cli/AGENTS.md"
 owner = "ag-harness-cli"
-sha256 = "a8c2c780a48d7e7701e07c917adf0cf13eb16f1d1124c743be2b0dd1b07b8089"
+sha256 = "de0b3fbd3a09d47d6dcd317d7e4a8d9074d20fcc4d2a7f5e7b5b664a61f06c5c"
 cases = ["guide-crates-ag-harness-cli-writes-stay-an-explicit-opt-in"]
 
 [[instruction]]
@@ -640,7 +640,7 @@ id = "guide-crates-ag-remote"
 kind = "guide"
 source = "crates/ag-remote/AGENTS.md"
 owner = "ag-remote"
-sha256 = "9aed429f812dda02bcf72b3e2fc54ad2d4f913c4da725a62e6c16890340a4036"
+sha256 = "8e231a961fa0f36672774c07f083cc0cff473c2b6af678031eefa942c68491eb"
 cases = [
     "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
     "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",
@@ -816,7 +816,7 @@ id = "guide-crates"
 kind = "guide"
 source = "crates/AGENTS.md"
 owner = "crates"
-sha256 = "57d1e78782db5f319a3c108e044e8da597672afbd62dfbf4ba67836c4f6e86d5"
+sha256 = "8a010c21ff883d969407d5d595163b9a5ad195fb7e21e63b563b56c37f6fe049"
 cases = [
     "guide-crates-a-std-mutex-is-the-default-for-short-synchronous-sections",
     "guide-crates-test-level-comes-from-the-test-pyramid-skill",
@@ -825,15 +825,15 @@ cases = [
 [[instruction]]
 id = "guide-crates-agentty"
 kind = "guide"
-source = "crates/agentty/AGENTS.md"
+source = "apps/agentty/AGENTS.md"
 owner = "agentty"
-sha256 = "3303d7179d064bd06f36d33aa132e6c63718cd43aaeb96847ef93dcb9bae6de6"
+sha256 = "dc66b7721e9757c7ebe8df09bad9bbde4f29eea7b763a236cfa1e3135dc958ab"
 cases = ["guide-crates-agentty-reusable-repositories-and-migrations-belong-in-the-store"]
 
 [[instruction]]
 id = "guide-crates-agentty-src"
 kind = "guide"
-source = "crates/agentty/src/AGENTS.md"
+source = "apps/agentty/src/AGENTS.md"
 owner = "agentty"
 sha256 = "8747efeb0c00e62fc542392637e91f64957148f7355358fdfcaa82641ebdac2a"
 cases = ["guide-crates-agentty-src-setting-keys-come-from-setting-name"]
@@ -841,7 +841,7 @@ cases = ["guide-crates-agentty-src-setting-keys-come-from-setting-name"]
 [[instruction]]
 id = "guide-crates-agentty-src-app"
 kind = "guide"
-source = "crates/agentty/src/app/AGENTS.md"
+source = "apps/agentty/src/app/AGENTS.md"
 owner = "agentty"
 sha256 = "f45f3ee5be176e75095d5f074ba34f38b0867564802c9447a938fbf6f9c27101"
 cases = ["guide-crates-agentty-app-background-work-emits-events-to-the-foreground-reducer"]
@@ -849,7 +849,7 @@ cases = ["guide-crates-agentty-app-background-work-emits-events-to-the-foregroun
 [[instruction]]
 id = "auto_commit_assist_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/auto_commit_assist_prompt.md"
+source = "apps/agentty/src/app/template/auto_commit_assist_prompt.md"
 owner = "agentty"
 sha256 = "8ae4990918cd908b31b830d61e97e39e1dcc5233c318d7a135ab8ea039bb0f46"
 cases = [
@@ -859,7 +859,7 @@ cases = [
 [[instruction]]
 id = "diff_fragment_summary_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/diff_fragment_summary_prompt.txt"
+source = "apps/agentty/src/app/template/diff_fragment_summary_prompt.txt"
 owner = "agentty"
 sha256 = "105973cac2bb8b581df4349812e3a72741af77a240ff5abf6db21756e673305f"
 cases = [
@@ -872,7 +872,7 @@ cases = [
 [[instruction]]
 id = "diff_summary_correction_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/diff_summary_correction_prompt.txt"
+source = "apps/agentty/src/app/template/diff_summary_correction_prompt.txt"
 owner = "agentty"
 sha256 = "75aec9cee85d084cc2359d7aa7c9086aa821aa767f0ac69829b13ae5850ea81c"
 cases = [
@@ -883,7 +883,7 @@ cases = [
 [[instruction]]
 id = "diff_summary_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/diff_summary_prompt.md"
+source = "apps/agentty/src/app/template/diff_summary_prompt.md"
 owner = "agentty"
 sha256 = "86f878a7436531571d9ffd173c15550b3493be400f4ab38f8e27e921bc0c34c2"
 cases = [
@@ -896,7 +896,7 @@ cases = [
 [[instruction]]
 id = "fix_failed_checks_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/fix_failed_checks_prompt.md"
+source = "apps/agentty/src/app/template/fix_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "330883b529785ae6c51c2f82aa5e536dce894993e0ad78a74876aba411216cf5"
 cases = [
@@ -908,7 +908,7 @@ cases = [
 [[instruction]]
 id = "fix_node_checks_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/fix_node_checks_prompt.md"
+source = "apps/agentty/src/app/template/fix_node_checks_prompt.md"
 owner = "agentty"
 sha256 = "71652344609edbafeddece2314c28949a1a6d45cf809a31252e445ab62d78912"
 cases = [
@@ -918,7 +918,7 @@ cases = [
 [[instruction]]
 id = "fix_node_conflict_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/fix_node_conflict_prompt.md"
+source = "apps/agentty/src/app/template/fix_node_conflict_prompt.md"
 owner = "agentty"
 sha256 = "4eed363ebce8421f503a65b1b08345b15f6829635d0b59db45ecaa34acf16d9f"
 cases = [
@@ -928,7 +928,7 @@ cases = [
 [[instruction]]
 id = "graph_output_awaiting_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/graph_output_awaiting_prompt.txt"
+source = "apps/agentty/src/app/template/graph_output_awaiting_prompt.txt"
 owner = "agentty"
 sha256 = "233e772b0e948c1d7ea42040db2150bc9fb9c85e0b382a499a485c90067569cc"
 pending = "a case that renders the graph output message is not written yet"
@@ -936,7 +936,7 @@ pending = "a case that renders the graph output message is not written yet"
 [[instruction]]
 id = "graph_output_reply_decision_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/graph_output_reply_decision_prompt.md"
+source = "apps/agentty/src/app/template/graph_output_reply_decision_prompt.md"
 owner = "agentty"
 sha256 = "021fb8ff3b0c224252c629465d1e543d4c9b726f5330c185edb27df1a05fbeba"
 cases = [
@@ -948,7 +948,7 @@ cases = [
 [[instruction]]
 id = "graph_proposal_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/graph_proposal_prompt.md"
+source = "apps/agentty/src/app/template/graph_proposal_prompt.md"
 owner = "agentty"
 sha256 = "c7719ed5695bae35d192062829ba074326dcf9601a1df3dc85a03b189a768b4b"
 cases = [
@@ -968,7 +968,7 @@ cases = [
 [[instruction]]
 id = "graph_proposal_reply_decision_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/graph_proposal_reply_decision_prompt.md"
+source = "apps/agentty/src/app/template/graph_proposal_reply_decision_prompt.md"
 owner = "agentty"
 sha256 = "8a2f32fa2c5ea7c15a369a252abd1319814f6f8a705258e3caffbc870e40297e"
 cases = [
@@ -981,7 +981,7 @@ cases = [
 [[instruction]]
 id = "graph_session_document_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/graph_session_document_prompt.md"
+source = "apps/agentty/src/app/template/graph_session_document_prompt.md"
 owner = "agentty"
 sha256 = "40ef8d346796d4e69dab43ac84052142faaf77ac90c394e5d33762d07259aafe"
 cases = [
@@ -994,7 +994,7 @@ cases = [
 [[instruction]]
 id = "orchestrator_automatic_turn_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/orchestrator_automatic_turn_prompt.md"
+source = "apps/agentty/src/app/template/orchestrator_automatic_turn_prompt.md"
 owner = "agentty"
 sha256 = "2d625420277403ae34e4ba852cc21e4aea487156d3c57af79ff1d2503933f876"
 cases = [
@@ -1007,7 +1007,7 @@ cases = [
 [[instruction]]
 id = "rebase_assist_main_checkout_note_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/rebase_assist_main_checkout_note_prompt.txt"
+source = "apps/agentty/src/app/template/rebase_assist_main_checkout_note_prompt.txt"
 owner = "agentty"
 sha256 = "c1da7c238a46e6593e9e61dd5d9c57bc1d1d3504eea9a49ece1181ecab03c042"
 cases = [
@@ -1018,7 +1018,7 @@ cases = [
 [[instruction]]
 id = "rebase_assist_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/rebase_assist_prompt.md"
+source = "apps/agentty/src/app/template/rebase_assist_prompt.md"
 owner = "agentty"
 sha256 = "b91722000ed6323999d1b7ee5494d93ccf447a7eb76993f59d4f5d48a952d0ac"
 cases = [
@@ -1031,7 +1031,7 @@ cases = [
 [[instruction]]
 id = "rebase_assist_session_worktree_note_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/rebase_assist_session_worktree_note_prompt.txt"
+source = "apps/agentty/src/app/template/rebase_assist_session_worktree_note_prompt.txt"
 owner = "agentty"
 sha256 = "e2b97f1eeef036d0628c22fec97c084e1aad3b3d2d17b5184c2a7ff5d228de83"
 cases = [
@@ -1042,7 +1042,7 @@ cases = [
 [[instruction]]
 id = "rebase_hook_repair_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/rebase_hook_repair_prompt.md"
+source = "apps/agentty/src/app/template/rebase_hook_repair_prompt.md"
 owner = "agentty"
 sha256 = "f992d8bae062444c8b1cb0397b971981a4f3d085f5d92c65f9244580c6bef2c0"
 cases = [
@@ -1053,7 +1053,7 @@ cases = [
 [[instruction]]
 id = "resolve_review_comment_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/resolve_review_comment_prompt.md"
+source = "apps/agentty/src/app/template/resolve_review_comment_prompt.md"
 owner = "agentty"
 sha256 = "30ccaef4f5a6a2ca58682c171ff5c608708c92d811429753dffa166ec84516c8"
 cases = [
@@ -1065,7 +1065,7 @@ cases = [
 [[instruction]]
 id = "review_assist_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/review_assist_prompt.md"
+source = "apps/agentty/src/app/template/review_assist_prompt.md"
 owner = "agentty"
 sha256 = "b695e58cf8db6e724700cd5f5ec5ea0df9230150c954a982ea8401d1a4632dd0"
 cases = [
@@ -1078,7 +1078,7 @@ cases = [
 [[instruction]]
 id = "review_comment_continuation_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/review_comment_continuation_prompt.md"
+source = "apps/agentty/src/app/template/review_comment_continuation_prompt.md"
 owner = "agentty"
 sha256 = "51adaf4ad27b3afbfd3f4912df351d2a1e4535ca3ec44c63f4465505fdf50016"
 cases = [
@@ -1090,7 +1090,7 @@ cases = [
 [[instruction]]
 id = "review_comment_failed_checks_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/review_comment_failed_checks_prompt.md"
+source = "apps/agentty/src/app/template/review_comment_failed_checks_prompt.md"
 owner = "agentty"
 sha256 = "c870e9da43b488c57e243944dd3014e83c9f5a5b30cc139758db6b461642bb37"
 cases = [
@@ -1102,7 +1102,7 @@ cases = [
 [[instruction]]
 id = "review_request_metadata_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/review_request_metadata_prompt.md"
+source = "apps/agentty/src/app/template/review_request_metadata_prompt.md"
 owner = "agentty"
 sha256 = "5c45d456e5bc53bb566597593f55bff6daedc17570168df13c437a6f83f6fdef"
 cases = [
@@ -1116,7 +1116,7 @@ cases = [
 [[instruction]]
 id = "session_checkpoint_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/session_checkpoint_prompt.md"
+source = "apps/agentty/src/app/template/session_checkpoint_prompt.md"
 owner = "agentty"
 sha256 = "a7f83eed5438045448302b901b036e45907f065faed96475d77186ca548f0d5c"
 cases = [
@@ -1128,7 +1128,7 @@ cases = [
 [[instruction]]
 id = "session_commit_message_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/session_commit_message_prompt.md"
+source = "apps/agentty/src/app/template/session_commit_message_prompt.md"
 owner = "agentty"
 sha256 = "db5a995eae2ec08e09f77a6809e5a629c6acbdb34eacd2e8b8901992253f1286"
 cases = [
@@ -1140,7 +1140,7 @@ cases = [
 [[instruction]]
 id = "session_title_generation_prompt"
 kind = "template"
-source = "crates/agentty/src/app/template/session_title_generation_prompt.md"
+source = "apps/agentty/src/app/template/session_title_generation_prompt.md"
 owner = "agentty"
 sha256 = "76ca0db42c5387f610428e4f83cf03007455bde4c77642254f94090b8e51c3f3"
 cases = [
@@ -1153,7 +1153,7 @@ cases = [
 [[instruction]]
 id = "guide-crates-agentty-src-domain"
 kind = "guide"
-source = "crates/agentty/src/domain/AGENTS.md"
+source = "apps/agentty/src/domain/AGENTS.md"
 owner = "agentty"
 sha256 = "75ce6417dd7c6c4dc5596e12fa6f015abf66ac649cdea845969eb400f92a53ed"
 cases = ["guide-crates-agentty-domain-selection-models-are-reused-from-the-session-crate"]
@@ -1161,7 +1161,7 @@ cases = ["guide-crates-agentty-domain-selection-models-are-reused-from-the-sessi
 [[instruction]]
 id = "guide-crates-agentty-src-infra"
 kind = "guide"
-source = "crates/agentty/src/infra/AGENTS.md"
+source = "apps/agentty/src/infra/AGENTS.md"
 owner = "agentty"
 sha256 = "19157d0706d6df6464a7b66efcb3a1b87a16150c073c4cd336f579104ac147b4"
 cases = ["guide-crates-agentty-infra-external-access-sits-behind-an-injectable-trait"]
@@ -1169,7 +1169,7 @@ cases = ["guide-crates-agentty-infra-external-access-sits-behind-an-injectable-t
 [[instruction]]
 id = "guide-crates-agentty-src-runtime"
 kind = "guide"
-source = "crates/agentty/src/runtime/AGENTS.md"
+source = "apps/agentty/src/runtime/AGENTS.md"
 owner = "agentty"
 sha256 = "284c574798187158078479bdf2467846a03213aa2a1089a37175547e4abff663"
 cases = ["guide-crates-agentty-runtime-key-changes-keep-the-keybindings-page-aligned"]
@@ -1177,7 +1177,7 @@ cases = ["guide-crates-agentty-runtime-key-changes-keep-the-keybindings-page-ali
 [[instruction]]
 id = "guide-crates-agentty-src-ui"
 kind = "guide"
-source = "crates/agentty/src/ui/AGENTS.md"
+source = "apps/agentty/src/ui/AGENTS.md"
 owner = "agentty"
 sha256 = "3aa21a5c81ca7241575841f73d11e8b30688f4504bb8d0f6c3569cbd2dede7e0"
 cases = ["guide-crates-agentty-ui-shared-widgets-live-in-component-and-implement-it"]
@@ -1185,17 +1185,17 @@ cases = ["guide-crates-agentty-ui-shared-widgets-live-in-component-and-implement
 [[instruction]]
 id = "guide-crates-agentty-tests-e2e"
 kind = "guide"
-source = "crates/agentty/tests/e2e/AGENTS.md"
+source = "apps/agentty/tests/e2e/AGENTS.md"
 owner = "agentty"
-sha256 = "e290c9461686c88f8ea0601d92bcfe7d37e7d3d58a72194cb3e2f8d91ef4ce60"
+sha256 = "4cf9d8947c5bc9f9b82ade1ff55212c83e937377de3344432a4be1bbc16533dc"
 cases = ["guide-crates-agentty-e2e-visible-scenarios-are-built-with-feature-test"]
 
 [[instruction]]
 id = "guide-crates-testty"
 kind = "guide"
-source = "crates/testty/AGENTS.md"
+source = "apps/testty/AGENTS.md"
 owner = "testty"
-sha256 = "00536d29cdb3cc9759028391fd194d0a2e6eb8a35006135f6dfb197712382e12"
+sha256 = "cca3c0526b9ed61cc3a5fbc3a4c8836a544f76139332d4ae4a05714af67c7467"
 cases = ["guide-crates-testty-a-public-api-break-needs-a-major-version"]
 
 [[instruction]]
@@ -1214,7 +1214,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "cae353937513ae1ea5b5cbd65210a4bd2846be7f2eea0535d2975710add97042"
+sha256 = "e2ffcbd4dd154704c2385fd3d47dd07d2821f2c671cca915cfaaf736d7393f10"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
@@ -1233,7 +1233,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "38fcfe4e710c143390be815969a0f0afe114673c31cc66b81989243c408a0588"
+sha256 = "ae8b45b10334bdac71b893d6ef6f0aed1c4fca4b18d0bc2632f97fe43ebe810d"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1249,7 +1249,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "8f4bcad7a56c16481af3168626be71987857b83250a3ef8dc1725d2153a8b79a"
+sha256 = "33d5a6b8df15a791cd63b0ecb10f724f8f310449fe9891b25773f349ed04b9b3"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1281,7 +1281,7 @@ id = "skill-regenerate-sqlx-metadata"
 kind = "skill"
 source = "skills/regenerate-sqlx-metadata/SKILL.md"
 owner = "skills"
-sha256 = "9b8b26e7b2737a0bdc0cc8cbdc16a4814f5e26e6469e388c2e6fa4afac8dcfee"
+sha256 = "e50fd815a771bd4991faafd3fac766679ab79f87da80c8c64ca1afd46dc408c2"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1297,7 +1297,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "1a80ae8d69c1627da9cc0aac0a6c10a64e81593f7944983212688e6a6d057bd8"
+sha256 = "7a2269f9e31dee56835026731f78952b7c8f23b091c93f788d195114de25c1c8"
 pending = "cases for the skills are not written yet"
 
 [[instruction]]
@@ -1321,5 +1321,5 @@ id = "skill-write-feature-tests"
 kind = "skill"
 source = "skills/write-feature-tests/SKILL.md"
 owner = "skills"
-sha256 = "3fde8db9660a0cb13c6594ee245939b5b853660a3f461d2c2308be0ee5a5a38e"
+sha256 = "0c3d445a1b622656aca6eba83fd91380d0a19ef54943f83929a87b8f2017fa67"
 pending = "cases for the skills are not written yet"

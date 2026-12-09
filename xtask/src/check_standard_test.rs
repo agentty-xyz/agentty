@@ -163,7 +163,8 @@ const GUIDE: &str = "# Crates
 
 ## Shared
 
-- Follow `AGENTS.md`, `./lint/shared/no-todo.yml`, and `tests/support/`.
+- Follow `AGENTS.md`, `./lint/shared/no-todo.yml`, `tests/support/`, and keep libraries in \
+                     `crates/`.
 
 ### Detail
 

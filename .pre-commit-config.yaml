@@ -229,7 +229,7 @@ repos:
         stages: [manual]
       - id: test-ag-harness-cli-src
         name: cargo nextest ag-harness-cli src
-        description: Source tests for `crates/ag-harness-cli/src`.
+        description: Source tests for `apps/ag-harness-cli/src`.
         entry: cargo nextest run --locked --timings --profile ci -p ag-harness-cli --bin ag-harness
         language: system
         always_run: true
@@ -333,7 +333,7 @@ repos:
         stages: [manual]
       - id: test-agentty-src
         name: cargo nextest agentty src
-        description: Source tests for `crates/agentty/src`.
+        description: Source tests for `apps/agentty/src`.
         entry: >-
           cargo nextest run --locked --timings --profile ci -p agentty --lib --bin agentty
           -E 'not (package(agentty) and kind(test))'
@@ -351,7 +351,7 @@ repos:
         stages: [manual]
       - id: test-testty-src
         name: cargo nextest testty src
-        description: Source tests for `crates/testty/src`.
+        description: Source tests for `apps/testty/src`.
         entry: cargo nextest run --locked --timings --profile ci -p testty --lib --bins
         language: system
         always_run: true
@@ -359,7 +359,7 @@ repos:
         stages: [manual]
       - id: test-agentty-e2e
         name: cargo nextest agentty e2e
-        description: Agentty integration tests from `crates/agentty/tests`.
+        description: Agentty integration tests from `apps/agentty/tests`.
         entry: >-
           env TESTTY_GIF_MODE=check cargo nextest run --locked --timings --profile ci -p agentty
           --test protocol_compliance_e2e --test e2e
@@ -638,6 +638,13 @@ repos:
         language: system
         files: (^|/)Cargo\.toml$
         pass_filenames: false
+      - id: check-layout
+        name: check layout
+        description: Verify `apps/` packages build binaries, `crates/` packages are libraries, and no library depends on an app.
+        entry: cargo run -q --locked -p xtask -- check-layout
+        language: system
+        files: (^|/)(Cargo\.toml|src/main\.rs|src/bin/.*\.rs)$
+        pass_filenames: false
       - id: check-release-workflow
         name: check release workflow
         description: Verify `.github/workflows/release.yml` is what `xtask release workflow` generates from `[workspace.metadata.release]`; run `cargo run -p xtask -- release workflow` to regenerate it.
@@ -706,5 +713,5 @@ repos:
         description: Check that the tables between `api-docs` markers in the documentation pages that set `[extra] api_reference = true` render the same as their sources, committed JSON Schemas and crate Rust sources; `cargo run -q --locked -p xtask -- api-docs` rewrites them.
         entry: cargo run -q --locked -p xtask -- api-docs --check
         language: system
-        files: ^(crates/.*\.json|crates/[^/]+/src/.*\.rs|docs/site/content/.*\.md)$
+        files: ^(crates/.*\.json|(apps|crates)/[^/]+/src/.*\.rs|docs/site/content/.*\.md)$
         pass_filenames: false

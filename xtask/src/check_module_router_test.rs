@@ -146,6 +146,10 @@ fn test_files_test_directories_and_unpaired_files_are_skipped() {
         .return_once(|_| Ok(vec![PathBuf::from("crates/example")]));
     file_system
         .expect_read_dir()
+        .with(eq(Path::new("apps")))
+        .return_once(|_| Ok(Vec::new()));
+    file_system
+        .expect_read_dir()
         .with(eq(Path::new("crates/example/src")))
         .return_once(|_| {
             Ok(vec![
@@ -198,7 +202,7 @@ fn unreadable_directories_metadata_and_files_fail_the_check() {
     let mut unreadable_metadata = MockFileSystem::new();
     unreadable_metadata
         .expect_read_dir()
-        .return_once(|_| Ok(vec![PathBuf::from("crates/example")]));
+        .returning(|_| Ok(vec![PathBuf::from("crates/example")]));
     unreadable_metadata
         .expect_is_dir()
         .return_once(|_| Err(io::Error::other("denied")));
@@ -207,6 +211,10 @@ fn unreadable_directories_metadata_and_files_fail_the_check() {
         .expect_read_dir()
         .with(eq(Path::new("crates")))
         .return_once(|_| Ok(vec![PathBuf::from("crates/example")]));
+    unreadable_file
+        .expect_read_dir()
+        .with(eq(Path::new("apps")))
+        .return_once(|_| Ok(Vec::new()));
     unreadable_file
         .expect_read_dir()
         .return_once(|_| Ok(vec![PathBuf::from("crates/example/src/app.rs")]));

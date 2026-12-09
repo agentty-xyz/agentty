@@ -12,7 +12,7 @@ outside the worktree.
 
 The end-to-end compatibility benchmark, which runs real sessions on every provider
 through `agentty run`, is the `agentty` crate's
-[live benchmark](../../../agentty/tests/live_benchmark/README.md).
+[live benchmark](../../../../apps/agentty/tests/live_benchmark/README.md).
 
 ## Context suite
 

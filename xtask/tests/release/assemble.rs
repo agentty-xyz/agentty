@@ -250,7 +250,7 @@ fn build_takes_this_repository_readme_of_each_app_from_its_package_first()
             &format!("{app}-{HOST_TARGET}/README.md"),
         )
     };
-    let package_readme = fs::read(root.join("crates/testty/README.md"))?;
+    let package_readme = fs::read(root.join("apps/testty/README.md"))?;
     let root_readme = fs::read(root.join("README.md"))?;
     assert_ne!(package_readme, root_readme);
     assert_eq!(readme("testty")?, package_readme);

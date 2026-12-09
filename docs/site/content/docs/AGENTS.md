@@ -28,8 +28,8 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 ## Sources of Truth
 
 - Runtime mode handlers, visible tab labels, and
-  `crates/agentty/src/presentation/help_action.rs` define shortcut names and
-  availability. Document both directions of tab navigation.
+  `apps/agentty/src/presentation/help_action.rs` define shortcut names and availability.
+  Document both directions of tab navigation.
 - A table between `api-docs` markers is generated from its committed schema or its
   crate's Rust source, and a number followed by `<!--=Name-->` is bound to a Rust
   constant; change the source and regenerate them as

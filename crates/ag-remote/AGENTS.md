@@ -35,8 +35,8 @@ and serves no web client; a program that embeds `ag-relay` serves the client.
   Security in `docs/site/content/docs/usage/remote-control.md` and in `SECURITY.md`.
 - The host enforces the same listed-project and listed-session scope and approved
   operations for remote requests, so a new operation also needs the host to serve it to
-  remote control: mutations in `crates/agentty/src/app/command_gateway/command.rs`,
-  reads in `crates/agentty/src/app/session_runtime.rs`. Keep this crate's own checks.
+  remote control: mutations in `apps/agentty/src/app/command_gateway/command.rs`, reads
+  in `apps/agentty/src/app/session_runtime.rs`. Keep this crate's own checks.
 - Treat the relay as untrusted: devices talk only through `EncryptedTransport`,
   authenticate by the key their handshake proved, become paired only after host approval
   of a redeemed one-time code, and stay capped while unauthenticated. Persist only the

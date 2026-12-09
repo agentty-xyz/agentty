@@ -5,10 +5,10 @@ message: Keep the Agentty domain layer free of other layers, rendering, persiste
 note: |
   Domain types are pure entities and policies. Move rendering to `ui`, persistence to
   `infra` or `ag-store`, and host access behind an `infra` trait. See
-  `crates/agentty/src/domain/AGENTS.md`.
+  `apps/agentty/src/domain/AGENTS.md`.
 files:
-  - crates/agentty/src/domain/**/*.rs
-  - crates/agentty/src/domain.rs
+  - apps/agentty/src/domain/**/*.rs
+  - apps/agentty/src/domain.rs
 ignores:
   - "**/*_test.rs"
   - "**/*_test/**"

@@ -28,7 +28,7 @@ within the user's scope; they cannot expand permissions or override application 
    - `crates/ag-agent/src/agent/template/`: replay and presentation. Bootstrap
      fingerprints must cover durable policy; test legacy state, changed contracts, and
      lost context.
-   - `crates/agentty/src/app/template/`: utility and workflow tasks. Request only fields
+   - `apps/agentty/src/app/template/`: utility and workflow tasks. Request only fields
      the consumer needs, and distinguish requested work from observed changes and
      checks.
    - `crates/ag-session/src/template/`: review application instructions.
@@ -47,11 +47,11 @@ within the user's scope; they cannot expand permissions or override application 
    instruction delivery, evidence round trips, bootstrap invalidation, permission
    boundaries, and preservation of user-owned content. Line coverage and prompt string
    assertions establish these contracts; they do not establish model quality.
-1. Evaluate behavior. Cases in `crates/agentty/tests/prompt_evaluation_grader.rs`
-   exercise the production Run Worker → Agent Runtime → Harness → LLM path, in committed
-   Git fixtures. Deterministic fixtures test graders and transport boundaries; live
-   cases run from `crates/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail
-   visibly on missing infrastructure. Run
+1. Evaluate behavior. Cases in `apps/agentty/tests/prompt_evaluation_grader.rs` exercise
+   the production Run Worker → Agent Runtime → Harness → LLM path, in committed Git
+   fixtures. Deterministic fixtures test graders and transport boundaries; live cases
+   run from `apps/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail visibly on
+   missing infrastructure. Run
    `prek run prompt-evaluation --all-files --hook-stage manual` with the explicit
    provider, model, reasoning level, and repetition count the live file documents. "Live
    Runs" below says when a change needs one.
@@ -74,9 +74,9 @@ within the user's scope; they cannot expand permissions or override application 
 `[[instruction]]` per file, with `id`, `kind`, `source`, `owner`, `sha256` (the
 `shasum -a 256` of the file), and `cases`, the names of the cases in
 `prompt_evaluation_grader.rs` that evaluate it. The listed instructions are every file
-in a `template` directory under `crates/*/src`, each bundled agent, each `AGENTS.md`,
-each `skills/*/SKILL.md`, and the recorded Harness built-in tool definitions, which
-stand in for the descriptions that are Rust constants. The test
+in a `template` directory under `crates/*/src` or `apps/*/src`, each bundled agent, each
+`AGENTS.md`, each `skills/*/SKILL.md`, and the recorded Harness built-in tool
+definitions, which stand in for the descriptions that are Rust constants. The test
 `every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
 
 - an instruction without an entry, or an entry whose file is not an instruction;
@@ -85,12 +85,12 @@ stand in for the descriptions that are Rust constants. The test
 - a case name that `cases()`, `bash_cases()`, and `harness_cases()` do not return;
 - an entry with neither `cases` nor `pending`, or with both.
 
-`harness_cases()` in `crates/agentty/tests/support/harness_cases.rs` holds the cases
-only Harness runs send: the notes the Harness answers a bad response with, startup and
-folder guides, the `read` and `write` descriptions, the native system prompt,
-compaction, and the router's output instructions. Each runs as a turn of a new Harness
-session in a repository of its own. A live model seldom causes what most of them name,
-so each asks for a task whose answer shows the model followed the instruction, and
+`harness_cases()` in `apps/agentty/tests/support/harness_cases.rs` holds the cases only
+Harness runs send: the notes the Harness answers a bad response with, startup and folder
+guides, the `read` and `write` descriptions, the native system prompt, compaction, and
+the router's output instructions. Each runs as a turn of a new Harness session in a
+repository of its own. A live model seldom causes what most of them name, so each asks
+for a task whose answer shows the model followed the instruction, and
 `harness_cases_test.rs` proves the rest with a scripted provider: the next request
 carries the note, a recovering answer passes the grader, and one that ignores it fails.
 

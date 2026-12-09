@@ -19,6 +19,11 @@ exclude = ["AGENTS.md", "CLAUDE.md"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+# `ag-harness-sandbox` is the launcher the library starts for sandboxed commands, not a
+# released app; `xtask check-layout` allows it in `crates/` because it is listed here.
+[package.metadata.layout]
+helpers = ["ag-harness-sandbox"]
+
 [features]
 default = [
   "native-sandbox",

@@ -4,7 +4,7 @@ description = "Reference for how a session's chat reaches its execution graphs: 
 weight = 8
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-protocol/src/orchestrator.rs", "crates/ag-session/src/execution_graph/graph.rs", "crates/ag-session/src/execution_graph/proposal.rs", "crates/ag-session/src/orchestration.rs", "crates/agentty/src/app/orchestration_event.rs"]
+api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-protocol/src/orchestrator.rs", "crates/ag-session/src/execution_graph/graph.rs", "crates/ag-session/src/execution_graph/proposal.rs", "crates/ag-session/src/orchestration.rs", "apps/agentty/src/app/orchestration_event.rs"]
 +++
 
 This page is the field-level reference for what crosses between a session's chat and its
@@ -225,7 +225,7 @@ settled graphs' nodes with their pull requests, and the oldest graphs, then shor
 waiting texts; limits, waiting items, events, and outcomes stay.
 `limits.calls_allotted_by_chat` counts the calls the chat allotted to graphs it started
 or extended, not calls graphs spend from budgets the user approved. The example below is
-assembled from the values of `crates/agentty/src/app/orchestrator_brief_test.rs`:
+assembled from the values of `apps/agentty/src/app/orchestrator_brief_test.rs`:
 
 ```json
 {

@@ -6,20 +6,20 @@ description: Write or change Agentty PTY scenarios with the FeatureTest builder,
 # Write Feature Tests
 
 Use this skill when adding or changing a visible Agentty UI scenario under
-`crates/agentty/tests/e2e/`, or when a published demo's freshness hash varies for
-unchanged UI. Follow `crates/agentty/tests/e2e/AGENTS.md` for scenario rules and
+`apps/agentty/tests/e2e/`, or when a published demo's freshness hash varies for
+unchanged UI. Follow `apps/agentty/tests/e2e/AGENTS.md` for scenario rules and
 `skills/refresh-feature-recordings/SKILL.md` to record published artifacts.
 
 ## Name the Feature
 
 A published feature demo uses one name throughout the pipeline:
 
-| Artifact      | Path                                                    |
-| ------------- | ------------------------------------------------------- |
-| Test function | `test_{name}` in `crates/agentty/tests/e2e/{module}.rs` |
-| GIF file      | `docs/site/static/features/{name}.gif`                  |
-| PNG poster    | `docs/site/static/features/{name}.png`                  |
-| Zola page     | `docs/site/content/features/{name}.md`                  |
+| Artifact      | Path                                                  |
+| ------------- | ----------------------------------------------------- |
+| Test function | `test_{name}` in `apps/agentty/tests/e2e/{module}.rs` |
+| GIF file      | `docs/site/static/features/{name}.gif`                |
+| PNG poster    | `docs/site/static/features/{name}.png`                |
+| Zola page     | `docs/site/content/features/{name}.md`                |
 
 Choose a short, descriptive `snake_case` feature name, such as `session_creation`,
 `help_overlay`, or `tab_switch`.
@@ -29,8 +29,8 @@ Choose a short, descriptive `snake_case` feature name, such as `session_creation
 1. **Choose the test module.** Place the test in the E2E module matching the feature
    area. Session lifecycle, prompt, diff, review, and related topics live under
    `session/`. If no module fits, create one and register it in
-   `crates/agentty/tests/e2e/main.rs`, or in `crates/agentty/tests/e2e/session.rs` for a
-   new session topic.
+   `apps/agentty/tests/e2e/main.rs`, or in `apps/agentty/tests/e2e/session.rs` for a new
+   session topic.
 
 1. **Seed fixtures.** For scenarios unrelated to model selection, seed explicit sessions
    and settings with `ag_session::test_support` from the `test-utils` feature. Its named
@@ -39,7 +39,7 @@ Choose a short, descriptive `snake_case` feature name, such as `session_creation
    behavior keep explicit model-id expectations and refresh their recordings when that
    behavior changes.
 
-1. **Write the test with `FeatureTest`** from `crates/agentty/tests/e2e/common.rs`, as
+1. **Write the test with `FeatureTest`** from `apps/agentty/tests/e2e/common.rs`, as
    described in [Builder Reference](#builder-reference). Omit `.zola(...)` when only PTY
    coverage is needed.
 

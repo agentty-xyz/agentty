@@ -6,8 +6,8 @@ note: |
   The runtime dispatches user intent; clipboard reads happen behind the `app` and `infra`
   boundaries. Emit the paste intent and read `ag-clipboard` from there.
 files:
-  - crates/agentty/src/runtime/**/*.rs
-  - crates/agentty/src/runtime.rs
+  - apps/agentty/src/runtime/**/*.rs
+  - apps/agentty/src/runtime.rs
 ignores:
   - "**/*_test.rs"
   - "**/*_test/**"
