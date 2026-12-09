@@ -563,9 +563,30 @@ a:hover .badge-label {
 }
 
 /* ---- Touch, narrow screens, and reduced motion ---------------------- */
+/* On a coarse pointer every target has a hit area of at least 44×44px, which
+   is --control-height-lg. The label of a checkbox or radio is the target, with
+   its box inside it. A link that holds a badge, such as a release chip, grows
+   around the badge, which keeps its own size. Padding makes up the height of a
+   line, so the label or link keeps its text flowing; a page spaces neighbors
+   by --space-sm. A fine pointer keeps the sizes above. */
 @media (pointer: coarse) {
   .segmented button {
     min-height: var(--control-height-lg);
+  }
+
+  label:has(input[type="checkbox"], input[type="radio"]),
+  a:has(> .badge) {
+    min-width: var(--control-height-lg);
+    padding-block: calc((var(--control-height-lg) - 1lh) / 2);
+  }
+
+  /* A page's own display for such a label wins. */
+  :where(label:has(input[type="checkbox"], input[type="radio"]), a:has(> .badge)) {
+    display: inline-block;
+  }
+
+  a:has(> .badge) {
+    text-align: center;
   }
 }
 
