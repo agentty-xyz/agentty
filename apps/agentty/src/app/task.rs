@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use ag_forge::{ForgeRemote, ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewRequestClient};
 use ag_git::GitClient;
-use ag_telemetry::otlp::ExportFailure;
+use ag_telemetry::otlp::{ExportFailure, ExportFailureNotice};
 use ag_worker::RunClient;
 use askama::Template;
 use async_trait::async_trait;
@@ -30,7 +30,6 @@ use crate::app::review_prompt::MAX_REVIEW_PROVIDER_CALLS;
 use crate::app::session_diff::DeferredAutoReviewPersistenceRetry;
 use crate::app::{AppEvent, UpdateStatus, at_mention_task, spawn};
 use crate::domain::agent::{AgentCliInfo, AgentKind, AgentSelection, ReasoningLevel};
-use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::file_description::{FILE_DESCRIPTION_PREFIX_BYTES, FileDescriptionSyntax};
 use crate::domain::file_entry::FileEntry;
 use crate::domain::session::SessionId;

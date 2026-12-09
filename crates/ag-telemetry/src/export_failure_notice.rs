@@ -2,15 +2,16 @@
 
 use std::fmt;
 
-use ag_telemetry::otlp::{ExportFailure, FailureReason, Signal};
+use crate::export_failure::{ExportFailure, FailureReason, Signal};
 
-/// The first export failure of one signal for one reason, shown while
-/// Agentty runs.
+/// The first export failure of one signal for one reason, shown to the user
+/// while a host runs.
 ///
 /// Its text names the signal, the reason, and what is lost, such as
 /// `Telemetry: logs are not being exported (HTTP 404)`, and never an
-/// endpoint, a header, or a response body. The status bar combines all
-/// notices into one line with [`grouped_text`] or [`short_text`].
+/// endpoint, a header, or a response body. A host that shows several
+/// notices in one line combines them with [`grouped_text`] or
+/// [`short_text`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExportFailureNotice {
     /// Why the exports failed.

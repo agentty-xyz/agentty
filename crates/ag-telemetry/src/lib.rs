@@ -14,6 +14,8 @@ pub use opentelemetry::{Context, KeyValue};
 #[cfg(feature = "otlp")]
 mod export_failure;
 #[cfg(feature = "otlp")]
+mod export_failure_notice;
+#[cfg(feature = "otlp")]
 mod export_routes;
 #[cfg(feature = "otlp")]
 pub mod otlp;

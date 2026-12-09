@@ -9,7 +9,7 @@ use ag_forge::{
     ReviewComment, ReviewCommentAnchorSide, ReviewCommentSnapshot, ReviewCommentThread,
 };
 use ag_session::test_support as model_fixture;
-use ag_telemetry::otlp::{FailureReason, OtlpExport, Service, Signal};
+use ag_telemetry::otlp::{ExportFailureNotice, FailureReason, OtlpExport, Service, Signal};
 use app::review::{
     FocusedReviewPersistence, FocusedReviewPersistenceRetry, ReviewUpdate, apply_review_updates,
 };
@@ -21,7 +21,6 @@ use crate::app::branch_publish::BranchPublishTaskFailure;
 use crate::app::session::TurnAppliedState;
 use crate::app::session_state::SessionGitStatus;
 use crate::app::sync::ProjectSyncContext;
-use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::session::{PublishBranchAction, SessionId};
 use crate::infra::db::DbError;
 use crate::presentation::app_mode::{

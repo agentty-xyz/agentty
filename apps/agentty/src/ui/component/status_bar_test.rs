@@ -1,12 +1,11 @@
 //! Status bar version, update, project sync, project name, and help-hint
 //! rendering unit tests.
 
-use ag_telemetry::otlp::{FailureReason, Signal};
+use ag_telemetry::otlp::{ExportFailureNotice, FailureReason, Signal};
 use ratatui::style::Modifier;
 
 use super::{StatusBar, centered_label_area};
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
-use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::theme::ColorTheme;
 use crate::ui::{Component, style};

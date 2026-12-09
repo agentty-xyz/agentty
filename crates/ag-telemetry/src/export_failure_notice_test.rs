@@ -1,9 +1,30 @@
-use ag_telemetry::otlp::{FailureReason, Signal};
+//! Export failure notice tests for single, grouped, and short texts.
 
 use super::{ExportFailureNotice, grouped_text, short_text};
+use crate::export_failure::{ExportFailure, FailureReason, Signal};
 
 fn notice(signal: Signal, reason: FailureReason) -> ExportFailureNotice {
     ExportFailureNotice { reason, signal }
+}
+
+#[test]
+fn notice_keeps_the_signal_and_reason_of_a_recorded_failure() {
+    // Arrange
+    let failure = ExportFailure {
+        count: 3,
+        reason: FailureReason::HttpStatus(503),
+        rejected_items: 0,
+        signal: Signal::Metrics,
+    };
+
+    // Act
+    let from_failure = ExportFailureNotice::from(&failure);
+
+    // Assert
+    assert_eq!(
+        from_failure,
+        notice(Signal::Metrics, FailureReason::HttpStatus(503))
+    );
 }
 
 #[test]

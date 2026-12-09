@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use ag_telemetry::otlp::ExportFailureNotice;
+
 use crate::app::session_state::SessionGitStatus;
 use crate::app::{App, ProjectSyncStatus, Tab, UpdateStatus, session};
 use crate::domain::agent::{AgentCliInfo, AgentKind, AgentModel, ReasoningLevel};
-use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::harness::HarnessAvailability;
 use crate::domain::project::ProjectListItem;

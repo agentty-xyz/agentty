@@ -186,7 +186,7 @@ pub(crate) enum AppEvent {
     UpdateStatusChanged { update_status: UpdateStatus },
     /// Reports the first OTLP export failure of one signal for one reason.
     ExportFailed {
-        notice: crate::domain::export_failure_notice::ExportFailureNotice,
+        notice: ag_telemetry::otlp::ExportFailureNotice,
     },
     /// Indicates a session agent/model selection has been persisted.
     SessionModelUpdated {
@@ -616,8 +616,7 @@ pub(super) struct AppEventBatch {
     pub(super) reclaim_offers: Vec<(SessionId, crate::domain::graph_resource::ReclaimOffer)>,
     pub(super) update_status: Option<UpdateStatus>,
     /// OTLP export failure notices in arrival order.
-    pub(super) export_failure_notices:
-        Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
+    pub(super) export_failure_notices: Vec<ag_telemetry::otlp::ExportFailureNotice>,
     project_discovery_completions: Vec<crate::app::project_catalog::ProjectDiscoveryCompletion>,
 }
 

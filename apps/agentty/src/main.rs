@@ -10,12 +10,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::ReasoningLevel;
 use ag_git::{GitClient, RealGitClient};
-use ag_telemetry::otlp::{ExportFailure, ExportRoutes, OtlpError, OtlpExport, Service};
+use ag_telemetry::otlp::{
+    ExportFailure, ExportFailureNotice, ExportRoutes, OtlpError, OtlpExport, Service,
+};
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
 use agentty::domain::agent::AgentKind;
-use agentty::domain::export_failure_notice::ExportFailureNotice;
 use agentty::domain::remote_url::parse_platform_url;
 use agentty::infra::browser::RealBrowserClient;
 use agentty::infra::db::{
