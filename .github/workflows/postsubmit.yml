@@ -36,6 +36,7 @@ jobs:
         test-ag-git-src
         test-ag-harness-src
         test-ag-harness-cli-src
+        test-ag-layout-src
         test-ag-noise-src
         test-ag-protocol-src
         test-ag-session-src

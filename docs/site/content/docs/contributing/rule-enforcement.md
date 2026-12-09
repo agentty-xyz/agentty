@@ -61,6 +61,27 @@ ast-grep rules reject `#[expect(clippy::...)]` and `ast-grep-ignore` comments.
 `#[expect(<rustc lint>, reason = "...")]` stays available for rustc lints such as
 `unsafe_code`, where the exception is a reviewed property of one site.
 
+## Sharing a Check
+
+<a id="rule-enforcement-sharing"></a> A check that a workspace importing Agentty's
+standards must also run lives in a library under `crates/`, so the workspace calls the
+same code instead of copying it. `xtask check-layout` is a thin caller of the layout
+check in `ag-layout`, which a consumer depends on as a git dependency of this repository
+under `[dependencies]` of its own tooling, such as a maintenance binary, and calls
+there. The lockfile pins the commit, so it moves together with the imported standards:
+
+```rust
+if let Err(violations) = ag_layout::check_workspace() {
+    eprintln!("{violations}");
+    std::process::exit(1);
+}
+```
+
+`check_workspace` reads `cargo metadata` of the workspace enclosing the current
+directory. A caller that already holds `cargo metadata --no-deps --format-version 1`
+output passes it to `ag_layout::check_metadata` instead. The rules are the first two of
+the "Repository Layout" standard.
+
 ## Proposing a Rule
 
 <a id="rule-enforcement-proposing"></a> Propose a rule when a review keeps repeating the

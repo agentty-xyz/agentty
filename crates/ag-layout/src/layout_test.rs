@@ -1,10 +1,8 @@
-//! Repository layout check unit tests.
-
-use std::ffi::OsString;
+//! Repository layout policy unit tests.
 
 use serde_json::{Value, json};
 
-use crate::check_layout::{LayoutCheck, MockWorkspace, RealWorkspace, Workspace, run};
+use crate::check_metadata;
 
 const ROOT: &str = "/repo";
 
@@ -44,16 +42,8 @@ fn check(packages: &[Value], workspace_metadata: &Value) -> Result<(), String> {
     })
     .to_string()
     .into_bytes();
-    let mut workspace = MockWorkspace::new();
-    workspace
-        .expect_metadata()
-        .once()
-        .return_once(move || Ok(metadata));
 
-    LayoutCheck {
-        workspace: &workspace,
-    }
-    .run()
+    check_metadata(&metadata)
 }
 
 #[test]
@@ -185,64 +175,33 @@ fn a_released_library_and_a_library_depending_on_an_app_are_reported() {
 
 #[test]
 fn unreadable_metadata_fails_the_check() {
-    // Arrange
-    let mut workspace = MockWorkspace::new();
-    workspace
-        .expect_metadata()
-        .once()
-        .return_once(|| Ok(b"{}".to_vec()));
-    let mut failing = MockWorkspace::new();
-    failing
-        .expect_metadata()
-        .once()
-        .return_once(|| Err("no cargo".to_string()));
-
     // Act
-    let invalid = LayoutCheck {
-        workspace: &workspace,
-    }
-    .run();
-    let failed = LayoutCheck {
-        workspace: &failing,
-    }
-    .run();
+    let result = check_metadata(b"{}");
 
     // Assert
     assert!(
-        invalid
+        result
             .expect_err("invalid metadata")
             .starts_with("Failed to parse cargo metadata:")
     );
-    assert_eq!(failed, Err("no cargo".to_string()));
 }
 
 #[test]
-fn real_workspace_reports_cargo_metadata_failures() {
+fn packages_outside_the_workspace_root_are_not_governed() {
     // Arrange
-    let failing = RealWorkspace {
-        cargo: OsString::from("false"),
-    };
-    let missing = RealWorkspace {
-        cargo: OsString::from("xtask-missing-cargo"),
-    };
+    let mut registry_app = package("apps", "tool", &[], &[], &Value::Null);
+    registry_app["manifest_path"] = json!("/home/user/.cargo/registry/apps/tool/Cargo.toml");
+    let mut registry_library = package("crates", "core", &["cli"], &[("tool", None)], &Value::Null);
+    registry_library["manifest_path"] = json!("/home/user/.cargo/git/crates/core/Cargo.toml");
+    let packages = [
+        package("apps", "tool", &["tool"], &[], &Value::Null),
+        package("crates", "shared", &[], &[("tool", None)], &Value::Null),
+        registry_app,
+        registry_library,
+    ];
 
     // Act
-    let failing_result = failing.metadata();
-    let missing_result = missing.metadata();
-
-    // Assert
-    assert_eq!(failing_result, Err("cargo metadata failed: ".to_string()));
-    assert!(
-        missing_result
-            .expect_err("missing cargo")
-            .starts_with("Failed to run cargo metadata:")
-    );
-}
-
-#[test]
-fn production_composition_passes_on_this_workspace() {
-    // Act
-    let result = run();
+    let result = check(&packages, &Value::Null);
 
     // Assert
     assert_eq!(result, Ok(()));
