@@ -17,6 +17,10 @@ pub(crate) const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 /// does not pass one.
 pub const CHATGPT_AUTH_FILE_ENV: &str = "CHATGPT_AUTH_FILE";
 pub(crate) const CHATGPT_BASE_URL_ENV: &str = "CHATGPT_BASE_URL";
+/// Environment variable naming the data directory Agentty and `ag-harness`
+/// share, `~/.agentty` by default.
+#[cfg(feature = "providers-openai")]
+const AGENTTY_ROOT_ENV: &str = "AGENTTY_ROOT";
 
 /// GPT-6.2 Sol on a `ChatGPT` plan.
 pub const CHATGPT_GPT_6_2_SOL: &str = "gpt-6.2-sol";
@@ -100,11 +104,11 @@ pub(crate) fn auth_file(
 /// blank, else [`CHATGPT_CREDENTIAL_FILE`] under `data_dir`, or `None` when
 /// neither is available.
 ///
-/// The harness keeps no default data directory; each host resolves its
-/// own, such as Agentty's `~/.agentty`, and passes the result to
+/// Apart from the data directory [`agentty_data_dir`] resolves for hosts that
+/// share Agentty's, the harness keeps no default data directory; a host with
+/// its own resolves it and passes the result to
 /// [`super::ModelConfiguration::auth_file`] and
-/// [`super::ChatGptSignIn::new`]. Hosts that share a data directory, such as
-/// Agentty and `ag-harness login chatgpt`, thereby find the same sign-in.
+/// [`super::ChatGptSignIn::new`].
 #[cfg(feature = "providers-openai")]
 pub fn auth_file_in(
     mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
@@ -113,6 +117,37 @@ pub fn auth_file_in(
     auth_file(&mut environment)
         .ok()
         .or_else(|| data_dir.map(|data_dir| data_dir.join(CHATGPT_CREDENTIAL_FILE)))
+}
+
+/// Returns the data directory Agentty and `ag-harness` share: the
+/// `AGENTTY_ROOT` directory, else `.agentty` under `HOME`, or `None` when
+/// neither variable is set. Like `agentty`, a variable is used as given
+/// unless it is empty.
+#[cfg(feature = "providers-openai")]
+pub fn agentty_data_dir(
+    mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Option<PathBuf> {
+    let mut set = |name: &str| {
+        environment(name)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+
+    set(AGENTTY_ROOT_ENV).or_else(|| set("HOME").map(|home| home.join(".agentty")))
+}
+
+/// Returns the `ChatGPT` credential file Agentty and `ag-harness login
+/// chatgpt` share, so a sign-in made by one serves the other: the file
+/// `CHATGPT_AUTH_FILE` names, else [`CHATGPT_CREDENTIAL_FILE`] under
+/// [`agentty_data_dir`], or `None` when none of those variables is set.
+#[cfg(feature = "providers-openai")]
+pub fn shared_auth_file(
+    mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
+) -> Option<PathBuf> {
+    let data_dir = agentty_data_dir(&mut environment);
+
+    auth_file_in(environment, data_dir.as_deref())
 }
 
 /// Returns whether `auth_file` holds a sign-in that can still serve

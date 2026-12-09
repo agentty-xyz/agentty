@@ -185,7 +185,8 @@ pub use chatgpt::{
 };
 #[cfg(feature = "providers-openai")]
 pub use chatgpt::{
-    ChatGptConfig, auth_file_in as chatgpt_auth_file_in, is_signed_in as chatgpt_is_signed_in,
+    ChatGptConfig, agentty_data_dir, auth_file_in as chatgpt_auth_file_in,
+    is_signed_in as chatgpt_is_signed_in, shared_auth_file as chatgpt_shared_auth_file,
 };
 #[cfg(feature = "providers-openai")]
 pub use chatgpt_sign_in::{

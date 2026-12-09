@@ -23,6 +23,7 @@ use ag_harness::provider::{
     DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, ModelConfiguration,
     ModelConfigurationError, ModelProvider, OPENAI_COMPATIBLE_CONTEXT_WINDOW_ENV,
     OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS_ENV, OPENAI_COMPATIBLE_REPORTED_COST_ENV,
+    chatgpt_shared_auth_file,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::SessionInfo;
@@ -1063,9 +1064,8 @@ fn model_catalog(
     warning_output: &mut impl io::Write,
 ) -> Result<ModelCatalog, CliError> {
     let base_url_name = provider.base_url_environment();
-    // The harness keeps no default sign-in location, so the CLI passes the
-    // one it shares with Agentty.
-    let auth_file = login::chatgpt_auth_file(environment);
+    // The sign-in the CLI shares with Agentty.
+    let auth_file = chatgpt_shared_auth_file(&mut *environment);
     let catalog = ModelCatalog::from_environment_with_auth_file(
         |name| match base_url {
             Some(base_url) if name == base_url_name => Ok(base_url.to_string()),
@@ -1136,11 +1136,11 @@ fn connect_model(
     if let Some(base_url) = base_url {
         configuration = configuration.base_url(base_url);
     }
-    // Only the `ChatGPT` provider reads a sign-in; the harness keeps no
-    // default location, so the CLI passes the one it shares with Agentty.
+    // Only the `ChatGPT` provider reads a sign-in, the one the CLI shares
+    // with Agentty.
     if provider.requires_sign_in() {
         let auth_file =
-            login::chatgpt_auth_file(environment).ok_or(CliError::ChatGptAuthFileLocation)?;
+            chatgpt_shared_auth_file(&mut *environment).ok_or(CliError::ChatGptAuthFileLocation)?;
         configuration = configuration.auth_file(auth_file);
     }
     let client = configuration.client_from_environment(&mut *environment)?;

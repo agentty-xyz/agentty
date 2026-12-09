@@ -1022,13 +1022,14 @@ stored in a credential file the host chooses with `ModelConfiguration::auth_file
 the one `CHATGPT_AUTH_FILE` names; the harness has no default location. A host writes it
 with `ChatGptSignIn::from_environment_with_auth_file(environment, auth_file)` or
 `ChatGptLogin`, and `ModelCatalog::from_environment_with_auth_file` catalogs its models
-from it. `chatgpt_auth_file_in(environment, data_dir)` locates the file under a host's
-data directory, so `ag-harness login chatgpt` and Agentty share
-`~/.agentty/auth/chatgpt.json`. `client_from_environment` fails with
-`ModelConfigurationError::SignIn` until the user signs in, and each request refreshes
-the one-hour access token shortly before it expires, serializing rotating refreshes
-across processes with a lock file. Its models report `openai_chatgpt` as their provider,
-so resumed sessions keep plan billing.
+from it. `chatgpt_shared_auth_file(environment)` locates the file that Agentty and
+`ag-harness login chatgpt` share: `CHATGPT_AUTH_FILE`, else `auth/chatgpt.json` under
+`agentty_data_dir(environment)`, which is `AGENTTY_ROOT` or `~/.agentty`. A host with
+its own data directory passes it to `chatgpt_auth_file_in(environment, data_dir)`.
+`client_from_environment` fails with `ModelConfigurationError::SignIn` until the user
+signs in, and each request refreshes the one-hour access token shortly before it
+expires, serializing rotating refreshes across processes with a lock file. Its models
+report `openai_chatgpt` as their provider, so resumed sessions keep plan billing.
 
 ### Custom providers
 

@@ -12,7 +12,7 @@ use std::{env, io};
 use ag_harness::catalog::{ModelCatalog, ModelId, ModelSelector, Role};
 use ag_harness::event::{RunEvent, RunId};
 use ag_harness::model::ReasoningEffort;
-use ag_harness::provider::ModelProvider;
+use ag_harness::provider::{ModelProvider, chatgpt_shared_auth_file};
 use ag_harness::store::{MemoryStore, SessionInfo};
 use ag_harness::{
     CancelToken, ErrorKind, EventStream, Harness, HarnessBuilder, HarnessError, Repository,
@@ -34,7 +34,7 @@ use super::protocol::{
     SessionCreateParams, SessionOpened, SessionResumeParams, SessionTranscriptParams, SessionUsage,
     StoreChoice, Transcript, line,
 };
-use crate::{connect_model, login, select_cataloged, select_direct, stored_model_identity_parts};
+use crate::{connect_model, select_cataloged, select_direct, stored_model_identity_parts};
 
 /// Event lines runs may queue before the next one waits for the server to
 /// write them.
@@ -453,9 +453,8 @@ where
         builder: HarnessBuilder,
         model: &ModelChoice,
     ) -> Result<HarnessBuilder, ServeError> {
-        // The harness keeps no default sign-in location, so the server
-        // passes the one the CLI shares with Agentty.
-        let auth_file = login::chatgpt_auth_file(&mut self.environment);
+        // The sign-in the server shares with Agentty and the CLI.
+        let auth_file = chatgpt_shared_auth_file(&mut self.environment);
         let catalog = ModelCatalog::from_environment_with_auth_file(
             &mut self.environment,
             auth_file.as_deref(),
