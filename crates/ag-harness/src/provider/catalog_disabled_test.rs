@@ -45,6 +45,33 @@ fn only_the_compiled_family_is_enabled() {
 }
 
 #[test]
+fn stored_names_of_disabled_providers_are_not_recognized() {
+    // Arrange
+    let written = [
+        ("meta", ModelProvider::Muse),
+        ("moonshot_ai", ModelProvider::Kimi),
+        ("alibaba_cloud", ModelProvider::Qwen),
+        ("deepseek", ModelProvider::DeepSeek),
+        ("zai", ModelProvider::Zai),
+        ("minimax", ModelProvider::MiniMax),
+        ("tencent", ModelProvider::Tencent),
+        ("openai", ModelProvider::OpenAi),
+        ("openai_chatgpt", ModelProvider::ChatGpt),
+        ("anthropic", ModelProvider::Anthropic),
+        ("openai_compatible", ModelProvider::OpenAiCompatible),
+    ];
+
+    // Act
+    let restored = written.map(|(name, _)| ModelProvider::from_stored_name(name));
+
+    // Assert
+    assert_eq!(
+        restored,
+        written.map(|(_, provider)| provider.is_enabled().then_some(provider))
+    );
+}
+
+#[test]
 fn disabled_provider_fails_before_reading_the_environment() {
     for provider in disabled_providers() {
         // Arrange

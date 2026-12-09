@@ -1189,20 +1189,9 @@ fn stored_model_identity_parts(
     model: Option<&str>,
 ) -> Result<(ModelProvider, String), CliError> {
     let model = model.ok_or(CliError::MissingModelIdentity)?.to_string();
-    let provider = match provider {
-        Some("meta") => ModelProvider::Muse,
-        Some("moonshot_ai") => ModelProvider::Kimi,
-        Some("alibaba_cloud") => ModelProvider::Qwen,
-        Some("deepseek") => ModelProvider::DeepSeek,
-        Some("tencent") => ModelProvider::Tencent,
-        Some("zai") => ModelProvider::Zai,
-        Some("minimax") => ModelProvider::MiniMax,
-        Some("openai") => ModelProvider::OpenAi,
-        Some("openai_chatgpt") => ModelProvider::ChatGpt,
-        Some("anthropic") => ModelProvider::Anthropic,
-        Some("openai_compatible") => ModelProvider::OpenAiCompatible,
-        _ => return Err(CliError::MissingModelIdentity),
-    };
+    let provider = provider
+        .and_then(ModelProvider::from_stored_name)
+        .ok_or(CliError::MissingModelIdentity)?;
 
     Ok((provider, model))
 }

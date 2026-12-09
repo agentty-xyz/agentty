@@ -2090,6 +2090,7 @@ pub fn ag_harness::provider::ModelProvider::cost_tier(self, &str) -> core::optio
 pub fn ag_harness::provider::ModelProvider::cost_tier_at(self, &str, &str) -> core::option::Option<ag_harness::catalog::CostTier>
 pub fn ag_harness::provider::ModelProvider::declared_profile(self, &str, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>) -> core::result::Result<core::option::Option<ag_harness::model::ModelProfile>, ag_harness::provider::ModelConfigurationError>
 pub const fn ag_harness::provider::ModelProvider::default_base_url(self) -> core::option::Option<&'static str>
+pub fn ag_harness::provider::ModelProvider::from_stored_name(&str) -> core::option::Option<Self>
 pub const fn ag_harness::provider::ModelProvider::is_enabled(self) -> bool
 pub const fn ag_harness::provider::ModelProvider::known_models(self) -> &'static [&'static str]
 pub fn ag_harness::provider::ModelProvider::local_server(self, impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>) -> core::result::Result<core::option::Option<ag_router::local_server::LocalServer>, ag_harness::provider::ModelConfigurationError>
