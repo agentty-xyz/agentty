@@ -44,7 +44,7 @@ fn relay_config() -> RelayConfig {
 async fn platform_with_relay(relay: &RelayHandle) -> MockServer {
     let server = MockServer::start().await;
     let relay_url = format!("ws://{}", relay.local_addr());
-    let pairing_url = format!("{}/sessions/", server.uri());
+    let pairing_url = format!("{}/sessions?pair", server.uri());
     Mock::given(method("GET"))
         .and(path("/api/v1/account"))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
@@ -104,7 +104,7 @@ async fn remote_control_through_the_platform_relay() -> Result<(), Box<dyn std::
     let relay = ag_relay::start(relay_config()).await?;
     let server = platform_with_relay(&relay).await;
     let pairing_link = format!(
-        "{}/sessions/#relay=ws%3A%2F%2F127%2E0%2E0%2E1%3A{}&key=",
+        "{}/sessions?pair#relay=ws%3A%2F%2F127%2E0%2E0%2E1%3A{}&key=",
         server.uri(),
         relay.local_addr().port()
     );

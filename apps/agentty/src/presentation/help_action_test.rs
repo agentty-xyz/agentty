@@ -94,7 +94,7 @@ fn test_registered_platform_actions_follow_remote_control_pairings_and_devices()
             id: 1,
         }],
         relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions/".to_string(),
+            "https://platform.example/sessions?pair".to_string(),
             RelayStatus::Connected,
         )),
         ..RemoteControlView::default()

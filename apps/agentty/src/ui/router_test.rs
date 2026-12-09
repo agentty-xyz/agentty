@@ -749,7 +749,7 @@ fn render_list_background_keeps_the_platform_label_plain_while_devices_connect()
             name: "Phone".to_string(),
         }],
         relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions/#code=ABCD".to_string(),
+            "https://platform.example/sessions?pair#code=ABCD".to_string(),
             RelayStatus::Connected,
         )),
         ..RemoteControlView::default()

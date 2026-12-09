@@ -239,7 +239,7 @@ fn install_launcher_with_links(
 /// Returns the relay a platform offers.
 fn platform_relay() -> RemoteControlService {
     RemoteControlService {
-        pairing_url: "https://platform.example/sessions/".to_string(),
+        pairing_url: "https://platform.example/sessions?pair".to_string(),
         relay_url: "wss://relay.platform.example".to_string(),
     }
 }
@@ -1691,7 +1691,7 @@ async fn device_selection_stays_within_the_paired_devices() {
 /// Returns another relay a platform may offer later.
 fn moved_platform_relay() -> RemoteControlService {
     RemoteControlService {
-        pairing_url: "https://platform.example/pair/".to_string(),
+        pairing_url: "https://platform-2.example/sessions?pair".to_string(),
         relay_url: "wss://relay-2.platform.example".to_string(),
     }
 }
@@ -1740,7 +1740,10 @@ async fn a_new_platform_relay_waits_while_off_and_moves_running_remote_control()
         *relays.lock().expect("relays lock"),
         vec![platform_relay().relay_url, moved_platform_relay().relay_url]
     );
-    assert!(moved_link.is_some_and(|link| link.starts_with("https://platform.example/pair/#")));
+    assert!(
+        moved_link
+            .is_some_and(|link| link.starts_with("https://platform-2.example/sessions?pair#"))
+    );
     assert_eq!(app.remote_control.view().relay, None);
     assert_eq!(app.remote_control.view().error, None);
 }

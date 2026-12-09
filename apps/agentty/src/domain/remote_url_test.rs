@@ -48,8 +48,12 @@ fn page_url_needs_a_web_scheme_and_keeps_its_trailing_slash() {
     // Arrange
     let accepted = [
         (
-            "https://platform.example/sessions/",
-            "https://platform.example/sessions/",
+            "https://platform.example/sessions?pair",
+            "https://platform.example/sessions?pair",
+        ),
+        (
+            "https://platform.example/pages/",
+            "https://platform.example/pages/",
         ),
         (" http://127.0.0.1:9/ ", "http://127.0.0.1:9/"),
         ("https://platform.example", "https://platform.example"),

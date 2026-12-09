@@ -275,7 +275,7 @@ async fn account_presents_the_token_and_returns_the_offered_relay() {
             "services": {
                 "remote_control": {
                     "relay_url": "wss://relay.platform.example/",
-                    "pairing_url": "https://platform.example/sessions/",
+                    "pairing_url": "https://platform.example/sessions?pair",
                 },
             },
         })))
@@ -292,7 +292,7 @@ async fn account_presents_the_token_and_returns_the_offered_relay() {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
             remote_control: Some(RemoteControlService {
-                pairing_url: "https://platform.example/sessions/".to_string(),
+                pairing_url: "https://platform.example/sessions?pair".to_string(),
                 relay_url: "wss://relay.platform.example".to_string(),
             }),
             sync: false,

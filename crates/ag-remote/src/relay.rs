@@ -95,7 +95,8 @@ pub enum RelayStatus {
 
 /// Builds the link a device opens to pair through the relay at `relay_url`
 /// from `page`, which serves the web client, such as a platform's pairing
-/// page.
+/// page `https://platform.example/sessions?pair`. `page` may carry a query,
+/// which the link keeps before the fragment.
 ///
 /// `relay_url` is a `ws://` or `wss://` URL. The client reads the relay
 /// address, `instance_key`, and `pairing_code` from the link's fragment.

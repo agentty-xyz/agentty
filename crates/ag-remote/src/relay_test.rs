@@ -67,7 +67,7 @@ fn pairing_link_on_another_page_keeps_the_page_and_the_fragment_format() {
 
     // Act
     let link = pairing_link_on_page(
-        "https://platform.example/sessions/",
+        "https://platform.example/sessions?pair",
         "wss://relay.platform.example/",
         &key,
         "ABCD-EFGH",
@@ -77,7 +77,7 @@ fn pairing_link_on_another_page_keeps_the_page_and_the_fragment_format() {
     assert_eq!(
         link,
         format!(
-            "https://platform.example/sessions/#relay=wss%3A%2F%2Frelay%2Eplatform%2Eexample&key={}&code=ABCD%2DEFGH",
+            "https://platform.example/sessions?pair#relay=wss%3A%2F%2Frelay%2Eplatform%2Eexample&key={}&code=ABCD%2DEFGH",
             "ab".repeat(32)
         )
     );

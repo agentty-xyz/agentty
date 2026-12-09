@@ -70,7 +70,7 @@ async fn platform_keys_follow_the_sign_in_state() {
             name: "Agentty on box".to_string(),
             // Nothing listens there, so the signed-in Agentty stays local.
             service: RemoteControlService {
-                pairing_url: "https://platform.example/sessions/".to_string(),
+                pairing_url: "https://platform.example/sessions?pair".to_string(),
                 relay_url: "ws://127.0.0.1:9".to_string(),
             },
         }),

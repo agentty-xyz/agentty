@@ -36,7 +36,7 @@ fn shown_link(app: &App) -> Option<String> {
 /// starts and keeps retrying without reaching anything.
 async fn offer_unreachable_platform_relay(app: &mut App) {
     app.set_platform_relay(Some(RemoteControlService {
-        pairing_url: "https://platform.example/sessions/".to_string(),
+        pairing_url: "https://platform.example/sessions?pair".to_string(),
         relay_url: "ws://127.0.0.1:9".to_string(),
     }))
     .await;
@@ -56,7 +56,7 @@ async fn n_replaces_the_pairing_link_of_running_remote_control() {
     // Assert
     let started = started.expect("remote control should start");
     let replaced = shown_link(&app).expect("n should keep remote control running");
-    assert!(started.starts_with("https://platform.example/sessions/#relay="));
+    assert!(started.starts_with("https://platform.example/sessions?pair#relay="));
     assert_ne!(replaced, started);
     app.stop_remote_control().await;
 }
