@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 
+use ag_telemetry::otlp::{self, ExportFailureNotice};
 use ag_tui_text::text_util;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -12,7 +13,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{ProjectSyncPhase, ProjectSyncStatus, UpdateStatus};
-use crate::domain::export_failure_notice::{self, ExportFailureNotice};
 use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::ui::{Component, help_format, style};
 
@@ -155,8 +155,8 @@ impl StatusBar {
         }
 
         fitted_notice(
-            export_failure_notice::grouped_text(&self.export_failure_notices),
-            export_failure_notice::short_text(self.export_failure_notices.len()),
+            otlp::grouped_text(&self.export_failure_notices),
+            otlp::short_text(self.export_failure_notices.len()),
             used_width,
             available_width,
         )

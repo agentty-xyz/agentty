@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use ag_telemetry::otlp::ExportFailureNotice;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::TableState;
@@ -12,7 +13,6 @@ use crate::app::session::session_branch;
 use crate::app::session_state::SessionGitStatus;
 use crate::app::{ProjectSyncStatus, Tab, UpdateStatus};
 use crate::domain::agent::{AgentCliInfo, AgentKind, ReasoningLevel};
-use crate::domain::export_failure_notice::ExportFailureNotice;
 use crate::domain::export_route_notice::ExportRouteNotice;
 use crate::domain::harness::HarnessAvailability;
 use crate::domain::project::ProjectListItem;

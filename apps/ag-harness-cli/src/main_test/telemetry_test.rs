@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 
-use ag_telemetry::otlp::{FailureReason, OtlpError, Signal};
+use ag_telemetry::otlp::OtlpError;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use prost::Message as _;
 use tokio::io::BufReader;
@@ -12,7 +12,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::support::{parse_cli, provider_response};
-use crate::{ChatMode, Cli, CliError, SharedWriter, execute_with_telemetry, export_failure_notice};
+use crate::{ChatMode, Cli, CliError, SharedWriter, execute_with_telemetry};
 
 /// Serializes tests that install an export: the tracer provider is
 /// process-wide, so concurrent exports in one test process would receive each
@@ -173,27 +173,6 @@ async fn rejected_export_warns_without_failing_the_chat() {
         "unexpected warning: {warnings}"
     );
     assert!(!failures.contains(&collector.uri()));
-}
-
-#[test]
-fn export_failure_notice_names_the_signal_the_reason_and_what_is_lost() {
-    // Arrange
-    let failures = [
-        (Signal::Logs, FailureReason::HttpStatus(404)),
-        (Signal::Traces, FailureReason::PartialSuccess),
-    ];
-
-    // Act
-    let notices = failures.map(|(signal, reason)| export_failure_notice(signal, reason));
-
-    // Assert
-    assert_eq!(
-        notices,
-        [
-            "Telemetry: logs are not being exported (HTTP 404)",
-            "Telemetry: some traces are not being exported (partial success)",
-        ]
-    );
 }
 
 #[test]

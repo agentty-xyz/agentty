@@ -3,8 +3,6 @@
 /// Workspace agent definitions and frontmatter parsing.
 pub mod agent_profile;
 pub mod composer;
-/// Notices for telemetry signals whose OTLP exports fail.
-pub mod export_failure_notice;
 /// Warning for telemetry signals a launch's OTLP endpoint cannot route.
 pub mod export_route_notice;
 /// Short file descriptions read from leading source documentation.

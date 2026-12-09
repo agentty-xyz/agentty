@@ -117,7 +117,7 @@ fn app_event_label_names_recorded_orchestrator_directives() {
 fn app_event_label_names_export_failures() {
     // Arrange
     let event = AppEvent::ExportFailed {
-        notice: crate::domain::export_failure_notice::ExportFailureNotice {
+        notice: ag_telemetry::otlp::ExportFailureNotice {
             reason: ag_telemetry::otlp::FailureReason::HttpStatus(404),
             signal: ag_telemetry::otlp::Signal::Logs,
         },

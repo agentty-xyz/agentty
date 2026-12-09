@@ -429,8 +429,7 @@ pub struct App {
     pub(crate) version_task_runner: Arc<dyn task::VersionTaskRunner>,
     /// OTLP export failures, one per signal and reason, in the order they
     /// first happened; the status bar shows them as one notice.
-    pub(crate) export_failure_notices:
-        Vec<crate::domain::export_failure_notice::ExportFailureNotice>,
+    pub(crate) export_failure_notices: Vec<ag_telemetry::otlp::ExportFailureNotice>,
     /// Signals the OTLP endpoint cannot route, shown in the status bar for
     /// the whole launch.
     pub(crate) export_route_notice: Option<crate::domain::export_route_notice::ExportRouteNotice>,

@@ -33,7 +33,7 @@ use ag_harness::{
     RunError, RunOutcome, RunRequest, Session, ToolSet, TurnRange, TurnRecord, TurnReport, Usage,
     UsageTotals,
 };
-use ag_telemetry::otlp::{ExportFailure, FailureReason, OtlpError, OtlpExport, Service, Signal};
+use ag_telemetry::otlp::{ExportFailure, ExportFailureNotice, OtlpError, OtlpExport, Service};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 use serde::Deserialize;
@@ -772,25 +772,8 @@ async fn report_export_failures(
     mut output: impl io::Write,
 ) {
     while let Some(failure) = failures.recv().await {
-        let _ = writeln!(
-            output,
-            "{}",
-            export_failure_notice(failure.signal, failure.reason)
-        );
+        let _ = writeln!(output, "{}", ExportFailureNotice::from(&failure));
     }
-}
-
-/// Names the signal, the reason, and what is lost, such as
-/// `Telemetry: logs are not being exported (HTTP 404)`. A partial success
-/// loses only the items the collector rejected, so it says `some`.
-fn export_failure_notice(signal: Signal, reason: FailureReason) -> String {
-    let share = if reason == FailureReason::PartialSuccess {
-        "some "
-    } else {
-        ""
-    };
-
-    format!("Telemetry: {share}{signal} are not being exported ({reason})")
 }
 
 /// Lets the chat and the export failure report write to one warning
