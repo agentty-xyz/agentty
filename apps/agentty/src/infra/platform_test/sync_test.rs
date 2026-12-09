@@ -595,10 +595,27 @@ async fn a_milestone_required_answer_keeps_only_a_plain_bounded_message() {
             409,
             json!({
                 "error": "milestone_required",
-                "message": "Create\u{202E} a\u{2066} mile\u{200B}stone\u{E0041}.",
+                "message": "Create\u{202E} a\u{2066} mile\u{200B}stone\u{E0041}\u{3164}\u{FE0F}\u{E0100}.",
             }),
             SyncError::MilestoneRequired {
                 message: Some("Create a milestone.".to_string()),
+            },
+        ),
+        (
+            409,
+            json!({ "error": "milestone_required", "message": "Create\na\tmilestone\u{7}." }),
+            SyncError::MilestoneRequired {
+                message: Some("Create a milestone.".to_string()),
+            },
+        ),
+        (
+            409,
+            json!({
+                "error": "milestone_required",
+                "message": "Create\u{85}a\u{2028}mile\u{2029}stone\u{A0}now.",
+            }),
+            SyncError::MilestoneRequired {
+                message: Some("Create a mile stone now.".to_string()),
             },
         ),
         (
@@ -1131,7 +1148,7 @@ async fn starting_explicit_task_number_omits_title_and_brief_and_parses_task_con
                 "number": 14,
                 "title": "Add queue picker",
                 "url": format!("{uri}/sync/projects/agentty/tasks/14"),
-                "brief": "Build queue picker\r\nSupport\tmulti-select\u{200B}.",
+                "brief": "Build queue picker\r\nSupport\tmulti-select\u{200B}\u{034F}\u{3164}\u{E0100}.\u{85}Last\u{2028}Done",
                 "acceptance_criteria": ["Lists ready tasks", "Spawns sessions", " "],
                 "depends_on": [
                     { "number": 0, "title": "Invalid dep", "state": "done" },
@@ -1175,7 +1192,7 @@ async fn starting_explicit_task_number_omits_title_and_brief_and_parses_task_con
                 "Lists ready tasks".to_string(),
                 "Spawns sessions".to_string()
             ],
-            brief: "Build queue picker\nSupport multi-select.".to_string(),
+            brief: "Build queue picker\nSupport multi-select.\nLast\nDone".to_string(),
             depends_on: vec![TaskContextDependency {
                 number: 13,
                 state: "done".to_string(),

@@ -16,6 +16,7 @@ use std::time::Duration;
 use ag_contracts::{
     TaskContext, TaskContextDependency, TaskContextHumanInput, TaskContextLink, TaskMilestone,
 };
+use ag_protocol::is_hidden_character;
 use async_trait::async_trait;
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
@@ -1290,33 +1291,16 @@ fn sync_error_for(
 }
 
 /// Returns a Sync message from an answer fit for the terminal: one line,
-/// with no control characters, cut to [`MAX_SYNC_MESSAGE_CHARS`], or
+/// with no hidden characters, cut to [`MAX_SYNC_MESSAGE_CHARS`], or
 /// `None` when nothing printable is left.
 fn sync_message_text(message: &str) -> Option<String> {
     let visible: String = message
         .chars()
-        .filter(|character| !is_invisible_format(*character))
+        .filter(|character| character.is_whitespace() || !is_hidden_character(*character))
         .collect();
     let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
 
     display_text(&one_line, MAX_SYNC_MESSAGE_CHARS)
-}
-
-/// Returns whether `character` draws nothing but can reorder or hide the
-/// text around it: bidirectional marks, overrides and isolates, zero-width
-/// and joiner characters, and tag characters.
-fn is_invisible_format(character: char) -> bool {
-    matches!(
-        character,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}'
-    )
 }
 
 /// Returns a session label from an answer fit for the terminal, or `None`
@@ -1719,7 +1703,7 @@ fn validate_task_url(url: Option<String>, base_url: &str) -> Option<String> {
 }
 
 /// Normalizes multi-line untrusted text from Sync answers to `\n`, drops
-/// control and invisible formatting characters, and caps to `max_chars`.
+/// hidden characters, and caps to `max_chars`.
 fn clean_multiline_text(text: &str, max_chars: usize) -> String {
     let normalized = text.replace("\r\n", "\n");
     let cleaned: String = normalized
@@ -1727,7 +1711,7 @@ fn clean_multiline_text(text: &str, max_chars: usize) -> String {
         .filter_map(|character| match character {
             '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' => Some('\n'),
             '\t' => Some(' '),
-            character if character.is_control() || is_invisible_format(character) => None,
+            character if is_hidden_character(character) => None,
             character => Some(character),
         })
         .collect();
