@@ -37,7 +37,7 @@ const INSTANCE_NAME: &str = "Agentty on box";
 /// Returns the relay the scripted platform offers.
 fn service() -> RemoteControlService {
     RemoteControlService {
-        pairing_url: "https://platform.example/sessions/".to_string(),
+        pairing_url: "https://platform.example/sessions?pair".to_string(),
         relay_url: "wss://relay.platform.example".to_string(),
     }
 }
@@ -1046,7 +1046,7 @@ async fn a_registered_agentty_checks_the_account_then_starts_remote_control_thro
     assert_eq!(checking, Some(PlatformAccess::Checking));
     assert!(
         link.as_ref()
-            .is_some_and(|link| link.starts_with("https://platform.example/sessions/#relay="))
+            .is_some_and(|link| link.starts_with("https://platform.example/sessions?pair#relay="))
     );
     assert_eq!(reopened_link, link);
     assert_eq!(app.remote_control.view().relay, None);

@@ -40,10 +40,11 @@ relay, and devices connect to the same relay from the page the platform serves.
 1. The tab shows the relay state, a pairing link, and a QR code of the link. The code
    sits beside the details, or below the relay state in a narrow terminal; when it fits
    nowhere, the tab asks you to enlarge the terminal to show it.
-1. Scan the code or open the link on the other device. The platform's pairing page opens
-   with the code filled in: name the device and press `Pair`. On this computer, press
-   `o` to open the link; press `c` to copy it for another device. Copying uses the
-   terminal clipboard; if the terminal does not support it, select the link instead.
+1. Scan the code or open the link on the other device. The link opens the platform's
+   Sessions page, at `/sessions?pair` on the hosted platform, with the code filled in:
+   name the device and press `Pair`. On this computer, press `o` to open the link; press
+   `c` to copy it for another device. Copying uses the terminal clipboard; if the
+   terminal does not support it, select the link instead.
 1. The device shows a four-character confirmation code, and the tab shows a pairing
    request with the same code. Press `y` to approve it only when the codes match, or `x`
    to deny it.

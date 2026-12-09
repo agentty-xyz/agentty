@@ -71,7 +71,7 @@ fn account_with_relay(uri: &str) -> ResponseTemplate {
         "services": {
             "remote_control": {
                 "relay_url": "ws://127.0.0.1:9",
-                "pairing_url": format!("{uri}/sessions/"),
+                "pairing_url": format!("{uri}/sessions?pair"),
             },
         },
     }))
@@ -132,7 +132,7 @@ fn kept_on_test(name: &str, server: &MockServer) -> FeatureTest {
 async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let server = fake_platform(account_with_relay).await;
-    let pairing_page = format!("{}/sessions/#relay=", server.uri());
+    let pairing_page = format!("{}/sessions?pair#relay=", server.uri());
     Mock::given(method("PUT"))
         .and(path_regex("^/api/v1/instances/[0-9a-f]{64}$"))
         .respond_with(|request: &Request| {

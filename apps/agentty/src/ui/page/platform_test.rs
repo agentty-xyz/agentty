@@ -305,7 +305,7 @@ fn registered_page_shows_remote_control_through_the_platform_relay() {
             id: 1,
         }],
         relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions/#relay=x".to_string(),
+            "https://platform.example/sessions?pair#relay=x".to_string(),
             RelayStatus::NotAdmitted,
         )),
         ..RemoteControlView::default()
@@ -325,7 +325,7 @@ fn registered_page_shows_remote_control_through_the_platform_relay() {
     assert!(running.contains("Remote  On"));
     assert!(running.contains("Relay   Not admitted"));
     assert!(running.contains("The relay refused this Agentty"));
-    assert!(running.contains("https://platform.example/sessions/#relay=x"));
+    assert!(running.contains("https://platform.example/sessions?pair#relay=x"));
     assert!(running.contains("Confirm K7QX"));
     assert!(running.contains("Phone"));
     assert!(running.contains("y: approve | x: deny | n: new code | o: open link | c: copy link"));
@@ -337,7 +337,7 @@ fn registered_page_shows_remote_control_through_the_platform_relay() {
 /// as long as the platform's, keep on, and one connected device.
 fn platform_remote_control() -> RemoteControlView {
     let link = format!(
-        "https://platform.agentty.xyz/?pair#relay=wss%3A%2F%2Frelay%2Eplatform%2Eagentty%2Exyz\
+        "https://platform.agentty.xyz/sessions?pair#relay=wss%3A%2F%2Frelay%2Eplatform%2Eagentty%2Exyz\
          &key={}&code=ABCD%2DEFGH",
         "0123456789abcdef".repeat(4)
     );
@@ -445,7 +445,7 @@ fn key_hints_stay_whole_beside_a_qr_code_of_any_size() {
 
     for (key, qr_width) in keys {
         let link = format!(
-            "http://127.0.0.1:43785/sessions/#relay=ws%3A%2F%2F127%2E0%2E0%2E1%3A9&key={key}\
+            "http://127.0.0.1:43785/sessions?pair#relay=ws%3A%2F%2F127%2E0%2E0%2E1%3A9&key={key}\
              &code=SNXR%2DPNWE"
         );
         let remote_control = RemoteControlView {

@@ -104,10 +104,11 @@ only the handshake and the streams.
 Both patterns use X25519, AES-256-GCM, and SHA-256. Each role has its own prologue, so a
 handshake of one role cannot be replayed as the other.
 
-The pairing link opens the platform's pairing page and carries the relay address, the
-instance key, and the one-time code in its fragment. Browsers do not send the fragment
-to a server, so neither the relay nor the platform's server receives the code; the web
-client reads it from the page's address.
+The pairing link opens the platform's pairing page, such as
+`https://platform.example/sessions?pair`, and carries the relay address, the instance
+key, and the one-time code in its fragment. Browsers do not send the fragment to a
+server, so neither the relay nor the platform's server receives the code; the web client
+reads it from the page's address.
 
 ## Design decisions
 

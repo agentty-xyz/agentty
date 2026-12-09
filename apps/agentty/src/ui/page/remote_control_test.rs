@@ -86,7 +86,7 @@ fn relay_view(status: RelayStatus, notice: Option<&str>) -> RemoteControlView {
     RemoteControlView {
         notice: notice.map(str::to_string),
         relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions/#code=ABCD".to_string(),
+            "https://platform.example/sessions?pair#code=ABCD".to_string(),
             status,
         )),
         ..RemoteControlView::default()
@@ -217,7 +217,7 @@ fn relay_puts_the_qr_code_beside_the_text_when_there_is_room() {
     );
     assert!(
         text.iter()
-            .any(|line| line.contains("https://platform.example/sessions/#code=ABCD"))
+            .any(|line| line.contains("https://platform.example/sessions?pair#code=ABCD"))
     );
     assert!(
         text.iter()
@@ -312,7 +312,7 @@ fn relay_link_without_a_qr_code_asks_for_no_larger_terminal() {
     // Arrange
     let view = RemoteControlView {
         relay: Some(RemoteRelayView {
-            link: "https://platform.example/sessions/#code=ABCD".to_string(),
+            link: "https://platform.example/sessions?pair#code=ABCD".to_string(),
             qr_code: Vec::new(),
             status: RelayStatus::Connected,
         }),
