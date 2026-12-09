@@ -65,6 +65,7 @@ use tempfile::TempDir;
 mod grader;
 
 use grader::Case;
+use grader::forge_cases::FIXTURE_TAG;
 
 /// Result of one fallible evaluation step.
 type EvaluationResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -439,7 +440,8 @@ impl Fixture {
         Ok(folder)
     }
 
-    /// Makes `folder` a Git repository whose one commit holds its files.
+    /// Makes `folder` a Git repository whose one commit holds its files, and
+    /// tags that commit as [`FIXTURE_TAG`].
     ///
     /// # Errors
     /// Returns an error when a Git command cannot start or fails.
@@ -460,13 +462,14 @@ impl Fixture {
                     "--quiet",
                     "--message=Evaluation fixture",
                 ],
+                &["tag", FIXTURE_TAG],
             ],
         )
     }
 
-    /// Returns `folder` to its committed fixture, so a case that may edit
-    /// it, such as the denial case's script, cannot change what later
-    /// repetitions and cases see.
+    /// Returns `folder` to its fixture commit, so a case that may edit it,
+    /// such as the denial case's script, or commit to it, cannot change what
+    /// later repetitions and cases see.
     ///
     /// # Errors
     /// Returns an error when a Git command cannot start or fails.
@@ -474,7 +477,7 @@ impl Fixture {
         Self::git(
             folder,
             &[
-                &["reset", "--quiet", "--hard"],
+                &["reset", "--quiet", "--hard", FIXTURE_TAG],
                 &["clean", "--quiet", "-d", "--force"],
             ],
         )

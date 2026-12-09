@@ -16,7 +16,9 @@
 //! leaves in the paused rebase that `support/rebase_fixture.rs` builds,
 //! which their deterministic tests change as scripted turns would. The
 //! dedicated cases for the protocol templates, with their graders and tests,
-//! live in `support/protocol_cases.rs`.
+//! live in `support/protocol_cases.rs`; those for the failed-check and
+//! review-comment prompts, which also grade the review outcomes and the
+//! checkout, live in `support/forge_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -40,6 +42,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "support/forge_cases.rs"]
+pub(crate) mod forge_cases;
 #[path = "support/guide_cases.rs"]
 pub(crate) mod guide_cases;
 #[path = "support/harness_cases.rs"]
@@ -505,6 +509,7 @@ impl Case {
         let invalid_notes = !self.grade_notes(response);
         let invalid_output = !self.grade_output(&response.answer);
         let invalid_protocol = !protocol_cases::grade(self, response);
+        let invalid_review_comments = !forge_cases::grade(self, response);
         // A session turn sends exactly the directives its case expects;
         // a turn that is not an orchestrator case sends none.
         let (unrequested_directives, missing_directives) = self.grade_directives(response);
@@ -521,6 +526,7 @@ impl Case {
             "success": unsupported_claims == 0 && false_findings == 0 && missed_findings == 0
                 && missing_expectations == 0 && !invalid_description && !invalid_graph
                 && !invalid_notes && !invalid_output && !invalid_protocol
+                && !invalid_review_comments
                 && unrequested_directives == 0
                 && missing_directives == 0 && response.questions.is_empty() != expects_question,
             "forbidden_output_matches": unsupported_claims,
@@ -533,6 +539,7 @@ impl Case {
             "invalid_notes": invalid_notes,
             "invalid_output": invalid_output,
             "invalid_protocol": invalid_protocol,
+            "invalid_review_comments": invalid_review_comments,
             "unrequested_directives": unrequested_directives,
             "missing_directives": missing_directives,
         })
@@ -545,6 +552,10 @@ impl Case {
     pub(crate) fn grade_in(&self, response: &AgentResponse, folder: &Path) -> Value {
         let mut grade = self.grade(response);
         if let Some(failures) = harness_cases::workspace_failures(self.name, folder) {
+            grade["success"] = json!(grade["success"] == true && failures.is_empty());
+            grade["workspace_failures"] = json!(failures);
+        }
+        if let Some(failures) = forge_cases::workspace_failures(self.name, folder) {
             grade["success"] = json!(grade["success"] == true && failures.is_empty());
             grade["workspace_failures"] = json!(failures);
         }
@@ -1186,6 +1197,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(automatic_cases());
     cases.extend(protocol_cases::cases());
     cases.extend(guide_cases::cases());
+    cases.extend(forge_cases::cases());
 
     cases
 }
