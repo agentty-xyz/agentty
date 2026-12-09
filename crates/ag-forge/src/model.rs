@@ -89,6 +89,15 @@ impl FromStr for ForgeKind {
     }
 }
 
+/// Returns whether `host` is the GitHub hostname, `github.com`.
+///
+/// No other host counts: `gh` is given the remote host unchanged, and it
+/// knows `github.com` and GitHub Enterprise Server hosts but not the
+/// subdomains of `github.com`, such as `ssh.github.com`.
+pub fn is_github_host(host: &str) -> bool {
+    host == "github.com"
+}
+
 /// Returns whether `host` looks like one GitLab instance hostname.
 pub fn is_gitlab_host(host: &str) -> bool {
     host == "gitlab.com"

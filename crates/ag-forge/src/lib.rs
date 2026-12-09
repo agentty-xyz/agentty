@@ -36,7 +36,7 @@ pub use model::{
     ReviewCommentSnapshot, ReviewCommentThread, ReviewRequestAttention, ReviewRequestError,
     ReviewRequestHead, ReviewRequestMergeMode, ReviewRequestMergeOutcome, ReviewRequestMetadata,
     ReviewRequestMetadataFieldUpdate, ReviewRequestState, ReviewRequestSummary, StackLinkOutcome,
-    StackUnavailable, UpdateReviewRequestInput, is_gitlab_host,
+    StackUnavailable, UpdateReviewRequestInput, is_github_host, is_gitlab_host,
 };
-pub use remote::{detect_remote, remote_repository_path};
-pub(crate) use remote::{parse_remote_url, strip_port};
+pub(crate) use remote::parse_remote_url;
+pub use remote::{detect_remote, remote_repository_path, strip_port};
