@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::test_support::token_usage;
-use ag_contracts::{CostBasis, OneShotError, TurnUsage, UsagePurpose};
+use ag_contracts::{CostBasis, OneShotError, PlanLogin, TurnUsage, UsagePurpose};
 use ag_worker::{RunInfo, RunRepository, RunState};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
@@ -254,6 +254,49 @@ fn test_session_usage_from_rows_converts_and_sorts_records() {
         })
     );
     assert_eq!(usage.turn_count, 3);
+}
+
+#[test]
+fn test_session_usage_from_rows_reads_stored_labels_and_falls_back_on_unknown_ones() {
+    // Arrange
+    let known = SessionUsageRow {
+        api_equivalent_login: Some("claude".to_string()),
+        cost_basis: Some("endpoint_reported".to_string()),
+        model: "model".to_string(),
+        purpose: "review".to_string(),
+        ..SessionUsageRow::default()
+    };
+    let unknown = SessionUsageRow {
+        api_equivalent_login: Some("future".to_string()),
+        cost_basis: Some("future".to_string()),
+        model: "other-model".to_string(),
+        purpose: "future".to_string(),
+        ..SessionUsageRow::default()
+    };
+
+    // Act
+    let usage = session_usage_from_rows(vec![known, unknown], &SessionUsageContextRow::default());
+    let record = |model: &str| {
+        usage
+            .records
+            .iter()
+            .find(|record| record.model == model)
+            .expect("record should be loaded")
+    };
+
+    // Assert
+    assert_eq!(
+        record("model").api_equivalent_login,
+        Some(PlanLogin::Claude)
+    );
+    assert_eq!(
+        record("model").cost_basis,
+        Some(CostBasis::EndpointReported)
+    );
+    assert_eq!(record("model").purpose, UsagePurpose::Review);
+    assert_eq!(record("other-model").api_equivalent_login, None);
+    assert_eq!(record("other-model").cost_basis, Some(CostBasis::Mixed));
+    assert_eq!(record("other-model").purpose, UsagePurpose::Other);
 }
 
 #[tokio::test]

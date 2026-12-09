@@ -272,43 +272,6 @@ impl SessionUsage {
     }
 }
 
-/// Parses a persisted purpose label; unknown labels read as
-/// [`UsagePurpose::Other`].
-pub fn parse_usage_purpose(label: &str) -> UsagePurpose {
-    [
-        UsagePurpose::Turn,
-        UsagePurpose::Title,
-        UsagePurpose::CommitAssist,
-        UsagePurpose::Review,
-        UsagePurpose::Rebase,
-    ]
-    .into_iter()
-    .find(|purpose| purpose.as_str() == label)
-    .unwrap_or(UsagePurpose::Other)
-}
-
-/// Parses a persisted cost-basis label; unknown labels read as
-/// [`CostBasis::Mixed`], which claims no specific source.
-pub fn parse_cost_basis(label: &str) -> CostBasis {
-    [
-        CostBasis::ListPrice,
-        CostBasis::HostPrice,
-        CostBasis::AgentReported,
-        CostBasis::EndpointReported,
-    ]
-    .into_iter()
-    .find(|basis| basis.as_str() == label)
-    .unwrap_or(CostBasis::Mixed)
-}
-
-/// Parses a persisted subscription-login label; the label of several
-/// logins and unknown labels read as `None`.
-pub fn parse_plan_login(label: &str) -> Option<PlanLogin> {
-    [PlanLogin::ChatGpt, PlanLogin::Claude]
-        .into_iter()
-        .find(|login| login.as_str() == label)
-}
-
 /// Returns the display order of `purpose`: session turns first.
 fn purpose_rank(purpose: UsagePurpose) -> u8 {
     match purpose {

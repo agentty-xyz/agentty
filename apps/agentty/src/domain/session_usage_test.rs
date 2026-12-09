@@ -1,14 +1,11 @@
-//! Session usage accumulation, live folding, and label parsing tests.
+//! Session usage accumulation and live folding tests.
 
 use ag_contracts::{
     ContextFill, CostBasis, CostEstimate, ModelUsage, PlanLogin, PricedCost, TurnUsage,
     UsagePurpose,
 };
 
-use super::{
-    ContextNow, LiveUsageRun, SessionUsage, UsageRecord, parse_cost_basis, parse_plan_login,
-    parse_usage_purpose,
-};
+use super::{ContextNow, LiveUsageRun, SessionUsage, UsageRecord};
 
 /// Returns one detailed request of `model` with `input_tokens` of input.
 fn detailed_usage(model: &str, input_tokens: u64, cost: Option<CostEstimate>) -> ModelUsage {
@@ -316,39 +313,5 @@ fn test_sort_records_orders_by_model_then_purpose() {
             UsagePurpose::Rebase,
             UsagePurpose::Other,
         ]
-    );
-}
-
-#[test]
-fn test_parse_labels_round_trip_and_fall_back() {
-    // Arrange
-    let purposes = [
-        UsagePurpose::Turn,
-        UsagePurpose::Title,
-        UsagePurpose::CommitAssist,
-        UsagePurpose::Review,
-        UsagePurpose::Rebase,
-        UsagePurpose::Other,
-    ];
-    let bases = [
-        CostBasis::ListPrice,
-        CostBasis::HostPrice,
-        CostBasis::AgentReported,
-        CostBasis::EndpointReported,
-        CostBasis::Mixed,
-    ];
-
-    // Act
-    let parsed_purposes = purposes.map(|purpose| parse_usage_purpose(purpose.as_str()));
-    let parsed_bases = bases.map(|basis| parse_cost_basis(basis.as_str()));
-
-    // Assert
-    assert_eq!(parsed_purposes, purposes);
-    assert_eq!(parsed_bases, bases);
-    assert_eq!(parse_usage_purpose("future"), UsagePurpose::Other);
-    assert_eq!(parse_cost_basis("future"), CostBasis::Mixed);
-    assert_eq!(
-        ["chatgpt", "claude", "future"].map(parse_plan_login),
-        [Some(PlanLogin::ChatGpt), Some(PlanLogin::Claude), None]
     );
 }
