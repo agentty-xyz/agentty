@@ -22,7 +22,8 @@
 //! so Harness repository tools can inspect it. Each repetition of a rebase
 //! case gets a new repository paused in its rebase, and its grade also
 //! reads the checkout the turn left there. A guide case runs in a repository
-//! of its own that holds only the contributor guide it asks about. Only Harness
+//! of its own that holds only the contributor guide it asks about; a skill
+//! case holds the skills it asks about. Only Harness
 //! runs (`AGENTTY_EVAL_PROVIDER=harness`) exercise the Agentty-owned
 //! unavailable-tool result, and only they add the `bash` cases, whose
 //! utility prompts run commands only inside the native sandbox, and the
@@ -350,8 +351,8 @@ impl Fixture {
     }
 
     /// Returns the repository `case` runs in: the shared workspace, or for
-    /// a description or guide case a repository of its own holding only that
-    /// case's guidance, so no case sees another's rules.
+    /// a description, guide, or skill case a repository of its own holding only
+    /// that case's guidance, so no case sees another's rules.
     ///
     /// # Errors
     /// Returns the filesystem or Git error that stops it.
@@ -372,6 +373,13 @@ impl Fixture {
         if let Some(guide) = grader::guide_cases::guide_of(case.name) {
             let folder = self.root.path().join(case.name);
             grader::guide_cases::write_fixture(&folder, guide)?;
+            Self::commit(&folder)?;
+
+            return Ok(folder);
+        }
+        if grader::skill_cases::is_skill_case(case.name) {
+            let folder = self.root.path().join(case.name);
+            grader::skill_cases::write_fixture(&folder, case.name)?;
             Self::commit(&folder)?;
 
             return Ok(folder);

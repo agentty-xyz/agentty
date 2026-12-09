@@ -4,8 +4,10 @@
 //! template, an agent definition, or a contributor guide, in a TOML file of
 //! `[[instruction]]` entries. [`check`] compares that file with the
 //! instructions a program discovers and with the names of its cases, so an
-//! instruction cannot join the repository without an owner and a decision
-//! about its cases, and an edited instruction cannot go unnoticed.
+//! instruction cannot join the repository without an owner and its cases, and
+//! an edited instruction cannot go unnoticed. An instruction that no request of
+//! the program can send has no case to run, so its entry says why in
+//! [`Entry::unreachable`] instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,14 +38,15 @@ pub struct Entry {
     pub kind: String,
     /// Who maintains it, such as the crate that owns the file.
     pub owner: String,
-    /// Why it has no case yet. Remove the field when the first case lands.
-    #[serde(default)]
-    pub pending: Option<String>,
     /// [`digest`] of its text when the entry was last reviewed.
     pub sha256: String,
     /// Where it lives, unique in the inventory; a path from the repository
     /// root.
     pub source: String,
+    /// Why no request of the program can send this text, so that no case
+    /// can run it. An entry has either this or cases.
+    #[serde(default)]
+    pub unreachable: Option<String>,
 }
 
 /// An instruction found in the repository.
@@ -58,8 +61,8 @@ pub struct Discovered {
 /// The outcome of [`check`].
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Report {
-    /// Entries marked `pending`: instructions that still wait for a case.
-    pub pending: usize,
+    /// Entries marked `unreachable`: instructions that no request sends.
+    pub unreachable: usize,
     /// Everything that must change before the inventory is correct.
     pub problems: Vec<String>,
 }
@@ -86,8 +89,8 @@ pub fn digest(text: &[u8]) -> String {
 ///
 /// The report names an instruction missing from the inventory, an entry for
 /// something that is not an instruction, a text edited since its entry was
-/// written, a case that does not exist, an entry with neither a case nor a
-/// `pending` reason, an entry with both, and a repeated `id` or `source`.
+/// written, a case that does not exist, an entry with neither a case nor an
+/// `unreachable` reason, an entry with both, and a repeated `id` or `source`.
 #[must_use]
 pub fn check(inventory: &Inventory, discovered: &[Discovered], known_cases: &[&str]) -> Report {
     let mut report = Report::default();
@@ -136,20 +139,21 @@ pub fn check(inventory: &Inventory, discovered: &[Discovered], known_cases: &[&s
         }
         match (
             entry.cases.is_empty(),
-            entry.pending.as_deref().map(str::trim),
+            entry.unreachable.as_deref().map(str::trim),
         ) {
-            (_, Some("")) => report
-                .problems
-                .push(format!("entry `{}` has a blank `pending` reason", entry.id)),
+            (_, Some("")) => report.problems.push(format!(
+                "entry `{}` has a blank `unreachable` reason",
+                entry.id
+            )),
             (true, None) => report.problems.push(format!(
-                "entry `{}` has no case and no `pending` reason",
+                "entry `{}` has no case and no `unreachable` reason",
                 entry.id
             )),
             (false, Some(_)) => report.problems.push(format!(
-                "entry `{}` has cases and is still marked `pending`; remove the field",
+                "entry `{}` has cases and is marked `unreachable`; remove one",
                 entry.id
             )),
-            (true, Some(_)) => report.pending += 1,
+            (true, Some(_)) => report.unreachable += 1,
             (false, None) => {}
         }
     }
@@ -158,7 +162,7 @@ pub fn check(inventory: &Inventory, discovered: &[Discovered], known_cases: &[&s
         if !sources.contains(item.source.as_str()) {
             report.problems.push(format!(
                 "`{}` is an instruction missing from the inventory (sha256 {}); add an entry with \
-                 an owner and its cases, or a `pending` reason",
+                 an owner and its cases, or an `unreachable` reason",
                 item.source, item.sha256
             ));
         }

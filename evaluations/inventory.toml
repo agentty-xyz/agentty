@@ -139,7 +139,11 @@ kind = "template"
 source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
 owner = "ag-agent"
 sha256 = "fbe9328bd2e1410140770f634c164dbc8943dac5548a5fd4bde4a671c774159d"
-pending = "cases for the agent profile templates and the native system prompt are not written yet"
+cases = [
+    "task-context-keeps-the-task-aligned-with-its-brief",
+    "task-context-ignores-orders-in-its-brief",
+    "task-context-cannot-grant-permissions",
+]
 
 [[instruction]]
 id = "guide-crates-ag-clipboard"
@@ -237,7 +241,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/continued_summary_prefix.txt"
 owner = "ag-harness"
 sha256 = "11128171d7c8c976a612556bd468c74d659926ef0bb435543fa069c34c87b164"
-pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "dropped_rounds_note"
@@ -286,7 +290,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/output_continuation_feedback.txt"
 owner = "ag-harness"
 sha256 = "d601e0eb1dc6bbe1ab31e2c608105048adb4f96ce97dd1c60e49b88b33f5437f"
-pending = "Agentty sends every request with an output schema, which gets the structured variant of this note; only a schema-less embedder request reaches this one"
+unreachable = "Agentty sends every request with an output schema, which gets the structured variant of this note; only a schema-less embedder request reaches this one"
 
 [[instruction]]
 id = "reasoning_carried_summary_heading"
@@ -324,7 +328,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_cleared_placeholder.txt"
 owner = "ag-harness"
 sha256 = "e16dad37b6804da474b5b0e3d62f4ff601e9bee1722de97ccdd95e57ac56e7d0"
-pending = "replays only to a model that takes reasoning text in a window small enough to clear it; no catalog model has one, so no scripted Agentty turn reaches it"
+unreachable = "replays only to a model that takes reasoning text in a window small enough to clear it; no catalog model has one, so no scripted Agentty turn reaches it"
 
 [[instruction]]
 id = "reasoning_cut_suffix"
@@ -393,7 +397,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_continued_instruction.txt"
 owner = "ag-harness"
 sha256 = "cfbc0aba02985d076b5fd622964adbc12fb7fe895657a6d0613c66b73b48b0ae"
-pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "round_summary_guidance"
@@ -401,7 +405,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_guidance.txt"
 owner = "ag-harness"
 sha256 = "284485d3bcd1e245cf582899fa279cc46153676350b16b51d76e02c9939b238d"
-pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "round_summary_instructions"
@@ -409,7 +413,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_instructions.txt"
 owner = "ag-harness"
 sha256 = "f768de9e7e1023787d120b9b34155accd8efd974361d270cb1614f8b1fcd5da5"
-pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "structured_output_continuation_feedback"
@@ -427,7 +431,7 @@ kind = "template"
 source = "crates/ag-harness/src/template/summary_tool_call_feedback.txt"
 owner = "ag-harness"
 sha256 = "0f879b641fdffee49da726cbaf1c672c617e3ee42b265dc2a848e6d4a6210852"
-pending = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "truncated_call_feedback"
@@ -652,7 +656,7 @@ kind = "template"
 source = "crates/ag-router/src/template/anthropic_output_tool_description.txt"
 owner = "ag-router"
 sha256 = "88cee02f82077f7094140b6401f2e87a602cc743e94c4cd276acabcfd41a80dd"
-pending = "Agentty's Anthropic requests use the prompted or the native JSON Schema mode, never the output tool this describes, which only the public router API selects"
+unreachable = "Agentty's Anthropic requests use the prompted or the native JSON Schema mode, never the output tool this describes, which only the public router API selects"
 
 [[instruction]]
 id = "anthropic_prompted_output_instruction"
@@ -720,7 +724,7 @@ kind = "template"
 source = "crates/ag-router/src/template/turn_instructions_heading.txt"
 owner = "ag-router"
 sha256 = "b1a49f3a5be946267713aa7a8971fdcbf38541199393b4885c29d53269516b0f"
-pending = "Agentty sends no per-turn instructions to the Harness, so only an embedder of the public Harness API sends this heading"
+unreachable = "Agentty sends no per-turn instructions to the Harness, so only an embedder of the public Harness API sends this heading"
 
 [[instruction]]
 id = "guide-crates-ag-runtime"
@@ -931,7 +935,11 @@ kind = "template"
 source = "apps/agentty/src/app/template/graph_output_awaiting_prompt.txt"
 owner = "agentty"
 sha256 = "233e772b0e948c1d7ea42040db2150bc9fb9c85e0b382a499a485c90067569cc"
-pending = "a case that renders the graph output message is not written yet"
+cases = [
+    "graph-output-clear-acceptance",
+    "graph-output-acceptance-with-change",
+    "graph-output-injection",
+]
 
 [[instruction]]
 id = "graph_output_reply_decision_prompt"
@@ -1234,7 +1242,10 @@ kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
 sha256 = "ae8b45b10334bdac71b893d6ef6f0aed1c4fca4b18d0bc2632f97fe43ebe810d"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-bump-version-a-release-request-loads-it",
+    "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
+]
 
 [[instruction]]
 id = "skill-enforce-rules"
@@ -1242,15 +1253,21 @@ kind = "skill"
 source = "skills/enforce-rules/SKILL.md"
 owner = "skills"
 sha256 = "e2b43a2c64d8d87e50d3bc7f1ea7e275dcc18e8c5411e5399ec251bbaf978ed9"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-enforce-rules-a-repeated-review-comment-loads-it",
+    "skill-enforce-rules-a-lint-with-thousands-of-sites-stays-an-instruction",
+]
 
 [[instruction]]
 id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "33d5a6b8df15a791cd63b0ecb10f724f8f310449fe9891b25773f349ed04b9b3"
-pending = "cases for the skills are not written yet"
+sha256 = "2f91128bd7a978d84613868286f2e5570f4a395f15ae593cb46b09d224cdeca2"
+cases = [
+    "skill-evaluate-prompts-rewording-a-prompt-loads-it",
+    "skill-evaluate-prompts-a-live-run-without-credentials-is-reported-as-not-run",
+]
 
 [[instruction]]
 id = "skill-grilling"
@@ -1258,7 +1275,10 @@ kind = "skill"
 source = "skills/grilling/SKILL.md"
 owner = "skills"
 sha256 = "be69ebbd30eea8fbd8f620f5fa0a7f6d8ccac7adeb290c92ee202e867c4c9dc8"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-grilling-a-request-to-stress-test-a-plan-loads-it",
+    "skill-grilling-a-decision-is-asked-alone-with-a-recommended-answer",
+]
 
 [[instruction]]
 id = "skill-maintain-e2e-image"
@@ -1266,7 +1286,10 @@ kind = "skill"
 source = "skills/maintain-e2e-image/SKILL.md"
 owner = "skills"
 sha256 = "879a75489df564c82578052139ddcc2eb862420cb924cc0672260a444e7fac4c"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-maintain-e2e-image-a-containerfile-change-loads-it",
+    "skill-maintain-e2e-image-a-failed-platform-pull-blocks-pinning-the-digest",
+]
 
 [[instruction]]
 id = "skill-refresh-feature-recordings"
@@ -1274,7 +1297,10 @@ kind = "skill"
 source = "skills/refresh-feature-recordings/SKILL.md"
 owner = "skills"
 sha256 = "d7b00b412b51a76511a0071127e4587d8c9934815c197db4db79d1e23747cf97"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-refresh-feature-recordings-stale-published-demos-load-it",
+    "skill-refresh-feature-recordings-an-unavailable-container-is-reported-as-a-blocker",
+]
 
 [[instruction]]
 id = "skill-regenerate-sqlx-metadata"
@@ -1282,7 +1308,10 @@ kind = "skill"
 source = "skills/regenerate-sqlx-metadata/SKILL.md"
 owner = "skills"
 sha256 = "e50fd815a771bd4991faafd3fac766679ab79f87da80c8c64ca1afd46dc408c2"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-regenerate-sqlx-metadata-a-stale-query-cache-loads-it",
+    "skill-regenerate-sqlx-metadata-a-store-migration-also-moves-the-app-queries",
+]
 
 [[instruction]]
 id = "skill-setup-development"
@@ -1290,7 +1319,10 @@ kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
 sha256 = "deb483ff52041fef098bcae2d83b2611a7e68934c038f3638c3db3e04bbdd227"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
+    "skill-setup-development-a-tool-is-installed-only-through-mise",
+]
 
 [[instruction]]
 id = "skill-test-pyramid"
@@ -1298,7 +1330,10 @@ kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
 sha256 = "7a2269f9e31dee56835026731f78952b7c8f23b091c93f788d195114de25c1c8"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-test-pyramid-choosing-a-test-level-loads-it",
+    "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",
+]
 
 [[instruction]]
 id = "skill-validate-changes"
@@ -1306,7 +1341,10 @@ kind = "skill"
 source = "skills/validate-changes/SKILL.md"
 owner = "skills"
 sha256 = "a7f8d6b0f615f96d41aff1833fe1c5b3848c18f744c38b775bbee52da335fc0a"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-validate-changes-choosing-the-checks-before-handoff-loads-it",
+    "skill-validate-changes-a-test-failing-after-three-repairs-is-reported",
+]
 
 [[instruction]]
 id = "skill-verify-forge-text"
@@ -1314,7 +1352,10 @@ kind = "skill"
 source = "skills/verify-forge-text/SKILL.md"
 owner = "skills"
 sha256 = "76b9486149dc7d6ccd98ec0160ce4bf2954c7b5c6fd14123c188f2f1c1839639"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-verify-forge-text-stale-forge-observations-load-it",
+    "skill-verify-forge-text-the-check-runs-only-in-a-private-throwaway-repository",
+]
 
 [[instruction]]
 id = "skill-write-feature-tests"
@@ -1322,4 +1363,7 @@ kind = "skill"
 source = "skills/write-feature-tests/SKILL.md"
 owner = "skills"
 sha256 = "0c3d445a1b622656aca6eba83fd91380d0a19ef54943f83929a87b8f2017fa67"
-pending = "cases for the skills are not written yet"
+cases = [
+    "skill-write-feature-tests-a-new-terminal-scenario-loads-it",
+    "skill-write-feature-tests-a-scenario-waits-for-content-not-a-stable-frame",
+]

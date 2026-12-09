@@ -83,7 +83,7 @@ definitions, which stand in for the descriptions that are Rust constants. The te
 - a `sha256` that no longer matches the file: review the instruction's cases, then paste
   the hash the failure prints;
 - a case name that `cases()`, `bash_cases()`, and `harness_cases()` do not return;
-- an entry with neither `cases` nor `pending`, or with both.
+- an entry with neither `cases` nor `unreachable`, or with both.
 
 `harness_cases()` in `apps/agentty/tests/support/harness_cases.rs` holds the cases only
 Harness runs send: the notes the Harness answers a bad response with, startup and folder
@@ -94,8 +94,11 @@ for a task whose answer shows the model followed the instruction, and
 `harness_cases_test.rs` proves the rest with a scripted provider: the next request
 carries the note, a recovering answer passes the grader, and one that ignores it fails.
 
-An entry with no case yet carries `pending = "<reason>"`; the first case for it removes
-the field. A failing run reports how many instructions still have no case. The test
+Every instruction gets cases when it joins the inventory. An entry has
+`unreachable = "<reason>"` instead only for a text that no Agentty request can send,
+such as one that only an embedder of the public Harness API reaches, so no case can run
+it. A skill gets a trigger case, a request that should load it, and a step case, a
+decision one of its steps settles, in `support/skill_cases.rs`. The test
 `no_note_to_a_model_is_written_inline_in_rust_code` fails on a `[harness]` or
 `[application instructions` note written in Rust code instead of a `template` file, so a
 new note joins the inventory. Add a new instruction by creating its file, then its
