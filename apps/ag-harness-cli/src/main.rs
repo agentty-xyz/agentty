@@ -1024,25 +1024,10 @@ fn repository_or_default(root: PathBuf, explicit: Option<PathBuf>) -> Result<Rep
 }
 
 fn repository_from_path(root: &Path, path: Option<&OsStr>) -> Result<Repository, CliError> {
-    let executable_name = format!("git{}", env::consts::EXE_SUFFIX);
-
-    let candidates = path
-        .iter()
-        .flat_map(env::split_paths)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&executable_name));
-    for candidate in candidates {
-        match Repository::new(root, candidate) {
-            Ok(repository) => return Ok(repository),
-            Err(
-                error @ (ag_harness::RepositoryError::Root { .. }
-                | ag_harness::RepositoryError::RootIsGitAdministrative { .. }),
-            ) => return Err(error.into()),
-            Err(_) => {}
-        }
-    }
-
-    Err(CliError::GitExecutableNotFound)
+    Repository::from_path_variable(root, path).map_err(|error| match error {
+        ag_harness::RepositoryError::GitExecutableNotOnPath => CliError::GitExecutableNotFound,
+        error => CliError::from(error),
+    })
 }
 
 /// Returns the chat's model switcher starting on `selection`, over the
