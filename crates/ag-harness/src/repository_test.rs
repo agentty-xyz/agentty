@@ -1,6 +1,7 @@
 //! `Repository` validation tests: root canonicalization, trusted Git
 //! executable checks, and containing worktree boundaries.
 
+use std::ffi::OsStr;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -256,5 +257,94 @@ fn validates_execute_permission_for_effective_identity() {
     assert!(matches!(
         result,
         Err(RepositoryError::GitExecutableNotExecutable { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn path_lookup_skips_relative_entries_and_untrusted_candidates() {
+    // Arrange
+    let storage = tempdir().expect("temporary storage should exist");
+    let root = storage.path().join("repository");
+    fs::create_dir(&root).expect("repository fixture should exist");
+    let inert_directory = storage.path().join("inert");
+    fs::create_dir(&inert_directory).expect("inert directory should exist");
+    fs::write(inert_directory.join("git"), "not executable")
+        .expect("inert Git fixture should be written");
+    let trusted_git = test_git_executable();
+    let trusted_directory = trusted_git
+        .parent()
+        .expect("trusted Git executable should have a parent");
+    let path = std::env::join_paths([
+        Path::new("relative/bin"),
+        Path::new("/nonexistent-agentty-bin"),
+        inert_directory.as_path(),
+        trusted_directory,
+    ])
+    .expect("test PATH should be valid");
+    let expected = Repository::new(&root, &trusted_git)
+        .expect("trusted Git executable should configure the repository");
+
+    // Act
+    let actual = Repository::from_path_variable(&root, Some(path.as_os_str()));
+
+    // Assert
+    assert_eq!(
+        actual.expect("the first usable absolute Git should be used"),
+        expected
+    );
+}
+
+#[test]
+fn path_lookup_reports_missing_git() {
+    // Arrange
+    let root = tempdir().expect("temporary root should exist");
+    let relative_only = std::env::join_paths([Path::new("relative/bin")])
+        .expect("relative-only PATH should be valid");
+
+    // Act
+    let unset = Repository::from_path_variable(root.path(), None);
+    let no_entry_holds_git =
+        Repository::from_path_variable(root.path(), Some(OsStr::new("/nonexistent-agentty-bin")));
+    let relative = Repository::from_path_variable(root.path(), Some(relative_only.as_os_str()));
+
+    // Assert
+    assert!(matches!(
+        unset,
+        Err(RepositoryError::GitExecutableNotOnPath)
+    ));
+    assert!(matches!(
+        no_entry_holds_git,
+        Err(RepositoryError::GitExecutableNotOnPath)
+    ));
+    assert!(matches!(
+        relative,
+        Err(RepositoryError::GitExecutableNotOnPath)
+    ));
+}
+
+#[test]
+fn path_lookup_reports_invalid_roots_instead_of_skipping() {
+    // Arrange
+    let storage = tempdir().expect("temporary storage should exist");
+    let missing_root = storage.path().join("missing-root");
+    let administrative_root = storage.path().join(".git");
+    fs::create_dir(&administrative_root).expect("administrative root fixture should exist");
+    let trusted_git = test_git_executable();
+    let trusted_directory = trusted_git
+        .parent()
+        .expect("trusted Git executable should have a parent");
+    let path = std::env::join_paths([trusted_directory]).expect("test PATH should be valid");
+
+    // Act
+    let missing = Repository::from_path_variable(&missing_root, Some(path.as_os_str()));
+    let administrative =
+        Repository::from_path_variable(&administrative_root, Some(path.as_os_str()));
+
+    // Assert
+    assert!(matches!(missing, Err(RepositoryError::Root { .. })));
+    assert!(matches!(
+        administrative,
+        Err(RepositoryError::RootIsGitAdministrative { .. })
     ));
 }

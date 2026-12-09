@@ -3971,6 +3971,7 @@ pub ag_harness::RepositoryError::GitExecutableNotExecutable
 pub ag_harness::RepositoryError::GitExecutableNotExecutable::path: std::path::PathBuf
 pub ag_harness::RepositoryError::GitExecutableNotFile
 pub ag_harness::RepositoryError::GitExecutableNotFile::path: std::path::PathBuf
+pub ag_harness::RepositoryError::GitExecutableNotOnPath
 pub ag_harness::RepositoryError::Root
 pub ag_harness::RepositoryError::Root::path: std::path::PathBuf
 pub ag_harness::RepositoryError::Root::source: core::io::error::Error
@@ -4540,6 +4541,7 @@ impl core::fmt::Debug for ag_harness::ModelCatalog
 pub fn ag_harness::ModelCatalog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_harness::Repository
 impl ag_harness::Repository
+pub fn ag_harness::Repository::from_path_variable(impl core::convert::AsRef<std::path::Path>, core::option::Option<&std::ffi::os_str::OsStr>) -> core::result::Result<Self, ag_harness::RepositoryError>
 pub fn ag_harness::Repository::new(impl core::convert::AsRef<std::path::Path>, impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ag_harness::RepositoryError>
 impl core::clone::Clone for ag_harness::Repository
 pub fn ag_harness::Repository::clone(&self) -> Self

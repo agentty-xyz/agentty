@@ -1,7 +1,7 @@
 //! Host configuration, provider credentials, and per-turn harness assembly.
 
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1600,25 +1600,14 @@ pub(crate) fn repository(
     folder: &Path,
     environment: &BTreeMap<String, String>,
 ) -> Result<Repository, String> {
-    let executable_name = format!("git{}", env::consts::EXE_SUFFIX);
-    let candidates = environment
-        .get("PATH")
-        .into_iter()
-        .flat_map(env::split_paths)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&executable_name));
-    for candidate in candidates {
-        match Repository::new(folder, candidate) {
-            Ok(repository) => return Ok(repository),
-            Err(
-                error @ (RepositoryError::Root { .. }
-                | RepositoryError::RootIsGitAdministrative { .. }),
-            ) => return Err(format!("Invalid harness worktree: {error}")),
-            Err(_) => {}
-        }
-    }
+    let path = environment.get("PATH").map(OsStr::new);
 
-    Err("The harness needs a Git executable on PATH.".to_string())
+    Repository::from_path_variable(folder, path).map_err(|error| match error {
+        RepositoryError::GitExecutableNotOnPath => {
+            "The harness needs a Git executable on PATH.".to_string()
+        }
+        error => format!("Invalid harness worktree: {error}"),
+    })
 }
 
 /// Returns an error mapper that prefixes a harness failure with `context`.

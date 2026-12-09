@@ -1,7 +1,8 @@
 //! Validated host repository configuration for repository-scoped tools.
 
-use std::fs;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 #[cfg(unix)]
 use rustix::fs as rustix_fs;
@@ -90,6 +91,44 @@ impl Repository {
         })
     }
 
+    /// Validates a repository root with the first usable `git` on a `PATH`
+    /// value.
+    ///
+    /// Relative `PATH` entries are skipped so a repository-controlled
+    /// directory cannot supply the executable. Each remaining entry is tried
+    /// in order through [`Repository::new`]; an entry whose `git` is missing
+    /// or untrusted is skipped, while an invalid `root` is reported at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepositoryError::Root`] or
+    /// [`RepositoryError::RootIsGitAdministrative`] for an invalid root, and
+    /// [`RepositoryError::GitExecutableNotOnPath`] when `path` is `None` or
+    /// no entry yields a usable executable.
+    pub fn from_path_variable(
+        root: impl AsRef<Path>,
+        path: Option<&OsStr>,
+    ) -> Result<Self, RepositoryError> {
+        let executable_name = format!("git{}", env::consts::EXE_SUFFIX);
+        let candidates = path
+            .iter()
+            .flat_map(env::split_paths)
+            .filter(|directory| directory.is_absolute())
+            .map(|directory| directory.join(&executable_name));
+        for candidate in candidates {
+            match Self::new(root.as_ref(), candidate) {
+                Ok(repository) => return Ok(repository),
+                Err(
+                    error @ (RepositoryError::Root { .. }
+                    | RepositoryError::RootIsGitAdministrative { .. }),
+                ) => return Err(error),
+                Err(_) => {}
+            }
+        }
+
+        Err(RepositoryError::GitExecutableNotOnPath)
+    }
+
     pub(crate) fn git_executable(&self) -> &Path {
         &self.git_executable
     }
@@ -154,6 +193,9 @@ pub enum RepositoryError {
         /// Canonical executable path.
         path: PathBuf,
     },
+    /// No absolute `PATH` entry held a usable `git` executable.
+    #[error("no valid Git executable was found in PATH")]
+    GitExecutableNotOnPath,
 }
 
 fn canonical_directory(path: &Path) -> std::io::Result<PathBuf> {
