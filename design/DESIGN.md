@@ -382,7 +382,7 @@ keeps the same one.
 - **Terminal window:** `.terminal-window` is a raised panel with a strong border, the
   large radius, and the panel shadow. Its `.terminal-window-bar` holds three dots in
   `.terminal-window-dots` (empty `i` elements), a title, and an optional trailing item,
-  in the monospace stack and `--color-dim`. Below 560px the bar drops its title.
+  in the monospace stack and `--color-dim`. At 560px or less the bar drops its title.
 - **Eyebrow and lead paragraph:** `p.eyebrow` and `.lead`, as Typography describes. A
   `strong` inside a lead takes `--color-text`. Neither sets a margin.
 - **Fields:** `.field` on an `input`, `select`, or `textarea`: a `--color-bg` fill, a
@@ -468,6 +468,117 @@ The check does not see a page's own markup around a component, so keep these by 
   any styled context it is placed in.
 - A class the page adds to a component's element in a way the markup scan misses, such
   as a class string assembled from separate literals, escapes the rule audit.
+
+## Mobile
+
+These rules are for the web pages on a phone; the native apps follow
+[Native Apps](#native-apps). The pages already hold up from phones to desktops with
+fluid padding and wrapping header groups, as Layout describes, and the rules below are
+what a page adds on top. Layout rules key off the viewport's width, and touch rules key
+off the input, so a narrow desktop window gets the phone layout, and a large tablet gets
+the touch sizes.
+
+### Breakpoints
+
+| Width         | Meaning                            | What changes                                                                  |
+| ------------- | ---------------------------------- | ----------------------------------------------------------------------------- |
+| 560px or less | A narrow phone                     | Type floor, stacked or scrolling tables, wrapped headers without section tabs |
+| 860px or less | A sidebar layout can no longer fit | A sidebar becomes the top bar and disclosure below                            |
+
+- Write both as literal widths, `@media (max-width: 560px)` and
+  `@media (max-width: 860px)`, because a media query cannot read a custom property. Add
+  no other breakpoint; a component that needs one more is a sign that its layout should
+  change instead.
+- Design for a 320px viewport, the narrowest WCAG 1.4.10 (Reflow) asks pages to support
+  without sideways scrolling, and let nothing set a width that forces the page wider.
+
+### Touch Targets on the Web
+
+On `@media (pointer: coarse)`, every control and every standalone link has a hit area of
+at least 44×44px, width as well as height, which is `--control-height-lg` (2.75rem) at
+the default root size, with at least `--space-sm` between neighboring targets.
+
+- Why 44: Apple's guidelines ask for 44×44pt, WCAG 2.5.5 (Target Size, Enhanced) for
+  44×44 CSS pixels, and Material for 48×48dp. 44px is the web's floor, and
+  [Native Apps: Touch Targets](#touch-targets) holds the apps to their platforms' own.
+- Why the gap: WCAG 2.5.8 (Target Size, Minimum) asks for 24×24px or spacing, and this
+  standard goes further: 8px of space, `--space-sm`, keeps a thumb from landing on the
+  neighbor.
+- A link inside a sentence is exempt, as WCAG 2.5.8 exempts it, because a taller line
+  would break the prose. A link that stands alone, such as a navigation item, a card's
+  title, or a row's action, is not.
+- A control drawn smaller, such as a checkbox, a chip, or an icon button, reaches the
+  size with a larger hit area, such as padding or a pseudo-element that grows the
+  clickable box, not a larger drawing. The hit area is what is measured, and it never
+  extends into a neighboring target's.
+
+### Type Floor
+
+At 560px or less, no text is smaller than `--font-size-2xs`, SVG labels and badge text
+included: a size below it, `--font-size-3xs`, rises to it.
+
+- Why: `--font-size-2xs` is 0.72rem, about 11.5px, which matches the 11pt and 11sp floor
+  of the native apps.
+- An SVG label's rendered size is at least `--font-size-2xs`: draw the SVG at its
+  `viewBox` size, or put its labels in HTML over the drawing, so scaling never takes
+  them below it. Check at 320px.
+- Above 560px, badges and keycaps stay at `--font-size-3xs`, as Components describes.
+- Inputs, selects, and text areas stay at `--font-size-body`, 1rem. iOS Safari zooms
+  into a field whose text is below 16px when it takes focus, and does not zoom back out.
+  `.field` already sets it; a page's own field must too.
+- Never disable zooming with `user-scalable=no` or `maximum-scale`: WCAG 1.4.4 (Resize
+  Text) needs text to reach 200%.
+
+### Navigation
+
+At 860px or less, a sidebar becomes a slim top bar that sticks to the top of the
+viewport, with the section's own content in a disclosure below it.
+
+- **Top bar:** `.site-nav` itself, not a second bar: its one row holds the brand, the
+  section tabs, and the account, each a touch target, so the row is
+  `--control-height-lg` plus the bar's own padding tall. At 860px or less the tabs
+  scroll sideways inside the row instead of wrapping, with the same edge cue as a
+  scrolling table; the wrapping of header groups at 560px or less applies to headers
+  without section tabs.
+- **Disclosure:** what the sidebar held beyond the top-level sections, such as a
+  section's own pages or filters, moves into a `<details>` right under the bar, closed
+  by default, whose `<summary>` names the current section. A `<details>` opens and
+  closes with no JavaScript, is reachable from the keyboard, and announces its state to
+  a screen reader. It takes the focus ring that every `summary` has, and its summary is
+  a touch target.
+- **Not a bottom tab bar:** a web page's bar sits beside the browser's own bottom
+  toolbar on iOS and the system gesture area, and a fixed bottom element shifts or hides
+  when the on-screen keyboard opens. A bottom bar also holds three to five items, which
+  suits an app's tabs but not a section list that grows, and a second sticky bar costs
+  height on a short screen. The top bar is the sticky header that Layout already gives
+  every page, so one pattern serves every width.
+- Set `scroll-padding-top` on `html`, equal to the bar's height, so a link to an anchor,
+  and the focus moving to a control, never end up underneath it; WCAG 2.4.11 (Focus Not
+  Obscured (Minimum)) requires at least that focus is not entirely hidden.
+- Gallery Check does not audit this pattern; check it by hand at 860px and at 320px.
+
+### Tables
+
+At 560px or less, a table takes one of two shapes, and the page itself never scrolls
+sideways.
+
+| Shape           | Use it when                                           | How                                                                                               |
+| --------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Stacked rows    | A row has few columns and reads as one record         | Each row becomes a block, and each cell shows its column's label from the markup beside its value |
+| Scrolling table | Columns are compared down the page, or there are many | The table scrolls inside its own container                                                        |
+
+- Why a choice: WCAG 1.4.10 exempts a data table from reflow, so it may scroll in two
+  directions, but only inside its own container; the page must not.
+- A stacked cell takes its label from a `data-label` attribute on the cell, written from
+  the same source as its header cell, such as one template loop, so the two cannot drift
+  apart. Hide the header row visually with the `.sr-only` technique, not
+  `display: none`, so the table keeps its semantics.
+- A scrolling container is a keyboard stop, `tabindex="0"` with a name, such as
+  `role="region"` and `aria-label`, so that a person without a pointer can scroll it. It
+  shows that more is off screen with a fade or an edge shadow built from color tokens on
+  each clipped side, since a hidden scrollbar on a phone gives no other cue.
+- Header cells and the first column keep their `.table` styles in both shapes, and the
+  text stays at or above the type floor.
 
 ## Native Apps
 
