@@ -19,6 +19,15 @@ use crate::input::TurnInput;
 use crate::model::{
     HeuristicContextEstimator, Model, ModelClient, ModelMetadataError, ModelProfile, ModelRequest,
 };
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+use crate::provider::{
+    AnthropicConfig, ChatGptConfig, DeepSeekConfig, KimiConfig, MiniMaxConfig, MuseConfig,
+    OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig, ZaiConfig,
+};
 use crate::request_option::StructuredOutputMode;
 use crate::schema_contract::OutputSchema;
 
@@ -1866,4 +1875,99 @@ fn configuration_treats_a_blank_required_key_as_missing() {
             "{provider}: {error:?}"
         );
     }
+}
+
+/// Builds the specification of a preset whose configuration takes an API
+/// key, a base URL, and a model, paired with the provider it serves.
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+macro_rules! keyed_preset {
+    ($provider:expr, $preset:ident, $config:ident) => {
+        (
+            $provider,
+            ProviderSpec::$preset($config {
+                api_key: "key".to_string(),
+                base_url: "http://localhost/v1".to_string(),
+                model: "model".to_string(),
+            }),
+        )
+    };
+}
+
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn stored_names_map_back_to_every_provider_the_presets_record() {
+    // Arrange
+    let recorded = [
+        keyed_preset!(ModelProvider::Anthropic, anthropic, AnthropicConfig),
+        (
+            ModelProvider::ChatGpt,
+            ProviderSpec::chatgpt(ChatGptConfig {
+                auth_file: "auth.json".into(),
+                base_url: "http://localhost/v1".to_string(),
+                model: "model".to_string(),
+            }),
+        ),
+        keyed_preset!(ModelProvider::DeepSeek, deepseek, DeepSeekConfig),
+        keyed_preset!(ModelProvider::Kimi, kimi, KimiConfig),
+        keyed_preset!(ModelProvider::MiniMax, minimax, MiniMaxConfig),
+        keyed_preset!(ModelProvider::Muse, muse, MuseConfig),
+        keyed_preset!(ModelProvider::OpenAi, openai, OpenAiConfig),
+        (
+            ModelProvider::OpenAiCompatible,
+            ProviderSpec::openai_compatible(OpenAiCompatibleConfig {
+                api_key: None,
+                base_url: "http://localhost/v1".to_string(),
+                model: "model".to_string(),
+            }),
+        ),
+        keyed_preset!(ModelProvider::Qwen, qwen, QwenConfig),
+        keyed_preset!(ModelProvider::Tencent, tencent, TencentConfig),
+        keyed_preset!(ModelProvider::Zai, zai, ZaiConfig),
+    ];
+
+    // Act
+    let restored = recorded
+        .iter()
+        .map(|(_, spec)| ModelProvider::from_stored_name(spec.name()))
+        .collect::<Vec<_>>();
+    let recorded_providers = recorded
+        .iter()
+        .map(|(provider, _)| Some(*provider))
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(restored, recorded_providers);
+    for provider in ModelProvider::all() {
+        assert!(
+            restored.contains(&Some(*provider)),
+            "{provider} has no preset in this test"
+        );
+    }
+}
+
+#[test]
+fn stored_names_reject_names_the_harness_does_not_write() {
+    // Arrange
+    let names = [
+        "",
+        "unknown",
+        "kimi",
+        "chatgpt",
+        "OpenAI",
+        "openai-compatible",
+    ];
+
+    // Act
+    let restored = names.map(ModelProvider::from_stored_name);
+
+    // Assert
+    assert_eq!(restored, [None; 6]);
 }

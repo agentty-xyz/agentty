@@ -18,6 +18,7 @@ use super::{
 };
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
+use crate::telemetry;
 
 /// Environment variable naming the directory a client built by
 /// [`ModelConfiguration::client_from_environment`] records its provider
@@ -94,6 +95,42 @@ impl ModelProvider {
             Self::Qwen => "qwen",
             Self::Tencent => "tencent",
             Self::Zai => "zai",
+        }
+    }
+
+    /// Returns the provider whose models the harness records under the
+    /// provider name `stored_name`, such as `moonshot_ai` for [`Self::Kimi`]
+    /// or `openai_chatgpt` for [`Self::ChatGpt`], or `None` for a name the
+    /// harness does not write. This is how a host resumes a session from the
+    /// provider name its store recorded.
+    ///
+    /// A provider that [`Self::is_enabled`] reports as disabled in this
+    /// build is not recognized.
+    pub fn from_stored_name(stored_name: &str) -> Option<Self> {
+        match stored_name {
+            #[cfg(feature = "providers-anthropic")]
+            telemetry::PROVIDER_ANTHROPIC => Some(Self::Anthropic),
+            #[cfg(feature = "providers-anthropic")]
+            telemetry::PROVIDER_MINIMAX => Some(Self::MiniMax),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_DEEPSEEK => Some(Self::DeepSeek),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_MOONSHOT_AI => Some(Self::Kimi),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_META => Some(Self::Muse),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_ALIBABA_CLOUD => Some(Self::Qwen),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_TENCENT => Some(Self::Tencent),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_ZAI => Some(Self::Zai),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_OPENAI_COMPATIBLE => Some(Self::OpenAiCompatible),
+            #[cfg(feature = "providers-openai")]
+            telemetry::PROVIDER_OPENAI => Some(Self::OpenAi),
+            #[cfg(feature = "providers-openai")]
+            telemetry::PROVIDER_OPENAI_CHATGPT => Some(Self::ChatGpt),
+            _ => None,
         }
     }
 
