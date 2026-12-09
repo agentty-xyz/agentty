@@ -511,6 +511,10 @@ the default root size, with at least `--space-sm` between neighboring targets.
   size with a larger hit area, such as padding or a pseudo-element that grows the
   clickable box, not a larger drawing. The hit area is what is measured, and it never
   extends into a neighboring target's.
+- The shared stylesheet sizes a `label` that wraps a checkbox or radio, whose box stays
+  inside it, and a standalone link whose direct child is a `.badge`, whose badge keeps
+  its size. A page spaces neighboring targets by `--space-sm` itself, and gives a
+  checkbox whose `label` uses `for` the same hit area.
 
 ### Type Floor
 
