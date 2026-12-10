@@ -410,9 +410,10 @@ keeps the same one.
   0.9em. `table.table` is a data table at `--font-size-md`: a `--color-surface` header
   row of uppercase `--color-accent` labels, `--color-muted` cells with the first column
   in `--color-accent-dim`, a divider between rows, and a hovered row on
-  `--color-surface`. Rendered Markdown cannot carry classes, so mark its container
-  `.prose`: bare `table` elements and `code` elements without a class outside `pre`
-  inside it take the same styles.
+  `--color-surface`; Mobile gives it the `.table--stack` and `.table-scroll` shapes.
+  Rendered Markdown cannot carry classes, so mark its container `.prose`: bare `table`
+  elements and `code` elements without a class outside `pre` inside it take the same
+  styles.
 - **Segmented control:** `fieldset.segmented` with a `legend.sr-only` holds `button`
   options on `--color-surface`, for a small set of exclusive options; the option with
   `aria-pressed="true"` sits on `--color-surface-interactive` in `--color-accent`, a
@@ -566,23 +567,26 @@ viewport, with the section's own content in a disclosure below it.
 At 560px or less, a table takes one of two shapes, and the page itself never scrolls
 sideways.
 
-| Shape           | Use it when                                           | How                                                                                               |
-| --------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Stacked rows    | A row has few columns and reads as one record         | Each row becomes a block, and each cell shows its column's label from the markup beside its value |
-| Scrolling table | Columns are compared down the page, or there are many | The table scrolls inside its own container                                                        |
+| Shape           | Use it when                                           | How                                                                                                                               |
+| --------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Stacked rows    | A row has few columns and reads as one record         | `.table--stack` on the `.table`: each row becomes a block, and each cell shows its column's label from the markup above its value |
+| Scrolling table | Columns are compared down the page, or there are many | `.table-scroll` around the `.table`: the table scrolls inside its own container                                                   |
 
 - Why a choice: WCAG 1.4.10 exempts a data table from reflow, so it may scroll in two
   directions, but only inside its own container; the page must not.
 - A stacked cell takes its label from a `data-label` attribute on the cell, written from
   the same source as its header cell, such as one template loop, so the two cannot drift
-  apart. Hide the header row visually with the `.sr-only` technique, not
-  `display: none`, so the table keeps its semantics.
-- A scrolling container is a keyboard stop, `tabindex="0"` with a name, such as
-  `role="region"` and `aria-label`, so that a person without a pointer can scroll it. It
+  apart. The header row is hidden with the `.sr-only` technique, not `display: none`, so
+  it stays for assistive technology.
+- A scrolling container is a named `<section>` with an `aria-label` and no `tabindex`:
+  Chrome and Firefox make a scroller a keyboard stop themselves, so that a person
+  without a pointer can scroll it, while Safari's keyboard scrolling is a known gap. It
   shows that more is off screen with a fade or an edge shadow built from color tokens on
-  each clipped side, since a hidden scrollbar on a phone gives no other cue.
-- Header cells and the first column keep their `.table` styles in both shapes, and the
-  text stays at or above the type floor.
+  each clipped side, since a hidden scrollbar on a phone gives no other cue. The shadow
+  sits on `--table-scroll-surface`, the page's `--color-bg` unless a card sets it, and
+  the header row of a scrolling table has no fill of its own, so the shadow shows there.
+- The first column keeps its `.table` style in both shapes, a stacked cell's label takes
+  the look of a header cell, and the text stays at or above the type floor.
 
 ## Native Apps
 
