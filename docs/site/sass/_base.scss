@@ -326,6 +326,14 @@ a {
   transition: border-color var(--transition-fast), color var(--transition-fast);
 }
 
+/* At phone width a badge, its label and value, and a keycap rise to the
+   type floor. */
+@media (max-width: 560px) {
+  .badge {
+    font-size: var(--font-size-2xs);
+  }
+}
+
 .badge--pair {
   gap: 0;
   padding: 0;
