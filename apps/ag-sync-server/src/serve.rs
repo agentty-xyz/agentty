@@ -24,7 +24,7 @@ use ag_sync::store::sqlite::SqliteStore;
 use ag_sync::{BoxError, http};
 use axum::Router;
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::model;
@@ -37,6 +37,10 @@ const EMBEDDING_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// How long the embedder waits for the model to embed one task before it
 /// counts the task as timed out and goes on.
 const EMBEDDING_TIME_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long a stopping service waits for the requests in flight before it
+/// cuts them off.
+const DRAIN_TIME: Duration = Duration::from_secs(10);
 
 /// The store the service starts with.
 pub(crate) enum StoreChoice {
@@ -120,7 +124,13 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     )
     .with_queries(Arc::clone(&queries));
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
-    serve(listener, http::router(Arc::new(service), None), stop.wait()).await?;
+    serve(
+        listener,
+        http::router(Arc::new(service), None),
+        stop.wait(),
+        DRAIN_TIME,
+    )
+    .await?;
     stop_task(worker).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;
@@ -277,7 +287,8 @@ fn load(directory: &Path, checksums: &str) -> Result<Arc<dyn EmbeddingProvider>,
 }
 
 /// Serves `router` on `listener` until `stop` resolves, then finishes the
-/// requests in flight and releases the listener.
+/// requests in flight for at most `drain` and releases the listener. A client
+/// that holds a request open cannot keep a stopped service running.
 ///
 /// # Errors
 ///
@@ -286,10 +297,20 @@ async fn serve(
     listener: TcpListener,
     router: Router,
     stop: impl Future<Output = ()> + Send + 'static,
+    drain: Duration,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router)
-        .with_graceful_shutdown(stop)
-        .await?;
+    let (stopping, stopped) = oneshot::channel();
+    let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = stopping.send(());
+    });
+    tokio::select! {
+        outcome = server => outcome?,
+        () = async {
+            let _ = stopped.await;
+            tokio::time::sleep(drain).await;
+        } => tracing::warn!("requests in flight were cut off after the stop signal"),
+    }
     tracing::info!("ag-sync stopped");
 
     Ok(())

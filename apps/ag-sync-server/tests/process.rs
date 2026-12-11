@@ -389,25 +389,31 @@ async fn model_fetch_refuses_a_download_that_differs_from_the_pinned_checksums()
 }
 
 #[test]
-fn model_fetch_refuses_a_source_that_is_not_https_or_loopback() -> TestResult {
+fn a_refused_url_is_never_quoted() -> TestResult {
     // Arrange
-    let command = command(
-        &[
-            "model",
-            "fetch",
-            "--source",
-            "http://mirror.example.invalid",
-        ],
-        &[],
-    );
+    let password = "pw-that-must-not-be-printed";
+    let url = format!("https://sync:{password}@mirror.example.invalid/v1");
+    let source = format!("http://sync:{password}@mirror.example.invalid");
+    let commands = [
+        command(&["model", "fetch", "--source", &source], &[]),
+        command(&["model", "fetch"], &[("SYNC_MODEL_SOURCE", &source)]),
+        command(
+            &["serve", "--in-memory", "--embedding-base-url", &url],
+            &[("SYNC_EMBEDDING_MODEL", "openai-compatible/nomic")],
+        ),
+    ];
 
     // Act
-    let output = run_to_completion(command)?;
+    let outputs = commands.map(run_to_completion);
 
     // Assert
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(stderr.contains("expected an https URL"), "{stderr}");
+    for output in outputs {
+        let output = output?;
+        let text = all_text(&output);
+        assert_eq!(output.status.code(), Some(1), "{text}");
+        assert!(text.contains("ag-sync failed"), "{text}");
+        assert!(!text.contains(password), "{text}");
+    }
 
     Ok(())
 }

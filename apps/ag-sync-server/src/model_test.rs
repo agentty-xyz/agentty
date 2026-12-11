@@ -7,9 +7,10 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::config::{Cli, Command, ModelCommand};
+use crate::config::{Cli, Command, Fetch, ModelCommand};
 use crate::model::{
-    FetchError, RELEASED_CHECKSUMS, Source, client, fetch_files, files, load, run_fetch,
+    FetchError, InvalidSource, RELEASED_CHECKSUMS, Source, client, fetch_files, files, load,
+    run_fetch,
 };
 
 /// The two files the tests serve, each as `(name, content)`.
@@ -107,7 +108,7 @@ fn a_source_is_an_https_url_or_a_loopback_http_url_without_credentials() {
         assert!(source.is_ok(), "{source:?}");
     }
     for source in rejected {
-        assert!(source.is_err(), "{source:?}");
+        assert_eq!(source, Err(InvalidSource));
     }
 }
 
@@ -287,6 +288,46 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
 }
 
 #[tokio::test]
+async fn a_file_name_that_would_leave_the_directory_is_refused() {
+    // Arrange
+    let server = serving().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    let digest = "0".repeat(64);
+
+    // Act
+    let parent = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &format!("{digest}  ../escape\n"),
+        1024,
+    )
+    .await;
+    let absolute = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &format!("{digest}  /etc/escape\n"),
+        1024,
+    )
+    .await;
+
+    // Assert
+    assert!(matches!(&parent, Err(FetchError::Unsafe { file }) if file == "../escape"));
+    assert!(matches!(&absolute, Err(FetchError::Unsafe { .. })));
+    assert_eq!(
+        parent.err().map(|error| error.to_string()),
+        Some("../escape would leave the model directory".to_owned())
+    );
+    assert_eq!(
+        server.received_requests().await.map_or(0, |all| all.len()),
+        0
+    );
+}
+
+#[tokio::test]
 async fn a_file_that_cannot_be_written_fails_naming_the_file() {
     // Arrange
     let server = serving().await;
@@ -310,34 +351,45 @@ async fn a_file_that_cannot_be_written_fails_naming_the_file() {
     );
 }
 
+/// Parses `ag-sync model fetch` from `source` into `directory`.
+fn fetch_command(source: &str, directory: &Path) -> Fetch {
+    let arguments = [
+        "ag-sync",
+        "model",
+        "fetch",
+        "--source",
+        source,
+        "--model-dir",
+        directory.to_str().expect("a UTF-8 path"),
+    ];
+    let command = Cli::try_parse_from(arguments).expect("parses").command;
+
+    match command {
+        Command::Model {
+            command: ModelCommand::Fetch(fetch),
+        } => Some(fetch),
+        Command::Serve(_) => None,
+    }
+    .expect("`ag-sync model fetch` is the fetch command")
+}
+
 #[tokio::test]
 async fn run_fetch_fetches_into_the_model_directory_of_the_command_line() {
     // Arrange
     let server = serving().await;
     let directory = TempDir::new().expect("temporary directory");
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let arguments = [
-        "ag-sync",
-        "model",
-        "fetch",
-        "--source",
-        &server.uri(),
-        "--model-dir",
-        directory.path().to_str().expect("a UTF-8 path"),
-    ];
-    let command = Cli::try_parse_from(arguments).expect("parses").command;
-    let fetch = match command {
-        Command::Model {
-            command: ModelCommand::Fetch(fetch),
-        } => Some(fetch),
-        Command::Serve(_) => None,
-    }
-    .expect("`ag-sync model fetch` is the fetch command");
+    let fetch = fetch_command(&server.uri(), directory.path());
+    let refused = fetch_command(
+        "https://user:pw-in-the-url@mirror.invalid",
+        directory.path(),
+    );
 
     // Act
     let fetched = run_fetch(&fetch, &checksums()).await;
     let again = run_fetch(&fetch, &checksums()).await;
     let released = run_fetch(&fetch, RELEASED_CHECKSUMS).await;
+    let refusal = run_fetch(&refused, &checksums()).await;
 
     // Assert
     assert!(fetched.is_ok(), "{fetched:?}");
@@ -347,4 +399,7 @@ async fn run_fetch_fetches_into_the_model_directory_of_the_command_line() {
         released.err().map_or_default(|error| error.to_string()),
         "onnx/model_int8.onnx does not match its checksum"
     );
+    let refusal = refusal.err().map_or_default(|error| error.to_string());
+    assert_eq!(refusal, InvalidSource.to_string());
+    assert!(!refusal.contains("pw-in-the-url"));
 }

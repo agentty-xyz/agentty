@@ -8,6 +8,8 @@ use ag_sync::domain::search::Semantic;
 use ag_sync::embedding::query::{Queries, Unavailable};
 use ag_sync::store::Store;
 use ag_sync::store::memory::MemoryStore;
+use axum::Router;
+use axum::routing::get;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -198,9 +200,14 @@ async fn serve_answers_the_probe_until_the_stop_resolves() {
         )),
         None,
     );
-    let server = tokio::spawn(serve(listener, router, async move {
-        let _ = stopped.await;
-    }));
+    let server = tokio::spawn(serve(
+        listener,
+        router,
+        async move {
+            let _ = stopped.await;
+        },
+        Duration::from_secs(5),
+    ));
 
     // Act
     let mut connection = TcpStream::connect(address).await.expect("connects");
@@ -219,6 +226,36 @@ async fn serve_answers_the_probe_until_the_stop_resolves() {
     // Assert
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(ended.is_ok());
+}
+
+#[tokio::test]
+async fn a_request_held_open_cannot_keep_a_stopped_service_running() {
+    // Arrange
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+    let address = listener.local_addr().expect("address");
+    let (stop, stopped) = oneshot::channel::<()>();
+    let router = Router::new().route("/slow", get(std::future::pending::<()>));
+    let server = tokio::spawn(serve(
+        listener,
+        router,
+        async move {
+            let _ = stopped.await;
+        },
+        Duration::from_millis(100),
+    ));
+    let mut held = TcpStream::connect(address).await.expect("connects");
+    held.write_all(b"GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .expect("a request that is never answered is sent");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Act
+    let _ = stop.send(());
+    let ended = tokio::time::timeout(Duration::from_secs(5), server).await;
+
+    // Assert
+    assert!(ended.is_ok_and(|joined| joined.is_ok_and(|served| served.is_ok())));
+    drop(held);
 }
 
 #[tokio::test]

@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use crate::config::{
-    Cli, Command, Fetch, InvalidEmbedding, InvalidStore, ModelCommand, Serve, parse_base_url,
-};
+use crate::config::{Cli, Command, Fetch, InvalidEmbedding, InvalidStore, ModelCommand, Serve};
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
 /// The model refused by an unknown name, which every remote test shares.
@@ -291,10 +289,9 @@ fn an_embedding_model_that_cannot_be_built_is_refused_without_the_key() {
 #[test]
 fn values_out_of_range_are_refused_by_the_command_line() {
     // Arrange
-    let lines: [&[&str]; 4] = [
+    let lines: [&[&str]; 3] = [
         &["ag-sync", "serve", "--stale-after", "0"],
         &["ag-sync", "serve", "--listen", "not-an-address"],
-        &["ag-sync", "serve", "--embedding-base-url", "ftp://host/v1"],
         &["ag-sync", "serve", "--embedding-dimensions", "0"],
     ];
 
@@ -302,7 +299,7 @@ fn values_out_of_range_are_refused_by_the_command_line() {
     let refused = lines.map(|line| Cli::try_parse_from(line).is_err());
 
     // Assert
-    assert_eq!(refused, [true; 4]);
+    assert_eq!(refused, [true; 3]);
 }
 
 #[test]
@@ -319,21 +316,35 @@ fn fetch_defaults_to_the_models_home_and_the_model_directory() {
 
     // Assert
     assert_eq!(defaults.files.directory, PathBuf::from("models"));
-    assert_eq!(
-        defaults.source,
-        crate::model::Source::parse("https://huggingface.co").expect("parses")
-    );
-    assert_eq!(
-        mirror.source,
-        crate::model::Source::parse("https://mirror.example.invalid").expect("parses")
-    );
-    assert!(fetch(&["--source", "http://mirror.example.invalid"]).is_err());
+    assert_eq!(defaults.source, "https://huggingface.co");
+    assert_eq!(mirror.source, "https://mirror.example.invalid/");
 }
 
 #[test]
 fn a_base_url_is_an_http_url_without_credentials_query_or_fragment() {
     // Arrange
-    let accepted = ["https://api.example.com/v1", "http://127.0.0.1:8080/v1/"];
+    tls();
+    let with = |url: &str, key: Option<&str>| {
+        let mut arguments = vec![
+            "--in-memory",
+            "--embedding-model",
+            "openai-compatible/nomic",
+            "--embedding-base-url",
+            url,
+            "--embedding-dimensions",
+            "8",
+            "--embedding-max-input-tokens",
+            "8",
+        ];
+        if let Some(key) = key {
+            arguments.extend(["--embedding-api-key", key]);
+        }
+
+        serve(&arguments)
+            .settings()
+            .err()
+            .map(|error| error.to_string())
+    };
     let rejected = [
         "api.example.com",
         "ftp://api.example.com/v1",
@@ -345,15 +356,20 @@ fn a_base_url_is_an_http_url_without_credentials_query_or_fragment() {
     ];
 
     // Act
-    let accepted = accepted.map(parse_base_url);
-    let rejected = rejected.map(parse_base_url);
+    let refusals = rejected.map(|url| with(url, None));
+    let accepted = [
+        with("https://api.example.com/v1", Some(KEY)),
+        with("http://127.0.0.1:8080/v1/", Some(KEY)),
+        with("http://lan-host.example.invalid:11434/v1", None),
+    ];
+    let cleartext = with("http://lan-host.example.invalid:11434/v1", Some(KEY));
 
     // Assert
-    assert_eq!(accepted[0], Ok("https://api.example.com/v1".to_owned()));
-    assert_eq!(accepted[1], Ok("http://127.0.0.1:8080/v1".to_owned()));
-    for refusal in rejected {
-        assert!(refusal.is_err(), "{refusal:?}");
+    for refusal in refusals {
+        assert_eq!(refusal, Some(InvalidEmbedding::BaseUrl.to_string()));
     }
+    assert_eq!(accepted, [None, None, None]);
+    assert_eq!(cleartext, Some(InvalidEmbedding::CleartextKey.to_string()));
 }
 
 #[test]

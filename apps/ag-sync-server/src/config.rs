@@ -4,7 +4,6 @@
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use ag_router::{ModelError, OpenAiEmbeddings};
@@ -13,7 +12,7 @@ use axum::http::Uri;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;
 
-use crate::model::Source;
+use crate::model::is_loopback;
 use crate::serve::{DatabaseUrl, EmbeddingChoice, Settings, StoreChoice};
 
 /// The base URL of `OpenAI`'s own API, which an `openai` embedding model
@@ -79,15 +78,14 @@ pub(crate) struct Fetch {
     /// Where the files come from, a mirror of the model repository's layout
     /// instead of Hugging Face. It must be an `https` URL; `http` is
     /// accepted for a loopback address only. The checksums are checked
-    /// whatever the source.
+    /// whatever the source. A value that is refused is never quoted.
     #[arg(
         long,
         env = "SYNC_MODEL_SOURCE",
         value_name = "URL",
-        default_value = "https://huggingface.co",
-        value_parser = Source::parse
+        default_value = "https://huggingface.co"
     )]
-    pub(crate) source: Source,
+    pub(crate) source: String,
 }
 
 /// Settings of `ag-sync serve`. Exactly one of the three stores is chosen.
@@ -155,12 +153,14 @@ pub(crate) struct Serve {
         hide_env_values = true
     )]
     pub(crate) embedding_api_key: Option<String>,
-    /// The remote embedding API's base URL, instead of `OpenAI`'s own.
+    /// The remote embedding API's base URL, instead of `OpenAI`'s own: an
+    /// `https` URL, or an `http` one when no key is set or the address is
+    /// loopback, without credentials, query, or fragment. A value that is
+    /// refused is never quoted.
     #[arg(
         long = "embedding-base-url",
         env = "SYNC_EMBEDDING_BASE_URL",
-        value_name = "URL",
-        value_parser = parse_base_url
+        value_name = "URL"
     )]
     pub(crate) embedding_base_url: Option<String>,
     /// The numbers in a vector of a remote embedding model.
@@ -237,14 +237,41 @@ impl Serve {
         }
     }
 
+    /// Returns the base URL of the remote embedding API, when one is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidEmbedding::BaseUrl`] for a URL that is not an `http`
+    /// or `https` URL with an authority and without credentials, query, or
+    /// fragment, and [`InvalidEmbedding::CleartextKey`] for a key that
+    /// would go over plain `http` to an address that is not loopback.
+    fn base_url(&self, key: Option<&str>) -> Result<Option<&str>, InvalidEmbedding> {
+        let Some(text) = self.embedding_base_url.as_deref() else {
+            return Ok(None);
+        };
+        let uri = text.parse::<Uri>().unwrap_or_default();
+        let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+            return Err(InvalidEmbedding::BaseUrl);
+        };
+        let valid = ["http", "https"].contains(&scheme)
+            && uri.query().is_none()
+            && !authority.as_str().contains('@')
+            && !text.contains('#');
+        if !valid {
+            return Err(InvalidEmbedding::BaseUrl);
+        }
+        if scheme == "http" && key.is_some() && !is_loopback(authority.host()) {
+            return Err(InvalidEmbedding::CleartextKey);
+        }
+
+        Ok(Some(text.trim_end_matches('/')))
+    }
+
     /// Returns the embedding model `name` that `OpenAI` lists, which needs the
     /// key.
     fn openai(&self, name: &str, key: Option<&str>) -> Result<EmbeddingChoice, InvalidEmbedding> {
         let key = key.ok_or(InvalidEmbedding::MissingKey)?;
-        let base_url = self
-            .embedding_base_url
-            .as_deref()
-            .unwrap_or(OPENAI_BASE_URL);
+        let base_url = self.base_url(Some(key))?.unwrap_or(OPENAI_BASE_URL);
         let provider = OpenAiEmbeddings::openai(base_url, key, name, self.embedding_dimensions)?;
 
         Ok(EmbeddingChoice::Provider(Arc::new(provider)))
@@ -258,8 +285,7 @@ impl Serve {
         key: Option<&str>,
     ) -> Result<EmbeddingChoice, InvalidEmbedding> {
         let base_url = self
-            .embedding_base_url
-            .as_deref()
+            .base_url(key)?
             .ok_or(InvalidEmbedding::MissingBaseUrl)?;
         let dimensions = self
             .embedding_dimensions
@@ -316,6 +342,18 @@ pub(crate) enum InvalidEmbedding {
          openai-compatible/<model>"
     )]
     Unknown,
+    /// `SYNC_EMBEDDING_BASE_URL` is not a base URL. It is never quoted.
+    #[error(
+        "SYNC_EMBEDDING_BASE_URL is not an http or https URL such as https://api.example.com/v1, \
+         without credentials, query, or fragment"
+    )]
+    BaseUrl,
+    /// The key would be sent over plain `http` beyond this machine.
+    #[error(
+        "SYNC_EMBEDDING_API_KEY would be sent over plain http: use an https base URL, or a \
+         loopback address"
+    )]
+    CleartextKey,
     /// An `openai` model needs `SYNC_EMBEDDING_API_KEY`.
     #[error("an openai embedding model needs SYNC_EMBEDDING_API_KEY")]
     MissingKey,
@@ -337,27 +375,6 @@ pub(crate) enum InvalidEmbedding {
 impl From<ModelError> for InvalidEmbedding {
     fn from(error: ModelError) -> Self {
         Self::Provider(error.to_string())
-    }
-}
-
-/// Accepts an `http` or `https` URL with an authority and no credentials,
-/// query, or fragment, such as `https://api.example.com/v1`, and returns it
-/// without a trailing `/`.
-fn parse_base_url(text: &str) -> Result<String, String> {
-    let rejected = || "expected a base URL such as `https://api.example.com/v1`".to_owned();
-    let uri = Uri::from_str(text).map_err(|_| rejected())?;
-    let scheme = uri
-        .scheme_str()
-        .filter(|scheme| ["http", "https"].contains(scheme));
-    match (scheme, uri.authority()) {
-        (Some(_), Some(authority))
-            if uri.query().is_none()
-                && !authority.as_str().contains('@')
-                && !text.contains('#') =>
-        {
-            Ok(text.trim_end_matches('/').to_owned())
-        }
-        _ => Err(rejected()),
     }
 }
 

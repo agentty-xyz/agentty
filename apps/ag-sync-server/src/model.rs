@@ -5,7 +5,7 @@
 //! checksums.
 
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use ag_router::{LocalOnnxFiles, LocalOnnxProvider};
@@ -52,24 +52,24 @@ impl Source {
     ///
     /// # Errors
     ///
-    /// Returns what is expected when `text` is anything else.
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let rejected = || "expected an https URL such as `https://huggingface.co`".to_owned();
-        let uri = text.parse::<Uri>().map_err(|_| rejected())?;
-        let authority = uri.authority().ok_or_else(rejected)?;
-        let allowed = match uri.scheme_str() {
-            Some("https") => true,
-            Some("http") => is_loopback(authority.host()),
-            _ => false,
+    /// Returns [`InvalidSource`], which does not quote `text`, for anything
+    /// else: the text may hold credentials.
+    pub(crate) fn parse(text: &str) -> Result<Self, InvalidSource> {
+        let uri = text.parse::<Uri>().unwrap_or_default();
+        let allowed = match (uri.scheme_str(), uri.authority()) {
+            (Some("https"), Some(authority)) => Some(authority),
+            (Some("http"), Some(authority)) if is_loopback(authority.host()) => Some(authority),
+            _ => None,
         };
-        if allowed
-            && uri.query().is_none()
-            && !authority.as_str().contains('@')
-            && !text.contains('#')
-        {
-            Ok(Self(text.trim_end_matches('/').to_owned()))
-        } else {
-            Err(rejected())
+        match allowed {
+            Some(authority)
+                if uri.query().is_none()
+                    && !authority.as_str().contains('@')
+                    && !text.contains('#') =>
+            {
+                Ok(Self(text.trim_end_matches('/').to_owned()))
+            }
+            _ => Err(InvalidSource),
         }
     }
 
@@ -84,9 +84,18 @@ impl Source {
     }
 }
 
+/// The source is not an `https` URL, or an `http` one at a loopback address.
+/// It never quotes the value, which may hold credentials.
+#[derive(Debug, Eq, Error, PartialEq)]
+#[error(
+    "the model source is not an https URL such as https://huggingface.co, or an http URL at a \
+     loopback address"
+)]
+pub(crate) struct InvalidSource;
+
 /// Returns whether `host` names this machine: `localhost` or a loopback IP
 /// address.
-fn is_loopback(host: &str) -> bool {
+pub(crate) fn is_loopback(host: &str) -> bool {
     host == "localhost"
         || host
             .trim_matches(['[', ']'])
@@ -156,6 +165,12 @@ pub(crate) enum FetchError {
         /// The most bytes a file may have.
         limit: usize,
     },
+    /// A file name in the checksum list would leave the model directory.
+    #[error("{file} would leave the model directory")]
+    Unsafe {
+        /// The file name as listed.
+        file: String,
+    },
     /// The download differs from the pinned checksum.
     #[error("{file} does not match its checksum")]
     Mismatch {
@@ -185,13 +200,15 @@ pub(crate) struct Fetched {
 ///
 /// # Errors
 ///
-/// Returns [`FetchError`] for the first file that cannot be downloaded or
-/// does not match its checksum.
+/// Returns [`InvalidSource`] for a source that is not allowed, and
+/// [`FetchError`] for the first file that cannot be downloaded or does not
+/// match its checksum.
 pub(crate) async fn run_fetch(fetch: &Fetch, checksums: &str) -> Result<(), BoxError> {
-    let client = client(&fetch.source)?;
+    let source = Source::parse(&fetch.source)?;
+    let client = client(&source)?;
     let fetched = fetch_files(
         &client,
-        &fetch.source,
+        &source,
         &fetch.files.directory,
         checksums,
         MAX_FILE_BYTES,
@@ -241,6 +258,14 @@ pub(crate) async fn fetch_files(
         kept: Vec::new(),
     };
     for (digest, file) in entries(checksums) {
+        if !Path::new(file)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(FetchError::Unsafe {
+                file: file.to_owned(),
+            });
+        }
         let target = directory.join(file);
         if matches(&target, digest).await {
             fetched.kept.push(file.to_owned());
