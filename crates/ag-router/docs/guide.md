@@ -211,8 +211,8 @@ answers with an `EmbeddingResponse`:
   priced.
 - **Providers.** The router passes a request's whole batch to the provider, so a
   provider whose endpoint caps a call splits the batch itself, and one that computes on
-  the CPU does so off the async runtime. Model identifiers contain no whitespace and
-  match exactly.
+  the CPU does so off the async runtime. Model identifiers contain no whitespace or `@`
+  and match exactly, so a stable identifier names one model and revision.
 - **Secrecy.** An `EmbeddingError` and the `Debug` output of a request, response,
   router, or fake show counts and identifiers, never input text, vectors, or
   credentials. An `EmbeddingProvider` keeps that promise by failing with

@@ -85,6 +85,21 @@ fn model_rejects_identifiers_and_revisions_it_cannot_name() {
 }
 
 #[test]
+fn stable_identifiers_of_different_models_differ() {
+    // Arrange
+    let revision = |id: &str, revision: &str| {
+        EmbeddingModel::new(id, revision, nonzero(4), nonzero(8)).map(|model| model.stable_id())
+    };
+
+    // Act / Assert
+    assert!(revision("local/model@v1", "v2").is_err());
+    assert_eq!(
+        revision("local/model", "v1@v2").expect("valid model"),
+        "local/model@v1@v2"
+    );
+}
+
+#[test]
 fn cost_rounds_up_and_needs_a_price() {
     // Arrange
     let priced = model("local/small").with_price_micro_usd_per_million_tokens(Some(20_000));

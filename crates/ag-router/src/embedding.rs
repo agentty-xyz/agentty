@@ -95,9 +95,9 @@ pub struct EmbeddingModel {
 
 impl EmbeddingModel {
     /// Creates an unpriced model named `id`, a `provider/model` identifier
-    /// without whitespace whose model part may contain `/`, at `revision`,
-    /// producing vectors of `dimensions` values and accepting at most
-    /// `max_input_tokens` tokens per text.
+    /// without whitespace or `@` whose model part may contain `/`, at
+    /// `revision`, producing vectors of `dimensions` values and accepting at
+    /// most `max_input_tokens` tokens per text.
     ///
     /// # Errors
     /// Returns [`EmbeddingError::InvalidModelId`] when `id` is not
@@ -448,11 +448,14 @@ impl fmt::Debug for EmbeddingRouter {
     }
 }
 
-/// Splits `provider/model` at its first `/`, requiring both parts and no
-/// whitespace, so identifiers match exactly.
+/// Splits `provider/model` at its first `/`, requiring both parts, no
+/// whitespace, so identifiers match exactly, and no `@`, so that the first `@`
+/// of a stable identifier ends the model identifier.
 fn split_model_id(id: &str) -> Option<(&str, &str)> {
     id.split_once('/').filter(|(provider, name)| {
-        !provider.is_empty() && !name.is_empty() && !id.contains(char::is_whitespace)
+        !provider.is_empty()
+            && !name.is_empty()
+            && !id.contains(|character: char| character.is_whitespace() || character == '@')
     })
 }
 
