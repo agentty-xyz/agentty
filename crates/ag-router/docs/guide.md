@@ -218,6 +218,40 @@ answers with an `EmbeddingResponse`:
   credentials. An `EmbeddingProvider` keeps that promise by failing with
   `EmbeddingError::Provider`, which carries at most an HTTP status.
 
+### OpenAI-compatible embeddings
+
+`OpenAiEmbeddings` sends `POST {base}/embeddings` as OpenAI defines it, which Ollama,
+vLLM, LM Studio, and llama.cpp also serve:
+
+- **Presets.** `OpenAiEmbeddings::openai` serves `openai/text-embedding-3-small` ($0.02
+  per million input tokens, 1,536 values), `openai/text-embedding-3-large` ($0.13,
+  3,072), and `openai/text-embedding-ada-002` ($0.10, 1,536), each taking 8,192 tokens
+  per text. The two `text-embedding-3` models take a shorter length through the
+  `dimensions` argument, sent as the `dimensions` parameter; a shortened model has its
+  own revision, such as `1-d256`, so its vectors never compare with those of another
+  length.
+- **Any compatible server.** `OpenAiEmbeddings::compatible` serves the host-named model
+  as `openai-compatible/{model}`, whose name may contain `/`. The host states its vector
+  length and input limit; it is unpriced unless
+  `with_price_micro_usd_per_million_tokens` sets a price, and its key is optional.
+  `with_dimensions_parameter` sends `dimensions` to a server that shortens vectors, and
+  `with_revision` renames the vector space when the server's model changes.
+- **Transport.** Requests use the router's transport and `RetryPolicy` (`with_retry`,
+  `with_retry_observer`), follow no redirect, and mark the key and any `with_header`
+  value sensitive. A failure is `EmbeddingError::Provider` with at most the HTTP status;
+  a single text the server rejects as over the model's window is
+  `EmbeddingError::InputTooLong`, and an answer that is not the expected JSON, or whose
+  `index` values are not exactly one per text, is `EmbeddingError::InvalidResponse`.
+  Nothing carries the key, a text, or the server's reply.
+- **Batching.** A request's texts go out in calls of at most 2,048 texts
+  (`with_max_batch_inputs` lowers it), 300,000 bytes of text, and as many as the model's
+  vector length lets one answer fit the response limit. The vectors are joined in input
+  order, and the input tokens are summed from `usage.prompt_tokens`, zero for a server
+  that reports none.
+- **Normalization.** Vectors come back as the server sends them. OpenAI documents its
+  embeddings as normalized to length 1; another server may not normalize, and a host
+  that needs unit vectors scales them itself.
+
 With the `test-utils` feature, `FakeEmbeddingProvider` serves host tests without network
 access. It derives a unit-length vector from the text alone, counts whitespace-separated
 words as tokens, and rejects a text over the model's limit. `with_vector` pins the

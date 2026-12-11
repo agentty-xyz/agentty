@@ -769,6 +769,22 @@ pub fn ag_router::ModelRequest::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_router::ModelRequest
 pub fn ag_router::ModelRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::ModelRequest
+pub struct ag_router::OpenAiEmbeddings
+impl ag_router::OpenAiEmbeddings
+pub fn ag_router::OpenAiEmbeddings::compatible(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>, &str, core::num::nonzero::NonZeroU32, core::num::nonzero::NonZeroU32) -> core::result::Result<Self, ag_router::ModelError>
+pub fn ag_router::OpenAiEmbeddings::openai(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str, core::option::Option<core::num::nonzero::NonZeroU32>) -> core::result::Result<Self, ag_router::ModelError>
+pub fn ag_router::OpenAiEmbeddings::with_dimensions_parameter(self, bool) -> Self
+pub fn ag_router::OpenAiEmbeddings::with_header(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ag_router::ModelError>
+pub fn ag_router::OpenAiEmbeddings::with_max_batch_inputs(self, core::num::nonzero::NonZeroUsize) -> Self
+pub fn ag_router::OpenAiEmbeddings::with_price_micro_usd_per_million_tokens(self, core::option::Option<u64>) -> Self
+pub fn ag_router::OpenAiEmbeddings::with_retry(self, ag_router::RetryPolicy) -> Self
+pub fn ag_router::OpenAiEmbeddings::with_retry_observer(self, alloc::rcs::arc::Arc<dyn ag_router::RetryObserver>) -> Self
+pub fn ag_router::OpenAiEmbeddings::with_revision(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ag_router::ModelError>
+impl ag_router::EmbeddingProvider for ag_router::OpenAiEmbeddings
+pub fn ag_router::OpenAiEmbeddings::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::OpenAiEmbeddings::model(&self) -> &ag_router::EmbeddingModel
+impl core::fmt::Debug for ag_router::OpenAiEmbeddings
+pub fn ag_router::OpenAiEmbeddings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_router::OutputSchema
 impl ag_router::OutputSchema
 pub fn ag_router::OutputSchema::has_object_root(&self) -> bool
@@ -977,6 +993,9 @@ pub fn ag_router::EmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
 impl ag_router::EmbeddingProvider for ag_router::FakeEmbeddingProvider
 pub fn ag_router::FakeEmbeddingProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn ag_router::FakeEmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
+impl ag_router::EmbeddingProvider for ag_router::OpenAiEmbeddings
+pub fn ag_router::OpenAiEmbeddings::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::OpenAiEmbeddings::model(&self) -> &ag_router::EmbeddingModel
 pub trait ag_router::RetryObserver: core::marker::Send + core::marker::Sync
 pub fn ag_router::RetryObserver::retrying<'life0, 'async_trait>(&'life0 self, ag_router::RetryNotice) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_router::bounded_diagnostic(impl core::fmt::Display) -> alloc::string::String

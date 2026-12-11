@@ -10,8 +10,10 @@
 //! Embeddings follow the same naming: an [`EmbeddingRequest`] names a
 //! `provider/model` and carries texts, and an [`EmbeddingRouter`] answers with
 //! one vector per text, the input-token usage, and the cost of a priced
-//! [`EmbeddingModel`]. `FakeEmbeddingProvider`, behind the `test-utils`
-//! feature, serves host tests without network access.
+//! [`EmbeddingModel`]. [`OpenAiEmbeddings`] serves `OpenAI`'s embedding
+//! models and any server that implements its `POST /embeddings` API, and
+//! `FakeEmbeddingProvider`, behind the `test-utils` feature, serves host tests
+//! without network access.
 
 mod anthropic;
 mod anthropic_schema;
@@ -27,6 +29,7 @@ mod http;
 mod input;
 mod local_server;
 mod model;
+mod openai_embedding;
 pub mod preset;
 mod provider;
 mod provider_spec;
@@ -58,6 +61,7 @@ pub use model::{
     GenerationOptions, JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, ReasoningEffort,
     Task,
 };
+pub use openai_embedding::OpenAiEmbeddings;
 pub use provider::Router;
 pub use provider_spec::{
     Auth, EffortNames, InstructionPlacement, MaxTokensField, ProviderSpec, ReasoningMapping,
