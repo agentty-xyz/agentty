@@ -139,7 +139,7 @@ async fn a_poisoned_lock_is_read_through() {
         .expect("the loopback port should bind");
     let poisoner = Arc::clone(&model);
     let _ = thread::spawn(move || {
-        let _guard = poisoner.requests.lock();
+        let _guard = poisoner.state.lock();
         "poison".parse::<u8>().expect("poison the request log");
     })
     .join();

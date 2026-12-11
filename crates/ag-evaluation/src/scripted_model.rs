@@ -128,8 +128,14 @@ impl ScriptedReply {
 /// with it, so a test needs no shutdown step.
 #[derive(Debug)]
 pub struct ScriptedModel {
-    replies: Mutex<VecDeque<ScriptedReply>>,
-    requests: Mutex<Vec<Value>>,
+    state: Mutex<Script>,
+}
+
+/// The script left to play and the requests received so far.
+#[derive(Debug)]
+struct Script {
+    replies: VecDeque<ScriptedReply>,
+    requests: Vec<Value>,
 }
 
 impl ScriptedModel {
@@ -140,8 +146,10 @@ impl ScriptedModel {
     /// Returns why the loopback port could not be bound.
     pub async fn serve(replies: Vec<ScriptedReply>) -> io::Result<(Arc<Self>, String)> {
         let model = Arc::new(Self {
-            replies: Mutex::new(replies.into()),
-            requests: Mutex::new(Vec::new()),
+            state: Mutex::new(Script {
+                replies: replies.into(),
+                requests: Vec::new(),
+            }),
         });
         let app = Router::new()
             .route("/chat/completions", post(Self::chat_completion))
@@ -156,17 +164,19 @@ impl ScriptedModel {
 
     /// Returns every request body the server has received, in order.
     pub fn requests(&self) -> Vec<Value> {
-        locked(&self.requests).clone()
+        locked(&self.state).requests.clone()
     }
 
     async fn chat_completion(State(model): State<Arc<Self>>, Json(body): Json<Value>) -> Response {
-        locked(&model.requests).push(body);
+        // One lock records the request and takes its reply, so concurrent
+        // requests keep their order in both.
         let reply = {
-            let mut replies = locked(&model.replies);
-            if replies.len() > 1 {
-                replies.pop_front()
+            let mut state = locked(&model.state);
+            state.requests.push(body);
+            if state.replies.len() > 1 {
+                state.replies.pop_front()
             } else {
-                replies.front().cloned()
+                state.replies.front().cloned()
             }
         }
         .unwrap_or_else(|| ScriptedReply::error(500, "no scripted reply"));
