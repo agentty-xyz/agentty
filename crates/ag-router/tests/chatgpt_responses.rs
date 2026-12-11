@@ -8,8 +8,8 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 
 use ag_router::{
-    Completion, CredentialSource, ErrorClass, JsonSchemaFormat, ModelError, ModelMessage,
-    ModelRequest, OutputSchema, Router, ToolDefinition, preset,
+    Completion, CredentialSource, ErrorClass, HttpClientError, JsonSchemaFormat, ModelError,
+    ModelMessage, ModelRequest, OutputSchema, Router, ToolDefinition, preset,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -58,7 +58,10 @@ fn request() -> Result<ModelRequest, Box<dyn Error>> {
     ))
 }
 
-fn router(server: &MockServer, credential: Arc<ScriptedCredential>) -> Router {
+fn router(
+    server: &MockServer,
+    credential: Arc<ScriptedCredential>,
+) -> Result<Router, HttpClientError> {
     Router::new([preset::chatgpt(
         format!("{}/v1", server.uri()),
         credential,
@@ -120,7 +123,7 @@ async fn authenticates_each_request_with_a_token_from_the_credential() -> Result
     let router = router(
         &server,
         ScriptedCredential::new(&["plan-token-1", "plan-token-2"]),
-    );
+    )?;
 
     // Act
     let first = router.execute(request()?).await?;
@@ -228,7 +231,7 @@ async fn keeps_each_session_request_a_byte_prefix_of_the_next() -> Result<(), Bo
         )
         .mount(&server)
         .await;
-    let router = router(&server, ScriptedCredential::new(&["plan-token"; 3]));
+    let router = router(&server, ScriptedCredential::new(&["plan-token"; 3]))?;
     let mut messages = vec![ModelMessage::User("Extract the name".to_string())];
 
     // Act
@@ -270,7 +273,7 @@ async fn keeps_each_session_request_a_byte_prefix_of_the_next() -> Result<(), Bo
 async fn reports_a_credential_failure_without_sending_a_request() -> Result<(), Box<dyn Error>> {
     // Arrange
     let server = MockServer::start().await;
-    let router = router(&server, ScriptedCredential::new(&[]));
+    let router = router(&server, ScriptedCredential::new(&[]))?;
 
     // Act
     let Err(error) = router.execute(request()?).await else {
@@ -294,7 +297,7 @@ async fn reports_a_credential_failure_without_sending_a_request() -> Result<(), 
 async fn rejects_an_output_bound_without_sending_a_request() -> Result<(), Box<dyn Error>> {
     // Arrange
     let server = MockServer::start().await;
-    let router = router(&server, ScriptedCredential::new(&["plan-token-1"]));
+    let router = router(&server, ScriptedCredential::new(&["plan-token-1"]))?;
     let mut bounded = request()?;
     bounded.options.max_output_tokens = NonZeroU32::new(512);
 

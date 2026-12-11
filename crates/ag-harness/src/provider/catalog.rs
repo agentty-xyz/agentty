@@ -546,7 +546,8 @@ impl ModelProvider {
     /// # Errors
     ///
     /// Returns [`ModelConfigurationError::Environment`] for a base URL that
-    /// is not valid Unicode.
+    /// is not valid Unicode, and [`ModelConfigurationError::Metadata`] when
+    /// the HTTP client cannot be built.
     pub fn local_server(
         self,
         environment: impl FnMut(&str) -> Result<String, env::VarError>,

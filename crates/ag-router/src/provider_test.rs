@@ -4,12 +4,14 @@
 use std::error::Error;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::json;
 
 use super::Router;
 use crate::credential::CredentialSource;
+use crate::http::HttpTransport;
 use crate::input::{ImageContent, ImageMediaType, InputBlock, TurnInput};
 use crate::model::{
     CompletionMetadata, ErrorClass, GeneratedResponse, GenerationOptions, ModelError, ModelMessage,
@@ -45,12 +47,36 @@ fn image_input() -> TurnInput {
 }
 
 #[test]
+fn a_router_whose_http_client_cannot_be_built_fails_construction_with_an_error() {
+    // Arrange
+    let unavailable = HttpTransport::with_builder(
+        reqwest::Client::builder().use_preconfigured_tls(()),
+        Duration::from_secs(1),
+    )
+    .map(Arc::new);
+
+    // Act
+    let error = Router::with_transport([], unavailable)
+        .err()
+        .expect("an unbuildable client fails construction");
+
+    // Assert
+    assert!(
+        error
+            .to_string()
+            .starts_with("cannot build the HTTP client for model requests: "),
+        "{error}"
+    );
+}
+
+#[test]
 fn routes_each_model_to_its_own_preset_and_rejects_an_unconfigured_one() {
     // Arrange
     let router = Router::new([
         preset::kimi(BASE_URL, "key", "kimi-k2.6"),
         preset::kimi(BASE_URL, "key", "kimi-legacy"),
-    ]);
+    ])
+    .expect("router builds");
 
     // Act / Assert
     assert!(
@@ -76,7 +102,8 @@ fn a_model_specific_specification_wins_over_one_for_every_model() {
         ProviderSpec::new("gateway", WireProtocol::ChatCompletions, BASE_URL)
             .for_model("vision")
             .with_image_input(true),
-    ]);
+    ])
+    .expect("router builds");
 
     // Act / Assert
     assert!(
@@ -98,13 +125,12 @@ fn an_override_replaces_the_specification_with_the_same_id_and_model() {
         ProviderSpec::new("muse", WireProtocol::ChatCompletions, " ").for_model("muse-spark-1.3");
 
     // Act
-    let replaced = Router::new([invalid.clone()]).with_override(preset::muse(
-        BASE_URL,
-        "key",
-        "muse-spark-1.3",
-    ));
-    let replacing =
-        Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")]).with_override(invalid);
+    let replaced = Router::new([invalid.clone()])
+        .expect("router builds")
+        .with_override(preset::muse(BASE_URL, "key", "muse-spark-1.3"));
+    let replacing = Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")])
+        .expect("router builds")
+        .with_override(invalid);
 
     // Assert
     assert!(
@@ -136,7 +162,8 @@ fn reports_which_models_replay_plain_text_reasoning() {
         preset::openai(BASE_URL, "key", "gpt-6.1-sol"),
         ProviderSpec::new("gateway", WireProtocol::ChatCompletions, BASE_URL)
             .with_reasoning_text_replay(true),
-    ]);
+    ])
+    .expect("router builds");
     let cases = [
         ("kimi/kimi-k2.6", true),
         ("kimi/kimi-k3", true),
@@ -166,7 +193,8 @@ fn only_anthropic_messages_replays_turn_instructions() {
     let router = Router::new([
         preset::anthropic(BASE_URL, "key", "claude-opus-5-5"),
         preset::openai(BASE_URL, "key", "gpt-6.1-sol"),
-    ]);
+    ])
+    .expect("router builds");
 
     // Act
     let replays = [
@@ -188,7 +216,8 @@ fn keeps_the_first_of_duplicate_specifications() {
     let router = Router::new([
         preset::muse(BASE_URL, "key", "muse-spark-1.3").with_image_input(false),
         preset::muse(BASE_URL, "other-key", "muse-spark-1.3").with_image_input(true),
-    ]);
+    ])
+    .expect("router builds");
 
     // Assert
     assert!(matches!(
@@ -200,7 +229,7 @@ fn keeps_the_first_of_duplicate_specifications() {
 #[test]
 fn rejects_an_invalid_specification_on_every_validation() {
     // Arrange
-    let router = Router::new([preset::kimi(BASE_URL, " ", "kimi-k3")]);
+    let router = Router::new([preset::kimi(BASE_URL, " ", "kimi-k3")]).expect("router builds");
     let model = "kimi/kimi-k3";
     let invalid = |result: Result<(), ModelError>| {
         matches!(
@@ -229,9 +258,12 @@ fn rejects_an_invalid_specification_on_every_validation() {
 #[test]
 fn rejects_unsupported_schema_and_image_before_request() {
     // Arrange
-    let router = Router::new([preset::muse(BASE_URL, "key", "muse-legacy")]);
-    let images = Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")]);
-    let openai = Router::new([preset::openai(BASE_URL, "key", "gpt-6.1-sol")]);
+    let router =
+        Router::new([preset::muse(BASE_URL, "key", "muse-legacy")]).expect("router builds");
+    let images =
+        Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")]).expect("router builds");
+    let openai =
+        Router::new([preset::openai(BASE_URL, "key", "gpt-6.1-sol")]).expect("router builds");
     let array = OutputSchema::new(json!({"type":"array"})).expect("valid array schema");
 
     // Act / Assert
@@ -264,7 +296,8 @@ fn rejects_unsupported_schema_and_image_before_request() {
 #[test]
 fn rejects_malformed_model_ids() {
     // Arrange
-    let router = Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")]);
+    let router =
+        Router::new([preset::muse(BASE_URL, "key", "muse-spark-1.3")]).expect("router builds");
 
     // Act / Assert
     for id in ["muse", "muse/", "/model"] {
@@ -289,7 +322,8 @@ fn a_credential_authenticates_any_specification_without_a_key() {
     let router = Router::new([
         preset::openai(BASE_URL, "key", "gpt-6-luna").with_auth(credential()),
         preset::chatgpt(BASE_URL, Arc::new(StubCredential), "gpt-6-luna"),
-    ]);
+    ])
+    .expect("router builds");
 
     // Act / Assert
     assert!(
@@ -315,7 +349,8 @@ fn validates_the_output_bound_each_preset_accepts() {
         preset::chatgpt(BASE_URL, Arc::new(StubCredential), "gpt-6-luna"),
         preset::openai(BASE_URL, "key", "gpt-6-luna"),
         preset::kimi(BASE_URL, "key", "kimi-k3"),
-    ]);
+    ])
+    .expect("router builds");
     let cases = [
         ("chatgpt/gpt-6-luna", 0, true),
         ("chatgpt/gpt-6-luna", 512, false),

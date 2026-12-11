@@ -70,7 +70,8 @@ pub enum ChatGptAuthError {
     /// The token endpoint returned a body larger than any grant.
     #[error("the ChatGPT token response is too large")]
     TokenResponseTooLarge,
-    /// The token endpoint could not be reached or did not answer in time.
+    /// The token endpoint could not be reached or did not answer in time, or
+    /// the HTTP client for it could not be built.
     #[error("cannot reach the ChatGPT token endpoint: {0}")]
     Transport(#[source] reqwest::Error),
 }

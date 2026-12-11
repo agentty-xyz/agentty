@@ -60,7 +60,7 @@ async fn execute_golden(
     options: ag_router::GenerationOptions,
 ) -> Result<wiremock::Request, Box<dyn Error>> {
     let request = conformance::golden_request(model, with_tools, options)?;
-    let _ = Router::new([spec]).execute(request).await;
+    let _ = Router::new([spec])?.execute(request).await;
 
     conformance::only_request(server).await
 }
@@ -255,7 +255,8 @@ async fn sends_header_auth_extra_headers_and_query_parameters() -> Result<(), Bo
 async fn parses_a_recorded_completion_with_usage() -> Result<(), Box<dyn Error>> {
     // Arrange
     let server = server(200, COMPLETION).await;
-    let router = Router::new([custom(&server).with_auth(Auth::Bearer("key".to_string()))]);
+    let router = Router::new([custom(&server).with_auth(Auth::Bearer("key".to_string()))])
+        .expect("router builds");
     let request = conformance::golden_request(
         "custom/llama3.3",
         true,
@@ -383,6 +384,7 @@ async fn forced_tool_fallback_reads_the_streamed_final_output_arguments()
 
     // Act
     let completion = Router::new([custom(&server)])
+        .expect("router builds")
         .execute_streamed(request, observer.clone(), None)
         .await?;
 
@@ -431,7 +433,10 @@ async fn forced_tool_fallback_without_tools_constrains_the_response_format()
     let request = conformance::golden_request("custom/llama3.3", false, forced_tool())?;
 
     // Act
-    let completion = Router::new([custom(&server)]).execute(request).await?;
+    let completion = Router::new([custom(&server)])
+        .expect("router builds")
+        .execute(request)
+        .await?;
 
     // Assert
     assert!(matches!(completion, Completion::Output { .. }));
@@ -496,7 +501,10 @@ async fn forced_tool_fallback_checks_each_final_output_answer() -> Result<(), Bo
         let request = conformance::golden_request("custom/llama3.3", true, forced_tool())?;
 
         // Act
-        let result = Router::new([custom(&server)]).execute(request).await;
+        let result = Router::new([custom(&server)])
+            .expect("router builds")
+            .execute(request)
+            .await;
 
         // Assert
         let error = result.as_ref().err().map(ModelError::root_cause);
@@ -537,7 +545,10 @@ async fn final_output_is_an_ordinary_call_outside_the_forced_tool_mode()
     )?;
 
     // Act
-    let completion = Router::new([custom(&server)]).execute(request).await?;
+    let completion = Router::new([custom(&server)])
+        .expect("router builds")
+        .execute(request)
+        .await?;
 
     // Assert
     let Completion::ToolCalls { calls, .. } = completion else {
@@ -563,7 +574,10 @@ async fn forced_tool_fallback_reserves_the_final_output_name() -> Result<(), Box
     ));
 
     // Act
-    let result = Router::new([custom(&server)]).execute(request).await;
+    let result = Router::new([custom(&server)])
+        .expect("router builds")
+        .execute(request)
+        .await;
 
     // Assert
     assert!(matches!(
@@ -598,8 +612,12 @@ async fn text_answers_drop_their_leading_reasoning() -> Result<(), Box<dyn Error
     };
 
     // Act
-    let answered = Router::new([custom(&reasoned)]).execute(request()).await?;
+    let answered = Router::new([custom(&reasoned)])
+        .expect("router builds")
+        .execute(request())
+        .await?;
     let unanswered = Router::new([custom(&reasoning_only)])
+        .expect("router builds")
         .execute(request())
         .await;
 
@@ -664,10 +682,15 @@ async fn replayed_assistant_messages_without_reasoning_carry_a_placeholder_or_no
 
     // Act
     let _ = Router::new([deepseek])
+        .expect("router builds")
         .execute(request("deepseek/deepseek-flash"))
         .await;
-    let _ = Router::new([zai]).execute(request("zai/glm-5.3")).await;
+    let _ = Router::new([zai])
+        .expect("router builds")
+        .execute(request("zai/glm-5.3"))
+        .await;
     let _ = Router::new([custom(&plain)])
+        .expect("router builds")
         .execute(request("custom/llama3.3"))
         .await;
 
@@ -774,7 +797,10 @@ async fn compat_quirks_apply_only_when_opted_in() -> Result<(), Box<dyn Error>> 
         request.options.max_output_tokens = std::num::NonZeroU32::new(64);
 
         // Act
-        let _ = Router::new([spec]).execute(request).await;
+        let _ = Router::new([spec])
+            .expect("router builds")
+            .execute(request)
+            .await;
         let received = conformance::only_request(&server).await?;
 
         // Assert
@@ -815,16 +841,19 @@ async fn maps_provider_errors_with_custom_overflow_markers() -> Result<(), Box<d
 
     // Act
     let overflow_error = Router::new([spec(&overflow)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
         .ok_or("overflow should fail")?;
     let quota_error = Router::new([spec(&quota)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
         .ok_or("quota should fail")?;
     let unauthorized_error = Router::new([spec(&unauthorized)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
@@ -959,11 +988,18 @@ async fn streams_deltas_into_the_completion_an_unstreamed_response_returns()
     let observer = Arc::new(RecordedDeltas::default());
 
     // Act
-    let expected = Router::new([spec(&unstreamed)]).execute(request()?).await?;
+    let expected = Router::new([spec(&unstreamed)])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
     let completion = Router::new([spec(&streamed)])
+        .expect("router builds")
         .execute_streamed(request()?, observer.clone(), None)
         .await?;
-    let unobserved = Router::new([spec(&streamed)]).execute(request()?).await?;
+    let unobserved = Router::new([spec(&streamed)])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
 
     // Assert
     let expected = delivery::delivered_whole(expected);
@@ -1011,6 +1047,7 @@ async fn stream_usage_can_be_turned_off_and_read_from_the_choice() -> Result<(),
 
     // Act
     let completion = Router::new([custom(&server).with_stream_usage(false)])
+        .expect("router builds")
         .execute(request)
         .await?;
 
@@ -1052,6 +1089,7 @@ async fn reads_a_stream_that_closes_without_done_and_keeps_top_level_usage()
 
     // Act
     let completion = Router::new([custom(&server)])
+        .expect("router builds")
         .execute_streamed(request, observer.clone(), None)
         .await?;
 
@@ -1089,11 +1127,13 @@ async fn classifies_failures_reported_inside_the_stream() -> Result<(), Box<dyn 
 
     // Act
     let overflow_error = Router::new([custom(&overflow)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
         .ok_or("the error chunk should fail the request")?;
     let unfinished_error = Router::new([custom(&unfinished)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
@@ -1122,7 +1162,10 @@ async fn rejects_an_invalid_specification_before_any_request() -> Result<(), Box
     )?;
 
     // Act
-    let error = Router::new([spec]).execute(request).await;
+    let error = Router::new([spec])
+        .expect("router builds")
+        .execute(request)
+        .await;
 
     // Assert
     assert!(matches!(
@@ -1170,14 +1213,22 @@ async fn reads_the_cost_a_gateway_reports_with_its_usage() -> Result<(), Box<dyn
     };
 
     // Act
-    let reading = |server: &MockServer| Router::new([custom(server).with_reported_cost(true)]);
+    let reading = |server: &MockServer| {
+        Router::new([custom(server).with_reported_cost(true)]).expect("router builds")
+    };
     // A specification reads no cost unless it says so, or once it turns
     // the reading off again.
-    let unread_streamed = Router::new([custom(&streamed)]).execute(request()?).await?;
+    let unread_streamed = Router::new([custom(&streamed)])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
     let turned_off = custom(&unstreamed)
         .with_reported_cost(true)
         .with_reported_cost(false);
-    let unread_unstreamed = Router::new([turned_off]).execute(request()?).await?;
+    let unread_unstreamed = Router::new([turned_off])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
     let streamed = reading(&streamed).execute(request()?).await?;
     let unstreamed = reading(&unstreamed).execute(request()?).await?;
     let unpriced = reading(&plain).execute(request()?).await?;
@@ -1238,6 +1289,7 @@ async fn reads_no_cost_from_a_response_billed_to_the_users_own_key() -> Result<(
 
         // Act
         let completion = Router::new([custom(&server).with_reported_cost(true)])
+            .expect("router builds")
             .execute(request)
             .await?;
 
@@ -1274,6 +1326,7 @@ async fn keeps_the_usage_of_a_response_without_choices() -> Result<(), Box<dyn E
 
     // Act
     let error = Router::new([custom(&server).with_reported_cost(true)])
+        .expect("router builds")
         .execute(request)
         .await
         .err()
@@ -1320,6 +1373,7 @@ async fn never_resends_a_response_whose_choice_reports_an_error_that_is_not_tran
 
     // Act
     let error = Router::new([custom(&server).with_retry(policy)])
+        .expect("router builds")
         .execute(request)
         .await
         .err()
@@ -1374,6 +1428,7 @@ async fn classifies_an_error_reported_on_a_choice_or_beside_the_choices()
 
         // Act
         let error = Router::new([custom(server)])
+            .expect("router builds")
             .execute(request)
             .await
             .err()
@@ -1429,7 +1484,10 @@ async fn reads_a_finished_response_whose_error_field_reports_nothing() -> Result
             )?;
 
             // Act
-            let completion = Router::new([custom(&server)]).execute(request).await;
+            let completion = Router::new([custom(&server)])
+                .expect("router builds")
+                .execute(request)
+                .await;
 
             // Assert
             assert!(
@@ -1469,6 +1527,7 @@ async fn resends_an_unstreamed_response_that_finishes_for_an_unreported_error()
 
     // Act
     let error = Router::new([custom(&server).with_retry(policy)])
+        .expect("router builds")
         .execute(request)
         .await
         .err()

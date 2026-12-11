@@ -52,6 +52,7 @@ pub use embedding::{
 pub use exchange::flush_exchange_recordings;
 #[cfg(any(test, feature = "test-utils"))]
 pub use fake_embedding::FakeEmbeddingProvider;
+pub use http::HttpClientError;
 pub use input::{ImageContent, ImageMediaType, InputBlock, InputError, TurnInput};
 pub use local_server::{
     LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,

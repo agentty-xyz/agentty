@@ -297,7 +297,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-anthropic")]
     pub fn anthropic(config: AnthropicConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::anthropic_profile(&config.model);
@@ -318,7 +319,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn deepseek(config: DeepSeekConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::deepseek_profile(&config.model);
@@ -332,7 +334,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn kimi(config: KimiConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::kimi_profile(&config.model);
@@ -354,7 +357,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-anthropic")]
     pub fn minimax(config: MiniMaxConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::minimax_profile(&config.model);
@@ -375,7 +379,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn muse(config: MuseConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::muse_profile(&config.model);
@@ -392,7 +397,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-openai")]
     pub fn openai(config: OpenAiConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::openai_profile(&config.model);
@@ -409,7 +415,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-openai")]
     pub fn chatgpt(config: ChatGptConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::chatgpt_profile(&config.model);
@@ -427,7 +434,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn openai_compatible(config: OpenAiCompatibleConfig) -> Result<Self, ModelMetadataError> {
         Self::openai_compatible_reporting(config, true)
@@ -438,7 +446,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn qwen(config: QwenConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::qwen_profile(&config.model);
@@ -453,7 +462,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn tencent(config: TencentConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::tencent_profile(&config.model);
@@ -467,7 +477,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub fn zai(config: ZaiConfig) -> Result<Self, ModelMetadataError> {
         let profile = provider::zai_profile(&config.model);
@@ -491,7 +502,7 @@ impl ModelClient {
     /// with `spec` (see [`ProviderSpec::validate`]),
     /// [`ProviderSpecError::MissingModel`] when `spec` names no model, and
     /// [`ProviderSpecError::Metadata`] when the provider name or model
-    /// identifier is blank.
+    /// identifier is blank or the HTTP client cannot be built.
     pub fn from_spec(spec: ProviderSpec) -> Result<Self, ProviderSpecError> {
         spec.validate()?;
         let model = spec
@@ -518,7 +529,8 @@ impl ModelClient {
     ///
     /// Returns [`ProviderSpecError::Invalid`] when the provider's protocol
     /// cannot express `mode`, such as [`StructuredOutputMode::Prompt`] for
-    /// the Responses API.
+    /// the Responses API, and [`ProviderSpecError::Metadata`] when the HTTP
+    /// client cannot be built.
     pub fn with_structured_output(
         mut self,
         mode: StructuredOutputMode,
@@ -528,7 +540,7 @@ impl ModelClient {
             .map_err(|error| ProviderSpecError::Invalid {
                 reason: error.to_string(),
             })?;
-        let router = ag_router::Router::new([spec.clone()]);
+        let router = Self::router(&spec)?;
         self.router = match &self.exchange_directory {
             Some(directory) => router.with_exchange_recording(directory),
             None => router,
@@ -672,7 +684,8 @@ impl ModelClient {
     /// # Errors
     ///
     /// Returns [`ModelMetadataError`] when the configured model identifier is
-    /// empty or contains only whitespace.
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
     #[cfg(feature = "providers-compat")]
     pub(crate) fn openai_compatible_reporting(
         config: OpenAiCompatibleConfig,
@@ -684,6 +697,12 @@ impl ModelClient {
         Self::routed(spec, &model, None)
     }
 
+    /// Returns the router that sends requests under `spec`.
+    fn router(spec: &ag_router::ProviderSpec) -> Result<ag_router::Router, ModelMetadataError> {
+        ag_router::Router::new([spec.clone()])
+            .map_err(|error| ModelMetadataError::http_client(&error))
+    }
+
     fn routed(
         spec: ProviderSpec,
         model: &str,
@@ -692,7 +711,7 @@ impl ModelClient {
         let (name, reasoning_family, spec) = spec.into_parts();
         let metadata = ModelMetadata::new(name, model)?.with_reasoning_family(reasoning_family);
         let router_model = format!("{}/{model}", spec.id());
-        let router = ag_router::Router::new([spec.clone()]);
+        let router = Self::router(&spec)?;
 
         Ok(Self {
             exchange_directory: None,
@@ -1277,8 +1296,9 @@ impl ReasoningFamily {
     }
 }
 
-/// Invalid identity attributes supplied by a model provider.
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+/// Failure to build a model client: invalid identity attributes supplied by
+/// a model provider, or an HTTP client that cannot be built.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
 #[non_exhaustive]
 pub enum ModelMetadataError {
     /// The provider identifier is empty or contains only whitespace.
@@ -1287,6 +1307,23 @@ pub enum ModelMetadataError {
     /// The model identifier is empty or contains only whitespace.
     #[error("model identifier must not be empty")]
     EmptyModel,
+    /// The HTTP client requests are sent through cannot be built, such as
+    /// when the system provides no CA certificates to verify providers
+    /// with, as in a container image that ships none.
+    #[error("{reason}")]
+    HttpClient {
+        /// Why the client cannot be built.
+        reason: String,
+    },
+}
+
+impl ModelMetadataError {
+    /// Reports that the HTTP client cannot be built, as `error` says.
+    pub(crate) fn http_client(error: &ag_router::HttpClientError) -> Self {
+        Self::HttpClient {
+            reason: error.to_string(),
+        }
+    }
 }
 
 /// Provider-neutral input for one model request.

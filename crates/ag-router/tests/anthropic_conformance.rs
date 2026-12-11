@@ -135,6 +135,7 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
 
         // Act
         let _ = Router::new([anthropic(&server, name)])
+            .expect("router builds")
             .execute(request)
             .await;
 
@@ -157,7 +158,10 @@ async fn minimax_preset_sends_a_byte_identical_request() -> Result<(), Box<dyn E
     )?;
 
     // Act
-    let _ = Router::new([minimax(&server)]).execute(request).await;
+    let _ = Router::new([minimax(&server)])
+        .expect("router builds")
+        .execute(request)
+        .await;
 
     // Assert
     let received = conformance::only_request(&server).await?;
@@ -174,6 +178,7 @@ async fn minimax_replays_signed_thinking_verbatim_without_breakpoints() -> Resul
     let replaying = server(400, "{}").await;
     let request = |messages| structured("minimax/MiniMax-M3.1-Flash", messages);
     let first = Router::new([minimax(&calling)])
+        .expect("router builds")
         .execute(request(vec![ModelMessage::User(
             "Find the name".to_string(),
         )])?)
@@ -198,6 +203,7 @@ async fn minimax_replays_signed_thinking_verbatim_without_breakpoints() -> Resul
 
     // Act
     let _ = Router::new([minimax(&replaying)])
+        .expect("router builds")
         .execute(request(history)?)
         .await;
 
@@ -234,6 +240,7 @@ async fn parses_a_recorded_message_with_usage_and_signed_thinking() -> Result<()
 
     // Act
     let completion = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request)
         .await?;
 
@@ -282,6 +289,7 @@ async fn replays_signed_thinking_verbatim_in_its_original_order() -> Result<(), 
     let replaying = server(400, "{}").await;
     let request = |messages| structured("anthropic/claude-opus-5-5", messages);
     let first = Router::new([anthropic(&calling, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request(vec![ModelMessage::User(
             "Find the name".to_string(),
         )])?)
@@ -302,6 +310,7 @@ async fn replays_signed_thinking_verbatim_in_its_original_order() -> Result<(), 
 
     // Act
     let _ = Router::new([anthropic(&replaying, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request(history)?)
         .await;
 
@@ -358,6 +367,7 @@ async fn replays_a_final_answer_after_its_thinking_and_omits_other_reasoning()
 
     // Act
     let _ = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request)
         .await;
 
@@ -430,6 +440,7 @@ async fn replayed_thinking_drops_invalidated_blocks_up_front_only_where_every_ac
     for model in models {
         let server = server(400, "{}").await;
         let _ = Router::new([anthropic(&server, model)])
+            .expect("router builds")
             .execute(structured(
                 &format!("anthropic/{model}"),
                 reduced_history(),
@@ -439,6 +450,7 @@ async fn replayed_thinking_drops_invalidated_blocks_up_front_only_where_every_ac
     }
     let _ = Router::new([anthropic(&with_betas, "claude-fable-5-2")
         .with_header("anthropic-beta", "files-api-2025-04-14")])
+    .expect("router builds")
     .execute(with_effort)
     .await;
 
@@ -520,18 +532,21 @@ async fn a_rejected_thinking_binding_is_sent_once_more_dropping_invalidated_bloc
 
     // Act
     let retried = Router::new([anthropic(&rejecting, "claude-sonnet-5-5")])
+        .expect("router builds")
         .execute(structured(
             "anthropic/claude-sonnet-5-5",
             reduced_history(),
         )?)
         .await;
     let other = Router::new([anthropic(&other_rejection, "claude-sonnet-5-5")])
+        .expect("router builds")
         .execute(structured(
             "anthropic/claude-sonnet-5-5",
             reduced_history(),
         )?)
         .await;
     let dropping = Router::new([anthropic(&already_dropping, "claude-fable-5-2")])
+        .expect("router builds")
         .execute(structured("anthropic/claude-fable-5-2", reduced_history())?)
         .await;
 
@@ -584,6 +599,7 @@ async fn sends_images_as_base64_blocks() -> Result<(), Box<dyn Error>> {
 
     // Act
     Router::new([custom(&server).with_cache_breakpoints(false)])
+        .expect("router builds")
         .execute(request)
         .await?;
 
@@ -615,6 +631,7 @@ async fn rejects_images_for_a_specification_without_image_input() -> Result<(), 
 
     // Act
     let error = Router::new([custom(&server).with_image_input(false)])
+        .expect("router builds")
         .execute(request)
         .await
         .err();
@@ -640,7 +657,10 @@ async fn forced_tool_output_reads_the_tool_input_as_the_answer() -> Result<(), B
     )?;
 
     // Act
-    let completion = Router::new([spec]).execute(request).await?;
+    let completion = Router::new([spec])
+        .expect("router builds")
+        .execute(request)
+        .await?;
 
     // Assert
     let Completion::Output {
@@ -688,8 +708,14 @@ async fn forced_tool_output_requires_a_call_beside_tools_and_lets_thinking_model
     };
 
     // Act
-    Router::new([forced]).execute(request()?).await?;
-    let answer = Router::new([free]).execute(request()?).await?;
+    Router::new([forced])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
+    let answer = Router::new([free])
+        .expect("router builds")
+        .execute(request()?)
+        .await?;
 
     // Assert
     let tool_body = received_body(&with_tools).await?;
@@ -720,7 +746,11 @@ async fn forced_tool_output_rejects_a_tool_using_its_reserved_name() -> Result<(
     );
 
     // Act
-    let error = Router::new([spec]).execute(request).await.err();
+    let error = Router::new([spec])
+        .expect("router builds")
+        .execute(request)
+        .await
+        .err();
 
     // Assert
     assert!(matches!(
@@ -761,8 +791,16 @@ async fn sends_only_supported_schema_keywords_and_still_enforces_the_rest_locall
         .with_structured_output(StructuredOutputMode::JsonSchema);
 
     // Act
-    let native_error = Router::new([native_spec]).execute(request()?).await.err();
-    let forced_error = Router::new([forced_spec]).execute(request()?).await.err();
+    let native_error = Router::new([native_spec])
+        .expect("router builds")
+        .execute(request()?)
+        .await
+        .err();
+    let forced_error = Router::new([forced_spec])
+        .expect("router builds")
+        .execute(request()?)
+        .await
+        .err();
 
     // Assert
     assert_eq!(
@@ -822,6 +860,7 @@ async fn maps_stop_reasons_to_failures() -> Result<(), Box<dyn Error>> {
 
         Ok::<_, Box<dyn Error>>(
             Router::new([custom(&server).with_display_name("Claude Gateway")])
+                .expect("router builds")
                 .execute(request)
                 .await,
         )
@@ -893,6 +932,7 @@ async fn maps_overloaded_server_overflow_and_billing_rejections() -> Result<(), 
 
         // Without retries, so each rejection is the final one.
         Router::new([anthropic(&server, "claude-opus-5-5").with_retry(RetryPolicy::none())])
+            .expect("router builds")
             .execute(request)
             .await
             .err()
@@ -931,7 +971,11 @@ async fn rejects_an_option_the_protocol_cannot_express_before_any_request()
     )?;
 
     // Act
-    let error = Router::new([spec]).execute(request).await.err();
+    let error = Router::new([spec])
+        .expect("router builds")
+        .execute(request)
+        .await
+        .err();
 
     // Assert
     assert!(matches!(
@@ -984,6 +1028,7 @@ async fn retries_an_overloaded_response_under_the_spec_policy_and_reports_it()
 
     // Act
     let completion = Router::new([spec])
+        .expect("router builds")
         .execute_observed(request, observer.clone())
         .await?;
 
@@ -1218,7 +1263,7 @@ async fn streams_each_recorded_response_into_the_unstreamed_completion()
             let mut request = request()?;
             request.model = format!("{id}/claude-opus-5-5");
 
-            Ok::<_, Box<dyn Error>>((Router::new([spec]), request))
+            Ok::<_, Box<dyn Error>>((Router::new([spec]).expect("router builds"), request))
         };
         let deltas = Arc::new(RecordedDeltas::default());
 
@@ -1247,6 +1292,7 @@ async fn reports_cache_reads_and_writes_from_the_streamed_usage() -> Result<(), 
 
     // Act
     let completion = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request)
         .await?;
 
@@ -1296,6 +1342,7 @@ async fn fails_a_stream_error_event_as_its_unstreamed_rejection() -> Result<(), 
             .with_base_delay(Duration::from_millis(1));
 
         Router::new([anthropic(&server, "claude-opus-5-5").with_retry(policy)])
+            .expect("router builds")
             .execute_observed(request, retries)
             .await
             .err()
@@ -1385,14 +1432,17 @@ async fn retries_a_stream_that_fails_before_any_content_under_the_spec_policy()
 
     // Act
     let completion = Router::new([anthropic(&overloaded, "claude-opus-5-5").with_retry(policy)])
+        .expect("router builds")
         .execute_observed(request()?, retries.clone())
         .await?;
     let malformed = Router::new([anthropic(&invalid, "claude-opus-5-5").with_retry(policy)])
+        .expect("router builds")
         .execute_observed(request()?, retries.clone())
         .await
         .err()
         .ok_or("a malformed stream should fail")?;
     let rejected = Router::new([anthropic(&too_long, "claude-opus-5-5").with_retry(policy)])
+        .expect("router builds")
         .execute_observed(request()?, retries.clone())
         .await
         .err()
@@ -1433,7 +1483,9 @@ async fn states_the_schema_in_the_prompt_by_default_and_lets_a_request_choose_na
         Ok(request)
     };
     let schema = conformance::format()?.schema().value().clone();
-    let router = |server: &MockServer| Router::new([anthropic(server, "claude-opus-5-5")]);
+    let router = |server: &MockServer| {
+        Router::new([anthropic(server, "claude-opus-5-5")]).expect("router builds")
+    };
 
     // Act
     let prompted_answer = router(&prompted).execute(request(None)?).await?;
@@ -1519,6 +1571,7 @@ async fn stops_a_streamed_answer_that_repeats_itself() -> Result<(), Box<dyn Err
 
     // Act
     let error = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request)
         .await
         .err()
@@ -1562,6 +1615,7 @@ async fn fails_a_stream_that_closes_before_message_stop() -> Result<(), Box<dyn 
 
     // Act
     let error = Router::new([anthropic(&server, "claude-opus-5-5")])
+        .expect("router builds")
         .execute(request)
         .await
         .err()
@@ -1611,8 +1665,12 @@ async fn marks_cache_breakpoints_only_while_the_policy_asks_for_them() -> Result
     .with_cache_breakpoints(true);
 
     // Act
-    let _ = Router::new([forced]).execute(request()?).await;
+    let _ = Router::new([forced])
+        .expect("router builds")
+        .execute(request()?)
+        .await;
     let _ = Router::new([custom(&unmarked).with_cache_breakpoints(false)])
+        .expect("router builds")
         .execute(request()?)
         .await;
     let invalid = chat.validate().err();

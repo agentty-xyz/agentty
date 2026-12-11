@@ -294,7 +294,7 @@ pub(crate) async fn run() -> Result<(), DynError> {
         .append(true)
         .open(&results)?;
     let model = provider.model();
-    let router = Router::new([provider_spec(provider, &model)?]);
+    let router = Router::new([provider_spec(provider, &model)?])?;
     let routed_model = format!("{}/{model}", provider.as_str());
     let filter = std::env::var("AG_HARNESS_BENCHMARK_CASE").ok();
     let revision = crate::context::revision().await;

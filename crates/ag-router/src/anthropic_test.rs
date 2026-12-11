@@ -22,7 +22,7 @@ fn decode(response: &Value, output_tool: bool) -> GeneratedResponse {
         &spec,
         "claude".to_string(),
         reqwest::header::HeaderMap::new(),
-        default_transport(),
+        default_transport().expect("HTTP client builds"),
         None,
         None,
     );

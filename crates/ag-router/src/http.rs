@@ -163,6 +163,30 @@ impl ProviderRequest {
     }
 }
 
+/// Failure to build the HTTP client a [`crate::Router`] sends its requests
+/// through, such as when the system provides no CA certificates to verify
+/// servers with, as in a container image that ships none.
+#[derive(Clone, Debug, Error)]
+#[error("cannot build the HTTP client for model requests: {reason}")]
+pub struct HttpClientError {
+    reason: String,
+}
+
+impl HttpClientError {
+    /// Describes `error` and every source below it.
+    pub(crate) fn new(error: &reqwest::Error) -> Self {
+        let mut reason = error.to_string();
+        let mut source = error.source();
+        while let Some(cause) = source {
+            reason.push_str(": ");
+            reason.push_str(&cause.to_string());
+            source = cause.source();
+        }
+
+        Self { reason }
+    }
+}
+
 /// Reqwest transport that retries each request under its [`RetryPolicy`]
 /// and bounds every response body it reads.
 pub(crate) struct HttpTransport {
@@ -174,19 +198,6 @@ pub(crate) struct HttpTransport {
 }
 
 impl HttpTransport {
-    /// Creates a transport whose requests each time out after
-    /// `request_timeout`, waiting out retries on the system clock.
-    pub(crate) fn new(request_timeout: Duration) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
-        Self {
-            client: Self::client(reqwest::Client::builder()),
-            clock: RetryClock::system(),
-            recorder: None,
-            request_timeout,
-        }
-    }
-
     /// Returns a transport sharing this one's client that writes every
     /// exchange, each attempt of a retried request apart, to `recorder`.
     pub(crate) fn recording(&self, recorder: Arc<ExchangeRecorder>) -> Self {
@@ -201,22 +212,48 @@ impl HttpTransport {
     /// Creates a transport for streamed responses: the whole request may run
     /// for `request_timeout`, but the stream fails once it stays silent for
     /// `idle_timeout`.
-    pub(crate) fn streaming(idle_timeout: Duration, request_timeout: Duration) -> Self {
-        let mut transport = Self::new(request_timeout);
-        transport.client = Self::client(reqwest::Client::builder().read_timeout(idle_timeout));
+    ///
+    /// # Errors
+    /// Returns [`HttpClientError`] when the HTTP client cannot be built.
+    pub(crate) fn streaming(
+        idle_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Result<Self, HttpClientError> {
+        Self::with_builder(
+            reqwest::Client::builder().read_timeout(idle_timeout),
+            request_timeout,
+        )
+    }
 
-        transport
+    /// Creates a transport whose requests each time out after
+    /// `request_timeout`, waiting out retries on the system clock, and
+    /// whose client `builder` builds, with the redirect policy of
+    /// [`Self::client`].
+    ///
+    /// # Errors
+    /// Returns [`HttpClientError`] when the HTTP client cannot be built.
+    pub(crate) fn with_builder(
+        builder: reqwest::ClientBuilder,
+        request_timeout: Duration,
+    ) -> Result<Self, HttpClientError> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        Ok(Self {
+            client: Self::client(builder)?,
+            clock: RetryClock::system(),
+            recorder: None,
+            request_timeout,
+        })
     }
 
     /// Builds a client that follows no redirect, so authentication and
     /// extra headers, which may carry keys, never reach another host; a
-    /// `3xx` fails as an HTTP error. A build failure falls back to
-    /// [`reqwest::Client::default`], which panics on the same failure.
-    fn client(builder: reqwest::ClientBuilder) -> reqwest::Client {
+    /// `3xx` fails as an HTTP error.
+    fn client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, HttpClientError> {
         builder
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_default()
+            .map_err(|error| HttpClientError::new(&error))
     }
 
     /// Sends `request` and returns its successful response with the body

@@ -1595,6 +1595,8 @@ impl core::marker::StructuralPartialEq for ag_harness::model::ModelMessage
 #[non_exhaustive] pub enum ag_harness::model::ModelMetadataError
 pub ag_harness::model::ModelMetadataError::EmptyModel
 pub ag_harness::model::ModelMetadataError::EmptyProvider
+pub ag_harness::model::ModelMetadataError::HttpClient
+pub ag_harness::model::ModelMetadataError::HttpClient::reason: alloc::string::String
 impl core::clone::Clone for ag_harness::model::ModelMetadataError
 pub fn ag_harness::model::ModelMetadataError::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::model::ModelMetadataError
@@ -1611,7 +1613,6 @@ impl core::fmt::Debug for ag_harness::model::ModelMetadataError
 pub fn ag_harness::model::ModelMetadataError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for ag_harness::model::ModelMetadataError
 pub fn ag_harness::model::ModelMetadataError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ag_harness::model::ModelMetadataError
 impl core::marker::StructuralPartialEq for ag_harness::model::ModelMetadataError
 #[non_exhaustive] pub enum ag_harness::model::ModelRegistryError
 pub ag_harness::model::ModelRegistryError::DuplicateKey

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use ag_router::{
     Completion, EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest,
-    EmbeddingRouter, ErrorClass, ImageContent, ImageMediaType, InputBlock, Jitter,
+    EmbeddingRouter, ErrorClass, HttpClientError, ImageContent, ImageMediaType, InputBlock, Jitter,
     JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, OutputSchema, ProviderEmbeddings,
     ProviderSpec, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router, ToolCall,
     ToolDefinition, TurnInput, preset,
@@ -35,7 +35,7 @@ fn request(model: &str) -> Result<ModelRequest, Box<dyn std::error::Error>> {
 
 /// Returns a router holding the preset of the `provider/model` identifier
 /// `model`, tailored to that model and authenticated with `test-key`.
-fn router(model: &str, server: &MockServer) -> Router {
+fn router(model: &str, server: &MockServer) -> Result<Router, HttpClientError> {
     Router::new([spec(model, server)])
 }
 
@@ -51,7 +51,10 @@ fn spec(model: &str, server: &MockServer) -> ProviderSpec {
     }
 }
 
-fn openai_compatible_router(server: &MockServer, api_key: Option<&str>) -> Router {
+fn openai_compatible_router(
+    server: &MockServer,
+    api_key: Option<&str>,
+) -> Result<Router, HttpClientError> {
     Router::new([preset::openai_compatible(
         format!("{}/v1", server.uri()),
         api_key.map(str::to_string),
@@ -120,7 +123,7 @@ async fn routes_muse_with_named_json_schema_and_validated_result()
         .await;
 
     // Act
-    let response = router("muse/muse-spark-1.3", &server)
+    let response = router("muse/muse-spark-1.3", &server)?
         .execute(request("muse/muse-spark-1.3")?)
         .await
         .expect("valid response must complete");
@@ -150,7 +153,7 @@ async fn preserves_slash_qualified_model_in_provider_request()
         .await;
 
     // Act
-    let response = router("muse/team/custom-model", &server)
+    let response = router("muse/team/custom-model", &server)?
         .execute(request("muse/team/custom-model")?)
         .await?;
 
@@ -176,7 +179,7 @@ async fn routes_qwen_and_validates_local_json_schema() -> Result<(), Box<dyn std
         .await;
 
     // Act
-    let error = router("qwen/qwen-plus", &server)
+    let error = router("qwen/qwen-plus", &server)?
         .execute(request("qwen/qwen-plus")?)
         .await
         .expect_err("schema violation must fail locally");
@@ -226,7 +229,7 @@ async fn returns_generic_tool_calls_for_caller_execution() -> Result<(), Box<dyn
     }
 
     // Act
-    let result = router("muse/muse-spark-1.3", &server)
+    let result = router("muse/muse-spark-1.3", &server)?
         .execute(request)
         .await
         .expect("advertised tool call must decode");
@@ -261,7 +264,7 @@ async fn returns_unadvertised_tool_calls_for_the_caller_to_answer()
         .await;
 
     // Act
-    let result = router("muse/muse-spark-1.3", &server)
+    let result = router("muse/muse-spark-1.3", &server)?
         .execute(lookup_request()?)
         .await
         .expect("unadvertised tool call must decode");
@@ -299,7 +302,7 @@ async fn returns_malformed_tool_calls_and_replays_them_as_json_objects()
     if let ag_router::Task::Chat(chat) = &mut request.task {
         chat.tools.push(lookup);
     }
-    let router = router("muse/muse-spark-1.3", &server);
+    let router = router("muse/muse-spark-1.3", &server)?;
 
     // Act
     let result = router.execute(request.clone()).await?;
@@ -383,7 +386,7 @@ async fn keeps_assistant_text_beside_tool_calls_and_replays_it_as_content()
             ));
         }
         request.options.prompt_cache_key = Some("session-1".to_string());
-        let router = router(model, &server);
+        let router = router(model, &server)?;
 
         // Act
         let Completion::ToolCalls { calls, .. } = router.execute(request.clone()).await? else {
@@ -434,7 +437,7 @@ async fn keeps_assistant_text_beside_tool_calls_and_replays_it_as_content()
 async fn rejects_unknown_provider_before_network() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
     let server = MockServer::start().await;
-    let router = router("muse/muse-spark-1.3", &server);
+    let router = router("muse/muse-spark-1.3", &server)?;
 
     // Act
     let error = router
@@ -501,7 +504,7 @@ async fn replays_image_and_batched_function_history_for_kimi()
     request.options.reasoning_effort = Some(ag_router::ReasoningEffort::High);
 
     // Act
-    let router = router("kimi/kimi-k2.6", &server);
+    let router = router("kimi/kimi-k2.6", &server)?;
     let response = router.execute(request.clone()).await?;
     request.options.reasoning_effort = Some(ag_router::ReasoningEffort::Low);
     let low_response = router.execute(request).await?;
@@ -552,7 +555,7 @@ async fn sends_prompt_cache_key_only_to_providers_that_route_by_it()
         request.options.prompt_cache_key = key.map(str::to_string);
 
         // Act
-        router(model, &server).execute(request).await?;
+        router(model, &server)?.execute(request).await?;
         let requests = server
             .received_requests()
             .await
@@ -593,7 +596,7 @@ async fn states_the_prefix_schema_only_where_the_schema_is_a_prompt_message()
             .expect(1)
             .mount(&server)
             .await;
-        let router = router(model, &server);
+        let router = router(model, &server)?;
         let mut request = request(model)?;
         request.options.prefix_schema = Some(prefix.clone());
 
@@ -625,7 +628,9 @@ async fn states_the_prefix_schema_only_where_the_schema_is_a_prompt_message()
         }
     }
     assert!(matches!(
-        Router::new([]).keeps_prefix_across_schemas("qwen/qwen3.8-max"),
+        Router::new([])
+            .expect("router builds")
+            .keeps_prefix_across_schemas("qwen/qwen3.8-max"),
         Err(ModelError::NoProviderSpec)
     ));
 
@@ -649,7 +654,7 @@ async fn failure(
         .await;
 
     // Without retries, so a transient status is the final one.
-    let router = Router::new([spec(model, &server).with_retry(RetryPolicy::none())]);
+    let router = Router::new([spec(model, &server).with_retry(RetryPolicy::none())])?;
     match router.execute(request(model)?).await {
         Ok(_) => Err("unsuccessful response must fail".into()),
         Err(error) => Ok(error),
@@ -753,7 +758,7 @@ async fn openai_compatible_sends_only_portable_fields_without_a_key()
     request.options.reasoning_effort = Some(ag_router::ReasoningEffort::High);
 
     // Act
-    let response = openai_compatible_router(&server, None)
+    let response = openai_compatible_router(&server, None)?
         .execute(request)
         .await?;
     let requests = server
@@ -814,7 +819,7 @@ async fn openai_compatible_sends_a_configured_key_as_a_bearer_token()
         .await;
 
     // Act
-    let response = openai_compatible_router(&server, Some("vllm-key"))
+    let response = openai_compatible_router(&server, Some("vllm-key"))?
         .execute(request("openai-compatible/Qwen/Qwen3-8B")?)
         .await?;
 
@@ -870,7 +875,7 @@ async fn openai_compatible_decodes_ollama_tool_calls_and_replays_portable_histor
             json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         ));
     }
-    let router = openai_compatible_router(&server, None);
+    let router = openai_compatible_router(&server, None)?;
 
     // Act
     let Completion::ToolCalls { calls, metadata } = router.execute(request.clone()).await? else {
@@ -999,7 +1004,7 @@ async fn rejects_terminal_incomplete_and_unsupported_tool_call_completions()
             .await;
 
         // Act
-        let error = router("muse/muse-spark-1.3", &server)
+        let error = router("muse/muse-spark-1.3", &server)?
             .execute(lookup_request()?)
             .await
             .expect_err("unsupported completion must fail");
@@ -1046,7 +1051,7 @@ async fn keeps_what_a_completion_cut_short_at_its_length_generated()
             .expect(1)
             .mount(&server)
             .await;
-        match router("muse/muse-spark-1.3", &server)
+        match router("muse/muse-spark-1.3", &server)?
             .execute(lookup_request()?)
             .await?
         {
@@ -1172,7 +1177,7 @@ impl GatewayResponse {
             .await;
         let mut request = lookup_request()?;
         request.options.max_output_tokens = self.max_output_tokens.and_then(NonZeroU32::new);
-        let (cut_off, calls, metadata) = match router("muse/muse-spark-1.3", &server)
+        let (cut_off, calls, metadata) = match router("muse/muse-spark-1.3", &server)?
             .execute(request)
             .await?
         {
@@ -1346,7 +1351,7 @@ async fn drops_reasoning_a_completion_cut_short_inside_its_reasoning()
             .expect(1)
             .mount(&server)
             .await;
-        match router("kimi/kimi-k2.6", &server)
+        match router("kimi/kimi-k2.6", &server)?
             .execute(request("kimi/kimi-k2.6")?)
             .await?
         {
@@ -1394,7 +1399,7 @@ async fn replays_assistant_system_reasoning_and_single_tool_call_history()
     }
 
     // Act
-    router("muse/muse-spark-1.3", &server)
+    router("muse/muse-spark-1.3", &server)?
         .execute(request)
         .await?;
     let body = received_body(&server, 0).await?;
@@ -1439,7 +1444,7 @@ async fn sends_the_output_bound_in_each_providers_field() -> Result<(), Box<dyn 
             .expect(2)
             .mount(&server)
             .await;
-        let router = router(model, &server);
+        let router = router(model, &server)?;
         let mut bounded = request(model)?;
         bounded.options.max_output_tokens = NonZeroU32::new(512);
 
@@ -1492,7 +1497,7 @@ async fn answers_text_requests_with_unvalidated_text_and_marked_instructions()
     );
 
     // Act
-    let completion = router("kimi/kimi-k3", &server).execute(request).await?;
+    let completion = router("kimi/kimi-k3", &server)?.execute(request).await?;
     let body = received_body(&server, 0).await?;
 
     // Assert
@@ -1538,7 +1543,7 @@ async fn joins_instructions_to_the_user_message_they_follow()
     );
 
     // Act
-    openai_compatible_router(&server, None)
+    openai_compatible_router(&server, None)?
         .execute(request)
         .await?;
     let body = received_body(&server, 0).await?;
@@ -1579,7 +1584,7 @@ async fn rejects_a_blank_text_answer() -> Result<(), Box<dyn std::error::Error>>
     );
 
     // Act
-    let result = router("kimi/kimi-k3", &server).execute(request).await;
+    let result = router("kimi/kimi-k3", &server)?.execute(request).await;
 
     // Assert
     let Err(error) = result else {
@@ -1601,7 +1606,7 @@ async fn keeps_the_cached_prefix_and_key_across_turn_instructions()
         .expect(3)
         .mount(&server)
         .await;
-    let router = router("kimi/kimi-k3", &server);
+    let router = router("kimi/kimi-k3", &server)?;
     let history = vec![
         ModelMessage::User("Who wrote it?".to_string()),
         ModelMessage::Assistant(r#"{"name":"Ada"}"#.to_string()),
@@ -1687,6 +1692,7 @@ async fn retries_an_opted_in_overload_under_the_spec_policy_and_reports_it()
 
     // Act
     let response = Router::new([spec])
+        .expect("router builds")
         .execute_observed(request("muse/muse-spark-1.3")?, observer.clone())
         .await?;
 

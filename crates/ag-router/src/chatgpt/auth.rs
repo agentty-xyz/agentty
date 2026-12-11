@@ -6,6 +6,7 @@ use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
@@ -31,7 +32,10 @@ const SIGNED_OUT_CODE: &str = "signed_out";
 /// sign-in.
 pub struct ChatGptAuth {
     cached: Mutex<Option<ChatGptCredentials>>,
-    http: reqwest::Client,
+    /// Client for token requests, built when the first one is needed so
+    /// that a system without CA certificates fails that request, not
+    /// construction.
+    http: OnceLock<reqwest::Client>,
     issuer: String,
     path: PathBuf,
 }
@@ -41,7 +45,7 @@ impl ChatGptAuth {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             cached: Mutex::new(None),
-            http: token::http_client(),
+            http: OnceLock::new(),
             issuer: DEFAULT_ISSUER.to_string(),
             path: path.into(),
         }
@@ -74,8 +78,15 @@ impl ChatGptAuth {
         {
             return Ok(credentials.access_token.clone());
         }
+        let http = if let Some(http) = self.http.get() {
+            http.clone()
+        } else {
+            let http = token::http_client()?;
+
+            self.http.get_or_init(|| http).clone()
+        };
         let refresh = tokio::spawn(Self::fresh_credentials(
-            self.http.clone(),
+            http,
             self.issuer.clone(),
             self.path.clone(),
         ));

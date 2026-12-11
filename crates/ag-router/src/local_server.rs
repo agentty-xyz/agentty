@@ -17,6 +17,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::http::HttpClientError;
+
 /// Deadline for one inventory request, short so a stopped or hung server
 /// never stalls a picker refresh.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -197,14 +199,33 @@ impl LocalServer {
     /// Creates a client for `base_url`, the endpoint's OpenAI-compatible
     /// version path such as Ollama's `http://127.0.0.1:11434/v1`. A nonblank
     /// `api_key` is sent as a bearer token.
-    pub fn new(base_url: impl Into<String>, api_key: Option<String>) -> Self {
+    ///
+    /// # Errors
+    /// Returns [`HttpClientError`] when the HTTP client cannot be built,
+    /// such as when the system provides no CA certificates.
+    pub fn new(
+        base_url: impl Into<String>,
+        api_key: Option<String>,
+    ) -> Result<Self, HttpClientError> {
+        Self::with_builder(base_url, api_key, reqwest::Client::builder())
+    }
+
+    /// Creates a client as [`Self::new`] does, over the client `builder`
+    /// builds.
+    fn with_builder(
+        base_url: impl Into<String>,
+        api_key: Option<String>,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
 
-        Self {
+        Ok(Self {
             api_key: api_key.filter(|key| !key.trim().is_empty()),
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            client: reqwest::Client::new(),
-        }
+            client: builder
+                .build()
+                .map_err(|error| HttpClientError::new(&error))?,
+        })
     }
 
     /// Lists the text-generating models the server serves, with their
@@ -536,3 +557,7 @@ impl OpenAiModel {
             .min()
     }
 }
+
+#[cfg(test)]
+#[path = "local_server_test.rs"]
+mod tests;

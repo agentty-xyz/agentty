@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_router::{
-    Completion, CompletionUsage, DeltaObserver, DiscardedResponse, ErrorClass, ModelMessage,
-    ModelRequest, ProviderSpec, ResponseDelta, RetryKind, RetryNotice, RetryObserver, RetryPolicy,
-    Router, WireProtocol,
+    Completion, CompletionUsage, DeltaObserver, DiscardedResponse, ErrorClass, HttpClientError,
+    ModelMessage, ModelRequest, ProviderSpec, ResponseDelta, RetryKind, RetryNotice, RetryObserver,
+    RetryPolicy, Router, WireProtocol,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -133,7 +133,7 @@ impl Protocol {
 
     /// Returns a router holding one specification of this protocol for the
     /// server at `address`, retrying under a fast default policy.
-    fn router(&self, address: &str) -> Router {
+    fn router(&self, address: &str) -> Result<Router, HttpClientError> {
         let policy = RetryPolicy::default().with_base_delay(Duration::from_millis(1));
 
         Router::new([
@@ -302,7 +302,7 @@ async fn resends_a_stream_that_drops_or_closes_before_any_output() -> Result<(),
             let recorder = Arc::new(Recorder::default());
 
             // Act
-            let completion = execute(&protocol.router(&server.address), &recorder).await;
+            let completion = execute(&protocol.router(&server.address)?, &recorder).await;
 
             // Assert
             let endpoint = protocol.endpoint;
@@ -344,7 +344,7 @@ async fn never_resends_a_stream_that_drops_after_output_arrived() -> Result<(), 
             let recorder = Arc::new(Recorder::default());
 
             // Act
-            let error = execute(&protocol.router(&server.address), &recorder)
+            let error = execute(&protocol.router(&server.address)?, &recorder)
                 .await
                 .err()
                 .ok_or("a stream cut off after output should fail")?;
@@ -394,7 +394,7 @@ async fn stops_resending_a_dropping_stream_once_connection_retries_run_out()
         let recorder = Arc::new(Recorder::default());
 
         // Act
-        let error = execute(&protocol.router(&server.address), &recorder)
+        let error = execute(&protocol.router(&server.address)?, &recorder)
             .await
             .err()
             .ok_or("a stream that keeps dropping should fail")?;
@@ -475,7 +475,7 @@ async fn resends_a_stream_its_provider_failed_after_partial_output() -> Result<(
     let recorder = Arc::new(Recorder::default());
 
     // Act
-    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+    let completion = execute(&protocol.router(&server.address)?, &recorder).await?;
 
     // Assert
     let Completion::Text { text, metadata, .. } = completion else {
@@ -535,7 +535,7 @@ async fn waits_out_a_rate_limit_reported_inside_a_stream() -> Result<(), Box<dyn
     let recorder = Arc::new(Recorder::default());
 
     // Act
-    let completion = execute(&protocol.router(&server.address), &recorder).await;
+    let completion = execute(&protocol.router(&server.address)?, &recorder).await;
 
     // Assert
     assert!(
@@ -581,7 +581,7 @@ async fn never_resends_a_stream_failure_that_is_not_transient() -> Result<(), Bo
         let recorder = Arc::new(Recorder::default());
 
         // Act
-        let failure = execute(&protocol.router(&server.address), &recorder)
+        let failure = execute(&protocol.router(&server.address)?, &recorder)
             .await
             .err()
             .ok_or("a failure that is not transient should fail the request")?;
@@ -625,7 +625,8 @@ async fn fails_as_the_status_a_stream_failure_stands_for_once_retries_run_out()
             WireProtocol::ChatCompletions,
             format!("http://{}/v1", server.address),
         )
-        .with_retry(policy)]);
+        .with_retry(policy)])
+        .expect("router builds");
         let recorder = Arc::new(Recorder::default());
 
         // Act
@@ -680,7 +681,7 @@ async fn lists_a_resent_stream_that_reported_no_usage_only_once_its_output_start
     let recorder = Arc::new(Recorder::default());
 
     // Act
-    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+    let completion = execute(&protocol.router(&server.address)?, &recorder).await?;
 
     // Assert: only the response that had started is listed, its usage
     // unknown rather than zero.
@@ -733,7 +734,7 @@ async fn resends_a_stream_that_finishes_for_an_error_it_does_not_report()
     let recorder = Arc::new(Recorder::default());
 
     // Act
-    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+    let completion = execute(&protocol.router(&server.address)?, &recorder).await?;
 
     // Assert
     let Completion::Text { text, metadata, .. } = completion else {
@@ -768,7 +769,8 @@ async fn fails_a_stream_that_keeps_finishing_for_an_unreported_error_once_retrie
         WireProtocol::ChatCompletions,
         format!("http://{}/v1", server.address),
     )
-    .with_retry(policy)]);
+    .with_retry(policy)])
+    .expect("router builds");
     let recorder = Arc::new(Recorder::default());
 
     // Act
@@ -816,7 +818,7 @@ async fn resends_an_anthropic_stream_that_reports_an_overload_after_output()
     let recorder = Arc::new(Recorder::default());
 
     // Act
-    let completion = execute(&protocol.router(&server.address), &recorder).await?;
+    let completion = execute(&protocol.router(&server.address)?, &recorder).await?;
 
     // Assert
     let Completion::Text { text, metadata, .. } = completion else {
