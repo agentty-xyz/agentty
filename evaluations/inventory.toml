@@ -792,8 +792,296 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "7b652f87da38d3747e4e071b4ae12bb258cc236191dff4263e9e5b1c7578bb1e"
+sha256 = "17b82c89483c81014de15d03ccd0a157b3caa2cf681b0651889555236d8fe03c"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
+
+[[instruction]]
+id = "sync-instructions"
+kind = "instructions"
+source = "crates/ag-sync/src/mcp/server.rs#instructions"
+owner = "ag-sync"
+sha256 = "8c53d445605cfff2d56787045ca786c41a86d2d50d6cff959e089f739586da98"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-reach-suffix"
+kind = "instructions"
+source = "crates/ag-sync/src/mcp/render.rs#reach"
+owner = "ag-sync"
+sha256 = "d0cf2507fc7320c012c2c0075dfb94a5fa0524a82eb799b95034df67c62396db"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-prompt-plan-goal"
+kind = "prompt"
+source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
+owner = "ag-sync"
+sha256 = "f9a94677df817b1092398c6277c57b14c9277b5b93fd3683d5c7d77590906d1d"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-prompt-setup-repository"
+kind = "prompt"
+source = "crates/ag-sync/src/mcp/prompt.rs#setup_repository"
+owner = "ag-sync"
+sha256 = "ec3ca7c8a840f4cc3500c04d8c0b3413938e33e4967fe9fde1adaede0b921b11"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-prompt-import-issues"
+kind = "prompt"
+source = "crates/ag-sync/src/mcp/prompt.rs#import_issues"
+owner = "ag-sync"
+sha256 = "16153a678079337a8fc49ff8d80cb360f1ab93f6278e0b8e951b4752eecdf107"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-project_context"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#project_context"
+owner = "ag-sync"
+sha256 = "64febd19f42bf16300bee0dbf602ad5367fc3bf1d583f54a79955d5a21ee88fd"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-get_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#get_milestone"
+owner = "ag-sync"
+sha256 = "312062f989057539ab8666f23c077c5b84522854c1fb7ba40cca2dbed805abe0"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-search_tasks"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#search_tasks"
+owner = "ag-sync"
+sha256 = "fe0429d7c8d48cfa45f291b9eabaf9a75b891e83c72d06c55f276942bbe5a4ae"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-get_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#get_task"
+owner = "ag-sync"
+sha256 = "4ca695b29529672a43d20ef765e7f543679ef85ff1ecac552e7f5d876e2781b5"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-create_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#create_task"
+owner = "ag-sync"
+sha256 = "f44310af5625482b260f7163f46302d2b2d27d3f86d2f91c2a3ef0ab8cf022b2"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-create_tasks"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
+owner = "ag-sync"
+sha256 = "17aa18d4324e1d8e28ca6de71de784c658f0c0817b7ef169b0369005af7e4f38"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-claim_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
+owner = "ag-sync"
+sha256 = "4791723160325f884688fbb307c42971e1c61e4906c779018254b44f83534d00"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-add_note"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#add_note"
+owner = "ag-sync"
+sha256 = "806c9ee6f7e1731ee5b7f33ad86846cc71054f6e350500e81e94b262348a2632"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-finish_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
+owner = "ag-sync"
+sha256 = "faf4e7ae981e2a400398959cb3b586e8f909dcb5941b80ad2c315e587c36d059"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-release_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#release_task"
+owner = "ag-sync"
+sha256 = "bdf37df3a9c1b452b1ea241ed2f34ab73e25f39a44bdaee05fdeda3966711fe6"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-list_changes"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#list_changes"
+owner = "ag-sync"
+sha256 = "b8add702ea33bd39e81535769bcd1ab6daf2305191aec98709dba65e2f353c39"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-create_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#create_milestone"
+owner = "ag-sync"
+sha256 = "6ac4cfad9a9940826addbb4d1ce319fddac58e90780392ab3d1f0e42279b379f"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_milestone"
+owner = "ag-sync"
+sha256 = "08c0134301608c4cd23e3572885e3087e4a1975adaaa13b45f2aa81d5b37a338"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-move_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#move_milestone"
+owner = "ag-sync"
+sha256 = "80b8e1212fc785492e4710f41d6ee67d810906427efb1970ccf68864ebf7fc5c"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_milestone_dependencies"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_milestone_dependencies"
+owner = "ag-sync"
+sha256 = "b0d2c4e0f4cc91b8512e52372f99b3ee5a6a9613913fcbf990607888fe9a963e"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-close_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#close_milestone"
+owner = "ag-sync"
+sha256 = "18ba1355e6184f44bc7fb629e1bb4915c9514636b438f7ad0ce74ee3badccbe9"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-reopen_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#reopen_milestone"
+owner = "ag-sync"
+sha256 = "20705071527eb568f1d062261b1381485def1dcb3f087726614d9af9dc5e17ab"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-submit_idea"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#submit_idea"
+owner = "ag-sync"
+sha256 = "e60ef0383b3835178887db110bada29b7616a3f392fc8fbb35c464b930eae88e"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-get_idea"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#get_idea"
+owner = "ag-sync"
+sha256 = "aab1f6d5aa7b4726ae812a158e6f8f854977eb7c3a41871ac3088cebb96369ed"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-set_task_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#set_task_milestone"
+owner = "ag-sync"
+sha256 = "ff491583f572c63a1bfb78abbd59e703c877562a88aa987c396dbb6e95fc7fb4"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-set_task_repository"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#set_task_repository"
+owner = "ag-sync"
+sha256 = "02fd3aeb528458b2bfd70a1530cca5679267440e27490855f58c84ff0804703f"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_project_repositories"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_project_repositories"
+owner = "ag-sync"
+sha256 = "d5ea986bb65467697bfd9702114e4232efdc2f7b05781ff3dfac7aa07f464148"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_task_links"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_task_links"
+owner = "ag-sync"
+sha256 = "471f95c3bb4fa335222a7fe32f3c64c536d06a353be2358124c125451e5b8f78"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_task_dependencies"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_task_dependencies"
+owner = "ag-sync"
+sha256 = "7a24239b6cc8fcf3cff8f25525f25362c57996f3320b55644b0c8da1d7112498"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_task"
+owner = "ag-sync"
+sha256 = "b0309ae6a993fc9e94863f33c0349b3788796b2e111949232269b98c8e2cdd16"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-edit_task_kind"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#edit_task_kind"
+owner = "ag-sync"
+sha256 = "7552756cf4881d8261d7b7823466db173e8c631e79d5b4b932ebd23b1e401bf5"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-block_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#block_task"
+owner = "ag-sync"
+sha256 = "2b337eb0b547695524466c11a1dd3b4cc8de1a676baf0a048d0a142e26d110a6"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-unblock_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#unblock_task"
+owner = "ag-sync"
+sha256 = "5fe7a063c0d43c9584e7ea4ccd3e0a50511891a2bcaa63b3b8d6ce1132ea2d73"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-record_input"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#record_input"
+owner = "ag-sync"
+sha256 = "f0621efd1adb11f127de77336d524c03f90e35e529081547ce666506f180536e"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-tool-cancel_task"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#cancel_task"
+owner = "ag-sync"
+sha256 = "4696854c6a8e1f9298cba0e919a9b9e0d14e6257dfd76704cecf8c2944ee1bf5"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-results-and-refusals"
+kind = "answers"
+source = "crates/ag-sync/src/mcp/render.rs"
+owner = "ag-sync"
+sha256 = "840b52f91e4f37dba8cf2d3b2cc1c4e8baeb79eadb60eb9d0f31ab70cb784810"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
 
 [[instruction]]
 id = "guide-crates-ag-sync-types"

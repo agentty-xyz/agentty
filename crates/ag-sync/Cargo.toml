@@ -17,8 +17,11 @@ workspace = true
 ag-sqlite.workspace = true
 ag-sync-types.workspace = true
 async-trait.workspace = true
+axum.workspace = true
 getrandom.workspace = true
 hex.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -28,5 +31,9 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+ag-evaluation.workspace = true
 futures-util = { workspace = true, features = ["async-await-macro"] }
 tempfile.workspace = true
+rmcp = { workspace = true, features = ["client", "reqwest", "transport-streamable-http-client-reqwest"] }
+tokio = { workspace = true, features = ["net"] }
+tower.workspace = true

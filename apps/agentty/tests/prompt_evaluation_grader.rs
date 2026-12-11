@@ -6743,7 +6743,16 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     let root = repository_root().expect("repository root");
     let text = std::fs::read_to_string(root.join("evaluations/inventory.toml"))
         .expect("evaluations/inventory.toml");
-    let inventory = ag_evaluation::inventory::parse(&text).expect("a valid inventory");
+    let mut inventory = ag_evaluation::inventory::parse(&text).expect("a valid inventory");
+    // An instruction a Rust source builds, or the answers a Rust source writes,
+    // is compared by the test of the crate that owns it, which runs the code.
+    inventory.entries.retain(|entry| {
+        let path = entry.source.split('#').next().unwrap_or_default();
+
+        Path::new(path)
+            .extension()
+            .is_none_or(|extension| extension != "rs")
+    });
     let discovered = prompt_inventory::discover(&root).expect("instruction files");
     let mut cases = cases();
     cases.extend(bash_cases());

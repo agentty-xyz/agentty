@@ -66,6 +66,9 @@ use crate::store::{
     PlannedTask, Releaser, StatusLimits, Store, TaskView,
 };
 
+/// What idea answers call the model ideas go to, until a host names it.
+pub const DEFAULT_PLANNER_MODEL: &str = "the planner's model";
+
 /// Rows of each group of open tasks a project's context answers.
 pub const CONTEXT_GROUP_ROWS: usize = 50;
 
@@ -383,6 +386,9 @@ pub struct SyncService {
     /// Wakes the question notifier after a write; none until
     /// [`Self::with_notice_wake`].
     notice_wake: Option<Arc<Notify>>,
+    /// The model ideas go to, which the idea answers name; a general name
+    /// until [`Self::with_planner_model`].
+    planner_model: String,
     /// Wakes the planning worker after an idea is submitted; none until
     /// [`Self::with_planner_wake`].
     planner_wake: Option<Arc<Notify>>,
@@ -409,6 +415,7 @@ impl SyncService {
             embedding_wake,
             entropy,
             notice_wake: None,
+            planner_model: DEFAULT_PLANNER_MODEL.to_owned(),
             planner_wake: None,
             queries: Arc::new(Queries::off(QUERY_TIME_LIMIT)),
             stale_after_ms,
@@ -425,6 +432,21 @@ impl SyncService {
             notice_wake,
             ..self
         }
+    }
+
+    /// Returns the service whose idea answers name `planner_model`.
+    #[must_use]
+    pub fn with_planner_model(self, planner_model: impl Into<String>) -> Self {
+        Self {
+            planner_model: planner_model.into(),
+            ..self
+        }
+    }
+
+    /// Returns the model ideas go to.
+    #[must_use]
+    pub fn planner_model(&self) -> &str {
+        &self.planner_model
     }
 
     /// Returns the service waking the planning worker through
