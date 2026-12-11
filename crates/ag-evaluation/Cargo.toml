@@ -13,13 +13,22 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# A loopback Chat Completions server that answers scripted turns and records
+# the requests, for tests of programs that embed `ag-harness`.
+scripted-model = ["dep:axum", "dep:tokio"]
+
 [dependencies]
+axum = { workspace = true, optional = true }
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true, features = ["net"] }
 toml.workspace = true
 
 [dev-dependencies]
+# Runs the `scripted-model` tests in every plain test run of the crate.
+ag-evaluation = { workspace = true, features = ["scripted-model"] }
 tempfile.workspace = true

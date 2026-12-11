@@ -110,12 +110,15 @@ dependencies = [
 name = "ag-evaluation"
 version = "0.25.0"
 dependencies = [
+ "ag-evaluation",
+ "axum",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -154,6 +157,7 @@ dependencies = [
 name = "ag-harness"
 version = "0.25.0"
 dependencies = [
+ "ag-evaluation",
  "ag-router",
  "ag-sqlite",
  "ag-telemetry",

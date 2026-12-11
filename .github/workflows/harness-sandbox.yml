@@ -29,6 +29,7 @@ on:
       - Cargo.lock
       - Cargo.toml
       - crates/ag-agent/**
+      - crates/ag-evaluation/**
       - crates/ag-harness/**
       - crates/ag-router/**
       - crates/ag-sqlite/**
