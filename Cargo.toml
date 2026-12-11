@@ -92,7 +92,7 @@ serde_yaml_ng = "0.10"
 sha1 = "0.11.0"
 sha2 = "0.11.0"
 snow = { version = "0.10", default-features = false, features = ["std", "use-aes-gcm", "use-curve25519", "use-getrandom", "use-sha2"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "sqlite"] }
 syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 tachyonfx = { version = "0.25.2", default-features = false, features = ["std"] }
 tar = { version = "0.4.46", default-features = false }

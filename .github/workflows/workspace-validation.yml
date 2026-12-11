@@ -94,6 +94,11 @@ jobs:
         if: ${{ inputs['workspace-tests'] }}
         uses: $/.github/actions/setup-native-sandbox
 
+      # The database tests connect to it; the hook finds it on its default port.
+      - name: Start test Postgres
+        if: ${{ inputs['workspace-tests'] }}
+        run: container/test-db.sh start
+
       - name: Prepare workspace timing reports
         if: ${{ inputs['workspace-tests'] }}
         uses: $/.github/actions/test-timing

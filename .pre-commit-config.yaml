@@ -158,6 +158,22 @@ repos:
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
         require_serial: true
         stages: [manual]
+      - id: test-db-start
+        name: start test Postgres
+        description: Start the throwaway Postgres with pgvector on `127.0.0.1:54330` that the database tests connect to, with Podman or Docker; running it again changes nothing.
+        entry: container/test-db.sh start
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
+      - id: test-db-stop
+        name: stop test Postgres
+        description: Remove the throwaway test Postgres and every database in it.
+        entry: container/test-db.sh stop
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: test-workspace
         name: cargo nextest workspace
         description: Run workspace source and public API tests with `cargo-nextest`.
