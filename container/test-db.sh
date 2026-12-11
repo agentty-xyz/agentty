@@ -33,7 +33,30 @@ remove() {
   fi
 }
 
+# Concurrent runs, such as two worktrees starting the server together, take
+# turns: the lock is a directory, which `mkdir` creates atomically, and it names
+# the process that holds it so a crashed holder does not block the next run.
+lock="${TMPDIR:-/tmp}/${container}.lock"
+
+lock_acquire() {
+  for _ in $(seq 120); do
+    if mkdir "$lock" 2> /dev/null; then
+      echo $$ > "$lock/pid"
+      return 0
+    fi
+    holder="$(cat "$lock/pid" 2> /dev/null || true)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then
+      rm -rf "$lock"
+    fi
+    sleep 1
+  done
+  echo "another run holds $lock" >&2
+  return 1
+}
+
 start() {
+  lock_acquire
+  trap 'rm -rf "$lock"' EXIT
   if [ -n "$(running)" ] \
     && [ "$("$engine" inspect --format '{{ index .Config.Labels "agentty.image" }}' "$container")" != "$image" ]; then
     remove

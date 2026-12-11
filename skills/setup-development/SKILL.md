@@ -100,23 +100,6 @@ hook checks the file; run it with
   with `mise install` from `mise.toml`, as `.github/actions/setup-rust-prek/action.yml`
   does, so a local `mise install` reproduces them.
 
-- **Database tests:** tests that need Postgres, such as the pgvector smoke test in
-  `crates/ag-sqlite/tests/`, connect to a throwaway server and fail without one; they
-  never skip. It needs Podman or Docker. Start it before `test-workspace`, `coverage`,
-  or a focused run of those tests, and stop it when done:
-
-  ```sh
-  prek run test-db-start --hook-stage manual
-  prek run test-db-stop --hook-stage manual
-  ```
-
-  The server runs Postgres 17 with pgvector 0.8.0 from the image digest pinned in
-  `container/test-db.sh`, on `127.0.0.1:54330` with its data in memory, so stopping it
-  removes every database. Tests read the address from `AGENTTY_TEST_DATABASE_URL` and
-  default to `postgres://postgres:postgres@127.0.0.1:54330/postgres`; set the variable
-  to use another server. CI starts the same server with `container/test-db.sh start`
-  before the coverage and full-suite steps.
-
 - **Published-crate checks:** the `cargo-semver-checks` hook needs the `mise.toml` pin;
   a newer nightly can require a newer release to read its rustdoc JSON.
 

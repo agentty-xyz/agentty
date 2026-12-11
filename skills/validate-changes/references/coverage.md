@@ -9,8 +9,8 @@ prek run coverage --all-files --hook-stage manual
 
 The hook runs the `test-workspace` selection, so CI does not run that suite separately.
 That selection includes tests that need the throwaway test Postgres; start it first, as
-`skills/setup-development/SKILL.md` describes. It generates a fresh `coverage.lcov`,
-then `xtask check-coverage` fails unless every coverable production line and function is
+`CONTRIBUTING.md` describes. It generates a fresh `coverage.lcov`, then
+`xtask check-coverage` fails unless every coverable production line and function is
 covered. Failed or empty generation fails the gate; an old report cannot satisfy it. CI
 retains `coverage.lcov` as an artifact, even after a failed gate, so platform-specific
 gaps can be checked locally.
