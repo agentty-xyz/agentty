@@ -1612,3 +1612,107 @@ fn a_standing_decision_has_stable_json() -> TestResult {
 
     Ok(())
 }
+
+#[test]
+fn complete_values_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
+    // Arrange
+    let input = HumanInput {
+        kind: Some(Kind::Decision),
+        level: Level::Required,
+        set_at_ms: 1_500,
+        what: Some("pick the model".to_owned()),
+        topic: Some(Topic::Merge),
+        when: Some(When::BeforeStart),
+    };
+    let recorded = HumanInputRecorded {
+        at_ms: 2_500,
+        by: "octocat".to_owned(),
+        text: "Use the small one.".to_owned(),
+        topic: Some(Topic::Merge),
+    };
+    let mut asking = whole_task();
+    asking.human_input = Some(input.clone());
+
+    // Act
+    let bytes = [
+        serde_json::to_string(&input)?,
+        serde_json::to_string(&recorded)?,
+        serde_json::to_string(&actor())?,
+        serde_json::to_string(&holder())?,
+        serde_json::to_string(&block())?,
+        serde_json::to_string(&event())?,
+        serde_json::to_string(&milestone())?,
+        serde_json::to_string(&counts())?,
+        serde_json::to_string(&project())?,
+        serde_json::to_string(&summary(12, TaskState::InProgress))?,
+        serde_json::to_string(&done_task())?,
+        serde_json::to_string(&asking)?,
+        serde_json::to_string(&spread())?,
+        serde_json::to_string(&timing(2, true))?,
+    ];
+
+    // Assert
+    let expected = [
+        r#"{"kind":"decision","level":"required","set_at_ms":1500,"what":"pick the model","topic":"merge","when":"before_start"}"#,
+        r#"{"at_ms":2500,"by":"octocat","text":"Use the small one.","topic":"merge"}"#,
+        r#"{"github_id":1,"github_login":"octocat"}"#,
+        r#"{"claimed_at_ms":2000,"github_login":"octocat","last_activity_at_ms":3000,"session":"api"}"#,
+        r#"{"reason":"the owner's decision","since_ms":1500}"#,
+        r#"{"actor":"octocat","at_ms":5000,"body":"Started","kind":"note_added","milestone":null,"seq":7,"session":null,"task":12}"#,
+        r#"{"closed_at_ms":null,"created_at_ms":1000,"created_by":"octocat","depends_on":[1,2],"goal":"Customers sign in with a link.","number":3,"position":1,"status":"open","title":"Passwordless sign-in","updated_at_ms":2000}"#,
+        r#"{"canceled":1,"closed":4,"done":3,"in_progress":2,"stale":1,"unclaimed":3}"#,
+        r#"{"created_at_ms":1000,"key":"acme","name":"Acme","repositories":["acme/docs"]}"#,
+        r#"{"holder":null,"milestone":3,"number":12,"state":"in_progress","title":"Task 12","updated_at_ms":4000}"#,
+        r#"{"brief":"Goal","closed_at_ms":6000,"created_at_ms":1000,"created_by":"octocat","depends_on":[3,5],"follows_up":9,"links":[{"label":"pull request","target":"https://github.com/acme/docs/pull/1"}],"milestone":3,"number":12,"result_url":"https://github.com/acme/docs/pull/1","state":"done","summary":"Added search","title":"Add search","updated_at_ms":6000}"#,
+        r#"{"brief":"","closed_at_ms":null,"created_at_ms":1000,"created_by":"octocat","depends_on":null,"follows_up":null,"human_input":{"kind":"decision","level":"required","set_at_ms":1500,"what":"pick the model","topic":"merge","when":"before_start"},"links":null,"milestone":3,"number":13,"result_url":null,"state":"unclaimed","summary":null,"title":"Task 13","updated_at_ms":1000}"#,
+        r#"{"median":5,"p90":9}"#,
+        r#"{"blocked_ms":{"median":5,"p90":9},"blocked_tasks":1,"churn":{"median":5,"p90":9},"cycle_ms":{"median":5,"p90":9},"lead_ms":{"median":5,"p90":9},"tasks":2,"waiting_ms":{"median":5,"p90":9}}"#,
+    ];
+    assert_eq!(bytes, expected);
+
+    Ok(())
+}
+
+#[test]
+fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
+    // Arrange
+    let kinds = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint];
+    let states = [
+        TaskState::Unclaimed,
+        TaskState::InProgress,
+        TaskState::Stale,
+        TaskState::Done,
+        TaskState::Canceled,
+    ];
+    let statuses = [
+        MilestoneStatus::Open,
+        MilestoneStatus::Done,
+        MilestoneStatus::Canceled,
+    ];
+    let scopes = [RoadmapScope::All, RoadmapScope::Milestone(4)];
+
+    // Act
+    let bytes = [
+        serde_json::to_string(&kinds)?,
+        serde_json::to_string(&states)?,
+        serde_json::to_string(&statuses)?,
+        serde_json::to_string(&ForecastLevel::ALL)?,
+        serde_json::to_string(&[MemberRole::Owner, MemberRole::Member])?,
+        serde_json::to_string(&scopes)?,
+    ];
+
+    // Assert
+    assert_eq!(
+        bytes,
+        [
+            r#"["task","bug","checkpoint"]"#,
+            r#"["unclaimed","in_progress","stale","done","canceled"]"#,
+            r#"["open","done","canceled"]"#,
+            r#"["none","likely","certain","required","unset"]"#,
+            r#"["owner","member"]"#,
+            r#"["all",{"milestone":4}]"#,
+        ]
+    );
+
+    Ok(())
+}

@@ -76,3 +76,23 @@ fn an_error_body_has_stable_json() -> TestResult {
 
     Ok(())
 }
+
+#[test]
+fn an_error_body_serializes_to_exact_bytes() -> TestResult {
+    // Arrange
+    let error = ErrorBody {
+        error: ERROR_NOT_FOUND.to_owned(),
+        message: "There is no such project".to_owned(),
+    };
+
+    // Act
+    let bytes = serde_json::to_string(&error)?;
+
+    // Assert
+    assert_eq!(
+        bytes,
+        r#"{"error":"not_found","message":"There is no such project"}"#
+    );
+
+    Ok(())
+}
