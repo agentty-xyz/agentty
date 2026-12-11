@@ -1317,6 +1317,11 @@ pub enum ModelMetadataError {
     },
 }
 
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
 impl ModelMetadataError {
     /// Reports that the HTTP client cannot be built, as `error` says.
     pub(crate) fn http_client(error: &ag_router::HttpClientError) -> Self {
