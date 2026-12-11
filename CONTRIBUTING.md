@@ -35,10 +35,11 @@ documentation routing in `AGENTS.md`. Use the
 
 ## Database Tests
 
-Tests that need Postgres, such as the pgvector smoke test in `crates/ag-sqlite/tests/`,
-connect to a throwaway server and fail without one; they never skip. The server needs
-Podman or Docker. Start it before `test-workspace`, `coverage`, or a focused run of such
-a test, and stop it when you are done:
+Tests that need Postgres, such as the pgvector smoke test in `crates/ag-sqlite/tests/`
+and the Postgres store tests of `crates/ag-sync`, connect to a throwaway server and fail
+without one; they never skip. The server needs Podman or Docker. Start it before
+`test-workspace`, `coverage`, or a focused run of such a test, and stop it when you are
+done:
 
 ```sh
 prek run test-db-start --hook-stage manual

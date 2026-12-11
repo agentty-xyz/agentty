@@ -1,0 +1,97 @@
+//! The store contract against Postgres, each scenario in a fresh database.
+
+use super::database_test::TestDatabase;
+use crate::domain::notice::{Notice, NoticeKey};
+use crate::domain::project::ProjectId;
+use crate::domain::refusal::SyncError;
+use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
+use crate::store::contract::{
+    acceptance_test, block_test, call_test, checkpoint_test, claim_test, concurrency_test,
+    decision_answer_test, decision_test, dependency_test, edit_test, embedding_test,
+    follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
+    idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
+    milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, ownership_test,
+    project_test, repository_test, roadmap_test, scenarios, status_test, task_test, token_test,
+    work_test, work_time_test,
+};
+use crate::store::postgres::{PostgresStore, record};
+
+/// Runs each scenario against the store connected to a fresh database,
+/// which the store migrates itself, as it does at startup.
+macro_rules! in_postgres {
+    ($($module:ident::$scenario:ident),* $(,)?) => {$(
+        #[tokio::test]
+        async fn $scenario() -> TestResult {
+            let database = TestDatabase::create().await;
+            let outcome: TestResult = async {
+                let store = PostgresStore::connect_with(database.options()).await?;
+                let outcome = $module::$scenario(&store).await;
+                store.close().await;
+
+                outcome
+            }
+            .await;
+            database.remove().await;
+
+            outcome
+        }
+    )*};
+}
+
+scenarios!(in_postgres);
+
+#[async_trait::async_trait]
+impl Joinable for PostgresStore {
+    async fn join(&self, project: &ProjectId, member: u64) -> TestResult {
+        sqlx::query(
+            "INSERT INTO project_members (project_id, github_id, role, added_by, added_at_ms) \
+             SELECT id, $3, 'member', owner_github_id, created_at_ms FROM projects WHERE \
+             owner_github_id = $1 AND key = $2",
+        )
+        .bind(i64::try_from(project.owner).map_err(|error| SyncError::Internal(error.into()))?)
+        .bind(project.key.as_str())
+        .bind(i64::try_from(member).map_err(|error| SyncError::Internal(error.into()))?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn leave(&self, project: &ProjectId, member: u64) -> TestResult {
+        sqlx::query(
+            "DELETE FROM project_members m USING projects p WHERE m.project_id = p.id AND \
+             p.owner_github_id = $1 AND p.key = $2 AND m.github_id = $3",
+        )
+        .bind(i64::try_from(project.owner).map_err(|error| SyncError::Internal(error.into()))?)
+        .bind(project.key.as_str())
+        .bind(i64::try_from(member).map_err(|error| SyncError::Internal(error.into()))?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+}
+
+joinable_scenarios!(in_postgres);
+
+#[async_trait::async_trait]
+impl Noticed for PostgresStore {
+    async fn notice(&self, project: &ProjectId, key: NoticeKey) -> TestResult<Option<Notice>> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            record::notice_columns!(),
+            " FROM question_notices n JOIN projects p ON p.id = n.project_id WHERE \
+             p.owner_github_id = $1 AND p.key = $2 AND n.task_number = $3 AND n.set_at_ms = $4"
+        ))
+        .bind(record::bound(project.owner))
+        .bind(project.key.as_str())
+        .bind(record::bound(key.task))
+        .bind(record::bound(key.set_at_ms))
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(record::notice_of).transpose()
+    }
+}
+
+noticed_scenarios!(in_postgres);

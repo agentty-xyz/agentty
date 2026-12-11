@@ -22,11 +22,11 @@ hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
+sqlx = { workspace = true, features = ["tls-rustls-ring-webpki"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["async-await-macro"] }
 tempfile.workspace = true
