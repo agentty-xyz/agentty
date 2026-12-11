@@ -541,7 +541,11 @@ pub(crate) async fn a_milestone_read_shows_open_tasks_first_and_counts_the_rest(
             )
             .await?;
     }
-    let limits = |tasks: usize, events: usize| MilestoneLimits { events, tasks };
+    let limits = |tasks: usize, events: usize| MilestoneLimits {
+        events,
+        tasks,
+        closed_tasks: 0,
+    };
 
     // Act
     let all = store.milestone(&key()?, 1, limits(10, 3), at(0)).await?;

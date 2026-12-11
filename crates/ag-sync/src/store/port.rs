@@ -504,8 +504,10 @@ pub struct MilestoneView {
 pub struct MilestoneLimits {
     /// The latest events it answers.
     pub events: usize,
-    /// The tasks it answers.
+    /// The tasks it answers, the open ones first, then the closed ones.
     pub tasks: usize,
+    /// The closed tasks it answers even when the open ones fill `tasks`.
+    pub closed_tasks: usize,
 }
 
 impl MilestoneLimits {
@@ -513,6 +515,7 @@ impl MilestoneLimits {
     pub const ANSWER: Self = Self {
         events: ag_sync_types::limit::MILESTONE_EVENTS,
         tasks: ag_sync_types::limit::MILESTONE_TASKS,
+        closed_tasks: 0,
     };
 }
 
@@ -1130,8 +1133,10 @@ pub trait Store: Send + Sync {
     /// `proposed` and appends `idea_proposed` as the idea's submitter with
     /// the session label `planner`. The store keeps the proposal as given;
     /// the planner checks it first. Returns whether it did: `false`
-    /// changes nothing and appends nothing, for an idea that is missing or
-    /// not `planning`.
+    /// changes nothing and appends nothing, for an idea that is missing, not
+    /// `planning`, or taken by another run than the one that took it at
+    /// `run_ms`, the `at_ms` of its [`Store::take_idea`], so that a run a
+    /// recovery ended cannot end the run that replaced it.
     ///
     /// # Errors
     ///
@@ -1140,6 +1145,7 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
         id: &IdeaId,
+        run_ms: u64,
         proposal: &Proposal,
         at_ms: u64,
     ) -> Result<bool, SyncError>;
@@ -1150,8 +1156,10 @@ pub trait Store: Send + Sync {
     /// `failed` with the reason as one cleaned line of at most 300
     /// characters and appends `idea_failed` as the idea's submitter with
     /// the session label `planner`. Returns whether it did: `false`
-    /// changes nothing and appends nothing, for an idea that is missing or
-    /// not `planning`.
+    /// changes nothing and appends nothing, for an idea that is missing, not
+    /// `planning`, or taken by another run than the one that took it at
+    /// `run_ms`, the `at_ms` of its [`Store::take_idea`], so that a run a
+    /// recovery ended cannot end the run that replaced it.
     ///
     /// # Errors
     ///
@@ -1160,6 +1168,7 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
         id: &IdeaId,
+        run_ms: u64,
         reason: &str,
         at_ms: u64,
     ) -> Result<bool, SyncError>;

@@ -253,6 +253,7 @@ macro_rules! scenarios {
             idea_planning_test::an_idea_that_is_not_planning_or_not_there_is_not_ended_and_nothing_is_appended,
             idea_planning_test::simultaneous_takers_take_each_idea_once,
             idea_planning_test::a_snapshot_reads_what_a_proposal_is_checked_against,
+            idea_planning_test::a_run_a_recovery_ended_cannot_end_the_run_that_replaced_it,
             idea_planning_test::an_idea_a_stopped_run_left_planning_waits_again_and_is_taken_again,
             idea_planning_test::an_idea_whose_runs_are_spent_is_failed_by_recovery_and_not_taken_again,
             idea_planning_test::recovery_requeues_the_ideas_of_every_project_and_leaves_the_rest_alone,

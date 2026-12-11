@@ -301,6 +301,7 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _id: &IdeaId,
+        _run_ms: u64,
         _proposal: &Proposal,
         _at_ms: u64,
     ) -> Result<bool, SyncError> {
@@ -333,6 +334,7 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _id: &IdeaId,
+        _run_ms: u64,
         _reason: &str,
         _at_ms: u64,
     ) -> Result<bool, SyncError> {

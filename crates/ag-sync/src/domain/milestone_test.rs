@@ -441,8 +441,9 @@ fn shown_tasks_put_open_ones_first_and_count_what_they_leave_out() {
     ];
 
     // Act
-    let (all, none_left) = shown_tasks(tasks.clone(), 10, 5);
-    let (cut, left) = shown_tasks(tasks, 3, 9);
+    let (all, none_left) = shown_tasks(tasks.clone(), 10, 0, 5);
+    let (cut, left) = shown_tasks(tasks.clone(), 3, 0, 9);
+    let (kept, kept_left) = shown_tasks(tasks, 2, 2, 5);
 
     // Assert
     let numbers = |entries: &[crate::domain::task::TaskEntry]| -> Vec<u64> {
@@ -452,6 +453,8 @@ fn shown_tasks_put_open_ones_first_and_count_what_they_leave_out() {
     assert_eq!(none_left, 0);
     assert_eq!(numbers(&cut), [2, 3, 1]);
     assert_eq!(left, 6);
+    assert_eq!(numbers(&kept), [2, 3, 1, 5]);
+    assert_eq!(kept_left, 1);
 }
 
 #[test]

@@ -42,4 +42,5 @@ every store and reader computes alike live in `ag-sync-types`.
   cases take and answer, `notice` what a notifier delivers, and `ag-sync-types` the
   values they carry.
 - Add a store adapter by running every scenario of `store::contract` against it, as
-  `store/memory_test.rs` does.
+  `store/memory_test.rs` does. The suite is crate-private, so an adapter in another
+  crate cannot run it yet.

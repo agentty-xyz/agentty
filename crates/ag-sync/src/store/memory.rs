@@ -1010,11 +1010,15 @@ impl Store for MemoryStore {
         &self,
         project: &ProjectAccess,
         id: &IdeaId,
+        run_ms: u64,
         proposal: &Proposal,
         at_ms: u64,
     ) -> Result<bool, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
+        if !ledger.runs_since(id, run_ms) {
+            return Ok(false);
+        }
 
         Ok(ledger.planned(
             id,
@@ -1077,11 +1081,15 @@ impl Store for MemoryStore {
         &self,
         project: &ProjectAccess,
         id: &IdeaId,
+        run_ms: u64,
         reason: &str,
         at_ms: u64,
     ) -> Result<bool, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
+        if !ledger.runs_since(id, run_ms) {
+            return Ok(false);
+        }
 
         Ok(ledger.planned(
             id,
@@ -1205,7 +1213,8 @@ impl Store for MemoryStore {
             .collect();
         let counts = counts_of(&tasks, staleness);
         let total = tasks.len();
-        let (tasks, more_tasks) = milestone::shown_tasks(tasks, limits.tasks, total);
+        let (tasks, more_tasks) =
+            milestone::shown_tasks(tasks, limits.tasks, limits.closed_tasks, total);
         let events = ledger
             .events
             .iter()
@@ -2514,6 +2523,14 @@ impl Ledger {
             .iter()
             .filter(|idea| idea.state == IdeaState::Planning)
             .map(|idea| (idea, self.runs.get(&idea.id).copied().unwrap_or_default()))
+    }
+
+    /// Returns whether the run that took the idea `id` took it at `run_ms`:
+    /// a run that a recovery ended, and another run replaced, does not.
+    fn runs_since(&self, id: &IdeaId, run_ms: u64) -> bool {
+        self.runs
+            .get(id.as_str())
+            .is_some_and(|run| run.since_ms == run_ms)
     }
 
     /// Recovers the `planning` idea `id` at `now_ms`, as

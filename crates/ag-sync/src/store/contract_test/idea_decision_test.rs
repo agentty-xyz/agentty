@@ -130,7 +130,7 @@ async fn waiting(
     );
     assert!(
         store
-            .propose_idea(access, &named, proposal, DAY + 60)
+            .propose_idea(access, &named, DAY + 50, proposal, DAY + 60)
             .await?
     );
 

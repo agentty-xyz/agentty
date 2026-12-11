@@ -206,12 +206,13 @@ pub(crate) async fn a_planning_idea_is_proposed_or_failed_and_each_is_an_event(
 
     // Act
     let proposed = store
-        .propose_idea(&access, &id(1)?, &proposal(), DAY + 70)
+        .propose_idea(&access, &id(1)?, DAY + 60, &proposal(), DAY + 70)
         .await?;
     let failed = store
         .fail_idea(
             &access,
             &id(2)?,
+            DAY + 60,
             "  Spent\u{200b} the whole\nbudget  ",
             DAY + 73,
         )
@@ -220,6 +221,7 @@ pub(crate) async fn a_planning_idea_is_proposed_or_failed_and_each_is_an_event(
         .fail_idea(
             &access,
             &id(3)?,
+            DAY + 60,
             &"x".repeat(IDEA_FAILURE_MAX_CHARS + 50),
             DAY + 74,
         )
@@ -283,43 +285,51 @@ pub(crate) async fn an_idea_that_is_not_planning_or_not_there_is_not_ended_and_n
     // Act
     let submitted = (
         store
-            .propose_idea(&access, &id(1)?, &proposal(), DAY + 50)
+            .propose_idea(&access, &id(1)?, DAY + 50, &proposal(), DAY + 50)
             .await?,
         store
-            .fail_idea(&access, &id(1)?, "Too early", DAY + 50)
+            .fail_idea(&access, &id(1)?, DAY + 50, "Too early", DAY + 50)
             .await?,
     );
     for _ in 0..3 {
         store.take_idea(DAY + 60).await?;
     }
     store
-        .propose_idea(&access, &id(1)?, &proposal(), DAY + 70)
+        .propose_idea(&access, &id(1)?, DAY + 60, &proposal(), DAY + 70)
         .await?;
     store
-        .fail_idea(&access, &id(2)?, "No budget left", DAY + 71)
+        .fail_idea(&access, &id(2)?, DAY + 60, "No budget left", DAY + 71)
         .await?;
     let after_ending = latest(store, &access).await?;
     let ended = (
         store
-            .propose_idea(&access, &id(1)?, &proposal(), DAY + 72)
+            .propose_idea(&access, &id(1)?, DAY + 60, &proposal(), DAY + 72)
             .await?,
-        store.fail_idea(&access, &id(1)?, "Late", DAY + 72).await?,
         store
-            .propose_idea(&access, &id(2)?, &proposal(), DAY + 73)
+            .fail_idea(&access, &id(1)?, DAY + 60, "Late", DAY + 72)
             .await?,
-        store.fail_idea(&access, &id(2)?, "Again", DAY + 73).await?,
+        store
+            .propose_idea(&access, &id(2)?, DAY + 60, &proposal(), DAY + 73)
+            .await?,
+        store
+            .fail_idea(&access, &id(2)?, DAY + 60, "Again", DAY + 73)
+            .await?,
     );
     let missing = (
         store
-            .propose_idea(&access, &id(9)?, &proposal(), DAY + 76)
+            .propose_idea(&access, &id(9)?, DAY + 60, &proposal(), DAY + 76)
             .await?,
-        store.fail_idea(&access, &id(9)?, "Gone", DAY + 76).await?,
+        store
+            .fail_idea(&access, &id(9)?, DAY + 60, "Gone", DAY + 76)
+            .await?,
     );
     let strangers = (
         store
-            .propose_idea(&stranger, &id(3)?, &proposal(), DAY + 80)
+            .propose_idea(&stranger, &id(3)?, DAY + 60, &proposal(), DAY + 80)
             .await,
-        store.fail_idea(&stranger, &id(3)?, "No", DAY + 80).await,
+        store
+            .fail_idea(&stranger, &id(3)?, DAY + 60, "No", DAY + 80)
+            .await,
     );
     let after = latest(store, &access).await?;
     let failure = store.idea(&access, &id(2)?).await?.failure;
@@ -486,6 +496,42 @@ async fn take_all(store: &dyn Store, at_ms: u64) -> TestResult {
     Ok(())
 }
 
+pub(crate) async fn a_run_a_recovery_ended_cannot_end_the_run_that_replaced_it(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed_project(store).await?;
+    let access = key()?;
+    submit(store, &access, 1, DAY + 1).await?;
+    take_all(store, DAY + 10).await?;
+    store.recover_ideas(DAY + 10 + LEASE, LEASE).await?;
+    let second_run = DAY + 10 + LEASE + 1;
+    store.take_idea(second_run).await?;
+    let before = latest(store, &access).await?;
+
+    // Act
+    let late_proposal = store
+        .propose_idea(&access, &id(1)?, DAY + 10, &proposal(), second_run + 5)
+        .await?;
+    let late_failure = store
+        .fail_idea(&access, &id(1)?, DAY + 10, "Late", second_run + 5)
+        .await?;
+    let during = store.idea(&access, &id(1)?).await?.state;
+    let appended = latest(store, &access).await?;
+    let proposed = store
+        .propose_idea(&access, &id(1)?, second_run, &proposal(), second_run + 6)
+        .await?;
+
+    // Assert
+    assert!(!late_proposal, "the first run no longer holds the idea");
+    assert!(!late_failure, "the first run no longer holds the idea");
+    assert_eq!(during, IdeaState::Planning);
+    assert_eq!(appended, before, "a late run appends nothing");
+    assert!(proposed, "the run that holds the idea ends it");
+
+    Ok(())
+}
+
 pub(crate) async fn an_idea_a_stopped_run_left_planning_waits_again_and_is_taken_again(
     store: &dyn Store,
 ) -> TestResult {
@@ -596,10 +642,10 @@ pub(crate) async fn recovery_requeues_the_ideas_of_every_project_and_leaves_the_
     submit(store, &elsewhere, 5, DAY + 5).await?;
     take_all(store, DAY + 10).await?;
     store
-        .propose_idea(&access, &id(1)?, &proposal(), DAY + 20)
+        .propose_idea(&access, &id(1)?, DAY + 10, &proposal(), DAY + 20)
         .await?;
     store
-        .fail_idea(&access, &id(2)?, "No budget left", DAY + 20)
+        .fail_idea(&access, &id(2)?, DAY + 10, "No budget left", DAY + 20)
         .await?;
     submit(store, &access, 6, DAY + 30).await?;
     let before = latest(store, &access).await?;

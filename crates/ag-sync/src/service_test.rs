@@ -4068,7 +4068,7 @@ async fn proposed_idea(harness: &Harness, proposal: &Proposal) -> Result<String,
     assert!(
         harness
             .store
-            .propose_idea(&harness.project, &id, proposal, TEST_NOW_MS)
+            .propose_idea(&harness.project, &id, TEST_NOW_MS, proposal, TEST_NOW_MS)
             .await?
     );
 

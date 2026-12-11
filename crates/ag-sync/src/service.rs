@@ -2302,7 +2302,8 @@ impl SyncService {
         let read_at_ms = self.clock.now_ms();
         let limits = MilestoneLimits {
             events: TASK_EVENTS,
-            tasks: 2 * MILESTONE_GROUP_ROWS,
+            tasks: MILESTONE_GROUP_ROWS,
+            closed_tasks: MILESTONE_GROUP_ROWS,
         };
         let mut detail = self.milestone_detail(project, number, limits).await?;
         let (mut open, mut closed): (Vec<TaskSummary>, Vec<TaskSummary>) =
@@ -2432,6 +2433,7 @@ impl SyncService {
             MilestoneLimits {
                 events: 0,
                 tasks: 0,
+                closed_tasks: 0,
             },
         )
         .await

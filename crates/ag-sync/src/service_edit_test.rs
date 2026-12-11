@@ -777,3 +777,51 @@ async fn a_follow_up_names_the_closed_task_it_follows_and_the_runway_reads_the_o
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_milestone_read_shows_closed_tasks_even_when_open_ones_fill_the_group() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let syllables = [
+        "ba", "ko", "mi", "su", "te", "ra", "no", "li", "pe", "do", "fu", "ga",
+    ];
+    let words: Vec<String> = syllables
+        .iter()
+        .flat_map(|first| {
+            syllables
+                .iter()
+                .map(move |second| format!("{first}{second}"))
+        })
+        .collect();
+    let mut claimed = plain(&words[0]);
+    claimed.claim = true;
+    let held = service.create_task(project, &octocat(), &claimed).await?;
+    service
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &held.claim_id.unwrap_or_default(),
+            ("Done", None, false),
+            None,
+        )
+        .await?;
+    for word in &words[1..=2 * super::MILESTONE_GROUP_ROWS + 1] {
+        service
+            .create_task(project, &octocat(), &plain(word))
+            .await?;
+    }
+
+    // Act
+    let read = service.read_milestone(project, 1).await?;
+
+    // Assert
+    assert_eq!(read.open.len(), super::MILESTONE_GROUP_ROWS);
+    assert_eq!(read.more_open, super::MILESTONE_GROUP_ROWS + 1);
+    assert_eq!(read.closed.len(), 1);
+    assert_eq!(read.more_closed, 0);
+
+    Ok(())
+}

@@ -571,24 +571,32 @@ pub fn closest<'milestone>(
 
 /// Returns the tasks of a milestone as a read answers them: the open ones
 /// by number, then the closed ones, the most recently closed first, at most
-/// `limit`, with how many of the milestone's `total` tasks it leaves out.
-/// `tasks` holds at least the ones it keeps.
-pub fn shown_tasks(mut tasks: Vec<TaskEntry>, limit: usize, total: usize) -> (Vec<TaskEntry>, u64) {
-    tasks.sort_by(|left, right| {
+/// `limit` together, with how many of the milestone's `total` tasks it leaves
+/// out. Up to `closed_floor` closed tasks are kept even when the open ones
+/// fill `limit`. `tasks` holds at least the ones it keeps.
+pub fn shown_tasks(
+    tasks: Vec<TaskEntry>,
+    limit: usize,
+    closed_floor: usize,
+    total: usize,
+) -> (Vec<TaskEntry>, u64) {
+    let (mut open, mut closed): (Vec<TaskEntry>, Vec<TaskEntry>) = tasks
+        .into_iter()
+        .partition(|entry| entry.task.closed_at_ms.is_none());
+    open.sort_by_key(|entry| entry.task.number);
+    closed.sort_by(|left, right| {
         let (left, right) = (&left.task, &right.task);
-        match (left.closed_at_ms, right.closed_at_ms) {
-            (None, None) => left.number.cmp(&right.number),
-            (None, Some(_)) => Ordering::Less,
-            (Some(_), None) => Ordering::Greater,
-            (Some(left_at), Some(right_at)) => {
-                right_at.cmp(&left_at).then(right.number.cmp(&left.number))
-            }
-        }
+        right
+            .closed_at_ms
+            .cmp(&left.closed_at_ms)
+            .then(right.number.cmp(&left.number))
     });
-    tasks.truncate(limit);
-    let left_out = total.saturating_sub(tasks.len());
+    open.truncate(limit);
+    closed.truncate(limit.saturating_sub(open.len()).max(closed_floor));
+    open.append(&mut closed);
+    let left_out = total.saturating_sub(open.len());
 
-    (tasks, u64::try_from(left_out).unwrap_or(u64::MAX))
+    (open, u64::try_from(left_out).unwrap_or(u64::MAX))
 }
 
 /// How close a qualifying milestone is to a request.
