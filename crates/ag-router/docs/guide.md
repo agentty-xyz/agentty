@@ -194,6 +194,36 @@ a process that exits right after a response calls `flush_exchange_recordings(tim
 first, which blocks until the records queued so far are written, the writer stopped
 because it could not write, or the timeout passed, and returns whether none is left.
 
+## Embeddings
+
+Embeddings are separate from chat routing and leave it unchanged. An `EmbeddingRequest`
+names the model as `provider/model` and carries one or more texts. The `EmbeddingRouter`
+sends it to the `EmbeddingProvider` serving that model, never to another one, and
+answers with an `EmbeddingResponse`:
+
+- **Vectors.** One per text, in request order, each with the model's `dimensions` finite
+  values. A provider answer that breaks this is `EmbeddingError::InvalidResponse`.
+- **Model metadata.** `EmbeddingModel` gives `dimensions`, `max_input_tokens`, an
+  optional price in micro-USD per million input tokens, and `stable_id`
+  (`provider/model@revision`). Read it before embedding with `EmbeddingRouter::model`.
+- **Usage and cost.** `EmbeddingUsage` reports the input tokens the provider counted,
+  and the cost in micro-USD, rounded up and saturating at `u64::MAX`, when the model is
+  priced.
+- **Providers.** The router passes a request's whole batch to the provider, so a
+  provider whose endpoint caps a call splits the batch itself, and one that computes on
+  the CPU does so off the async runtime. Model identifiers contain no whitespace or `@`
+  and match exactly, so a stable identifier names one model and revision.
+- **Secrecy.** An `EmbeddingError` and the `Debug` output of a request, response,
+  router, or fake show counts and identifiers, never input text, vectors, or
+  credentials. An `EmbeddingProvider` keeps that promise by failing with
+  `EmbeddingError::Provider`, which carries at most an HTTP status.
+
+With the `test-utils` feature, `FakeEmbeddingProvider` serves host tests without network
+access. It derives a unit-length vector from the text alone, counts whitespace-separated
+words as tokens, and rejects a text over the model's limit. `with_vector` pins the
+vector of a text and `with_failure` fails the next call with a status; `calls` and
+`received` show what the host sent.
+
 ## OpenAI-compatible servers
 
 `openai-compatible` applies a conservative policy for servers whose extensions are

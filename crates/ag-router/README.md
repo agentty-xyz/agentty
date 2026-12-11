@@ -10,6 +10,8 @@ One Rust API for structured chat requests to several model providers.
   this crate never runs them.
 - **Retries and streaming.** Server errors, connection failures, and rate limits are
   retried under a `RetryPolicy`, and every request streams.
+- **Embeddings too.** An `EmbeddingRequest` names its model as `provider/model` and
+  returns one vector per text, with input-token usage and, for a priced model, its cost.
 - **Keys stay put.** The host supplies credentials. They are never printed in debug
   output or errors, and requests follow no redirect.
 
@@ -94,8 +96,71 @@ Another Chat Completions, Responses, or Anthropic Messages provider needs no new
 build its specification with `ProviderSpec::new` and opt in to the capabilities it
 supports.
 
+## Embeddings
+
+An `EmbeddingRouter` serves `EmbeddingProvider`s, one per `EmbeddingModel`: its
+`provider/model` identifier, dimensions, input limit in tokens, an optional price per
+million input tokens, and a revision. Store `EmbeddingModel::stable_id` beside each
+vector and compare vectors only under the same value. The `test-utils` feature adds
+`FakeEmbeddingProvider`, which answers deterministically without network access, for a
+host's tests.
+
+```rust
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use ag_router::{
+    EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest, EmbeddingRouter,
+    ProviderEmbeddings,
+};
+use async_trait::async_trait;
+
+/// A provider that embeds each text as its length, standing in for a real model.
+struct Lengths(EmbeddingModel);
+
+#[async_trait]
+impl EmbeddingProvider for Lengths {
+    fn model(&self) -> &EmbeddingModel {
+        &self.0
+    }
+
+    async fn embed(&self, texts: &[String]) -> Result<ProviderEmbeddings, EmbeddingError> {
+        let vectors = texts
+            .iter()
+            .map(|text| vec![f32::from(u8::try_from(text.len()).unwrap_or(u8::MAX))])
+            .collect();
+
+        Ok(ProviderEmbeddings::new(vectors, 1))
+    }
+}
+
+async fn embed() -> Result<(), Box<dyn std::error::Error>> {
+    let model = EmbeddingModel::new(
+        "lengths/chars",
+        "1",
+        NonZeroU32::new(1).ok_or("no dimensions")?,
+        NonZeroU32::new(512).ok_or("no limit")?,
+    )?
+    .with_price_micro_usd_per_million_tokens(Some(20_000));
+    let provider: Arc<dyn EmbeddingProvider> = Arc::new(Lengths(model));
+    let router = EmbeddingRouter::new([provider]);
+
+    let answer = router
+        .embed(&EmbeddingRequest::new("lengths/chars", ["first text", "second"]))
+        .await?;
+    println!(
+        "{} vectors, {} tokens, model {}",
+        answer.vectors().len(),
+        answer.usage().input_tokens(),
+        answer.model().stable_id()
+    );
+
+    Ok(())
+}
+```
+
 ## Learn more
 
 - [Guide](docs/guide.md): provider specifications, structured-output modes, retries and
-  rate limits, streaming, and the request each built-in provider sends.
+  rate limits, streaming, embeddings, and the request each built-in provider sends.
 - API docs (`cargo doc -p ag-router --open`): exact contracts for each type.

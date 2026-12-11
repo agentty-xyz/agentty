@@ -6,6 +6,12 @@
 //! to execute. Each provider is a host-supplied [`ProviderSpec`]: a wire
 //! protocol, endpoint, credentials, and request policy, with the built-in
 //! providers available as [`preset`]s.
+//!
+//! Embeddings follow the same naming: an [`EmbeddingRequest`] names a
+//! `provider/model` and carries texts, and an [`EmbeddingRouter`] answers with
+//! one vector per text, the input-token usage, and the cost of a priced
+//! [`EmbeddingModel`]. `FakeEmbeddingProvider`, behind the `test-utils`
+//! feature, serves host tests without network access.
 
 mod anthropic;
 mod anthropic_schema;
@@ -13,7 +19,10 @@ mod call_id;
 mod chat_completion;
 pub mod chatgpt;
 mod credential;
+mod embedding;
 mod exchange;
+#[cfg(any(test, feature = "test-utils"))]
+mod fake_embedding;
 mod http;
 mod input;
 mod local_server;
@@ -33,7 +42,13 @@ mod template_text;
 mod tool;
 
 pub use credential::CredentialSource;
+pub use embedding::{
+    EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest, EmbeddingResponse,
+    EmbeddingRouter, EmbeddingUsage, ProviderEmbeddings,
+};
 pub use exchange::flush_exchange_recordings;
+#[cfg(any(test, feature = "test-utils"))]
+pub use fake_embedding::FakeEmbeddingProvider;
 pub use input::{ImageContent, ImageMediaType, InputBlock, InputError, TurnInput};
 pub use local_server::{
     LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,
