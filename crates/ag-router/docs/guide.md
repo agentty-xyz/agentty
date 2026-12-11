@@ -264,6 +264,12 @@ words as tokens, and rejects a text over the model's limit. `with_vector` pins t
 vector of a text and `with_failure` fails the next call with a status; `calls` and
 `received` show what the host sent.
 
+### Local ONNX embeddings
+
+With the `local-onnx` feature, `LocalOnnxProvider` embeds in process from an ONNX model
+and a `WordPiece` tokenizer in a directory, after checking both files against checksums
+the host gives; the README lists the files, checksums, and the pipeline.
+
 ## OpenAI-compatible servers
 
 `openai-compatible` applies a conservative policy for servers whose extensions are
