@@ -74,6 +74,10 @@ required-features = ["providers-compat", "sqlite"]
 name = "public_api"
 
 [[test]]
+name = "scripted_model"
+required-features = ["providers-compat"]
+
+[[test]]
 name = "sandbox"
 required-features = ["native-sandbox", "sqlite"]
 
@@ -133,6 +137,7 @@ libc = { workspace = true, optional = true }
 libproc = { workspace = true, optional = true }
 
 [dev-dependencies]
+ag-evaluation = { workspace = true, features = ["scripted-model"] }
 ag-telemetry = { workspace = true, features = ["otlp"] }
 jsonschema.workspace = true
 mockall.workspace = true

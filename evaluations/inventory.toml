@@ -166,7 +166,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "399d61862c33f5b1e27d0f0eb08f6dcbc49937aa5b46c335af29b9b22b9f115e"
+sha256 = "e6bc00b588a51e766093d114aca06bf9557792452ca773cb86d90a9788c3726d"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
