@@ -27,6 +27,11 @@ runs:
       if: runner.os == 'Linux'
       uses: $/.github/actions/setup-native-sandbox
 
+    # The database tests connect to it; the hook finds it on its default port.
+    - name: Start test Postgres
+      shell: bash
+      run: container/test-db.sh start
+
     - name: Check timing collector and generate JavaScript coverage
       shell: bash
       run: prek run test-timing-action --all-files

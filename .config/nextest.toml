@@ -39,6 +39,8 @@ fail-fast = true
 # 10. The fixture binds a Unix-domain socket.
 # 11. The fixture hard-links a cache lock file.
 # 12. The fixture hard-links an installed program.
+# 13. The smoke test connects to the throwaway test Postgres, which the sandbox
+#    cannot start or reach.
 [profile.local-sandbox]
 inherits = "local"
 default-filter = '''
@@ -55,6 +57,7 @@ not (
   or (package(=ag-harness) and test(=sandbox::tests::socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse))
   or (package(=ag-harness) and test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))
   or (package(=xtask) and binary(=release) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
+  or (package(=ag-sqlite) and binary(=postgres_smoke))
 )
 '''
 
