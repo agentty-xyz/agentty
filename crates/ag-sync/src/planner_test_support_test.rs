@@ -3,6 +3,7 @@
 //! apply.
 
 use std::collections::VecDeque;
+use std::future::pending;
 use std::sync::{Mutex, PoisonError};
 
 use ag_sync_types::human_input::Forecast;
@@ -36,6 +37,14 @@ pub(crate) fn failure(reason: &str) -> PlanFailure {
     PlanFailure {
         reason: reason.to_owned(),
         retryable: true,
+    }
+}
+
+/// Returns a failure with `reason` that no further attempt may follow.
+pub(crate) fn final_failure(reason: &str) -> PlanFailure {
+    PlanFailure {
+        retryable: false,
+        ..failure(reason)
     }
 }
 
@@ -78,5 +87,15 @@ impl Planner for FakePlanner {
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
             .unwrap_or_else(|| Err(failure("Nothing is scripted")))
+    }
+}
+
+/// A planner that never answers.
+pub(crate) struct HangingPlanner;
+
+#[async_trait]
+impl Planner for HangingPlanner {
+    async fn plan(&self, _input: PlanningInput) -> Result<Proposal, PlanFailure> {
+        pending().await
     }
 }

@@ -302,6 +302,7 @@ macro_rules! noticed_scenarios {
             notice_test::a_notice_needs_a_task_of_the_project_and_a_member_asking,
             notice_test::simultaneous_inserts_of_one_notice_insert_it_once,
             notice_test::project_heads_answer_each_projects_latest_event_by_key,
+            notice_test::a_joining_member_changes_the_projects_head,
         }
     };
 }

@@ -1,0 +1,660 @@
+//! The question notifier over the in-memory store, a recording notifier,
+//! and a clock the suites move.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::model::TaskKind;
+use tokio::sync::Notify;
+
+use super::{MAX_ATTEMPTS, Round, Worker};
+use crate::clock::Clock;
+use crate::domain::notice::{Notice, NoticeKey, NoticeStatus};
+use crate::domain::refusal::SyncError;
+use crate::notice::NoticeOutcome;
+use crate::notifier::NotifyFailure;
+use crate::notifier::test_support::RecordingNotifier;
+use crate::service::TaskRequest;
+use crate::service::test_support::{Harness, STALE_AFTER_MS, octocat};
+use crate::store::contract::support_test::Noticed;
+use crate::store::test_support::FailingStore;
+
+/// Result type of the suite.
+type TestResult<Value = ()> = Result<Value, SyncError>;
+
+/// The grace the suites run with: ten minutes.
+const DELAY_MS: u64 = 600_000;
+
+/// One minute.
+const MINUTE_MS: u64 = 60_000;
+
+/// Returns the forecast of a decision `what`, required before start.
+fn required(what: &str) -> Forecast {
+    Forecast {
+        topic: None,
+        kind: Some(Kind::Decision),
+        level: Level::Required,
+        what: Some(what.to_owned()),
+        when: Some(When::BeforeStart),
+    }
+}
+
+/// Returns `title` as `octocat`, the owner, files it with `forecast`.
+async fn file(harness: &Harness, title: &str, forecast: Option<Forecast>) -> TestResult {
+    harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &TaskRequest {
+                acceptance_criteria: vec!["It works".to_owned()],
+                brief: format!("Goal of {title}\nDone when it works"),
+                claim: false,
+                depends_on: Vec::new(),
+                follows_up: None,
+                found_in: None,
+                human_input: Some(forecast.unwrap_or_else(Forecast::none)),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                not_duplicates: Vec::new(),
+                repository: None,
+                session: None,
+                title: title.to_owned(),
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Returns the worker over `harness`'s store, sending through `notifier`
+/// after `delay_ms`.
+fn worker_with(harness: &Harness, notifier: &Arc<RecordingNotifier>, delay_ms: u64) -> Worker {
+    Worker::new(
+        (
+            Arc::clone(&harness.store) as Arc<dyn crate::store::Store>,
+            Arc::new(harness.clock.clone()),
+            Arc::clone(notifier) as Arc<dyn crate::notifier::Notifier>,
+        ),
+        (delay_ms, STALE_AFTER_MS),
+        Arc::new(Notify::new()),
+        Duration::from_secs(60),
+    )
+}
+
+/// Returns the worker with the ten-minute grace.
+fn worker(harness: &Harness, notifier: &Arc<RecordingNotifier>) -> Worker {
+    worker_with(harness, notifier, DELAY_MS)
+}
+
+/// Returns the notice of task `task` for the forecast set at `set_at_ms`, as
+/// the store keeps it.
+async fn stored(harness: &Harness, task: u64, set_at_ms: u64) -> TestResult<Option<Notice>> {
+    harness
+        .store
+        .notice(&harness.project.project, NoticeKey { task, set_at_ms })
+        .await
+}
+
+/// Returns the forecast time of the notices filed at the start of a suite.
+fn filed_at(harness: &Harness) -> u64 {
+    harness.clock.now_ms()
+}
+
+#[tokio::test]
+async fn a_low_gate_is_recorded_and_sent_once_after_the_grace() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let set_at_ms = filed_at(&harness);
+
+    // Act
+    let recorded = worker.round().await;
+    harness.clock.advance(DELAY_MS - 1);
+    let early = worker.round().await;
+    harness.clock.advance(1);
+    let due = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let after = worker.round().await;
+
+    // Assert
+    assert_eq!(
+        recorded,
+        Round {
+            inserted: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(early, Round::default(), "nothing is due in the grace");
+    assert_eq!(
+        due,
+        Round {
+            sent: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(after, Round::default(), "a notice is sent at most once");
+    let sent = notifier.sent();
+    assert_eq!(sent.len(), 1);
+    let notice = &sent[0];
+    assert_eq!(notice.project.key, "acme");
+    assert_eq!(notice.task.number, 1);
+    assert_eq!(notice.task.title, "Pick model");
+    assert_eq!(notice.creator_github_id, octocat().github_id);
+    assert_eq!(notice.question.what, "Which model?");
+    assert_eq!(
+        (notice.runway, notice.blocks, notice.first_blocked),
+        (0, 1, 1)
+    );
+    assert_eq!(notice.notice_id.len(), 64);
+    let kept = stored(&harness, 1, set_at_ms).await?;
+    assert_eq!(
+        kept.map(|notice| (notice.status, notice.outcome, notice.attempts)),
+        Some((NoticeStatus::Sent, Some(NoticeOutcome::Sent), 1))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_in_the_grace_ends_the_notice_without_a_call() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let set_at_ms = filed_at(&harness);
+    worker.round().await;
+    harness
+        .service
+        .record_input(&harness.project, 1, "The small one", &octocat())
+        .await?;
+
+    // Act
+    let answered = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(answered, Round::default());
+    assert_eq!(
+        due,
+        Round {
+            obsolete: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(notifier.sent().len(), 0);
+    assert_eq!(
+        stored(&harness, 1, set_at_ms)
+            .await?
+            .map(|notice| (notice.status, notice.attempts)),
+        Some((NoticeStatus::Obsolete, 0))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_closed_in_the_grace_ends_its_notice_without_a_call() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    worker.round().await;
+    harness
+        .service
+        .cancel_open_task(&harness.project, &octocat(), 1, ("Not needed", None))
+        .await?;
+    harness.clock.advance(DELAY_MS);
+
+    // Act
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(due.obsolete, 1);
+    assert_eq!(notifier.sent().len(), 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_changed_forecast_is_a_new_question_and_an_edit_of_the_title_is_not() -> TestResult {
+    // Arrange: a forecast that is only likely gates nothing.
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    let likely = Forecast {
+        level: Level::Likely,
+        ..required("Which model?")
+    };
+    file(&harness, "Pick model", Some(likely)).await?;
+    let before = worker.round().await;
+    harness.clock.advance(MINUTE_MS);
+
+    // Act
+    harness
+        .service
+        .edit_task(
+            &harness.project,
+            &octocat(),
+            1,
+            (Some("Choose a model"), None, None),
+            None,
+            None,
+        )
+        .await?;
+    let title_edit = worker.round().await;
+    harness
+        .service
+        .edit_task(
+            &harness.project,
+            &octocat(),
+            1,
+            (None, None, None),
+            Some(required("Which size?")),
+            None,
+        )
+        .await?;
+    let second = filed_at(&harness);
+    let forecast_edit = worker.round().await;
+    harness.clock.advance(MINUTE_MS);
+    harness
+        .service
+        .edit_task(
+            &harness.project,
+            &octocat(),
+            1,
+            (None, Some("A new brief\nDone when it works"), None),
+            None,
+            None,
+        )
+        .await?;
+    let brief_edit = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(before, Round::default());
+    assert_eq!(
+        title_edit,
+        Round::default(),
+        "a new title is not a question"
+    );
+    assert_eq!(
+        forecast_edit,
+        Round {
+            inserted: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(
+        brief_edit,
+        Round::default(),
+        "a new brief is not a question"
+    );
+    assert_eq!(due.sent, 1);
+    assert_eq!(notifier.sent().len(), 1);
+    assert_eq!(notifier.sent()[0].question.what, "Which size?");
+    assert_eq!(notifier.sent()[0].task.title, "Choose a model");
+    assert_eq!(
+        stored(&harness, 1, second)
+            .await?
+            .map(|notice| notice.status),
+        Some(NoticeStatus::Sent)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_answer_of_the_platform_ends_its_notice_as_sent_or_skipped() -> TestResult {
+    // Arrange
+    let outcomes = [
+        (NoticeOutcome::Sent, NoticeStatus::Sent),
+        (NoticeOutcome::NoAddress, NoticeStatus::Skipped),
+        (NoticeOutcome::OptedOut, NoticeStatus::Skipped),
+        (NoticeOutcome::NotEligible, NoticeStatus::Skipped),
+        (NoticeOutcome::Unconfigured, NoticeStatus::Skipped),
+    ];
+
+    for (outcome, status) in outcomes {
+        let harness = Harness::new().await?;
+        let notifier = Arc::new(RecordingNotifier::answering(vec![Ok(outcome)]));
+        let worker = worker(&harness, &notifier);
+        file(&harness, "Pick model", Some(required("Which model?"))).await?;
+        let set_at_ms = filed_at(&harness);
+        worker.round().await;
+        harness.clock.advance(DELAY_MS);
+
+        // Act
+        let due = worker.round().await;
+
+        // Assert
+        let sent = u64::from(outcome == NoticeOutcome::Sent);
+        assert_eq!((due.sent, due.skipped), (sent, 1 - sent), "{outcome:?}");
+        assert_eq!(
+            stored(&harness, 1, set_at_ms)
+                .await?
+                .map(|notice| (notice.status, notice.outcome)),
+            Some((status, Some(outcome)))
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_call_is_tried_again_after_a_doubling_backoff_and_then_given_up() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::answering(
+        std::iter::repeat_n(Err(NotifyFailure::TimedOut), 5).collect(),
+    ));
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let set_at_ms = filed_at(&harness);
+    worker.round().await;
+    harness.clock.advance(DELAY_MS);
+
+    // Act: the first attempt, then the others each after its backoff.
+    let mut rounds = Vec::new();
+    for backoff_ms in [0, MINUTE_MS, 2 * MINUTE_MS, 4 * MINUTE_MS, 8 * MINUTE_MS] {
+        harness.clock.advance(backoff_ms);
+        rounds.push(worker.round().await);
+        let early = worker.round().await;
+        assert_eq!(early, Round::default(), "no attempt before its backoff");
+    }
+
+    // Assert
+    let retried: Vec<u64> = rounds.iter().map(|round| round.retried).collect();
+    let failed: Vec<u64> = rounds.iter().map(|round| round.failed).collect();
+    assert_eq!(MAX_ATTEMPTS, 5, "the script above answers each attempt");
+    assert_eq!(retried, [1, 1, 1, 1, 0]);
+    assert_eq!(failed, [0, 0, 0, 0, 1]);
+    assert_eq!(notifier.sent().len(), 5);
+    assert_eq!(
+        stored(&harness, 1, set_at_ms)
+            .await?
+            .map(|notice| (notice.status, notice.attempts)),
+        Some((NoticeStatus::Failed, 5))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_succeeds_after_a_failure_ends_the_notice() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::answering(vec![
+        Err(NotifyFailure::Status(503)),
+        Ok(NoticeOutcome::Sent),
+    ]));
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let set_at_ms = filed_at(&harness);
+    worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let failed = worker.round().await;
+    harness.clock.advance(MINUTE_MS);
+
+    // Act
+    let sent = worker.round().await;
+
+    // Assert
+    assert_eq!(failed.retried, 1);
+    assert_eq!(sent.sent, 1);
+    assert_eq!(
+        stored(&harness, 1, set_at_ms)
+            .await?
+            .map(|notice| (notice.status, notice.attempts)),
+        Some((NoticeStatus::Sent, 2))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_creator_who_is_no_member_and_a_runway_that_is_not_low_get_no_notice() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        file(&harness, title, None).await?;
+    }
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+
+    // Act
+    let plenty = worker.round().await;
+    harness
+        .service
+        .create_task_as_administrator(
+            &harness.project,
+            &crate::body::CreateTask {
+                acceptance_criteria: Vec::new(),
+                actor: crate::service::test_support::actor(),
+                brief: "Goal of the audit".to_owned(),
+                depends_on: Vec::new(),
+                follows_up: None,
+                found_in: None,
+                human_input: Some(required("Which audit?")),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                repository: None,
+                session: None,
+                title: "Audit".to_owned(),
+            },
+        )
+        .await?;
+    let stranger = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(plenty, Round::default(), "three tasks can still start");
+    assert_eq!(stranger, Round::default(), "the creator is not a member");
+    assert_eq!(due, Round::default());
+    assert_eq!(notifier.sent().len(), 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_fails_interrupts_the_round_and_the_task_pauses_before_the_next() {
+    // Arrange
+    let worker = Worker::new(
+        (
+            Arc::new(FailingStore::default()),
+            Arc::new(crate::clock::test_support::ManualClock::new()),
+            Arc::new(RecordingNotifier::default()),
+        ),
+        (DELAY_MS, STALE_AFTER_MS),
+        Arc::new(Notify::new()),
+        Duration::from_secs(7),
+    );
+
+    // Act
+    let round = worker.round().await;
+    let pause = worker.pause(&round).await;
+
+    // Assert
+    assert!(round.interrupted);
+    assert_eq!(pause, Some(Duration::from_secs(7)));
+}
+
+#[tokio::test]
+async fn the_task_sleeps_until_the_next_notice_is_due_and_waits_for_a_write_when_none_is()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+
+    // Act
+    let idle = worker.pause(&Round::default()).await;
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let round = worker.round().await;
+    let waiting = worker.pause(&round).await;
+    harness.clock.advance(DELAY_MS + 5);
+    let overdue = worker.pause(&round).await;
+
+    // Assert
+    assert_eq!(idle, None);
+    assert_eq!(waiting, Some(Duration::from_millis(DELAY_MS)));
+    assert_eq!(overdue, Some(Duration::from_secs(1)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_task_runs_at_start_after_a_wake_and_when_a_notice_comes_due() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let wake = Arc::new(Notify::new());
+    let worker = Worker::new(
+        (
+            Arc::clone(&harness.store) as Arc<dyn crate::store::Store>,
+            Arc::new(harness.clock.clone()),
+            Arc::clone(&notifier) as Arc<dyn crate::notifier::Notifier>,
+        ),
+        (100, STALE_AFTER_MS),
+        Arc::clone(&wake),
+        Duration::from_secs(60),
+    );
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let running = tokio::spawn(worker.run());
+
+    // Act
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let at_start = notifier.sent().len();
+    harness.clock.advance(100);
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    let when_due = notifier.sent().len();
+    file(&harness, "Build oven", Some(required("Which oven?"))).await?;
+    wake.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    harness.clock.advance(100);
+    wake.notify_one();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let after_a_wake = notifier.sent().len();
+    running.abort();
+
+    // Assert
+    assert_eq!(at_start, 0, "the notice waits out its grace");
+    assert_eq!(when_due, 1, "the task sleeps until it is due");
+    assert_eq!(after_a_wake, 2, "a wake runs a round at once");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_low_gate_whose_creator_is_no_member_records_no_notice() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    harness
+        .service
+        .create_task_as_administrator(
+            &harness.project,
+            &crate::body::CreateTask {
+                acceptance_criteria: Vec::new(),
+                actor: crate::service::test_support::actor(),
+                brief: "Goal of the audit".to_owned(),
+                depends_on: Vec::new(),
+                follows_up: None,
+                found_in: None,
+                human_input: Some(required("Which audit?")),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                repository: None,
+                session: None,
+                title: "Audit".to_owned(),
+            },
+        )
+        .await?;
+
+    // Act
+    let round = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(round, Round::default());
+    assert_eq!(due, Round::default());
+    assert_eq!(notifier.sent().len(), 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_creator_who_joins_later_gets_the_notice_without_another_write() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    harness
+        .service
+        .create_task_as_administrator(
+            &harness.project,
+            &crate::body::CreateTask {
+                acceptance_criteria: Vec::new(),
+                actor: crate::service::test_support::actor(),
+                brief: "Goal of the audit".to_owned(),
+                depends_on: Vec::new(),
+                follows_up: None,
+                found_in: None,
+                human_input: Some(required("Which audit?")),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                repository: None,
+                session: None,
+                title: "Audit".to_owned(),
+            },
+        )
+        .await?;
+    let before = worker.round().await;
+    let invitation = harness
+        .service
+        .invite(
+            &harness.project,
+            &crate::body::InviteMember {
+                github_id: crate::service::test_support::actor().github_id,
+            },
+        )
+        .await?;
+    harness
+        .service
+        .accept_invitation(invitation.github_id, &invitation.id)
+        .await?;
+
+    // Act
+    let joined = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let due = worker.round().await;
+
+    // Assert
+    assert_eq!(before, Round::default(), "the creator is no member yet");
+    assert_eq!(
+        joined,
+        Round {
+            inserted: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(due.sent, 1);
+    assert_eq!(notifier.sent().len(), 1);
+
+    Ok(())
+}

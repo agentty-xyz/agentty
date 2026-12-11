@@ -14,6 +14,7 @@ publish = false
 workspace = true
 
 [dependencies]
+ag-router.workspace = true
 ag-sqlite.workspace = true
 ag-sync-types.workspace = true
 async-trait.workspace = true
@@ -32,6 +33,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 ag-evaluation.workspace = true
+ag-router = { workspace = true, features = ["test-utils"] }
 futures-util = { workspace = true, features = ["async-await-macro"] }
 tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "reqwest", "transport-streamable-http-client-reqwest"] }

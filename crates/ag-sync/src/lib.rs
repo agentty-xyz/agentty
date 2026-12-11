@@ -4,7 +4,9 @@
 //! through which a program supplies what the core does not own: delivery of
 //! notices, planning of ideas, embedding of text, and verification of extra
 //! credentials. It serves the MCP tools an agent calls over Streamable HTTP,
-//! behind the tokens it stores and the signed tokens a host verifies.
+//! behind the tokens it stores and the signed tokens a host verifies. Three
+//! background workers fill the embeddings, plan submitted ideas, and send
+//! question notices.
 
 pub mod access;
 pub mod body;
@@ -17,8 +19,13 @@ pub mod mcp;
 pub mod notice;
 pub mod notifier;
 pub mod planner;
+pub mod question_notices;
 pub mod service;
 pub mod store;
 
 /// A failure the service only logs and reports as internal.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+#[cfg(test)]
+#[path = "logging_test_support_test.rs"]
+pub(crate) mod logging;

@@ -5,6 +5,7 @@
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
+use async_trait::async_trait;
 use tokio::sync::oneshot;
 
 use crate::domain::guard;
@@ -12,8 +13,10 @@ use crate::domain::guard;
 /// How many numbers the fake's vectors hold.
 const FAKE_DIMENSIONS: usize = 64;
 
-/// A model that embeds text. It runs on a blocking thread, one text at a
-/// time.
+/// A model that embeds text, one text at a time: the engine's permit lets no
+/// second text in until the model returns. A model that computes does so off
+/// the runtime's threads, as `ag-router`'s local provider does.
+#[async_trait]
 pub trait Embedder: Send + Sync {
     /// Returns the model's stable identifier, its name and revision, which
     /// every vector it makes is stored with.
@@ -25,14 +28,14 @@ pub trait Embedder: Send + Sync {
     ///
     /// Returns [`EmbedError`] when the model fails on `text`; the error
     /// never holds the text.
-    fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError>;
+    async fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError>;
 }
 
 /// Runs `work` on a thread of its own and returns what it returned, or
-/// `None` when it panicked or no thread could start. A model cannot be
-/// interrupted, so it runs off the runtime's blocking threads, which the
-/// runtime waits for when the process ends; nothing waits for this thread, and
-/// a caller that stops waiting leaves it to finish alone.
+/// `None` when it panicked or no thread could start. A computation that cannot
+/// be interrupted, such as loading a model, runs off the runtime's blocking
+/// threads, which the runtime waits for when the process ends; nothing waits
+/// for this thread, and a caller that stops waiting leaves it to finish alone.
 pub async fn on_own_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
@@ -70,12 +73,13 @@ impl FakeEmbedder {
     pub const MODEL: &str = "fake-words@1";
 }
 
+#[async_trait]
 impl Embedder for FakeEmbedder {
     fn model(&self) -> &str {
         Self::MODEL
     }
 
-    fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let mut words = guard::words(text);
         if words.is_empty() {
             words.push(text.to_lowercase());

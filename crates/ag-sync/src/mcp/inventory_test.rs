@@ -21,9 +21,9 @@ use crate::service::DEFAULT_PLANNER_MODEL;
 /// reads it when it runs, so it is no input the crate's consumers depend on.
 const INVENTORY: &str = "../../evaluations/inventory.toml";
 
-/// Directory of the crate, which starts the `source` of each entry its tests
-/// compare.
-const CRATE: &str = "crates/ag-sync/";
+/// Directory of the MCP server, which starts the `source` of each entry its
+/// tests compare.
+const CRATE: &str = "crates/ag-sync/src/mcp/";
 
 /// The goal the rendered planning prompt carries.
 const GOAL: &str = "Ship the goal.";

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::Semaphore;
 
-use crate::embedding::{EmbedError, Embedder, on_own_thread};
+use crate::embedding::{EmbedError, Embedder};
 
 /// The most numbers a stored vector holds.
 const MAX_DIMENSIONS: usize = 16_000;
@@ -46,13 +46,14 @@ impl Engine {
         self.embedder.model()
     }
 
-    /// Embeds `text` on a thread of its own that holds the permit, which is
+    /// Embeds `text` in a task of its own that holds the permit, which is
     /// never closed, until the model returns. A model that panics, or makes a
     /// vector a store refuses (empty, longer than 16,000, or holding a value
     /// that is not finite), counts as one that failed, and one that does not
     /// answer within `time_limit`, waiting for the permit included, as one
     /// that timed out. The caller stops waiting for such a model but cannot
-    /// stop it: it runs on, and the next text waits for it to finish.
+    /// stop it: it runs on, and the next text waits for it to finish. A text
+    /// that times out while it waits for the permit is never embedded.
     ///
     /// # Errors
     ///
@@ -63,8 +64,8 @@ impl Engine {
         let permit = Arc::clone(&self.permit);
         let embedding = async move {
             let held = permit.acquire_owned().await.ok();
-            on_own_thread(move || {
-                let vector = embedder.embed(&text);
+            tokio::spawn(async move {
+                let vector = embedder.embed(&text).await;
                 drop(held);
                 vector
             })

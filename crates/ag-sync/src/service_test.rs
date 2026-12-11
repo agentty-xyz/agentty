@@ -15,6 +15,7 @@ use ag_sync_types::proposal::{
     NewMilestone as ProposedNewMilestone, Proposal, ProposedMilestone, ProposedTask,
 };
 use ag_sync_types::roadmap::RoadmapLimits;
+use async_trait::async_trait;
 use futures_util::FutureExt;
 
 use super::test_support::{
@@ -1275,13 +1276,13 @@ async fn the_context_orders_by_number_when_no_task_waits_on_another() -> TestRes
 /// A model whose vectors place the text of the tests by what it is about:
 /// sign-in work, or anything else.
 struct Topics;
-
+#[async_trait]
 impl Embedder for Topics {
     fn model(&self) -> &'static str {
         "topics@1"
     }
 
-    fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let text = text.to_lowercase();
         let about_signing_in = ["login", "sign-in", "password"]
             .iter()
@@ -1297,13 +1298,13 @@ impl Embedder for Topics {
 
 /// A model that fails on every text.
 struct Failing;
-
+#[async_trait]
 impl Embedder for Failing {
     fn model(&self) -> &'static str {
         "failing@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         Err(EmbedError)
     }
 }
@@ -1311,17 +1312,17 @@ impl Embedder for Failing {
 /// A model that places texts as [`Topics`] does but fails on those that
 /// say `poison`.
 struct Picky;
-
+#[async_trait]
 impl Embedder for Picky {
     fn model(&self) -> &'static str {
         Topics.model()
     }
 
-    fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, text: &str) -> Result<Vec<f32>, EmbedError> {
         if text.contains("poison") {
             Err(EmbedError)
         } else {
-            Topics.embed(text)
+            Topics.embed(text).await
         }
     }
 }
