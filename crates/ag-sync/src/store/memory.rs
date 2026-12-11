@@ -66,6 +66,21 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
+    /// Returns a store that starts from `state`, which a database adapter
+    /// loads to run one operation over and then reads back.
+    pub(super) fn from_state(state: State) -> Self {
+        Self {
+            state: Mutex::new(state),
+        }
+    }
+
+    /// Returns what the store holds now.
+    pub(super) fn into_state(self) -> State {
+        self.state
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Locks the state. No operation panics while it holds the lock, so a
     /// poisoned lock still guards consistent state.
     fn state(&self) -> MutexGuard<'_, State> {
@@ -2054,11 +2069,11 @@ impl Store for MemoryStore {
 
 /// Everything the store holds.
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// Every project, by key and then owner.
-    projects: BTreeMap<ProjectId, Ledger>,
+    pub(super) projects: BTreeMap<ProjectId, Ledger>,
     /// Live tokens by the hash of their secret.
-    tokens: HashMap<SecretHash, Token>,
+    pub(super) tokens: HashMap<SecretHash, Token>,
 }
 
 impl State {
@@ -2175,36 +2190,36 @@ impl State {
 
 /// One project's tasks, live claims, and events.
 #[derive(Clone)]
-struct Ledger {
+pub(super) struct Ledger {
     /// Live claims by task number.
-    claims: HashMap<u64, LiveClaim>,
+    pub(super) claims: HashMap<u64, LiveClaim>,
     /// Its standing decisions, ordered by topic.
-    decisions: Vec<StandingDecision>,
+    pub(super) decisions: Vec<StandingDecision>,
     /// Every task's dependencies.
-    dependencies: BTreeSet<Edge>,
+    pub(super) dependencies: BTreeSet<Edge>,
     /// The vectors of the tasks that have one, by number, each with the
     /// model that made it.
-    embeddings: HashMap<u64, (String, Vec<f32>)>,
+    pub(super) embeddings: HashMap<u64, (String, Vec<f32>)>,
     /// Every task's links by number, in the order they were added.
-    links: HashMap<u64, Vec<TaskLink>>,
+    pub(super) links: HashMap<u64, Vec<TaskLink>>,
     /// Oldest first; an event's `seq` is its position counted from 1.
-    events: Vec<Event>,
+    pub(super) events: Vec<Event>,
     /// Its ideas in the order they were submitted.
-    ideas: Vec<Idea>,
+    pub(super) ideas: Vec<Idea>,
     /// The runs that took its ideas, by identifier.
-    runs: BTreeMap<String, IdeaRun>,
+    pub(super) runs: BTreeMap<String, IdeaRun>,
     /// Its invitations, oldest first; expired ones stay until the project's
     /// next invitation, and no read answers them.
-    invitations: Vec<Invitation>,
+    pub(super) invitations: Vec<Invitation>,
     /// Its members by GitHub identifier, its owner among them.
-    members: BTreeMap<u64, Member>,
+    pub(super) members: BTreeMap<u64, Member>,
     /// By number; a milestone's number is its position counted from 1.
-    milestones: Vec<Milestone>,
+    pub(super) milestones: Vec<Milestone>,
     /// Its question notices by key, in every status.
-    notices: BTreeMap<NoticeKey, Notice>,
-    project: Project,
+    pub(super) notices: BTreeMap<NoticeKey, Notice>,
+    pub(super) project: Project,
     /// By number; a task's number is its position counted from 1.
-    tasks: Vec<Task>,
+    pub(super) tasks: Vec<Task>,
 }
 
 impl Ledger {
@@ -3144,11 +3159,11 @@ impl Ledger {
 
 /// How many runs took an idea, and when the latest one did.
 #[derive(Clone, Copy, Default)]
-struct IdeaRun {
+pub(super) struct IdeaRun {
     /// When the latest run took the idea.
-    since_ms: u64,
+    pub(super) since_ms: u64,
     /// How many runs took the idea.
-    taken: u32,
+    pub(super) taken: u32,
 }
 
 impl IdeaRun {
@@ -3161,9 +3176,9 @@ impl IdeaRun {
 
 /// A claim that holds a task.
 #[derive(Clone)]
-struct LiveClaim {
-    hold: Hold,
-    id_hash: SecretHash,
+pub(super) struct LiveClaim {
+    pub(super) hold: Hold,
+    pub(super) id_hash: SecretHash,
 }
 
 /// Returns the counts of `entries` by the state derived at `staleness`.

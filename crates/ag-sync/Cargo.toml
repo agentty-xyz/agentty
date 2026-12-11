@@ -14,15 +14,19 @@ publish = false
 workspace = true
 
 [dependencies]
+ag-sqlite.workspace = true
 ag-sync-types.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
-serde_json.workspace = true
+tempfile.workspace = true

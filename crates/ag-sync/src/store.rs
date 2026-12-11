@@ -19,6 +19,7 @@
 
 pub mod memory;
 mod port;
+pub mod sqlite;
 
 pub use port::{
     Acceptance, Accepted, Changes, Claimed, Counts, DoneLife, Filing, Found, Listed,

@@ -1,0 +1,118 @@
+//! Reading rows the store did not write is a malformed row, never a guess.
+
+use super::{
+    Row, TaskStatus, claims, invitations, notices, parse_status, project, runs, status_name, tasks,
+    token,
+};
+use crate::store::sqlite::SqliteError;
+
+/// Returns whether `result` is the malformed-row failure.
+fn is_malformed<Value>(result: &Result<Value, SqliteError>) -> bool {
+    matches!(result, Err(SqliteError::Malformed))
+}
+
+#[test]
+fn a_task_status_is_stored_by_a_name_that_reads_back() -> Result<(), SqliteError> {
+    // Arrange
+    let statuses = [TaskStatus::Open, TaskStatus::Done, TaskStatus::Canceled];
+
+    // Act
+    let read: Result<Vec<TaskStatus>, SqliteError> = statuses
+        .iter()
+        .map(|status| parse_status(status_name(*status)))
+        .collect();
+
+    // Assert
+    assert_eq!(read?, statuses);
+    assert!(is_malformed(&parse_status("weird")));
+
+    Ok(())
+}
+
+#[test]
+fn rows_with_a_value_the_domain_refuses_are_malformed() {
+    // Arrange
+    let blob = |len: usize| vec![0_u8; len];
+
+    // Act
+    let bad_key = project(
+        &Row::new()
+            .text("Bad Key")
+            .int(1)
+            .text("n")
+            .int(1)
+            .text("[]"),
+    );
+    let bad_invitation = invitations(&[Row::new().text("acme").text("nope").int(0)]);
+    let bad_status = tasks(&[Row::new()
+        .text("acme")
+        .int(1)
+        .text("[]")
+        .opt_text(None)
+        .text("brief")
+        .opt_int(None)
+        .int(0)
+        .text("octocat")
+        .opt_int(None)
+        .flag(false)
+        .opt_int(None)
+        .opt_int(None)
+        .opt_text(None)
+        .opt_text(None)
+        .opt_text(None)
+        .text("\"task\"")
+        .int(1)
+        .opt_text(None)
+        .opt_text(None)
+        .text("weird")]);
+    let short_hash = claims(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .text("octocat")
+        .int(0)
+        .int(0)
+        .opt_text(None)
+        .blob(&blob(31))]);
+    let big_run = runs(&[Row::new().text("acme").text("idea").int(0).int(u64::MAX)]);
+    let bad_outcome = notices(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(Some("lost"))
+        .text("sent")]);
+    let bad_notice_status = notices(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(None)
+        .text("lost")]);
+    let bad_token_key = token(
+        &Row::new()
+            .blob(&blob(32))
+            .int(1)
+            .text("octocat")
+            .int(0)
+            .opt_int(None)
+            .text("tok")
+            .opt_int(None)
+            .text("laptop")
+            .opt_text(Some("Bad Key")),
+    );
+
+    // Assert
+    assert!(is_malformed(&bad_key));
+    assert!(is_malformed(&bad_invitation));
+    assert!(is_malformed(&bad_status));
+    assert!(is_malformed(&short_hash));
+    assert!(is_malformed(&big_run));
+    assert!(is_malformed(&bad_outcome));
+    assert!(is_malformed(&bad_notice_status));
+    assert!(is_malformed(&bad_token_key));
+}
