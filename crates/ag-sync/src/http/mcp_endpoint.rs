@@ -29,8 +29,8 @@ pub(super) type McpTransport = StreamableHttpService<SyncMcp, NeverSessionManage
 /// sends nothing before its answer; taking bodies up to [`MAX_BODY_BYTES`];
 /// and accepting any `Host`, because the public name, not loopback, reaches
 /// it and the access token, not the host, authenticates the caller.
-pub(super) fn transport(service: Arc<SyncService>) -> McpTransport {
-    let server = SyncMcp::new(service);
+pub(super) fn transport(service: Arc<SyncService>, signs_in: bool) -> McpTransport {
+    let server = SyncMcp::new(service, signs_in);
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)

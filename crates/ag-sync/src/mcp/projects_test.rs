@@ -59,7 +59,7 @@ impl Fixture {
                 project: Some(harness.project.clone()),
                 project_scope: None,
             },
-            server: SyncMcp::new(harness.service.clone()),
+            server: SyncMcp::new(harness.service.clone(), true),
             harness,
         })
     }
@@ -612,7 +612,7 @@ async fn the_instructions_of_a_caller_with_other_projects_fit_what_a_client_show
 async fn a_failing_store_answers_internal_for_a_project_and_unread_projects_in_instructions()
 -> TestResult {
     // Arrange
-    let server = SyncMcp::new(failing_service(None));
+    let server = SyncMcp::new(failing_service(None), true);
     let caller = McpCaller {
         account: octocat(),
         project: Some(own("acme").map_err(debug)?),

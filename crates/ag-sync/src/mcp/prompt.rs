@@ -83,12 +83,13 @@ pub(super) fn get(
     name: &str,
     arguments: Option<&JsonObject>,
     project: Option<&str>,
+    signs_in: bool,
 ) -> Result<GetPromptResult, ErrorData> {
     match name {
         PLAN_GOAL => plan(arguments),
         SETUP_REPOSITORY => Ok(GetPromptResult::new(vec![PromptMessage::new_text(
             Role::User,
-            setup_repository(project),
+            setup_repository(project, signs_in),
         )])
         .with_description("Set up the repository for the project, and open the change.")),
         IMPORT_ISSUES => import(arguments),
@@ -169,7 +170,7 @@ fn plan_goal(goal: &str) -> String {
 /// Returns the text of the prompt that sets a repository up for the project
 /// `project`, the key its request's path names, or, when the address names
 /// none, for the project that lists the repository.
-fn setup_repository(project: Option<&str>) -> String {
+fn setup_repository(project: Option<&str>, signs_in: bool) -> String {
     let (named, section, lookup) = match project {
         Some(project) => (
             format!("the Sync project `{project}`"),
@@ -185,6 +186,17 @@ fn setup_repository(project: Option<&str>) -> String {
              and do not guess; the project's owner lists the repository with \
              edit_project_repositories.",
         ),
+    };
+
+    let credential = if signs_in {
+        "Write no `headers`, no token, and no reference to one: Sync finds the project from the \
+         repository each agent works in, and the client signs in to Sync by itself. When \
+         `.mcp.json` has an `agentty-sync` entry already, replace it with this one."
+    } else {
+        "Write no token and no reference to one: Sync finds the project from the repository each \
+         agent works in, and the client already holds its credential. When `.mcp.json` has an \
+         `agentty-sync` entry already, keep its `headers` as they are and replace the rest with \
+         this one; add no `headers` when it has none."
     };
 
     format!(
@@ -205,10 +217,7 @@ fn setup_repository(project: Option<&str>) -> String {
          Sync's address that names no project, `https://<sync host>/mcp`: read the host from \
          the configuration of the `agentty-sync` server you are connected with, such as `claude \
          mcp get agentty-sync`, drop a trailing `/<key>` from its URL, and ask the user when you \
-         cannot. Write no `headers`, no token, and no reference to one: Sync finds the project \
-         from the repository each agent works in, and the client signs in to Sync by itself. \
-         When `.mcp.json` has an `agentty-sync` entry already, replace it with this one. Never \
-         read a token variable.\n4. Open the change for review the way the guide of step 1 \
+         cannot. {credential} Never read a token variable.\n4. Open the change for review the way the guide of step 1 \
          says: its branch, commit message, hooks, and pull request, or a commit on the default \
          branch when the guide says so. Bypass no hook.\n5. End by saying what you changed and \
          where the change is."

@@ -75,9 +75,10 @@ pub fn router(service: Arc<SyncService>, sign_in: Option<SignIn>) -> Router {
         }) => (Some(Access { address, tokens }), routes),
         None => (None, Router::new()),
     };
+    let with_sign_in = access.is_some();
     let state = AppState {
         access,
-        mcp: mcp_endpoint::transport(Arc::clone(&service)),
+        mcp: mcp_endpoint::transport(Arc::clone(&service), with_sign_in),
         service,
     };
 

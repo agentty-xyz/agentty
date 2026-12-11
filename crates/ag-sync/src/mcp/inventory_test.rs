@@ -101,16 +101,24 @@ fn runtime_instructions() -> Vec<Discovered> {
             .into_iter()
             .filter(|listed| listed.name == name)
             .collect();
-        // Only the setup prompt reads the project, so it is rendered for an
-        // address that names one and for one that names none.
-        let projects: &[Option<&str>] = if name == SETUP_REPOSITORY {
-            &[Some(PROJECT), None]
+        // Only the setup prompt reads the project and whether clients sign in
+        // by themselves, so it is rendered for an address that names a project
+        // and for one that names none, with and without sign-in.
+        let variants: &[(Option<&str>, bool)] = if name == SETUP_REPOSITORY {
+            &[
+                (Some(PROJECT), true),
+                (None, true),
+                (Some(PROJECT), false),
+                (None, false),
+            ]
         } else {
-            &[Some(PROJECT)]
+            &[(Some(PROJECT), true)]
         };
-        let rendered: Vec<String> = projects
+        let rendered: Vec<String> = variants
             .iter()
-            .map(|project| canonical(&prompt::get(name, arguments, *project).expect("a prompt")))
+            .map(|(project, signs_in)| {
+                canonical(&prompt::get(name, arguments, *project, *signs_in).expect("a prompt"))
+            })
             .collect();
 
         format!("{}\n{}", canonical(&listed), rendered.join("\n"))

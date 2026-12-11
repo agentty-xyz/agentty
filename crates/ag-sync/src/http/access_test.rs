@@ -266,3 +266,63 @@ async fn an_access_token_reaches_the_address_that_names_no_project_whatever_its_
 
     Ok(())
 }
+
+/// The `prompts/get` request of the repository setup prompt.
+const GET_SETUP_PROMPT: &str =
+    r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"setup_repository"}}"#;
+
+/// Returns the text the setup prompt answers a caller holding `authorization`
+/// through `router`.
+async fn setup_prompt(router: &axum::Router, authorization: &str) -> TestResult<String> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/mcp/acme")
+        .header(header::HOST, HOST)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header(header::AUTHORIZATION, authorization)
+        .body(Body::from(GET_SETUP_PROMPT))?;
+    let answer = send(router, request).await?;
+
+    Ok(answer.json()?["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+#[tokio::test]
+async fn the_setup_prompt_tells_agents_to_sign_in_only_where_the_host_offers_it() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
+    let created = harness
+        .service
+        .create_token(
+            OWNER,
+            &CreateToken {
+                github_login: "octocat".to_owned(),
+                name: "laptop".to_owned(),
+            },
+        )
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    let with_sign_in = test_router_with_tokens(harness.service.clone());
+    let without_sign_in = test_router(harness.service);
+
+    // Act
+    let signed_in = setup_prompt(&with_sign_in, &bearer(&created.token)).await?;
+    let stored = setup_prompt(&without_sign_in, &bearer(&created.token)).await?;
+
+    // Assert
+    assert!(
+        signed_in.contains("the client signs in to Sync by itself"),
+        "{signed_in}"
+    );
+    assert!(!signed_in.contains("keep its `headers`"), "{signed_in}");
+    assert!(
+        stored.contains("keep its `headers` as they are"),
+        "{stored}"
+    );
+    assert!(!stored.contains("signs in to Sync by itself"), "{stored}");
+
+    Ok(())
+}

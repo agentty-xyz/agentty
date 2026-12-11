@@ -60,7 +60,7 @@ impl Fixture {
                 project: Some(harness.project),
                 project_scope: None,
             },
-            server: SyncMcp::new(harness.service.clone()),
+            server: SyncMcp::new(harness.service.clone(), true),
             service: harness.service,
         })
     }
@@ -190,7 +190,7 @@ fn the_caller_comes_from_the_http_request_the_middleware_marked() -> TestResult 
 #[test]
 fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
     // Arrange
-    let server = SyncMcp::new(failing_service(None));
+    let server = SyncMcp::new(failing_service(None), true);
 
     // Act
     let info = server.get_info();
@@ -571,7 +571,7 @@ async fn invalid_arguments_and_values_are_tool_errors_naming_the_problem() -> Te
 async fn an_internal_failure_is_a_tool_error_without_detail() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
-    let server = SyncMcp::new(failing_service(Some(octocat())));
+    let server = SyncMcp::new(failing_service(Some(octocat())), true);
 
     // Act
     let result = server

@@ -824,7 +824,7 @@ id = "sync-prompt-setup-repository"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#setup_repository"
 owner = "ag-sync"
-sha256 = "ec3ca7c8a840f4cc3500c04d8c0b3413938e33e4967fe9fde1adaede0b921b11"
+sha256 = "d140df87a372aa83d30057c7114ef536e6f0644418c6f16d358fdc26625bb5d9"
 unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
 
 [[instruction]]

@@ -56,7 +56,7 @@ impl Fixture {
                 project: None,
                 project_scope: None,
             },
-            server: SyncMcp::new(harness.service),
+            server: SyncMcp::new(harness.service, true),
         })
     }
 
@@ -502,7 +502,7 @@ async fn the_instructions_say_how_to_name_the_repository_and_fit_what_a_client_s
 #[tokio::test]
 async fn a_failing_store_answers_internal_and_unread_projects_in_instructions() -> TestResult {
     // Arrange
-    let server = SyncMcp::new(failing_service(None));
+    let server = SyncMcp::new(failing_service(None), true);
     let caller = McpCaller {
         account: octocat(),
         project: None,

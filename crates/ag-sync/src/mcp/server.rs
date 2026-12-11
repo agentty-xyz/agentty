@@ -86,12 +86,16 @@ type Reply = Result<String, String>;
 #[derive(Clone)]
 pub(crate) struct SyncMcp {
     service: Arc<SyncService>,
+    /// Whether a client without a credential signs in by itself, which the
+    /// setup prompt tells agents.
+    signs_in: bool,
 }
 
 impl SyncMcp {
-    /// Returns the server over `service`.
-    pub(crate) fn new(service: Arc<SyncService>) -> Self {
-        Self { service }
+    /// Returns the server over `service`, whose clients sign in by themselves
+    /// when `signs_in`.
+    pub(crate) fn new(service: Arc<SyncService>, signs_in: bool) -> Self {
+        Self { service, signs_in }
     }
 
     /// Calls the tool `name` with `arguments` for `caller`.
@@ -1079,6 +1083,7 @@ impl ServerHandler for SyncMcp {
                     .project
                     .as_ref()
                     .map(|project| project.project.key.as_str()),
+                self.signs_in,
             )
             .map(GetPromptResponse::from)
         }))

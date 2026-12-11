@@ -17,7 +17,7 @@ fn goal(value: &serde_json::Value) -> JsonObject {
 
 /// Returns the text of the one message of the planning prompt for `goal`.
 fn plan_text(arguments: &JsonObject) -> String {
-    get(PLAN_GOAL, Some(arguments), Some(PROJECT))
+    get(PLAN_GOAL, Some(arguments), Some(PROJECT), true)
         .ok()
         .and_then(|result| result.messages.first().cloned())
         .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
@@ -26,7 +26,7 @@ fn plan_text(arguments: &JsonObject) -> String {
 
 /// Returns the text of the one message of the repository setup prompt.
 fn setup_text(project: &str) -> String {
-    get(SETUP_REPOSITORY, None, Some(project))
+    get(SETUP_REPOSITORY, None, Some(project), true)
         .ok()
         .and_then(|result| result.messages.first().cloned())
         .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
@@ -63,7 +63,7 @@ fn the_planning_prompt_is_one_user_message_that_carries_the_goal() {
     let arguments = goal(&json!("  Let sessions plan a goal  "));
 
     // Act
-    let result = get(PLAN_GOAL, Some(&arguments), Some(PROJECT));
+    let result = get(PLAN_GOAL, Some(&arguments), Some(PROJECT), true);
 
     // Assert
     let result = result.ok().unwrap_or_default();
@@ -142,7 +142,7 @@ fn a_name_that_is_no_prompt_is_an_invalid_params_error() {
     let arguments = goal(&json!("Ship it"));
 
     // Act
-    let error = get("plan_everything", Some(&arguments), Some(PROJECT)).err();
+    let error = get("plan_everything", Some(&arguments), Some(PROJECT), true).err();
 
     // Assert
     let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
@@ -164,7 +164,7 @@ fn a_goal_that_is_missing_no_text_blank_or_too_long_is_an_invalid_params_error()
 
     for arguments in attempts {
         // Act
-        let error = get(PLAN_GOAL, arguments.as_ref(), Some(PROJECT)).err();
+        let error = get(PLAN_GOAL, arguments.as_ref(), Some(PROJECT), true).err();
 
         // Assert
         let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
@@ -213,7 +213,7 @@ fn the_setup_prompt_is_one_user_message_for_the_project_of_the_request() {
     // Arrange
 
     // Act
-    let result = get(SETUP_REPOSITORY, None, Some(PROJECT))
+    let result = get(SETUP_REPOSITORY, None, Some(PROJECT), true)
         .ok()
         .unwrap_or_default();
     let text = setup_text("oven-2");
@@ -232,7 +232,7 @@ fn the_setup_prompt_of_an_address_that_names_no_project_finds_the_project_of_the
     // Arrange
 
     // Act
-    let text = get(SETUP_REPOSITORY, None, None)
+    let text = get(SETUP_REPOSITORY, None, None, true)
         .ok()
         .and_then(|result| result.messages.first().cloned())
         .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
@@ -335,7 +335,7 @@ fn repository(value: &serde_json::Value) -> JsonObject {
 
 /// Returns the text of the one message of the import prompt.
 fn import_text(arguments: Option<&JsonObject>) -> String {
-    get(IMPORT_ISSUES, arguments, Some(PROJECT))
+    get(IMPORT_ISSUES, arguments, Some(PROJECT), true)
         .ok()
         .and_then(|result| result.messages.first().cloned())
         .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
@@ -371,7 +371,7 @@ fn the_import_prompt_names_the_repository_it_was_given() {
     let arguments = repository(&json!("  acme/app  "));
 
     // Act
-    let result = get(IMPORT_ISSUES, Some(&arguments), Some(PROJECT))
+    let result = get(IMPORT_ISSUES, Some(&arguments), Some(PROJECT), true)
         .ok()
         .unwrap_or_default();
     let text = import_text(Some(&arguments));
@@ -469,7 +469,13 @@ fn a_repository_that_is_no_text_or_no_repository_is_an_invalid_params_error() {
 
     for value in attempts {
         // Act
-        let error = get(IMPORT_ISSUES, Some(&repository(&value)), Some(PROJECT)).err();
+        let error = get(
+            IMPORT_ISSUES,
+            Some(&repository(&value)),
+            Some(PROJECT),
+            true,
+        )
+        .err();
 
         // Assert
         let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));

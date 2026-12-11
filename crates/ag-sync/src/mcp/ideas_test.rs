@@ -34,7 +34,7 @@ impl Fixture {
                 project: Some(harness.project.clone()),
                 project_scope: None,
             },
-            server: SyncMcp::new(harness.service.clone()),
+            server: SyncMcp::new(harness.service.clone(), true),
             harness,
         })
     }
@@ -127,7 +127,7 @@ async fn both_idea_tools_answer_with_the_model_the_service_is_configured_with() 
         Arc::new(Notify::new()),
     )
     .with_planner_model("acme-ai/planner-1");
-    let server = SyncMcp::new(Arc::new(service));
+    let server = SyncMcp::new(Arc::new(service), true);
     let disclosure = "The idea goes to acme-ai/planner-1, whose provider may train on it and on \
                       the project data the planner reads.";
 
