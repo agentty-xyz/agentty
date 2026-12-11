@@ -18,6 +18,8 @@ enum Tests {
     All,
     /// The tests of these top-level modules.
     Modules(Vec<String>),
+    /// The tests under the module at this path.
+    Under(Vec<String>),
     /// These test functions of the module at this path.
     Named {
         module: Vec<String>,
@@ -36,8 +38,8 @@ struct Exclusion {
 impl Exclusion {
     /// Parses `line`, which must be exactly one of the accepted shapes:
     /// a package with a whole binary, or a package, an optional binary, and
-    /// one test clause naming an exact test, alternatives in one module, or
-    /// top-level modules.
+    /// one test clause naming an exact test, alternatives in one module,
+    /// top-level modules, or everything under one module.
     fn parse(line: &str) -> Result<Self, Box<dyn Error>> {
         let shape = Regex::new(
             r"^\(package\(=([a-z-]+)\)(?: and binary\(=([a-z_]+)\))?(?: and test\((.+)\))?\)$",
@@ -45,6 +47,7 @@ impl Exclusion {
         let exact = Regex::new(r"^=((?:[a-z0-9_]+::)+)([a-z0-9_]+)$")?;
         let alternatives = Regex::new(r"^/\^((?:[a-z0-9_]+::)+)\(([a-z0-9_|]+)\)\$/$")?;
         let modules = Regex::new(r"^/\^\(([a-z0-9_|]+)\)::/$")?;
+        let under = Regex::new(r"^/\^((?:[a-z0-9_]+::)+)/$")?;
         let unsupported = || format!("unsupported filter line `{line}`");
         let captures = shape.captures(line).ok_or_else(unsupported)?;
         let binary = captures.get(2).map(|binary| binary.as_str().to_string());
@@ -66,6 +69,8 @@ impl Exclusion {
                     }
                 } else if let (Some(listed), Some(_)) = (modules.captures(clause), &binary) {
                     Tests::Modules(split(&listed[1], "|"))
+                } else if let Some(path) = under.captures(clause) {
+                    Tests::Under(split(&path[1], "::"))
                 } else {
                     return Err(unsupported().into());
                 }
@@ -171,6 +176,11 @@ fn check(exclusion: &Exclusion, crates: &Path) -> Result<(), Box<dyn Error>> {
                 module_file(&root, module)?;
             }
         }
+        Tests::Under(module) => {
+            module
+                .iter()
+                .try_fold(root, |file, name| module_file(&file, name))?;
+        }
         Tests::Named { module, functions } => {
             let file = module
                 .iter()
@@ -231,6 +241,7 @@ fn sandbox_profile_guard_rejects_stale_and_unsupported_filter_lines() -> Result<
         "(package(=ag-agent) and test(=agent::native::sandbox::tests::no_such_test))",
         "(package(=ag-agent) and binary(=no_such_binary))",
         "(package(=ag-harness) and binary(=sandbox) and test(/^(access|no_such_module)::/))",
+        "(package(=ag-sync) and test(/^store::postgres::no_such_module::/))",
     ];
     let unsupported = [
         // Extra clauses, unanchored patterns, and lines that name no test.
@@ -260,6 +271,8 @@ fn sandbox_profile_guard_rejects_stale_and_unsupported_filter_lines() -> Result<
     let present = "(package(=ag-agent) and \
                    test(=agent::native::sandbox::tests::grant_adds_the_coding_agent_grant_set))";
     check(&exclusions(&configuration_with(present))?[0], &crates)?;
+    let under = "(package(=ag-sync) and test(/^store::postgres::tests::contract_test::/))";
+    check(&exclusions(&configuration_with(under))?[0], &crates)?;
 
     Ok(())
 }

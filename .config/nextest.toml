@@ -41,7 +41,10 @@ fail-fast = true
 # 12. The fixture hard-links an installed program.
 # 13. The smoke test connects to the throwaway test Postgres, which the sandbox
 #    cannot start or reach.
-# 14. The Postgres store tests of `ag-sync` connect to the same server.
+# 14. The Postgres adapter tests of `ag-sync` connect to the same server.
+# 15. The Postgres store runs the store contract against the same server.
+# 16. The Postgres migration tests connect to the same server.
+# 17. The test that recorded migrations are applied nothing connects to it too.
 [profile.local-sandbox]
 inherits = "local"
 default-filter = '''
@@ -59,7 +62,9 @@ not (
   or (package(=ag-harness) and test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))
   or (package(=xtask) and binary(=release) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
   or (package(=ag-sqlite) and binary(=postgres_smoke))
-  or (package(=ag-sync) and test(/^store::postgres::tests::(adapter_test|contract_test|migration_test)::/))
+  or (package(=ag-sync) and test(/^store::postgres::tests::adapter_test::/))
+  or (package(=ag-sync) and test(/^store::postgres::tests::contract_test::/))
+  or (package(=ag-sync) and test(/^store::postgres::tests::migration_test::/))
   or (package(=ag-sync) and test(=store::postgres::tests::applied_test::a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps_its_data))
 )
 '''
