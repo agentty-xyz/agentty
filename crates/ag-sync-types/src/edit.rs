@@ -1,0 +1,222 @@
+//! The rules of correcting a task's title, brief, acceptance criteria, and
+//! human-input forecast, which both of Sync's stores decide by.
+//!
+//! A title can be corrected in any state, since renaming a closed task does
+//! not reopen it; a brief, the acceptance criteria, and the forecast only
+//! while the task is open. What leaves the task as it was changes nothing.
+
+use crate::acceptance::Criteria;
+use crate::human_input::{Forecast, Level, Set};
+use crate::limit::{BRIEF_MAX_CHARS, TITLE_MAX_CHARS};
+use crate::model::HumanInput;
+use crate::text;
+
+/// What a caller asks to correct, cleaned and in its limits: a title, a
+/// brief, the acceptance criteria, the forecast, or several.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Request {
+    /// The whole new list of acceptance criteria, cleaned; an empty list
+    /// clears them.
+    pub acceptance_criteria: Option<Vec<String>>,
+    /// The new brief, cleaned.
+    pub brief: Option<String>,
+    /// The new human-input forecast, checked and cleaned.
+    pub human_input: Option<Forecast>,
+    /// Whether the request is an agent's, which never changes a `required`
+    /// forecast: only the user answers it, with `record_input` or on the task's
+    /// page.
+    pub keeps_required: bool,
+    /// The new title, cleaned.
+    pub title: Option<String>,
+}
+
+/// What a task has now, which a request is decided against.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Current<'task> {
+    /// The task's acceptance criteria.
+    pub acceptance_criteria: &'task [String],
+    /// The task's brief.
+    pub brief: &'task str,
+    /// The task's human-input forecast, if it has one.
+    pub human_input: Option<&'task HumanInput>,
+    /// The task's title.
+    pub title: &'task str,
+}
+
+/// What an allowed request changes, and the body of its `task_edited`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Change {
+    /// The task's acceptance criteria after the change.
+    pub acceptance_criteria: Vec<String>,
+    /// The `task_edited` event's body: what changed, and the title a rename
+    /// replaced. `None` when only the forecast changed, which appends no
+    /// `task_edited`.
+    pub body: Option<String>,
+    /// The task's brief after the change.
+    pub brief: String,
+    /// The forecast to store, with the body of its `task_human_input_set`,
+    /// when the request changes it.
+    pub human_input: Option<Set>,
+    /// The task's title after the change.
+    pub title: String,
+}
+
+impl Request {
+    /// Returns the request of `title`, `brief`, `acceptance_criteria`, and
+    /// `human_input`, cleaned as at creation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal's text for a request that names none of them, a
+    /// title that is empty or longer than [`TITLE_MAX_CHARS`], a brief longer
+    /// than [`BRIEF_MAX_CHARS`], a list [`Criteria::new`] refuses, and a
+    /// forecast [`Forecast::checked`] refuses.
+    pub fn new(
+        title: Option<&str>,
+        brief: Option<&str>,
+        acceptance_criteria: Option<&[String]>,
+        human_input: Option<Forecast>,
+    ) -> Result<Self, String> {
+        if title.is_none()
+            && brief.is_none()
+            && acceptance_criteria.is_none()
+            && human_input.is_none()
+        {
+            return Err(
+                "title, brief, acceptance_criteria, or human_input must be given: name what to \
+                 correct"
+                    .to_owned(),
+            );
+        }
+        let title = title.map(text::line);
+        if title
+            .as_ref()
+            .is_some_and(|title| title.is_empty() || title.chars().count() > TITLE_MAX_CHARS)
+        {
+            return Err(format!("title must be 1 to {TITLE_MAX_CHARS} characters"));
+        }
+        let brief = brief.map(text::text);
+        if brief
+            .as_ref()
+            .is_some_and(|brief| brief.chars().count() > BRIEF_MAX_CHARS)
+        {
+            return Err(format!(
+                "brief must be at most {BRIEF_MAX_CHARS} characters"
+            ));
+        }
+
+        let acceptance_criteria = acceptance_criteria
+            .map(|criteria| Criteria::new(criteria).map(Criteria::into_vec))
+            .transpose()?;
+
+        let human_input = human_input.map(Forecast::checked).transpose()?;
+
+        Ok(Self {
+            acceptance_criteria,
+            brief,
+            human_input,
+            keeps_required: false,
+            title,
+        })
+    }
+
+    /// Returns the request as an agent makes it, which [`Request::decide`]
+    /// refuses to let change a `required` forecast.
+    #[must_use]
+    pub fn keeping_required(self) -> Self {
+        Self {
+            keeps_required: true,
+            ..self
+        }
+    }
+
+    /// Decides the request for task `number`, which is `open` or closed and
+    /// has `current`, at `at_ms`. Returns `None` when it leaves the task as
+    /// it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal's text, which names `brief`,
+    /// `acceptance_criteria`, or `human_input`, for a change of any of them
+    /// of a closed task, and, for a request that [`Request::keeping_required`]
+    /// marks, for a change of a `required` forecast, which says that a
+    /// user answers it with `record_input` or on the task's page.
+    pub fn decide(
+        &self,
+        number: u64,
+        current: Current<'_>,
+        open: bool,
+        at_ms: u64,
+    ) -> Result<Option<Change>, String> {
+        let renamed = self.title.as_deref().filter(|new| *new != current.title);
+        let rewritten = self.brief.as_deref().filter(|new| *new != current.brief);
+        let criteria = self
+            .acceptance_criteria
+            .as_deref()
+            .filter(|new| *new != current.acceptance_criteria);
+        let forecast = self
+            .human_input
+            .as_ref()
+            .and_then(|new| new.decide(current.human_input, at_ms));
+        if !open {
+            let closed: Vec<&str> = [
+                rewritten.map(|_| "brief"),
+                criteria.map(|_| "acceptance_criteria"),
+                forecast.as_ref().map(|_| "human_input"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if !closed.is_empty() {
+                return Err(format!(
+                    "{} can change only while a task is open, and #{number} is closed: correct \
+                     only its title, or file a follow-up with follows_up={number}",
+                    closed.join(" and ")
+                ));
+            }
+        }
+        if self.keeps_required
+            && forecast.is_some()
+            && current
+                .human_input
+                .is_some_and(|input| input.level == Level::Required)
+        {
+            return Err(format!(
+                "human_input of #{number} has level required, so it cannot be changed or cleared \
+                 with edit_task: the user answers it with record_input or on the task's page"
+            ));
+        }
+        let parts: Vec<&str> = [
+            renamed.map(|_| "title"),
+            rewritten.map(|_| "brief"),
+            criteria.map(|_| "acceptance criteria"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let named = match parts.as_slice() {
+            [] if forecast.is_none() => return Ok(None),
+            [] => None,
+            [only] => Some((*only).to_owned()),
+            [first, last] => Some(format!("{first} and {last}")),
+            [init @ .., last] => Some(format!("{}, and {last}", init.join(", "))),
+        };
+        let body = named.map(|named| match (renamed, parts.len()) {
+            (None, _) => named,
+            (Some(_), 1) => format!("title, was \"{}\"", current.title),
+            (Some(_), _) => format!("{named}, title was \"{}\"", current.title),
+        });
+
+        Ok(Some(Change {
+            acceptance_criteria: criteria.unwrap_or(current.acceptance_criteria).to_vec(),
+            body,
+            brief: rewritten.unwrap_or(current.brief).to_owned(),
+            human_input: forecast,
+            title: renamed.unwrap_or(current.title).to_owned(),
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "edit_test.rs"]
+mod tests;

@@ -381,6 +381,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-sync-types"
+version = "0.25.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ag-telemetry"
 version = "0.25.0"
 dependencies = [
