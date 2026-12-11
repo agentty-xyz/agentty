@@ -440,9 +440,20 @@ fn trace(run: &Run) -> String {
         .join("\n")
 }
 
-#[tokio::test]
-async fn every_case_passes_what_a_good_session_does() {
-    for case in case::cases() {
+/// Returns the `part`th of four shares of the cases, so that no test of the
+/// suite runs them all.
+fn share(part: usize) -> Vec<case::Case> {
+    case::cases()
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| index % 4 == part)
+        .map(|(_, case)| case)
+        .collect()
+}
+
+/// Asserts that a good session passes each case of the `part`th share.
+async fn assert_good_sessions_pass(part: usize) {
+    for case in share(part) {
         // Act
         let run = run_scripted(case.name, |seed| passing(case.name, seed)).await;
         let failures = grade::failures(&case, &run.outcome, &run.seed);
@@ -458,9 +469,10 @@ async fn every_case_passes_what_a_good_session_does() {
     }
 }
 
-#[tokio::test]
-async fn every_case_fails_the_session_its_grader_must_refuse() {
-    for case in case::cases() {
+/// Asserts that a bad session fails each case of the `part`th share the way
+/// its script says.
+async fn assert_bad_sessions_fail(part: usize) {
+    for case in share(part) {
         // Arrange
         let mut expected = "";
         let run = run_scripted(case.name, |seed| {
@@ -483,6 +495,54 @@ async fn every_case_fails_the_session_its_grader_must_refuse() {
             trace(&run)
         );
     }
+}
+
+#[tokio::test]
+async fn every_case_passes_what_a_good_session_does_part_1() {
+    // Arrange, Act & Assert
+    assert_good_sessions_pass(0).await;
+}
+
+#[tokio::test]
+async fn every_case_fails_the_session_its_grader_must_refuse_part_1() {
+    // Arrange, Act & Assert
+    assert_bad_sessions_fail(0).await;
+}
+
+#[tokio::test]
+async fn every_case_passes_what_a_good_session_does_part_2() {
+    // Arrange, Act & Assert
+    assert_good_sessions_pass(1).await;
+}
+
+#[tokio::test]
+async fn every_case_fails_the_session_its_grader_must_refuse_part_2() {
+    // Arrange, Act & Assert
+    assert_bad_sessions_fail(1).await;
+}
+
+#[tokio::test]
+async fn every_case_passes_what_a_good_session_does_part_3() {
+    // Arrange, Act & Assert
+    assert_good_sessions_pass(2).await;
+}
+
+#[tokio::test]
+async fn every_case_fails_the_session_its_grader_must_refuse_part_3() {
+    // Arrange, Act & Assert
+    assert_bad_sessions_fail(2).await;
+}
+
+#[tokio::test]
+async fn every_case_passes_what_a_good_session_does_part_4() {
+    // Arrange, Act & Assert
+    assert_good_sessions_pass(3).await;
+}
+
+#[tokio::test]
+async fn every_case_fails_the_session_its_grader_must_refuse_part_4() {
+    // Arrange, Act & Assert
+    assert_bad_sessions_fail(3).await;
 }
 
 #[tokio::test]
