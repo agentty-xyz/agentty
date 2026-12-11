@@ -1,7 +1,7 @@
 //! Cleaning untrusted text: every title, brief, goal, note, summary, name,
 //! and label that agents and people write. Sync cleans a value when it
 //! stores it and again when it answers it, so a value stored under older
-//! rules is cleaned too, and a front end cleans what it passes on the same
+//! rules is cleaned too, and a reader cleans what it passes on the same
 //! way.
 //!
 //! A line break is a newline, a carriage return before one, `U+0085`,

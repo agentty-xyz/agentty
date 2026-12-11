@@ -1,5 +1,5 @@
 //! The rules of a task's human-input forecast and of the input a person
-//! records for it, which Sync's stores and a front end's in-memory adapter
+//! records for it, which Sync's stores and its readers
 //! both decide by.
 //!
 //! A forecast says, when a task is filed, what input it will need from a

@@ -124,16 +124,16 @@ pub const PLANNING_HORIZON: u64 = 10;
 /// Most tasks one `create_tasks` call files.
 pub const CREATE_TASKS_MAX: usize = 25;
 
-/// Most bytes of a request body, on the internal API and the MCP endpoint.
+/// Most bytes of a request body, on every route.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
-/// Closed tasks a project's board answers, most recently closed first.
+/// Closed tasks a project's board holds, most recently closed first.
 pub const BOARD_CLOSED_TASKS: usize = 50;
 
-/// Events a project's board answers: the latest ones, oldest first.
+/// Events a project's board holds: the latest ones, oldest first.
 pub const BOARD_EVENTS: usize = 50;
 
-/// Tasks of the owner queue a project's board answers, and a project's
+/// Tasks of the owner queue a project's board holds, and a project's
 /// context lists.
 pub const OWNER_QUEUE_TASKS: usize = 50;
 

@@ -1,5 +1,5 @@
-//! The rules of a project's standing decisions, which Sync's stores and a
-//! front end's in-memory adapter both decide by.
+//! The rules of a project's standing decisions, which Sync's stores and its
+//! readers both decide by.
 //!
 //! A standing decision is the owner's answer to every question of one
 //! topic in one project. Only the owner sets, edits, or revokes one, and a

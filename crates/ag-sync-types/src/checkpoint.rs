@@ -1,5 +1,5 @@
 //! The rules of a checkpoint, a task that stands for work not planned yet,
-//! which Sync's stores and a front end's in-memory adapter both decide by:
+//! which Sync's stores and its readers both decide by:
 //! how deep a task may be before it must be a checkpoint, what finishing a
 //! checkpoint needs, and which dependencies its finish adds to the tasks
 //! that waited on it.
@@ -191,7 +191,8 @@ fn chain_start(task: u64, depths: &BTreeMap<u64, u64>, graph: &OpenGraph) -> u64
 }
 
 /// Checks that a start of work may take over task `number` of kind `kind`:
-/// a checkpoint is planned through the MCP tools, never taken by `/work`.
+/// a checkpoint is planned through the MCP tools, never taken over by a start
+/// of work.
 ///
 /// # Errors
 ///

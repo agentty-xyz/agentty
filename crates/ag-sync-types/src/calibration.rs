@@ -1,6 +1,6 @@
 //! The calibration of the human-input forecasts: what happened to the tasks
-//! that closed, by the level each was forecast, which Sync's status and a
-//! front end's in-memory adapter both compute by.
+//! that closed, by the level each was forecast, which Sync's status and its
+//! readers both compute by.
 //!
 //! The actual side is the block, which `timing` already derives from the log;
 //! nothing is stored for a comparison.

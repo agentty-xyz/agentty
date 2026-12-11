@@ -1,7 +1,7 @@
-//! The rules of a project's repositories, which Sync's stores and a front
-//! end's in-memory adapter both decide by: what names a repository, which
-//! repository of a project's list a task names, and whether a change of the
-//! list is allowed and what it changes.
+//! The rules of a project's repositories, which Sync's stores and its readers
+//! both decide by: what names a repository, which repository of a project's
+//! list a task names, and whether a change of the list is allowed and what it
+//! changes.
 //!
 //! A repository is named `owner/name` as GitHub spells it, and two names are
 //! the same repository when they are equal without regard to ASCII case. A

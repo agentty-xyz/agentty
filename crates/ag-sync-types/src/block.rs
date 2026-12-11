@@ -1,6 +1,6 @@
-//! The rules of a task's block, which Sync's stores and a front end's
-//! in-memory adapter both decide by: what a request to block or unblock an
-//! open task asks, and what it changes.
+//! The rules of a task's block, which Sync's stores and its readers both decide
+//! by: what a request to block or unblock an open task asks, and what it
+//! changes.
 //!
 //! A block is a reason that an open task cannot move until something outside
 //! Sync happens, such as a person's decision. A new reason replaces the old

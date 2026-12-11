@@ -1,7 +1,6 @@
-//! The rules of a project's roadmap, which Sync's stores and a front end's
-//! in-memory adapter both build their answers by: what an open task waits
-//! on, its roadmap state, its wave, what it holds up, the longest chain, the
-//! lanes, and the cut.
+//! The rules of a project's roadmap, which Sync's stores and its readers both
+//! build their answers by: what an open task waits on, its roadmap state, its
+//! wave, what it holds up, the longest chain, the lanes, and the cut.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -304,7 +303,7 @@ pub struct RoadmapLimits {
 }
 
 impl RoadmapLimits {
-    /// The limits of the internal API's answer.
+    /// The limits of a served roadmap.
     pub const ANSWER: Self = Self {
         lanes: ROADMAP_LANES,
         open_tasks: ROADMAP_OPEN_TASKS,

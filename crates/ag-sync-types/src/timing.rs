@@ -1,6 +1,6 @@
 //! The times of a task, derived from its history alone, which Sync's status and
-//! a front end's task page and in-memory adapter all compute by: lead,
-//! waiting, cycle, and blocked time, and claim churn.
+//! its readers all compute by: lead, waiting, cycle, and blocked time, and
+//! claim churn.
 //!
 //! A task's history is the kind and time of the events that name it. Nothing
 //! is stored for a time, so a figure is exact for as long as the log is.

@@ -1,7 +1,6 @@
-//! The rules of a task's links, which Sync's stores and a front end's
-//! in-memory adapter both decide by: whether a change of a task's links is
-//! allowed and what it changes, which link is a pull request, and whether a
-//! finish's result agrees with it.
+//! The rules of a task's links, which Sync's stores and its readers both decide
+//! by: whether a change of a task's links is allowed and what it changes, which
+//! link is a pull request, and whether a finish's result agrees with it.
 //!
 //! A task keeps its links in order: by the change that added each, and
 //! inside one change by its place in the call. Adding a target the task has

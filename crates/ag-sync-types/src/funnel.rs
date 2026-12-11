@@ -1,6 +1,6 @@
 //! The onboarding funnel: how many of the projects created in a window
 //! reach each of five steps. This module decides the steps for Sync's
-//! in-memory store and a front end's alike, and holds the answer's body.
+//! store and its readers alike, and holds the answer's body.
 
 use std::collections::{BTreeSet, HashSet};
 

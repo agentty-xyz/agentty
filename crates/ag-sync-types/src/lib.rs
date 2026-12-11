@@ -1,4 +1,4 @@
-//! The values, limits, and pure rules that Sync's core and every front end
+//! The values, limits, and pure rules that Sync's stores and readers
 //! compute alike: what a task, a milestone, an event, a roadmap, and a status
 //! are as JSON, the limits their text and lists keep, the cleaning applied to
 //! untrusted text, and the rules that decide a change of dependencies, links,

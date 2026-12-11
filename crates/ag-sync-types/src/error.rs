@@ -1,5 +1,5 @@
 //! The `error` codes a refused request answers, and the body that carries one.
-//! A front end maps each refusal to one of these codes; callers match on them.
+//! A server maps each refusal to one of these codes; callers match on them.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,12 +21,12 @@ pub const ERROR_TASK_CLOSED: &str = "task_closed";
 /// `error` code of a task without a live claim (`409`).
 pub const ERROR_TASK_UNCLAIMED: &str = "task_unclaimed";
 
-/// `error` code of work another session holds (`409`); a front end may add the
+/// `error` code of work another session holds (`409`); a server may add the
 /// held task to the body.
 pub const ERROR_TASK_IN_PROGRESS: &str = "task_in_progress";
 
 /// `error` code of a task that a `required` forecast gates, because no
-/// person has recorded the input it needs (`409`); a front end may add the
+/// person has recorded the input it needs (`409`); a server may add the
 /// gated task to the body.
 pub const ERROR_HUMAN_INPUT_REQUIRED: &str = "human_input_required";
 

@@ -1,8 +1,8 @@
-//! The rules of a task's dependencies, which Sync's stores and a front end's
-//! in-memory adapter both decide by: whether a change of what a task depends
-//! on is allowed and what it changes, and whether an added dependency would
-//! close a cycle. A milestone's dependencies follow the same rules one level
-//! up, worded for milestones by [`Subject::Milestone`].
+//! The rules of a task's dependencies, which Sync's stores and its readers both
+//! decide by: whether a change of what a task depends on is allowed and what it
+//! changes, and whether an added dependency would close a cycle. A milestone's
+//! dependencies follow the same rules one level up, worded for milestones by
+//! [`Subject::Milestone`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 

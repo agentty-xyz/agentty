@@ -1,5 +1,5 @@
 //! The order a project's milestones take by their rank and dependencies,
-//! which Sync and a front end's in-memory adapter both derive: the open
+//! which Sync and its readers both derive: the open
 //! milestones each one waits on, each one's effective position, the work
 //! order of the open ones, and the task dependencies that run against them.
 //! Their changes are decided by [`crate::dependency`], worded for milestones.

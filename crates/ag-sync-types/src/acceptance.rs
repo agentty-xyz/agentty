@@ -1,6 +1,6 @@
 //! A task's or milestone's acceptance criteria: the short list of plain
 //! sentences that says what must be true for the work to count as done,
-//! which both of Sync's stores and a front end's in-memory adapter keep by
+//! which both of Sync's stores and its readers keep by
 //! the same rules.
 
 use crate::limit::{ACCEPTANCE_CRITERIA_MAX, ACCEPTANCE_CRITERION_MAX_CHARS};
