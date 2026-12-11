@@ -11,6 +11,10 @@ pub mod worker;
 pub use port::{PlanFailure, Planner, PlanningInput};
 
 #[cfg(test)]
+#[path = "planner/evaluation_test.rs"]
+mod evaluation;
+
+#[cfg(test)]
 #[path = "planner/inventory_test.rs"]
 mod inventory;
 

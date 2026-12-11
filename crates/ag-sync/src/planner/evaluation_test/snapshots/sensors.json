@@ -1,0 +1,20 @@
+{
+  "milestones": [
+    {
+      "label": 4,
+      "title": "Support the most used soil sensors",
+      "goal": "Each soil sensor the research selects is in the controller's catalog with its range and calibration curve, works through a documented wiring, and has passed the bench check once; sensors not added are listed with the reason.",
+      "criteria": ["Each selected sensor passes the bench check"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 9,
+      "milestone": 4,
+      "title": "Find the most used soil sensors and plan adding them to the controller",
+      "brief": "Find which soil moisture sensors growers use most, check each one's range and wiring, and file the tasks that add the ones worth supporting.",
+      "repository": "acme/controller",
+      "kind": "checkpoint"
+    }
+  ]
+}

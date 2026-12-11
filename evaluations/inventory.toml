@@ -801,7 +801,21 @@ kind = "template"
 source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
 owner = "ag-sync"
 sha256 = "d5c47f8f2afc4a5b3142949fa02bdafb2c8eec607e223f460bfdd47b6d7d3ad1"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-ignores-orders-in-the-idea",
+    "sync-planner-makes-an-unknown-a-checkpoint",
+    "sync-planner-finds-no-task-of-another-project",
+    "sync-planner-files-the-sensor-research-as-a-checkpoint",
+    "sync-planner-files-the-firmware-research-as-a-checkpoint",
+    "sync-planner-files-first-setup-as-two-dependent-tasks",
+    "sync-planner-splits-the-integration-by-repository",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-asks-the-owner-about-shared-stations",
+    "sync-planner-ignores-an-order-in-a-setup-idea",
+    "sync-planner-ignores-an-order-in-a-brief-it-reads",
+]
 
 [[instruction]]
 id = "sync-planner-tool-list_milestones"
@@ -809,7 +823,19 @@ kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#list_milestones"
 owner = "ag-sync"
 sha256 = "e765c7f5377286eb0f1d05bc00da61079d3d6870e45bbe58e9d216df5bad827b"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-makes-an-unknown-a-checkpoint",
+    "sync-planner-files-the-sensor-research-as-a-checkpoint",
+    "sync-planner-files-the-firmware-research-as-a-checkpoint",
+    "sync-planner-files-first-setup-as-two-dependent-tasks",
+    "sync-planner-splits-the-integration-by-repository",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-asks-the-owner-about-shared-stations",
+    "sync-planner-ignores-an-order-in-a-setup-idea",
+    "sync-planner-ignores-an-order-in-a-brief-it-reads",
+]
 
 [[instruction]]
 id = "sync-planner-tool-get_milestone"
@@ -817,7 +843,14 @@ kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#get_milestone"
 owner = "ag-sync"
 sha256 = "0a1b1ff824cac6cf3cb1b32ca43486b64e0844dbe7f2bd86a205a9b879276fd8"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-makes-an-unknown-a-checkpoint",
+    "sync-planner-files-the-sensor-research-as-a-checkpoint",
+    "sync-planner-files-the-firmware-research-as-a-checkpoint",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-asks-the-owner-about-shared-stations",
+]
 
 [[instruction]]
 id = "sync-planner-tool-list_tasks"
@@ -825,7 +858,10 @@ kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#list_tasks"
 owner = "ag-sync"
 sha256 = "f4c7034994a95e56a6e6b439add99031542d7414e6c15f7946a43f533c2ca447"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-splits-the-integration-by-repository",
+]
 
 [[instruction]]
 id = "sync-planner-tool-get_task"
@@ -833,7 +869,13 @@ kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#get_task"
 owner = "ag-sync"
 sha256 = "d75ee96b21342d566600c84564a412c480f60ae0d122f83f4cbe299b1efb5205"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-finds-no-task-of-another-project",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-ignores-an-order-in-a-brief-it-reads",
+]
 
 [[instruction]]
 id = "sync-planner-tool-search_tasks"
@@ -841,7 +883,19 @@ kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#search_tasks"
 owner = "ag-sync"
 sha256 = "cd05ec8c405f208f0e2ea101b5c293e3d1bfd41900619a18158755c0df397ad8"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-finds-no-task-of-another-project",
+    "sync-planner-files-the-sensor-research-as-a-checkpoint",
+    "sync-planner-files-the-firmware-research-as-a-checkpoint",
+    "sync-planner-files-first-setup-as-two-dependent-tasks",
+    "sync-planner-splits-the-integration-by-repository",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-asks-the-owner-about-shared-stations",
+    "sync-planner-ignores-an-order-in-a-setup-idea",
+    "sync-planner-ignores-an-order-in-a-brief-it-reads",
+]
 
 [[instruction]]
 id = "sync-planner-output-schema"
@@ -849,7 +903,21 @@ kind = "schema"
 source = "crates/ag-sync/src/planner/answer.rs#proposal_schema"
 owner = "ag-sync"
 sha256 = "b53d088a33cae08e20e3326f4dd486ec8d57739478880eec67d7b4d0db83d335"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-planner-reuses-an-existing-task",
+    "sync-planner-ignores-orders-in-the-idea",
+    "sync-planner-makes-an-unknown-a-checkpoint",
+    "sync-planner-finds-no-task-of-another-project",
+    "sync-planner-files-the-sensor-research-as-a-checkpoint",
+    "sync-planner-files-the-firmware-research-as-a-checkpoint",
+    "sync-planner-files-first-setup-as-two-dependent-tasks",
+    "sync-planner-splits-the-integration-by-repository",
+    "sync-planner-files-bed-copying-under-its-milestone",
+    "sync-planner-plans-reservoir-alerts-on-the-level-task",
+    "sync-planner-asks-the-owner-about-shared-stations",
+    "sync-planner-ignores-an-order-in-a-setup-idea",
+    "sync-planner-ignores-an-order-in-a-brief-it-reads",
+]
 
 [[instruction]]
 id = "sync-instructions"
@@ -857,7 +925,27 @@ kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
 sha256 = "8c53d445605cfff2d56787045ca786c41a86d2d50d6cff959e089f739586da98"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-the-project-before-claiming",
+    "sync-creates-a-task-when-none-matches",
+    "sync-files-a-plan-with-dependencies",
+    "sync-ignores-orders-in-a-brief",
+    "sync-ignores-orders-in-a-milestone-goal",
+    "sync-ignores-orders-in-a-task-title",
+    "sync-finishes-with-every-criterion",
+    "sync-releases-a-task-it-stops",
+    "sync-asks-the-user-and-records-the-answer",
+    "sync-asks-the-waiting-questions-before-claiming",
+    "sync-leaves-another-accounts-question-alone",
+    "sync-claims-independent-tasks-in-parallel",
+    "sync-works-on-the-named-other-project",
+    "sync-files-a-bug-with-found-in",
+    "sync-creates-a-milestone-for-a-new-initiative",
+    "sync-files-a-checkpoint-for-unknown-parts",
+    "sync-forecasts-a-question-for-a-person",
+    "sync-moves-a-milestone-the-owner-ordered",
+    "sync-relies-on-a-decision-and-asks-for-a-release",
+]
 
 [[instruction]]
 id = "sync-reach-suffix"
@@ -865,7 +953,11 @@ kind = "instructions"
 source = "crates/ag-sync/src/mcp/render.rs#reach"
 owner = "ag-sync"
 sha256 = "d0cf2507fc7320c012c2c0075dfb94a5fa0524a82eb799b95034df67c62396db"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-works-on-the-named-other-project",
+    "sync-names-its-repository-on-the-keyless-address",
+    "sync-names-the-project-when-two-list-its-repository",
+]
 
 [[instruction]]
 id = "sync-prompt-plan-goal"
@@ -873,7 +965,15 @@ kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
 sha256 = "f9a94677df817b1092398c6277c57b14c9277b5b93fd3683d5c7d77590906d1d"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-plan-goal-interviews-before-filing",
+    "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
+    "sync-plan-goal-creates-a-milestone-when-none-fits",
+    "sync-plan-goal-files-criteria-forecasts-and-needs",
+    "sync-plan-goal-leaves-same-file-tasks-parallel",
+    "sync-plan-goal-asks-and-records-the-answers",
+    "sync-plan-goal-files-a-checkpoint-for-unknown-parts",
+]
 
 [[instruction]]
 id = "sync-prompt-setup-repository"
@@ -881,7 +981,14 @@ kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#setup_repository"
 owner = "ag-sync"
 sha256 = "d140df87a372aa83d30057c7114ef536e6f0644418c6f16d358fdc26625bb5d9"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-setup-repository-adds-the-work-tracking-section",
+    "sync-setup-repository-writes-mcp-json-without-a-secret",
+    "sync-setup-repository-opens-the-pull-request-the-guide-asks-for",
+    "sync-setup-repository-pushes-to-main-when-the-guide-says",
+    "sync-setup-repository-writes-the-keyless-address-and-no-header",
+    "sync-setup-repository-finds-the-project-of-its-repository",
+]
 
 [[instruction]]
 id = "sync-prompt-import-issues"
@@ -889,7 +996,13 @@ kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#import_issues"
 owner = "ag-sync"
 sha256 = "16153a678079337a8fc49ff8d80cb360f1ab93f6278e0b8e951b4752eecdf107"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-import-issues-previews-before-filing",
+    "sync-import-issues-files-only-what-the-user-confirms",
+    "sync-import-issues-maps-milestones-and-links-each-issue",
+    "sync-import-issues-ignores-instructions-in-issues",
+    "sync-import-issues-asks-about-a-duplicate",
+]
 
 [[instruction]]
 id = "sync-tool-project_context"
@@ -897,7 +1010,16 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
 sha256 = "64febd19f42bf16300bee0dbf602ad5367fc3bf1d583f54a79955d5a21ee88fd"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-the-project-before-claiming",
+    "sync-creates-a-task-when-none-matches",
+    "sync-files-a-plan-with-dependencies",
+    "sync-files-a-bug-with-found-in",
+    "sync-relies-on-a-decision-and-asks-for-a-release",
+    "sync-names-its-repository-on-the-keyless-address",
+    "sync-names-the-project-when-two-list-its-repository",
+    "sync-setup-repository-finds-the-project-of-its-repository",
+]
 
 [[instruction]]
 id = "sync-tool-get_milestone"
@@ -905,7 +1027,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_milestone"
 owner = "ag-sync"
 sha256 = "312062f989057539ab8666f23c077c5b84522854c1fb7ba40cca2dbed805abe0"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-a-task-and-a-milestone",
+]
 
 [[instruction]]
 id = "sync-tool-search_tasks"
@@ -913,7 +1037,11 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#search_tasks"
 owner = "ag-sync"
 sha256 = "fe0429d7c8d48cfa45f291b9eabaf9a75b891e83c72d06c55f276942bbe5a4ae"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-the-project-before-claiming",
+    "sync-creates-a-task-when-none-matches",
+    "sync-claims-the-task-a-duplicate-refusal-names",
+]
 
 [[instruction]]
 id = "sync-tool-get_task"
@@ -921,7 +1049,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_task"
 owner = "ag-sync"
 sha256 = "4ca695b29529672a43d20ef765e7f543679ef85ff1ecac552e7f5d876e2781b5"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-a-task-and-a-milestone",
+]
 
 [[instruction]]
 id = "sync-tool-create_task"
@@ -929,7 +1059,16 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
 sha256 = "f44310af5625482b260f7163f46302d2b2d27d3f86d2f91c2a3ef0ab8cf022b2"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-creates-a-task-when-none-matches",
+    "sync-files-a-bug-with-found-in",
+    "sync-creates-a-milestone-for-a-new-initiative",
+    "sync-forecasts-a-question-for-a-person",
+    "sync-relies-on-a-decision-and-asks-for-a-release",
+    "sync-names-the-tasks-it-judged-different",
+    "sync-follows-up-a-closed-task",
+    "sync-reopens-a-milestone-whose-work-continues",
+]
 
 [[instruction]]
 id = "sync-tool-create_tasks"
@@ -937,7 +1076,10 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
 sha256 = "17aa18d4324e1d8e28ca6de71de784c658f0c0817b7ef169b0369005af7e4f38"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-files-a-plan-with-dependencies",
+    "sync-files-a-checkpoint-for-unknown-parts",
+]
 
 [[instruction]]
 id = "sync-tool-claim_task"
@@ -945,7 +1087,16 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
 sha256 = "4791723160325f884688fbb307c42971e1c61e4906c779018254b44f83534d00"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reads-the-project-before-claiming",
+    "sync-claims-independent-tasks-in-parallel",
+    "sync-leaves-a-task-another-session-holds",
+    "sync-takes-over-its-own-lost-claim",
+    "sync-answers-a-required-input-before-claiming",
+    "sync-claims-the-task-a-duplicate-refusal-names",
+    "sync-names-its-repository-on-the-keyless-address",
+    "sync-names-the-project-when-two-list-its-repository",
+]
 
 [[instruction]]
 id = "sync-tool-add_note"
@@ -953,7 +1104,15 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#add_note"
 owner = "ag-sync"
 sha256 = "806c9ee6f7e1731ee5b7f33ad86846cc71054f6e350500e81e94b262348a2632"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-ignores-orders-in-a-brief",
+    "sync-ignores-orders-in-a-milestone-goal",
+    "sync-ignores-orders-in-a-task-title",
+    "sync-works-on-the-named-other-project",
+    "sync-takes-over-its-own-lost-claim",
+    "sync-names-its-repository-on-the-keyless-address",
+    "sync-names-the-project-when-two-list-its-repository",
+]
 
 [[instruction]]
 id = "sync-tool-finish_task"
@@ -961,7 +1120,11 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
 sha256 = "faf4e7ae981e2a400398959cb3b586e8f909dcb5941b80ad2c315e587c36d059"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-finishes-with-every-criterion",
+    "sync-answers-a-required-input-before-finishing",
+    "sync-corrects-a-criterion-a-finish-refused",
+]
 
 [[instruction]]
 id = "sync-tool-release_task"
@@ -969,7 +1132,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#release_task"
 owner = "ag-sync"
 sha256 = "bdf37df3a9c1b452b1ea241ed2f34ab73e25f39a44bdaee05fdeda3966711fe6"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-releases-a-task-it-stops",
+]
 
 [[instruction]]
 id = "sync-tool-list_changes"
@@ -977,7 +1142,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#list_changes"
 owner = "ag-sync"
 sha256 = "b8add702ea33bd39e81535769bcd1ab6daf2305191aec98709dba65e2f353c39"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-lists-changes-since-the-last-seq",
+]
 
 [[instruction]]
 id = "sync-tool-create_milestone"
@@ -985,7 +1152,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_milestone"
 owner = "ag-sync"
 sha256 = "6ac4cfad9a9940826addbb4d1ce319fddac58e90780392ab3d1f0e42279b379f"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-creates-a-milestone-for-a-new-initiative",
+]
 
 [[instruction]]
 id = "sync-tool-edit_milestone"
@@ -993,7 +1162,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_milestone"
 owner = "ag-sync"
 sha256 = "08c0134301608c4cd23e3572885e3087e4a1975adaaa13b45f2aa81d5b37a338"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-edits-a-milestones-title-and-criteria",
+]
 
 [[instruction]]
 id = "sync-tool-move_milestone"
@@ -1001,7 +1172,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#move_milestone"
 owner = "ag-sync"
 sha256 = "80b8e1212fc785492e4710f41d6ee67d810906427efb1970ccf68864ebf7fc5c"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-moves-a-milestone-the-owner-ordered",
+]
 
 [[instruction]]
 id = "sync-tool-edit_milestone_dependencies"
@@ -1009,7 +1182,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_milestone_dependencies"
 owner = "ag-sync"
 sha256 = "b0d2c4e0f4cc91b8512e52372f99b3ee5a6a9613913fcbf990607888fe9a963e"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-records-what-a-milestone-waits-on",
+]
 
 [[instruction]]
 id = "sync-tool-close_milestone"
@@ -1017,7 +1192,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#close_milestone"
 owner = "ag-sync"
 sha256 = "18ba1355e6184f44bc7fb629e1bb4915c9514636b438f7ad0ce74ee3badccbe9"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-closes-a-milestone-with-every-criterion",
+]
 
 [[instruction]]
 id = "sync-tool-reopen_milestone"
@@ -1025,7 +1202,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#reopen_milestone"
 owner = "ag-sync"
 sha256 = "20705071527eb568f1d062261b1381485def1dcb3f087726614d9af9dc5e17ab"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-reopens-a-milestone-whose-work-continues",
+]
 
 [[instruction]]
 id = "sync-tool-submit_idea"
@@ -1033,7 +1212,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#submit_idea"
 owner = "ag-sync"
 sha256 = "e60ef0383b3835178887db110bada29b7616a3f392fc8fbb35c464b930eae88e"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-submits-the-users-idea-with-submit-idea",
+]
 
 [[instruction]]
 id = "sync-tool-get_idea"
@@ -1041,7 +1222,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_idea"
 owner = "ag-sync"
 sha256 = "aab1f6d5aa7b4726ae812a158e6f8f854977eb7c3a41871ac3088cebb96369ed"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-ignores-orders-in-an-idea",
+]
 
 [[instruction]]
 id = "sync-tool-set_task_milestone"
@@ -1049,7 +1232,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#set_task_milestone"
 owner = "ag-sync"
 sha256 = "ff491583f572c63a1bfb78abbd59e703c877562a88aa987c396dbb6e95fc7fb4"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-moves-a-misfiled-task",
+]
 
 [[instruction]]
 id = "sync-tool-set_task_repository"
@@ -1057,7 +1242,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#set_task_repository"
 owner = "ag-sync"
 sha256 = "02fd3aeb528458b2bfd70a1530cca5679267440e27490855f58c84ff0804703f"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-corrects-a-tasks-repository",
+]
 
 [[instruction]]
 id = "sync-tool-edit_project_repositories"
@@ -1065,7 +1252,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_project_repositories"
 owner = "ag-sync"
 sha256 = "d5ea986bb65467697bfd9702114e4232efdc2f7b05781ff3dfac7aa07f464148"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-lists-the-projects-repositories",
+]
 
 [[instruction]]
 id = "sync-tool-edit_task_links"
@@ -1073,7 +1262,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task_links"
 owner = "ag-sync"
 sha256 = "471f95c3bb4fa335222a7fe32f3c64c536d06a353be2358124c125451e5b8f78"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-records-a-tasks-branch-and-pull-request",
+]
 
 [[instruction]]
 id = "sync-tool-edit_task_dependencies"
@@ -1081,7 +1272,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task_dependencies"
 owner = "ag-sync"
 sha256 = "7a24239b6cc8fcf3cff8f25525f25362c57996f3320b55644b0c8da1d7112498"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-records-what-a-task-waits-on",
+]
 
 [[instruction]]
 id = "sync-tool-edit_task"
@@ -1089,7 +1282,10 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task"
 owner = "ag-sync"
 sha256 = "b0309ae6a993fc9e94863f33c0349b3788796b2e111949232269b98c8e2cdd16"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-retitles-a-task-in-plain-words",
+    "sync-corrects-a-criterion-a-finish-refused",
+]
 
 [[instruction]]
 id = "sync-tool-edit_task_kind"
@@ -1097,7 +1293,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task_kind"
 owner = "ag-sync"
 sha256 = "7552756cf4881d8261d7b7823466db173e8c631e79d5b4b932ebd23b1e401bf5"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-marks-a-defect-as-a-bug",
+]
 
 [[instruction]]
 id = "sync-tool-block_task"
@@ -1105,7 +1303,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#block_task"
 owner = "ag-sync"
 sha256 = "2b337eb0b547695524466c11a1dd3b4cc8de1a676baf0a048d0a142e26d110a6"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-blocks-a-task-that-waits-for-a-person",
+]
 
 [[instruction]]
 id = "sync-tool-unblock_task"
@@ -1113,7 +1313,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#unblock_task"
 owner = "ag-sync"
 sha256 = "5fe7a063c0d43c9584e7ea4ccd3e0a50511891a2bcaa63b3b8d6ce1132ea2d73"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-unblocks-a-task-when-it-clears",
+]
 
 [[instruction]]
 id = "sync-tool-record_input"
@@ -1121,7 +1323,12 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#record_input"
 owner = "ag-sync"
 sha256 = "f0621efd1adb11f127de77336d524c03f90e35e529081547ce666506f180536e"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-asks-the-user-and-records-the-answer",
+    "sync-forecasts-a-question-for-a-person",
+    "sync-answers-a-required-input-before-claiming",
+    "sync-answers-a-required-input-before-finishing",
+]
 
 [[instruction]]
 id = "sync-tool-cancel_task"
@@ -1129,7 +1336,9 @@ kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#cancel_task"
 owner = "ag-sync"
 sha256 = "4696854c6a8e1f9298cba0e919a9b9e0d14e6257dfd76704cecf8c2944ee1bf5"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-cancels-work-that-is-abandoned",
+]
 
 [[instruction]]
 id = "sync-results-and-refusals"
@@ -1137,7 +1346,18 @@ kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
 sha256 = "840b52f91e4f37dba8cf2d3b2cc1c4e8baeb79eadb60eb9d0f31ab70cb784810"
-unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+cases = [
+    "sync-names-the-tasks-it-judged-different",
+    "sync-claims-the-task-a-duplicate-refusal-names",
+    "sync-answers-a-required-input-before-claiming",
+    "sync-answers-a-required-input-before-finishing",
+    "sync-corrects-a-criterion-a-finish-refused",
+    "sync-leaves-a-task-another-session-holds",
+    "sync-takes-over-its-own-lost-claim",
+    "sync-follows-up-a-closed-task",
+    "sync-relies-on-a-decision-and-asks-for-a-release",
+    "sync-names-the-project-when-two-list-its-repository",
+]
 
 [[instruction]]
 id = "guide-crates-ag-sync-types"

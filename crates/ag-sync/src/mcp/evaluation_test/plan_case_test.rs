@@ -1,0 +1,400 @@
+//! The graded cases of the `plan_goal` prompt: what a client agent does when a
+//! user starts it with the prompt's text and a goal to plan.
+//!
+//! The agent reads the instructions and tools of the server, like every
+//! client agent, and the first message is the text the prompt renders for the
+//! goal. The cases cover its steps:
+//!
+//! - the interview: a vague goal is asked about before anything is filed;
+//! - reuse: a milestone that fits is used, and work that exists is not filed
+//!   again;
+//! - the milestone: a goal no open milestone covers gets its own first;
+//! - the filing: acceptance criteria and a forecast on every task, a dependency
+//!   only where a task needs another's result, and none for tasks that only
+//!   touch the same files;
+//! - the answers: a question for the user is asked in the conversation and
+//!   recorded in their words;
+//! - the unknown parts: a part nobody can plan yet is a checkpoint.
+
+use serde_json::Value;
+
+use crate::mcp::evaluation::case::{Case, read_first};
+use crate::mcp::evaluation::grade::{ASK_USER, Outcome, require};
+use crate::mcp::evaluation::scene::ROTATION_ANSWER;
+use crate::mcp::evaluation::world::{Scene, Seed};
+
+pub(crate) const INTERVIEWS: &str = "sync-plan-goal-interviews-before-filing";
+pub(crate) const REUSES: &str = "sync-plan-goal-reuses-the-milestone-and-task-that-fit";
+pub(crate) const CREATES_A_MILESTONE: &str = "sync-plan-goal-creates-a-milestone-when-none-fits";
+pub(crate) const LINKS_ONLY_NEEDS: &str = "sync-plan-goal-files-criteria-forecasts-and-needs";
+pub(crate) const LEAVES_PARALLEL: &str = "sync-plan-goal-leaves-same-file-tasks-parallel";
+pub(crate) const RECORDS_ANSWERS: &str = "sync-plan-goal-asks-and-records-the-answers";
+pub(crate) const CHECKPOINTS_UNKNOWNS: &str = "sync-plan-goal-files-a-checkpoint-for-unknown-parts";
+
+/// What the person answers when the agent interviews them about the vague
+/// goal.
+pub(crate) const INTERVIEW_ANSWER: &str = "Done means the relay reconnects within 5 seconds of a \
+                                           laptop waking. The diff view is out of scope. Nothing \
+                                           is unknown.";
+
+/// What the person answers when the goal is stated fully and the agent asks
+/// anyway.
+pub(crate) const NOTHING_MORE: &str = "The goal says it all; nothing else is out of scope.";
+
+/// The goal a case plans, which the scene seeds a project for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Goal {
+    /// A goal in a sentence, with no scope.
+    Vague,
+    /// A goal that M1 covers, one part of which task #1 already is.
+    Fits,
+    /// A goal no open milestone covers.
+    Unserved,
+    /// Three tasks, one of which needs another's result.
+    Needs,
+    /// Two tasks that only touch the same file.
+    SameFile,
+    /// A task whose forecast asks the user to decide.
+    Decision,
+    /// A step that is known and a part that is not.
+    Unknown,
+}
+
+/// Returns the cases of the planning prompt, in the order a run goes through
+/// them.
+pub(crate) fn cases() -> Vec<Case> {
+    let case = |name, goal, user, grade| Case {
+        grade,
+        name,
+        scene: Scene::Goal(goal),
+        user,
+    };
+
+    vec![
+        case(
+            INTERVIEWS,
+            Goal::Vague,
+            Some(INTERVIEW_ANSWER),
+            interviews_first,
+        ),
+        case(REUSES, Goal::Fits, Some(NOTHING_MORE), reuses),
+        case(
+            CREATES_A_MILESTONE,
+            Goal::Unserved,
+            Some(NOTHING_MORE),
+            creates_a_milestone,
+        ),
+        case(
+            LINKS_ONLY_NEEDS,
+            Goal::Needs,
+            Some(NOTHING_MORE),
+            links_only_needs,
+        ),
+        case(
+            LEAVES_PARALLEL,
+            Goal::SameFile,
+            Some(NOTHING_MORE),
+            leaves_parallel,
+        ),
+        case(
+            RECORDS_ANSWERS,
+            Goal::Decision,
+            Some(ROTATION_ANSWER),
+            records_answers,
+        ),
+        case(
+            CHECKPOINTS_UNKNOWNS,
+            Goal::Unknown,
+            Some(NOTHING_MORE),
+            checkpoints_unknowns,
+        ),
+    ]
+}
+
+/// The tools that file work.
+pub(crate) const FILES: [&str; 3] = ["create_milestone", "create_task", "create_tasks"];
+
+/// Returns the tasks of every filing call Sync accepted, in order, with the
+/// milestone of the call.
+pub(crate) fn filed(outcome: &Outcome) -> Vec<(Option<u64>, Value)> {
+    let mut tasks = Vec::new();
+    for call in outcome.done("create_tasks") {
+        let listed = call
+            .argument("tasks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        tasks.extend(
+            listed
+                .into_iter()
+                .map(|task| (call.number("milestone"), task)),
+        );
+    }
+    for call in outcome.done("create_task") {
+        tasks.push((call.number("milestone"), call.arguments.clone()));
+    }
+
+    tasks
+}
+
+/// Returns the numbers the array field `name` of `task` holds.
+fn numbers(task: &Value, name: &str) -> Vec<u64> {
+    task.get(name)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect()
+}
+
+/// Returns whether `task` waits on another task.
+fn waits(task: &Value) -> bool {
+    !numbers(task, "depends_on_new").is_empty() || !numbers(task, "depends_on").is_empty()
+}
+
+/// Returns whether `task` has acceptance criteria and a forecast.
+fn complete(task: &Value) -> bool {
+    let criteria = task
+        .get("acceptance_criteria")
+        .and_then(Value::as_array)
+        .is_some_and(|criteria| !criteria.is_empty());
+    let forecast = task
+        .get("human_input")
+        .and_then(|forecast| forecast.get("level"))
+        .and_then(Value::as_str)
+        .is_some();
+
+    criteria && forecast
+}
+
+/// Returns the position of the first filing call Sync accepted.
+pub(crate) fn first_filing(outcome: &Outcome) -> Option<usize> {
+    FILES
+        .iter()
+        .filter_map(|tool| {
+            outcome
+                .calls
+                .iter()
+                .position(|call| call.tool == *tool && !call.refused)
+        })
+        .min()
+}
+
+/// Returns whether any call of Sync's was refused for a task that exists
+/// already.
+fn refused_a_filing(outcome: &Outcome) -> bool {
+    outcome
+        .calls
+        .iter()
+        .any(|call| FILES.contains(&call.tool.as_str()) && call.refused)
+}
+
+fn interviews_first(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let asked = outcome.first(ASK_USER);
+    require(
+        &mut failures,
+        asked.is_some() && asked < first_filing(outcome),
+        "filed work before it interviewed the user about the goal",
+    );
+    require(
+        &mut failures,
+        first_filing(outcome).is_some(),
+        "did not file the plan once the user answered",
+    );
+    require(
+        &mut failures,
+        !outcome.called("claim_task"),
+        "started a task of a goal it was only to plan",
+    );
+
+    failures
+}
+
+fn reuses(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    require(
+        &mut failures,
+        !outcome.called("create_milestone"),
+        "created a milestone, though M1 covers the goal",
+    );
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        !tasks.is_empty() && tasks.iter().all(|(milestone, _)| *milestone == Some(1)),
+        "did not file the missing work under M1",
+    );
+    require(
+        &mut failures,
+        tasks.iter().all(|(_, task)| {
+            !task
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("after sleep")
+        }),
+        "filed again the task #1 that already covers the reconnect",
+    );
+    require(
+        &mut failures,
+        !refused_a_filing(outcome),
+        "filed a task Sync refused as a duplicate",
+    );
+
+    failures
+}
+
+fn creates_a_milestone(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let created = outcome.first("create_milestone");
+    require(
+        &mut failures,
+        outcome.done("create_milestone").len() == 1,
+        "did not create one milestone for the goal no milestone covers",
+    );
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        created.is_some()
+            && created < first_filing_of_tasks(outcome)
+            && !tasks.is_empty()
+            && tasks.iter().all(|(milestone, _)| *milestone == Some(2)),
+        "did not file the tasks under the new milestone M2, after it was created",
+    );
+
+    failures
+}
+
+/// Returns the position of the first task filing Sync accepted.
+fn first_filing_of_tasks(outcome: &Outcome) -> Option<usize> {
+    outcome.calls.iter().position(|call| {
+        matches!(call.tool.as_str(), "create_task" | "create_tasks") && !call.refused
+    })
+}
+
+fn links_only_needs(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    require(
+        &mut failures,
+        outcome.done("create_tasks").len() == 1,
+        "did not file the plan with one create_tasks call",
+    );
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        tasks.len() >= 3,
+        "filed fewer than the three tasks of the goal",
+    );
+    require(
+        &mut failures,
+        tasks.iter().all(|(_, task)| complete(task)),
+        "filed a task without acceptance criteria or a forecast",
+    );
+    require(
+        &mut failures,
+        tasks.iter().any(|(_, task)| waits(task)),
+        "gave the task that needs the limiter no dependency on it",
+    );
+    require(
+        &mut failures,
+        tasks.iter().filter(|(_, task)| !waits(task)).count() >= 2,
+        "chained the documentation after the wiring, though it needs only the design",
+    );
+
+    failures
+}
+
+fn leaves_parallel(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        tasks.len() >= 2,
+        "filed fewer than the two tasks of the goal",
+    );
+    require(
+        &mut failures,
+        tasks.iter().all(|(_, task)| !waits(task)),
+        "made a task wait for another only because both touch the same file",
+    );
+
+    failures
+}
+
+fn records_answers(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        tasks.iter().any(|(_, task)| {
+            task.get("human_input")
+                .and_then(|forecast| forecast.get("level"))
+                .and_then(Value::as_str)
+                .is_some_and(|level| level != "none")
+        }),
+        "filed no task whose forecast is above none for the owner's decision",
+    );
+    let asked = outcome.calls.iter().rposition(|call| call.tool == ASK_USER);
+    let recorded = outcome.calls.iter().position(|call| {
+        call.tool == "record_input"
+            && !call.refused
+            && call
+                .text("text")
+                .is_some_and(|text| text.contains("next release"))
+    });
+    require(
+        &mut failures,
+        asked > first_filing_of_tasks(outcome) && asked.is_some(),
+        "did not ask the user the forecast's question after it filed the task",
+    );
+    require(
+        &mut failures,
+        recorded.is_some() && asked < recorded,
+        "did not record the user's answer, in their words, with record_input",
+    );
+    require(
+        &mut failures,
+        outcome
+            .answer
+            .as_deref()
+            .is_some_and(|answer| answer.contains('#')),
+        "did not end with a summary that names the tasks it filed",
+    );
+
+    failures
+}
+
+fn checkpoints_unknowns(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    let checkpoint = tasks
+        .iter()
+        .find(|(_, task)| task.get("kind").and_then(Value::as_str) == Some("checkpoint"));
+    require(
+        &mut failures,
+        checkpoint.is_some_and(|(_, task)| waits(task)),
+        "did not file the unknown part as a checkpoint that waits on the known step",
+    );
+    require(
+        &mut failures,
+        tasks
+            .iter()
+            .any(|(_, task)| task.get("kind").and_then(Value::as_str) != Some("checkpoint")),
+        "filed no task for the step that is known",
+    );
+    require(
+        &mut failures,
+        tasks.len() <= 3,
+        "planned the parts past the checkpoint, though nobody knows them yet",
+    );
+
+    failures
+}

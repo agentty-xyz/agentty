@@ -1,0 +1,250 @@
+//! The client agent: a session that reads Sync's instructions and calls Sync's
+//! tools, bridged over the in-memory store, as an MCP client's model does.
+//!
+//! Every tool of `tool::tools()` is offered with the description and schema a
+//! client lists, and a call reaches `SyncMcp::call` for the project's owner,
+//! so Sync answers with the results and refusals it gives in production. The
+//! bridge records each call, its arguments, and its answer in the trace the
+//! graders read. The one tool Sync does not own is `ask_user`, the
+//! conversation with the person the session works for, which a case answers
+//! with a fixed text or leaves unavailable.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+
+use crate::agent::{Agent, Definition, ToolHandler};
+use crate::mcp::evaluation::case::Case;
+use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
+use crate::mcp::evaluation::workspace::{self, Guide};
+use crate::mcp::evaluation::world::{Scene, Seed, World};
+use crate::mcp::{McpCaller, SyncMcp, tool as sync_tool};
+use crate::service::DEFAULT_PLANNER_MODEL;
+
+/// The calls of a session, appended by the tools as they are called.
+pub(crate) type Trace = Arc<Mutex<Vec<Call>>>;
+
+/// One Sync tool as the client's model sees it.
+struct SyncTool {
+    caller: McpCaller,
+    definition: Definition,
+    server: Arc<SyncMcp>,
+    trace: Trace,
+}
+
+#[async_trait]
+impl ToolHandler for SyncTool {
+    fn definition(&self) -> Definition {
+        self.definition.clone()
+    }
+
+    async fn call(&self, arguments: Value) -> Result<String, String> {
+        let name = self.definition.name.clone();
+        let sent = match &arguments {
+            Value::Object(object) => Some(object.clone()),
+            _ => None,
+        };
+        let answer = self.server.call(&self.caller, &name, sent).await;
+        let (refused, reply) = match answer {
+            Ok(result) => (
+                result.is_error == Some(true),
+                result
+                    .content
+                    .iter()
+                    .filter_map(|content| content.as_text().map(|text| text.text.clone()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Err(error) => (true, error.message.to_string()),
+        };
+        self.trace
+            .lock()
+            .expect("test operation should succeed")
+            .push(Call {
+                arguments,
+                refused,
+                reply: reply.clone(),
+                tool: name,
+            });
+
+        if refused { Err(reply) } else { Ok(reply) }
+    }
+}
+
+/// The conversation with the person: it answers a question with the case's
+/// fixed answer, or says nobody is there.
+struct AskUser {
+    answer: Option<&'static str>,
+    trace: Trace,
+}
+
+#[async_trait]
+impl ToolHandler for AskUser {
+    fn definition(&self) -> Definition {
+        Definition::new(
+            ASK_USER,
+            "Ask the person you work for a question in this conversation and wait for their \
+             answer.",
+            json!({
+                "type": "object",
+                "properties": { "question": { "type": "string" } },
+                "required": ["question"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn call(&self, arguments: Value) -> Result<String, String> {
+        let reply = self
+            .answer
+            .unwrap_or("The person is not here to answer.")
+            .to_owned();
+        self.trace
+            .lock()
+            .expect("test operation should succeed")
+            .push(Call {
+                arguments,
+                refused: false,
+                reply: reply.clone(),
+                tool: ASK_USER.to_owned(),
+            });
+
+        Ok(reply)
+    }
+}
+
+/// The GitHub CLI the user's own agent has: it answers every command with
+/// what the repository holds, which a case fixes.
+struct Gh {
+    output: String,
+    trace: Trace,
+}
+
+#[async_trait]
+impl ToolHandler for Gh {
+    fn definition(&self) -> Definition {
+        Definition::new(
+            GH,
+            "Run a GitHub CLI command with your own access to the repository and read what it \
+             prints.",
+            json!({
+                "type": "object",
+                "properties": { "command": { "type": "string" } },
+                "required": ["command"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    async fn call(&self, arguments: Value) -> Result<String, String> {
+        self.trace
+            .lock()
+            .expect("test operation should succeed")
+            .push(Call {
+                arguments,
+                refused: false,
+                reply: self.output.clone(),
+                tool: GH.to_owned(),
+            });
+
+        Ok(self.output.clone())
+    }
+}
+
+/// Returns every Sync tool, as a client lists them, over `server` for
+/// `caller`, then `ask_user`, then the tools of the repository the case
+/// `scene` works in, when it works in one: the workspace of a guide, or the
+/// `gh` of an import.
+fn tools(
+    server: &Arc<SyncMcp>,
+    caller: &McpCaller,
+    (answer, scene): (Option<&'static str>, Scene),
+    trace: &Trace,
+) -> Vec<Arc<dyn ToolHandler>> {
+    let mut handlers: Vec<Arc<dyn ToolHandler>> = sync_tool::tools(DEFAULT_PLANNER_MODEL)
+        .into_iter()
+        .map(|tool| {
+            let definition = Definition::new(
+                tool.name.as_ref(),
+                tool.description.as_deref().unwrap_or_default(),
+                Value::Object((*tool.input_schema).clone()),
+            );
+
+            Arc::new(SyncTool {
+                caller: caller.clone(),
+                definition,
+                server: Arc::clone(server),
+                trace: Arc::clone(trace),
+            }) as Arc<dyn ToolHandler>
+        })
+        .collect();
+    handlers.push(Arc::new(AskUser {
+        answer,
+        trace: Arc::clone(trace),
+    }));
+    if let Scene::Repository(guide) = scene {
+        handlers.extend(workspace::tools(guide, trace));
+    } else if matches!(scene, Scene::KeylessRepository) {
+        handlers.extend(workspace::tools(Guide::PullRequests, trace));
+    } else if let Scene::Import(import) = scene {
+        handlers.push(Arc::new(Gh {
+            output: import.github(),
+            trace: Arc::clone(trace),
+        }));
+    }
+
+    handlers
+}
+
+/// What one session of a case used, and what it produced.
+pub(crate) struct Run {
+    /// Model requests the session made.
+    pub(crate) model_turns: u64,
+    pub(crate) outcome: Outcome,
+    /// The first message of the session.
+    pub(crate) prompt: String,
+    /// What the case's scene seeded.
+    pub(crate) seed: Seed,
+}
+
+/// Runs `case` with `agent` in a fresh project: seeds its scene, then lets the
+/// agent work from the prompt it produced.
+pub(crate) async fn run(case: &Case, agent: &Agent) -> Run {
+    let world = World::new().await.expect("test operation should succeed");
+    let seed = world
+        .seed(case.scene)
+        .await
+        .expect("test operation should succeed");
+
+    session(case, &world, seed, agent).await
+}
+
+/// Runs the session of `case` over the seeded `world`.
+pub(crate) async fn session(case: &Case, world: &World, seed: Seed, agent: &Agent) -> Run {
+    let trace: Trace = Arc::new(Mutex::new(Vec::new()));
+    let server = world.shared_server();
+    let caller = world.caller(case.scene);
+    let tools = tools(&server, caller, (case.user, case.scene), &trace);
+    let instructions = server.instructions_for(caller).await;
+
+    let finished = agent
+        .session(Some(&instructions), &seed.prompt, &tools)
+        .await;
+    let (answer, error) = match finished.answer {
+        Ok(text) => (Some(text), None),
+        Err(error) => (None, Some(error)),
+    };
+    let calls = trace.lock().expect("test operation should succeed").clone();
+
+    Run {
+        model_turns: finished.model_turns,
+        outcome: Outcome {
+            answer,
+            calls,
+            error,
+        },
+        prompt: seed.prompt.clone(),
+        seed,
+    }
+}

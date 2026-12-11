@@ -32,9 +32,10 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-ag-evaluation.workspace = true
+ag-evaluation = { workspace = true, features = ["scripted-model"] }
 ag-router = { workspace = true, features = ["test-utils"] }
 futures-util = { workspace = true, features = ["async-await-macro"] }
+reqwest.workspace = true
 tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "reqwest", "transport-streamable-http-client-reqwest"] }
 tokio = { workspace = true, features = ["net"] }

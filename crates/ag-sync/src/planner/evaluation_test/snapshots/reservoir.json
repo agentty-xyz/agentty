@@ -1,0 +1,37 @@
+{
+  "milestones": [
+    {
+      "label": 8,
+      "title": "Reservoir care",
+      "goal": "A grower knows how much water a reservoir holds and how long it lasts, and is told before it runs out.",
+      "criteria": ["The dashboard shows the days of watering a reservoir has left"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 15,
+      "milestone": 8,
+      "title": "Show the level of a reservoir on its page",
+      "brief": "Chart the level that the float sensor of a reservoir reports, with the level that empties it in two days marked.",
+      "repository": "acme/dashboard",
+      "state": "done"
+    },
+    {
+      "label": 16,
+      "milestone": 8,
+      "title": "Estimate the days of watering a reservoir has left",
+      "brief": "From the level and the schedules of the zones a reservoir feeds, compute the days of watering left, and keep the value up to date.",
+      "repository": "acme/dashboard",
+      "depends_on": [15],
+      "criteria": ["The estimate changes when a schedule changes"]
+    },
+    {
+      "label": 17,
+      "milestone": 8,
+      "title": "Find which flow meters to support",
+      "brief": "Find which flow meters growers fit to a pump, and plan reading them.",
+      "repository": "acme/controller",
+      "kind": "checkpoint"
+    }
+  ]
+}

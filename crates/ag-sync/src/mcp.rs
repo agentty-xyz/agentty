@@ -8,3 +8,7 @@ mod server;
 mod tool;
 
 pub(crate) use server::{McpCaller, SyncMcp};
+
+#[cfg(test)]
+#[path = "mcp/evaluation_test.rs"]
+mod evaluation;
