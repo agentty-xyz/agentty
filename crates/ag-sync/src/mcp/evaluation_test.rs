@@ -4,8 +4,7 @@
 //! agent loop over those tools and the in-memory store with the instructions a
 //! client receives. A grader reads the calls the agent made. The tests script
 //! a model through `ScriptedModel` and prove each grader with a passing and a
-//! failing session. No test calls a real model: a live run of the same cases
-//! needs a program that supplies the agent and its credentials, and
+//! failing session. No test calls a real model, and
 //! `evaluations/inventory.toml` lists the cases each instruction has.
 
 #[path = "evaluation_test/bridge_test.rs"]

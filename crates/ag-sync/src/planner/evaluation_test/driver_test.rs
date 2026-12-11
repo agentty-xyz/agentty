@@ -5,8 +5,7 @@
 //! idea's own project, and turns the final text into a proposal with
 //! `proposal_from_answer`. It adds no limit, no cost cap, and no repair of an
 //! answer: the graded cases judge what the guide, the tools, and the schema
-//! make a model do, and a host's planner that wraps a harness around a model
-//! is judged by the same cases.
+//! make a model do.
 
 use std::sync::Arc;
 
@@ -15,7 +14,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::agent::{Agent, Definition, ToolHandler};
-use crate::planner::answer::proposal_from_answer;
+use crate::planner::answer::{proposal_from_answer, proposal_schema_value};
 use crate::planner::tool::{Kind, Reader, definition};
 use crate::planner::{PlanFailure, Planner, PlanningInput, prompt};
 use crate::service::SyncService;
@@ -80,7 +79,12 @@ impl Planner for Driver {
             .collect();
         let finished = self
             .agent
-            .session(None, &prompt::render(&input.idea), &tools)
+            .session(
+                None,
+                &prompt::render(&input.idea),
+                &tools,
+                Some(&proposal_schema_value()),
+            )
             .await;
         let answer = finished.answer.map_err(|_| PlanFailure {
             reason: MODEL_FAILED.to_owned(),

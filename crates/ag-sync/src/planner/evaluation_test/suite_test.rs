@@ -57,7 +57,7 @@ async fn a_run_that_ends_without_a_proposal_fails_every_grader_that_needs_one()
 -> Result<(), BoxError> {
     for case in cases() {
         // Arrange: the model's only answer does not match the schema, so the
-        // run fails after its attempts to repair it.
+        // run ends without a proposal.
         let replies = vec![ScriptedReply::answer(&json!({ "plan": "none" }), 1_000, 0)];
 
         // Act

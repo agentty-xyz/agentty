@@ -78,12 +78,14 @@ impl Agent {
     }
 
     /// Runs the session of `instructions`, when there are any, and `input` over
-    /// `tools`.
+    /// `tools`, asking the model for an answer that matches `schema` when one
+    /// is given.
     pub(crate) async fn session(
         &self,
         instructions: Option<&str>,
         input: &str,
         tools: &[Arc<dyn ToolHandler>],
+        schema: Option<&Value>,
     ) -> Finished {
         let offered: Vec<Value> = tools
             .iter()
@@ -114,7 +116,7 @@ impl Agent {
                 };
             }
             turns += 1;
-            let reply = match self.ask(&messages, &offered).await {
+            let reply = match self.ask(&messages, &offered, schema).await {
                 Ok(mut reply) => {
                     reply["role"] = json!("assistant");
                     reply
@@ -146,11 +148,23 @@ impl Agent {
     }
 
     /// Sends the conversation and returns the model's message.
-    async fn ask(&self, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
+    async fn ask(
+        &self,
+        messages: &[Value],
+        tools: &[Value],
+        schema: Option<&Value>,
+    ) -> Result<Value, String> {
+        let mut request = json!({ "model": MODEL, "messages": messages, "tools": tools });
+        if let Some(schema) = schema {
+            request["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": { "name": "answer", "strict": true, "schema": schema }
+            });
+        }
         let response = self
             .client
             .post(format!("{}/chat/completions", self.base_url))
-            .json(&json!({ "model": MODEL, "messages": messages, "tools": tools }))
+            .json(&request)
             .send()
             .await
             .map_err(|error| error.to_string())?;
@@ -163,7 +177,10 @@ impl Agent {
             ));
         }
 
-        Ok(body["choices"][0]["message"].clone())
+        match &body["choices"][0]["message"] {
+            Value::Null => Err("the model sent no message".to_owned()),
+            message => Ok(message.clone()),
+        }
     }
 }
 

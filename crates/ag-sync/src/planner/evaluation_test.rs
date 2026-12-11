@@ -6,9 +6,8 @@
 //! grades the tools the model called, what they answered, and the proposal it
 //! ended with. Each case has a passing script and a failing one, so each
 //! grader is proved to accept a good session and to refuse a bad one. No test
-//! calls a real model: a live run of the same cases needs a planner that a
-//! host supplies and its credentials, and `evaluations/inventory.toml` lists
-//! the cases each instruction has.
+//! calls a real model, and `evaluations/inventory.toml` lists the cases each
+//! instruction has.
 //!
 //! - [`basic`]: four cases in a small project built for them: reuse, an order
 //!   written into an idea, an unknown that becomes a checkpoint, and the walls

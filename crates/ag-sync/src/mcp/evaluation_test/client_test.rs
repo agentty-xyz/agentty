@@ -229,7 +229,7 @@ pub(crate) async fn session(case: &Case, world: &World, seed: Seed, agent: &Agen
     let instructions = server.instructions_for(caller).await;
 
     let finished = agent
-        .session(Some(&instructions), &seed.prompt, &tools)
+        .session(Some(&instructions), &seed.prompt, &tools, None)
         .await;
     let (answer, error) = match finished.answer {
         Ok(text) => (Some(text), None),
