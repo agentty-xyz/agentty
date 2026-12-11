@@ -357,11 +357,13 @@ impl OpenAiEmbeddings {
     }
 
     /// Embeds `batch`, the texts from `first` on of a request, in one call.
+    /// An interrupted answer is read again under the same retry budget as
+    /// the request, since the server may have sent its headers first.
     async fn embed_batch(
         &self,
         batch: &[String],
         first: usize,
-    ) -> Result<(Vec<Vec<f32>>, u64), EmbeddingError> {
+    ) -> Result<(Vec<Vec<f32>>, u64), Failure> {
         let mut payload = json!({
             "encoding_format": "float",
             "input": batch,
@@ -374,14 +376,26 @@ impl OpenAiEmbeddings {
             ProviderRequest::new(self.headers.clone(), self.spec.endpoint(ROUTE), payload)
                 .with_route(ROUTE)
                 .with_retry(self.spec.retry, self.observer.clone());
-        let mut response = self
-            .transport
-            .send(&request, &mut RetryCount::default())
-            .await
-            .map_err(|error| self.failure(error, batch.len(), first))?;
-        let answer: Answer = decode_success_body(&mut response)
-            .await
-            .map_err(|error| self.failure(error, batch.len(), first))?;
+        let mut retries = RetryCount::default();
+        let answer: Answer = loop {
+            let mut response = self
+                .transport
+                .send(&request, &mut retries)
+                .await
+                .map_err(|error| self.failure(error, batch.len(), first))?;
+            match decode_success_body(&mut response).await {
+                Ok(answer) => break answer,
+                Err(error) => {
+                    if !self
+                        .transport
+                        .retry_stream(&request, &error, true, &mut retries)
+                        .await
+                    {
+                        return Err(self.failure(error, batch.len(), first));
+                    }
+                }
+            }
+        };
         let tokens = answer.usage.as_ref().map_or(0, |usage| usage.prompt_tokens);
         let vectors = answer
             .ordered(batch.len())
@@ -393,18 +407,72 @@ impl OpenAiEmbeddings {
     /// Returns the error for `error`, a failed call that sent `texts` texts
     /// from index `first` on. Only a status survives: the server's reply
     /// may quote a text.
-    fn failure(&self, error: TransportError, texts: usize, first: usize) -> EmbeddingError {
+    fn failure(&self, error: TransportError, texts: usize, first: usize) -> Failure {
         match error {
             TransportError::Http { status, body, .. }
-                if texts == 1 && is_context_overflow(status, &body, &[]) =>
+                if is_context_overflow(status, &body, &[]) =>
             {
-                EmbeddingError::input_too_long(first, self.model.max_input_tokens().get())
+                if texts == 1 {
+                    EmbeddingError::input_too_long(first, self.model.max_input_tokens().get())
+                        .into()
+                } else {
+                    Failure {
+                        error: EmbeddingError::provider(Some(status.as_u16())),
+                        overflow: true,
+                    }
+                }
             }
             TransportError::Http { status, .. } | TransportError::Redirected(status) => {
-                EmbeddingError::provider(Some(status.as_u16()))
+                EmbeddingError::provider(Some(status.as_u16())).into()
             }
-            TransportError::InvalidResponse(_) => EmbeddingError::InvalidResponse,
-            _ => EmbeddingError::provider(None),
+            TransportError::InvalidResponse(_) => EmbeddingError::InvalidResponse.into(),
+            _ => EmbeddingError::provider(None).into(),
+        }
+    }
+
+    /// Returns the error of `batch`, the texts from `first` on of a request
+    /// the server rejected as too long with `rejection`: by halving the
+    /// batch it finds the text over the model's window, and reports it by
+    /// position. A batch whose texts the server accepts one by one fails
+    /// with `rejection`.
+    async fn locate_overflow(
+        &self,
+        mut batch: &[String],
+        mut first: usize,
+        rejection: EmbeddingError,
+    ) -> EmbeddingError {
+        while batch.len() > 1 {
+            let (head, tail) = batch.split_at(batch.len() / 2);
+            match self.embed_batch(head, first).await {
+                Ok(_) => {
+                    first += head.len();
+                    batch = tail;
+                }
+                Err(failure) if failure.overflow => batch = head,
+                Err(failure) => return failure.error,
+            }
+        }
+
+        match self.embed_batch(batch, first).await {
+            Ok(_) => rejection,
+            Err(failure) => failure.error,
+        }
+    }
+}
+
+/// How one call failed, before the texts of a rejected batch are told apart.
+struct Failure {
+    error: EmbeddingError,
+    /// Whether the server rejected a batch of several texts as over the
+    /// model's window, without saying which text.
+    overflow: bool,
+}
+
+impl From<EmbeddingError> for Failure {
+    fn from(error: EmbeddingError) -> Self {
+        Self {
+            error,
+            overflow: false,
         }
     }
 }
@@ -423,8 +491,15 @@ impl EmbeddingProvider for OpenAiEmbeddings {
         let mut input_tokens = 0_u64;
         let mut first = 0;
         for end in self.batch_ends(texts) {
-            let (batch, tokens) = self.embed_batch(&texts[first..end], first).await?;
-            vectors.extend(batch);
+            let batch = &texts[first..end];
+            let (embedded, tokens) = match self.embed_batch(batch, first).await {
+                Ok(embedded) => embedded,
+                Err(failure) if failure.overflow => {
+                    return Err(self.locate_overflow(batch, first, failure.error).await);
+                }
+                Err(failure) => return Err(failure.error),
+            };
+            vectors.extend(embedded);
             input_tokens = input_tokens.saturating_add(tokens);
             first = end;
         }

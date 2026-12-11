@@ -239,10 +239,12 @@ vLLM, LM Studio, and llama.cpp also serve:
 - **Transport.** Requests use the router's transport and `RetryPolicy` (`with_retry`,
   `with_retry_observer`), follow no redirect, and mark the key and any `with_header`
   value sensitive. A failure is `EmbeddingError::Provider` with at most the HTTP status;
-  a single text the server rejects as over the model's window is
-  `EmbeddingError::InputTooLong`, and an answer that is not the expected JSON, or whose
-  `index` values are not exactly one per text, is `EmbeddingError::InvalidResponse`.
-  Nothing carries the key, a text, or the server's reply.
+  a text the server rejects as over the model's window is `EmbeddingError::InputTooLong`
+  with its position, which a rejected batch finds by halving it, and an interrupted
+  answer is requested again under the retry budget, and an answer that is not the
+  expected JSON, or whose `index` values are not exactly one per text, is
+  `EmbeddingError::InvalidResponse`. Nothing carries the key, a text, or the server's
+  reply.
 - **Batching.** A request's texts go out in calls of at most 2,048 texts
   (`with_max_batch_inputs` lowers it), 300,000 bytes of text, and as many as the model's
   vector length lets one answer fit the response limit. The vectors are joined in input

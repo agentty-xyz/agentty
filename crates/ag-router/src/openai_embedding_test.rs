@@ -2,7 +2,8 @@
 //! request each constructor sends, ordering, batching, retries, failures, and
 //! what no error or `Debug` output may carry.
 
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -751,17 +752,22 @@ async fn redirects_are_not_followed() {
     assert_eq!(received(&server).await.len(), 1);
 }
 
-#[tokio::test]
-async fn a_text_over_the_models_window_is_reported_by_position() {
-    // Arrange
+/// Starts a server rejecting a request as over the model's window when it
+/// holds a text named in `overflowing` or, with none named, several texts,
+/// and a request with the text `boom` as unavailable.
+async fn overflow_server(overflowing: &'static [&'static str]) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/embeddings"))
-        .respond_with(|request: &Request| {
-            let overflows = body_of(request)["input"]
-                .as_array()
-                .is_some_and(|inputs| inputs.iter().any(|text| text == "too long"));
-            if overflows {
+        .respond_with(move |request: &Request| {
+            let body = body_of(request);
+            let inputs = body["input"].as_array().expect("input array");
+            let has = |name: &str| inputs.iter().any(|text| text == name);
+            if has("boom") {
+                ResponseTemplate::new(503)
+            } else if overflowing.iter().any(|name| has(name))
+                || (overflowing.is_empty() && inputs.len() > 1)
+            {
                 ResponseTemplate::new(400).set_body_json(json!({"error": {
                     "message": "This model's maximum context length is 16 tokens",
                 }}))
@@ -771,28 +777,171 @@ async fn a_text_over_the_models_window_is_reported_by_position() {
         })
         .mount(&server)
         .await;
-    let provider = compatible(&server).with_max_batch_inputs(NonZeroUsize::MIN);
+
+    server
+}
+
+#[tokio::test]
+async fn a_text_over_the_models_window_is_found_by_halving_the_batch() {
+    // Arrange
+    let server = overflow_server(&["too long"]).await;
 
     // Act
-    let single = provider
-        .embed(&strings(&["alpha", "too long", "bravo"]))
+    let single = compatible(&server)
+        .embed(&strings(&["too long"]))
         .await
         .expect_err("fails");
     let batched = compatible(&server)
+        .embed(&strings(&["alpha", "bravo", "too long", "delta", "echo"]))
+        .await
+        .expect_err("fails");
+    let first = compatible(&server)
+        .embed(&strings(&["too long", "alpha", "bravo"]))
+        .await
+        .expect_err("fails");
+
+    let last = compatible(&server)
         .embed(&strings(&["alpha", "too long"]))
         .await
         .expect_err("fails");
 
     // Assert
-    assert!(matches!(
-        single,
-        EmbeddingError::InputTooLong {
-            index: 1,
-            max_input_tokens: 16,
-            ..
+    for (error, index) in [(single, 0), (batched, 2), (first, 0), (last, 1)] {
+        assert!(
+            matches!(
+                error,
+                EmbeddingError::InputTooLong { index: found, max_input_tokens: 16, .. } if found == index
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_batch_whose_texts_pass_one_by_one_fails_with_the_status() {
+    // Arrange
+    let server = overflow_server(&[]).await;
+    let provider = compatible(&server);
+
+    // Act
+    let error = provider
+        .embed(&strings(&["alpha", "bravo", "charlie"]))
+        .await
+        .expect_err("fails");
+
+    // Assert
+    assert_eq!(error.http_status(), Some(400));
+}
+
+#[tokio::test]
+async fn other_failures_while_locating_a_text_end_the_search() {
+    // Arrange
+    let server = overflow_server(&["alpha"]).await;
+    let boom_last = strings(&["delta", "boom"]);
+    let boom_first = strings(&["boom", "alpha", "delta", "echo"]);
+
+    // Act
+    let last = compatible(&server)
+        .embed(&boom_last)
+        .await
+        .expect_err("fails");
+    let first = compatible(&server)
+        .embed(&boom_first)
+        .await
+        .expect_err("fails");
+
+    // Assert
+    assert_eq!(last.http_status(), Some(503));
+    assert_eq!(first.http_status(), Some(503));
+}
+
+/// Starts a server on a local port that answers its first `broken`
+/// connections with response headers and half a body, then hangs up, and
+/// every later connection with a whole answer. Returns its base URL.
+fn server_hanging_up(broken: usize) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = listener.local_addr().expect("address");
+    std::thread::spawn(move || {
+        let body =
+            r#"{"data":[{"embedding":[1.0,0.0,0.0,0.0],"index":0}],"usage":{"prompt_tokens":1}}"#;
+        for (index, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.expect("connection");
+            read_request(&mut stream);
+            let (length, sent) = if index < broken {
+                (body.len() + 100, &body[..20])
+            } else {
+                (body.len(), body)
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: \
+                 {length}\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(sent.as_bytes());
         }
+    });
+
+    format!("http://{address}/v1")
+}
+
+/// Reads one HTTP request with a body from `stream`.
+fn read_request(stream: &mut TcpStream) {
+    let mut request = Vec::new();
+    let mut buffer = [0; 1_024];
+    loop {
+        let read = stream.read(&mut buffer).expect("read");
+        request.extend_from_slice(&buffer[..read]);
+        let text = String::from_utf8_lossy(&request);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+            .unwrap_or_default();
+        if body.len() >= length {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_answer_is_requested_again_under_the_retry_budget() {
+    // Arrange
+    let base_url = server_hanging_up(1);
+    let provider = |retry| {
+        OpenAiEmbeddings::compatible(&base_url, None, "bge", nonzero(4), nonzero(16))
+            .expect("valid provider")
+            .with_retry(retry)
+    };
+
+    // Act
+    let retried = provider(quick_retries())
+        .embed(&strings(&["alpha"]))
+        .await
+        .expect("embeds");
+    let base_url_without_retries = server_hanging_up(1);
+    let abandoned = OpenAiEmbeddings::compatible(
+        &base_url_without_retries,
+        None,
+        "bge",
+        nonzero(4),
+        nonzero(16),
+    )
+    .expect("valid provider")
+    .with_retry(RetryPolicy::none())
+    .embed(&strings(&["alpha"]))
+    .await
+    .expect_err("fails");
+
+    // Assert
+    assert_eq!(retried.vectors(), [[1.0, 0.0, 0.0, 0.0]]);
+    assert!(matches!(
+        abandoned,
+        EmbeddingError::Provider { status: None }
     ));
-    assert_eq!(batched.http_status(), Some(400));
 }
 
 #[tokio::test]
