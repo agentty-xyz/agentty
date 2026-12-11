@@ -1,0 +1,366 @@
+//! Startup configuration from command-line flags or their `SYNC_*`
+//! environment variables, validated before the service starts.
+
+use std::net::SocketAddr;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use ag_router::{ModelError, OpenAiEmbeddings};
+use ag_sync::BoxError;
+use axum::http::Uri;
+use clap::{Args, Parser, Subcommand};
+use thiserror::Error;
+
+use crate::model::Source;
+use crate::serve::{DatabaseUrl, EmbeddingChoice, Settings, StoreChoice};
+
+/// The base URL of `OpenAI`'s own API, which an `openai` embedding model
+/// calls unless `SYNC_EMBEDDING_BASE_URL` names another.
+const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// The command line. Every flag has an environment variable of the same
+/// name, and a flag overrides its variable.
+#[derive(Parser)]
+#[command(
+    name = "ag-sync",
+    version,
+    about = "Self-hosted record of the work happening in a project, served to agents over MCP"
+)]
+pub(crate) struct Cli {
+    /// What to do.
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+/// What `ag-sync` does.
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Serves the MCP endpoint until a stop signal arrives.
+    Serve(Box<Serve>),
+    /// Manages the files of the local embedding model.
+    Model {
+        /// What to do with them.
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
+}
+
+/// What `ag-sync model` does.
+#[derive(Subcommand)]
+pub(crate) enum ModelCommand {
+    /// Downloads the local embedding model's files over HTTPS into the model
+    /// directory and checks their checksums. A file that is already there
+    /// and checks out is kept.
+    Fetch(Fetch),
+}
+
+/// Where the local embedding model's files are.
+#[derive(Args)]
+pub(crate) struct ModelFiles {
+    /// Directory that holds the local embedding model's files, the ONNX
+    /// model and its tokenizer.
+    #[arg(
+        long = "model-dir",
+        env = "SYNC_MODEL_DIR",
+        value_name = "DIRECTORY",
+        default_value = "models"
+    )]
+    pub(crate) directory: PathBuf,
+}
+
+/// Settings of `ag-sync model fetch`.
+#[derive(Args)]
+pub(crate) struct Fetch {
+    /// Where the model's files go.
+    #[command(flatten)]
+    pub(crate) files: ModelFiles,
+    /// Where the files come from, a mirror of the model repository's layout
+    /// instead of Hugging Face. It must be an `https` URL; `http` is
+    /// accepted for a loopback address only. The checksums are checked
+    /// whatever the source.
+    #[arg(
+        long,
+        env = "SYNC_MODEL_SOURCE",
+        value_name = "URL",
+        default_value = "https://huggingface.co",
+        value_parser = Source::parse
+    )]
+    pub(crate) source: Source,
+}
+
+/// Settings of `ag-sync serve`. Exactly one of the three stores is chosen.
+#[derive(Args)]
+pub(crate) struct Serve {
+    /// Address to listen on.
+    #[arg(
+        long,
+        env = "SYNC_LISTEN",
+        value_name = "ADDRESS",
+        default_value = "127.0.0.1:8788"
+    )]
+    pub(crate) listen: SocketAddr,
+    /// Postgres URL of the database Sync keeps everything in. It holds the
+    /// database's password: prefer the environment variable, because a flag
+    /// is visible to every process on the host. It is never logged or
+    /// printed; one that does not parse fails at startup without being
+    /// named.
+    #[arg(
+        long,
+        env = "SYNC_DATABASE_URL",
+        value_name = "URL",
+        hide_env_values = true
+    )]
+    pub(crate) database_url: Option<String>,
+    /// `SQLite` file Sync keeps everything in, created with its directory
+    /// when it is missing.
+    #[arg(long, env = "SYNC_SQLITE", value_name = "FILE")]
+    pub(crate) sqlite: Option<PathBuf>,
+    /// Keeps everything in this process's memory instead, lost when it
+    /// stops: for trying Sync out only. Without a store, the service refuses
+    /// to start, so that a deployment that lost its database setting cannot
+    /// serve an empty record.
+    #[arg(long, env = "SYNC_IN_MEMORY")]
+    pub(crate) in_memory: bool,
+    /// Seconds without activity after which a claimed task reads as stale.
+    #[arg(
+        long = "stale-after",
+        env = "SYNC_STALE_AFTER",
+        value_name = "SECONDS",
+        default_value = "14400",
+        value_parser = clap::value_parser!(u64).range(1..=31_536_000)
+    )]
+    pub(crate) stale_after_seconds: u64,
+    /// The model that embeds tasks for search: `local` runs the model that
+    /// `ag-sync model fetch` downloads, in this process and without a key;
+    /// `openai/<model>` or `openai-compatible/<model>` embeds through a
+    /// remote API; `fake` embeds with a deterministic stand-in for tests;
+    /// `off` embeds nothing, so a search ranks by words alone. An empty
+    /// value is refused.
+    #[arg(
+        long,
+        env = "SYNC_EMBEDDING_MODEL",
+        value_name = "MODEL",
+        default_value = "local"
+    )]
+    pub(crate) embedding_model: String,
+    /// The key of a remote embedding model's API. It is a secret: prefer the
+    /// environment variable, as for the database URL. It is never logged or
+    /// printed, even when it is invalid.
+    #[arg(
+        long,
+        env = "SYNC_EMBEDDING_API_KEY",
+        value_name = "KEY",
+        hide_env_values = true
+    )]
+    pub(crate) embedding_api_key: Option<String>,
+    /// The remote embedding API's base URL, instead of `OpenAI`'s own.
+    #[arg(
+        long = "embedding-base-url",
+        env = "SYNC_EMBEDDING_BASE_URL",
+        value_name = "URL",
+        value_parser = parse_base_url
+    )]
+    pub(crate) embedding_base_url: Option<String>,
+    /// The numbers in a vector of a remote embedding model.
+    #[arg(
+        long = "embedding-dimensions",
+        env = "SYNC_EMBEDDING_DIMENSIONS",
+        value_name = "NUMBERS"
+    )]
+    pub(crate) embedding_dimensions: Option<NonZeroU32>,
+    /// The tokens a text of a remote embedding model may hold.
+    #[arg(
+        long = "embedding-max-input-tokens",
+        env = "SYNC_EMBEDDING_MAX_INPUT_TOKENS",
+        value_name = "TOKENS"
+    )]
+    pub(crate) embedding_max_input_tokens: Option<NonZeroU32>,
+    /// Where the local embedding model's files are.
+    #[command(flatten)]
+    pub(crate) files: ModelFiles,
+}
+
+impl Serve {
+    /// Returns what the service runs with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidStore`] when no store or several are configured, and
+    /// [`InvalidEmbedding`] for an embedding model that cannot be built.
+    pub(crate) fn settings(&self) -> Result<Settings, BoxError> {
+        Ok(Settings {
+            embedding: self.embedding()?,
+            listen: self.listen,
+            stale_after_ms: self.stale_after_seconds * 1_000,
+            store: self.store()?,
+        })
+    }
+
+    /// Returns the store to start with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidStore`] when none or more than one is set.
+    fn store(&self) -> Result<StoreChoice, InvalidStore> {
+        match (&self.database_url, &self.sqlite, self.in_memory) {
+            (Some(url), None, false) => Ok(StoreChoice::Postgres(DatabaseUrl::new(url.clone()))),
+            (None, Some(file), false) => Ok(StoreChoice::Sqlite(file.clone())),
+            (None, None, true) => Ok(StoreChoice::InMemory),
+            (None, None, false) => Err(InvalidStore::Missing),
+            _ => Err(InvalidStore::Several),
+        }
+    }
+
+    /// Returns the model to embed tasks with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidEmbedding`] for an empty model or key, a remote model
+    /// without what it needs, or one its provider refuses.
+    fn embedding(&self) -> Result<EmbeddingChoice, InvalidEmbedding> {
+        let key = match self.embedding_api_key.as_deref() {
+            Some("") => return Err(InvalidEmbedding::EmptyKey),
+            key => key,
+        };
+        match self.embedding_model.as_str() {
+            "" => Err(InvalidEmbedding::EmptyModel),
+            "local" => Ok(EmbeddingChoice::Local(self.files.directory.clone())),
+            "fake" => Ok(EmbeddingChoice::Fake),
+            "off" => Ok(EmbeddingChoice::Off),
+            model => match model.split_once('/') {
+                Some(("openai", name)) => self.openai(name, key),
+                Some(("openai-compatible", name)) => self.openai_compatible(name, key),
+                _ => Err(InvalidEmbedding::Unknown),
+            },
+        }
+    }
+
+    /// Returns the embedding model `name` that `OpenAI` lists, which needs the
+    /// key.
+    fn openai(&self, name: &str, key: Option<&str>) -> Result<EmbeddingChoice, InvalidEmbedding> {
+        let key = key.ok_or(InvalidEmbedding::MissingKey)?;
+        let base_url = self
+            .embedding_base_url
+            .as_deref()
+            .unwrap_or(OPENAI_BASE_URL);
+        let provider = OpenAiEmbeddings::openai(base_url, key, name, self.embedding_dimensions)?;
+
+        Ok(EmbeddingChoice::Provider(Arc::new(provider)))
+    }
+
+    /// Returns the embedding model `name` of the server at the base URL,
+    /// whose vectors and texts have the sizes the configuration names.
+    fn openai_compatible(
+        &self,
+        name: &str,
+        key: Option<&str>,
+    ) -> Result<EmbeddingChoice, InvalidEmbedding> {
+        let base_url = self
+            .embedding_base_url
+            .as_deref()
+            .ok_or(InvalidEmbedding::MissingBaseUrl)?;
+        let dimensions = self
+            .embedding_dimensions
+            .ok_or(InvalidEmbedding::MissingDimensions)?;
+        let max_input_tokens = self
+            .embedding_max_input_tokens
+            .ok_or(InvalidEmbedding::MissingMaxInputTokens)?;
+        let provider = OpenAiEmbeddings::compatible(
+            base_url,
+            key.map(str::to_owned),
+            name,
+            dimensions,
+            max_input_tokens,
+        )?;
+
+        Ok(EmbeddingChoice::Provider(Arc::new(provider)))
+    }
+}
+
+/// The configuration names no store, or several.
+#[derive(Debug, Eq, Error, PartialEq)]
+pub(crate) enum InvalidStore {
+    /// None of the three is set.
+    #[error(
+        "no store is configured: set SYNC_DATABASE_URL to keep everything in Postgres, \
+         SYNC_SQLITE to keep it in a file, or SYNC_IN_MEMORY=true to keep it in memory for a \
+         trial run"
+    )]
+    Missing,
+    /// More than one is set.
+    #[error(
+        "more than one store is configured: set only one of SYNC_DATABASE_URL, SYNC_SQLITE, and \
+         SYNC_IN_MEMORY"
+    )]
+    Several,
+}
+
+/// The embedding settings do not name a model that can be built. No reason
+/// names the key, a URL, or anything else that was set.
+#[derive(Debug, Eq, Error, PartialEq)]
+pub(crate) enum InvalidEmbedding {
+    /// `SYNC_EMBEDDING_MODEL` is set but empty.
+    #[error(
+        "SYNC_EMBEDDING_MODEL is empty: unset it for the local model, or set it to off, fake, \
+         openai/<model>, or openai-compatible/<model>"
+    )]
+    EmptyModel,
+    /// `SYNC_EMBEDDING_API_KEY` is set but empty.
+    #[error("SYNC_EMBEDDING_API_KEY is empty: unset it, or set it to the key of the embedding API")]
+    EmptyKey,
+    /// The model is none of the values the setting takes.
+    #[error(
+        "SYNC_EMBEDDING_MODEL is not local, off, fake, openai/<model>, or \
+         openai-compatible/<model>"
+    )]
+    Unknown,
+    /// An `openai` model needs `SYNC_EMBEDDING_API_KEY`.
+    #[error("an openai embedding model needs SYNC_EMBEDDING_API_KEY")]
+    MissingKey,
+    /// An `openai-compatible` model needs `SYNC_EMBEDDING_BASE_URL`.
+    #[error("an openai-compatible embedding model needs SYNC_EMBEDDING_BASE_URL")]
+    MissingBaseUrl,
+    /// An `openai-compatible` model needs `SYNC_EMBEDDING_DIMENSIONS`.
+    #[error("an openai-compatible embedding model needs SYNC_EMBEDDING_DIMENSIONS")]
+    MissingDimensions,
+    /// An `openai-compatible` model needs `SYNC_EMBEDDING_MAX_INPUT_TOKENS`.
+    #[error("an openai-compatible embedding model needs SYNC_EMBEDDING_MAX_INPUT_TOKENS")]
+    MissingMaxInputTokens,
+    /// The provider refused the model, with its reason, which quotes neither
+    /// the base URL nor the key.
+    #[error("the embedding model cannot be built: {0}")]
+    Provider(String),
+}
+
+impl From<ModelError> for InvalidEmbedding {
+    fn from(error: ModelError) -> Self {
+        Self::Provider(error.to_string())
+    }
+}
+
+/// Accepts an `http` or `https` URL with an authority and no credentials,
+/// query, or fragment, such as `https://api.example.com/v1`, and returns it
+/// without a trailing `/`.
+fn parse_base_url(text: &str) -> Result<String, String> {
+    let rejected = || "expected a base URL such as `https://api.example.com/v1`".to_owned();
+    let uri = Uri::from_str(text).map_err(|_| rejected())?;
+    let scheme = uri
+        .scheme_str()
+        .filter(|scheme| ["http", "https"].contains(scheme));
+    match (scheme, uri.authority()) {
+        (Some(_), Some(authority))
+            if uri.query().is_none()
+                && !authority.as_str().contains('@')
+                && !text.contains('#') =>
+        {
+            Ok(text.trim_end_matches('/').to_owned())
+        }
+        _ => Err(rejected()),
+    }
+}
+
+#[cfg(test)]
+#[path = "config_test.rs"]
+mod tests;

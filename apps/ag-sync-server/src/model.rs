@@ -1,0 +1,319 @@
+//! The local embedding model's files: where `ag-router`'s `LocalOnnxProvider`
+//! reads `mxbai-embed-xsmall-v1` quantized to 8 bits, the SHA-256 checksums
+//! it checks them against before it parses them, and `ag-sync model fetch`,
+//! which downloads the files at the pinned revision and checks the same
+//! checksums.
+
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ag_router::{LocalOnnxFiles, LocalOnnxProvider};
+use ag_sync::BoxError;
+use axum::http::Uri;
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use crate::config::Fetch;
+
+/// The checksums of the released model's files, in `sha256sum` format.
+pub(crate) const RELEASED_CHECKSUMS: &str = include_str!("../model.sha256");
+
+/// The model's repository on the source.
+const REPOSITORY: &str = "mixedbread-ai/mxbai-embed-xsmall-v1";
+
+/// The revision of the repository that [`RELEASED_CHECKSUMS`] describes.
+const REVISION: &str = "e6ac24e5d6efb8782b59de1647b3ececb4ece94e";
+
+/// The ONNX model, relative to the model directory.
+const MODEL_FILE: &str = "onnx/model_int8.onnx";
+
+/// The tokenizer, relative to the model directory.
+const TOKENIZER_FILE: &str = "tokenizer.json";
+
+/// The most bytes one file may have, which a mirror that answers more is
+/// stopped at.
+pub(crate) const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
+
+/// How long connecting to the source may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long one file's download may take.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Where the model's files are downloaded from: an `https` URL, or an `http`
+/// one at a loopback address, without a trailing `/`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Source(String);
+
+impl Source {
+    /// Accepts an `https` URL with an authority, or an `http` one whose host
+    /// is a loopback address, with no credentials, query, or fragment.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is expected when `text` is anything else.
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let rejected = || "expected an https URL such as `https://huggingface.co`".to_owned();
+        let uri = text.parse::<Uri>().map_err(|_| rejected())?;
+        let authority = uri.authority().ok_or_else(rejected)?;
+        let allowed = match uri.scheme_str() {
+            Some("https") => true,
+            Some("http") => is_loopback(authority.host()),
+            _ => false,
+        };
+        if allowed
+            && uri.query().is_none()
+            && !authority.as_str().contains('@')
+            && !text.contains('#')
+        {
+            Ok(Self(text.trim_end_matches('/').to_owned()))
+        } else {
+            Err(rejected())
+        }
+    }
+
+    /// Returns the address of `file` in the pinned revision.
+    fn url(&self, file: &str) -> String {
+        format!("{}/{REPOSITORY}/resolve/{REVISION}/{file}", self.0)
+    }
+
+    /// Returns whether the source is reached without TLS.
+    fn is_plain(&self) -> bool {
+        self.0.starts_with("http:")
+    }
+}
+
+/// Returns whether `host` names this machine: `localhost` or a loopback IP
+/// address.
+fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// Returns the files in `directory` with the checksums `checksums` lists, in
+/// `sha256sum` format. A file `checksums` has no line for gets an empty
+/// checksum, which the provider refuses to load with.
+pub(crate) fn files(directory: &Path, checksums: &str) -> LocalOnnxFiles {
+    LocalOnnxFiles::new(
+        directory,
+        checksum(checksums, MODEL_FILE),
+        checksum(checksums, TOKENIZER_FILE),
+    )
+}
+
+/// Loads the model in `directory`, checked against `checksums`.
+///
+/// # Errors
+///
+/// Returns the provider's reason, which names no file content, when the
+/// files are missing, differ from the checksums, or are not the model.
+pub(crate) fn load(directory: &Path, checksums: &str) -> Result<LocalOnnxProvider, String> {
+    LocalOnnxProvider::mxbai_embed_xsmall_v1_int8(&files(directory, checksums))
+        .map_err(|error| error.to_string())
+}
+
+/// Returns the digest `checksums` lists for `file`, or an empty one.
+fn checksum(checksums: &str, file: &str) -> String {
+    entries(checksums)
+        .find(|(_, name)| *name == file)
+        .map_or_default(|(digest, _)| digest.to_owned())
+}
+
+/// Returns the `(digest, file)` lines of `checksums`, in `sha256sum` format.
+fn entries(checksums: &str) -> impl Iterator<Item = (&str, &str)> {
+    checksums.lines().filter_map(|line| line.split_once("  "))
+}
+
+/// Why the model's files were not fetched. A message names a file or a
+/// status, never what was in the answer.
+#[derive(Debug, Error)]
+pub(crate) enum FetchError {
+    /// The request failed or the answer was cut off.
+    #[error("downloading {file} failed: {source}")]
+    Download {
+        /// The file, relative to the model directory.
+        file: String,
+        /// What went wrong.
+        source: reqwest::Error,
+    },
+    /// The source answered something but a success.
+    #[error("the source answered {status} for {file}")]
+    Status {
+        /// The file, relative to the model directory.
+        file: String,
+        /// The answer's status.
+        status: u16,
+    },
+    /// The answer was longer than a file of the model may be.
+    #[error("{file} is longer than {limit} bytes")]
+    TooLong {
+        /// The file, relative to the model directory.
+        file: String,
+        /// The most bytes a file may have.
+        limit: usize,
+    },
+    /// The download differs from the pinned checksum.
+    #[error("{file} does not match its checksum")]
+    Mismatch {
+        /// The file, relative to the model directory.
+        file: String,
+    },
+    /// The file could not be written.
+    #[error("writing {file} failed: {source}")]
+    Write {
+        /// The file, relative to the model directory.
+        file: String,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+}
+
+/// What `ag-sync model fetch` did with each file.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Fetched {
+    /// The files downloaded.
+    pub(crate) downloaded: Vec<String>,
+    /// The files that were there already and matched their checksum.
+    pub(crate) kept: Vec<String>,
+}
+
+/// Runs `ag-sync model fetch` against `checksums`, and logs each file.
+///
+/// # Errors
+///
+/// Returns [`FetchError`] for the first file that cannot be downloaded or
+/// does not match its checksum.
+pub(crate) async fn run_fetch(fetch: &Fetch, checksums: &str) -> Result<(), BoxError> {
+    let client = client(&fetch.source)?;
+    let fetched = fetch_files(
+        &client,
+        &fetch.source,
+        &fetch.files.directory,
+        checksums,
+        MAX_FILE_BYTES,
+    )
+    .await?;
+    for file in &fetched.downloaded {
+        tracing::info!(file, "model file downloaded and checked");
+    }
+    for file in &fetched.kept {
+        tracing::info!(file, "model file already present and checked");
+    }
+
+    Ok(())
+}
+
+/// Returns the client that downloads from `source`: over TLS only, unless the
+/// source is a loopback address.
+///
+/// # Errors
+///
+/// Returns the failure of building it.
+fn client(source: &Source) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .https_only(!source.is_plain())
+        .timeout(DOWNLOAD_TIMEOUT)
+        .build()
+}
+
+/// Downloads every file `checksums` lists from `source` into `directory`,
+/// each at most `limit` bytes, and keeps a file only once its checksum
+/// matches: a changed or truncated file never reaches the directory. A file
+/// that is there already and matches is kept.
+///
+/// # Errors
+///
+/// Returns [`FetchError`] for the first file that fails.
+pub(crate) async fn fetch_files(
+    client: &reqwest::Client,
+    source: &Source,
+    directory: &Path,
+    checksums: &str,
+    limit: usize,
+) -> Result<Fetched, FetchError> {
+    let mut fetched = Fetched {
+        downloaded: Vec::new(),
+        kept: Vec::new(),
+    };
+    for (digest, file) in entries(checksums) {
+        let target = directory.join(file);
+        if matches(&target, digest).await {
+            fetched.kept.push(file.to_owned());
+            continue;
+        }
+        let bytes = download(client, &source.url(file), file, limit).await?;
+        if hex::encode(Sha256::digest(&bytes)) != digest {
+            return Err(FetchError::Mismatch {
+                file: file.to_owned(),
+            });
+        }
+        store(&target, &bytes)
+            .await
+            .map_err(|source| FetchError::Write {
+                file: file.to_owned(),
+                source,
+            })?;
+        fetched.downloaded.push(file.to_owned());
+    }
+
+    Ok(fetched)
+}
+
+/// Returns whether the file at `path` exists and has the checksum `digest`.
+async fn matches(path: &Path, digest: &str) -> bool {
+    tokio::fs::read(path)
+        .await
+        .is_ok_and(|bytes| hex::encode(Sha256::digest(bytes)) == digest)
+}
+
+/// Returns the body of the answer at `url`, at most `limit` bytes of it.
+async fn download(
+    client: &reqwest::Client,
+    url: &str,
+    file: &str,
+    limit: usize,
+) -> Result<Vec<u8>, FetchError> {
+    let failed = |source| FetchError::Download {
+        file: file.to_owned(),
+        source,
+    };
+    let mut response = client.get(url).send().await.map_err(failed)?;
+    if !response.status().is_success() {
+        return Err(FetchError::Status {
+            file: file.to_owned(),
+            status: response.status().as_u16(),
+        });
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(failed)? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(FetchError::TooLong {
+                file: file.to_owned(),
+                limit,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(bytes)
+}
+
+/// Writes `bytes` to `path`, with its directories, through a file beside it
+/// that is renamed once complete.
+async fn store(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(path.parent().unwrap_or(path)).await?;
+    let mut partial = PathBuf::from(path);
+    partial.add_extension("part");
+    tokio::fs::write(&partial, bytes).await?;
+
+    tokio::fs::rename(&partial, path).await
+}
+
+#[cfg(test)]
+#[path = "model_test.rs"]
+mod tests;

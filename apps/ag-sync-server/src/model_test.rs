@@ -1,0 +1,350 @@
+use std::fmt::Write as _;
+use std::path::Path;
+
+use clap::Parser;
+use sha2::{Digest, Sha256};
+use tempfile::TempDir;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::config::{Cli, Command, ModelCommand};
+use crate::model::{
+    FetchError, RELEASED_CHECKSUMS, Source, client, fetch_files, files, load, run_fetch,
+};
+
+/// The two files the tests serve, each as `(name, content)`.
+const FILES: [(&str, &str); 2] = [
+    ("onnx/model_int8.onnx", "model bytes of the test"),
+    ("tokenizer.json", "{\"tokenizer\": \"of the test\"}"),
+];
+
+/// Returns the checksums of [`FILES`], in `sha256sum` format.
+fn checksums() -> String {
+    FILES
+        .iter()
+        .fold(String::new(), |mut lines, (name, content)| {
+            let _ = writeln!(
+                lines,
+                "{}  {name}",
+                hex::encode(Sha256::digest(content.as_bytes()))
+            );
+
+            lines
+        })
+}
+
+/// Returns the address of `file` in the pinned revision, as a source serves it.
+fn route(file: &str) -> String {
+    format!("/{}/resolve/{}/{file}", super::REPOSITORY, super::REVISION)
+}
+
+/// Starts a source that serves [`FILES`].
+async fn serving() -> MockServer {
+    let server = MockServer::start().await;
+    for (name, content) in FILES {
+        Mock::given(method("GET"))
+            .and(path(route(name)))
+            .respond_with(ResponseTemplate::new(200).set_body_string(content))
+            .mount(&server)
+            .await;
+    }
+
+    server
+}
+
+/// Returns the source `server` is.
+fn source(server: &MockServer) -> Source {
+    Source::parse(&server.uri()).expect("a loopback address is a source")
+}
+
+/// Returns the client that downloads from `source`.
+fn client_of(source: &Source) -> reqwest::Client {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    client(source).expect("the client builds")
+}
+
+#[test]
+fn a_source_is_an_https_url_or_a_loopback_http_url_without_credentials() {
+    // Arrange
+    let accepted = [
+        "https://huggingface.co",
+        "https://mirror.example.invalid/models/",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080/",
+        "http://[::1]:8080",
+    ];
+    let rejected = [
+        "http://mirror.example.invalid",
+        "http://192.0.2.1",
+        "ftp://mirror.example.invalid",
+        "https://user:pass@mirror.example.invalid",
+        "https://mirror.example.invalid/?token=1",
+        "https://mirror.example.invalid/#fragment",
+        "mirror.example.invalid",
+        "",
+    ];
+
+    // Act
+    let accepted = accepted.map(Source::parse);
+    let rejected = rejected.map(Source::parse);
+
+    // Assert
+    assert_eq!(
+        accepted[0]
+            .as_ref()
+            .map(|source| source.url("tokenizer.json")),
+        Ok(format!(
+            "https://huggingface.co/mixedbread-ai/mxbai-embed-xsmall-v1/resolve/{}/tokenizer.json",
+            super::REVISION
+        ))
+    );
+    assert_eq!(
+        accepted[1].as_ref().map(|source| source.0.as_str()),
+        Ok("https://mirror.example.invalid/models")
+    );
+    for source in &accepted[2..] {
+        assert!(source.is_ok(), "{source:?}");
+    }
+    for source in rejected {
+        assert!(source.is_err(), "{source:?}");
+    }
+}
+
+#[test]
+fn the_released_checksums_name_the_two_files_the_provider_loads() {
+    // Arrange
+    let directory = Path::new("models");
+
+    // Act
+    let named = files(directory, RELEASED_CHECKSUMS);
+    let unnamed = files(directory, "");
+
+    // Assert
+    assert_eq!(RELEASED_CHECKSUMS.lines().count(), 2);
+    assert_ne!(named, unnamed);
+    for line in RELEASED_CHECKSUMS.lines() {
+        let (digest, file) = line.split_once("  ").expect("sha256sum format");
+        assert_eq!(digest.len(), 64);
+        assert!(file == super::MODEL_FILE || file == super::TOKENIZER_FILE);
+    }
+}
+
+#[test]
+fn the_model_loads_from_files_that_match_and_not_from_missing_or_changed_ones() {
+    // Arrange
+    let directory = TempDir::new().expect("temporary directory");
+    let checksums = crate::fixture::write(directory.path()).expect("fixture is written");
+    let changed = checksums.replace('a', "b").replace('1', "2");
+
+    // Act
+    let loaded = load(directory.path(), &checksums);
+    let wrong_checksums = load(directory.path(), &changed);
+    let missing = load(&directory.path().join("absent"), &checksums);
+
+    // Assert
+    assert_eq!(
+        loaded.expect("the fixture loads").identifier(),
+        "mxbai-embed-xsmall-v1-int8@e6ac24e5"
+    );
+    assert!(wrong_checksums.is_err());
+    assert!(missing.is_err());
+}
+
+#[tokio::test]
+async fn fetch_downloads_and_checks_every_file_and_keeps_those_already_there() {
+    // Arrange
+    let server = serving().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+
+    // Act
+    let first = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
+    let requests = server.received_requests().await.map_or(0, |all| all.len());
+    let second = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
+
+    // Assert
+    let first = first.expect("the first fetch succeeds");
+    assert_eq!(first.downloaded, ["onnx/model_int8.onnx", "tokenizer.json"]);
+    assert_eq!(first.kept, Vec::<String>::new());
+    assert_eq!(requests, 2);
+    for (name, content) in FILES {
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join(name)).expect("file is there"),
+            content
+        );
+    }
+    let second = second.expect("the second fetch succeeds");
+    assert_eq!(second.downloaded, Vec::<String>::new());
+    assert_eq!(second.kept, ["onnx/model_int8.onnx", "tokenizer.json"]);
+    assert_eq!(
+        server.received_requests().await.map_or(0, |all| all.len()),
+        2
+    );
+}
+
+#[tokio::test]
+async fn fetch_replaces_a_file_that_differs_from_its_checksum() {
+    // Arrange
+    let server = serving().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    std::fs::create_dir_all(directory.path().join("onnx")).expect("directory");
+    std::fs::write(directory.path().join("tokenizer.json"), "cut off").expect("stale file");
+
+    // Act
+    let fetched = fetch_files(&client, &source, directory.path(), &checksums(), 1024)
+        .await
+        .expect("fetch succeeds");
+
+    // Assert
+    assert_eq!(fetched.downloaded.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("tokenizer.json")).expect("file is there"),
+        FILES[1].1
+    );
+}
+
+#[tokio::test]
+async fn a_download_that_differs_from_its_checksum_never_reaches_the_directory() {
+    // Arrange
+    let server = serving().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    let wrong = checksums().replace(&hex::encode(Sha256::digest(FILES[0].1)), &"0".repeat(64));
+
+    // Act
+    let error = fetch_files(&client, &source, directory.path(), &wrong, 1024)
+        .await
+        .err();
+
+    // Assert
+    assert!(matches!(&error, Some(FetchError::Mismatch { file }) if file == FILES[0].0));
+    assert_eq!(
+        error.map(|error| error.to_string()),
+        Some("onnx/model_int8.onnx does not match its checksum".to_owned())
+    );
+    assert!(!directory.path().join(FILES[0].0).exists());
+    assert!(!directory.path().join("onnx/model_int8.onnx.part").exists());
+}
+
+#[tokio::test]
+async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_file() {
+    // Arrange
+    let server = MockServer::start().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    Mock::given(method("GET"))
+        .and(path(route(FILES[0].0)))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(route(FILES[1].0)))
+        .respond_with(ResponseTemplate::new(200).set_body_string(FILES[1].1))
+        .mount(&server)
+        .await;
+
+    // Act
+    let refused = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
+    let too_long = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &checksums().lines().skip(1).collect::<Vec<_>>().join("\n"),
+        4,
+    )
+    .await;
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let nowhere = Source::parse(&format!("http://{}", closed.local_addr().expect("address")))
+        .expect("a loopback address is a source");
+    drop(closed);
+    let gone = fetch_files(&client, &nowhere, directory.path(), &checksums(), 1024).await;
+
+    // Assert
+    assert!(
+        matches!(&refused, Err(FetchError::Status { file, status: 404 }) if file == FILES[0].0)
+    );
+    assert_eq!(
+        refused.err().map(|error| error.to_string()),
+        Some("the source answered 404 for onnx/model_int8.onnx".to_owned())
+    );
+    assert!(matches!(&too_long, Err(FetchError::TooLong { file, limit: 4 }) if file == FILES[1].0));
+    assert_eq!(
+        too_long.err().map(|error| error.to_string()),
+        Some("tokenizer.json is longer than 4 bytes".to_owned())
+    );
+    assert!(matches!(&gone, Err(FetchError::Download { file, .. }) if file == FILES[0].0));
+    assert!(
+        gone.err()
+            .map(|error| error.to_string())
+            .is_some_and(|message| message.starts_with("downloading onnx/model_int8.onnx failed"))
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_written_fails_naming_the_file() {
+    // Arrange
+    let server = serving().await;
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    let blocked = directory.path().join("models");
+    std::fs::write(&blocked, "a file where the directory should be").expect("blocking file");
+
+    // Act
+    let error = fetch_files(&client, &source, &blocked, &checksums(), 1024)
+        .await
+        .err();
+
+    // Assert
+    assert!(matches!(&error, Some(FetchError::Write { file, .. }) if file == FILES[0].0));
+    assert!(
+        error
+            .map(|error| error.to_string())
+            .is_some_and(|message| message.starts_with("writing onnx/model_int8.onnx failed"))
+    );
+}
+
+#[tokio::test]
+async fn run_fetch_fetches_into_the_model_directory_of_the_command_line() {
+    // Arrange
+    let server = serving().await;
+    let directory = TempDir::new().expect("temporary directory");
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let arguments = [
+        "ag-sync",
+        "model",
+        "fetch",
+        "--source",
+        &server.uri(),
+        "--model-dir",
+        directory.path().to_str().expect("a UTF-8 path"),
+    ];
+    let command = Cli::try_parse_from(arguments).expect("parses").command;
+    let fetch = match command {
+        Command::Model {
+            command: ModelCommand::Fetch(fetch),
+        } => Some(fetch),
+        Command::Serve(_) => None,
+    }
+    .expect("`ag-sync model fetch` is the fetch command");
+
+    // Act
+    let fetched = run_fetch(&fetch, &checksums()).await;
+    let again = run_fetch(&fetch, &checksums()).await;
+    let released = run_fetch(&fetch, RELEASED_CHECKSUMS).await;
+
+    // Assert
+    assert!(fetched.is_ok(), "{fetched:?}");
+    assert!(again.is_ok(), "{again:?}");
+    assert!(directory.path().join("tokenizer.json").is_file());
+    assert_eq!(
+        released.err().map_or_default(|error| error.to_string()),
+        "onnx/model_int8.onnx does not match its checksum"
+    );
+}
