@@ -1,0 +1,675 @@
+//! Store doubles shared by the sync unit suites.
+
+use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::edit::Request as EditRequest;
+use ag_sync_types::funnel::OnboardingFunnel;
+use ag_sync_types::human_input::Topic;
+use ag_sync_types::idea::Idea;
+use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
+use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
+use async_trait::async_trait;
+
+use super::{
+    Acceptance, Accepted, Changes, Claimed, Listed, MilestoneLimits, MilestoneView, NewMilestone,
+    NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
+    StatusLimits, Store, TakenIdea, TaskView,
+};
+use crate::domain::account::Account;
+use crate::domain::claim::ClaimRequest;
+use crate::domain::dependency::DependencyChange;
+use crate::domain::funnel::Window;
+use crate::domain::idea::IdeaId;
+use crate::domain::link::LinkChange;
+use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
+use crate::domain::milestone::{Milestone, MilestoneEdit};
+use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::refusal::SyncError;
+use crate::domain::related::Embedded;
+use crate::domain::search::SearchQuery;
+use crate::domain::secret::SecretHash;
+use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
+use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::work::Work;
+use crate::embedding::{Pending, Position};
+
+/// A store that fails every operation, except that it may authenticate
+/// every token as one account, so a suite can reach the failure after
+/// authentication.
+#[derive(Default)]
+pub(crate) struct FailingStore {
+    authenticates: Option<Account>,
+}
+
+impl FailingStore {
+    /// Returns a store that authenticates every token as `account` and
+    /// fails everything else.
+    pub(crate) fn authenticating(account: Account) -> Self {
+        Self {
+            authenticates: Some(account),
+        }
+    }
+}
+
+/// The failure every operation of [`FailingStore`] answers.
+fn unavailable() -> SyncError {
+    SyncError::Internal("store is unavailable".into())
+}
+
+#[async_trait]
+impl Store for FailingStore {
+    async fn create_project(&self, _project: Project, _seed: Seed) -> Result<Project, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn list_projects(
+        &self,
+        _owner: u64,
+        _staleness: Staleness,
+    ) -> Result<Vec<Listed>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn member_projects(&self, _member: u64) -> Result<Vec<Project>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn find_project(
+        &self,
+        _member: u64,
+        _key: &ProjectKey,
+    ) -> Result<Option<Project>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn overview(
+        &self,
+        _project: &ProjectAccess,
+        _closed_limit: usize,
+        _event_limit: usize,
+        _staleness: Staleness,
+    ) -> Result<Overview, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn status(
+        &self,
+        _project: &ProjectAccess,
+        _limits: StatusLimits,
+        _staleness: Staleness,
+    ) -> Result<Status, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn roadmap(
+        &self,
+        _project: &ProjectAccess,
+        _scope: RoadmapScope,
+        _done: Option<DoneWork>,
+        _limits: RoadmapLimits,
+        _staleness: Staleness,
+    ) -> Result<RoadmapRead, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _event_limit: Option<usize>,
+    ) -> Result<TaskView, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn search(
+        &self,
+        _project: &ProjectAccess,
+        _query: &SearchQuery,
+    ) -> Result<Searched, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn open_embeddings(
+        &self,
+        _project: &ProjectAccess,
+        _model: &str,
+    ) -> Result<Vec<Embedded>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn pending_embeddings(
+        &self,
+        _model: &str,
+        _after: Option<&Position>,
+        _limit: usize,
+    ) -> Result<Vec<Pending>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn store_embedding(
+        &self,
+        _pending: &Pending,
+        _model: &str,
+        _vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn changes(
+        &self,
+        _project: &ProjectAccess,
+        _after: u64,
+        _limit: usize,
+    ) -> Result<Changes, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn create_task(
+        &self,
+        _project: &ProjectAccess,
+        _task: NewTask,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn create_tasks(
+        &self,
+        _project: &ProjectAccess,
+        _tasks: Vec<PlannedTask>,
+    ) -> Result<Vec<TaskEntry>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_task_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _milestone: u64,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_task_dependencies(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _change: DependencyChange,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn edit_task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _request: EditRequest,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_task_kind(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _change: KindChange,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_task_repository(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _requested: &str,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_repositories(
+        &self,
+        _project: &ProjectAccess,
+        _change: (&[String], &[String]),
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn decisions(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<Vec<StandingDecision>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_decision(
+        &self,
+        _project: &ProjectAccess,
+        _decision: (Topic, &str),
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<StandingDecision, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn revoke_decision(
+        &self,
+        _project: &ProjectAccess,
+        _topic: Topic,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn submit_idea(
+        &self,
+        _project: &ProjectAccess,
+        _id: &IdeaId,
+        _text: &str,
+        _submitter: &Account,
+        _at_ms: u64,
+    ) -> Result<Idea, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn take_idea(&self, _at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn recover_ideas(&self, _now_ms: u64, _lease_ms: u64) -> Result<Recovered, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn propose_idea(
+        &self,
+        _project: &ProjectAccess,
+        _id: &IdeaId,
+        _run_ms: u64,
+        _proposal: &Proposal,
+        _at_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn accept_idea(
+        &self,
+        _project: &ProjectAccess,
+        _id: &IdeaId,
+        _acceptance: Acceptance,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Accepted, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn reject_idea(
+        &self,
+        _project: &ProjectAccess,
+        _id: &IdeaId,
+        _reason: &str,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Idea, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn fail_idea(
+        &self,
+        _project: &ProjectAccess,
+        _id: &IdeaId,
+        _run_ms: u64,
+        _reason: &str,
+        _at_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn proposal_snapshot(&self, _project: &ProjectAccess) -> Result<Snapshot, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn idea(&self, _project: &ProjectAccess, _id: &IdeaId) -> Result<Idea, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn ideas(&self, _project: &ProjectAccess, _limit: usize) -> Result<Vec<Idea>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_task_blocked(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _request: BlockRequest,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<(TaskEntry, bool), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn record_human_input(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _text: &str,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_task_links(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _change: LinkChange,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn milestones(&self, _project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _limits: MilestoneLimits,
+        _staleness: Staleness,
+    ) -> Result<MilestoneView, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn create_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _milestone: NewMilestone,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn edit_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _edit: MilestoneEdit,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn move_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _placement: ag_sync_types::milestone::Placement,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_milestone_dependencies(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _change: DependencyChange,
+        _actor: &Account,
+        _session: Option<String>,
+        _at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn close_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _closure: (MilestoneStatus, Option<&[u64]>),
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn reopen_milestone(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn claim_task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _request: ClaimRequest,
+    ) -> Result<Claimed, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn add_note(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _proof: SecretHash,
+        _actor: &Account,
+        _note: String,
+        _at_ms: u64,
+    ) -> Result<u64, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn finish_task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _proof: SecretHash,
+        _actor: &Account,
+        _finish: Finish,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn report_activity(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _proof: SecretHash,
+        _at_ms: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn release_task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _releaser: Releaser,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn cancel_task(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _cancellation: &Cancellation,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn start_work(
+        &self,
+        _project: &ProjectAccess,
+        _work: Work,
+    ) -> Result<Started, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn create_token(&self, _token: NewToken) -> Result<Token, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn list_tokens(&self, _github_id: u64) -> Result<Vec<Token>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn revoke_token(&self, _github_id: u64, _token_id: &str) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn revoke_all_tokens(&self, _github_id: u64) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn members(&self, _project: &ProjectAccess, _now_ms: u64) -> Result<Members, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn invite(
+        &self,
+        _project: &ProjectAccess,
+        _invitation: Invitation,
+    ) -> Result<Invitation, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn revoke_invitation(
+        &self,
+        _project: &ProjectAccess,
+        _id: &InvitationId,
+        _now_ms: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn invitations(&self, _invitee: u64, _now_ms: u64) -> Result<Vec<Received>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn accept_invitation(
+        &self,
+        _invitee: u64,
+        _id: &InvitationId,
+        _now_ms: u64,
+    ) -> Result<Project, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn decline_invitation(
+        &self,
+        _invitee: u64,
+        _id: &InvitationId,
+        _now_ms: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn remove_member(
+        &self,
+        _project: &ProjectAccess,
+        _departing: u64,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Departure, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn transfer_ownership(
+        &self,
+        _project: &ProjectAccess,
+        _heir: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn project_heads(&self) -> Result<Vec<ProjectHead>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn onboarding_funnel(&self, _window: Window) -> Result<OnboardingFunnel, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn insert_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: NoticeKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn due_notices(&self, _now_ms: u64, _limit: usize) -> Result<Vec<DueNotice>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn finish_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: NoticeKey,
+        _ending: NoticeEnding,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn reschedule_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: NoticeKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn authenticate(
+        &self,
+        _hash: SecretHash,
+        _now_ms: u64,
+    ) -> Result<Option<AuthenticatedToken>, SyncError> {
+        self.authenticates
+            .clone()
+            .map(|account| AuthenticatedToken {
+                account,
+                project_key: None,
+            })
+            .map(Some)
+            .ok_or_else(unavailable)
+    }
+}

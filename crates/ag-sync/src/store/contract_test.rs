@@ -1,0 +1,308 @@
+//! The behavior every store shares, as scenarios over `&dyn Store` that
+//! each adapter's suite runs against a fresh, empty store of its own, so
+//! the adapters cannot drift apart.
+
+#[path = "contract_test/acceptance_test.rs"]
+pub(crate) mod acceptance_test;
+#[path = "contract_test/block_test.rs"]
+pub(crate) mod block_test;
+#[path = "contract_test/call_test.rs"]
+pub(crate) mod call_test;
+#[path = "contract_test/checkpoint_test.rs"]
+pub(crate) mod checkpoint_test;
+#[path = "contract_test/claim_test.rs"]
+pub(crate) mod claim_test;
+#[path = "contract_test/concurrency_test.rs"]
+pub(crate) mod concurrency_test;
+#[path = "contract_test/decision_answer_test.rs"]
+pub(crate) mod decision_answer_test;
+#[path = "contract_test/decision_test.rs"]
+pub(crate) mod decision_test;
+#[path = "contract_test/dependency_test.rs"]
+pub(crate) mod dependency_test;
+#[path = "contract_test/edit_test.rs"]
+pub(crate) mod edit_test;
+#[path = "contract_test/embedding_test.rs"]
+pub(crate) mod embedding_test;
+#[path = "contract_test/follow_up_test.rs"]
+pub(crate) mod follow_up_test;
+#[path = "contract_test/funnel_test.rs"]
+pub(crate) mod funnel_test;
+#[path = "contract_test/human_input_test.rs"]
+pub(crate) mod human_input_test;
+#[path = "contract_test/idea_decision_test.rs"]
+pub(crate) mod idea_decision_test;
+#[path = "contract_test/idea_planning_test.rs"]
+pub(crate) mod idea_planning_test;
+#[path = "contract_test/idea_test.rs"]
+pub(crate) mod idea_test;
+#[path = "contract_test/invitation_test.rs"]
+pub(crate) mod invitation_test;
+#[path = "contract_test/kind_test.rs"]
+pub(crate) mod kind_test;
+#[path = "contract_test/leave_test.rs"]
+pub(crate) mod leave_test;
+#[path = "contract_test/link_test.rs"]
+pub(crate) mod link_test;
+#[path = "contract_test/member_test.rs"]
+pub(crate) mod member_test;
+#[path = "contract_test/milestone_dependency_test.rs"]
+pub(crate) mod milestone_dependency_test;
+#[path = "contract_test/milestone_test.rs"]
+pub(crate) mod milestone_test;
+#[path = "contract_test/notice_test.rs"]
+pub(crate) mod notice_test;
+#[path = "contract_test/ownership_test.rs"]
+pub(crate) mod ownership_test;
+#[path = "contract_test/project_test.rs"]
+pub(crate) mod project_test;
+#[path = "contract_test/repository_test.rs"]
+pub(crate) mod repository_test;
+#[path = "contract_test/roadmap_test.rs"]
+pub(crate) mod roadmap_test;
+#[path = "contract_test/status_test.rs"]
+pub(crate) mod status_test;
+#[path = "contract_test/support_test.rs"]
+pub(crate) mod support_test;
+#[path = "contract_test/task_test.rs"]
+pub(crate) mod task_test;
+#[path = "contract_test/token_test.rs"]
+pub(crate) mod token_test;
+#[path = "contract_test/work_test.rs"]
+pub(crate) mod work_test;
+#[path = "contract_test/work_time_test.rs"]
+pub(crate) mod work_time_test;
+
+/// Invokes `$adapter!` with every scenario as `module::scenario`, so each
+/// adapter's suite runs the same list.
+macro_rules! scenarios {
+    ($adapter:ident) => {
+        $adapter! {
+            acceptance_test::a_task_and_a_milestone_keep_their_criteria_in_order_from_creation,
+            acceptance_test::a_tasks_criteria_are_replaced_whole_while_open_and_logged_once,
+            acceptance_test::a_milestones_criteria_are_replaced_whole_while_open_and_logged_once,
+            acceptance_test::a_closed_milestone_takes_no_criteria_until_it_is_reopened,
+            acceptance_test::a_task_finished_with_every_criterion_named_reads_confirmed,
+            acceptance_test::a_checkpoints_own_refusal_comes_before_one_about_its_criteria,
+            acceptance_test::a_milestone_closed_as_done_with_every_criterion_named_reads_confirmed_until_reopened,
+            funnel_test::the_funnel_counts_each_step_of_the_projects_created_in_the_window,
+            human_input_test::a_task_is_filed_with_its_forecast_and_every_read_carries_it,
+            human_input_test::a_forecast_is_set_and_changed_and_each_change_is_logged_once,
+            human_input_test::a_forecast_stores_reads_and_changes_its_topic_and_each_change_is_logged_once,
+            human_input_test::a_person_records_input_that_replaces_the_one_before_and_the_log_keeps_both,
+            human_input_test::a_person_records_no_input_a_task_does_not_forecast_nor_text_outside_its_limits,
+            human_input_test::an_unanswered_required_forecast_due_before_start_refuses_every_way_to_take_the_task,
+            human_input_test::a_claim_held_when_the_forecast_became_required_stays_and_an_answer_lifts_the_gate,
+            human_input_test::an_unanswered_required_forecast_due_at_landing_refuses_only_the_finish,
+            human_input_test::an_input_due_at_landing_gates_no_other_move_and_an_answer_lifts_it,
+            human_input_test::a_task_gated_before_start_reads_blocked_until_it_is_claimed_or_answered,
+            human_input_test::a_status_and_the_roadmap_list_a_task_gated_before_start_as_blocked,
+            human_input_test::the_owner_queue_counts_the_open_tasks_forecast_to_need_input_that_has_none,
+            member_test::a_project_does_not_exist_for_an_account_that_is_not_its_member,
+            invitation_test::an_invitee_accepts_into_the_project_and_reads_it_by_its_key,
+            invitation_test::only_the_owner_invites_and_revokes,
+            invitation_test::only_the_invitee_answers_and_an_expired_invitation_is_gone,
+            invitation_test::inviting_again_renews_the_pending_invitation,
+            invitation_test::a_project_keeps_to_its_members_and_pending_invitations,
+            invitation_test::simultaneous_acceptances_and_a_revocation_settle_once,
+            invitation_test::an_invitee_reads_its_invitations_the_oldest_first,
+            invitation_test::an_account_keeps_to_its_limit_of_pending_invitations,
+            invitation_test::simultaneous_invitations_of_one_account_keep_to_its_limit,
+            leave_test::the_owner_removes_a_member_whose_claims_end_and_whose_work_stays,
+            leave_test::a_removed_member_reaches_the_project_no_more,
+            leave_test::a_member_leaves_and_only_the_owner_removes_others,
+            leave_test::a_removed_member_rejoins_through_a_new_invitation,
+            ownership_test::the_owner_hands_the_project_to_a_member_that_every_reader_sees_at_once,
+            ownership_test::the_new_owner_alone_manages_the_project_and_the_former_owner_may_leave,
+            ownership_test::only_the_owner_hands_ownership_and_only_to_another_member,
+            dependency_test::dependencies_are_stored_and_logged_on_the_dependent,
+            milestone_dependency_test::a_milestone_is_created_with_its_dependencies_in_one_step,
+            milestone_dependency_test::dependencies_are_changed_and_logged_on_the_dependent,
+            milestone_dependency_test::a_refused_milestone_dependency_change_changes_nothing,
+            milestone_dependency_test::a_milestone_names_only_its_own_projects_milestones,
+            dependency_test::a_change_that_changes_nothing_appends_nothing,
+            dependency_test::a_refused_change_changes_nothing,
+            dependency_test::a_task_is_created_with_its_dependencies_in_one_step,
+            dependency_test::a_creation_with_a_bad_dependency_creates_nothing,
+            dependency_test::a_task_answers_twenty_dependents_and_counts_the_rest,
+            dependency_test::a_canceled_dependency_stays_until_removed,
+            dependency_test::a_cycle_is_refused_through_open_tasks_only,
+            dependency_test::simultaneous_halves_of_a_cycle_pass_once,
+            dependency_test::every_read_says_what_a_task_waits_on_as_its_dependencies_close,
+            roadmap_test::a_roadmap_reads_what_each_task_waits_on_and_adds_up_to_the_status,
+            roadmap_test::a_roadmap_scope_names_a_milestone_of_the_project,
+            roadmap_test::too_many_open_tasks_are_counted_without_dependencies,
+            roadmap_test::a_roadmap_answers_a_scopes_done_work_on_request_latest_first,
+            roadmap_test::a_roadmap_counts_checkpoints_in_scope_and_names_one_its_chain_passes,
+            call_test::a_call_creates_its_tasks_in_order_with_their_dependencies,
+            call_test::a_refused_call_creates_nothing,
+            call_test::two_sessions_filing_one_plan_are_refused_whole,
+            checkpoint_test::a_held_checkpoint_produces_tasks_and_its_finish_rewires_its_dependents,
+            checkpoint_test::a_checkpoint_finishes_only_with_what_it_produced_or_nothing_needed,
+            checkpoint_test::a_rewiring_into_a_cycle_or_past_twenty_refuses_the_finish,
+            checkpoint_test::a_task_past_the_planning_horizon_must_be_a_checkpoint,
+            checkpoint_test::a_start_of_work_never_takes_a_checkpoint,
+            block_test::a_block_keeps_its_first_time_and_each_change_is_logged,
+            block_test::closing_a_blocked_task_clears_its_block_without_an_unblocking,
+            block_test::the_status_and_the_roadmap_answer_blocked_tasks,
+            claim_test::a_fresh_claim_holds_the_task_and_replaces_nothing,
+            claim_test::another_claim_is_refused_until_a_stale_takeover,
+            claim_test::claims_refuse_a_missing_or_closed_task,
+            claim_test::a_note_needs_the_live_claim_and_counts_as_activity,
+            claim_test::finishing_records_the_outcome_and_ends_the_claim,
+            claim_test::the_holder_releases_with_its_claim_and_a_note,
+            claim_test::an_administrator_releases_any_live_claim,
+            concurrency_test::simultaneous_creations_of_one_key_make_one_project,
+            concurrency_test::simultaneous_claims_grant_exactly_one,
+            concurrency_test::simultaneous_guarded_creates_make_one_task,
+            concurrency_test::simultaneous_creates_number_tasks_and_events_without_gaps,
+            concurrency_test::simultaneous_starts_of_the_same_work_hold_it_once,
+            concurrency_test::simultaneous_milestone_moves_serialize_and_keep_dense_positions,
+            edit_test::a_title_is_corrected_in_any_state_and_a_brief_while_open,
+            edit_test::a_corrected_title_is_searched_and_guarded_only_in_its_project,
+            embedding_test::tasks_wait_for_a_vector_oldest_first_across_projects_and_page_after_a_position,
+            embedding_test::a_vector_is_stored_over_the_text_it_was_made_from_and_per_model,
+            embedding_test::every_change_of_a_tasks_text_drops_its_vector_and_nothing_else_does,
+            embedding_test::search_finds_tasks_close_in_meaning_by_the_queries_model_in_its_own_project,
+            embedding_test::a_task_whose_title_is_the_query_ranks_first_though_a_brief_quotes_it,
+            embedding_test::the_open_tasks_with_a_vector_of_a_model_are_listed_in_their_own_project,
+            embedding_test::tasks_without_a_vector_still_appear_by_their_words_and_a_changed_text_loses_its_meaning,
+            follow_up_test::a_follow_up_names_a_done_or_canceled_task_and_may_be_followed_up,
+            follow_up_test::a_task_answers_its_first_follow_ups_and_how_many_more,
+            kind_test::a_bug_names_where_it_was_found_and_its_kind_is_corrected_while_open,
+            link_test::links_keep_their_order_and_each_change_is_logged,
+            link_test::a_held_task_answers_its_latest_link_on_the_board_and_the_status,
+            link_test::a_task_created_with_links_appends_its_creation_alone,
+            link_test::a_change_is_refused_whole_and_a_finish_keeps_to_the_pull_request,
+            milestone_test::milestones_are_numbered_from_one_logged_and_counted,
+            milestone_test::milestones_go_last_or_before_or_after_an_open_milestone,
+            milestone_test::move_milestone_places_before_or_after_and_skips_noops,
+            milestone_test::move_milestone_refuses_closed_self_and_missing,
+            milestone_test::effective_position_lifts_dependency_and_closing_first_advances_next,
+            milestone_test::a_task_is_created_only_under_an_open_milestone,
+            milestone_test::a_tasks_milestone_changes_and_is_logged,
+            milestone_test::editing_closing_and_reopening_follow_the_status,
+            milestone_test::refiling_under_a_closed_current_milestone_changes_nothing,
+            milestone_test::unknown_milestones_are_not_found,
+            milestone_test::each_project_files_under_its_own_milestone_of_a_shared_number,
+            milestone_test::a_milestone_read_shows_open_tasks_first_and_counts_the_rest,
+            milestone_test::a_canceled_milestone_reopens_and_milestones_stay_in_their_project,
+            work_time_test::a_task_and_its_milestone_read_the_first_claim_from_the_log,
+            work_time_test::a_milestone_follows_its_tasks_when_one_is_filed_elsewhere,
+            work_time_test::a_task_read_by_its_earliest_claim_not_its_latest_entry_in_the_log,
+            project_test::projects_are_created_once_per_key_and_listed_by_key,
+            project_test::projects_are_seeded_with_their_onboarding,
+            project_test::the_list_answers_the_open_milestones_of_each_project,
+            project_test::counts_follow_the_derived_state,
+            project_test::overviews_answer_open_tasks_the_latest_closed_and_the_latest_events,
+            project_test::every_method_refuses_an_unknown_or_another_accounts_project,
+            project_test::changes_answer_the_events_after_a_seq_up_to_a_limit,
+            project_test::search_ranks_matched_words_then_title_words_then_newer_within_its_scope,
+            project_test::search_does_not_count_the_words_the_projects_open_titles_share,
+            status_test::a_status_counts_the_project_and_each_milestone,
+            status_test::a_status_answers_stale_active_and_done_tasks_within_its_limits,
+            status_test::a_status_reads_only_its_own_project,
+            status_test::a_status_derives_the_times_of_done_tasks_from_the_log,
+            status_test::a_status_compares_the_forecasts_of_closed_tasks_with_their_blocks,
+            task_test::tasks_are_numbered_from_one_and_logged,
+            task_test::a_task_created_with_a_claim_is_held_at_once,
+            task_test::a_task_stores_the_account_identifier_of_its_creator,
+            task_test::a_created_event_carries_the_session_label_a_caller_gives,
+            task_test::the_guard_refuses_similar_open_tasks_until_each_is_named,
+            task_test::the_guard_ignores_the_words_a_projects_open_titles_share,
+            task_test::a_retry_with_the_printed_list_passes_unless_new_work_appeared,
+            task_test::a_task_view_answers_its_latest_events_or_all_of_them,
+            task_test::numbers_beyond_any_task_are_not_found,
+            task_test::canceling_closes_an_open_task_and_ends_its_claim,
+            token_test::tokens_are_listed_per_account_newest_first,
+            token_test::revoking_stops_only_the_named_token_of_the_account_at_once,
+            token_test::revoking_all_stops_every_token_of_the_account_and_no_other,
+            token_test::authenticating_records_the_last_use_at_most_once_a_minute,
+            token_test::ephemeral_tokens_are_hidden_scoped_pruned_and_revoked,
+            work_test::a_start_creates_its_task_once_a_milestone_fits_it,
+            work_test::a_start_finds_no_project_the_account_is_not_a_member_of,
+            work_test::a_start_with_no_close_open_milestone_is_refused_and_creates_nothing,
+            work_test::a_start_claims_the_open_task_that_says_the_same_thing,
+            work_test::a_start_is_refused_while_another_session_holds_the_work,
+            work_test::a_takeover_follows_the_claim_rules,
+            work_test::an_activity_report_needs_the_live_claim_and_changes_nothing_else,
+            work_test::a_start_files_a_new_task_under_the_closest_milestone,
+            work_test::a_start_that_claims_a_filed_task_keeps_its_milestone,
+            work_test::a_start_by_task_number_claims_explicitly_with_dependencies_and_links,
+            repository_test::a_task_names_a_listed_repository_as_the_list_spells_it,
+            repository_test::a_project_without_repositories_files_tasks_naming_none,
+            repository_test::a_task_moves_to_another_listed_repository_in_any_state,
+            repository_test::the_owner_changes_the_repositories_and_each_change_is_an_event,
+            repository_test::a_roadmap_answers_the_repository_of_each_open_and_done_task,
+            repository_test::a_search_keeps_to_the_tasks_of_a_repository,
+            repository_test::a_start_records_the_listed_repository_of_its_remote,
+            repository_test::a_start_files_its_task_in_the_listed_repository_of_its_remote,
+            decision_test::the_owner_sets_edits_lists_and_revokes_decisions_and_each_change_is_an_event,
+            decision_test::a_decision_refuses_text_outside_its_limits_and_a_topic_a_person_always_answers,
+            decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
+            decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
+            decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,
+            decision_answer_test::editing_a_decision_re_records_the_open_tasks_it_answered,
+            decision_answer_test::revoking_a_decision_withdraws_only_its_answers_on_open_tasks_and_they_gate_again,
+            idea_test::a_member_submits_ideas_and_every_read_answers_them_and_each_is_an_event,
+            idea_test::the_twenty_first_idea_of_a_utc_day_is_refused_and_the_next_day_takes_one,
+            idea_test::another_projects_ideas_are_never_read_or_counted,
+            idea_test::ideas_with_one_submission_time_list_by_identifier_descending,
+            idea_planning_test::the_planner_takes_the_oldest_submitted_idea_of_any_project_once,
+            idea_planning_test::a_planning_idea_is_proposed_or_failed_and_each_is_an_event,
+            idea_planning_test::an_idea_that_is_not_planning_or_not_there_is_not_ended_and_nothing_is_appended,
+            idea_planning_test::simultaneous_takers_take_each_idea_once,
+            idea_planning_test::a_snapshot_reads_what_a_proposal_is_checked_against,
+            idea_planning_test::a_run_a_recovery_ended_cannot_end_the_run_that_replaced_it,
+            idea_planning_test::an_idea_a_stopped_run_left_planning_waits_again_and_is_taken_again,
+            idea_planning_test::an_idea_whose_runs_are_spent_is_failed_by_recovery_and_not_taken_again,
+            idea_planning_test::recovery_requeues_the_ideas_of_every_project_and_leaves_the_rest_alone,
+            idea_planning_test::a_run_within_its_lease_keeps_its_idea_while_an_older_run_is_recovered,
+            idea_planning_test::simultaneous_recoverers_recover_each_idea_once,
+            idea_decision_test::an_accept_creates_the_milestone_and_the_tasks_in_one_step_and_logs_them,
+            idea_decision_test::an_edited_proposal_is_what_an_accept_applies_and_the_idea_keeps,
+            idea_decision_test::a_refused_accept_applies_nothing_and_leaves_the_idea_proposed,
+            idea_decision_test::the_owner_rejects_a_proposal_with_a_reason_and_nothing_is_created,
+            idea_decision_test::only_an_idea_that_is_proposed_is_decided_and_only_once,
+        }
+    };
+}
+
+pub(crate) use scenarios;
+
+/// Invokes `$adapter!` with every scenario that needs a member who does not
+/// own the project, each taking a [`support_test::Joinable`] store.
+macro_rules! joinable_scenarios {
+    ($adapter:ident) => {
+        $adapter! {
+            member_test::a_member_finds_a_joined_project_by_its_key_and_no_other,
+            member_test::no_account_creates_a_project_under_a_taken_key,
+            member_test::an_owner_without_its_row_creates_its_project_again_nowhere,
+            member_test::a_member_starts_work_in_a_joined_project,
+            repository_test::only_the_owner_changes_the_repositories,
+            decision_test::only_the_owner_changes_the_decisions_and_every_member_lists_them,
+            idea_decision_test::only_the_owner_decides_and_a_member_is_refused_before_anything_else,
+        }
+    };
+}
+
+pub(crate) use joinable_scenarios;
+
+/// Invokes `$adapter!` with every scenario that reads a notice in any status,
+/// each taking a [`support_test::Noticed`] store.
+macro_rules! noticed_scenarios {
+    ($adapter:ident) => {
+        $adapter! {
+            notice_test::a_second_insert_for_one_task_and_forecast_time_changes_nothing,
+            notice_test::a_changed_forecast_or_another_task_is_a_new_notice,
+            notice_test::due_notices_list_the_pending_ones_that_are_due_by_time_across_projects,
+            notice_test::a_notice_is_rescheduled_and_finished_as_the_notifier_decides,
+            notice_test::a_missing_or_ended_notice_is_not_changed_by_finishing_or_rescheduling,
+            notice_test::a_notice_needs_a_task_of_the_project_and_a_member_asking,
+            notice_test::simultaneous_inserts_of_one_notice_insert_it_once,
+            notice_test::project_heads_answer_each_projects_latest_event_by_key,
+        }
+    };
+}
+
+pub(crate) use noticed_scenarios;

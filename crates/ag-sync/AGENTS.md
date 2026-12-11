@@ -1,0 +1,46 @@
+# ag-sync
+
+The core of Sync, the record of the work happening in a project: tasks filed under
+milestones that agents and people take, note on, and finish. It holds the domain rules,
+the use cases of the service, the `Store` port with an in-memory store, and the ports a
+program supplies for what the core does not own. The values, limits, and pure rules
+every store and reader computes alike live in `ag-sync-types`.
+
+## Boundaries
+
+- Keep the crate to the domain, the service, the store port, and the ports below. A
+  program that embeds Sync composes them: it chooses the store, the clock, the random
+  source, and each adapter. The core reads no configuration, environment, or process
+  state, and names no host, hosting provider, or model provider. Accounts are GitHub
+  identities and agent sessions reach the use cases through MCP, so both appear in names
+  and docs; anything else about an account service stays behind a port.
+- `src/domain` holds every rule as pure functions. A store calls them inside its own
+  atomic operation and never reimplements one. Rules that every store must compute alike
+  belong to `ag-sync-types`; the domain calls them, maps their refusals, and adds none
+  of its own.
+- `src/store.rs` is the `Store` port. Every change the contract calls atomic is one
+  method that an adapter runs as one operation under the project's lock, appending its
+  events in the same step. A project is named by its `ProjectAccess`, and an adapter
+  finds it only for a member, so a project the caller is not a member of does not exist
+  for it.
+- `src/store/memory.rs` is the in-memory store. `src/store/contract_test` holds the
+  scenarios every adapter runs against a fresh store of its own, so the adapters cannot
+  drift apart: add a scenario there before adding behavior to a store.
+- `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
+  and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
+- A port is a trait with a fake used by the tests: `notifier::Notifier` delivers a
+  question notice, `planner::Planner` plans an idea, `embedding::Embedder` turns text
+  into a vector, and `access::AccessTokens` verifies a credential the core cannot check.
+  A missing port switches its feature off; it never changes another rule.
+- A failure the store reports as `SyncError::Internal` is only logged, so it never
+  carries task text, a token, or a credential.
+- Keep fixtures synthetic: invented projects, people, and repositories.
+
+## Integration
+
+- Consult `crates/ag-sync/src/lib.rs` for the module list. `body` holds what the use
+  cases take and answer, `notice` what a notifier delivers, and `ag-sync-types` the
+  values they carry.
+- Add a store adapter by running every scenario of `store::contract` against it, as
+  `store/memory_test.rs` does. The suite is crate-private, so an adapter in another
+  crate cannot run it yet.

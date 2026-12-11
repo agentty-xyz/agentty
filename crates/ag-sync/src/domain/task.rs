@@ -1,0 +1,793 @@
+//! Tasks, the claims that hold them, and the state a reader sees, which is
+//! derived from the stored status and the claim so the two cannot disagree.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use ag_sync_types::acceptance::{self, Work};
+use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::human_input::{self, Forecast, Level, When};
+use ag_sync_types::limit::{
+    BRIEF_MAX_CHARS, RESULT_URL_MAX_CHARS, SESSION_MAX_CHARS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
+};
+use ag_sync_types::model::{
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, TaskKind, TaskLink,
+    TaskState, TaskSummary,
+};
+use ag_sync_types::roadmap::Unmet;
+use ag_sync_types::text as clean;
+
+use crate::domain::account::Account;
+use crate::domain::project::ProjectKey;
+use crate::domain::refusal::{Gated, Refusal};
+use crate::domain::text;
+
+/// What a task is stored as.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskStatus {
+    /// Not yet done or canceled.
+    Open,
+    /// Finished.
+    Done,
+    /// Abandoned on purpose.
+    Canceled,
+}
+
+/// A task as it is stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Task {
+    /// What must be true for it to count as done, in order, at most
+    /// [`ag_sync_types::limit::ACCEPTANCE_CRITERIA_MAX`].
+    pub acceptance_criteria: Vec<String>,
+    /// Why the open task is blocked and since when, if it is.
+    pub blocked: Option<Blocked>,
+    /// What the work is.
+    pub brief: String,
+    /// When it closed, in Unix epoch milliseconds, once it has.
+    pub closed_at_ms: Option<u64>,
+    /// When it was created, in Unix epoch milliseconds.
+    pub created_at_ms: u64,
+    /// The login of the account that created it.
+    pub created_by: String,
+    /// The GitHub identifier of the account that created it; `None` for a
+    /// task stored before the identifier was kept whose creator's login
+    /// named no member of its project. No surface shows it.
+    pub created_by_github_id: Option<u64>,
+    /// Whether the session that finished it confirmed its criteria; only a
+    /// done task can be confirmed.
+    pub criteria_confirmed: bool,
+    /// When the earliest `task_claimed` event that names it happened, read
+    /// from the log by a store; `None` for a task never claimed.
+    pub first_claimed_at_ms: Option<u64>,
+    /// The number of the done or canceled task it follows up, if any.
+    pub follows_up: Option<u64>,
+    /// Where a bug was found, if it names where.
+    pub found_in: Option<TaskLink>,
+    /// The input forecast for it from a person, if it has a forecast.
+    pub human_input: Option<HumanInput>,
+    /// The latest answer a person recorded to the forecast.
+    pub human_input_recorded: Option<HumanInputRecorded>,
+    /// Whether it is ordinary work or a bug.
+    pub kind: TaskKind,
+    /// The number of the milestone it is filed under, which every task has.
+    pub milestone: u64,
+    /// Its number within the project.
+    pub number: u64,
+    /// The repository of the project's list its work is done in, spelled
+    /// as the list spelled it, if it names one.
+    pub repository: Option<String>,
+    /// What the work produced, as a URL, once it is done.
+    pub result_url: Option<String>,
+    /// Where it stands.
+    pub status: TaskStatus,
+    /// What the work did, or why it was canceled, once it is closed.
+    pub summary: Option<String>,
+    /// What it is called.
+    pub title: String,
+    /// When the latest event that names it happened.
+    pub updated_at_ms: u64,
+}
+
+/// What a live claim says about the session that holds a task. It never
+/// carries the claim's secret.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Hold {
+    /// The account whose session holds the task.
+    pub account: Account,
+    /// When it was claimed, in Unix epoch milliseconds.
+    pub claimed_at_ms: u64,
+    /// When the claim was taken or last noted on.
+    pub last_activity_at_ms: u64,
+    /// The label of the holding session.
+    pub session: Option<String>,
+}
+
+impl Hold {
+    /// Returns the holder as readers see it.
+    pub fn to_api(&self) -> Holder {
+        Holder {
+            claimed_at_ms: self.claimed_at_ms,
+            github_login: clean::line(&self.account.github_login),
+            last_activity_at_ms: self.last_activity_at_ms,
+            session: self.session.as_deref().map(clean::line),
+        }
+    }
+}
+
+/// The current time and the stale threshold, which together decide whether
+/// a held task reads as stale.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Staleness {
+    /// The time to judge by, in Unix epoch milliseconds.
+    pub now_ms: u64,
+    /// How long a claim may be silent before it is stale.
+    pub stale_after_ms: u64,
+}
+
+impl Staleness {
+    /// Returns whether `hold` has been quiet for longer than the threshold.
+    pub fn is_stale(self, hold: &Hold) -> bool {
+        self.now_ms.saturating_sub(hold.last_activity_at_ms) > self.stale_after_ms
+    }
+}
+
+/// A task with its live claim, if it has one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskEntry {
+    /// The live claim, if any.
+    pub hold: Option<Hold>,
+    /// The task's latest link, which a store reads for the held tasks of a
+    /// board and of a status only.
+    pub link: Option<TaskLink>,
+    /// The task.
+    pub task: Task,
+}
+
+impl TaskEntry {
+    /// Returns the state a reader sees at `staleness`.
+    pub fn state(&self, staleness: Staleness) -> TaskState {
+        match (self.task.status, &self.hold) {
+            (TaskStatus::Done, _) => TaskState::Done,
+            (TaskStatus::Canceled, _) => TaskState::Canceled,
+            (TaskStatus::Open, None) => TaskState::Unclaimed,
+            (TaskStatus::Open, Some(hold)) if staleness.is_stale(hold) => TaskState::Stale,
+            (TaskStatus::Open, Some(_)) => TaskState::InProgress,
+        }
+    }
+
+    /// Returns the block a reader sees: the stored one, and for an unclaimed
+    /// task that a `required` forecast gates before start, the derived one,
+    /// which Sync stores nowhere. A claim already held, and a closed task,
+    /// have none of it.
+    pub fn blocked(&self) -> Option<Blocked> {
+        let task = &self.task;
+        let derived = || {
+            if self.hold.is_some() || task.status != TaskStatus::Open {
+                return None;
+            }
+
+            human_input::gate_block(
+                task.human_input.as_ref(),
+                task.human_input_recorded.as_ref(),
+            )
+        };
+
+        task.blocked
+            .clone()
+            .or_else(derived)
+            .map(|blocked| clean_blocked(&blocked))
+    }
+
+    /// Returns the task as a list shows it, without what it waits on, which
+    /// [`TaskEntry::to_waiting_summary`] adds.
+    pub fn to_summary(&self, staleness: Staleness) -> TaskSummary {
+        TaskSummary {
+            blocked: self.blocked(),
+            broken: None,
+            closed_at_ms: self.task.closed_at_ms,
+            first_claimed_at_ms: self.task.first_claimed_at_ms,
+            follows_up: self.task.follows_up,
+            holder: self.hold.as_ref().map(Hold::to_api),
+            human_input: self.task.human_input.as_ref().map(clean_human_input),
+            human_input_recorded: self.task.human_input_recorded.as_ref().map(clean_recorded),
+            kind: self.task.kind,
+            link: self.link.as_ref().map(clean_link),
+            milestone: self.task.milestone,
+            number: self.task.number,
+            repository: self.task.repository.as_deref().map(clean::line),
+            state: self.state(staleness),
+            title: clean::line(&self.task.title),
+            updated_at_ms: self.task.updated_at_ms,
+            waits_on: None,
+            waits_on_milestones: None,
+        }
+    }
+
+    /// Returns the task as a list shows it with what it waits on: the
+    /// dependencies of `unmet` that name it, none for a closed task.
+    pub fn to_waiting_summary(
+        &self,
+        staleness: Staleness,
+        unmet: &BTreeMap<u64, Unmet>,
+    ) -> TaskSummary {
+        let open = self.task.status == TaskStatus::Open;
+
+        waiting(
+            self.to_summary(staleness),
+            unmet.get(&self.task.number).filter(|_| open),
+        )
+    }
+
+    /// Returns the task as a project's status shows a done one: closed at
+    /// its closing time, which every closed task has.
+    pub fn to_finished(&self) -> FinishedTask {
+        let task = &self.task;
+
+        FinishedTask {
+            closed_at_ms: task.closed_at_ms.unwrap_or(task.updated_at_ms),
+            first_claimed_at_ms: task.first_claimed_at_ms,
+            milestone: task.milestone,
+            number: task.number,
+            repository: task.repository.clone(),
+            result_url: task.result_url.clone(),
+            title: clean::line(&task.title),
+        }
+    }
+
+    /// Returns the whole task, without its dependencies, which only a task's
+    /// read answers.
+    pub fn to_api(&self, staleness: Staleness) -> model::Task {
+        let task = &self.task;
+
+        model::Task {
+            acceptance_criteria: task
+                .acceptance_criteria
+                .iter()
+                .map(|criterion| clean::line(criterion))
+                .collect(),
+            blocked: self.blocked(),
+            brief: clean::text(&task.brief),
+            closed_at_ms: task.closed_at_ms,
+            created_at_ms: task.created_at_ms,
+            created_by: clean::line(&task.created_by),
+            criteria_confirmed: task.criteria_confirmed,
+            depends_on: None,
+            first_claimed_at_ms: task.first_claimed_at_ms,
+            follows_up: task.follows_up,
+            found_in: task.found_in.as_ref().map(clean_link),
+            human_input: task.human_input.as_ref().map(clean_human_input),
+            human_input_recorded: task.human_input_recorded.as_ref().map(clean_recorded),
+            kind: task.kind,
+            links: None,
+            milestone: task.milestone,
+            number: task.number,
+            repository: task.repository.as_deref().map(clean::line),
+            result_url: task.result_url.clone(),
+            state: self.state(staleness),
+            summary: task.summary.as_deref().map(clean::text),
+            title: clean::line(&task.title),
+            updated_at_ms: task.updated_at_ms,
+            waits_on_milestones: None,
+        }
+    }
+}
+
+impl Task {
+    /// Checks that no `required` forecast without a recorded input gates the
+    /// task at `when`, as claiming and taking it over, which are due before
+    /// start, and finishing it, which is due at landing, require. A task
+    /// that is unset, forecast otherwise, or answered passes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::HumanInputRequired`] for the task of the project
+    /// `project` when the forecast gates it.
+    pub fn check_gate(&self, project: &ProjectKey, when: When) -> Result<(), Refusal> {
+        let gated = human_input::gates(
+            self.human_input.as_ref(),
+            self.human_input_recorded.as_ref(),
+            when,
+        );
+        let Some(what) = self.human_input.as_ref().filter(|_| gated) else {
+            return Ok(());
+        };
+
+        Err(Refusal::HumanInputRequired(Box::new(Gated {
+            number: self.number,
+            project: project.as_str().to_owned(),
+            what: clean::line(what.what.as_deref().unwrap_or_default()),
+            when,
+            work: None,
+        })))
+    }
+}
+
+/// The validated title and brief of a new task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Wording {
+    /// The brief.
+    pub brief: String,
+    /// The title.
+    pub title: String,
+}
+
+impl Wording {
+    /// Returns `title` and `brief` cleaned and in their limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming the first field outside its
+    /// limits.
+    pub fn new(title: &str, brief: &str) -> Result<Self, Refusal> {
+        Ok(Self {
+            brief: text::text("brief", brief, 0, BRIEF_MAX_CHARS)?,
+            title: text::line("title", title, TITLE_MAX_CHARS)?,
+        })
+    }
+
+    /// Returns the draft of a task with this wording, filed under
+    /// `milestone`.
+    pub fn under(self, milestone: u64) -> Draft {
+        Draft {
+            acceptance_criteria: Vec::new(),
+            brief: self.brief,
+            human_input: None,
+            milestone,
+            title: self.title,
+        }
+    }
+}
+
+/// The validated text of a new task and the milestone it is filed under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Draft {
+    /// Its acceptance criteria, cleaned and in their limits.
+    pub acceptance_criteria: Vec<String>,
+    /// The brief.
+    pub brief: String,
+    /// The forecast of the input it needs from a person, checked and
+    /// cleaned, if the caller gives one.
+    pub human_input: Option<Forecast>,
+    /// The number of the milestone to file it under.
+    pub milestone: u64,
+    /// The title.
+    pub title: String,
+}
+
+impl Draft {
+    /// Returns the draft of a task titled `title` with `brief`, filed under
+    /// `milestone`. The store checks that the milestone is open, by
+    /// [`crate::domain::milestone::check_filing`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming the first field outside its
+    /// limits.
+    pub fn new(title: &str, brief: &str, milestone: u64) -> Result<Self, Refusal> {
+        Ok(Wording::new(title, brief)?.under(milestone))
+    }
+
+    /// Returns the draft with `criteria` as its acceptance criteria.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `acceptance_criteria` for a list
+    /// the shared rules refuse.
+    pub fn with_criteria(self, criteria: &[String]) -> Result<Self, Refusal> {
+        Ok(Self {
+            acceptance_criteria: text::criteria(criteria)?,
+            ..self
+        })
+    }
+
+    /// Returns the draft with `forecast` as the input it needs from a
+    /// person; none leaves the task unset.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `human_input` for a forecast the
+    /// shared rules refuse.
+    pub fn with_human_input(self, forecast: Option<&Forecast>) -> Result<Self, Refusal> {
+        Ok(Self {
+            human_input: forecast
+                .cloned()
+                .map(Forecast::checked)
+                .transpose()
+                .map_err(Refusal::Invalid)?,
+            ..self
+        })
+    }
+}
+
+/// The validated outcome of finished work, or the reason of a cancellation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Finish {
+    /// Whether a checkpoint is finished without producing a task, which its
+    /// summary explains.
+    pub nothing_needed: bool,
+    /// The numbers of the acceptance criteria the finishing session holds
+    /// met, if it confirms them.
+    pub criteria_met: Option<Vec<u64>>,
+    /// What the work produced, as a URL.
+    pub result_url: Option<String>,
+    /// What the work did.
+    pub summary: String,
+}
+
+impl Finish {
+    /// Returns the finish with `summary` and the optional `result_url`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming the first field outside its
+    /// limits.
+    pub fn new(summary: &str, result_url: Option<&str>) -> Result<Self, Refusal> {
+        Ok(Self {
+            nothing_needed: false,
+            criteria_met: None,
+            result_url: result_url
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(Self::result_url)
+                .transpose()?,
+            summary: text::text("summary", summary, 1, SUMMARY_MAX_CHARS)?,
+        })
+    }
+
+    /// Returns whether finishing `task` with this finish confirms its
+    /// acceptance criteria, by [`acceptance::confirm`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `criteria_met` for numbers the
+    /// shared rules refuse, which finishes nothing.
+    pub fn confirms(&self, task: &Task) -> Result<bool, Refusal> {
+        acceptance::confirm(
+            Work::Task(task.number),
+            &task.acceptance_criteria,
+            self.criteria_met.as_deref(),
+        )
+        .map_err(Refusal::Invalid)
+    }
+
+    /// Returns `url` when it is an `http://` or `https://` URL with a host,
+    /// at most [`RESULT_URL_MAX_CHARS`] characters.
+    fn result_url(url: &str) -> Result<String, Refusal> {
+        let rest = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"));
+        let host_present = rest.is_some_and(|rest| {
+            rest.split(['/', '?', '#'])
+                .next()
+                .is_some_and(|authority| !authority.is_empty())
+        });
+        let visible = url.chars().all(|character| character.is_ascii_graphic());
+        if !host_present || !visible || url.chars().count() > RESULT_URL_MAX_CHARS {
+            return Err(Refusal::invalid(format!(
+                "result_url must be an http:// or https:// URL of at most {RESULT_URL_MAX_CHARS} \
+                 characters"
+            )));
+        }
+
+        Ok(url.to_owned())
+    }
+}
+
+/// The validated reason an open task is canceled for, and who cancels it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Cancellation {
+    /// Why the work is abandoned on purpose.
+    pub reason: String,
+    /// The session label the `task_canceled` event carries, if any.
+    pub session: Option<String>,
+}
+
+impl Cancellation {
+    /// Returns the cancellation for `reason` by the session labeled
+    /// `session`, both cleaned and in their limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `reason` when it is empty once
+    /// cleaned or longer than [`SUMMARY_MAX_CHARS`], and `session` when it
+    /// is longer than [`SESSION_MAX_CHARS`].
+    pub fn new(reason: &str, session: Option<&str>) -> Result<Self, Refusal> {
+        Ok(Self {
+            reason: text::text("reason", reason, 1, SUMMARY_MAX_CHARS)?,
+            session: text::optional_line("session", session, SESSION_MAX_CHARS)?,
+        })
+    }
+
+    /// Returns what a canceled task keeps of it: the reason, as the summary
+    /// a finished task keeps, and no result.
+    pub fn outcome(&self) -> Finish {
+        Finish {
+            nothing_needed: false,
+            criteria_met: None,
+            result_url: None,
+            summary: self.reason.clone(),
+        }
+    }
+}
+
+/// Checks that a new task that `creator` files may follow up task
+/// `number`, which is `found`, or does not exist when `found` is `None`, at
+/// `staleness`, by [`ag_sync_types::follow_up::check_by`]: a closed task,
+/// or an open checkpoint the creator's account holds.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `follows_up` for another open task
+/// or one the project does not have.
+pub fn check_follow_up(
+    number: u64,
+    found: Option<&TaskEntry>,
+    creator: &Account,
+    staleness: Staleness,
+) -> Result<(), Refusal> {
+    let held_by_creator = found
+        .and_then(|entry| entry.hold.as_ref())
+        .is_some_and(|hold| hold.account.github_id == creator.github_id);
+    ag_sync_types::follow_up::check_by(
+        number,
+        found.map(|entry| entry.state(staleness)),
+        found.map_or(TaskKind::Task, |entry| entry.task.kind),
+        held_by_creator,
+    )
+    .map_err(Refusal::Invalid)
+}
+
+/// Returns `link` with its label and target cleaned, each one line.
+pub fn clean_link(link: &TaskLink) -> TaskLink {
+    TaskLink {
+        label: link.label.as_deref().map(clean::line),
+        target: clean::line(&link.target),
+    }
+}
+
+/// Returns `forecast` with its `what` cleaned as one line.
+pub fn clean_human_input(forecast: &HumanInput) -> HumanInput {
+    HumanInput {
+        what: forecast.what.as_deref().map(clean::line),
+        ..forecast.clone()
+    }
+}
+
+/// Returns `recorded` with its text cleaned as text and its login as one
+/// line.
+pub fn clean_recorded(recorded: &HumanInputRecorded) -> HumanInputRecorded {
+    HumanInputRecorded {
+        at_ms: recorded.at_ms,
+        by: clean::line(&recorded.by),
+        text: clean::text(&recorded.text),
+        topic: recorded.topic,
+    }
+}
+
+/// Returns `blocked` with its reason cleaned as one line.
+pub fn clean_blocked(blocked: &Blocked) -> Blocked {
+    Blocked {
+        reason: clean::line(&blocked.reason),
+        since_ms: blocked.since_ms,
+    }
+}
+
+/// Returns the request to block a task for `reason`, or to unblock it with
+/// `note` when there is no reason, cleaned and checked by
+/// [`ag_sync_types::block::Request::new`].
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `reason` or `note` for a value
+/// outside its limits.
+pub fn block_request(reason: Option<&str>, note: Option<&str>) -> Result<BlockRequest, Refusal> {
+    BlockRequest::new(reason, note).map_err(Refusal::Invalid)
+}
+
+/// The kind a task is created with or corrected to: a bug may name where
+/// it was found.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct KindChange {
+    /// Where the bug was found, already checked by [`check_kind`].
+    pub found_in: Option<TaskLink>,
+    /// The kind the task takes.
+    pub kind: TaskKind,
+}
+
+impl KindChange {
+    /// Returns whether `task` is already of this kind, found where it says.
+    pub fn is_of(&self, task: &Task) -> bool {
+        task.kind == self.kind && task.found_in == self.found_in
+    }
+
+    /// Returns the body of its `task_kind_changed` event: `task`, `bug`, or
+    /// `bug, found in <target>`.
+    pub fn event_body(&self) -> String {
+        match &self.found_in {
+            Some(found) => format!("{}, found in {}", self.kind.as_str(), found.target),
+            None => self.kind.as_str().to_owned(),
+        }
+    }
+}
+
+/// Returns the kind of a task, `kind`, with `found_in` checked and cleaned
+/// by [`ag_sync_types::link::found_in`].
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `found_in` for a task of kind `task`
+/// that names one, and for a link outside its limits.
+pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindChange, Refusal> {
+    let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
+
+    Ok(KindChange { found_in, kind })
+}
+
+/// Checks that a task of `kind` created over MCP lists acceptance
+/// `criteria`: a task or a bug names at least one, and a checkpoint may name
+/// none. The list's own rules are [`Draft::with_criteria`]'s.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `acceptance_criteria` for a task or a
+/// bug with none.
+pub fn require_criteria(kind: TaskKind, criteria: &[String]) -> Result<(), Refusal> {
+    acceptance::require(kind, criteria).map_err(Refusal::invalid)
+}
+
+/// Checks that a task or a bug of the MCP tools names its human-input
+/// forecast, as it names its acceptance criteria: a checkpoint may lack it.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `human_input` for a task or a bug
+/// with none, which says what to send when no person's input is needed.
+pub fn require_human_input(kind: TaskKind, forecast: Option<&Forecast>) -> Result<(), Refusal> {
+    human_input::require(kind, forecast).map_err(Refusal::invalid)
+}
+
+/// Checks that a new task that its creator claims at once is not gated before
+/// start: no person could have answered a `required` forecast due before
+/// start of a task that did not exist.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `human_input` for such a forecast.
+pub fn check_claimable(claim: bool, forecast: Option<&Forecast>) -> Result<(), Refusal> {
+    let gated = forecast.is_some_and(|forecast| {
+        forecast.level == Level::Required && forecast.when == Some(When::BeforeStart)
+    });
+    if !claim || !gated {
+        return Ok(());
+    }
+
+    Err(Refusal::invalid(
+        "human_input has level required and is due before_start, so a new task with it cannot be \
+         claimed at once: create it without claim, record your user's answer with record_input, \
+         then claim it, or forecast it as certain",
+    ))
+}
+
+/// Returns the body of a follow-up's `task_created` event: the task it
+/// follows up, as in `follows up #9`.
+pub fn follow_up_body(number: u64) -> String {
+    format!("follows up #{number}")
+}
+
+/// Returns the held tasks among `entries` as a project's status shows them
+/// at `staleness`, by the state each reads as, so a closed task is never
+/// one of them, whatever its claim: the stale ones, the longest quiet first, at
+/// most `stale_limit`, and the others, the latest active first, at most
+/// `active_limit`; the lower number first among equally quiet ones.
+pub fn held_by_state(
+    entries: &[TaskEntry],
+    staleness: Staleness,
+    stale_limit: usize,
+    active_limit: usize,
+) -> (Vec<TaskEntry>, Vec<TaskEntry>) {
+    let mut stale: Vec<(u64, u64, &TaskEntry)> = Vec::new();
+    let mut active: Vec<(Reverse<u64>, u64, &TaskEntry)> = Vec::new();
+    for entry in entries {
+        let active_at_ms = entry
+            .hold
+            .as_ref()
+            .map_or(0, |hold| hold.last_activity_at_ms);
+        match entry.state(staleness) {
+            TaskState::Stale => stale.push((active_at_ms, entry.task.number, entry)),
+            TaskState::InProgress => {
+                active.push((Reverse(active_at_ms), entry.task.number, entry));
+            }
+            TaskState::Unclaimed | TaskState::Done | TaskState::Canceled => {}
+        }
+    }
+    stale.sort_by_key(|(active_at_ms, number, _)| (*active_at_ms, *number));
+    active.sort_by_key(|(active_at_ms, number, _)| (*active_at_ms, *number));
+
+    (
+        stale
+            .into_iter()
+            .take(stale_limit)
+            .map(|(_, _, entry)| entry.clone())
+            .collect(),
+        active
+            .into_iter()
+            .take(active_limit)
+            .map(|(_, _, entry)| entry.clone())
+            .collect(),
+    )
+}
+
+/// Returns the open tasks among `entries` that are blocked, as a project's
+/// status shows them: the longest blocked first, the lower number first
+/// among those blocked at once, at most `limit`.
+pub fn longest_blocked(entries: &[TaskEntry], limit: usize) -> Vec<TaskEntry> {
+    let mut blocked: Vec<(u64, u64, &TaskEntry)> = entries
+        .iter()
+        .filter(|entry| entry.task.status == TaskStatus::Open)
+        .filter_map(|entry| {
+            let since_ms = entry.blocked()?.since_ms;
+
+            Some((since_ms, entry.task.number, entry))
+        })
+        .collect();
+    blocked.sort_by_key(|(since_ms, number, _)| (*since_ms, *number));
+
+    blocked
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, entry)| entry.clone())
+        .collect()
+}
+
+/// Returns `summary` saying that it waits on what `unmet` holds, or on
+/// nothing.
+pub fn waiting(summary: TaskSummary, unmet: Option<&Unmet>) -> TaskSummary {
+    let unmet = unmet.cloned().unwrap_or_default();
+
+    TaskSummary {
+        broken: Some(unmet.broken),
+        waits_on: Some(unmet.waits_on),
+        ..summary
+    }
+}
+
+/// Checks that `task` is open, as claiming, noting on, finishing, and
+/// canceling it require.
+///
+/// # Errors
+///
+/// Returns [`Refusal::TaskClosed`] when it is done or canceled.
+pub fn check_open(task: &Task) -> Result<(), Refusal> {
+    if task.status == TaskStatus::Open {
+        return Ok(());
+    }
+
+    Err(Refusal::TaskClosed {
+        number: task.number,
+        status: task.status,
+    })
+}
+
+/// Checks that `task` is open and forecast to need a person's input, as
+/// recording one requires.
+///
+/// # Errors
+///
+/// Returns [`Refusal::TaskClosed`] when it is done or canceled, then
+/// [`Refusal::NoHumanInput`] when it is unset or forecast as `none`.
+pub fn check_takes_input(task: &Task) -> Result<(), Refusal> {
+    check_open(task)?;
+    if human_input::takes_answer(task.human_input.as_ref()) {
+        return Ok(());
+    }
+
+    Err(Refusal::NoHumanInput(task.number))
+}
+
+#[cfg(test)]
+#[path = "task_test_support_test.rs"]
+pub(crate) mod test_support;
+
+#[cfg(test)]
+#[path = "task_test.rs"]
+mod tests;
