@@ -153,12 +153,10 @@ async fn keeps_its_record(flags: &[&str], token: &str) -> TestResult {
     assert!(found.contains(title), "{found}");
     let logs = format!("{}\n{}", first.all_logs(), second.all_logs());
     assert!(logs.contains("tool called"), "{logs}");
-    for content in [title, token, "Brief of the task"] {
-        assert!(
-            !logs.contains(content),
-            "the logs carry {content:?}: {logs}"
-        );
-    }
+    let logged = [title, token, "Brief of the task"]
+        .iter()
+        .any(|content| logs.contains(content));
+    assert!(!logged, "the logs carry content that must not be logged");
 
     Ok(())
 }
@@ -353,9 +351,10 @@ async fn a_remote_embedding_model_embeds_a_new_task_with_its_key_and_logs_no_tex
     );
     let logs = server.all_logs();
     assert!(logs.contains("openai-compatible/test-embed@1"), "{logs}");
-    for secret in [key, title, "Brief of the task", token.as_str()] {
-        assert!(!logs.contains(secret), "the logs carry {secret:?}: {logs}");
-    }
+    let logged = [key, title, "Brief of the task", token.as_str()]
+        .iter()
+        .any(|secret| logs.contains(secret));
+    assert!(!logged, "the logs carry content that must not be logged");
 
     Ok(())
 }
