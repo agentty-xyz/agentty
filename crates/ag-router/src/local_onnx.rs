@@ -36,9 +36,6 @@ const INPUTS: [&str; 2] = ["input_ids", "attention_mask"];
 /// How many tokens one input holds, `[CLS]` and `[SEP]` included.
 const MAX_TOKENS: u32 = 512;
 
-/// How many `WordPiece` tokens of a text count: the rest are cut.
-const MAX_PIECES: usize = 510;
-
 /// The numbers in a vector of `mxbai-embed-xsmall-v1`, 384 of them.
 const MXBAI_DIMENSIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(383);
 
@@ -100,13 +97,14 @@ pub enum LocalOnnxError {
 
 /// An [`EmbeddingProvider`] that embeds text in process with an ONNX model.
 ///
-/// A text becomes `[CLS]`, at most 510 `WordPiece` tokens, and `[SEP]`; a
-/// longer text is cut, not refused. The vector is the mean of the model's
-/// last hidden states over those tokens, scaled to unit length. The
-/// tokenizer lowercases, strips accents, splits on whitespace and
-/// punctuation, and cuts words into the longest pieces its vocabulary holds,
-/// as Hugging Face's `tokenizers` does for BERT. A special token written in
-/// the text, such as `[CLS]`, is plain text.
+/// A text becomes `[CLS]`, at most two fewer `WordPiece` tokens than the
+/// model's [`EmbeddingModel::max_input_tokens`] (510 for the 512 of
+/// `mxbai-embed-xsmall-v1`), and `[SEP]`; a longer text is cut, not refused.
+/// The vector is the mean of the model's last hidden states over those tokens,
+/// scaled to unit length. The tokenizer lowercases, strips accents, splits on
+/// whitespace and punctuation, and cuts words into the longest pieces its
+/// vocabulary holds, as Hugging Face's `tokenizers` does for BERT. A special
+/// token written in the text, such as `[CLS]`, is plain text.
 ///
 /// Inference runs on a thread of its own, one text at a time across all
 /// callers, not on the async runtime's threads or its blocking pool. A model
@@ -127,6 +125,9 @@ struct Network {
     /// The id of `[CLS]`, which starts every input.
     classify: i64,
     plan: Arc<TypedRunnableModel>,
+    /// How many `WordPiece` tokens of a text count, the rest being cut:
+    /// the model's input limit less `[CLS]` and `[SEP]`.
+    max_pieces: usize,
     /// The id of `[SEP]`, which ends every input.
     separate: i64,
     tokenizer: WordPiece,
@@ -135,7 +136,8 @@ struct Network {
 impl LocalOnnxProvider {
     /// Loads the model named `model` from `files`, which must produce
     /// vectors of `model`'s dimensions, and runs it once to check that it
-    /// does.
+    /// does. A text is cut to `model`'s input limit, so the limit must be
+    /// one the ONNX model accepts.
     ///
     /// On x86-64, loading first makes tract run without AVX2 and FMA for the
     /// rest of the process, whatever `TRACT_CPU_ISA` says: its portable
@@ -166,8 +168,10 @@ impl LocalOnnxProvider {
 
         let bytes = read_checked(&files.directory, MODEL_FILE, &model_pin)?;
         let plan = plan(bytes).ok_or(LocalOnnxError::Malformed(MODEL_FILE))?;
+        let limit = usize::try_from(model.max_input_tokens().get()).unwrap_or(usize::MAX);
         let network = Network {
             classify: i64::from(classify),
+            max_pieces: limit.saturating_sub(2),
             plan,
             separate: i64::from(separate),
             tokenizer,
@@ -256,7 +260,7 @@ impl Network {
         let mut input_tokens = 0_u64;
         for text in texts {
             let mut ids = self.tokenizer.tokenize(text);
-            ids.truncate(MAX_PIECES);
+            ids.truncate(self.max_pieces);
             input_tokens += u64::try_from(ids.len() + 2).unwrap_or(u64::MAX);
             vectors.push(self.unit_vector(&ids)?);
         }

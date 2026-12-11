@@ -245,8 +245,7 @@ fn is_cjk(character: char) -> bool {
             | 0x3400..=0x4DBF
             | 0x2_0000..=0x2_A6DF
             | 0x2_A700..=0x2_B73F
-            | 0x2_B740..=0x2_B81F
-            | 0x2_B920..=0x2_CEAF
+            | 0x2_B740..=0x2_CEAF
             | 0xF900..=0xFAFF
             | 0x2_F800..=0x2_FA1F
     )

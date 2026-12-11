@@ -228,6 +228,23 @@ impl core::fmt::Debug for ag_router::Jitter
 pub fn ag_router::Jitter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_router::Jitter
 impl core::marker::StructuralPartialEq for ag_router::Jitter
+#[non_exhaustive] pub enum ag_router::LocalOnnxError
+pub ag_router::LocalOnnxError::Changed(&'static str)
+pub ag_router::LocalOnnxError::InvalidChecksum(&'static str)
+pub ag_router::LocalOnnxError::Malformed(&'static str)
+pub ag_router::LocalOnnxError::Missing(&'static str)
+pub ag_router::LocalOnnxError::Unreadable(&'static str)
+impl core::clone::Clone for ag_router::LocalOnnxError
+pub fn ag_router::LocalOnnxError::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::LocalOnnxError
+impl core::cmp::PartialEq for ag_router::LocalOnnxError
+pub fn ag_router::LocalOnnxError::eq(&self, &Self) -> bool
+impl core::error::Error for ag_router::LocalOnnxError
+impl core::fmt::Debug for ag_router::LocalOnnxError
+pub fn ag_router::LocalOnnxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_router::LocalOnnxError
+pub fn ag_router::LocalOnnxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::LocalOnnxError
 #[non_exhaustive] pub enum ag_router::LocalServerError
 pub ag_router::LocalServerError::Request
 pub ag_router::LocalServerError::Request::source: alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
@@ -752,6 +769,27 @@ pub fn ag_router::LocalModel::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_router::LocalModel
 pub fn ag_router::LocalModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::LocalModel
+pub struct ag_router::LocalOnnxFiles
+impl ag_router::LocalOnnxFiles
+pub fn ag_router::LocalOnnxFiles::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for ag_router::LocalOnnxFiles
+pub fn ag_router::LocalOnnxFiles::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::LocalOnnxFiles
+impl core::cmp::PartialEq for ag_router::LocalOnnxFiles
+pub fn ag_router::LocalOnnxFiles::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::LocalOnnxFiles
+pub fn ag_router::LocalOnnxFiles::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::LocalOnnxFiles
+pub struct ag_router::LocalOnnxProvider
+impl ag_router::LocalOnnxProvider
+pub fn ag_router::LocalOnnxProvider::identifier(&self) -> alloc::string::String
+pub fn ag_router::LocalOnnxProvider::load(ag_router::EmbeddingModel, &ag_router::LocalOnnxFiles) -> core::result::Result<Self, ag_router::LocalOnnxError>
+pub fn ag_router::LocalOnnxProvider::mxbai_embed_xsmall_v1_int8(&ag_router::LocalOnnxFiles) -> core::result::Result<Self, ag_router::LocalOnnxError>
+impl ag_router::EmbeddingProvider for ag_router::LocalOnnxProvider
+pub fn ag_router::LocalOnnxProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::LocalOnnxProvider::model(&self) -> &ag_router::EmbeddingModel
+impl core::fmt::Debug for ag_router::LocalOnnxProvider
+pub fn ag_router::LocalOnnxProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_router::LocalServer
 impl ag_router::LocalServer
 pub async fn ag_router::LocalServer::inventory(&self) -> core::result::Result<ag_router::LocalInventory, ag_router::LocalServerError>
@@ -1002,6 +1040,9 @@ pub fn ag_router::EmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
 impl ag_router::EmbeddingProvider for ag_router::FakeEmbeddingProvider
 pub fn ag_router::FakeEmbeddingProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn ag_router::FakeEmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
+impl ag_router::EmbeddingProvider for ag_router::LocalOnnxProvider
+pub fn ag_router::LocalOnnxProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::LocalOnnxProvider::model(&self) -> &ag_router::EmbeddingModel
 impl ag_router::EmbeddingProvider for ag_router::OpenAiEmbeddings
 pub fn ag_router::OpenAiEmbeddings::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
 pub fn ag_router::OpenAiEmbeddings::model(&self) -> &ag_router::EmbeddingModel

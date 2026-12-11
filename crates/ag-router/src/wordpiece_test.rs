@@ -70,6 +70,26 @@ fn whitespace_of_every_kind_separates_words_and_cjk_ideographs_stand_alone() {
 }
 
 #[test]
+fn the_cjk_blocks_include_their_first_and_last_ideographs() {
+    // Arrange
+    let tokenizer = tokenizer();
+
+    // Act
+    let ids = [
+        tokenizer.tokenize("the\u{2B820}the"),
+        tokenizer.tokenize("the\u{2B81D}the"),
+        tokenizer.tokenize("the\u{2CEA1}the"),
+        tokenizer.tokenize("the\u{2CEB0}the"),
+    ];
+
+    // Assert
+    assert_eq!(ids[0], [2, 1, 2]);
+    assert_eq!(ids[1], [2, 1, 2]);
+    assert_eq!(ids[2], [2, 1, 2]);
+    assert_eq!(ids[3], [1]);
+}
+
+#[test]
 fn every_punctuation_character_is_a_word_of_its_own() {
     // Arrange
     let tokenizer = tokenizer();

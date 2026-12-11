@@ -125,6 +125,38 @@ async fn a_text_over_510_tokens_is_cut_to_510() {
 }
 
 #[tokio::test]
+async fn the_models_input_limit_decides_where_a_text_is_cut() {
+    // Arrange
+    let directory = TempDir::new().expect("temporary directory");
+    let files = write_fixture(directory.path(), 4).expect("fixture is written");
+    let limited = |limit: u32| {
+        let model = crate::embedding::EmbeddingModel::new(
+            "local/fixture",
+            "r1",
+            std::num::NonZeroU32::new(4).expect("fixture is not zero"),
+            std::num::NonZeroU32::new(limit).expect("fixture is not zero"),
+        )
+        .expect("valid model");
+
+        LocalOnnxProvider::load(model, &files).expect("fixture loads")
+    };
+    let input = texts(&["plan plan search"]);
+
+    // Act
+    let five = limited(5).embed(&input).await.expect("embeds");
+    let four = limited(4).embed(&input).await.expect("embeds");
+
+    // Assert
+    assert_eq!(five.input_tokens(), 5);
+    assert_close(
+        &five.vectors()[0],
+        &[2.0 / 13_f32.sqrt(), 3.0 / 13_f32.sqrt(), 0.0, 0.0],
+    );
+    assert_eq!(four.input_tokens(), 4);
+    assert_close(&four.vectors()[0], &[1.0, 0.0, 0.0, 0.0]);
+}
+
+#[tokio::test]
 async fn a_text_without_tokens_has_no_direction_and_fails_the_call() {
     // Arrange
     let (_directory, provider) = fixture();

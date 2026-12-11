@@ -241,11 +241,12 @@ and 512 input tokens. `LocalOnnxProvider::identifier` is
 `LocalOnnxProvider::load` takes any `EmbeddingModel` whose dimensions the ONNX model
 produces.
 
-A text becomes `[CLS]`, at most 510 `WordPiece` tokens, and `[SEP]`; a longer text is
-cut. The tokenizer lowercases, strips accents, splits on whitespace and punctuation, and
-cuts words into the longest pieces the vocabulary holds, as Hugging Face's `tokenizers`
-does; a special token written in the text, such as `[CLS]`, is plain text. The vector is
-the mean of the model's last hidden states over the tokens, scaled to unit length.
+A text becomes `[CLS]`, at most 510 `WordPiece` tokens (the model's input limit less
+two), and `[SEP]`; a longer text is cut. The tokenizer lowercases, strips accents,
+splits on whitespace and punctuation, and cuts words into the longest pieces the
+vocabulary holds, as Hugging Face's `tokenizers` does; a special token written in the
+text, such as `[CLS]`, is plain text. The vector is the mean of the model's last hidden
+states over the tokens, scaled to unit length.
 
 Inference runs on a thread of its own, one text at a time across callers, not on the
 async runtime's threads. A model cannot be interrupted, so a caller that stops waiting
