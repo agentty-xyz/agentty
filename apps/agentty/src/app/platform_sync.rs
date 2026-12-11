@@ -30,7 +30,6 @@ use std::sync::Arc;
 use ag_contracts::TaskMilestone;
 use ag_git::GitClient;
 
-use crate::app::session::session_branch;
 use crate::app::{App, AppError, AppEvent, spawn};
 use crate::domain::platform_sync::{
     PlatformTaskChoice, finish_summary, last_active_text, milestone_line, session_label,
@@ -396,10 +395,7 @@ impl App {
 
     /// Pushes the worktree branch link for the task `session_id` holds, if any.
     pub(crate) async fn report_platform_task_branch(&mut self, session_id: &str) {
-        let branch_name = self
-            .sessions
-            .session_branch_name(session_id)
-            .map_or_else(|| session_branch(session_id), str::to_owned);
+        let branch_name = self.sessions.detect_session_branch_name(session_id).await;
         self.report_platform_task_links(
             session_id,
             vec![SyncTaskLink::branch(branch_name)],
