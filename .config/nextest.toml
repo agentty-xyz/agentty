@@ -60,7 +60,7 @@ not (
   or (package(=xtask) and binary(=release) and test(=shell_installer::installer_installs_replaces_and_puts_binaries_on_path_idempotently))
   or (package(=ag-sqlite) and binary(=postgres_smoke))
   or (package(=ag-sync) and test(/^store::postgres::tests::(adapter_test|contract_test|migration_test)::/))
-  or (package(=ag-sync) and test(=store::postgres::tests::applied_test::a_migrated_database_applies_nothing_on_reconnect_and_keeps_its_data))
+  or (package(=ag-sync) and test(=store::postgres::tests::applied_test::a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps_its_data))
 )
 '''
 

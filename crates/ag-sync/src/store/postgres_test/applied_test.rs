@@ -1,9 +1,9 @@
 //! The migrations a database already holds are never edited: a database that
-//! is migrated starts this store with nothing new to apply and every row it
-//! had. The pins are the checksums that databases migrated from these files
-//! hold in `_sqlx_migrations`.
+//! another service migrated starts this store with nothing new to apply and
+//! every row it had. The pins are the checksums that such databases hold in
+//! `_sqlx_migrations`, written here independently of the files.
 
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 use super::database_test::database_test;
 use crate::store::Store;
@@ -100,15 +100,49 @@ async fn recorded(
         .collect()
 }
 
+/// Creates `_sqlx_migrations` as sqlx does and records every migration with
+/// its pinned checksum after running its file, which is what the service
+/// that migrated a database earlier left there.
+async fn migrated_as_before(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
+         installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum \
+         BYTEA NOT NULL, execution_time BIGINT NOT NULL)",
+    )
+    .execute(&mut *connection)
+    .await?;
+    for (migration, (version, checksum)) in MIGRATOR.iter().zip(PINNED) {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "BEGIN;\n{}\nCOMMIT;",
+            migration.sql.as_str()
+        )))
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, \
+             execution_time) VALUES ($1, $2, TRUE, decode($3, 'hex'), 1)",
+        )
+        .bind(version)
+        .bind(migration.description.as_ref())
+        .bind(checksum)
+        .execute(&mut *connection)
+        .await?;
+    }
+
+    Ok(())
+}
+
 database_test! {
-async fn a_migrated_database_applies_nothing_on_reconnect_and_keeps_its_data(options) -> TestResult {
-    // Arrange: a database at the latest version with a task in it.
-    let earlier = PostgresStore::connect_with(options.clone()).await?;
-    seed(&earlier).await?;
-    earlier.create_task(&key()?, new_task("Kept")?).await?;
-    earlier.close().await;
+async fn a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps_its_data(options) -> TestResult {
+    // Arrange: a database migrated and recorded by the pinned checksums
+    // alone, never by this store, and a task in it.
     let mut connection = PgConnection::connect_with(&options).await?;
+    migrated_as_before(&mut connection).await?;
     let before = recorded(&mut connection).await?;
+    let first = PostgresStore::connect_with(options.clone()).await?;
+    seed(&first).await?;
+    first.create_task(&key()?, new_task("Kept")?).await?;
+    first.close().await;
 
     // Act
     let store = PostgresStore::connect_with(options).await?;
@@ -117,15 +151,10 @@ async fn a_migrated_database_applies_nothing_on_reconnect_and_keeps_its_data(opt
     let after = recorded(&mut connection).await?;
     connection.close().await?;
 
-    // Assert: the same rows, none of them rewritten, with the pinned
-    // checksums, and the task as it was.
+    // Assert: the same rows, none of them rewritten or added, and the task as
+    // it was.
+    assert_eq!(before.len(), PINNED.len());
     assert_eq!(before, after);
-    let versions: Vec<(i64, String)> = after
-        .iter()
-        .map(|(version, checksum, ..)| (*version, checksum.clone()))
-        .collect();
-    assert_eq!(versions, pinned());
-    assert!(after.iter().all(|(_, _, success, ..)| *success));
     assert_eq!(view.entry.task.title, "Kept");
 
     Ok(())

@@ -192,6 +192,7 @@ macro_rules! scenarios {
             work_time_test::a_task_read_by_its_earliest_claim_not_its_latest_entry_in_the_log,
             project_test::projects_are_created_once_per_key_and_listed_by_key,
             project_test::projects_are_seeded_with_their_onboarding,
+            project_test::a_seeded_task_is_claimed_at_once_when_it_asks_for_a_claim,
             project_test::the_list_answers_the_open_milestones_of_each_project,
             project_test::counts_follow_the_derived_state,
             project_test::overviews_answer_open_tasks_the_latest_closed_and_the_latest_events,

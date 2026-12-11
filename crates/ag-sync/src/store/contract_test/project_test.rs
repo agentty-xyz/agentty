@@ -17,7 +17,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskStatus};
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 use crate::store::{
-    Counts, Listed, MilestoneLimits, Releaser, Searched, Seed, StatusLimits, Store,
+    Counts, Listed, MilestoneLimits, NewTask, Releaser, Searched, Seed, StatusLimits, Store,
 };
 
 pub(crate) async fn projects_are_created_once_per_key_and_listed_by_key(
@@ -501,6 +501,39 @@ pub(crate) async fn search_does_not_count_the_words_the_projects_open_titles_sha
     assert_eq!(inflected_found.words, 2);
     assert_eq!(numbers(&shared_found), [10, 9]);
     assert_eq!(shared_found.words, 1);
+
+    Ok(())
+}
+
+pub(crate) async fn a_seeded_task_is_claimed_at_once_when_it_asks_for_a_claim(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    let held = NewTask {
+        claim: Some(claim(octocat(), "clm_seed", at(0), false)?),
+        ..new_task("Held")?
+    };
+    let seeded = Seed {
+        milestone: Some(new_milestone("Ship")?),
+        tasks: vec![held, new_task("Free")?],
+    };
+
+    // Act
+    store.create_project(project("seeded")?, seeded).await?;
+    let access = owned("seeded", OWNER)?;
+    let held = store.task(&access, 1, None).await?;
+    let free = store.task(&access, 2, None).await?;
+
+    // Assert
+    assert_eq!(held.entry.state(at(0)), TaskState::InProgress);
+    assert_eq!(
+        held.events
+            .iter()
+            .map(|event| event.kind)
+            .collect::<Vec<_>>(),
+        [EventKind::TaskCreated, EventKind::TaskClaimed]
+    );
+    assert_eq!(free.entry.state(at(0)), TaskState::Unclaimed);
 
     Ok(())
 }

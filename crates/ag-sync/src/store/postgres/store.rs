@@ -220,7 +220,10 @@ impl Store for PostgresStore {
             .file_repositories(seed.tasks.iter_mut(), false)
             .await?;
         for task in &seed.tasks {
-            ledger.insert_task(task).await?;
+            let number = ledger.insert_task(task).await?;
+            if let Some(request) = &task.claim {
+                ledger.grant(number, request, ClaimDecision::Fresh).await?;
+            }
         }
         ledger.commit().await?;
 
