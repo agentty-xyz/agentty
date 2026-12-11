@@ -120,7 +120,13 @@ async fn waiting(
 ) -> TestResult<IdeaId> {
     let named = id(number)?;
     store
-        .submit_idea(access, &named, "Search the board", &octocat(), DAY + number)
+        .submit_idea(
+            access,
+            &named,
+            "Search the seed list",
+            &octocat(),
+            DAY + number,
+        )
         .await?;
     let taken = store.take_idea(DAY + 50).await?;
     assert_eq!(
@@ -181,7 +187,7 @@ pub(crate) async fn an_accept_creates_the_milestone_and_the_tasks_in_one_step_an
     // Arrange
     seed_project(store).await?;
     let access = key()?;
-    let proposal = creating(&["Index the board", "Search the index"]);
+    let proposal = creating(&["Index the seed list", "Search the index"]);
     let named = waiting(store, &access, 1, &proposal).await?;
     let before = latest(store, &access).await?;
 
@@ -209,7 +215,7 @@ pub(crate) async fn an_accept_creates_the_milestone_and_the_tasks_in_one_step_an
             .iter()
             .map(|entry| (entry.task.number, entry.task.title.as_str()))
             .collect::<Vec<_>>(),
-        [(1, "Index the board"), (2, "Search the index")]
+        [(1, "Index the seed list"), (2, "Search the index")]
     );
     assert_eq!(accepted.idea, read);
     assert_eq!(read.state, IdeaState::Accepted);
@@ -256,7 +262,7 @@ pub(crate) async fn an_edited_proposal_is_what_an_accept_applies_and_the_idea_ke
     let access = key()?;
     let stored = Proposal {
         milestone: ProposedMilestone::Existing(1),
-        ..creating(&["Index the board"])
+        ..creating(&["Index the seed list"])
     };
     let edited = Proposal {
         milestone: ProposedMilestone::Existing(1),
@@ -301,13 +307,13 @@ pub(crate) async fn a_refused_accept_applies_nothing_and_leaves_the_idea_propose
     seed(store).await?;
     let access = key()?;
     store
-        .create_task(&access, new_task("Index the board")?)
+        .create_task(&access, new_task("Index the seed list")?)
         .await?;
     store
         .create_milestone(&access, new_milestone("Later")?)
         .await?;
     close_as(store, 2, MilestoneStatus::Canceled, TEST_NOW_MS).await?;
-    let proposal = creating(&["Search the index", "Index the board"]);
+    let proposal = creating(&["Search the index", "Index the seed list"]);
     let named = waiting(store, &access, 1, &proposal).await?;
     let before = latest(store, &access).await?;
     let milestones_before = store.milestones(&access).await?;
@@ -369,7 +375,7 @@ pub(crate) async fn the_owner_rejects_a_proposal_with_a_reason_and_nothing_is_cr
     // Arrange
     seed(store).await?;
     let access = key()?;
-    let proposal = creating(&["Index the board"]);
+    let proposal = creating(&["Index the seed list"]);
     let first = waiting(store, &access, 1, &proposal).await?;
     let second = waiting(store, &access, 2, &proposal).await?;
     let third = waiting(store, &access, 3, &proposal).await?;
@@ -446,7 +452,7 @@ pub(crate) async fn only_the_owner_decides_and_a_member_is_refused_before_anythi
         project: key()?.project,
     };
     let access = key()?;
-    let proposal = creating(&["Index the board"]);
+    let proposal = creating(&["Index the seed list"]);
     let named = waiting(store, &access, 1, &proposal).await?;
     let before = latest(store, &access).await?;
 
@@ -499,7 +505,7 @@ pub(crate) async fn only_an_idea_that_is_proposed_is_decided_and_only_once(
     // Arrange
     seed(store).await?;
     let access = key()?;
-    let proposal = creating(&["Index the board"]);
+    let proposal = creating(&["Index the seed list"]);
     let accepted = waiting(store, &access, 3, &proposal).await?;
     store
         .submit_idea(&access, &id(2)?, "Not planned yet", &octocat(), DAY + 2)

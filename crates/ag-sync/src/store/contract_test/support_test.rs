@@ -198,7 +198,7 @@ pub(crate) const LISTED: &str = "acme/app";
 
 /// The goal of the milestone [`seed_repository`] creates, close to the
 /// titles the start scenarios use.
-pub(crate) const RELAY_GOAL: &str = "Fix the relay reconnect and speed up the diff view.";
+pub(crate) const RELAY_GOAL: &str = "Fix the oven reconnect and speed up the recipe view.";
 
 /// Creates the project [`key`], which lists no repository, with its open
 /// milestone M1, titled `Ship`, whose goal is `goal`.

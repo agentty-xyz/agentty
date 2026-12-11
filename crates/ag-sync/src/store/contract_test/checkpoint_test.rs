@@ -524,13 +524,13 @@ pub(crate) async fn a_start_of_work_never_takes_a_checkpoint(store: &dyn Store) 
     store
         .create_task(
             &key()?,
-            task_of("Fix the relay reconnect", TaskKind::Checkpoint, &[], None)?,
+            task_of("Fix the oven reconnect", TaskKind::Checkpoint, &[], None)?,
         )
         .await?;
     store
         .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
         .await?;
-    let takeover = starting(&hubot(), "clm_t", "Plan the relay", at(5), |request| {
+    let takeover = starting(&hubot(), "clm_t", "Plan the oven", at(5), |request| {
         request.takeover = Some(1);
     })?;
 
@@ -538,7 +538,7 @@ pub(crate) async fn a_start_of_work_never_takes_a_checkpoint(store: &dyn Store) 
     let started = store
         .start_work(
             &key()?,
-            start(&hubot(), "clm_h", "Fix the relay reconnect", at(5))?,
+            start(&hubot(), "clm_h", "Fix the oven reconnect", at(5))?,
         )
         .await?;
     let taken = store.start_work(&key()?, takeover).await;

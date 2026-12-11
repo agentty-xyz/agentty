@@ -554,7 +554,7 @@ async fn administrators_create_cancel_and_release_tasks() -> TestResult {
         .create_milestone(
             &harness.project,
             &octocat(),
-            ("Relay", "", &[]),
+            ("Oven", "", &[]),
             &[],
             (None, None),
         )
@@ -589,7 +589,7 @@ async fn administrators_create_cancel_and_release_tasks() -> TestResult {
     assert_eq!(created.task.created_by, "admin");
     assert_eq!(created.task.state, TaskState::Unclaimed);
     assert_eq!(created.task.milestone, 2);
-    assert_eq!(created.milestone.title, "Relay");
+    assert_eq!(created.milestone.title, "Oven");
     assert_eq!(created.events.len(), 1);
     assert_eq!(released.holder, None);
     assert_eq!(released.task.state, TaskState::Unclaimed);
@@ -1154,7 +1154,7 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
             },
         )
         .await?;
-    let relay = service.read_milestone(project, 1).await?;
+    let oven = service.read_milestone(project, 1).await?;
     let docs = service.read_milestone(project, 2).await?;
 
     // Assert
@@ -1187,11 +1187,7 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
         .collect();
     assert_eq!(by_number, [2, 3, 1]);
     assert_eq!(
-        (
-            relay.chain,
-            relay.chain_length,
-            relay.chain_passes_checkpoint
-        ),
+        (oven.chain, oven.chain_length, oven.chain_passes_checkpoint),
         (vec![2, 4, 5], 3, false)
     );
     assert_eq!(
@@ -2048,24 +2044,24 @@ async fn starting_work_claims_a_task_once_and_names_the_others_in_progress() -> 
         .create_task(
             &harness.project,
             &hubot(),
-            &request("Speed up the diff view", true),
+            &request("Speed up the recipe view", true),
         )
         .await?;
     harness.clock.advance(1_000);
 
     // Act
     let started = service
-        .start_work(&harness.project, &work("Fix the relay reconnect"))
+        .start_work(&harness.project, &work("Fix the oven reconnect"))
         .await?;
     let again = service
-        .start_work(&harness.project, &work("Fix the relay reconnect"))
+        .start_work(&harness.project, &work("Fix the oven reconnect"))
         .await;
     let taken_over = service
         .start_work(
             &harness.project,
             &StartWork {
                 takeover: Some(2),
-                ..work("Fix the relay reconnect")
+                ..work("Fix the oven reconnect")
             },
         )
         .await?;
@@ -2275,7 +2271,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
     let harness = Harness::new().await?;
     let service = &harness.service;
     let finishing = service
-        .start_work(&harness.project, &work("Fix the relay"))
+        .start_work(&harness.project, &work("Fix the oven"))
         .await?;
     let releasing = service
         .start_work(&harness.project, &work("Speed up diffs"))
@@ -2372,7 +2368,7 @@ async fn the_holders_use_cases_need_an_actor_and_a_project() -> TestResult {
     let harness = Harness::new().await?;
     let service = &harness.service;
     let held = service
-        .start_work(&harness.project, &work("Fix the relay"))
+        .start_work(&harness.project, &work("Fix the oven"))
         .await?;
     let anonymous = Actor {
         github_id: 1,
@@ -2523,9 +2519,9 @@ async fn a_plan_is_filed_in_one_call_of_one_to_twenty_five_tasks() -> TestResult
             request: TaskRequest {
                 acceptance_criteria: vec!["It works".to_owned()],
                 depends_on: vec![1],
-                ..request("Draw the roadmap", false)
+                ..request("Draw the garden map", false)
             },
-            ..planned("Draw the roadmap", &[])
+            ..planned("Draw the garden map", &[])
         },
         planned("Rank the ready tasks", &[1]),
         planned("Count open bugs", &[]),
@@ -2583,7 +2579,7 @@ async fn a_call_names_the_position_of_the_task_it_refuses() -> TestResult {
     let with = |title: &str, change: fn(&mut TaskRequest)| -> Vec<PlannedRequest> {
         let mut second = planned(title, &[]);
         change(&mut second.request);
-        vec![planned("Draw the roadmap", &[]), second]
+        vec![planned("Draw the garden map", &[]), second]
     };
 
     // Act
@@ -2616,7 +2612,7 @@ async fn a_call_names_the_position_of_the_task_it_refuses() -> TestResult {
             )
             .await,
         service
-            .create_tasks(project, &octocat(), &with("draw THE roadmap", |_| {}))
+            .create_tasks(project, &octocat(), &with("draw THE garden map", |_| {}))
             .await,
         service
             .create_tasks(
@@ -2764,7 +2760,7 @@ async fn milestones_in_order() -> Result<Harness, SyncError> {
             (Some(1), None),
         )
         .await?;
-    for (title, milestone) in [("Write docs", 2), ("Fix relay", 1), ("Ship", 3)] {
+    for (title, milestone) in [("Write docs", 2), ("Fix oven", 1), ("Ship", 3)] {
         service
             .create_task(
                 project,
@@ -2908,7 +2904,7 @@ async fn a_finished_task_names_no_dependent_ready_that_waits_on_a_milestone() ->
     // #5 under M1 depends on #2 too.
     let harness = milestones_in_order().await?;
     let (service, project) = (&harness.service, &harness.project);
-    for (title, milestone) in [("Ship relay", 3), ("Tune relay", 1)] {
+    for (title, milestone) in [("Ship oven", 3), ("Tune oven", 1)] {
         service
             .create_task(
                 project,
@@ -2970,7 +2966,7 @@ async fn a_closed_milestones_open_task_is_ready_by_the_milestones_own_position()
     service
         .create_milestone(project, &octocat(), ("Docs", "", &[]), &[], (Some(1), None))
         .await?;
-    for (title, milestone) in [("Fix relay", 1), ("Write docs", 2)] {
+    for (title, milestone) in [("Fix oven", 1), ("Write docs", 2)] {
         service
             .create_task(
                 project,
@@ -3057,7 +3053,7 @@ async fn every_write_that_may_change_a_tasks_text_wakes_the_embedder() -> TestRe
         .await?;
     let finished = woken(&harness);
     service
-        .start_work(project, &work("Fix the relay reconnect"))
+        .start_work(project, &work("Fix the oven reconnect"))
         .await?;
     let started = woken(&harness);
     service.task_detail(project, 1).await?;
@@ -3193,7 +3189,7 @@ async fn acceptance_criteria_are_set_edited_and_refused_naming_acceptance_criter
         .create_milestone(
             project,
             &octocat(),
-            ("Relay", "", &list(&["One"])),
+            ("Oven", "", &list(&["One"])),
             &[],
             (None, None),
         )
@@ -4056,7 +4052,7 @@ fn creating_milestone() -> ProposedMilestone {
 async fn proposed_idea(harness: &Harness, proposal: &Proposal) -> Result<String, SyncError> {
     let taken = harness
         .service
-        .submit_idea(&harness.project, "Search the board", &octocat())
+        .submit_idea(&harness.project, "Search the seed list", &octocat())
         .await?;
     let id = IdeaId::parse(&taken.id)
         .ok_or_else(|| SyncError::Internal("not an idea identifier".into()))?;
@@ -4109,7 +4105,7 @@ async fn the_owners_accept_creates_the_milestone_and_the_tasks_through_the_tools
     let harness = Harness::new().await?;
     let proposal = proposal_of(
         creating_milestone(),
-        &["Index the board", "Search the index"],
+        &["Index the seed list", "Search the index"],
     );
     let id = proposed_idea(&harness, &proposal).await?;
     let woken = || async {
@@ -4156,7 +4152,7 @@ async fn the_owners_accept_creates_the_milestone_and_the_tasks_through_the_tools
 async fn an_edited_proposal_is_checked_like_a_planners_and_then_applied() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
-    let stored = proposal_of(ProposedMilestone::Existing(1), &["Index the board"]);
+    let stored = proposal_of(ProposedMilestone::Existing(1), &["Index the seed list"]);
     let id = proposed_idea(&harness, &stored).await?;
     let mut too_many_questions = stored.clone();
     too_many_questions.questions = vec!["Why?".to_owned(); 11];
@@ -4204,7 +4200,7 @@ async fn an_edited_proposal_is_checked_like_a_planners_and_then_applied() -> Tes
 async fn a_proposal_the_rules_refuse_now_applies_nothing_and_says_why() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
-    let stored = proposal_of(ProposedMilestone::Existing(1), &["Index the board"]);
+    let stored = proposal_of(ProposedMilestone::Existing(1), &["Index the seed list"]);
     let id = proposed_idea(&harness, &stored).await?;
     harness
         .service
@@ -4230,7 +4226,7 @@ async fn a_proposal_the_rules_refuse_now_applies_nothing_and_says_why() -> TestR
         .service
         .create_task_as_administrator(&harness.project, &admin_task("Search the index"))
         .await?;
-    let into_canceled = proposal_of(ProposedMilestone::Existing(2), &["Index the board"]);
+    let into_canceled = proposal_of(ProposedMilestone::Existing(2), &["Index the seed list"]);
     let duplicate = proposal_of(creating_milestone(), &["Search the index"]);
     let before = harness.store.milestones(&harness.project).await?;
 
@@ -4268,7 +4264,7 @@ async fn a_proposal_the_rules_refuse_now_applies_nothing_and_says_why() -> TestR
 async fn only_the_owner_decides_an_idea_that_is_proposed() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
-    let proposal = proposal_of(ProposedMilestone::Existing(1), &["Index the board"]);
+    let proposal = proposal_of(ProposedMilestone::Existing(1), &["Index the seed list"]);
     let id = proposed_idea(&harness, &proposal).await?;
     let waiting = harness
         .service

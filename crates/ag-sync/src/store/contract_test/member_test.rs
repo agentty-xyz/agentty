@@ -381,7 +381,7 @@ pub(crate) async fn an_owner_without_its_row_creates_its_project_again_nowhere(
     seed_repository(store, RELAY_GOAL).await?;
     store.leave(&key()?.project, OWNER).await?;
     let again = project(PROJECT_KEY)?;
-    let work = start(&octocat(), "clm_1", "Fix the relay reconnect", at(0))?;
+    let work = start(&octocat(), "clm_1", "Fix the oven reconnect", at(0))?;
 
     // Act
     let created = store.create_project(again, Seed::default()).await;
@@ -416,7 +416,7 @@ pub(crate) async fn a_member_starts_work_in_a_joined_project(store: &dyn Joinabl
         member: STRANGER,
         project: key()?.project,
     };
-    let work = start(&hubot(), "clm_h", "Fix the relay reconnect", at(0))?;
+    let work = start(&hubot(), "clm_h", "Fix the oven reconnect", at(0))?;
 
     // Act
     let started = store.start_work(&shared, work).await?;

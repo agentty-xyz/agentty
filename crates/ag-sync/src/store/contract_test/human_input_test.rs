@@ -594,10 +594,7 @@ pub(crate) async fn an_unanswered_required_forecast_due_before_start_refuses_eve
     seed(store).await?;
     let required = forecast(Level::Required, When::BeforeStart, "pick the policy");
     store
-        .create_task(
-            &key()?,
-            task_with("Pick the relay retry policy", &required)?,
-        )
+        .create_task(&key()?, task_with("Pick the oven retry policy", &required)?)
         .await?;
     store
         .create_task(
@@ -635,7 +632,7 @@ pub(crate) async fn an_unanswered_required_forecast_due_before_start_refuses_eve
     let similar = store
         .start_work(
             &key()?,
-            start(&hubot(), "clm_s1", "Pick the relay retry policy", at(20))?,
+            start(&hubot(), "clm_s1", "Pick the oven retry policy", at(20))?,
         )
         .await;
     let named = store

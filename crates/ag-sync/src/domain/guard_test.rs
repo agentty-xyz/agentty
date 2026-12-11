@@ -250,10 +250,10 @@ fn common_words_are_those_of_more_than_a_fifth_of_at_least_ten_titles() {
         "Plan PR 3: close requests",
         "Rebase onto main",
         "Restack a branch",
-        "Fix the relay reconnect",
-        "Document the board",
-        "Draw the burn-up",
-        "Count the stale tasks",
+        "Fix the oven reconnect",
+        "Document the seed list",
+        "Draw the seed chart",
+        "Count the old seeds",
     ];
 
     // Act
@@ -283,10 +283,10 @@ fn common_words_count_equal_words_only() {
         "Close requests",
         "Rebase onto main",
         "Restack a branch",
-        "Fix the relay reconnect",
-        "Document the board",
-        "Draw the burn-up",
-        "Count the stale tasks",
+        "Fix the oven reconnect",
+        "Document the seed list",
+        "Draw the seed chart",
+        "Count the old seeds",
     ];
 
     // Act
@@ -465,8 +465,8 @@ fn tasks_of_a_call_are_compared_with_the_open_tasks_alone() {
     // the other.
     let passed = bulk(
         &[
-            ("Draw the roadmap overview", &[], None),
-            ("Draw the roadmap drawing", &[], None),
+            ("Draw the garden map overview", &[], None),
+            ("Draw the garden map drawing", &[], None),
         ],
         &OPEN,
     );

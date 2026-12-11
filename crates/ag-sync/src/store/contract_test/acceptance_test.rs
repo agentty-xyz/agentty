@@ -109,7 +109,7 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
 
     // Act
     for new in [
-        milestone_with("Relay", &order)?,
+        milestone_with("Oven", &order)?,
         new_milestone("Plain")?,
         milestone_with("Full", &ten)?,
     ] {
@@ -317,7 +317,7 @@ pub(crate) async fn a_milestones_criteria_are_replaced_whole_while_open_and_logg
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, milestone_with("Relay", &["One", "Two"])?)
+        .create_milestone(&key()?, milestone_with("Oven", &["One", "Two"])?)
         .await?;
     let at_ms = |offset| TEST_NOW_MS + offset;
 
@@ -364,7 +364,7 @@ pub(crate) async fn a_closed_milestone_takes_no_criteria_until_it_is_reopened(
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, milestone_with("Relay", &["One"])?)
+        .create_milestone(&key()?, milestone_with("Oven", &["One"])?)
         .await?;
     let at_ms = |offset| TEST_NOW_MS + offset;
     store
@@ -577,7 +577,7 @@ pub(crate) async fn a_milestone_closed_as_done_with_every_criterion_named_reads_
     // Arrange: M1 has two criteria, M2 none, M3 one.
     seed_project(store).await?;
     for milestone in [
-        milestone_with("Relay", &["One", "Two"])?,
+        milestone_with("Oven", &["One", "Two"])?,
         milestone_with("Bare", &[])?,
         milestone_with("Search", &["Only"])?,
     ] {

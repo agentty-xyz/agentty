@@ -79,7 +79,7 @@ pub(crate) async fn a_milestone_is_created_with_its_dependencies_in_one_step(
 ) -> TestResult {
     // Arrange
     seed_project(store).await?;
-    create_milestones(store, &["Relay", "Search", "Dropped"]).await?;
+    create_milestones(store, &["Oven", "Search", "Dropped"]).await?;
     store
         .close_milestone(
             &key()?,
@@ -162,7 +162,7 @@ pub(crate) async fn dependencies_are_changed_and_logged_on_the_dependent(
 ) -> TestResult {
     // Arrange
     seed_project(store).await?;
-    create_milestones(store, &["Relay", "Search", "Docs", "Release"]).await?;
+    create_milestones(store, &["Oven", "Search", "Docs", "Release"]).await?;
     store.create_task(&key()?, new_task_in("Ship", 4)?).await?;
     let before = store.changes(&key()?, 0, 50).await?.latest_seq;
 
@@ -260,7 +260,7 @@ pub(crate) async fn a_refused_milestone_dependency_change_changes_nothing(
     // Arrange: M1 depends on M2, which depends on M3; M2 is done and M4
     // canceled.
     seed_project(store).await?;
-    create_milestones(store, &["Relay", "Search", "Docs", "Dropped", "Shipped"]).await?;
+    create_milestones(store, &["Oven", "Search", "Docs", "Dropped", "Shipped"]).await?;
     edit(store, 1, &[2], &[]).await?;
     edit(store, 2, &[3], &[]).await?;
     store
@@ -361,7 +361,7 @@ pub(crate) async fn a_milestone_names_only_its_own_projects_milestones(
             .create_milestone(&other, new_milestone(title)?)
             .await?;
     }
-    create_milestones(store, &["Relay"]).await?;
+    create_milestones(store, &["Oven"]).await?;
 
     // Act
     let refused = edit(store, 1, &[3], &[]).await;

@@ -51,11 +51,11 @@ pub(crate) async fn a_title_is_corrected_in_any_state_and_a_brief_while_open(
         .await?;
 
     // Act
-    let renamed = correct(store, 1, Some("Draw the roadmap"), None).await?;
+    let renamed = correct(store, 1, Some("Draw the garden map"), None).await?;
     correct(
         store,
         1,
-        Some("Draw the roadmap"),
+        Some("Draw the garden map"),
         Some("Brief of Roadmap entry 14: Draw it"),
     )
     .await?;
@@ -63,7 +63,7 @@ pub(crate) async fn a_title_is_corrected_in_any_state_and_a_brief_while_open(
     correct(
         store,
         1,
-        Some("Draw the roadmap page"),
+        Some("Draw the garden map page"),
         Some("Goal: the page."),
     )
     .await?;
@@ -74,8 +74,8 @@ pub(crate) async fn a_title_is_corrected_in_any_state_and_a_brief_while_open(
     let canceled = store.task(&key()?, 2, None).await?;
 
     // Assert
-    assert_eq!(renamed.task.title, "Draw the roadmap");
-    assert_eq!(open.entry.task.title, "Draw the roadmap page");
+    assert_eq!(renamed.task.title, "Draw the garden map");
+    assert_eq!(open.entry.task.title, "Draw the garden map page");
     assert_eq!(open.entry.task.brief, "Goal: the page.");
     let corrections: Vec<(EventKind, Option<&str>, Option<&str>)> = open
         .events
@@ -94,7 +94,7 @@ pub(crate) async fn a_title_is_corrected_in_any_state_and_a_brief_while_open(
             (EventKind::TaskEdited, Some("brief"), Some("cleanup")),
             (
                 EventKind::TaskEdited,
-                Some("title and brief, title was \"Draw the roadmap\""),
+                Some("title and brief, title was \"Draw the garden map\""),
                 Some("cleanup")
             ),
         ],
@@ -162,7 +162,7 @@ pub(crate) async fn a_corrected_title_is_searched_and_guarded_only_in_its_projec
                 .err(),
         );
     }
-    correct(store, 1, Some("Draw the roadmap page"), None).await?;
+    correct(store, 1, Some("Draw the garden map page"), None).await?;
     let found = store
         .search(&key()?, &SearchQuery::new("page", Scope::All, None)?)
         .await?;
@@ -171,7 +171,7 @@ pub(crate) async fn a_corrected_title_is_searched_and_guarded_only_in_its_projec
             &key()?,
             NewTask {
                 guard: Some(Vec::new()),
-                ..new_task("Draw the roadmap page")?
+                ..new_task("Draw the garden map page")?
             },
         )
         .await;

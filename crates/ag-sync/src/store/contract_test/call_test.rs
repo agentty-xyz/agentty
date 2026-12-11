@@ -55,7 +55,7 @@ pub(crate) async fn a_call_creates_its_tasks_in_order_with_their_dependencies(
     seed(store).await?;
     create_tasks(store, &["Load the record"]).await?;
     let tasks = vec![
-        planned("Draw the roadmap", &[1], &[], &[])?,
+        planned("Draw the garden map", &[1], &[], &[])?,
         planned("Rank the ready tasks", &[], &[1], &[])?,
         planned("Write the overview", &[1], &[1, 2, 2], &[])?,
     ];
@@ -80,7 +80,7 @@ pub(crate) async fn a_call_creates_its_tasks_in_order_with_their_dependencies(
     assert_eq!(
         created,
         [
-            (2, "Draw the roadmap"),
+            (2, "Draw the garden map"),
             (3, "Rank the ready tasks"),
             (4, "Write the overview")
         ]
@@ -132,7 +132,7 @@ pub(crate) async fn a_refused_call_creates_nothing(store: &dyn Store) -> TestRes
             TEST_NOW_MS,
         )
         .await?;
-    let good = || planned("Draw the roadmap", &[1], &[], &[]);
+    let good = || planned("Draw the garden map", &[1], &[], &[]);
     let follows_open = PlannedTask {
         task: NewTask {
             follows_up: Some(1),
@@ -221,7 +221,7 @@ pub(crate) async fn two_sessions_filing_one_plan_are_refused_whole(
     seed(store).await?;
     let plan = || -> TestResult<Vec<PlannedTask>> {
         Ok(vec![
-            planned("Draw the roadmap page", &[], &[], &[])?,
+            planned("Draw the garden map page", &[], &[], &[])?,
             planned("Rank ready tasks by chain", &[], &[1], &[])?,
         ])
     };
@@ -261,7 +261,7 @@ pub(crate) async fn two_sessions_filing_one_plan_are_refused_whole(
     assert_eq!(
         listed,
         [
-            (1, "Draw the roadmap page", vec![], vec![], vec![1]),
+            (1, "Draw the garden map page", vec![], vec![], vec![1]),
             (2, "Rank ready tasks by chain", vec![], vec![], vec![2]),
             (3, "Roadmap page drawing in rem", vec![1], vec![], vec![]),
         ]

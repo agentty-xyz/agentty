@@ -21,9 +21,9 @@ fn the_fake_is_deterministic_normalized_and_closer_for_shared_words() -> Result<
     let fake = FakeEmbedder;
 
     // Act
-    let reconnect = fake.embed("Fix the relay reconnect loop")?;
-    let again = fake.embed("fix THE relay, reconnect loop!")?;
-    let close = fake.embed("Relay reconnect backoff")?;
+    let reconnect = fake.embed("Fix the oven reconnect loop")?;
+    let again = fake.embed("fix THE oven, reconnect loop!")?;
+    let close = fake.embed("Oven reconnect backoff")?;
     let far = fake.embed("Render the roadmap page")?;
 
     // Assert

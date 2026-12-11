@@ -75,7 +75,7 @@ async fn with_tasks() -> Result<Harness, SyncError> {
             None,
         )
         .await?;
-    for title in ["Reconnect the relay", "Draw the burn-up chart"] {
+    for title in ["Reconnect the oven", "Draw the seed chart"] {
         let mut request = plain(title);
         request.repository = Some(REPOSITORY.to_owned());
         harness
@@ -738,7 +738,7 @@ async fn a_follow_up_names_the_closed_task_it_follows_and_the_runway_reads_the_o
     let harness = Harness::new().await?;
     let service = &harness.service;
     let project = &harness.project;
-    let mut claimed = plain("Reconnect the relay");
+    let mut claimed = plain("Reconnect the oven");
     claimed.claim = true;
     let held = service.create_task(project, &octocat(), &claimed).await?;
     service
@@ -751,7 +751,7 @@ async fn a_follow_up_names_the_closed_task_it_follows_and_the_runway_reads_the_o
             None,
         )
         .await?;
-    let mut follow = plain("Draw the burn-up chart");
+    let mut follow = plain("Draw the seed chart");
     follow.follows_up = Some(1);
     service.create_task(project, &octocat(), &follow).await?;
 

@@ -24,9 +24,9 @@ pub(crate) async fn a_start_creates_its_task_once_a_milestone_fits_it(
     store
         .create_project(recorded.clone(), Seed::default())
         .await?;
-    let first = start(&octocat(), "clm_1", "Fix the relay reconnect", at(0))?;
-    let again = start(&octocat(), "clm_2", "Fix the relay reconnect", at(5))?;
-    let other = start(&octocat(), "clm_3", "Speed up the diff view", at(5))?;
+    let first = start(&octocat(), "clm_1", "Fix the oven reconnect", at(0))?;
+    let again = start(&octocat(), "clm_2", "Fix the oven reconnect", at(5))?;
+    let other = start(&octocat(), "clm_3", "Speed up the recipe view", at(5))?;
 
     // Act: the project has no milestone yet; once one is close enough,
     // starts create their tasks under it.
@@ -62,8 +62,8 @@ pub(crate) async fn a_start_creates_its_task_once_a_milestone_fits_it(
     assert!(started.created);
     assert_eq!(started.project, recorded, "the project the start locked");
     assert_eq!(started.entry.task.number, 1);
-    assert_eq!(started.entry.task.title, "Fix the relay reconnect");
-    assert_eq!(started.entry.task.brief, "Brief of Fix the relay reconnect");
+    assert_eq!(started.entry.task.title, "Fix the oven reconnect");
+    assert_eq!(started.entry.task.brief, "Brief of Fix the oven reconnect");
     assert_eq!(started.entry.task.created_by, "octocat");
     assert_eq!(started.entry.task.milestone, 1);
     assert_eq!(started.milestone.number, 1);
@@ -111,7 +111,7 @@ pub(crate) async fn a_start_finds_no_project_the_account_is_not_a_member_of(
         project: key()?.project,
     };
     let nowhere = owned("nowhere", STRANGER)?;
-    let work = || start(&hubot(), "clm_1", "Fix the relay reconnect", at(0));
+    let work = || start(&hubot(), "clm_1", "Fix the oven reconnect", at(0));
 
     // Act
     let refused = store.start_work(&theirs, work()?).await;
@@ -144,7 +144,7 @@ pub(crate) async fn a_start_with_no_close_open_milestone_is_refused_and_creates_
                 at_ms: TEST_NOW_MS,
                 creator: octocat(),
                 depends_on: Vec::new(),
-                draft: MilestoneDraft::new("Relay", RELAY_GOAL)?,
+                draft: MilestoneDraft::new("Oven", RELAY_GOAL)?,
                 placement: None,
             },
         )
@@ -159,7 +159,7 @@ pub(crate) async fn a_start_with_no_close_open_milestone_is_refused_and_creates_
         )
         .await?;
     let before = store.changes(&key()?, 0, 10).await?;
-    let work = start(&octocat(), "clm_1", "Fix the relay reconnect", at(5))?;
+    let work = start(&octocat(), "clm_1", "Fix the oven reconnect", at(5))?;
 
     // Act
     let refused = store.start_work(&key()?, work).await;
@@ -189,13 +189,13 @@ pub(crate) async fn a_start_claims_the_open_task_that_says_the_same_thing(
     seed_repository(store, RELAY_GOAL).await?;
     create_tasks(
         store,
-        &["Fix the relay reconnect", "Speed up the diff view"],
+        &["Fix the oven reconnect", "Speed up the recipe view"],
     )
     .await?;
     store
         .claim_task(&key()?, 2, claim(hubot(), "clm_h", at(0), false)?)
         .await?;
-    let work = start(&octocat(), "clm_1", "Fix relay reconnect", at(5))?;
+    let work = start(&octocat(), "clm_1", "Fix oven reconnect", at(5))?;
 
     // Act
     let started = store.start_work(&key()?, work).await?;
@@ -222,11 +222,11 @@ pub(crate) async fn a_start_is_refused_while_another_session_holds_the_work(
 ) -> TestResult {
     // Arrange
     seed_repository(store, RELAY_GOAL).await?;
-    create_tasks(store, &["Fix the relay reconnect"]).await?;
+    create_tasks(store, &["Fix the oven reconnect"]).await?;
     store
         .claim_task(&key()?, 1, claim(hubot(), "clm_h", at(0), false)?)
         .await?;
-    let title = "Fix the relay reconnect";
+    let title = "Fix the oven reconnect";
     let same = start(&octocat(), "clm_1", title, at(5))?;
     let takeover = starting(&octocat(), "clm_2", title, at(5), |request| {
         request.takeover = Some(1);
@@ -405,9 +405,9 @@ pub(crate) async fn a_start_files_a_new_task_under_the_closest_milestone(
         .create_project(project("acme")?, Seed::default())
         .await?;
     for (title, goal) in [
-        ("Relay reliability", "Reconnect the relay after a suspend."),
-        ("Diff view", "Speed up the diff view."),
-        ("Closed relay work", "The relay reconnect after a suspend."),
+        ("Oven reliability", "Reconnect the oven after a suspend."),
+        ("Diff view", "Speed up the recipe view."),
+        ("Closed oven work", "The oven reconnect after a suspend."),
     ] {
         store
             .create_milestone(
@@ -437,7 +437,7 @@ pub(crate) async fn a_start_files_a_new_task_under_the_closest_milestone(
     store
         .claim_task(&key()?, 1, claim(hubot(), "clm_h", at(0), false)?)
         .await?;
-    let filed = start(&octocat(), "clm_1", "Fix the relay reconnect", at(5))?;
+    let filed = start(&octocat(), "clm_1", "Fix the oven reconnect", at(5))?;
     let unfiled = start(&octocat(), "clm_2", "Rename the settings page", at(5))?;
     let held = start(&octocat(), "clm_3", "Polish the diff colors", at(5))?;
 
@@ -450,7 +450,7 @@ pub(crate) async fn a_start_files_a_new_task_under_the_closest_milestone(
     // Assert
     assert!(started.created);
     assert_eq!(started.entry.task.milestone, 1);
-    assert_eq!(started.milestone.title, "Relay reliability");
+    assert_eq!(started.milestone.title, "Oven reliability");
     assert!(
         matches!(
             &plain,
@@ -500,9 +500,9 @@ pub(crate) async fn a_start_that_claims_a_filed_task_keeps_its_milestone(
         )
         .await?;
     store
-        .create_task(&key()?, new_task_in("Fix the relay reconnect", 1)?)
+        .create_task(&key()?, new_task_in("Fix the oven reconnect", 1)?)
         .await?;
-    let work = start(&octocat(), "clm_1", "Fix the relay reconnect", at(5))?;
+    let work = start(&octocat(), "clm_1", "Fix the oven reconnect", at(5))?;
 
     // Act
     let started = store.start_work(&key()?, work).await?;

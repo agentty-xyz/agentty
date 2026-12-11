@@ -377,15 +377,15 @@ pub(crate) async fn a_search_keeps_to_the_tasks_of_a_repository(store: &dyn Stor
     // Arrange
     seed_listing(store, &[LISTED, INTERNAL]).await?;
     store
-        .create_task(&key()?, filed("Fix the relay reconnect", Some(LISTED))?)
+        .create_task(&key()?, filed("Fix the oven reconnect", Some(LISTED))?)
         .await?;
     store
-        .create_task(&key()?, filed("Document the relay", Some(INTERNAL))?)
+        .create_task(&key()?, filed("Document the oven", Some(INTERNAL))?)
         .await?;
     let query = |repository: Option<&str>| -> TestResult<SearchQuery> {
         Ok(SearchQuery {
             repository: repository.map(str::to_owned),
-            ..SearchQuery::new("relay", Scope::All, None)?
+            ..SearchQuery::new("oven", Scope::All, None)?
         })
     };
 
@@ -412,27 +412,27 @@ pub(crate) async fn a_start_records_the_listed_repository_of_its_remote(
     // names none; #2 names the other repository
     seed_repository(store, RELAY_GOAL).await?;
     store
-        .create_task(&key()?, new_task("Speed up the diff view")?)
+        .create_task(&key()?, new_task("Speed up the recipe view")?)
         .await?;
     let (add, remove) = (names(&[LISTED, INTERNAL]), Vec::new());
     store
         .change_repositories(&key()?, (&add, &remove), &octocat(), None, TEST_NOW_MS)
         .await?;
     store
-        .create_task(&key()?, filed("Fix the relay reconnect", Some(INTERNAL))?)
+        .create_task(&key()?, filed("Fix the oven reconnect", Some(INTERNAL))?)
         .await?;
 
     // Act
     let claimed = store
         .start_work(
             &key()?,
-            start(&octocat(), "clm_1", "Speed up the diff view", at(0))?,
+            start(&octocat(), "clm_1", "Speed up the recipe view", at(0))?,
         )
         .await?;
     let kept = store
         .start_work(
             &key()?,
-            start(&hubot(), "clm_2", "Fix the relay reconnect", at(0))?,
+            start(&hubot(), "clm_2", "Fix the oven reconnect", at(0))?,
         )
         .await?;
     let view = store.task(&key()?, 1, None).await?;
@@ -480,7 +480,7 @@ pub(crate) async fn a_start_files_its_task_in_the_listed_repository_of_its_remot
     let elsewhere = starting(
         &hubot(),
         "clm_2",
-        "Speed up the diff view",
+        "Speed up the recipe view",
         at(0),
         |request| "gitlab.com/acme/app".clone_into(&mut request.repository),
     )?;
@@ -489,7 +489,7 @@ pub(crate) async fn a_start_files_its_task_in_the_listed_repository_of_its_remot
     let listed = store
         .start_work(
             &key()?,
-            start(&octocat(), "clm_1", "Fix the relay reconnect", at(0))?,
+            start(&octocat(), "clm_1", "Fix the oven reconnect", at(0))?,
         )
         .await?;
     let unlisted = store.start_work(&key()?, elsewhere).await?;

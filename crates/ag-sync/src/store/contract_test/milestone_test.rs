@@ -34,7 +34,7 @@ pub(crate) async fn milestones_are_numbered_from_one_logged_and_counted(
 
     // Act
     let first = store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
     let second = store
         .create_milestone(&key()?, new_milestone("Sync")?)
@@ -76,8 +76,8 @@ pub(crate) async fn milestones_are_numbered_from_one_logged_and_counted(
 
     // Assert
     assert_eq!((first.number, second.number), (1, 2));
-    assert_eq!(first.title, "Relay");
-    assert_eq!(first.goal, "Goal of Relay");
+    assert_eq!(first.title, "Oven");
+    assert_eq!(first.goal, "Goal of Oven");
     assert_eq!(first.status, MilestoneStatus::Open);
     assert_eq!(first.created_by, "octocat");
     assert_eq!(first.closed_at_ms, None);
@@ -124,7 +124,7 @@ pub(crate) async fn a_task_is_created_only_under_an_open_milestone(
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
     store
         .create_milestone(&key()?, new_milestone("Done")?)
@@ -157,15 +157,15 @@ pub(crate) async fn a_task_is_created_only_under_an_open_milestone(
         ),
         "{missing:?}"
     );
-    assert_eq!(view.milestone.title, "Relay");
+    assert_eq!(view.milestone.title, "Oven");
     assert_eq!(
         logged(&changes.events),
         [(Some(1), Some(1), EventKind::TaskCreated)]
     );
-    let relay = store
+    let oven = store
         .milestone(&key()?, 1, MilestoneLimits::ANSWER, at(0))
         .await?;
-    assert_eq!(relay.entry.milestone.updated_at_ms, TEST_NOW_MS);
+    assert_eq!(oven.entry.milestone.updated_at_ms, TEST_NOW_MS);
 
     Ok(())
 }
@@ -173,7 +173,7 @@ pub(crate) async fn a_task_is_created_only_under_an_open_milestone(
 pub(crate) async fn a_tasks_milestone_changes_and_is_logged(store: &dyn Store) -> TestResult {
     // Arrange
     seed_project(store).await?;
-    for title in ["Relay", "Sync", "Closed"] {
+    for title in ["Oven", "Sync", "Closed"] {
         store
             .create_milestone(&key()?, new_milestone(title)?)
             .await?;
@@ -254,7 +254,7 @@ pub(crate) async fn editing_closing_and_reopening_follow_the_status(
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
     store.create_task(&key()?, new_task_in("Filed", 1)?).await?;
     let edit = |title: Option<&str>, goal: Option<&str>| MilestoneEdit::new((title, goal, None));
@@ -264,7 +264,7 @@ pub(crate) async fn editing_closing_and_reopening_follow_the_status(
         .edit_milestone(
             &key()?,
             1,
-            edit(Some("Relay reliability"), None)?,
+            edit(Some("Oven reliability"), None)?,
             &admin(),
             TEST_NOW_MS + 1,
         )
@@ -273,7 +273,7 @@ pub(crate) async fn editing_closing_and_reopening_follow_the_status(
         .edit_milestone(
             &key()?,
             1,
-            edit(None, Some("Goal of Relay"))?,
+            edit(None, Some("Goal of Oven"))?,
             &admin(),
             TEST_NOW_MS + 2,
         )
@@ -292,8 +292,8 @@ pub(crate) async fn editing_closing_and_reopening_follow_the_status(
         .await?;
 
     // Assert
-    assert_eq!(edited.title, "Relay reliability");
-    assert_eq!(edited.goal, "Goal of Relay");
+    assert_eq!(edited.title, "Oven reliability");
+    assert_eq!(edited.goal, "Goal of Oven");
     assert_eq!(edited.updated_at_ms, TEST_NOW_MS + 1);
     assert_eq!(unchanged.updated_at_ms, TEST_NOW_MS + 1);
     assert!(
@@ -345,7 +345,7 @@ pub(crate) async fn unknown_milestones_are_not_found(store: &dyn Store) -> TestR
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
 
     // Act
@@ -408,7 +408,7 @@ pub(crate) async fn a_canceled_milestone_reopens_and_milestones_stay_in_their_pr
     store
         .create_project(super::support_test::project("other")?, Seed::default())
         .await?;
-    for title in ["Relay", "Sync"] {
+    for title in ["Oven", "Sync"] {
         store
             .create_milestone(&key()?, new_milestone(title)?)
             .await?;
@@ -525,7 +525,7 @@ pub(crate) async fn a_milestone_read_shows_open_tasks_first_and_counts_the_rest(
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
     for title in ["One", "Two", "Three", "Four", "Five"] {
         store.create_task(&key()?, new_task_in(title, 1)?).await?;
@@ -579,7 +579,7 @@ pub(crate) async fn refiling_under_a_closed_current_milestone_changes_nothing(
     // Arrange
     seed_project(store).await?;
     store
-        .create_milestone(&key()?, new_milestone("Relay")?)
+        .create_milestone(&key()?, new_milestone("Oven")?)
         .await?;
     store.create_task(&key()?, new_task_in("Filed", 1)?).await?;
     close_as(store, 1, MilestoneStatus::Done, TEST_NOW_MS + 1).await?;

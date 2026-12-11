@@ -150,7 +150,7 @@ fn an_ended_notice_changes_no_more() {
 fn a_notice_identifier_is_the_hex_of_a_hash_that_differs_by_project_task_and_forecast_time() {
     // Arrange
     let project = ProjectKey::parse("acme").expect("a key");
-    let other = ProjectKey::parse("relay").expect("a key");
+    let other = ProjectKey::parse("oven").expect("a key");
     let later = NoticeKey {
         set_at_ms: 41,
         ..KEY

@@ -119,7 +119,7 @@ pub(crate) async fn a_member_submits_ideas_and_every_read_answers_them_and_each_
         )
         .await?;
     let second = store
-        .submit_idea(&access, &id(2)?, "Fix the relay", &hubot(), DAY + 20)
+        .submit_idea(&access, &id(2)?, "Fix the oven", &hubot(), DAY + 20)
         .await?;
     let read = store.idea(&access, &id(1)?).await?;
     let listed = store.ideas(&access, 10).await?;

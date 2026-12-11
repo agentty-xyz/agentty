@@ -190,7 +190,7 @@ pub(crate) async fn simultaneous_starts_of_the_same_work_hold_it_once(
         starts.push(start(
             &account,
             &format!("clm_{racer}"),
-            "Fix the relay reconnect",
+            "Fix the oven reconnect",
             at(0),
         )?);
     }

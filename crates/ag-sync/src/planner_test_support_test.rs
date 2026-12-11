@@ -1,5 +1,6 @@
 //! A scripted planner and a planner that never answers, for the sync unit
-//! suites, and a proposal that project M1 of the harness could apply.
+//! suites, and a proposal that the first milestone of the test project could
+//! apply.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};

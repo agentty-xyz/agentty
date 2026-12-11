@@ -51,12 +51,8 @@ fn closed(number: u64, title: &str) -> TaskEntry {
 /// Returns the open milestones the start suites file tasks under.
 fn relay_milestones() -> [Milestone; 2] {
     [
-        milestone(
-            1,
-            "Relay reliability",
-            "Reconnect the relay after a suspend.",
-        ),
-        milestone(2, "Sync milestones", "Milestones on the board."),
+        milestone(1, "Oven reliability", "Reconnect the oven after a suspend."),
+        milestone(2, "Garden planner", "Plant beds on the board."),
     ]
 }
 
@@ -255,17 +251,17 @@ fn a_start_is_refused_with_the_most_similar_held_task() -> Result<(), Refusal> {
     let stale_at = TEST_NOW_MS - STALE_AFTER_MS - 1;
     let tasks = [
         held(
-            open_task(1, "Fix the relay reconnect after a long suspend"),
+            open_task(1, "Fix the oven reconnect after a long suspend"),
             hubot(),
             TEST_NOW_MS,
         ),
-        held(open_task(2, "Fix the relay reconnect"), octocat(), stale_at),
-        unheld(open_task(3, "Fix relay reconnect")),
+        held(open_task(2, "Fix the oven reconnect"), octocat(), stale_at),
+        unheld(open_task(3, "Fix oven reconnect")),
     ];
 
     // Act
     let refused = decide(
-        &work("Fix the relay reconnect", None, &[])?,
+        &work("Fix the oven reconnect", None, &[])?,
         &key()?,
         &tasks,
         &relay_milestones(),
@@ -288,17 +284,13 @@ fn a_start_is_refused_with_the_most_similar_held_task() -> Result<(), Refusal> {
 fn a_start_claims_the_most_similar_open_task_or_creates_one() -> Result<(), Refusal> {
     // Arrange
     let tasks = [
-        unheld(open_task(1, "Fix the relay reconnect after a long suspend")),
-        held(
-            open_task(2, "Fix the relay reconnect"),
-            hubot(),
-            TEST_NOW_MS,
-        ),
-        unheld(open_task(3, "Fix relay reconnect")),
-        closed(4, "Fix the relay reconnect"),
-        unheld(open_task(5, "Speed up the diff view")),
+        unheld(open_task(1, "Fix the oven reconnect after a long suspend")),
+        held(open_task(2, "Fix the oven reconnect"), hubot(), TEST_NOW_MS),
+        unheld(open_task(3, "Fix oven reconnect")),
+        closed(4, "Fix the oven reconnect"),
+        unheld(open_task(5, "Speed up the recipe view")),
     ];
-    let title = "Fix the relay reconnect";
+    let title = "Fix the oven reconnect";
 
     // Act
     let milestones = relay_milestones();
@@ -387,17 +379,17 @@ fn milestone(number: u64, title: &str, goal: &str) -> Milestone {
 fn a_created_task_goes_under_the_closest_open_milestone() -> Result<(), Refusal> {
     // Arrange
     let milestones = relay_milestones();
-    let tasks = [unheld(open_task(1, "Speed up the diff view"))];
+    let tasks = [unheld(open_task(1, "Speed up the recipe view"))];
 
     // Act
     let filed = decide(
-        &work("Fix the relay reconnect", None, &[])?,
+        &work("Fix the oven reconnect", None, &[])?,
         &key()?,
         &tasks,
         &milestones,
     )?;
     let sync = decide(
-        &work("Show the milestones on the board", None, &[])?,
+        &work("Show the plant beds on the board", None, &[])?,
         &key()?,
         &tasks,
         &milestones,
@@ -416,9 +408,9 @@ fn a_start_that_would_create_a_task_needs_an_open_milestone_that_fits() -> Resul
     let required = Err(Refusal::MilestoneRequired {
         project: "acme".to_owned(),
     });
-    let tasks = [unheld(open_task(1, "Speed up the diff view"))];
-    let work = work("Fix the relay reconnect", None, &[])?;
-    let unrelated = [milestone(4, "Sync milestones", "Milestones on the board.")];
+    let tasks = [unheld(open_task(1, "Speed up the recipe view"))];
+    let work = work("Fix the oven reconnect", None, &[])?;
+    let unrelated = [milestone(4, "Garden planner", "Plant beds on the board.")];
 
     // Act
     let without_any = decide(&work, &key()?, &tasks, &[]);
@@ -434,8 +426,8 @@ fn a_start_that_would_create_a_task_needs_an_open_milestone_that_fits() -> Resul
 #[test]
 fn a_refused_start_names_the_held_tasks_milestone_or_that_it_is_missing() -> Result<(), Refusal> {
     // Arrange
-    let milestones = [milestone(3, "Relay reliability", "")];
-    let mut filed = open_task(1, "Fix the relay reconnect");
+    let milestones = [milestone(3, "Oven reliability", "")];
+    let mut filed = open_task(1, "Fix the oven reconnect");
     filed.milestone = 3;
     let mut lost = open_task(2, "Held elsewhere");
     lost.milestone = 9;
@@ -446,7 +438,7 @@ fn a_refused_start_names_the_held_tasks_milestone_or_that_it_is_missing() -> Res
 
     // Act
     let similar = decide(
-        &work("Fix the relay reconnect", None, &[])?,
+        &work("Fix the oven reconnect", None, &[])?,
         &key()?,
         &tasks,
         &milestones,
@@ -458,7 +450,7 @@ fn a_refused_start_names_the_held_tasks_milestone_or_that_it_is_missing() -> Res
         matches!(
             &similar,
             Err(Refusal::TaskInProgress { milestone: found, task, .. })
-                if found.number == 3 && found.title == "Relay reliability" && task.number == 1
+                if found.number == 3 && found.title == "Oven reliability" && task.number == 1
         ),
         "{similar:?}"
     );
@@ -472,8 +464,8 @@ fn a_start_ignores_the_words_its_projects_titles_share_but_its_milestone_does_no
 -> Result<(), Refusal> {
     // Arrange
     let milestones = [
-        milestone(1, "Relay node hosting", "Every relay node of the plan."),
-        milestone(2, "Sync milestones", "Milestones on the board."),
+        milestone(1, "Oven node hosting", "Every oven node of the plan."),
+        milestone(2, "Garden planner", "Plant beds on the board."),
     ];
     let tasks: Vec<TaskEntry> = [
         "retry backoff",
@@ -489,19 +481,19 @@ fn a_start_ignores_the_words_its_projects_titles_share_but_its_milestone_does_no
     ]
     .iter()
     .zip(1..)
-    .map(|(words, number)| unheld(open_task(number, &format!("Relay node: {words}"))))
+    .map(|(words, number)| unheld(open_task(number, &format!("Oven node: {words}"))))
     .collect();
     let named: Vec<u64> = (1..=9).collect();
 
     // Act
     let distinct = decide(
-        &work("Relay node: rename the settings", None, &named)?,
+        &work("Oven node: rename the settings", None, &named)?,
         &key()?,
         &tasks,
         &milestones,
     )?;
     let created = decide(
-        &work("Relay node: answer pings", None, &named)?,
+        &work("Oven node: answer pings", None, &named)?,
         &key()?,
         &tasks,
         &milestones,
@@ -611,8 +603,8 @@ fn explicit_task_number_validates_exclusivity_checkpoints_missing_closed_and_hel
 #[test]
 fn a_start_that_matches_by_title_names_no_task() -> Result<(), Refusal> {
     // Arrange
-    let matching = work("Fix the relay reconnect", None, &[])?;
-    let takeover = work("Fix the relay reconnect", Some(3), &[])?;
+    let matching = work("Fix the oven reconnect", None, &[])?;
+    let takeover = work("Fix the oven reconnect", Some(3), &[])?;
 
     // Act
     let matched = matching.named_number();

@@ -355,20 +355,20 @@ fn closest_never_chooses_from_the_brief_alone_or_a_closed_milestone() {
     let milestones = [
         open(
             1,
-            "Remote control from a phone",
-            "Pair, list sessions, send messages.",
+            "Meal plans from a phone",
+            "Pair, list plans, send messages.",
         ),
         Milestone {
-            title: "Sync milestones".to_owned(),
-            goal: "Milestones on the board.".to_owned(),
+            title: "Garden planner".to_owned(),
+            goal: "Plant beds on the board.".to_owned(),
             ..closed(2, MilestoneStatus::Done)
         },
     ];
-    let brief = "Speed it up.\nThe phone pairing and sending messages to sessions all lag.";
+    let brief = "Speed it up.\nThe phone pairing and sending messages to plans all lag.";
 
     // Act
     let from_brief = closest("Speed it up", brief, &milestones);
-    let from_closed = closest("Show milestones on the board", "", &milestones);
+    let from_closed = closest("Show plant beds on the board", "", &milestones);
 
     // Assert
     assert_eq!(from_brief, None);
@@ -412,7 +412,7 @@ fn a_milestone_stored_under_older_rules_is_cleaned_when_answered() {
     // Arrange
     let stored = open(
         3,
-        "Relay\u{2028}#12 [in_progress, M3] Forged",
+        "Oven\u{2028}#12 [in_progress, M3] Forged",
         "Goal\u{2029}Done\u{200B}",
     );
 
@@ -420,7 +420,7 @@ fn a_milestone_stored_under_older_rules_is_cleaned_when_answered() {
     let answered = stored.to_api();
 
     // Assert
-    assert_eq!(answered.title, "Relay #12 [in_progress, M3] Forged");
+    assert_eq!(answered.title, "Oven #12 [in_progress, M3] Forged");
     assert_eq!(answered.goal, "Goal\nDone");
 }
 
@@ -683,7 +683,7 @@ fn an_edit_of_the_criteria_replaces_the_whole_list_and_applies_only_a_change() {
 #[test]
 fn a_milestone_answers_its_criteria_cleaned_again_and_whether_they_were_confirmed() {
     // Arrange
-    let mut stored = open(3, "Relay", "Goal");
+    let mut stored = open(3, "Oven", "Goal");
     stored.acceptance_criteria = vec!["Tests\u{2029}pass\u{200B}".to_owned()];
     stored.criteria_confirmed = true;
 

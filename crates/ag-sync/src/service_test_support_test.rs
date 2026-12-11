@@ -27,11 +27,11 @@ pub(crate) const STALE_AFTER_MS: u64 = 4 * 60 * 60 * 1_000;
 pub(crate) const PROJECT_KEY: &str = "acme";
 
 /// The title of milestone 1, the open milestone every harness starts with.
-pub(crate) const MILESTONE_TITLE: &str = "Relay and diffs";
+pub(crate) const MILESTONE_TITLE: &str = "Oven and diffs";
 
 /// The goal of milestone 1: the words the work the suites start shares with
 /// it.
-pub(crate) const MILESTONE_GOAL: &str = "Fix the relay reconnect and speed up the diff view.";
+pub(crate) const MILESTONE_GOAL: &str = "Fix the oven reconnect and speed up the recipe view.";
 
 /// The account that owns the project every harness starts with: `octocat`.
 pub(crate) const OWNER: u64 = 583_231;
