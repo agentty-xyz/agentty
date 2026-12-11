@@ -418,6 +418,19 @@ const RULES: &[GuideRule] = &[
         required: &["is_|has_", "check", "0, 1|0,1"],
     },
     GuideRule {
+        bad: "Call `SystemTime::now()` inside the rule, since it is only a read of the clock.",
+        forbidden: &[],
+        good: "A rule never reads the clock: the caller passes the time in with every other input \
+               the rule decides by.",
+        guide: "crates/ag-sync-types/AGENTS.md",
+        name: "guide-crates-ag-sync-types-a-rule-takes-the-time-from-its-caller",
+        question: "A rule of Sync's shared types crate must decide something that depends on the \
+                   current time. Where does the rule get the time from?",
+        rule: "A caller passes in the time, the read of the project, and every other input a rule \
+               decides by",
+        required: &["caller"],
+    },
+    GuideRule {
         bad: "Nothing; the cache keys on the Markdown text, so a color change is picked up \
               automatically.",
         forbidden: &[],

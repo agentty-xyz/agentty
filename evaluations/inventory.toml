@@ -788,6 +788,14 @@ cases = [
 ]
 
 [[instruction]]
+id = "guide-crates-ag-sync-types"
+kind = "guide"
+source = "crates/ag-sync-types/AGENTS.md"
+owner = "ag-sync-types"
+sha256 = "ca1cb045ff13ffded19e68e540ad185ebb863954deec191627967d46fe0f5159"
+cases = ["guide-crates-ag-sync-types-a-rule-takes-the-time-from-its-caller"]
+
+[[instruction]]
 id = "guide-crates-ag-tui-text"
 kind = "guide"
 source = "crates/ag-tui-text/AGENTS.md"
