@@ -1,0 +1,172 @@
+//! Claims: who may take a task, take one over, and act on it with a
+//! `claim_id`.
+
+use ag_sync_types::human_input::When;
+use ag_sync_types::limit::SESSION_MAX_CHARS;
+use ag_sync_types::model::{EventKind, TaskState};
+
+use crate::domain::account::Account;
+use crate::domain::project::ProjectKey;
+use crate::domain::refusal::Refusal;
+use crate::domain::secret::SecretHash;
+use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
+use crate::domain::text;
+
+/// A session's request to hold a task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimRequest {
+    /// The account that asks for the claim.
+    pub account: Account,
+    /// The hash of the new claim's `claim_id`.
+    pub id_hash: SecretHash,
+    /// The label of the asking session.
+    pub session: Option<String>,
+    /// The time of the request and the stale threshold.
+    pub staleness: Staleness,
+    /// Whether the caller asks to end another live claim.
+    pub takeover: bool,
+}
+
+impl ClaimRequest {
+    /// Returns the request of `account`'s session labeled `session` for a
+    /// claim whose `claim_id` hashes to `id_hash`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `session` when the label is too
+    /// long.
+    pub fn new(
+        account: Account,
+        id_hash: SecretHash,
+        session: Option<&str>,
+        staleness: Staleness,
+        takeover: bool,
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            account,
+            id_hash,
+            session: session_label(session)?,
+            staleness,
+            takeover,
+        })
+    }
+
+    /// Returns the hold the claim records, taken now.
+    pub fn hold(&self) -> Hold {
+        Hold {
+            account: self.account.clone(),
+            claimed_at_ms: self.staleness.now_ms,
+            last_activity_at_ms: self.staleness.now_ms,
+            session: self.session.clone(),
+        }
+    }
+}
+
+/// Returns the cleaned session label a caller gave, or nothing when it gave
+/// none or a blank one. A claim and a task created without one limit it
+/// alike.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `session` when the label is too long.
+pub fn session_label(session: Option<&str>) -> Result<Option<String>, Refusal> {
+    text::optional_line("session", session, SESSION_MAX_CHARS)
+}
+
+/// How a granted claim takes the task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClaimDecision {
+    /// No session held it.
+    Fresh,
+    /// The live claim ends and the caller's replaces it.
+    TakeOver,
+}
+
+impl ClaimDecision {
+    /// Returns the kind of the event that records the claim.
+    pub fn event_kind(self) -> EventKind {
+        match self {
+            Self::Fresh => EventKind::TaskClaimed,
+            Self::TakeOver => EventKind::ClaimTakenOver,
+        }
+    }
+}
+
+/// Decides whether `request` may hold `entry`, a task of the project `key`.
+/// A takeover is allowed when the task is stale, or when the caller is the
+/// account that holds it. A claim or a takeover that the rules allow is
+/// refused while a `required` forecast due before start has no recorded
+/// input, which leaves a claim already held as it is.
+///
+/// # Errors
+///
+/// Returns [`Refusal::TaskClosed`] for a closed task,
+/// [`Refusal::TaskHeld`] while another claim holds it and no takeover is
+/// asked for or allowed, and then [`Refusal::HumanInputRequired`] for the
+/// gated claim or takeover.
+pub fn decide(
+    entry: &TaskEntry,
+    request: &ClaimRequest,
+    key: &ProjectKey,
+) -> Result<ClaimDecision, Refusal> {
+    task::check_open(&entry.task)?;
+    let Some(hold) = &entry.hold else {
+        entry.task.check_gate(key, When::BeforeStart)?;
+
+        return Ok(ClaimDecision::Fresh);
+    };
+    let stale = request.staleness.is_stale(hold);
+    if request.takeover && (stale || hold.account.github_id == request.account.github_id) {
+        entry.task.check_gate(key, When::BeforeStart)?;
+
+        return Ok(ClaimDecision::TakeOver);
+    }
+
+    Err(Refusal::TaskHeld {
+        holder: hold.to_api(),
+        number: entry.task.number,
+        state: if stale {
+            TaskState::Stale
+        } else {
+            TaskState::InProgress
+        },
+        takeover_refused: request.takeover,
+    })
+}
+
+/// Checks that `proof`, the hash of the `claim_id` a caller presents, is
+/// `live`, the hash of `task`'s live claim, as adding a note, finishing, and
+/// releasing require.
+///
+/// # Errors
+///
+/// Returns [`Refusal::TaskClosed`] for a closed task and
+/// [`Refusal::NotYourClaim`] when the task has no live claim or another one.
+pub fn check_proof(
+    task: &Task,
+    live: Option<&SecretHash>,
+    proof: &SecretHash,
+) -> Result<(), Refusal> {
+    task::check_open(task)?;
+    if live == Some(proof) {
+        return Ok(());
+    }
+
+    Err(Refusal::NotYourClaim(task.number))
+}
+
+/// Checks that `entry` has a live claim for an administrator to end.
+///
+/// # Errors
+///
+/// Returns [`Refusal::TaskUnclaimed`] when it has none.
+pub fn check_held(entry: &TaskEntry) -> Result<(), Refusal> {
+    match entry.hold {
+        Some(_) => Ok(()),
+        None => Err(Refusal::TaskUnclaimed(entry.task.number)),
+    }
+}
+
+#[cfg(test)]
+#[path = "claim_test.rs"]
+mod tests;

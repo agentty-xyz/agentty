@@ -385,6 +385,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-sync"
+version = "0.25.0"
+dependencies = [
+ "ag-sync-types",
+ "async-trait",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ag-sync-types"
 version = "0.25.0"
 dependencies = [

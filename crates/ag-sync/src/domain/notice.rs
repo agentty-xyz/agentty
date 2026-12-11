@@ -1,0 +1,219 @@
+//! Question notices: what Sync keeps of each email to a task's creator, so
+//! a question is asked about once, and how a notice ends or tries again.
+
+use crate::domain::project::{ProjectId, ProjectKey};
+use crate::domain::secret::SecretHash;
+use crate::notice::NoticeOutcome;
+
+/// What names a notice within its project: the task and the `set_at_ms` of
+/// the forecast that is the question. A changed forecast is a new question,
+/// so it is a new key.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NoticeKey {
+    /// The number of the task whose forecast is the question.
+    pub task: u64,
+    /// The forecast's `set_at_ms`.
+    pub set_at_ms: u64,
+}
+
+impl NoticeKey {
+    /// Returns the identifier of the notice in the project `project`: the hex
+    /// of a SHA-256 over the project, the task, and the forecast time, so it
+    /// is unique per question and a delivery can send under it once.
+    pub fn id(&self, project: &ProjectKey) -> String {
+        let name = format!(
+            "sync/question-notice/v1/{}/{}/{}",
+            project.as_str(),
+            self.task,
+            self.set_at_ms
+        );
+
+        hex::encode(SecretHash::of(&name).as_bytes())
+    }
+}
+
+/// Where a notice stands.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum NoticeStatus {
+    /// Waiting for its `due_at_ms`, or for another try.
+    Pending,
+    /// The delivery handed the notice to its sender.
+    Sent,
+    /// The delivery answered another outcome than `sent`: it sent nothing.
+    Skipped,
+    /// The question stopped being one, so no call was made or retried.
+    Obsolete,
+    /// Every attempt failed.
+    Failed,
+}
+
+impl NoticeStatus {
+    /// Returns the name the store keeps.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Sent => "sent",
+            Self::Skipped => "skipped",
+            Self::Obsolete => "obsolete",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Returns the status `name` spells, if any.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Pending,
+            Self::Sent,
+            Self::Skipped,
+            Self::Obsolete,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == name)
+    }
+}
+
+/// Returns the name the store keeps of `outcome`: the one the
+/// delivery's answer spells.
+pub fn outcome_name(outcome: NoticeOutcome) -> &'static str {
+    match outcome {
+        NoticeOutcome::Sent => "sent",
+        NoticeOutcome::NoAddress => "no_address",
+        NoticeOutcome::OptedOut => "opted_out",
+        NoticeOutcome::NotEligible => "not_eligible",
+        NoticeOutcome::Unconfigured => "unconfigured",
+    }
+}
+
+/// Returns the outcome `name` spells, if any.
+pub fn parse_outcome(name: &str) -> Option<NoticeOutcome> {
+    [
+        NoticeOutcome::Sent,
+        NoticeOutcome::NoAddress,
+        NoticeOutcome::OptedOut,
+        NoticeOutcome::NotEligible,
+        NoticeOutcome::Unconfigured,
+    ]
+    .into_iter()
+    .find(|outcome| outcome_name(*outcome) == name)
+}
+
+/// How a pending notice ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticeEnding {
+    /// The delivery answered `outcome`: `sent` for [`NoticeOutcome::Sent`],
+    /// `skipped` for any other.
+    Answered(NoticeOutcome),
+    /// The question stopped being one before a call was made.
+    Obsolete,
+    /// The last attempt failed.
+    Failed,
+}
+
+impl NoticeEnding {
+    /// Returns the status a notice with this ending has.
+    pub fn status(self) -> NoticeStatus {
+        match self {
+            Self::Answered(NoticeOutcome::Sent) => NoticeStatus::Sent,
+            Self::Answered(_) => NoticeStatus::Skipped,
+            Self::Obsolete => NoticeStatus::Obsolete,
+            Self::Failed => NoticeStatus::Failed,
+        }
+    }
+
+    /// Returns the delivery's answer, when it gave one.
+    pub fn outcome(self) -> Option<NoticeOutcome> {
+        match self {
+            Self::Answered(outcome) => Some(outcome),
+            Self::Obsolete | Self::Failed => None,
+        }
+    }
+
+    /// Returns whether the ending follows a call, which counts as an
+    /// attempt.
+    fn follows_a_call(self) -> bool {
+        !matches!(self, Self::Obsolete)
+    }
+}
+
+/// A notice as the store keeps it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Notice {
+    /// How many calls were made for it.
+    pub attempts: u64,
+    /// When it was inserted.
+    pub created_at_ms: u64,
+    /// When it is next due, while it is pending.
+    pub due_at_ms: u64,
+    /// Names the notice.
+    pub key: NoticeKey,
+    /// What the delivery answered, for `sent` and `skipped` only.
+    pub outcome: Option<NoticeOutcome>,
+    /// Where it stands.
+    pub status: NoticeStatus,
+    /// When it was last changed: its ending, once it is not pending.
+    pub updated_at_ms: u64,
+}
+
+impl Notice {
+    /// Returns the notice `key` as inserted at `created_at_ms`, pending and
+    /// due at `due_at_ms`, with no attempt made.
+    pub fn new(key: NoticeKey, due_at_ms: u64, created_at_ms: u64) -> Self {
+        Self {
+            attempts: 0,
+            created_at_ms,
+            due_at_ms,
+            key,
+            outcome: None,
+            status: NoticeStatus::Pending,
+            updated_at_ms: created_at_ms,
+        }
+    }
+
+    /// Returns the notice ended as `ending` at `now_ms`, counting the call
+    /// the ending follows, or `None` when it is no longer pending.
+    pub fn ended(&self, ending: NoticeEnding, now_ms: u64) -> Option<Self> {
+        (self.status == NoticeStatus::Pending).then(|| Self {
+            attempts: self.attempts + u64::from(ending.follows_a_call()),
+            outcome: ending.outcome(),
+            status: ending.status(),
+            updated_at_ms: now_ms,
+            ..*self
+        })
+    }
+
+    /// Returns the pending notice after a failed attempt at `now_ms`, due
+    /// again at `due_at_ms`, or `None` when it is no longer pending.
+    pub fn rescheduled(&self, due_at_ms: u64, now_ms: u64) -> Option<Self> {
+        (self.status == NoticeStatus::Pending).then(|| Self {
+            attempts: self.attempts + 1,
+            due_at_ms,
+            updated_at_ms: now_ms,
+            ..*self
+        })
+    }
+}
+
+/// A project and the `seq` of its latest event, 0 before the first: the
+/// notifier compares it with what it last read to find a project that
+/// changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectHead {
+    /// The sequence number of the latest event.
+    pub latest_seq: u64,
+    /// The project.
+    pub project: ProjectId,
+}
+
+/// A pending notice that is due, with the project it belongs to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DueNotice {
+    /// The notice.
+    pub notice: Notice,
+    /// The project the notice belongs to.
+    pub project: ProjectId,
+}
+
+#[cfg(test)]
+#[path = "notice_test.rs"]
+mod tests;

@@ -1,0 +1,319 @@
+//! Claims, takeovers, notes, finishing, and releasing.
+
+use ag_sync_types::model::{EventKind, TaskState};
+
+use super::support_test::{
+    TestResult, admin, at, cancellation, claim, create_tasks, hold_first_task, key, seed,
+};
+use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::secret::SecretHash;
+use crate::domain::task::{Finish, TaskStatus};
+use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
+use crate::store::{Releaser, Store};
+
+pub(crate) async fn a_fresh_claim_holds_the_task_and_replaces_nothing(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["One"]).await?;
+
+    // Act
+    let claimed = store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+
+    // Assert
+    assert_eq!(claimed.replaced, None);
+    assert_eq!(claimed.entry.state(at(0)), TaskState::InProgress);
+
+    Ok(())
+}
+
+pub(crate) async fn another_claim_is_refused_until_a_stale_takeover(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let later = at(STALE_AFTER_MS + 1);
+
+    // Act
+    let refused = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", at(0), false)?)
+        .await;
+    let taken = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", later, true)?)
+        .await?;
+    let old_note = store
+        .add_note(
+            &key()?,
+            1,
+            SecretHash::of("clm_1"),
+            &octocat(),
+            "Still here".to_owned(),
+            later.now_ms,
+        )
+        .await;
+    let changes = store.changes(&key()?, 4, 10).await?;
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(SyncError::Refused(Refusal::TaskHeld { number: 1, .. }))
+    ));
+    assert_eq!(taken.replaced.map(|hold| hold.account), Some(octocat()));
+    assert_eq!(taken.entry.hold.map(|hold| hold.account), Some(hubot()));
+    assert!(matches!(
+        old_note,
+        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+    ));
+    assert_eq!(changes.events[0].kind, EventKind::ClaimTakenOver);
+    assert_eq!(changes.events[0].actor, "hubot");
+
+    Ok(())
+}
+
+pub(crate) async fn claims_refuse_a_missing_or_closed_task(store: &dyn Store) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    store
+        .cancel_task(&key()?, 2, &cancellation(), &admin(), TEST_NOW_MS)
+        .await?;
+
+    // Act
+    let missing = store
+        .claim_task(&key()?, 3, claim(hubot(), "clm_h", at(0), false)?)
+        .await;
+    let closed = store
+        .claim_task(&key()?, 2, claim(hubot(), "clm_h", at(0), false)?)
+        .await;
+
+    // Assert
+    assert!(matches!(
+        missing,
+        Err(SyncError::Refused(Refusal::TaskNotFound(3)))
+    ));
+    assert!(matches!(
+        closed,
+        Err(SyncError::Refused(Refusal::TaskClosed { number: 2, .. }))
+    ));
+
+    Ok(())
+}
+
+pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let noted_at = TEST_NOW_MS + 60_000;
+
+    // Act
+    let seq = store
+        .add_note(
+            &key()?,
+            1,
+            SecretHash::of("clm_1"),
+            &hubot(),
+            "Halfway".to_owned(),
+            noted_at,
+        )
+        .await?;
+    let wrong = store
+        .add_note(
+            &key()?,
+            1,
+            SecretHash::of("clm_x"),
+            &octocat(),
+            "Nope".to_owned(),
+            noted_at,
+        )
+        .await;
+    let unheld = store
+        .add_note(
+            &key()?,
+            2,
+            SecretHash::of("clm_1"),
+            &octocat(),
+            "Nope".to_owned(),
+            noted_at,
+        )
+        .await;
+    let view = store.task(&key()?, 1, None).await?;
+
+    // Assert
+    assert_eq!(seq, 5);
+    assert!(matches!(
+        wrong,
+        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+    ));
+    assert!(matches!(
+        unheld,
+        Err(SyncError::Refused(Refusal::NotYourClaim(2)))
+    ));
+    assert_eq!(
+        view.entry.hold.map(|hold| hold.last_activity_at_ms),
+        Some(noted_at)
+    );
+    let note = &view.events[2];
+    assert_eq!(note.kind, EventKind::NoteAdded);
+    assert_eq!(note.body.as_deref(), Some("Halfway"));
+    assert_eq!(note.actor, "hubot");
+    assert_eq!(note.session.as_deref(), Some("api"));
+
+    Ok(())
+}
+
+pub(crate) async fn finishing_records_the_outcome_and_ends_the_claim(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let finish = Finish::new("Added it", Some("https://example.com/pull/1"))?;
+
+    // Act
+    let wrong = store
+        .finish_task(
+            &key()?,
+            1,
+            SecretHash::of("clm_x"),
+            &octocat(),
+            finish.clone(),
+            TEST_NOW_MS,
+        )
+        .await;
+    let finished = store
+        .finish_task(
+            &key()?,
+            1,
+            SecretHash::of("clm_1"),
+            &octocat(),
+            finish.clone(),
+            TEST_NOW_MS + 9,
+        )
+        .await?;
+    let again = store
+        .finish_task(
+            &key()?,
+            1,
+            SecretHash::of("clm_1"),
+            &octocat(),
+            finish,
+            TEST_NOW_MS + 10,
+        )
+        .await;
+    let changes = store.changes(&key()?, 4, 10).await?;
+
+    // Assert
+    assert!(matches!(
+        wrong,
+        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+    ));
+    assert_eq!(finished.task.status, TaskStatus::Done);
+    assert_eq!(finished.task.summary.as_deref(), Some("Added it"));
+    assert_eq!(
+        finished.task.result_url.as_deref(),
+        Some("https://example.com/pull/1")
+    );
+    assert_eq!(finished.task.closed_at_ms, Some(TEST_NOW_MS + 9));
+    assert_eq!(finished.hold, None);
+    assert!(matches!(
+        again,
+        Err(SyncError::Refused(Refusal::TaskClosed {
+            number: 1,
+            status: TaskStatus::Done
+        }))
+    ));
+    assert_eq!(changes.events.len(), 1);
+    assert_eq!(changes.events[0].kind, EventKind::TaskFinished);
+    assert_eq!(changes.events[0].body.as_deref(), Some("Added it"));
+
+    Ok(())
+}
+
+pub(crate) async fn the_holder_releases_with_its_claim_and_a_note(store: &dyn Store) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+
+    // Act
+    let wrong = store
+        .release_task(
+            &key()?,
+            1,
+            Releaser::Holder {
+                note: None,
+                proof: SecretHash::of("clm_x"),
+            },
+            &octocat(),
+            TEST_NOW_MS,
+        )
+        .await;
+    let released = store
+        .release_task(
+            &key()?,
+            1,
+            Releaser::Holder {
+                note: Some("Stopped at the parser".to_owned()),
+                proof: SecretHash::of("clm_1"),
+            },
+            &octocat(),
+            TEST_NOW_MS,
+        )
+        .await?;
+    let changes = store.changes(&key()?, 4, 10).await?;
+
+    // Assert
+    assert!(matches!(
+        wrong,
+        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+    ));
+    assert_eq!(released.hold, None);
+    assert_eq!(released.task.status, TaskStatus::Open);
+    let event = &changes.events[0];
+    assert_eq!(event.kind, EventKind::ClaimReleased);
+    assert_eq!(event.body.as_deref(), Some("Stopped at the parser"));
+    assert_eq!(event.session.as_deref(), Some("api"));
+
+    Ok(())
+}
+
+pub(crate) async fn an_administrator_releases_any_live_claim(store: &dyn Store) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+
+    // Act
+    let released = store
+        .release_task(&key()?, 1, Releaser::Administrator, &admin(), TEST_NOW_MS)
+        .await?;
+    let unclaimed = store
+        .release_task(&key()?, 2, Releaser::Administrator, &admin(), TEST_NOW_MS)
+        .await;
+    let missing = store
+        .release_task(&key()?, 3, Releaser::Administrator, &admin(), TEST_NOW_MS)
+        .await;
+    let changes = store.changes(&key()?, 4, 10).await?;
+
+    // Assert
+    assert_eq!(released.hold, None);
+    assert!(matches!(
+        unclaimed,
+        Err(SyncError::Refused(Refusal::TaskUnclaimed(2)))
+    ));
+    assert!(matches!(
+        missing,
+        Err(SyncError::Refused(Refusal::TaskNotFound(3)))
+    ));
+    let event = &changes.events[0];
+    assert_eq!(
+        (
+            event.kind,
+            event.actor.as_str(),
+            event.session.as_deref(),
+            event.body.as_deref()
+        ),
+        (EventKind::ClaimReleased, "admin", None, None)
+    );
+
+    Ok(())
+}

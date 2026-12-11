@@ -1,0 +1,30 @@
+//! Sync's model and rules, independent of HTTP, MCP, and storage. Every store
+//! applies these pure functions inside its own transaction, so each store
+//! gives the same answer.
+
+pub mod account;
+pub mod activity;
+pub mod checkpoint;
+pub mod claim;
+pub mod decision;
+pub mod dependency;
+pub mod event;
+pub mod funnel;
+pub mod guard;
+pub mod idea;
+pub mod link;
+pub mod member;
+pub mod milestone;
+pub mod notice;
+pub mod onboarding;
+pub mod project;
+pub mod refusal;
+pub mod related;
+pub mod repository;
+pub mod roadmap;
+pub mod search;
+pub mod secret;
+pub mod task;
+pub mod text;
+pub mod token;
+pub mod work;

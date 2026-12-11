@@ -1,0 +1,3175 @@
+//! The in-memory store: local runs and the tests of everything above the
+//! port. One mutex guards everything, so each operation is one critical
+//! section, and nothing survives the process.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
+use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::decision::{self as standing, sort};
+use ag_sync_types::dependency::Edge;
+use ag_sync_types::edit::{Current, Request as EditRequest};
+use ag_sync_types::funnel::{self, OnboardingFunnel};
+use ag_sync_types::human_input::{self, Topic, When};
+use ag_sync_types::idea::{Idea, IdeaState};
+use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
+use ag_sync_types::model::{
+    DoneWork, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, RoadmapScope,
+    StandingDecision, TaskKind, TaskLink,
+};
+use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
+use ag_sync_types::timing::window_start_ms;
+use async_trait::async_trait;
+
+use crate::domain::account::Account;
+use crate::domain::activity::TaskTimes;
+use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
+use crate::domain::dependency::{self, DependencyChange};
+use crate::domain::event::{Event, Subject};
+use crate::domain::funnel::Window;
+use crate::domain::idea::{IdeaId, Recovery};
+use crate::domain::link::{self, LinkChange};
+use crate::domain::member::{
+    self, Departure, Invitation, InvitationId, InviteContext, Member, Members, Received,
+};
+use crate::domain::milestone::{self, Milestone, MilestoneEdit};
+use crate::domain::notice::{
+    DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead,
+};
+use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::related::Embedded;
+use crate::domain::search::{SearchQuery, Searchable};
+use crate::domain::secret::SecretHash;
+use crate::domain::task::{
+    self, Cancellation, Finish, Hold, KindChange, Staleness, Task, TaskEntry, TaskStatus,
+};
+use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
+use crate::domain::work::{self, Start, Work};
+use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
+use crate::embedding::{Pending, Position, Source};
+use crate::store::{
+    Acceptance, Accepted, Changes, Claimed, Counts, DoneLife, Filing, Listed, MilestoneEntry,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
+    Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS,
+    TakenIdea, TaskView,
+};
+
+/// Everything Sync keeps, in this process's memory.
+#[derive(Default)]
+pub struct MemoryStore {
+    state: Mutex<State>,
+}
+
+impl MemoryStore {
+    /// Locks the state. No operation panics while it holds the lock, so a
+    /// poisoned lock still guards consistent state.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[async_trait]
+impl Store for MemoryStore {
+    async fn create_project(&self, project: Project, seed: Seed) -> Result<Project, SyncError> {
+        self.state().insert(project.clone(), seed)?;
+
+        Ok(project)
+    }
+
+    async fn list_projects(
+        &self,
+        member: u64,
+        staleness: Staleness,
+    ) -> Result<Vec<Listed>, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .joined(member)
+            .map(|ledger| Listed {
+                counts: ledger.counts(staleness),
+                open_milestones: ledger
+                    .milestones
+                    .iter()
+                    .filter(|milestone| milestone.status == MilestoneStatus::Open)
+                    .cloned()
+                    .collect(),
+                project: ledger.project.clone(),
+            })
+            .collect())
+    }
+
+    async fn member_projects(&self, member: u64) -> Result<Vec<Project>, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .joined(member)
+            .map(|ledger| ledger.project.clone())
+            .collect())
+    }
+
+    async fn find_project(
+        &self,
+        member: u64,
+        key: &ProjectKey,
+    ) -> Result<Option<Project>, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .named(key)
+            .filter(|ledger| ledger.members.contains_key(&member))
+            .map(|ledger| ledger.project.clone()))
+    }
+
+    async fn overview(
+        &self,
+        project: &ProjectAccess,
+        closed_limit: usize,
+        event_limit: usize,
+        staleness: Staleness,
+    ) -> Result<Overview, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let (mut open, mut closed): (Vec<TaskEntry>, Vec<TaskEntry>) = ledger
+            .entries()
+            .partition(|entry| entry.task.status == TaskStatus::Open);
+        ledger.attach_latest_links(&mut open);
+        closed.sort_by_key(|entry| Reverse((entry.task.closed_at_ms, entry.task.number)));
+        closed.truncate(closed_limit);
+
+        Ok(Overview {
+            closed,
+            events: latest(ledger.events.iter(), event_limit),
+            latest_seq: ledger.latest_seq(),
+            milestones: ledger.milestone_entries(staleness),
+            unmet: ledger.unmet_of(&open),
+            open,
+            project: ledger.project.clone(),
+        })
+    }
+
+    async fn status(
+        &self,
+        project: &ProjectAccess,
+        limits: StatusLimits,
+        staleness: Staleness,
+    ) -> Result<Status, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let (mut held, unheld): (Vec<TaskEntry>, Vec<TaskEntry>) = ledger
+            .entries()
+            .partition(|entry| entry.hold.is_some() && entry.task.status == TaskStatus::Open);
+        ledger.attach_latest_links(&mut held);
+        let mut finished: Vec<TaskEntry> = unheld
+            .iter()
+            .filter(|entry| entry.task.status == TaskStatus::Done)
+            .cloned()
+            .collect();
+        finished.sort_by_key(|entry| Reverse((entry.task.closed_at_ms, entry.task.number)));
+        finished.truncate(limits.finished);
+        let read = StatusRead {
+            blocked: unheld
+                .iter()
+                .chain(&held)
+                .filter(|entry| entry.blocked().is_some())
+                .cloned()
+                .collect(),
+            closed: ledger.closed_lives(staleness.now_ms),
+            done: ledger.done_lives(staleness.now_ms),
+            finished,
+            history: ledger
+                .tasks
+                .iter()
+                .map(|task| TaskTimes {
+                    closed_at_ms: task.closed_at_ms,
+                    created_at_ms: task.created_at_ms,
+                    status: task.status,
+                })
+                .collect(),
+            held,
+            milestones: ledger.milestones.clone(),
+            open_bugs: ledger.counts(staleness).open_bugs,
+            project: ledger.project.clone(),
+            unheld: unheld
+                .iter()
+                .map(|entry| (entry.task.milestone, entry.state(staleness), 1))
+                .collect(),
+        };
+
+        Ok(Status::new(read, limits, staleness))
+    }
+
+    async fn roadmap(
+        &self,
+        project: &ProjectAccess,
+        scope: RoadmapScope,
+        done: Option<DoneWork>,
+        limits: RoadmapLimits,
+        staleness: Staleness,
+    ) -> Result<RoadmapRead, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        if let RoadmapScope::Milestone(number) = scope {
+            ledger.existing_milestone(number)?;
+        }
+        let (mut open, closed): (Vec<TaskEntry>, Vec<TaskEntry>) = ledger
+            .entries()
+            .partition(|entry| entry.task.status == TaskStatus::Open);
+        ledger.attach_latest_links(&mut open);
+        let count = u64::try_from(open.len()).unwrap_or(u64::MAX);
+        let (open, dependencies) = if limits.overflows(count) {
+            (
+                OpenRead::Counted(roadmap::state_counts(&open, staleness)),
+                Vec::new(),
+            )
+        } else {
+            let dependencies = ledger
+                .dependencies
+                .iter()
+                .filter(|edge| ledger.status_of(edge.task) == Some(TaskStatus::Open))
+                .filter_map(|edge| {
+                    Some(ReadDependency {
+                        depends_on: edge.depends_on,
+                        status: dependency::rule_status(ledger.status_of(edge.depends_on)?),
+                        task: edge.task,
+                    })
+                })
+                .collect();
+
+            (
+                OpenRead::Tasks(open.iter().map(roadmap::open_task).collect()),
+                dependencies,
+            )
+        };
+
+        let mut read = RoadmapRead {
+            closed: roadmap::state_counts(&closed, staleness),
+            dependencies,
+            done: Vec::new(),
+            milestones: ledger
+                .milestones
+                .iter()
+                .map(roadmap::lane_milestone)
+                .collect(),
+            open,
+            project: ledger.project.to_api(),
+        };
+        if read.shows_done(scope, done) {
+            let mut finished: Vec<&TaskEntry> = closed
+                .iter()
+                .filter(|entry| {
+                    entry.task.status == TaskStatus::Done && scope.holds(entry.task.milestone)
+                })
+                .collect();
+            finished.sort_by_key(|entry| Reverse((entry.task.closed_at_ms, entry.task.number)));
+            read.done = finished
+                .into_iter()
+                .take(limits.tasks)
+                .map(|entry| roadmap::done_task(entry, ledger.dependencies_of(entry.task.number)))
+                .collect();
+        }
+
+        Ok(read)
+    }
+
+    async fn task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        event_limit: Option<usize>,
+    ) -> Result<TaskView, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let entry = ledger.entry(number)?;
+        let events = ledger
+            .events
+            .iter()
+            .filter(|event| event.task == Some(number));
+
+        let mut follow_ups: Vec<TaskEntry> = ledger
+            .tasks
+            .iter()
+            .filter(|task| task.follows_up == Some(number))
+            .map(|task| ledger.entry_of(task))
+            .collect();
+        follow_ups.sort_by_key(|follow_up| {
+            (
+                follow_up.task.status != TaskStatus::Open,
+                follow_up.task.number,
+            )
+        });
+        let more_follow_ups = follow_ups.len().saturating_sub(TASK_FOLLOW_UPS);
+        follow_ups.truncate(TASK_FOLLOW_UPS);
+        let depends_on = ledger.dependencies_of(number);
+        let dependencies: Vec<TaskEntry> = depends_on
+            .iter()
+            .filter_map(|other| ledger.entry(*other).ok())
+            .collect();
+        let mut dependents = ledger.dependents_of(number);
+        let more_dependents = dependents.len().saturating_sub(TASK_DEPENDENTS);
+        dependents.truncate(TASK_DEPENDENTS);
+        let dependents: Vec<TaskEntry> = dependents
+            .iter()
+            .filter_map(|other| ledger.entry(*other).ok())
+            .collect();
+        let listed: Vec<TaskEntry> = dependencies.iter().chain(&dependents).cloned().collect();
+
+        Ok(TaskView {
+            unmet: ledger.unmet_of(&listed),
+            dependencies,
+            dependents,
+            depends_on,
+            events: latest(events, event_limit.unwrap_or(usize::MAX)),
+            follow_ups,
+            follows_up: entry
+                .task
+                .follows_up
+                .and_then(|followed| ledger.entry(followed).ok()),
+            links: ledger.links_of(number),
+            milestone: milestone::named(entry.task.milestone, &ledger.milestones)?.clone(),
+            more_dependents: u64::try_from(more_dependents).unwrap_or(u64::MAX),
+            more_follow_ups: u64::try_from(more_follow_ups).unwrap_or(u64::MAX),
+            entry,
+        })
+    }
+
+    async fn search(
+        &self,
+        project: &ProjectAccess,
+        query: &SearchQuery,
+    ) -> Result<Searched, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let model = query
+            .semantic
+            .as_ref()
+            .map(|semantic| semantic.model.as_str());
+        let ranking = query.rank(ledger.tasks.iter().map(|task| {
+            let vector = ledger
+                .embeddings
+                .get(&task.number)
+                .filter(|(made_by, _)| Some(made_by.as_str()) == model)
+                .map(|(_, vector)| vector.as_slice());
+
+            Searchable::of(task).with_vector(vector)
+        }));
+        let entries: Vec<TaskEntry> = ranking
+            .matches
+            .iter()
+            .filter_map(|found| ledger.entry(found.number).ok())
+            .collect();
+
+        Ok(Searched::of(ranking, entries))
+    }
+
+    async fn open_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<Embedded>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+
+        Ok(ledger
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter_map(|task| {
+                let (made_by, vector) = ledger.embeddings.get(&task.number)?;
+
+                (made_by == model).then(|| Embedded {
+                    number: task.number,
+                    title: task.title.clone(),
+                    vector: vector.clone(),
+                })
+            })
+            .collect())
+    }
+
+    async fn pending_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<Pending>, SyncError> {
+        let state = self.state();
+        let mut pending: Vec<Pending> = state
+            .projects
+            .values()
+            .flat_map(|ledger| {
+                ledger
+                    .tasks
+                    .iter()
+                    .filter(|task| {
+                        ledger
+                            .embeddings
+                            .get(&task.number)
+                            .is_none_or(|(made_by, _)| made_by != model)
+                    })
+                    .map(|task| Pending {
+                        position: Position {
+                            created_at_ms: task.created_at_ms,
+                            number: task.number,
+                            project: ledger.project.id.key.as_str().to_owned(),
+                        },
+                        source: Source {
+                            acceptance_criteria: task.acceptance_criteria.clone(),
+                            brief: task.brief.clone(),
+                            summary: task.summary.clone(),
+                            title: task.title.clone(),
+                        },
+                    })
+            })
+            .filter(|pending| after.is_none_or(|after| &pending.position > after))
+            .collect();
+        pending.sort_by(|left, right| left.position.cmp(&right.position));
+        pending.truncate(limit);
+
+        Ok(pending)
+    }
+
+    async fn store_embedding(
+        &self,
+        pending: &Pending,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let Some(ledger) = state
+            .projects
+            .values_mut()
+            .find(|ledger| ledger.project.id.key.as_str() == pending.position.project)
+        else {
+            return Ok(false);
+        };
+        let unchanged = ledger.tasks.iter().any(|task| {
+            task.number == pending.position.number
+                && task.title == pending.source.title
+                && task.brief == pending.source.brief
+                && task.summary == pending.source.summary
+                && task.acceptance_criteria == pending.source.acceptance_criteria
+        });
+        if unchanged {
+            ledger
+                .embeddings
+                .insert(pending.position.number, (model.to_owned(), vector.to_vec()));
+        }
+
+        Ok(unchanged)
+    }
+
+    async fn changes(
+        &self,
+        project: &ProjectAccess,
+        after: u64,
+        limit: usize,
+    ) -> Result<Changes, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+
+        Ok(Changes {
+            events: ledger
+                .events
+                .iter()
+                .filter(|event| event.seq > after)
+                .take(limit)
+                .cloned()
+                .collect(),
+            latest_seq: ledger.latest_seq(),
+        })
+    }
+
+    async fn create_task(
+        &self,
+        project: &ProjectAccess,
+        mut task: NewTask,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        task.repository =
+            repository::file(&ledger.project.repositories, task.repository.as_deref())?;
+        let number = task.draft.milestone;
+        milestone::check_filing(number, ledger.milestone(number))?;
+        if let Some(follows_up) = task.follows_up {
+            let found = ledger.entry(follows_up).ok();
+            task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)?;
+        }
+        let next_number = ledger.next_number();
+        let depends_on = dependency::plan_new(next_number, &task.depends_on, |other| {
+            ledger.status_of(other)
+        })?;
+        if !depends_on.is_empty() {
+            let before = ledger.open_graph();
+            let after = checkpoint::with_created(&before, [(next_number, depends_on.as_slice())]);
+            checkpoint::check_horizon(
+                &before,
+                &after,
+                |number| {
+                    number == next_number && task.kind.kind == TaskKind::Checkpoint
+                        || ledger.is_checkpoint(number)
+                },
+                "depends_on",
+                |_| None,
+            )?;
+        }
+        if let Some(not_duplicates) = &task.guard {
+            ledger.guard(&task, not_duplicates)?;
+        }
+        let number = ledger.insert(task);
+        for other in depends_on {
+            ledger.dependencies.insert(Edge {
+                depends_on: other,
+                task: number,
+            });
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn create_tasks(
+        &self,
+        project: &ProjectAccess,
+        mut tasks: Vec<PlannedTask>,
+    ) -> Result<Vec<TaskEntry>, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.insert_planned(&mut tasks)?)
+    }
+
+    async fn set_task_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        if ledger.entry(number)?.task.milestone != milestone {
+            milestone::check_filing(milestone, ledger.milestone(milestone))?;
+            for task in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+                task.milestone = milestone;
+            }
+            ledger.append(
+                Subject::task_in(number, milestone),
+                EventKind::TaskMilestoneSet,
+                actor,
+                None,
+                None,
+                at_ms,
+            );
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn change_task_dependencies(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: DependencyChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        let current = ledger.dependencies_of(number);
+        let planned = dependency::plan(&task, &current, &change, |other| ledger.status_of(other))?;
+        let edges: Vec<Edge> = ledger.dependencies.iter().copied().collect();
+        dependency::check_cycle(number, &planned, &edges, |other| {
+            ledger.status_of(other) == Some(TaskStatus::Open)
+        })?;
+        checkpoint::check_change(&ledger.open_graph(), number, &planned, |other| {
+            ledger.is_checkpoint(other)
+        })?;
+        for removed in planned.removed {
+            ledger.dependencies.remove(&Edge {
+                depends_on: removed,
+                task: number,
+            });
+            ledger.append(
+                Subject::task(number),
+                EventKind::TaskDependencyRemoved,
+                actor,
+                session.clone(),
+                Some(dependency::event_body(removed)),
+                at_ms,
+            );
+        }
+        for added in planned.added {
+            ledger.dependencies.insert(Edge {
+                depends_on: added,
+                task: number,
+            });
+            ledger.append(
+                Subject::task(number),
+                EventKind::TaskDependencyAdded,
+                actor,
+                session.clone(),
+                Some(dependency::event_body(added)),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn change_task_links(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: LinkChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        let current = ledger.links_of(number);
+        let planned = link::plan(&task, &current, &change)?;
+        ledger.links.insert(number, planned.apply(&current));
+        for removed in planned.removed {
+            ledger.append(
+                Subject::task(number),
+                EventKind::TaskLinkRemoved,
+                actor,
+                session.clone(),
+                Some(removed),
+                at_ms,
+            );
+        }
+        for changed in planned.relabeled.iter().chain(&planned.added) {
+            ledger.append(
+                Subject::task(number),
+                EventKind::TaskLinkAdded,
+                actor,
+                session.clone(),
+                Some(link::event_body(changed)),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn edit_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: EditRequest,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        let change = request
+            .decide(
+                number,
+                Current {
+                    acceptance_criteria: &task.acceptance_criteria,
+                    brief: &task.brief,
+                    human_input: task.human_input.as_ref(),
+                    title: &task.title,
+                },
+                task.status == TaskStatus::Open,
+                at_ms,
+            )
+            .map_err(Refusal::Invalid)?;
+        if let Some(change) = change {
+            for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+                stored.title.clone_from(&change.title);
+                stored.brief.clone_from(&change.brief);
+                stored
+                    .acceptance_criteria
+                    .clone_from(&change.acceptance_criteria);
+            }
+            if change.title != task.title
+                || change.brief != task.brief
+                || change.acceptance_criteria != task.acceptance_criteria
+            {
+                ledger.embeddings.remove(&number);
+            }
+            if let Some(body) = change.body {
+                ledger.append(
+                    Subject::task(number),
+                    EventKind::TaskEdited,
+                    actor,
+                    session.clone(),
+                    Some(body),
+                    at_ms,
+                );
+            }
+            if let Some(set) = change.human_input {
+                for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+                    stored.human_input = Some(set.forecast.clone());
+                }
+                ledger.append(
+                    Subject::task(number),
+                    EventKind::TaskHumanInputSet,
+                    actor,
+                    session,
+                    Some(set.body),
+                    at_ms,
+                );
+                ledger.answer_from_decision(
+                    number,
+                    (Some(&set.forecast), task.human_input_recorded.as_ref()),
+                    at_ms,
+                );
+            }
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn change_task_kind(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: KindChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        task::check_open(&task)?;
+        if !change.is_of(&task) {
+            checkpoint::check_kind(&ledger.open_graph(), &task, change.kind)?;
+            let body = change.event_body();
+            for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+                stored.kind = change.kind;
+                stored.found_in.clone_from(&change.found_in);
+            }
+            ledger.append(
+                Subject::task(number),
+                EventKind::TaskKindChanged,
+                actor,
+                session,
+                Some(body),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn set_task_repository(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        requested: &str,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        let named = repository::named(&ledger.project.repositories, requested)?;
+        if task.repository.as_deref() != Some(named.as_str()) {
+            ledger.name_repository(number, &named, actor, session, at_ms);
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn change_repositories(
+        &self,
+        project: &ProjectAccess,
+        (add, remove): (&[String], &[String]),
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let open: Vec<(u64, String)> = ledger
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter_map(|task| Some((task.number, task.repository.clone()?)))
+            .collect();
+        let change = repository::plan(role, &ledger.project.repositories, (add, remove), &open)?;
+        ledger.project.repositories = change.apply(&ledger.project.repositories);
+        let events = change
+            .removed
+            .into_iter()
+            .map(|name| (EventKind::ProjectRepositoryRemoved, name))
+            .chain(
+                change
+                    .added
+                    .into_iter()
+                    .map(|name| (EventKind::ProjectRepositoryAdded, name)),
+            );
+        for (kind, name) in events {
+            ledger.append(
+                Subject::project(),
+                kind,
+                actor,
+                session.clone(),
+                Some(name),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.project.clone())
+    }
+
+    async fn decisions(&self, project: &ProjectAccess) -> Result<Vec<StandingDecision>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.decisions.clone())
+    }
+
+    async fn set_decision(
+        &self,
+        project: &ProjectAccess,
+        (topic, text): (Topic, &str),
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<StandingDecision, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let current = ledger.decision_of(topic).cloned();
+        let set = decision::set(role, (topic, text), current.as_ref(), (actor, at_ms))?;
+        if let Some(body) = set.body {
+            ledger.decisions.retain(|kept| kept.topic != topic);
+            ledger.decisions.push(set.decision.clone());
+            sort(&mut ledger.decisions);
+            ledger.append(
+                Subject::project(),
+                EventKind::DecisionSet,
+                actor,
+                None,
+                Some(body),
+                at_ms,
+            );
+            ledger.answer_open_tasks(&set.decision, at_ms);
+        }
+
+        Ok(set.decision)
+    }
+
+    async fn revoke_decision(
+        &self,
+        project: &ProjectAccess,
+        topic: Topic,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let body = decision::revoke(role, topic, ledger.decision_of(topic))?;
+        if let Some(body) = body {
+            ledger.decisions.retain(|kept| kept.topic != topic);
+            ledger.append(
+                Subject::project(),
+                EventKind::DecisionRevoked,
+                actor,
+                None,
+                Some(body),
+                at_ms,
+            );
+            ledger.withdraw_decision_answers(topic, actor, at_ms);
+        }
+
+        Ok(())
+    }
+
+    async fn submit_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        text: &str,
+        submitter: &Account,
+        at_ms: u64,
+    ) -> Result<Idea, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let (from_ms, to_ms) = idea::day_of(at_ms);
+        let taken = ledger
+            .ideas
+            .iter()
+            .filter(|taken| (from_ms..to_ms).contains(&taken.submitted_at_ms))
+            .count();
+        let stored = idea::submit((id, &project.project.key), text, taken, (submitter, at_ms))?;
+        ledger.ideas.push(stored.clone());
+        ledger.append(
+            Subject::project(),
+            EventKind::IdeaSubmitted,
+            submitter,
+            None,
+            Some(id.as_str().to_owned()),
+            at_ms,
+        );
+
+        Ok(idea::answer(stored))
+    }
+
+    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
+        let mut state = self.state();
+        let next = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .ideas
+                    .iter()
+                    .filter(|idea| idea.state == IdeaState::Submitted)
+                    .map(move |idea| (idea.submitted_at_ms, &project.key, &idea.id, project))
+            })
+            .min()
+            .map(|(_, _, id, project)| (project.clone(), id.clone()));
+        let Some((project, id)) = next else {
+            return Ok(None);
+        };
+        let ledger = state
+            .projects
+            .get_mut(&project)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let taken = ledger.change_idea(&id, idea::begin_planning);
+        if let Some(idea) = &taken {
+            ledger
+                .runs
+                .entry(idea.id.clone())
+                .or_default()
+                .begin(at_ms.max(idea.submitted_at_ms));
+        }
+
+        Ok(taken.map(|idea| TakenIdea {
+            idea: idea::answer(idea),
+            project,
+        }))
+    }
+
+    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError> {
+        let mut state = self.state();
+        let mut lapsed: Vec<(u64, ProjectKey, String, ProjectId)> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .planning()
+                    .filter(|(_, run)| !idea::held(run.since_ms, (now_ms, lease_ms)))
+                    .map(move |(idea, run)| {
+                        (
+                            run.since_ms,
+                            project.key.clone(),
+                            idea.id.clone(),
+                            project.clone(),
+                        )
+                    })
+            })
+            .collect();
+        lapsed.sort();
+        let mut recovered = Recovered::default();
+        for (_, _, id, project) in lapsed {
+            let ledger = state
+                .projects
+                .get_mut(&project)
+                .ok_or(Refusal::ProjectNotFound)?;
+            match ledger.recover_idea(&id, now_ms) {
+                Some(Recovery::Requeue(_)) => recovered.requeued += 1,
+                Some(Recovery::Fail(_)) => recovered.failed += 1,
+                None => {}
+            }
+        }
+        recovered.next_ms = state
+            .projects
+            .values()
+            .flat_map(Ledger::planning)
+            .map(|(_, run)| run.since_ms.saturating_add(lease_ms))
+            .min();
+
+        Ok(recovered)
+    }
+
+    async fn propose_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        proposal: &Proposal,
+        at_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.planned(
+            id,
+            |idea| idea::propose(idea, proposal),
+            EventKind::IdeaProposed,
+            at_ms,
+        ))
+    }
+
+    async fn accept_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        acceptance: Acceptance,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Accepted, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let before = ledger.clone();
+        let accepted = ledger.accept(role, id, acceptance, (actor, at_ms));
+        if accepted.is_err() {
+            *ledger = before;
+        }
+
+        Ok(accepted?)
+    }
+
+    async fn reject_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        reason: &str,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Idea, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let (rejected, body) = idea::reject(role, ledger.idea(id), reason)?;
+        ledger.change_idea(id.as_str(), |_| Some(rejected.clone()));
+        ledger.append(
+            Subject::project(),
+            EventKind::IdeaRejected,
+            actor,
+            None,
+            Some(body),
+            at_ms,
+        );
+
+        Ok(idea::answer(rejected))
+    }
+
+    async fn fail_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        reason: &str,
+        at_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.planned(
+            id,
+            |idea| idea::fail(idea, reason),
+            EventKind::IdeaFailed,
+            at_ms,
+        ))
+    }
+
+    async fn proposal_snapshot(&self, project: &ProjectAccess) -> Result<Snapshot, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.snapshot())
+    }
+
+    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .ledger(project)?
+            .idea(id)
+            .cloned()
+            .map(idea::answer)
+            .ok_or(Refusal::IdeaNotFound)?)
+    }
+
+    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError> {
+        let state = self.state();
+        let mut ideas = state.ledger(project)?.ideas.clone();
+        ideas.sort_by(|left, right| {
+            (right.submitted_at_ms, &right.id).cmp(&(left.submitted_at_ms, &left.id))
+        });
+
+        Ok(ideas.into_iter().take(limit).map(idea::answer).collect())
+    }
+
+    async fn set_task_blocked(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: BlockRequest,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<(TaskEntry, bool), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        task::check_open(&task)?;
+        let change = request.decide(task.blocked.as_ref(), at_ms);
+        if let Some(change) = &change {
+            for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+                stored.blocked.clone_from(&change.blocked);
+            }
+            ledger.append(
+                Subject::task(number),
+                change.kind,
+                actor,
+                session,
+                change.body.clone(),
+                at_ms,
+            );
+        }
+
+        Ok((ledger.entry(number)?, change.is_some()))
+    }
+
+    async fn record_human_input(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        text: &str,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        task::check_takes_input(&ledger.entry(number)?.task)?;
+        let text = human_input::answer(text).map_err(Refusal::Invalid)?;
+        for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.human_input_recorded = Some(HumanInputRecorded {
+                at_ms,
+                by: actor.github_login.clone(),
+                text: text.clone(),
+                topic: None,
+            });
+        }
+        ledger.append(
+            Subject::task(number),
+            EventKind::HumanInputRecorded,
+            actor,
+            None,
+            Some(text),
+            at_ms,
+        );
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn milestones(&self, project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.milestones.clone())
+    }
+
+    async fn milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        limits: MilestoneLimits,
+        staleness: Staleness,
+    ) -> Result<MilestoneView, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let found = ledger
+            .milestone(number)
+            .ok_or(Refusal::MilestoneNotFound(number))?;
+        let tasks: Vec<TaskEntry> = ledger
+            .entries()
+            .filter(|entry| entry.task.milestone == number)
+            .collect();
+        let counts = counts_of(&tasks, staleness);
+        let total = tasks.len();
+        let (tasks, more_tasks) = milestone::shown_tasks(tasks, limits.tasks, total);
+        let events = ledger
+            .events
+            .iter()
+            .filter(|event| event.milestone == Some(number));
+
+        let (dependencies, dependents) = milestone::neighbors(number, &ledger.milestones);
+
+        Ok(MilestoneView {
+            dependencies,
+            dependents,
+            entry: MilestoneEntry {
+                counts,
+                milestone: found.clone(),
+            },
+            events: latest(events, limits.events),
+            more_tasks,
+            unmet: ledger.unmet_of(&tasks),
+            tasks,
+        })
+    }
+
+    async fn create_milestone(
+        &self,
+        project: &ProjectAccess,
+        milestone: NewMilestone,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let number = ledger.insert_milestone(milestone)?;
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn edit_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        edit: MilestoneEdit,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let found = ledger.existing_milestone(number)?;
+        milestone::check_open(found)?;
+        if let Some(text) = edit.apply(found) {
+            let found = ledger.existing_milestone_mut(number)?;
+            found.title = text.title;
+            found.goal = text.goal;
+            found.acceptance_criteria = text.acceptance_criteria;
+            ledger.append(
+                Subject::milestone(number),
+                EventKind::MilestoneEdited,
+                actor,
+                None,
+                None,
+                at_ms,
+            );
+        }
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn move_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        placement: ag_sync_types::milestone::Placement,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        if let Some(plan) = milestone::plan_move(number, placement, &ledger.milestones)? {
+            for existing in &mut ledger.milestones {
+                if existing.number == number {
+                    existing.position = plan.to;
+                } else if plan.to < plan.from && (plan.to..plan.from).contains(&existing.position) {
+                    existing.position += 1;
+                } else if plan.to > plan.from
+                    && ((plan.from + 1)..=plan.to).contains(&existing.position)
+                {
+                    existing.position -= 1;
+                }
+            }
+            ledger.append(
+                Subject::milestone(number),
+                EventKind::MilestoneMoved,
+                actor,
+                session,
+                Some(plan.event_body(placement)),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn change_milestone_dependencies(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: DependencyChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let found = ledger.existing_milestone(number)?;
+        let planned = milestone::plan_dependencies(found, &change, |other| {
+            ledger.milestone(other).map(|other| other.status)
+        })?;
+        milestone::check_cycle(number, &planned, &ledger.milestones)?;
+        for removed in planned.removed {
+            ledger
+                .existing_milestone_mut(number)?
+                .depends_on
+                .retain(|depends_on| *depends_on != removed);
+            ledger.append(
+                Subject::milestone(number),
+                EventKind::MilestoneDependencyRemoved,
+                actor,
+                session.clone(),
+                Some(milestone::dependency_event_body(removed)),
+                at_ms,
+            );
+        }
+        for added in planned.added {
+            let found = ledger.existing_milestone_mut(number)?;
+            found.depends_on.push(added);
+            found.depends_on.sort_unstable();
+            ledger.append(
+                Subject::milestone(number),
+                EventKind::MilestoneDependencyAdded,
+                actor,
+                session.clone(),
+                Some(milestone::dependency_event_body(added)),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn close_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        (status, criteria_met): (MilestoneStatus, Option<&[u64]>),
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        milestone::check_open(ledger.existing_milestone(number)?)?;
+        let kind = milestone::closure(status)?;
+        let confirmed =
+            milestone::confirms_closure(ledger.existing_milestone(number)?, status, criteria_met)?;
+        let found = ledger.existing_milestone_mut(number)?;
+        found.status = status;
+        found.closed_at_ms = Some(at_ms);
+        found.criteria_confirmed = confirmed;
+        ledger.append(Subject::milestone(number), kind, actor, None, None, at_ms);
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn reopen_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        milestone::check_closed(ledger.existing_milestone(number)?)?;
+        let found = ledger.existing_milestone_mut(number)?;
+        found.status = MilestoneStatus::Open;
+        found.closed_at_ms = None;
+        found.criteria_confirmed = false;
+        ledger.append(
+            Subject::milestone(number),
+            EventKind::MilestoneReopened,
+            actor,
+            None,
+            None,
+            at_ms,
+        );
+
+        Ok(ledger.existing_milestone(number)?.clone())
+    }
+
+    async fn claim_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: ClaimRequest,
+    ) -> Result<Claimed, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let decision = claim::decide(&ledger.entry(number)?, &request, &project.project.key)?;
+        let replaced = ledger.grant(number, &request, decision);
+
+        Ok(Claimed {
+            entry: ledger.entry(number)?,
+            replaced,
+        })
+    }
+
+    async fn add_note(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        actor: &Account,
+        note: String,
+        at_ms: u64,
+    ) -> Result<u64, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let session = ledger.proven_session(number, &proof)?;
+        ledger.touch(number, at_ms);
+
+        Ok(ledger.append(
+            Subject::task(number),
+            EventKind::NoteAdded,
+            actor,
+            session,
+            Some(note),
+            at_ms,
+        ))
+    }
+
+    async fn finish_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        actor: &Account,
+        finish: Finish,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let session = ledger.proven_session(number, &proof)?;
+        let task = ledger.entry(number)?.task;
+        let produced: Vec<(u64, TaskStatus)> = ledger
+            .tasks
+            .iter()
+            .filter(|produced| produced.follows_up == Some(number))
+            .map(|produced| (produced.number, produced.status))
+            .collect();
+        checkpoint::check_finish(&task, &produced, &finish)?;
+        let confirmed = finish.confirms(&task)?;
+        let rewired = if task.kind != TaskKind::Checkpoint {
+            link::check_result(&ledger.links_of(number), finish.result_url.as_deref())?;
+            Vec::new()
+        } else if finish.nothing_needed {
+            Vec::new()
+        } else {
+            let open = checkpoint::open_numbers(&produced);
+            checkpoint::rewire(number, &open, &ledger.open_graph().edges)?
+        };
+        task.check_gate(&project.project.key, When::AtLanding)?;
+        let summary = finish.summary.clone();
+        ledger.close(number, TaskStatus::Done, &finish, confirmed, at_ms);
+        ledger.append(
+            Subject::task(number),
+            EventKind::TaskFinished,
+            actor,
+            session.clone(),
+            Some(summary),
+            at_ms,
+        );
+        for added in rewired {
+            ledger.dependencies.insert(added);
+            ledger.append(
+                Subject::task(added.task),
+                EventKind::TaskDependencyAdded,
+                actor,
+                session.clone(),
+                Some(dependency::event_body(added.depends_on)),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn report_activity(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        ledger.proven_session(number, &proof)?;
+        ledger.touch(number, at_ms);
+
+        Ok(())
+    }
+
+    async fn release_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        releaser: Releaser,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let (session, note) = match releaser {
+            Releaser::Holder { note, proof } => (ledger.proven_session(number, &proof)?, note),
+            Releaser::Administrator => {
+                claim::check_held(&ledger.entry(number)?)?;
+
+                (None, None)
+            }
+        };
+        ledger.claims.remove(&number);
+        ledger.append(
+            Subject::task(number),
+            EventKind::ClaimReleased,
+            actor,
+            session,
+            note,
+            at_ms,
+        );
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn cancel_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        cancellation: &Cancellation,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        task::check_open(&ledger.entry(number)?.task)?;
+        ledger.close(
+            number,
+            TaskStatus::Canceled,
+            &cancellation.outcome(),
+            false,
+            at_ms,
+        );
+        ledger.append(
+            Subject::task(number),
+            EventKind::TaskCanceled,
+            actor,
+            cancellation.session.clone(),
+            Some(cancellation.reason.clone()),
+            at_ms,
+        );
+
+        Ok(ledger.entry(number)?)
+    }
+
+    async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let project = ledger.project.clone();
+        let tasks: Vec<TaskEntry> = ledger.entries().collect();
+        let session_repository = repository::of_session(&project.repositories, &work.repository);
+        let (number, created) =
+            match work::decide(&work, &project.id.key, &tasks, &ledger.milestones)? {
+                Start::Claim { decision, number } => {
+                    ledger.grant(number, &work.claim, decision);
+                    let unnamed = ledger.entry(number)?.task.repository.is_none();
+                    if let Some(named) = session_repository.filter(|_| unnamed) {
+                        let account = work.claim.account.clone();
+                        let session = work.claim.session.clone();
+                        let at_ms = work.claim.staleness.now_ms;
+                        ledger.name_repository(number, &named, &account, session, at_ms);
+                    }
+
+                    (number, false)
+                }
+                Start::Create { milestone, wording } => {
+                    let number = ledger.insert(NewTask {
+                        follows_up: None,
+                        kind: KindChange::default(),
+                        links: Vec::new(),
+                        creator: work.claim.account.clone(),
+                        depends_on: Vec::new(),
+                        draft: wording.under(milestone),
+                        guard: None,
+                        repository: session_repository,
+                        session: None,
+                        staleness: work.claim.staleness,
+                        claim: Some(work.claim),
+                    });
+
+                    (number, true)
+                }
+            };
+        let entry = ledger.entry(number)?;
+        let dependencies: Vec<TaskEntry> = ledger
+            .dependencies_of(number)
+            .into_iter()
+            .filter_map(|dependency| ledger.entry(dependency).ok())
+            .collect();
+        let links = ledger.links_of(number);
+        let open: Vec<TaskEntry> = ledger
+            .entries()
+            .filter(|entry| entry.task.status == TaskStatus::Open)
+            .collect();
+
+        Ok(Started {
+            created,
+            dependencies,
+            milestone: milestone::named(entry.task.milestone, &ledger.milestones)?.clone(),
+            entry,
+            links,
+            unmet: ledger.unmet_of(&open),
+            open,
+            project,
+        })
+    }
+
+    async fn create_token(&self, token: NewToken) -> Result<Token, SyncError> {
+        let mut state = self.state();
+        let github_id = token.token.account.github_id;
+        let now_ms = token.token.created_at_ms;
+        state.tokens.retain(|_, existing| {
+            existing.account.github_id != github_id
+                || existing.expires_at_ms.is_none_or(|exp| exp > now_ms)
+        });
+        state.tokens.insert(token.hash, token.token.clone());
+
+        Ok(token.token)
+    }
+
+    async fn list_tokens(&self, github_id: u64) -> Result<Vec<Token>, SyncError> {
+        let state = self.state();
+        let mut tokens: Vec<Token> = state
+            .tokens
+            .values()
+            .filter(|token| token.account.github_id == github_id && token.expires_at_ms.is_none())
+            .cloned()
+            .collect();
+        tokens.sort_by(|left, right| {
+            (right.created_at_ms, &right.id).cmp(&(left.created_at_ms, &left.id))
+        });
+
+        Ok(tokens)
+    }
+
+    async fn revoke_token(&self, github_id: u64, token_id: &str) -> Result<(), SyncError> {
+        let mut state = self.state();
+        state
+            .tokens
+            .retain(|_, token| token.account.github_id != github_id || token.id != token_id);
+
+        Ok(())
+    }
+
+    async fn revoke_all_tokens(&self, github_id: u64) -> Result<(), SyncError> {
+        self.state()
+            .tokens
+            .retain(|_, token| token.account.github_id != github_id);
+
+        Ok(())
+    }
+
+    async fn members(&self, project: &ProjectAccess, now_ms: u64) -> Result<Members, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let invitations = if ledger.role_of(project.member) == Some(MemberRole::Owner) {
+            ledger
+                .invitations
+                .iter()
+                .filter(|invitation| invitation.is_pending(now_ms))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Ok(Members {
+            invitations,
+            members: ledger.members.values().cloned().collect(),
+        })
+    }
+
+    async fn invite(
+        &self,
+        project: &ProjectAccess,
+        invitation: Invitation,
+    ) -> Result<Invitation, SyncError> {
+        let mut state = self.state();
+        let now_ms = invitation.invited_at_ms;
+        let received_elsewhere = state.received_elsewhere(invitation.invitee, project, now_ms);
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        ledger
+            .invitations
+            .retain(|pending| pending.is_pending(now_ms));
+        let members: Vec<u64> = ledger.members.keys().copied().collect();
+        let pending: Vec<u64> = ledger
+            .invitations
+            .iter()
+            .map(|pending| pending.invitee)
+            .collect();
+        member::check_invite(
+            role,
+            InviteContext {
+                members: &members,
+                pending: &pending,
+                received_elsewhere,
+            },
+            invitation.invitee,
+        )?;
+        if let Some(renewed) = ledger
+            .invitations
+            .iter_mut()
+            .find(|pending| pending.invitee == invitation.invitee)
+        {
+            *renewed = Invitation {
+                id: renewed.id.clone(),
+                ..invitation
+            };
+
+            return Ok(renewed.clone());
+        }
+        ledger.invitations.push(invitation.clone());
+
+        Ok(invitation)
+    }
+
+    async fn revoke_invitation(
+        &self,
+        project: &ProjectAccess,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        member::check_owner(
+            ledger
+                .role_of(project.member)
+                .ok_or(Refusal::ProjectNotFound)?,
+        )?;
+        let position = ledger
+            .invitations
+            .iter()
+            .position(|invitation| &invitation.id == id && invitation.is_pending(now_ms))
+            .ok_or(Refusal::InvitationNotFound)?;
+        ledger.invitations.remove(position);
+
+        Ok(())
+    }
+
+    async fn invitations(&self, invitee: u64, now_ms: u64) -> Result<Vec<Received>, SyncError> {
+        let state = self.state();
+        let mut received: Vec<Received> = state
+            .projects
+            .values()
+            .flat_map(|ledger| {
+                ledger
+                    .invitations
+                    .iter()
+                    .filter(move |invitation| {
+                        invitation.invitee == invitee && invitation.is_pending(now_ms)
+                    })
+                    .map(|invitation| Received {
+                        invitation: invitation.clone(),
+                        project: ledger.project.clone(),
+                    })
+            })
+            .collect();
+        received.sort_by(|left, right| {
+            (left.invitation.invited_at_ms, &left.invitation.id)
+                .cmp(&(right.invitation.invited_at_ms, &right.invitation.id))
+        });
+
+        Ok(received)
+    }
+
+    async fn accept_invitation(
+        &self,
+        invitee: u64,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<Project, SyncError> {
+        let mut state = self.state();
+        let (project, invited_by) = state
+            .pending(invitee, id, now_ms)
+            .ok_or(Refusal::InvitationNotFound)?;
+        let members = state
+            .projects
+            .get(&project)
+            .map_or(0, |ledger| ledger.members.len());
+        member::check_member_room(members)?;
+        let ledger = state
+            .projects
+            .get_mut(&project)
+            .ok_or(Refusal::InvitationNotFound)?;
+        ledger.invitations.retain(|invitation| &invitation.id != id);
+        ledger.members.insert(
+            invitee,
+            Member {
+                added_at_ms: now_ms,
+                added_by: invited_by,
+                github_id: invitee,
+                role: MemberRole::Member,
+            },
+        );
+
+        Ok(ledger.project.clone())
+    }
+
+    async fn decline_invitation(
+        &self,
+        invitee: u64,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let (project, _) = state
+            .pending(invitee, id, now_ms)
+            .ok_or(Refusal::InvitationNotFound)?;
+        if let Some(ledger) = state.projects.get_mut(&project) {
+            ledger.invitations.retain(|invitation| &invitation.id != id);
+        }
+
+        Ok(())
+    }
+
+    async fn remove_member(
+        &self,
+        project: &ProjectAccess,
+        departing: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Departure, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let departure =
+            member::check_removal(project.member, role, departing, ledger.role_of(departing))?;
+        let mut held: Vec<(u64, String)> = ledger
+            .claims
+            .iter()
+            .filter(|(_, claim)| claim.hold.account.github_id == departing)
+            .map(|(number, claim)| (*number, claim.hold.account.github_login.clone()))
+            .collect();
+        held.sort_unstable();
+        for (number, login) in held {
+            ledger.claims.remove(&number);
+            ledger.append(
+                Subject::task(number),
+                EventKind::ClaimReleased,
+                actor,
+                None,
+                Some(departure.note(&login)),
+                at_ms,
+            );
+        }
+        ledger.members.remove(&departing);
+
+        Ok(departure)
+    }
+
+    async fn transfer_ownership(
+        &self,
+        project: &ProjectAccess,
+        heir: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        member::check_transfer(project.member, role, heir, ledger.role_of(heir))?;
+        // The project's owner is part of the key it is stored under.
+        let mut ledger = state
+            .projects
+            .remove(&project.project)
+            .ok_or(Refusal::ProjectNotFound)?;
+        for (github_id, role) in [
+            (project.member, MemberRole::Member),
+            (heir, MemberRole::Owner),
+        ] {
+            if let Some(member) = ledger.members.get_mut(&github_id) {
+                member.role = role;
+            }
+        }
+        ledger.project.id.owner = heir;
+        state.projects.insert(ledger.project.id.clone(), ledger);
+
+        Ok(())
+    }
+
+    async fn project_heads(&self) -> Result<Vec<ProjectHead>, SyncError> {
+        let state = self.state();
+        let mut heads: Vec<ProjectHead> = state
+            .projects
+            .iter()
+            .map(|(project, ledger)| ProjectHead {
+                latest_seq: u64::try_from(ledger.events.len()).unwrap_or(u64::MAX),
+                project: project.clone(),
+            })
+            .collect();
+        heads.sort_by(|left, right| left.project.key.cmp(&right.project.key));
+
+        Ok(heads)
+    }
+
+    async fn onboarding_funnel(&self, window: Window) -> Result<OnboardingFunnel, SyncError> {
+        let state = self.state();
+        let mut funnel = OnboardingFunnel::new(window.from_ms, window.to_ms);
+        for ledger in state.projects.values() {
+            let created_at_ms = ledger.project.created_at_ms;
+            if created_at_ms < window.from_ms || created_at_ms >= window.to_ms {
+                continue;
+            }
+            let events: Vec<_> = ledger.events.iter().map(Event::to_api).collect();
+            funnel.count(&funnel::reached(created_at_ms, &events));
+        }
+
+        Ok(funnel)
+    }
+
+    async fn insert_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        ledger.entry(key.task)?;
+        if ledger.notices.contains_key(&key) {
+            return Ok(false);
+        }
+        ledger
+            .notices
+            .insert(key, Notice::new(key, due_at_ms, now_ms));
+
+        Ok(true)
+    }
+
+    async fn due_notices(&self, now_ms: u64, limit: usize) -> Result<Vec<DueNotice>, SyncError> {
+        let state = self.state();
+        let mut due: Vec<DueNotice> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .notices
+                    .values()
+                    .filter(|notice| {
+                        notice.status == NoticeStatus::Pending && notice.due_at_ms <= now_ms
+                    })
+                    .map(|notice| DueNotice {
+                        notice: *notice,
+                        project: project.clone(),
+                    })
+            })
+            .collect();
+        due.sort_by(|left, right| {
+            (left.notice.due_at_ms, &left.project.key, left.notice.key).cmp(&(
+                right.notice.due_at_ms,
+                &right.project.key,
+                right.notice.key,
+            ))
+        });
+        due.truncate(limit);
+
+        Ok(due)
+    }
+
+    async fn finish_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.change_notice(key, |notice| notice.ended(ending, now_ms)))
+    }
+
+    async fn reschedule_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.change_notice(key, |notice| notice.rescheduled(due_at_ms, now_ms)))
+    }
+
+    async fn authenticate(
+        &self,
+        hash: SecretHash,
+        now_ms: u64,
+    ) -> Result<Option<AuthenticatedToken>, SyncError> {
+        let mut state = self.state();
+        let Some(token) = state.tokens.get_mut(&hash) else {
+            return Ok(None);
+        };
+        if token.expires_at_ms.is_some_and(|exp| exp <= now_ms) {
+            return Ok(None);
+        }
+        if token::records_use(token.last_used_at_ms, now_ms) {
+            token.last_used_at_ms = Some(now_ms);
+        }
+
+        Ok(Some(AuthenticatedToken {
+            account: token.account.clone(),
+            project_key: token.project_key.clone(),
+        }))
+    }
+}
+
+/// Everything the store holds.
+#[derive(Default)]
+struct State {
+    /// Every project, by key and then owner.
+    projects: BTreeMap<ProjectId, Ledger>,
+    /// Live tokens by the hash of their secret.
+    tokens: HashMap<SecretHash, Token>,
+}
+
+impl State {
+    /// Stores `project` with its owner as its only member and seeds `seed`
+    /// in the same step.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectExists` when a project of any account has its
+    /// key, as a database store does.
+    fn insert(&mut self, project: Project, seed: Seed) -> Result<(), Refusal> {
+        if self.named(&project.id.key).is_some() {
+            return Err(Refusal::ProjectExists);
+        }
+        let mut ledger = Ledger {
+            claims: HashMap::new(),
+            decisions: Vec::new(),
+            dependencies: BTreeSet::new(),
+            embeddings: HashMap::new(),
+            links: HashMap::new(),
+            events: Vec::new(),
+            ideas: Vec::new(),
+            runs: BTreeMap::new(),
+            invitations: Vec::new(),
+            members: BTreeMap::from([(
+                project.id.owner,
+                Member {
+                    added_at_ms: project.created_at_ms,
+                    added_by: project.id.owner,
+                    github_id: project.id.owner,
+                    role: MemberRole::Owner,
+                },
+            )]),
+            milestones: Vec::new(),
+            notices: BTreeMap::new(),
+            project: project.clone(),
+            tasks: Vec::new(),
+        };
+        if let Some(milestone) = seed.milestone {
+            ledger.insert_milestone(milestone)?;
+        }
+        for mut task in seed.tasks {
+            task.repository =
+                repository::file(&ledger.project.repositories, task.repository.as_deref())?;
+            ledger.insert(task);
+        }
+        self.projects.insert(project.id, ledger);
+
+        Ok(())
+    }
+
+    /// Returns the ledgers of the projects the account `member` is a member
+    /// of, whoever owns them, by key and then owner.
+    fn joined(&self, member: u64) -> impl Iterator<Item = &Ledger> {
+        self.projects
+            .values()
+            .filter(move |ledger| ledger.members.contains_key(&member))
+    }
+
+    /// Returns the ledger of the one project with `key`, whoever owns it
+    /// and whoever asks, if there is one.
+    fn named(&self, key: &ProjectKey) -> Option<&Ledger> {
+        self.projects
+            .values()
+            .find(|ledger| &ledger.project.id.key == key)
+    }
+
+    /// Returns the ledger of the project `access` names when its account is
+    /// one of the project's members: the one check every read makes.
+    fn ledger(&self, access: &ProjectAccess) -> Result<&Ledger, Refusal> {
+        self.projects
+            .get(&access.project)
+            .filter(|ledger| ledger.members.contains_key(&access.member))
+            .ok_or(Refusal::ProjectNotFound)
+    }
+
+    /// Returns the ledger of the project `access` names to change, when its
+    /// account is one of the project's members: the one check every write
+    /// makes.
+    fn ledger_mut(&mut self, access: &ProjectAccess) -> Result<&mut Ledger, Refusal> {
+        self.projects
+            .get_mut(&access.project)
+            .filter(|ledger| ledger.members.contains_key(&access.member))
+            .ok_or(Refusal::ProjectNotFound)
+    }
+
+    /// Returns how many invitations of projects other than the one `access`
+    /// names the account `invitee` holds pending at `now_ms`.
+    fn received_elsewhere(&self, invitee: u64, access: &ProjectAccess, now_ms: u64) -> usize {
+        self.projects
+            .iter()
+            .filter(|(project, _)| **project != access.project)
+            .flat_map(|(_, ledger)| &ledger.invitations)
+            .filter(|invitation| invitation.invitee == invitee && invitation.is_pending(now_ms))
+            .count()
+    }
+
+    /// Returns the project and the inviting owner of the invitation `id` of
+    /// the account `invitee` pending at `now_ms`, if there is one.
+    fn pending(&self, invitee: u64, id: &InvitationId, now_ms: u64) -> Option<(ProjectId, u64)> {
+        self.projects.iter().find_map(|(project, ledger)| {
+            ledger
+                .invitations
+                .iter()
+                .find(|invitation| {
+                    &invitation.id == id
+                        && invitation.invitee == invitee
+                        && invitation.is_pending(now_ms)
+                })
+                .map(|invitation| (project.clone(), invitation.invited_by))
+        })
+    }
+}
+
+/// One project's tasks, live claims, and events.
+#[derive(Clone)]
+struct Ledger {
+    /// Live claims by task number.
+    claims: HashMap<u64, LiveClaim>,
+    /// Its standing decisions, ordered by topic.
+    decisions: Vec<StandingDecision>,
+    /// Every task's dependencies.
+    dependencies: BTreeSet<Edge>,
+    /// The vectors of the tasks that have one, by number, each with the
+    /// model that made it.
+    embeddings: HashMap<u64, (String, Vec<f32>)>,
+    /// Every task's links by number, in the order they were added.
+    links: HashMap<u64, Vec<TaskLink>>,
+    /// Oldest first; an event's `seq` is its position counted from 1.
+    events: Vec<Event>,
+    /// Its ideas in the order they were submitted.
+    ideas: Vec<Idea>,
+    /// The runs that took its ideas, by identifier.
+    runs: BTreeMap<String, IdeaRun>,
+    /// Its invitations, oldest first; expired ones stay until the project's
+    /// next invitation, and no read answers them.
+    invitations: Vec<Invitation>,
+    /// Its members by GitHub identifier, its owner among them.
+    members: BTreeMap<u64, Member>,
+    /// By number; a milestone's number is its position counted from 1.
+    milestones: Vec<Milestone>,
+    /// Its question notices by key, in every status.
+    notices: BTreeMap<NoticeKey, Notice>,
+    project: Project,
+    /// By number; a task's number is its position counted from 1.
+    tasks: Vec<Task>,
+}
+
+impl Ledger {
+    /// Returns every task closed within the history's window at `now_ms`,
+    /// done or canceled, with the events its forecast comparison follows
+    /// from.
+    fn closed_lives(&self, now_ms: u64) -> Vec<Closed> {
+        let since_ms = window_start_ms(now_ms);
+        let mut marks: HashMap<u64, Vec<(EventKind, u64)>> = HashMap::new();
+        for event in &self.events {
+            if let Some(task) = event
+                .task
+                .filter(|_| FORECAST_EVENT_KINDS.contains(&event.kind))
+            {
+                marks
+                    .entry(task)
+                    .or_default()
+                    .push((event.kind, event.at_ms));
+            }
+        }
+
+        self.tasks
+            .iter()
+            .filter_map(|task| {
+                let closed_at_ms = task
+                    .closed_at_ms
+                    .filter(|closed_ms| *closed_ms >= since_ms)?;
+
+                Some(Closed {
+                    answered: task.human_input_recorded.is_some(),
+                    closed_at_ms,
+                    created_at_ms: task.created_at_ms,
+                    level: task.human_input.as_ref().map(|forecast| forecast.level),
+                    marks: marks.remove(&task.number).unwrap_or_default(),
+                    milestone: Some(task.milestone),
+                    number: task.number,
+                    title: task.title.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Returns every task done within the history's window at `now_ms`, with
+    /// the events its times follow from.
+    fn done_lives(&self, now_ms: u64) -> Vec<DoneLife> {
+        let since_ms = window_start_ms(now_ms);
+        let mut marks: HashMap<u64, Vec<(EventKind, u64)>> = HashMap::new();
+        for event in &self.events {
+            if let Some(task) = event
+                .task
+                .filter(|_| TIMING_EVENT_KINDS.contains(&event.kind))
+            {
+                marks
+                    .entry(task)
+                    .or_default()
+                    .push((event.kind, event.at_ms));
+            }
+        }
+
+        self.tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Done)
+            .filter_map(|task| {
+                let closed_at_ms = task
+                    .closed_at_ms
+                    .filter(|closed_ms| *closed_ms >= since_ms)?;
+
+                Some(DoneLife {
+                    closed_at_ms,
+                    created_at_ms: task.created_at_ms,
+                    marks: marks.remove(&task.number).unwrap_or_default(),
+                    milestone: task.milestone,
+                })
+            })
+            .collect()
+    }
+
+    /// Answers task `number`, whose forecast and recorded input are the ones
+    /// given, from the project's standing decision of the forecast's topic
+    /// when it matches them, recording it at `at_ms`.
+    fn answer_from_decision(
+        &mut self,
+        number: u64,
+        (forecast, recorded): (Option<&HumanInput>, Option<&HumanInputRecorded>),
+        at_ms: u64,
+    ) {
+        let decision = forecast
+            .and_then(|forecast| forecast.topic)
+            .and_then(|topic| self.decision_of(topic))
+            .filter(|decision| standing::matches(decision, forecast, recorded))
+            .cloned();
+        if let Some(decision) = decision {
+            self.record_decision(number, &decision, at_ms);
+        }
+    }
+
+    /// Records the answer of `decision` as task `number`'s input and appends
+    /// the `human_input_recorded` that says so, by the decision's setter.
+    fn record_decision(&mut self, number: u64, decision: &StandingDecision, at_ms: u64) {
+        let recording = standing::recording(decision);
+        for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.human_input_recorded = Some(recording.recorded.clone());
+        }
+        self.append_by(
+            Subject::task(number),
+            EventKind::HumanInputRecorded,
+            (&decision.set_by, None),
+            Some(recording.body),
+            at_ms,
+        );
+    }
+
+    /// Records `decision`, which the project has just come to keep, on every
+    /// open task it answers: the tasks it matches and those whose answer it
+    /// gave before, by ascending number.
+    fn answer_open_tasks(&mut self, decision: &StandingDecision, at_ms: u64) {
+        let answered: Vec<u64> = self
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter(|task| {
+                standing::answers(
+                    decision,
+                    task.human_input.as_ref(),
+                    task.human_input_recorded.as_ref(),
+                )
+            })
+            .map(|task| task.number)
+            .collect();
+        for number in answered {
+            self.record_decision(number, decision, at_ms);
+        }
+    }
+
+    /// Withdraws the answer of the decision of `topic`, which the project
+    /// has just revoked as `actor`, from every open task that holds it, by
+    /// ascending number.
+    fn withdraw_decision_answers(&mut self, topic: Topic, actor: &Account, at_ms: u64) {
+        let withdrawn: Vec<u64> = self
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter(|task| standing::owns(topic, task.human_input_recorded.as_ref()))
+            .map(|task| task.number)
+            .collect();
+        for number in withdrawn {
+            for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+                stored.human_input_recorded = None;
+            }
+            self.append(
+                Subject::task(number),
+                EventKind::HumanInputWithdrawn,
+                actor,
+                None,
+                Some(standing::withdrawal_body(topic)),
+                at_ms,
+            );
+        }
+    }
+
+    /// Returns the standing decision of `topic`, if the project keeps one.
+    fn decision_of(&self, topic: Topic) -> Option<&StandingDecision> {
+        self.decisions.iter().find(|kept| kept.topic == topic)
+    }
+
+    /// Returns the role of the member `github_id`, if it is one.
+    fn role_of(&self, github_id: u64) -> Option<MemberRole> {
+        self.members.get(&github_id).map(|member| member.role)
+    }
+
+    /// Returns the links of task `number`, in the order they were added.
+    fn links_of(&self, number: u64) -> Vec<TaskLink> {
+        self.links.get(&number).cloned().unwrap_or_default()
+    }
+
+    /// Gives each held task among `entries` its latest link, the last in
+    /// the order they were added.
+    fn attach_latest_links(&self, entries: &mut [TaskEntry]) {
+        for entry in entries.iter_mut().filter(|entry| entry.hold.is_some()) {
+            entry.link = self
+                .links
+                .get(&entry.task.number)
+                .and_then(|links| links.last().cloned());
+        }
+    }
+
+    /// Returns the numbers task `number` depends on, ascending.
+    fn dependencies_of(&self, number: u64) -> Vec<u64> {
+        self.dependencies
+            .iter()
+            .filter(|edge| edge.task == number)
+            .map(|edge| edge.depends_on)
+            .collect()
+    }
+
+    /// Returns the numbers of the tasks that depend on task `number`,
+    /// ascending.
+    fn dependents_of(&self, number: u64) -> Vec<u64> {
+        self.dependencies
+            .iter()
+            .filter(|edge| edge.depends_on == number)
+            .map(|edge| edge.task)
+            .collect()
+    }
+
+    /// Returns what task `number` is stored as, if the project has it.
+    fn status_of(&self, number: u64) -> Option<TaskStatus> {
+        self.entry(number).ok().map(|entry| entry.task.status)
+    }
+
+    /// Returns what the tasks of `entries` wait on.
+    fn unmet_of(&self, entries: &[TaskEntry]) -> BTreeMap<u64, Unmet> {
+        let numbers: BTreeSet<u64> = entries.iter().map(|entry| entry.task.number).collect();
+
+        dependency::unmet_by_task(
+            self.dependencies
+                .iter()
+                .filter(|edge| numbers.contains(&edge.task))
+                .filter_map(|edge| {
+                    Some((edge.task, edge.depends_on, self.status_of(edge.depends_on)?))
+                }),
+        )
+    }
+
+    /// Returns every task with its claim, by number.
+    fn entries(&self) -> impl Iterator<Item = TaskEntry> + '_ {
+        self.tasks.iter().map(|task| self.entry_of(task))
+    }
+
+    /// Creates the `tasks` of one call, all or none, as
+    /// [`Store::create_tasks`] says, and returns them in order.
+    fn insert_planned(&mut self, tasks: &mut [PlannedTask]) -> Result<Vec<TaskEntry>, Refusal> {
+        for (planned, position) in tasks.iter_mut().zip(1..) {
+            let requested = planned.task.repository.as_deref();
+            planned.task.repository = repository::file(&self.project.repositories, requested)
+                .map_err(|refusal| refusal.at(position))?;
+        }
+        let dependencies = self.check_call(tasks)?;
+        let mut entries = Vec::with_capacity(tasks.len());
+        for (planned, depends_on) in tasks.iter().zip(dependencies) {
+            let number = self.insert(planned.task.clone());
+            for other in depends_on {
+                self.dependencies.insert(Edge {
+                    depends_on: other,
+                    task: number,
+                });
+            }
+            entries.push(self.entry(number)?);
+        }
+
+        Ok(entries)
+    }
+
+    /// Applies `acceptance` to the idea `id` as [`Store::accept_idea`] says,
+    /// for the member whose role is `role`. A refusal may leave the ledger
+    /// changed: the caller restores it.
+    fn accept(
+        &mut self,
+        role: MemberRole,
+        id: &IdeaId,
+        acceptance: Acceptance,
+        (actor, at_ms): (&Account, u64),
+    ) -> Result<Accepted, Refusal> {
+        let applied = idea::accept(role, self.idea(id), &acceptance.proposal)?;
+        let number = match acceptance.milestone {
+            Filing::Existing(number) => number,
+            Filing::New(milestone) => self.insert_milestone(milestone)?,
+        };
+        let mut tasks = acceptance.tasks;
+        for planned in &mut tasks {
+            planned.task.draft.milestone = number;
+        }
+        let entries = self.insert_planned(&mut tasks)?;
+        let created: Vec<u64> = entries.iter().map(|entry| entry.task.number).collect();
+        self.append(
+            Subject::project(),
+            EventKind::IdeaAccepted,
+            actor,
+            None,
+            Some(idea::accepted_body(id, number, &created)),
+            at_ms,
+        );
+        self.change_idea(id.as_str(), |_| Some(applied.clone()));
+
+        Ok(Accepted {
+            idea: idea::answer(applied),
+            milestone: number,
+            tasks: entries,
+        })
+    }
+
+    /// Returns the idea `id`, if the project has it.
+    fn idea(&self, id: &IdeaId) -> Option<&Idea> {
+        self.ideas.iter().find(|idea| idea.id == id.as_str())
+    }
+
+    /// Replaces the idea `id` with what `change` makes of it, and returns
+    /// the new idea: nothing when there is no such idea or `change` makes
+    /// nothing of it.
+    fn change_idea(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&Idea) -> Option<Idea>,
+    ) -> Option<Idea> {
+        let stored = self.ideas.iter_mut().find(|idea| idea.id == id)?;
+        let changed = change(stored)?;
+        stored.clone_from(&changed);
+
+        Some(changed)
+    }
+
+    /// Returns the ideas that are `planning`, each with the run that took
+    /// it.
+    fn planning(&self) -> impl Iterator<Item = (&Idea, IdeaRun)> + '_ {
+        self.ideas
+            .iter()
+            .filter(|idea| idea.state == IdeaState::Planning)
+            .map(|idea| (idea, self.runs.get(&idea.id).copied().unwrap_or_default()))
+    }
+
+    /// Recovers the `planning` idea `id` at `now_ms`, as
+    /// [`idea::recover`] decides, and appends `idea_failed` when its runs
+    /// are spent; returns what it did.
+    fn recover_idea(&mut self, id: &str, now_ms: u64) -> Option<Recovery> {
+        let runs = self.runs.get(id).map_or(0, |run| run.taken);
+        let mut recovery = None;
+        self.change_idea(id, |idea| {
+            recovery = idea::recover(idea, runs);
+            recovery.as_ref().map(Recovery::idea).cloned()
+        });
+        if let Some(Recovery::Fail(failed)) = &recovery {
+            self.append_by(
+                Subject::project(),
+                EventKind::IdeaFailed,
+                (&failed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
+                Some(id.to_owned()),
+                now_ms,
+            );
+        }
+
+        recovery
+    }
+
+    /// Changes the idea `id` as the planner's run does, with `change`, and
+    /// appends `kind` as the idea's submitter with the planner's session
+    /// label at `at_ms`; returns whether it changed.
+    fn planned(
+        &mut self,
+        id: &IdeaId,
+        change: impl FnOnce(&Idea) -> Option<Idea>,
+        kind: EventKind,
+        at_ms: u64,
+    ) -> bool {
+        let Some(changed) = self.change_idea(id.as_str(), change) else {
+            return false;
+        };
+        self.append_by(
+            Subject::project(),
+            kind,
+            (&changed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
+            Some(id.as_str().to_owned()),
+            at_ms,
+        );
+
+        true
+    }
+
+    /// Returns what a proposal is checked against: see
+    /// [`Store::proposal_snapshot`].
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            graph: self.open_graph(),
+            milestones: (1..)
+                .zip(&self.milestones)
+                .map(|(number, milestone)| (number, milestone.status))
+                .collect(),
+            next_milestone: u64::try_from(self.milestones.len())
+                .map_or(u64::MAX, |count| count + 1),
+            next_task: self.next_number(),
+            repositories: self.project.repositories.clone(),
+            tasks: self
+                .tasks
+                .iter()
+                .map(|task| (task.number, dependency::rule_status(task.status)))
+                .collect(),
+        }
+    }
+
+    /// Replaces the notice `key` with what `change` makes of it, and returns
+    /// whether it did: it does not when there is no such notice or `change`
+    /// answers `None`.
+    fn change_notice(
+        &mut self,
+        key: NoticeKey,
+        change: impl FnOnce(&Notice) -> Option<Notice>,
+    ) -> bool {
+        let Some(changed) = self.notices.get(&key).and_then(change) else {
+            return false;
+        };
+        self.notices.insert(key, changed);
+
+        true
+    }
+
+    /// Returns task `number` with its claim.
+    fn entry(&self, number: u64) -> Result<TaskEntry, Refusal> {
+        let index = usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1));
+
+        index
+            .and_then(|index| self.tasks.get(index))
+            .map(|task| self.entry_of(task))
+            .ok_or(Refusal::TaskNotFound(number))
+    }
+
+    /// Returns `task` with its claim.
+    fn entry_of(&self, task: &Task) -> TaskEntry {
+        TaskEntry {
+            hold: self.claims.get(&task.number).map(|live| live.hold.clone()),
+            link: None,
+            task: task.clone(),
+        }
+    }
+
+    /// Returns the number the next task takes.
+    fn next_number(&self) -> u64 {
+        u64::try_from(self.tasks.len()).map_or(u64::MAX, |count| count + 1)
+    }
+
+    /// Returns the `seq` of the latest event, or 0 before the first.
+    fn latest_seq(&self) -> u64 {
+        self.events.last().map_or(0, |event| event.seq)
+    }
+
+    /// Returns the task counts by the state derived at `staleness`.
+    fn counts(&self, staleness: Staleness) -> Counts {
+        counts_of(&self.entries().collect::<Vec<_>>(), staleness)
+    }
+
+    /// Returns milestone `number`, if the project has it.
+    fn milestone(&self, number: u64) -> Option<&Milestone> {
+        usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| self.milestones.get(index))
+    }
+
+    /// Returns milestone `number`.
+    fn existing_milestone(&self, number: u64) -> Result<&Milestone, Refusal> {
+        self.milestone(number)
+            .ok_or(Refusal::MilestoneNotFound(number))
+    }
+
+    /// Returns milestone `number` to change.
+    fn existing_milestone_mut(&mut self, number: u64) -> Result<&mut Milestone, Refusal> {
+        self.milestones
+            .iter_mut()
+            .find(|milestone| milestone.number == number)
+            .ok_or(Refusal::MilestoneNotFound(number))
+    }
+
+    /// Returns every milestone with its task counts at `staleness`, by
+    /// number.
+    fn milestone_entries(&self, staleness: Staleness) -> Vec<MilestoneEntry> {
+        let entries: Vec<TaskEntry> = self.entries().collect();
+
+        self.milestones
+            .iter()
+            .map(|milestone| {
+                let tasks: Vec<TaskEntry> = entries
+                    .iter()
+                    .filter(|entry| entry.task.milestone == milestone.number)
+                    .cloned()
+                    .collect();
+
+                MilestoneEntry {
+                    counts: counts_of(&tasks, staleness),
+                    milestone: milestone.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
+    /// that names no task of the project, and while an open task whose
+    /// title is similar is missing from it.
+    fn guard(&self, task: &NewTask, not_duplicates: &[u64]) -> Result<(), Refusal> {
+        guard::check_named(not_duplicates, self.next_number())?;
+        let open: Vec<(u64, &str)> = self
+            .tasks
+            .iter()
+            .filter(|open| open.status == TaskStatus::Open)
+            .map(|open| (open.number, open.title.as_str()))
+            .collect();
+        let common = guard::common_words(open.iter().map(|(_, title)| *title));
+        let candidates = open
+            .into_iter()
+            .filter(|(number, _)| Some(*number) != task.follows_up);
+        let similar = guard::similar(&task.draft.title, candidates, &common);
+        let Some(blocked) = guard::blocking(similar, not_duplicates) else {
+            return Ok(());
+        };
+        let summaries = |numbers: Vec<u64>| -> Vec<_> {
+            numbers
+                .into_iter()
+                .filter_map(|number| self.entry(number).ok())
+                .map(|entry| entry.to_summary(task.staleness))
+                .collect()
+        };
+
+        Err(Refusal::PossibleDuplicates {
+            blocking: summaries(blocked.blocking),
+            named: summaries(blocked.named),
+        })
+    }
+
+    /// Returns the project's open tasks and every dependency whose dependent
+    /// is open.
+    fn open_graph(&self) -> OpenGraph {
+        let tasks: BTreeSet<u64> = self
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .map(|task| task.number)
+            .collect();
+        let edges = self
+            .dependencies
+            .iter()
+            .filter(|edge| tasks.contains(&edge.task))
+            .copied()
+            .collect();
+
+        OpenGraph { edges, tasks }
+    }
+
+    /// Returns whether task `number` is a checkpoint.
+    fn is_checkpoint(&self, number: u64) -> bool {
+        self.entry(number)
+            .is_ok_and(|entry| entry.task.kind == TaskKind::Checkpoint)
+    }
+
+    /// Refuses a `create_tasks` call whose tasks, the first numbered
+    /// `next_number`, with `dependencies`, would take one that is no
+    /// checkpoint past the planning horizon.
+    fn check_call_horizon(
+        &self,
+        tasks: &[PlannedTask],
+        next_number: u64,
+        dependencies: &[Vec<u64>],
+    ) -> Result<(), Refusal> {
+        if dependencies.iter().all(Vec::is_empty) {
+            return Ok(());
+        }
+        let before = self.open_graph();
+        let after = checkpoint::with_created(
+            &before,
+            dependencies
+                .iter()
+                .zip(next_number..)
+                .map(|(depends_on, number)| (number, depends_on.as_slice())),
+        );
+        let position = |number: u64| {
+            number
+                .checked_sub(next_number)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .filter(|offset| *offset < tasks.len())
+        };
+
+        checkpoint::check_horizon(
+            &before,
+            &after,
+            // A call deepens none of the tasks it does not create.
+            |number| {
+                position(number)
+                    .is_some_and(|offset| tasks[offset].task.kind.kind == TaskKind::Checkpoint)
+            },
+            "depends_on",
+            |number| position(number).map(|offset| offset + 1),
+        )
+    }
+
+    /// Checks every task of one `create_tasks` call as [`Store::create_tasks`]
+    /// says, before any is created, and returns each one's dependencies.
+    fn check_call(&self, tasks: &[PlannedTask]) -> Result<Vec<Vec<u64>>, Refusal> {
+        let Some(staleness) = tasks.first().map(|planned| planned.task.staleness) else {
+            return Ok(Vec::new());
+        };
+        let next_number = self.next_number();
+        for (planned, position) in tasks.iter().zip(1..) {
+            let task = &planned.task;
+            let number = task.draft.milestone;
+            milestone::check_filing(number, self.milestone(number))?;
+            if let Some(follows_up) = task.follows_up {
+                let found = self.entry(follows_up).ok();
+                task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)
+                    .map_err(|refusal| refusal.at(position))?;
+            }
+            let not_duplicates = task.guard.as_deref().unwrap_or_default();
+            guard::check_named(not_duplicates, next_number)
+                .map_err(|refusal| refusal.at(position))?;
+        }
+        let planned: Vec<(&[u64], &[u64])> = tasks
+            .iter()
+            .map(|planned| {
+                (
+                    planned.task.depends_on.as_slice(),
+                    planned.depends_on_new.as_slice(),
+                )
+            })
+            .collect();
+        let dependencies =
+            dependency::plan_call(next_number, &planned, |other| self.status_of(other))?;
+        self.check_call_horizon(tasks, next_number, &dependencies)?;
+        let open: Vec<(u64, &str)> = self
+            .tasks
+            .iter()
+            .filter(|open| open.status == TaskStatus::Open)
+            .map(|open| (open.number, open.title.as_str()))
+            .collect();
+        let titles: Vec<&str> = tasks
+            .iter()
+            .map(|planned| planned.task.draft.title.as_str())
+            .collect();
+        let new: Vec<(&str, &[u64], Option<u64>)> = tasks
+            .iter()
+            .map(|planned| {
+                (
+                    planned.task.draft.title.as_str(),
+                    planned.task.guard.as_deref().unwrap_or_default(),
+                    planned.task.follows_up,
+                )
+            })
+            .collect();
+        if let Err(blocked) = guard::bulk(&new, &open) {
+            return Err(guard::call_refusal(blocked, &titles, |number| {
+                self.entry(number)
+                    .ok()
+                    .map(|entry| entry.to_summary(staleness))
+            }));
+        }
+
+        Ok(dependencies)
+    }
+
+    /// Stores `milestone` as the project's next milestone, open, with the
+    /// dependencies [`milestone::plan_new_dependencies`] decides and the
+    /// position [`milestone::plan_creation_position`] decides, appending
+    /// `milestone_created` (and `milestone_moved` when placed), and returns
+    /// its number.
+    fn insert_milestone(&mut self, milestone: NewMilestone) -> Result<u64, Refusal> {
+        let number = u64::try_from(self.milestones.len()).map_or(u64::MAX, |count| count + 1);
+        let depends_on =
+            milestone::plan_new_dependencies(number, &milestone.depends_on, |other| {
+                self.milestone(other).map(|found| found.status)
+            })?;
+        let position = milestone::plan_creation_position(milestone.placement, &self.milestones)?;
+        if milestone.placement.is_some() {
+            for existing in &mut self.milestones {
+                if existing.position >= position {
+                    existing.position += 1;
+                }
+            }
+        }
+        self.milestones.push(Milestone {
+            acceptance_criteria: milestone.draft.acceptance_criteria,
+            closed_at_ms: None,
+            created_at_ms: milestone.at_ms,
+            created_by: milestone.creator.github_login.clone(),
+            criteria_confirmed: false,
+            depends_on,
+            first_claimed_at_ms: None,
+            goal: milestone.draft.goal,
+            number,
+            position,
+            status: MilestoneStatus::Open,
+            title: milestone.draft.title,
+            updated_at_ms: milestone.at_ms,
+        });
+        self.append(
+            Subject::milestone(number),
+            EventKind::MilestoneCreated,
+            &milestone.creator,
+            None,
+            None,
+            milestone.at_ms,
+        );
+        if let Some(place) = milestone.placement {
+            self.append(
+                Subject::milestone(number),
+                EventKind::MilestoneMoved,
+                &milestone.creator,
+                None,
+                Some(place.created_event_body()),
+                milestone.at_ms,
+            );
+        }
+
+        Ok(number)
+    }
+
+    /// Stores `task` as the project's next task, appending `task_created`,
+    /// claims it when `task.claim` asks, and returns its number.
+    fn insert(&mut self, task: NewTask) -> u64 {
+        let now_ms = task.staleness.now_ms;
+        let session = task.event_session();
+        let number = self.next_number();
+        let forecast = task.draft.human_input.map(|forecast| forecast.at(now_ms));
+        self.tasks.push(Task {
+            acceptance_criteria: task.draft.acceptance_criteria,
+            blocked: None,
+            brief: task.draft.brief,
+            closed_at_ms: None,
+            created_at_ms: now_ms,
+            created_by: task.creator.github_login.clone(),
+            created_by_github_id: Some(task.creator.github_id),
+            criteria_confirmed: false,
+            first_claimed_at_ms: None,
+            follows_up: task.follows_up,
+            found_in: task.kind.found_in,
+            human_input: forecast.clone(),
+            human_input_recorded: None,
+            kind: task.kind.kind,
+            milestone: task.draft.milestone,
+            number,
+            repository: task.repository,
+            result_url: None,
+            status: TaskStatus::Open,
+            summary: None,
+            title: task.draft.title,
+            updated_at_ms: now_ms,
+        });
+        self.append(
+            Subject::task_in(number, task.draft.milestone),
+            EventKind::TaskCreated,
+            &task.creator,
+            session,
+            task.follows_up.map(task::follow_up_body),
+            now_ms,
+        );
+        if !task.links.is_empty() {
+            self.links.insert(number, task.links);
+        }
+        self.answer_from_decision(number, (forecast.as_ref(), None), now_ms);
+        if let Some(request) = task.claim {
+            self.grant(number, &request, ClaimDecision::Fresh);
+        }
+
+        number
+    }
+
+    /// Gives task `number` the claim `request` asks for as `decision`
+    /// allows, records it, and returns the hold it replaced.
+    fn grant(
+        &mut self,
+        number: u64,
+        request: &ClaimRequest,
+        decision: ClaimDecision,
+    ) -> Option<Hold> {
+        let live = LiveClaim {
+            hold: request.hold(),
+            id_hash: request.id_hash,
+        };
+        let replaced = self.claims.insert(number, live).map(|live| live.hold);
+        self.append(
+            Subject::task(number),
+            decision.event_kind(),
+            &request.account,
+            request.session.clone(),
+            None,
+            request.staleness.now_ms,
+        );
+
+        replaced
+    }
+
+    /// Returns the session label of task `number`'s live claim when `proof`
+    /// is the hash of its `claim_id`.
+    fn proven_session(&self, number: u64, proof: &SecretHash) -> Result<Option<String>, Refusal> {
+        let entry = self.entry(number)?;
+        let live = self.claims.get(&number);
+        claim::check_proof(&entry.task, live.map(|live| &live.id_hash), proof)?;
+
+        Ok(entry.hold.and_then(|hold| hold.session))
+    }
+
+    /// Counts `at_ms` as the activity of task `number`'s live claim.
+    fn touch(&mut self, number: u64, at_ms: u64) {
+        self.claims
+            .entry(number)
+            .and_modify(|live| live.hold.last_activity_at_ms = at_ms);
+    }
+
+    /// Closes task `number` as `status` at `at_ms`, with the outcome of
+    /// finished work or the reason of a cancellation, ends its live claim, and
+    /// clears its block.
+    fn close(
+        &mut self,
+        number: u64,
+        status: TaskStatus,
+        finish: &Finish,
+        confirmed: bool,
+        at_ms: u64,
+    ) {
+        self.claims.remove(&number);
+        self.embeddings.remove(&number);
+        for task in self.tasks.iter_mut().filter(|task| task.number == number) {
+            task.blocked = None;
+            task.closed_at_ms = Some(at_ms);
+            task.status = status;
+            task.criteria_confirmed = confirmed;
+            task.result_url.clone_from(&finish.result_url);
+            task.summary = Some(finish.summary.clone());
+        }
+    }
+
+    /// Makes task `number` name `repository` as `actor` with the `session`
+    /// label at `at_ms`, appending `task_repository_set`.
+    fn name_repository(
+        &mut self,
+        number: u64,
+        repository: &str,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) {
+        let mut body = None;
+        for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+            body = Some(repository::set_body(
+                repository,
+                stored.repository.as_deref(),
+            ));
+            stored.repository = Some(repository.to_owned());
+        }
+        self.append(
+            Subject::task(number),
+            EventKind::TaskRepositorySet,
+            actor,
+            session,
+            body,
+            at_ms,
+        );
+    }
+
+    /// Appends the event `kind` naming `subject` as `actor`, marks the task
+    /// and the milestone it names changed at `at_ms`, and returns the
+    /// event's `seq`.
+    fn append(
+        &mut self,
+        subject: Subject,
+        kind: EventKind,
+        actor: &Account,
+        session: Option<String>,
+        body: Option<String>,
+        at_ms: u64,
+    ) -> u64 {
+        self.append_by(subject, kind, (&actor.github_login, session), body, at_ms)
+    }
+
+    /// Appends the event `kind` naming `subject` as the account whose login
+    /// is the first of `actor`, with the session label that is its second,
+    /// marks the task and the milestone it names changed at `at_ms`, and
+    /// returns the event's `seq`.
+    fn append_by(
+        &mut self,
+        subject: Subject,
+        kind: EventKind,
+        (actor, session): (&str, Option<String>),
+        body: Option<String>,
+        at_ms: u64,
+    ) -> u64 {
+        let Subject { milestone, task } = subject;
+        let seq = self.latest_seq() + 1;
+        self.events.push(Event {
+            actor: actor.to_owned(),
+            at_ms,
+            body,
+            kind,
+            milestone,
+            seq,
+            session,
+            task,
+        });
+        for named in self
+            .tasks
+            .iter_mut()
+            .filter(|named| Some(named.number) == task)
+        {
+            named.updated_at_ms = at_ms;
+        }
+        for named in self
+            .milestones
+            .iter_mut()
+            .filter(|named| Some(named.number) == milestone)
+        {
+            named.updated_at_ms = at_ms;
+        }
+        self.derive_first_claims();
+
+        seq
+    }
+
+    /// Derives every task's and milestone's `first_claimed_at_ms` from the
+    /// log and the milestone each task is filed under, as a database store
+    /// reads them.
+    fn derive_first_claims(&mut self) {
+        let mut claimed: HashMap<u64, u64> = HashMap::new();
+        for event in &self.events {
+            if let (EventKind::TaskClaimed, Some(task)) = (event.kind, event.task) {
+                claimed
+                    .entry(task)
+                    .and_modify(|at| *at = (*at).min(event.at_ms))
+                    .or_insert(event.at_ms);
+            }
+        }
+        for task in &mut self.tasks {
+            task.first_claimed_at_ms = claimed.get(&task.number).copied();
+        }
+        for milestone in &mut self.milestones {
+            milestone.first_claimed_at_ms = self
+                .tasks
+                .iter()
+                .filter(|task| task.milestone == milestone.number)
+                .filter_map(|task| task.first_claimed_at_ms)
+                .min();
+        }
+    }
+}
+
+/// How many runs took an idea, and when the latest one did.
+#[derive(Clone, Copy, Default)]
+struct IdeaRun {
+    /// When the latest run took the idea.
+    since_ms: u64,
+    /// How many runs took the idea.
+    taken: u32,
+}
+
+impl IdeaRun {
+    /// Records a run that took the idea at `at_ms`.
+    fn begin(&mut self, at_ms: u64) {
+        self.since_ms = at_ms;
+        self.taken = self.taken.saturating_add(1);
+    }
+}
+
+/// A claim that holds a task.
+#[derive(Clone)]
+struct LiveClaim {
+    hold: Hold,
+    id_hash: SecretHash,
+}
+
+/// Returns the counts of `entries` by the state derived at `staleness`.
+fn counts_of(entries: &[TaskEntry], staleness: Staleness) -> Counts {
+    let mut counts = Counts::default();
+    for entry in entries {
+        counts.count_entry(entry, staleness);
+    }
+
+    counts
+}
+
+/// Returns the last `limit` of `events`, oldest first.
+fn latest<'event>(
+    events: impl DoubleEndedIterator<Item = &'event Event>,
+    limit: usize,
+) -> Vec<Event> {
+    let mut latest: Vec<Event> = events.rev().take(limit).cloned().collect();
+    latest.reverse();
+
+    latest
+}
+
+#[cfg(test)]
+#[path = "memory_test.rs"]
+mod tests;

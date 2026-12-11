@@ -788,6 +788,14 @@ cases = [
 ]
 
 [[instruction]]
+id = "guide-crates-ag-sync"
+kind = "guide"
+source = "crates/ag-sync/AGENTS.md"
+owner = "ag-sync"
+sha256 = "c1101b82b0b693e64aff973dc47f9d8f8bf37d9758c2722370ff794d58f13fc8"
+cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
+
+[[instruction]]
 id = "guide-crates-ag-sync-types"
 kind = "guide"
 source = "crates/ag-sync-types/AGENTS.md"

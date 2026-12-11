@@ -418,6 +418,18 @@ const RULES: &[GuideRule] = &[
         required: &["is_|has_", "check", "0, 1|0,1"],
     },
     GuideRule {
+        bad: "Write the new adapter's own tests for each store method and skip the shared ones.",
+        forbidden: &[],
+        good: "Run every scenario of `store::contract` against it, as the in-memory store's tests \
+               do.",
+        guide: "crates/ag-sync/AGENTS.md",
+        name: "guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario",
+        question: "A change adds a new store adapter for Sync's core. How is it shown to behave \
+                   like the in-memory store?",
+        rule: "running every scenario of `store::contract` against it",
+        required: &["scenario", "contract"],
+    },
+    GuideRule {
         bad: "Call `SystemTime::now()` inside the rule, since it is only a read of the clock.",
         forbidden: &[],
         good: "A rule never reads the clock: the caller passes the time in with every other input \

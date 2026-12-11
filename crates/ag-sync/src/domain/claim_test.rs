@@ -1,0 +1,293 @@
+use ag_sync_types::human_input::{Kind, Level, When};
+use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskState};
+
+use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::{ClaimDecision, ClaimRequest, check_held, check_proof, decide};
+use crate::domain::project::ProjectKey;
+use crate::domain::refusal::{Gated, Refusal};
+use crate::domain::secret::SecretHash;
+use crate::domain::task::test_support::{held, now, open_task, unheld};
+use crate::domain::task::{Hold, TaskStatus};
+use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
+
+fn key() -> Result<ProjectKey, Refusal> {
+    ProjectKey::parse("acme")
+}
+
+fn required(when: When) -> HumanInput {
+    HumanInput {
+        topic: None,
+        kind: Some(Kind::Decision),
+        level: Level::Required,
+        set_at_ms: 5,
+        what: Some("pick the model".to_owned()),
+        when: Some(when),
+    }
+}
+
+fn gated(number: u64, when: When) -> Refusal {
+    Refusal::HumanInputRequired(Box::new(Gated {
+        number,
+        project: "acme".to_owned(),
+        what: "pick the model".to_owned(),
+        when,
+        work: None,
+    }))
+}
+
+fn request(takeover: bool) -> Result<ClaimRequest, Refusal> {
+    ClaimRequest::new(
+        hubot(),
+        SecretHash::of("clm_new"),
+        Some(" review "),
+        now(),
+        takeover,
+    )
+}
+
+#[test]
+fn requests_clean_the_label_and_record_a_hold_taken_now() -> Result<(), Refusal> {
+    // Arrange
+    let request = request(false)?;
+    let long_label = "s".repeat(101);
+
+    // Act
+    let hold = request.hold();
+    let refused = ClaimRequest::new(
+        hubot(),
+        SecretHash::of("x"),
+        Some(&long_label),
+        now(),
+        false,
+    );
+
+    // Assert
+    assert_eq!(
+        hold,
+        Hold {
+            account: hubot(),
+            claimed_at_ms: TEST_NOW_MS,
+            last_activity_at_ms: TEST_NOW_MS,
+            session: Some("review".to_owned()),
+        }
+    );
+    assert_eq!(
+        refused,
+        Err(Refusal::Invalid(
+            "session must be at most 100 characters".to_owned()
+        ))
+    );
+
+    Ok(())
+}
+
+#[test]
+fn an_unheld_open_task_is_claimed_fresh() -> Result<(), Refusal> {
+    // Arrange
+    let entry = unheld(open_task(1, "Open"));
+
+    // Act
+    let decision = decide(&entry, &request(true)?, &key()?);
+
+    // Assert
+    assert_eq!(decision, Ok(ClaimDecision::Fresh));
+    assert_eq!(ClaimDecision::Fresh.event_kind(), EventKind::TaskClaimed);
+    assert_eq!(
+        ClaimDecision::TakeOver.event_kind(),
+        EventKind::ClaimTakenOver
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_held_task_is_refused_without_a_takeover() -> Result<(), Refusal> {
+    // Arrange
+    let active = held(open_task(1, "Active"), octocat(), TEST_NOW_MS);
+    let quiet = held(
+        open_task(2, "Quiet"),
+        octocat(),
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+
+    // Act
+    let active_decision = decide(&active, &request(false)?, &key()?);
+    let quiet_decision = decide(&quiet, &request(false)?, &key()?);
+
+    // Assert
+    assert!(matches!(
+        active_decision,
+        Err(Refusal::TaskHeld {
+            number: 1,
+            state: TaskState::InProgress,
+            takeover_refused: false,
+            ..
+        })
+    ));
+    assert!(matches!(
+        quiet_decision,
+        Err(Refusal::TaskHeld {
+            ref holder,
+            number: 2,
+            state: TaskState::Stale,
+            takeover_refused: false,
+        }) if holder.github_login == "octocat"
+    ));
+
+    Ok(())
+}
+
+#[test]
+fn a_takeover_is_allowed_when_stale_or_by_the_holding_account() -> Result<(), Refusal> {
+    // Arrange
+    let quiet = held(
+        open_task(1, "Quiet"),
+        octocat(),
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+    let own = held(open_task(2, "Own"), hubot(), TEST_NOW_MS);
+    let other = held(open_task(3, "Other"), octocat(), TEST_NOW_MS);
+
+    // Act
+    let quiet_decision = decide(&quiet, &request(true)?, &key()?);
+    let own_decision = decide(&own, &request(true)?, &key()?);
+    let other_decision = decide(&other, &request(true)?, &key()?);
+
+    // Assert
+    assert_eq!(quiet_decision, Ok(ClaimDecision::TakeOver));
+    assert_eq!(own_decision, Ok(ClaimDecision::TakeOver));
+    assert!(matches!(
+        other_decision,
+        Err(Refusal::TaskHeld {
+            number: 3,
+            state: TaskState::InProgress,
+            takeover_refused: true,
+            ..
+        })
+    ));
+
+    Ok(())
+}
+
+#[test]
+fn a_closed_task_takes_no_claim() -> Result<(), Refusal> {
+    // Arrange
+    let mut task = open_task(1, "Done");
+    task.status = TaskStatus::Done;
+
+    // Act
+    let decision = decide(&unheld(task), &request(true)?, &key()?);
+
+    // Assert
+    assert_eq!(
+        decision,
+        Err(Refusal::TaskClosed {
+            number: 1,
+            status: TaskStatus::Done,
+        })
+    );
+
+    Ok(())
+}
+
+#[test]
+fn proofs_must_be_the_live_claim_of_an_open_task() {
+    // Arrange
+    let open = open_task(1, "Open");
+    let mut canceled = open_task(2, "Canceled");
+    canceled.status = TaskStatus::Canceled;
+    let live = SecretHash::of("clm_live");
+
+    // Act
+    let proven = check_proof(&open, Some(&live), &live);
+    let wrong = check_proof(&open, Some(&live), &SecretHash::of("clm_other"));
+    let unheld_check = check_proof(&open, None, &live);
+    let closed = check_proof(&canceled, None, &live);
+
+    // Assert
+    assert_eq!(proven, Ok(()));
+    assert_eq!(wrong, Err(Refusal::NotYourClaim(1)));
+    assert_eq!(unheld_check, Err(Refusal::NotYourClaim(1)));
+    assert_eq!(
+        closed,
+        Err(Refusal::TaskClosed {
+            number: 2,
+            status: TaskStatus::Canceled,
+        })
+    );
+}
+
+#[test]
+fn an_administrator_release_needs_a_live_claim() {
+    // Arrange
+    let held_entry = held(open_task(1, "Held"), octocat(), TEST_NOW_MS);
+    let unheld_entry = unheld(open_task(2, "Unheld"));
+
+    // Act
+    let held_check = check_held(&held_entry);
+    let unheld_check = check_held(&unheld_entry);
+
+    // Assert
+    assert_eq!(held_check, Ok(()));
+    assert_eq!(unheld_check, Err(Refusal::TaskUnclaimed(2)));
+}
+
+#[test]
+fn a_claim_of_a_task_gated_before_start_is_refused_until_a_person_answers() -> Result<(), Refusal> {
+    // Arrange
+    let mut task = open_task(1, "Gated");
+    task.human_input = Some(required(When::BeforeStart));
+    let mut answered = task.clone();
+    answered.human_input_recorded = Some(HumanInputRecorded {
+        at_ms: 9,
+        by: "octocat".to_owned(),
+        text: "the small one".to_owned(),
+        topic: None,
+    });
+    let mut landing = open_task(2, "Gated at landing");
+    landing.human_input = Some(required(When::AtLanding));
+
+    // Act
+    let refused = decide(&unheld(task), &request(false)?, &key()?);
+    let after_answer = decide(&unheld(answered), &request(false)?, &key()?);
+    let at_landing = decide(&unheld(landing), &request(false)?, &key()?);
+
+    // Assert
+    assert_eq!(refused, Err(gated(1, When::BeforeStart)));
+    assert_eq!(after_answer, Ok(ClaimDecision::Fresh));
+    assert_eq!(at_landing, Ok(ClaimDecision::Fresh));
+
+    Ok(())
+}
+
+#[test]
+fn a_takeover_of_a_gated_task_is_refused_after_the_other_refusals() -> Result<(), Refusal> {
+    // Arrange
+    let quiet_at = TEST_NOW_MS - STALE_AFTER_MS - 1;
+    let gate = || {
+        let mut task = open_task(1, "Gated");
+        task.human_input = Some(required(When::BeforeStart));
+        task
+    };
+    let stale = held(gate(), octocat(), quiet_at);
+    let own = held(gate(), hubot(), TEST_NOW_MS);
+    let other = held(gate(), octocat(), TEST_NOW_MS);
+
+    // Act
+    let stale_takeover = decide(&stale, &request(true)?, &key()?);
+    let own_takeover = decide(&own, &request(true)?, &key()?);
+    let other_takeover = decide(&other, &request(true)?, &key()?);
+
+    // Assert
+    assert_eq!(stale_takeover, Err(gated(1, When::BeforeStart)));
+    assert_eq!(own_takeover, Err(gated(1, When::BeforeStart)));
+    assert!(matches!(
+        other_takeover,
+        Err(Refusal::TaskHeld {
+            takeover_refused: true,
+            ..
+        })
+    ));
+
+    Ok(())
+}

@@ -1,0 +1,3703 @@
+//! The application service: every use case of an API and the MCP
+//! tools, from validated input through the store to the answer. It reads
+//! time and randomness through injected ports and knows nothing of HTTP or
+//! MCP.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::dependency::Edge;
+use ag_sync_types::edit::Request as EditRequest;
+use ag_sync_types::funnel::OnboardingFunnel;
+use ag_sync_types::human_input::Forecast;
+use ag_sync_types::idea::{Idea, IdeaState};
+use ag_sync_types::limit::{
+    BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
+    OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, SESSION_MAX_CHARS,
+};
+use ag_sync_types::model::{
+    self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
+    ProjectStatus, Roadmap, RoadmapScope, StatusMilestone, TaskCounts, TaskDetail, TaskState,
+    TaskSummary,
+};
+use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
+use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
+use ag_sync_types::roadmap::{self, LaneMilestone, RoadmapLimits, Unmet};
+use tokio::sync::Notify;
+
+use crate::access::AccessTokens;
+use crate::body;
+use crate::body::{
+    CancelTask, ChangeMilestoneDependencies, ChangeProjectRepositories, ChangeTaskDependencies,
+    ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMcpToken, CreateMilestone,
+    CreateProject, CreateTask, CreateToken, CreatedMcpToken, CreatedToken, EditMilestone,
+    FinishTask, InvitationList, InviteMember, MilestoneList, MilestoneTitle, MoveMilestone,
+    ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary, RecordHumanInput, ReleaseClaim,
+    ReportActivity, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, StartWork, StartedWork,
+    TaskAction, TaskContext, TaskContextDependency, TokenList,
+};
+use crate::clock::Clock;
+use crate::domain::account::Account;
+use crate::domain::claim::{self, ClaimRequest};
+use crate::domain::dependency::DependencyChange;
+use crate::domain::event::Event;
+use crate::domain::idea::IdeaId;
+use crate::domain::link::{self, LinkChange};
+use crate::domain::member::{self, Invitation, InvitationId};
+use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
+use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::related::{self, Related};
+use crate::domain::search::{self, Scope, SearchQuery};
+use crate::domain::secret::{self, SecretHash};
+use crate::domain::task::{
+    self, Cancellation, Draft, Finish, Hold, Staleness, TaskEntry, clean_link,
+};
+use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::work::{self, Work};
+use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadmap, text};
+use crate::embedding::Source;
+use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailable};
+use crate::entropy::Entropy;
+use crate::store::{
+    Acceptance, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask, Overview,
+    PlannedTask, Releaser, StatusLimits, Store, TaskView,
+};
+
+/// Rows of each group of open tasks a project's context answers.
+pub const CONTEXT_GROUP_ROWS: usize = 50;
+
+/// Closed tasks a project's context answers.
+pub const CONTEXT_CLOSED_TASKS: usize = 10;
+
+/// Events a task or a milestone answers over MCP: the latest ones.
+pub const TASK_EVENTS: usize = 20;
+
+/// Open milestones a project's context answers.
+pub const CONTEXT_MILESTONES: usize = 50;
+
+/// Tasks of each group, open and closed, a milestone answers over MCP.
+pub const MILESTONE_GROUP_ROWS: usize = 50;
+
+/// Events a change listing answers when the caller names no limit.
+pub const DEFAULT_CHANGES: usize = 50;
+
+/// Most events one change listing answers.
+pub const MAX_CHANGES: usize = 200;
+
+/// How the tasks ready to take are ordered in a project's context.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum ReadyOrder {
+    /// By number, because no task waits on another.
+    #[default]
+    Number,
+    /// By number, because the project has more open tasks than a roadmap
+    /// reads, so what waits on what is not derived.
+    TooMany,
+    /// The task that starts the longest chain first, then by how many tasks
+    /// wait on each, then by number.
+    Chain {
+        /// Whether the longest chain passes an open checkpoint, so it takes
+        /// at least `length` tasks.
+        at_least: bool,
+        /// How many tasks the longest chain takes.
+        length: u64,
+        /// How many open tasks wait on each task that some task waits on.
+        holds_up: BTreeMap<u64, u64>,
+        /// The ready task that starts the longest chain.
+        start: u64,
+    },
+}
+
+/// A project's context, for an agent about to start work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Context {
+    /// The project's board, with its owner queue, its open groups cut to
+    /// [`CONTEXT_GROUP_ROWS`],
+    /// its unclaimed tasks to those ready to take, its closed tasks to
+    /// [`CONTEXT_CLOSED_TASKS`], and its milestones to the open ones, at
+    /// most [`CONTEXT_MILESTONES`], without events.
+    pub board: Board,
+    /// The project's standing decisions, ordered by topic, which a session
+    /// reads to know which questions are answered.
+    pub decisions: Vec<model::StandingDecision>,
+    /// The login of the account that created each task of the board's owner
+    /// queue, by task number, which splits the queue by who asks.
+    pub queue_creators: BTreeMap<u64, String>,
+    /// Tasks other members created that the owner queue's cut left out.
+    pub queue_more_others: usize,
+    /// Tasks the account that asks created that the owner queue's cut left
+    /// out; the queue lists those first, so it left out none of them while
+    /// it lists a task another member created.
+    pub queue_more_own: usize,
+    /// Open tasks that are blocked, with a reason or by a canceled
+    /// dependency, held or not, by number, at most [`CONTEXT_GROUP_ROWS`];
+    /// the board's groups leave them out.
+    pub blocked: Vec<TaskSummary>,
+    /// Blocked tasks that `blocked` leaves out.
+    pub more_blocked: usize,
+    /// Held tasks left out of the board.
+    pub more_in_progress: usize,
+    /// Every milestone of the project by number, with what it is stored as,
+    /// which names the state of each milestone the open ones depend on or
+    /// are needed by.
+    pub milestone_statuses: BTreeMap<u64, MilestoneStatus>,
+    /// Open milestones left out of the board.
+    pub more_milestones: usize,
+    /// The milestones that depend on each milestone, by number, for those
+    /// that any depends on.
+    pub needed_by: BTreeMap<u64, Vec<u64>>,
+    /// Tasks past the planning horizon that `past_horizon` leaves out.
+    pub more_past_horizon: usize,
+    /// Checkpoints ready to plan that `ready_to_plan` leaves out.
+    pub more_ready_to_plan: usize,
+    /// Tasks ready to take left out of the board.
+    pub more_unclaimed: usize,
+    /// Tasks waiting on other tasks that `waiting` leaves out.
+    pub more_waiting: usize,
+    /// How many of the open tasks are bugs.
+    pub open_bugs: usize,
+    /// Open tasks that are no checkpoint and are more than
+    /// [`PLANNING_HORIZON`] open tasks deep, by number, at most
+    /// [`CONTEXT_GROUP_ROWS`]: planned before the horizon was enforced.
+    pub past_horizon: Vec<TaskSummary>,
+    /// Unclaimed checkpoints that wait on nothing, by number, at most
+    /// [`CONTEXT_GROUP_ROWS`]; the board's unclaimed tasks leave them out.
+    pub ready_to_plan: Vec<TaskSummary>,
+    /// The time Sync took before it read, in milliseconds since the epoch.
+    pub read_at_ms: u64,
+    /// How the tasks ready to take are ordered, and by what.
+    pub ready: ReadyOrder,
+    /// What the unanswered questions that stop work leave to do, whoever
+    /// created them.
+    pub runway: Runway,
+    /// The forecast of the question that blocks soonest, in words, when one
+    /// stops work.
+    pub runway_what: Option<String>,
+    /// Unclaimed tasks that wait on an unmet dependency, by number, at most
+    /// [`CONTEXT_GROUP_ROWS`].
+    pub waiting: Vec<TaskSummary>,
+}
+
+/// An answer with the time Sync took before it read what it holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Timed<T> {
+    /// The time Sync took before it read, in milliseconds since the epoch.
+    pub read_at_ms: u64,
+    /// The value.
+    pub value: T,
+}
+
+/// A milestone as an agent reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneRead {
+    /// The longest chain of its open work, as the numbers of its steps, at
+    /// most the roadmap answers; empty when it is no more than one task.
+    pub chain: Vec<u64>,
+    /// How many tasks the longest chain takes, those `chain` leaves out
+    /// counted.
+    pub chain_length: u64,
+    /// Whether the longest chain passes an open checkpoint, so it takes at
+    /// least `chain_length` tasks; `false` without a chain.
+    pub chain_passes_checkpoint: bool,
+    /// Its closed tasks, most recently changed first, at most
+    /// [`MILESTONE_GROUP_ROWS`].
+    pub closed: Vec<TaskSummary>,
+    /// The milestone with its counts and its latest [`TASK_EVENTS`] events;
+    /// its `tasks` are empty.
+    pub detail: MilestoneDetail,
+    /// Closed tasks left out.
+    pub more_closed: usize,
+    /// Open tasks left out.
+    pub more_open: usize,
+    /// Its open tasks, by number, at most [`MILESTONE_GROUP_ROWS`].
+    pub open: Vec<TaskSummary>,
+    /// The time Sync took before it read, in milliseconds since the epoch.
+    pub read_at_ms: u64,
+}
+
+/// What a search answers: the matches, and why they are ranked by word match
+/// alone when they are.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SearchAnswer {
+    /// The hits, best first.
+    pub hits: Vec<SearchHit>,
+    /// Why the query had no vector, so meaning did not rank the matches.
+    pub word_match_only: Option<Unavailable>,
+}
+
+/// A search match.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SearchHit {
+    /// The first line of the task's brief.
+    pub brief_line: String,
+    /// Whether its meaning is close to the query's.
+    pub close: bool,
+    /// How many of the counted words match its title.
+    pub in_title: usize,
+    /// How many of the counted words match its title, brief, or summary;
+    /// none when only its meaning is close.
+    pub matched: usize,
+    /// The task.
+    pub task: TaskSummary,
+    /// How many words of the query counted: the ones the project's titles
+    /// do not all share.
+    pub words: usize,
+}
+
+/// A claim granted to a session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrantedClaim {
+    /// The secret the session proves the claim with. It is answered once.
+    pub claim_id: String,
+    /// The holder a takeover replaced.
+    pub replaced: Option<model::Holder>,
+    /// The task, now held.
+    pub task: TaskSummary,
+    /// The tasks it depends on that are not done, by number. They never
+    /// refuse the claim.
+    pub waits_on: Vec<TaskSummary>,
+}
+
+/// A task an agent finished, and what finishing it left.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FinishedWork {
+    /// For a checkpoint, the open tasks that depend on it, by number, at
+    /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
+    /// what they wait on after its finish; empty for any other task.
+    pub dependents: Vec<TaskSummary>,
+    /// For a checkpoint, the tasks it produced, the open ones first, at
+    /// most [`TASK_FOLLOW_UPS`](ag_sync_types::limit::TASK_FOLLOW_UPS);
+    /// empty for any other task.
+    pub produced: Vec<TaskSummary>,
+    /// The tasks that depend on it, of the first
+    /// [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), that no
+    /// session holds and that wait on nothing now, by number.
+    pub ready: Vec<TaskSummary>,
+    /// The tasks it depends on that were not done when it finished, by
+    /// number.
+    pub still_open: Vec<TaskSummary>,
+    /// The finished task.
+    pub task: model::Task,
+}
+
+/// What an agent asks to create.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskRequest {
+    /// What must be true for it to count as done.
+    pub acceptance_criteria: Vec<String>,
+    /// The brief.
+    pub brief: String,
+    /// Whether to claim the new task at once.
+    pub claim: bool,
+    /// The numbers of the tasks it depends on.
+    pub depends_on: Vec<u64>,
+    /// The number of the done or canceled task it follows up.
+    pub follows_up: Option<u64>,
+    /// Where the bug was found, for a bug.
+    pub found_in: Option<model::TaskLink>,
+    /// The input it needs from a person, which a task or a bug names.
+    pub human_input: Option<Forecast>,
+    /// Whether it is ordinary work or a bug.
+    pub kind: model::TaskKind,
+    /// Its links, in order.
+    pub links: Vec<model::TaskLink>,
+    /// The number of the open milestone to file it under.
+    pub milestone: u64,
+    /// The numbers of open tasks the caller judged to be other work.
+    pub not_duplicates: Vec<u64>,
+    /// The repository of the project's list its work is done in.
+    pub repository: Option<String>,
+    /// The label of the asking session.
+    pub session: Option<String>,
+    /// The title.
+    pub title: String,
+}
+
+/// A task of the plan an agent files with `create_tasks`: a request
+/// without a claim, whose milestone and session are the call's.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedRequest {
+    /// The positions, counted from 1, of the earlier tasks of the call it
+    /// depends on.
+    pub depends_on_new: Vec<u64>,
+    /// The request.
+    pub request: TaskRequest,
+}
+
+/// A task an agent created.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreatedTask {
+    /// The new claim's secret, when the agent claimed the task.
+    pub claim_id: Option<String>,
+    /// The tasks it depends on, by number, as they were when it was
+    /// created.
+    pub dependencies: Vec<TaskSummary>,
+    /// The open tasks whose meaning is close to its text, as
+    /// [`related::closest`] picks them; none when no model embedded it in
+    /// time.
+    pub related: Vec<Related>,
+    /// The created task.
+    pub task: TaskSummary,
+}
+
+/// Returns the request `create_tasks` would take for the task `task` of a
+/// proposal, filed under the milestone `milestone`.
+fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
+    PlannedRequest {
+        depends_on_new: task.depends_on_new.clone(),
+        request: TaskRequest {
+            acceptance_criteria: task.acceptance_criteria.clone(),
+            brief: task.brief.clone(),
+            claim: false,
+            depends_on: task.depends_on.clone(),
+            follows_up: None,
+            found_in: None,
+            human_input: task.human_input.clone(),
+            kind: task.kind,
+            links: task.links.clone(),
+            milestone,
+            not_duplicates: Vec::new(),
+            repository: task.repository.clone(),
+            session: None,
+            title: task.title.clone(),
+        },
+    }
+}
+
+/// A created task and the tasks the duplicate guard and the request already
+/// settled, which its related list leaves out.
+struct Settled<'entry> {
+    entry: &'entry TaskEntry,
+    excluded: BTreeSet<u64>,
+}
+
+/// The use cases of Sync over a store, a clock, and a random source.
+pub struct SyncService {
+    clock: Arc<dyn Clock>,
+    /// Wakes the embedder after a write that may change a task's text.
+    embedding_wake: Arc<Notify>,
+    entropy: Arc<dyn Entropy>,
+    /// Wakes the question notifier after a write; none until
+    /// [`Self::with_notice_wake`].
+    notice_wake: Option<Arc<Notify>>,
+    /// Wakes the planning worker after an idea is submitted; none until
+    /// [`Self::with_planner_wake`].
+    planner_wake: Option<Arc<Notify>>,
+    /// Embeds the query of a search; off until [`Self::with_queries`].
+    queries: Arc<Queries>,
+    stale_after_ms: u64,
+    store: Arc<dyn Store>,
+}
+
+impl SyncService {
+    /// Returns the service over `store`, reading the time from `clock` and
+    /// secrets from `entropy`; a claim quiet for longer than
+    /// `stale_after_ms` reads as stale. Every write that may change a task's
+    /// title, brief, or summary notifies `embedding_wake` once it succeeds.
+    pub fn new(
+        store: Arc<dyn Store>,
+        clock: Arc<dyn Clock>,
+        entropy: Arc<dyn Entropy>,
+        stale_after_ms: u64,
+        embedding_wake: Arc<Notify>,
+    ) -> Self {
+        Self {
+            clock,
+            embedding_wake,
+            entropy,
+            notice_wake: None,
+            planner_wake: None,
+            queries: Arc::new(Queries::off(QUERY_TIME_LIMIT)),
+            stale_after_ms,
+            store,
+        }
+    }
+
+    /// Returns the service waking the question notifier through
+    /// `notice_wake`, when there is one, after each write an API
+    /// or MCP endpoint makes.
+    #[must_use]
+    pub fn with_notice_wake(self, notice_wake: Option<Arc<Notify>>) -> Self {
+        Self {
+            notice_wake,
+            ..self
+        }
+    }
+
+    /// Returns the service waking the planning worker through
+    /// `planner_wake`, when there is one, after each idea it takes.
+    #[must_use]
+    pub fn with_planner_wake(self, planner_wake: Option<Arc<Notify>>) -> Self {
+        Self {
+            planner_wake,
+            ..self
+        }
+    }
+
+    /// Wakes the question notifier, when there is one.
+    pub fn wake_notices(&self) {
+        if let Some(wake) = &self.notice_wake {
+            wake.notify_one();
+        }
+    }
+
+    /// Returns the service with searches embedding their query through
+    /// `queries`.
+    #[must_use]
+    pub fn with_queries(self, queries: Arc<Queries>) -> Self {
+        Self { queries, ..self }
+    }
+
+    /// Returns the onboarding funnel of the projects created in the window
+    /// `query` names, whichever accounts own them: counts only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn onboarding_funnel(
+        &self,
+        query: Option<&str>,
+    ) -> Result<OnboardingFunnel, SyncError> {
+        let window = funnel::query(query)?;
+
+        self.store.onboarding_funnel(window).await
+    }
+
+    /// Returns every project the account `github_id` is a member of, whoever
+    /// owns it, with its task counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn list_projects(&self, github_id: u64) -> Result<ProjectList, SyncError> {
+        let projects = self
+            .store
+            .list_projects(github_id, self.staleness())
+            .await?;
+
+        Ok(ProjectList {
+            projects: projects
+                .into_iter()
+                .map(|listed| ProjectSummary {
+                    counts: counts_api(listed.counts),
+                    open_bugs: Some(listed.counts.open_bugs),
+                    open_milestones: Some(
+                        milestone::listed(listed.open_milestones, PROJECT_LIST_OPEN_MILESTONES)
+                            .into_iter()
+                            .map(|open| MilestoneTitle {
+                                number: open.number,
+                                title: open.title,
+                            })
+                            .collect(),
+                    ),
+                    owner_queue_count: Some(listed.counts.owner_queue),
+                    project: listed.project.to_api(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Creates the project `request` describes for the account `owner` and
+    /// seeds its onboarding milestone and tasks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_project(
+        &self,
+        owner: u64,
+        request: &CreateProject,
+    ) -> Result<model::Project, SyncError> {
+        let creator = Account::from_actor(&request.actor)?;
+        let staleness = self.staleness();
+        let project = Project::new(owner, request, staleness.now_ms)?;
+        let seed = onboarding::seed(&project, &creator, staleness)?;
+        let created = self.store.create_project(project, seed).await?.to_api();
+        self.embedding_wake.notify_one();
+
+        Ok(created)
+    }
+
+    /// Returns the board of the project `project` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn board(&self, project: &ProjectAccess) -> Result<Board, SyncError> {
+        let staleness = self.staleness();
+        let overview = self
+            .store
+            .overview(project, BOARD_CLOSED_TASKS, BOARD_EVENTS, staleness)
+            .await?;
+        let waits = milestone_waits(&overview.milestones);
+        let (in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) =
+            waiting_summaries(&overview.open, staleness, &overview.unmet)
+                .into_iter()
+                .map(|summary| with_milestone_waits(summary, &waits))
+                .partition(|summary| summary.state != TaskState::Unclaimed);
+        let queued = overview.open.iter().any(is_queued);
+        let order = if queued && has_waiting_tasks(&overview.unmet) {
+            self.ready_order(project, RoadmapLimits::ANSWER).await?
+        } else {
+            ReadyOrder::Number
+        };
+        let positions = effective_positions(&lane_milestones(&overview.milestones));
+        let queue = owner_queue(
+            &overview,
+            staleness,
+            queue_holds_up(&order, overview.open.len(), RoadmapLimits::ANSWER),
+            (&positions, &queue_runway(&overview, &positions)),
+            None,
+        );
+
+        Ok(Board {
+            closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
+            events: overview.events.iter().map(Event::to_api).collect(),
+            in_progress,
+            latest_seq: overview.latest_seq,
+            milestones: overview.milestones.iter().map(milestone_summary).collect(),
+            owner_queue_more: count(queue.left_out()),
+            owner_queue: queue.rows,
+            project: overview.project.to_api(),
+            unclaimed,
+        })
+    }
+
+    /// Returns the roadmap of the project `project` names, for
+    /// the scope and done work `query` names, by [`roadmap::build`] within the
+    /// answer's limits, with the time and the stale threshold it was read
+    /// at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn roadmap(
+        &self,
+        project: &ProjectAccess,
+        query: Option<&str>,
+    ) -> Result<Roadmap, SyncError> {
+        let asked = domain_roadmap::query(query)?;
+        let staleness = self.staleness();
+        let read = self
+            .store
+            .roadmap(
+                project,
+                asked.scope,
+                asked.done,
+                RoadmapLimits::ANSWER,
+                staleness,
+            )
+            .await?;
+
+        Ok(roadmap::build(
+            read,
+            asked.scope,
+            asked.done,
+            RoadmapLimits::ANSWER,
+            domain_roadmap::read_time(staleness),
+        ))
+    }
+
+    /// Returns the status of the project `project` names: its
+    /// counts, its milestones, its blocked, stale, and in-progress tasks, and
+    /// its latest done tasks, with the time and the stale threshold it was read
+    /// at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn status(&self, project: &ProjectAccess) -> Result<ProjectStatus, SyncError> {
+        let staleness = self.staleness();
+        let status = self
+            .store
+            .status(project, StatusLimits::ANSWER, staleness)
+            .await?;
+
+        Ok(ProjectStatus {
+            active: summaries(&status.active, staleness),
+            activity: Some(status.activity),
+            blocked: Some(summaries(&status.blocked, staleness)),
+            counts: counts_api(status.counts),
+            open_bugs: Some(status.counts.open_bugs),
+            forecast: Some(status.forecast),
+            finished: status.finished.iter().map(TaskEntry::to_finished).collect(),
+            milestones: status
+                .milestones
+                .iter()
+                .map(|entry| StatusMilestone {
+                    closed_at_ms: entry.milestone.closed_at_ms,
+                    counts: counts_api(entry.counts),
+                    goal_line: entry.milestone.goal_line(),
+                    number: entry.milestone.number,
+                    status: entry.milestone.status,
+                    title: ag_sync_types::text::line(&entry.milestone.title),
+                })
+                .collect(),
+            more_milestones: status.more_milestones,
+            project: status.project.to_api(),
+            read_at_ms: staleness.now_ms,
+            stale: summaries(&status.stale, staleness),
+            stale_after_ms: self.stale_after_ms,
+            timing: Some(status.timing),
+        })
+    }
+
+    /// Returns every milestone of the project `project` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn list_milestones(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<MilestoneList, SyncError> {
+        let milestones = self.store.milestones(project).await?;
+
+        Ok(MilestoneList {
+            milestones: milestones.iter().map(Milestone::to_api).collect(),
+        })
+    }
+
+    /// Creates the milestone `request` describes in the project `project`
+    /// names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        request: &CreateMilestone,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let creator = Account::from_actor(&request.actor)?;
+        let created = self
+            .create_milestone(
+                project,
+                &creator,
+                (&request.title, &request.goal, &request.acceptance_criteria),
+                &request.depends_on,
+                (request.before, request.after),
+            )
+            .await?;
+
+        self.milestone_detail(project, created.number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Returns milestone `number` of the project `project`
+    /// names with every task and event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneDetail, SyncError> {
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Changes what `request` names of milestone `number` of the project
+    /// `project` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn edit_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &EditMilestone,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.edit_milestone(
+            project,
+            &actor,
+            number,
+            (
+                request.title.as_deref(),
+                request.goal.as_deref(),
+                request.acceptance_criteria.as_deref(),
+            ),
+        )
+        .await?;
+
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Moves open milestone `number` of `project` according to `request`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn move_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &MoveMilestone,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.move_milestone(
+            project,
+            &actor,
+            number,
+            (request.before, request.after),
+            request.session.as_deref(),
+        )
+        .await?;
+
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Changes what milestone `number` of the project `project`
+    /// names depends on, as `request` names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_milestone_dependencies_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ChangeMilestoneDependencies,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let session =
+            text::optional_line("session", request.session.as_deref(), SESSION_MAX_CHARS)?;
+        let change = DependencyChange {
+            add: request.add.clone(),
+            remove: request.remove.clone(),
+        };
+        self.store
+            .change_milestone_dependencies(
+                project,
+                number,
+                change,
+                &actor,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Closes milestone `number` of the project `project`
+    /// names as `request.status`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn close_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &CloseMilestone,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.close_milestone(
+            project,
+            &actor,
+            number,
+            request.status,
+            request.criteria_met.as_deref(),
+        )
+        .await?;
+
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Opens milestone `number` of the project `project` names
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn reopen_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &TaskAction,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.reopen_milestone(project, &actor, number).await?;
+
+        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+            .await
+    }
+
+    /// Files task `number` of the project `project` names under
+    /// `request.milestone`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_milestone_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &SetTaskMilestone,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.store
+            .set_task_milestone(
+                project,
+                number,
+                request.milestone,
+                &actor,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Changes what task `number` of the project `project`
+    /// names depends on, as `request` names, with or without a claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_task_dependencies_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ChangeTaskDependencies,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let session =
+            text::optional_line("session", request.session.as_deref(), SESSION_MAX_CHARS)?;
+        let change = DependencyChange {
+            add: request.add.clone(),
+            remove: request.remove.clone(),
+        };
+        self.store
+            .change_task_dependencies(
+                project,
+                number,
+                change,
+                &actor,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Changes the links of task `number` of the project `project`
+    /// names, as `request` names, with or without a claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_task_links_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ChangeTaskLinks,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let change = LinkChange {
+            add: request.add.clone(),
+            remove: request.remove.clone(),
+        };
+
+        self.change_task_links(project, &actor, number, change, request.session.as_deref())
+            .await
+    }
+
+    /// Corrects the kind of task `number` of the project `project`
+    /// names, as `request` names, with or without a claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_task_kind_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ChangeTaskKind,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.change_task_kind(
+            project,
+            &actor,
+            number,
+            (request.kind, request.found_in.as_ref()),
+            request.session.as_deref(),
+        )
+        .await
+    }
+
+    /// Corrects the title, brief, acceptance criteria, or human-input
+    /// forecast of task `number` of `project` to those given, as `actor`,
+    /// whose session is labeled `session`, with or without a claim, and
+    /// returns the task with every event. It is an agent's correction, which
+    /// never changes or clears a `required` forecast.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn edit_task(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        (title, brief, criteria): (Option<&str>, Option<&str>, Option<&[String]>),
+        human_input: Option<Forecast>,
+        session: Option<&str>,
+    ) -> Result<TaskDetail, SyncError> {
+        let request = EditRequest::new(title, brief, criteria, human_input)
+            .map_err(Refusal::Invalid)?
+            .keeping_required();
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        self.store
+            .edit_task(
+                project,
+                number,
+                request,
+                actor,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+        self.embedding_wake.notify_one();
+
+        self.detail(project, number, None).await
+    }
+
+    /// Corrects the kind of task `number` of `project` to `kind`, found
+    /// where it says, as `actor`, whose session is labeled `session`, with
+    /// or without a claim, and returns the task with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_task_kind(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        (kind, found_in): (model::TaskKind, Option<&model::TaskLink>),
+        session: Option<&str>,
+    ) -> Result<TaskDetail, SyncError> {
+        let change = task::check_kind(kind, found_in)?;
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        self.store
+            .change_task_kind(project, number, change, actor, session, self.clock.now_ms())
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Makes task `number` of the project `project` names name the
+    /// repository `request` names, with or without a claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_repository_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &SetTaskRepository,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.set_task_repository(
+            project,
+            &actor,
+            number,
+            (&request.repository, request.session.as_deref()),
+        )
+        .await
+    }
+
+    /// Makes task `number` of `project`, in any state, name the repository
+    /// of the project's list `repository` names, as `actor`, whose session
+    /// is labeled `session`, with or without a claim, and returns the task
+    /// with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_repository(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        (repository, session): (&str, Option<&str>),
+    ) -> Result<TaskDetail, SyncError> {
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        self.store
+            .set_task_repository(
+                project,
+                number,
+                repository,
+                actor,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Changes the repositories of the project `project` names as
+    /// `request` names, for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_repositories_for(
+        &self,
+        project: &ProjectAccess,
+        request: &ChangeProjectRepositories,
+    ) -> Result<model::Project, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.change_repositories(
+            project,
+            &actor,
+            (&request.add, &request.remove),
+            request.session.as_deref(),
+        )
+        .await
+    }
+
+    /// Changes the repositories of `project` by `add` and `remove` as
+    /// `actor`, its owner, whose session is labeled `session`, and returns
+    /// the project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_repositories(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        (add, remove): (&[String], &[String]),
+        session: Option<&str>,
+    ) -> Result<model::Project, SyncError> {
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        let changed = self
+            .store
+            .change_repositories(project, (add, remove), actor, session, self.clock.now_ms())
+            .await?;
+
+        Ok(changed.to_api())
+    }
+
+    /// Returns the standing decisions of the project `project` names,
+    /// ordered by topic.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn decisions(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<body::StandingDecisions, SyncError> {
+        Ok(body::StandingDecisions {
+            decisions: self.store.decisions(project).await?,
+        })
+    }
+
+    /// Sets the standing decision of the topic `topic` names, for the
+    /// project `project` names, as `request` asks, for its owner, and
+    /// returns the decision the project keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_decision(
+        &self,
+        project: &ProjectAccess,
+        topic: &str,
+        request: &body::SetStandingDecision,
+    ) -> Result<model::StandingDecision, SyncError> {
+        let topic = decision::topic(topic)?;
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.store
+            .set_decision(project, (topic, &request.text), &actor, self.clock.now_ms())
+            .await
+    }
+
+    /// Revokes the standing decision of the topic `topic` names, for the
+    /// project `project` names, as `request` asks, for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn revoke_decision(
+        &self,
+        project: &ProjectAccess,
+        topic: &str,
+        request: &TaskAction,
+    ) -> Result<(), SyncError> {
+        let topic = decision::topic(topic)?;
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.store
+            .revoke_decision(project, topic, &actor, self.clock.now_ms())
+            .await
+    }
+
+    /// Blocks or unblocks task `number` of the project `project`
+    /// names, as `request` names, with or without a claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_blocked_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &SetTaskBlocked,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let (detail, _) = self
+            .set_task_blocked(
+                project,
+                &actor,
+                number,
+                (request.reason.as_deref(), request.note.as_deref()),
+                request.session.as_deref(),
+            )
+            .await?;
+
+        Ok(detail)
+    }
+
+    /// Records the input of `request`'s person for task `number` of the
+    /// project `project` names, which the task page sends, and returns the
+    /// task with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn record_human_input_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &RecordHumanInput,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.record_input(project, number, &request.text, &actor)
+            .await
+    }
+
+    /// Records `text`, which `actor` gives as the answer to task `number`'s
+    /// forecast, for the project `project` names, as the page's route and
+    /// the MCP tool `record_input` do, and returns the task with every
+    /// event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn record_input(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        text: &str,
+        actor: &Account,
+    ) -> Result<TaskDetail, SyncError> {
+        self.store
+            .record_human_input(project, number, text, actor, self.clock.now_ms())
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Takes the idea `text` for the project `project` names as `submitter`,
+    /// as the MCP tool `submit_idea` does, and returns it `submitted`. It
+    /// calls no model; it wakes the planning worker, which does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn submit_idea(
+        &self,
+        project: &ProjectAccess,
+        text: &str,
+        submitter: &Account,
+    ) -> Result<Idea, SyncError> {
+        let id = IdeaId::issue(self.entropy.as_ref())?;
+        let taken = self
+            .store
+            .submit_idea(project, &id, text, submitter, self.clock.now_ms())
+            .await?;
+        if let Some(wake) = &self.planner_wake {
+            wake.notify_one();
+        }
+
+        Ok(taken)
+    }
+
+    /// Returns the idea `id` of the project `project` names, as the MCP tool
+    /// `get_idea` does; an `id` of no idea's shape names none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn idea(&self, project: &ProjectAccess, id: &str) -> Result<Idea, SyncError> {
+        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
+
+        self.store.idea(project, &id).await
+    }
+
+    /// Takes the idea `request` carries for the project `project` names, as
+    /// the route `POST /projects/{key}/ideas` does, and returns its
+    /// identifier. It calls no model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn submit_idea_for(
+        &self,
+        project: &ProjectAccess,
+        request: &body::SubmitIdea,
+    ) -> Result<body::IdeaTaken, SyncError> {
+        let submitter = Account::from_actor(&request.actor)?;
+        let idea = self.submit_idea(project, &request.text, &submitter).await?;
+
+        Ok(body::IdeaTaken { id: idea.id })
+    }
+
+    /// Returns the latest ideas of the project `project` names, at most
+    /// [`IDEAS_LISTED_MAX`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn ideas(&self, project: &ProjectAccess) -> Result<body::Ideas, SyncError> {
+        Ok(body::Ideas {
+            ideas: self.store.ideas(project, IDEAS_LISTED_MAX).await?,
+        })
+    }
+
+    /// Applies the proposal of the idea `id` of the project `project` names
+    /// for its owner, as the route `POST /projects/{key}/ideas/{id}/accept`
+    /// does, and returns the accepted idea, the milestone, and the tasks it
+    /// created. The proposal is `request`'s edited one when it carries one,
+    /// the stored one otherwise; either is checked by
+    /// [`ag_sync_types::proposal::Proposal::check`] against the project as it
+    /// is now, and then created by the same functions `create_milestone` and
+    /// `create_tasks` use, in one store transaction.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
+    /// project's owner, [`Refusal::IdeaNotFound`],
+    /// [`Refusal::IdeaNotProposed`], [`Refusal::Invalid`] with the first rule
+    /// the proposal breaks, and every refusal of the creations, such as the
+    /// duplicate guard's.
+    pub async fn accept_idea_for(
+        &self,
+        project: &ProjectAccess,
+        id: &str,
+        request: &body::AcceptIdea,
+    ) -> Result<body::IdeaAccepted, SyncError> {
+        Self::require_owner(project)?;
+        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
+        let owner = Account::from_actor(&request.actor)?;
+        let stored = self.store.idea(project, &id).await?;
+        if stored.state != IdeaState::Proposed {
+            return Err(Refusal::IdeaNotProposed.into());
+        }
+        let proposal = request
+            .proposal
+            .clone()
+            .or(stored.proposal)
+            .ok_or(Refusal::IdeaNotProposed)?;
+        let snapshot = self.store.proposal_snapshot(project).await?;
+        proposal.check(&snapshot).map_err(Refusal::invalid)?;
+        let (filing, number) = match &proposal.milestone {
+            ProposedMilestone::Existing(number) => (Filing::Existing(*number), *number),
+            ProposedMilestone::New(new) => (
+                Filing::New(self.new_milestone(
+                    &owner,
+                    (&new.title, &new.goal, &new.acceptance_criteria),
+                    &new.depends_on,
+                    (None, None),
+                )?),
+                snapshot.next_milestone,
+            ),
+        };
+        let requests: Vec<PlannedRequest> = proposal
+            .tasks
+            .iter()
+            .map(|task| planned_request(task, number))
+            .collect();
+        let acceptance = Acceptance {
+            milestone: filing,
+            tasks: Self::plan_tasks(&owner, &requests, self.staleness())?,
+            proposal,
+        };
+        let accepted = self
+            .store
+            .accept_idea(project, &id, acceptance, &owner, self.clock.now_ms())
+            .await?;
+        self.embedding_wake.notify_one();
+
+        Ok(body::IdeaAccepted {
+            idea: accepted.idea,
+            milestone: accepted.milestone,
+            tasks: accepted
+                .tasks
+                .iter()
+                .map(|entry| entry.task.number)
+                .collect(),
+        })
+    }
+
+    /// Turns the proposal of the idea `id` of the project `project` names
+    /// down for its owner, as the route `POST
+    /// /projects/{key}/ideas/{id}/reject` does, and returns the rejected idea.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
+    /// project's owner, [`Refusal::IdeaNotFound`],
+    /// [`Refusal::IdeaNotProposed`], and [`Refusal::Invalid`] naming `reason`.
+    pub async fn reject_idea_for(
+        &self,
+        project: &ProjectAccess,
+        id: &str,
+        request: &body::RejectIdea,
+    ) -> Result<Idea, SyncError> {
+        Self::require_owner(project)?;
+        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
+        let owner = Account::from_actor(&request.actor)?;
+
+        self.store
+            .reject_idea(project, &id, &request.reason, &owner, self.clock.now_ms())
+            .await
+    }
+
+    /// Refuses a member that is not the owner of the project `project`
+    /// names, before anything else about a decision is read.
+    fn require_owner(project: &ProjectAccess) -> Result<(), Refusal> {
+        if project.project.owner == project.member {
+            Ok(())
+        } else {
+            Err(Refusal::NotOwner)
+        }
+    }
+
+    /// Blocks task `number` of `project` for `reason`, or unblocks it with
+    /// `note` when there is no reason, as `actor`, whose session is labeled
+    /// `session`, with or without a claim. It returns the task with every
+    /// event, its block as the write left it, and whether the request changed
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_blocked(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        (reason, note): (Option<&str>, Option<&str>),
+        session: Option<&str>,
+    ) -> Result<(TaskDetail, bool), SyncError> {
+        let request = task::block_request(reason, note)?;
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        let (written, changed) = self
+            .store
+            .set_task_blocked(
+                project,
+                number,
+                request,
+                actor,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+        let mut detail = self.detail(project, number, None).await?;
+        // The answer is the write's: a change made since, such as an unblock
+        // or a close, does not turn "blocked" into a reason that is gone.
+        detail.task.blocked = written.task.blocked.as_ref().map(task::clean_blocked);
+
+        Ok((detail, changed))
+    }
+
+    /// Changes the links of task `number` of `project` as `actor`, whose
+    /// session is labeled `session`, with or without a claim, and returns
+    /// the task with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn change_task_links(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        change: LinkChange,
+        session: Option<&str>,
+    ) -> Result<TaskDetail, SyncError> {
+        let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+        self.store
+            .change_task_links(project, number, change, actor, session, self.clock.now_ms())
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Creates an unclaimed task in the project `project`
+    /// names for an administrator, without the duplicate guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_task_as_administrator(
+        &self,
+        project: &ProjectAccess,
+        request: &CreateTask,
+    ) -> Result<TaskDetail, SyncError> {
+        let creator = Account::from_actor(&request.actor)?;
+        let draft = Draft::new(&request.title, &request.brief, request.milestone)?
+            .with_criteria(&request.acceptance_criteria)?
+            .with_human_input(request.human_input.as_ref())?;
+        let task = NewTask {
+            claim: None,
+            creator,
+            depends_on: request.depends_on.clone(),
+            draft,
+            follows_up: request.follows_up,
+            guard: None,
+            kind: task::check_kind(request.kind, request.found_in.as_ref())?,
+            links: link::new_links(&request.links)?,
+            repository: request.repository.clone(),
+            session: claim::session_label(request.session.as_deref())?,
+            staleness: self.staleness(),
+        };
+        let entry = self.store.create_task(project, task).await?;
+        self.embedding_wake.notify_one();
+
+        self.detail(project, entry.task.number, None).await
+    }
+
+    /// Returns task `number` of the project `project` names
+    /// with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn task_detail(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<TaskDetail, SyncError> {
+        self.detail(project, number, None).await
+    }
+
+    /// Cancels task `number` of the project `project` names for `request`'s
+    /// reason, for an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn cancel_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &CancelTask,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.cancel_open_task(project, &actor, number, (&request.reason, None))
+            .await
+    }
+
+    /// Cancels open task `number` of `project` as `actor` for `reason`, whose
+    /// session is labeled `session`, with or without a claim, and returns the
+    /// task with every event.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn cancel_open_task(
+        &self,
+        project: &ProjectAccess,
+        actor: &Account,
+        number: u64,
+        (reason, session): (&str, Option<&str>),
+    ) -> Result<TaskDetail, SyncError> {
+        let cancellation = Cancellation::new(reason, session)?;
+        self.store
+            .cancel_task(project, number, &cancellation, actor, self.clock.now_ms())
+            .await?;
+        self.embedding_wake.notify_one();
+
+        self.detail(project, number, None).await
+    }
+
+    /// Ends the live claim of task `number` of the project `project`
+    /// names for an administrator, whoever holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn release_task_as_administrator(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &TaskAction,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.store
+            .release_task(
+                project,
+                number,
+                Releaser::Administrator,
+                &actor,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Starts the work `request` describes in the project `project` names, and
+    /// answers the new claim's `claim_id` once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn start_work(
+        &self,
+        project: &ProjectAccess,
+        request: &StartWork,
+    ) -> Result<StartedWork, SyncError> {
+        let staleness = self.staleness();
+        let claim_id = secret::claim_id(self.entropy.as_ref())?;
+        let work = Work::new(request, SecretHash::of(&claim_id), staleness)?;
+        let started = match self.store.start_work(project, work).await {
+            Ok(started) => started,
+            Err(error) => return Err(self.with_gated_work(project, error).await),
+        };
+        self.embedding_wake.notify_one();
+        let number = started.entry.task.number;
+        let full_task = started.entry.to_api(staleness);
+        let dependencies = started
+            .dependencies
+            .iter()
+            .map(|dependency| {
+                let dependency_task = dependency.to_api(staleness);
+                TaskContextDependency {
+                    number: dependency_task.number,
+                    state: dependency_task.state,
+                    title: dependency_task.title,
+                }
+            })
+            .collect();
+        let task_context = Some(TaskContext {
+            acceptance_criteria: full_task.acceptance_criteria,
+            brief: full_task.brief,
+            depends_on: dependencies,
+            human_input_recorded: full_task.human_input_recorded,
+            links: started.links.iter().map(clean_link).collect(),
+        });
+
+        Ok(StartedWork {
+            claim_id,
+            created: started.created,
+            in_progress: work::others_in_progress(&started.open, number, staleness)
+                .into_iter()
+                .map(|summary| {
+                    let unmet = started.unmet.get(&summary.number);
+                    task::waiting(summary, unmet)
+                })
+                .collect(),
+            milestone: started.milestone.to_api(),
+            project: started.project.to_api(),
+            task: started.entry.to_waiting_summary(staleness, &started.unmet),
+            task_context,
+        })
+    }
+
+    /// Records activity on the claim of task `number` of the project `project`
+    /// names that `request.claim_id` proves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn report_activity(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ReportActivity,
+    ) -> Result<(), SyncError> {
+        self.store
+            .report_activity(
+                project,
+                number,
+                claim_proof(&request.claim_id),
+                self.clock.now_ms(),
+            )
+            .await
+    }
+
+    /// Finishes task `number` of the project `project` names
+    /// for the holder of the claim `request.claim_id` proves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn finish_claimed_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &FinishTask,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        if let Err(error) = self
+            .finish_task(
+                project,
+                &actor,
+                number,
+                &request.claim_id,
+                (&request.summary, request.result_url.as_deref(), false),
+                request.criteria_met.as_deref(),
+            )
+            .await
+        {
+            return Err(self.with_gated_work(project, error).await);
+        }
+
+        self.detail(project, number, None).await
+    }
+
+    /// Ends the claim of task `number` of the project `project`
+    /// names that `request.claim_id` proves, leaving the task unclaimed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn release_claim(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &ReleaseClaim,
+    ) -> Result<TaskDetail, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.release_task(project, &actor, number, &request.claim_id, None)
+            .await?;
+
+        self.detail(project, number, None).await
+    }
+
+    /// Returns the members of the project `project` names and, for its
+    /// owner, its pending invitations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn members(&self, project: &ProjectAccess) -> Result<ProjectMembers, SyncError> {
+        Ok(self
+            .store
+            .members(project, self.clock.now_ms())
+            .await?
+            .to_api())
+    }
+
+    /// Invites the account `request` names to the project `project` names,
+    /// for its owner, the asking account.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn invite(
+        &self,
+        project: &ProjectAccess,
+        request: &InviteMember,
+    ) -> Result<ProjectInvitation, SyncError> {
+        member::check_invitee(request.github_id)?;
+        let id = InvitationId::issue(self.entropy.as_ref())?;
+        let invitation =
+            Invitation::new(id, request.github_id, project.member, self.clock.now_ms());
+
+        Ok(self.store.invite(project, invitation).await?.to_api())
+    }
+
+    /// Revokes the pending invitation `id` of the project `project` names,
+    /// for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn revoke_invitation(
+        &self,
+        project: &ProjectAccess,
+        id: &str,
+    ) -> Result<(), SyncError> {
+        let id = invitation_id(id)?;
+
+        self.store
+            .revoke_invitation(project, &id, self.clock.now_ms())
+            .await
+    }
+
+    /// Removes the member `member`, a GitHub identifier, from the project
+    /// `project` names, for its owner, as `request.actor`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `MemberNotFound` for a `member` that is not a GitHub
+    /// identifier, and as [`Store::remove_member`] does.
+    pub async fn remove_member(
+        &self,
+        project: &ProjectAccess,
+        member: &str,
+        request: &TaskAction,
+    ) -> Result<(), SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let departing = member_id(member)?;
+        self.store
+            .remove_member(project, departing, &actor, self.clock.now_ms())
+            .await?;
+        tracing::info!(member = project.member, departing, "Sync member removed");
+
+        Ok(())
+    }
+
+    /// Makes the asking account leave the project `project` names, as
+    /// `request.actor`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses as [`Store::remove_member`] does.
+    pub async fn leave_project(
+        &self,
+        project: &ProjectAccess,
+        request: &TaskAction,
+    ) -> Result<(), SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        self.store
+            .remove_member(project, project.member, &actor, self.clock.now_ms())
+            .await?;
+        tracing::info!(member = project.member, "Sync member left");
+
+        Ok(())
+    }
+
+    /// Hands ownership of the project `project` names to its member
+    /// `member`, a GitHub identifier, for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `MemberNotFound` for a `member` that is not a GitHub
+    /// identifier, and as [`Store::transfer_ownership`] does.
+    pub async fn transfer_ownership(
+        &self,
+        project: &ProjectAccess,
+        member: &str,
+    ) -> Result<(), SyncError> {
+        let heir = member_id(member)?;
+        self.store.transfer_ownership(project, heir).await?;
+        tracing::info!(member = project.member, heir, "Sync ownership handed on");
+
+        Ok(())
+    }
+
+    /// Returns the pending invitations of the account `github_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn invitations(&self, github_id: u64) -> Result<InvitationList, SyncError> {
+        let received = self
+            .store
+            .invitations(github_id, self.clock.now_ms())
+            .await?;
+
+        Ok(InvitationList {
+            invitations: received.iter().map(member::Received::to_api).collect(),
+        })
+    }
+
+    /// Accepts the pending invitation `id` of the account `github_id`, and
+    /// returns the project it joined.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn accept_invitation(
+        &self,
+        github_id: u64,
+        id: &str,
+    ) -> Result<model::Project, SyncError> {
+        let id = invitation_id(id)?;
+        let project = self
+            .store
+            .accept_invitation(github_id, &id, self.clock.now_ms())
+            .await?;
+
+        Ok(project.to_api())
+    }
+
+    /// Declines the pending invitation `id` of the account `github_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn decline_invitation(&self, github_id: u64, id: &str) -> Result<(), SyncError> {
+        let id = invitation_id(id)?;
+
+        self.store
+            .decline_invitation(github_id, &id, self.clock.now_ms())
+            .await
+    }
+
+    /// Returns the live tokens of the account `github_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn list_tokens(&self, github_id: u64) -> Result<TokenList, SyncError> {
+        let tokens = self.store.list_tokens(github_id).await?;
+
+        Ok(TokenList {
+            tokens: tokens.iter().map(Token::to_api).collect(),
+        })
+    }
+
+    /// Creates a token for the account `github_id` and answers it once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_token(
+        &self,
+        github_id: u64,
+        request: &CreateToken,
+    ) -> Result<CreatedToken, SyncError> {
+        let account = Account::new(github_id, &request.github_login, "github_login")?;
+        let id = secret::token_id(self.entropy.as_ref())?;
+        let token = Token::new(account, id, &request.name, self.clock.now_ms())?;
+        let (stored, secret) = self.store_issued_token(token).await?;
+
+        Ok(CreatedToken {
+            summary: stored.to_api(),
+            token: secret,
+        })
+    }
+
+    /// Mints an ephemeral, project-scoped MCP token for `project`, expiring
+    /// in one hour and omitted from personal token listings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_mcp_token(
+        &self,
+        project: &ProjectAccess,
+        request: &CreateMcpToken,
+    ) -> Result<CreatedMcpToken, SyncError> {
+        let account = Account::new(project.member, &request.github_login, "github_login")?;
+        let id = secret::token_id(self.entropy.as_ref())?;
+        let token = Token::ephemeral(
+            account,
+            id,
+            project.project.key.clone(),
+            self.clock.now_ms(),
+        );
+        let (stored, secret) = self.store_issued_token(token).await?;
+
+        Ok(CreatedMcpToken {
+            expires_at_ms: stored.expires_at_ms.unwrap_or_default(),
+            token: secret,
+        })
+    }
+
+    /// Generates a secret for `token`, hashes it, and persists the record.
+    async fn store_issued_token(&self, token: Token) -> Result<(Token, String), SyncError> {
+        let secret = secret::token(self.entropy.as_ref())?;
+        let stored = self
+            .store
+            .create_token(NewToken {
+                hash: SecretHash::of(&secret),
+                token,
+            })
+            .await?;
+
+        Ok((stored, secret))
+    }
+
+    /// Revokes the token `token_id` of the account `github_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn revoke_token(&self, github_id: u64, token_id: &str) -> Result<(), SyncError> {
+        self.store.revoke_token(github_id, token_id).await
+    }
+
+    /// Revokes every token of the account `github_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn revoke_all_tokens(&self, github_id: u64) -> Result<(), SyncError> {
+        self.store.revoke_all_tokens(github_id).await
+    }
+
+    /// Returns the account and optional project scope of the live token
+    /// `token`, recording its use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn authenticate(&self, token: &str) -> Result<Option<AuthenticatedToken>, SyncError> {
+        if !secret::is_token_shaped(token) {
+            return Ok(None);
+        }
+
+        self.store
+            .authenticate(SecretHash::of(token), self.clock.now_ms())
+            .await
+    }
+
+    /// Returns the account a signed access token acts for while it lives,
+    /// as `tokens` verifies it at the service's time, or `None` for any
+    /// token that is not one. It names no project, and the store is not
+    /// asked.
+    pub fn authenticate_access_token(
+        &self,
+        tokens: &dyn AccessTokens,
+        token: &str,
+    ) -> Option<AuthenticatedToken> {
+        let identity = tokens.verify(token, self.clock.now_ms() / 1_000)?;
+        let account = Account::new(identity.github_id, &identity.login, "token").ok()?;
+
+        Some(AuthenticatedToken {
+            account,
+            project_key: None,
+        })
+    }
+
+    /// Returns the one project with `key` when the account `member` is one
+    /// of its members, owned or joined, as that account asks for it: the
+    /// one way a surface turns a key into the project every later call
+    /// names, and checks the membership of again.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` when `key` is not a valid key, names
+    /// no project, or names one the account is not a member of: one answer
+    /// for all three.
+    pub async fn project_access(&self, member: u64, key: &str) -> Result<ProjectAccess, SyncError> {
+        let key = ProjectKey::parse(key).map_err(|_| Refusal::ProjectNotFound)?;
+        let project = self
+            .store
+            .find_project(member, &key)
+            .await?
+            .ok_or(Refusal::ProjectNotFound)?;
+
+        Ok(ProjectAccess {
+            member,
+            project: project.id,
+        })
+    }
+
+    /// Returns every project the account `member` is a member of, owned or
+    /// joined, by key: what a call on the address that names no project
+    /// chooses among.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn member_projects(&self, member: u64) -> Result<Vec<Project>, SyncError> {
+        self.store.member_projects(member).await
+    }
+
+    /// Returns the keys of every project the account `member` is a member
+    /// of, owned or joined, in order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn project_keys(&self, member: u64) -> Result<Vec<String>, SyncError> {
+        let projects = self.member_projects(member).await?;
+
+        Ok(projects
+            .into_iter()
+            .map(|project| project.id.key.as_str().to_owned())
+            .collect())
+    }
+
+    /// Returns the project's context for an agent about to start work, whose
+    /// owner queue lists the tasks that the account `login` created first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn context(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+    ) -> Result<Context, SyncError> {
+        self.context_within(project, login, RoadmapLimits::ANSWER)
+            .await
+    }
+
+    /// Returns the project's context for the account `login`, ordering what
+    /// is ready to take by what a roadmap within `limits` derives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn context_within(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        limits: RoadmapLimits,
+    ) -> Result<Context, SyncError> {
+        let staleness = self.staleness();
+        let overview = self
+            .store
+            .overview(project, CONTEXT_CLOSED_TASKS, 0, staleness)
+            .await?;
+        let waits = milestone_waits(&overview.milestones);
+        let (mut blocked, open): (Vec<TaskSummary>, Vec<TaskSummary>) =
+            waiting_summaries(&overview.open, staleness, &overview.unmet)
+                .into_iter()
+                .map(|summary| with_milestone_waits(summary, &waits))
+                .partition(is_blocked);
+        let (mut in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = open
+            .into_iter()
+            .partition(|summary| summary.state != TaskState::Unclaimed);
+        let (ready, mut waiting): (Vec<TaskSummary>, Vec<TaskSummary>) =
+            unclaimed.into_iter().partition(waits_on_nothing);
+        let (mut ready_to_plan, mut unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = ready
+            .into_iter()
+            .partition(|summary| summary.kind == model::TaskKind::Checkpoint);
+        let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
+        let more_past_horizon = past_horizon.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        let more_ready_to_plan = ready_to_plan.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        past_horizon.truncate(CONTEXT_GROUP_ROWS);
+        ready_to_plan.truncate(CONTEXT_GROUP_ROWS);
+        let order = if has_waiting_tasks(&overview.unmet) {
+            self.ready_order(project, limits).await?
+        } else {
+            ReadyOrder::Number
+        };
+        let lanes = lane_milestones(&overview.milestones);
+        let positions = effective_positions(&lanes);
+        sort_ready(&mut unclaimed, &order, &positions);
+        let runway = queue_runway(&overview, &positions);
+        let queue = owner_queue(
+            &overview,
+            staleness,
+            queue_holds_up(&order, overview.open.len(), limits),
+            (&positions, &runway),
+            Some(login),
+        );
+        let runway_what = soonest_question(&overview, &runway);
+        let more_blocked = blocked.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        let more_in_progress = in_progress.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        let more_unclaimed = unclaimed.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        let more_waiting = waiting.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        blocked.truncate(CONTEXT_GROUP_ROWS);
+        in_progress.truncate(CONTEXT_GROUP_ROWS);
+        unclaimed.truncate(CONTEXT_GROUP_ROWS);
+        waiting.truncate(CONTEXT_GROUP_ROWS);
+        let (milestones, more_milestones) = context_milestones(&overview, &lanes);
+        let queue_creators = queue_creators(&overview, &queue.rows);
+        let decisions = self.store.decisions(project).await?;
+        let open_bugs = overview
+            .open
+            .iter()
+            .filter(|entry| entry.task.kind == model::TaskKind::Bug)
+            .count();
+
+        Ok(Context {
+            board: Board {
+                closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
+                events: Vec::new(),
+                in_progress,
+                latest_seq: overview.latest_seq,
+                milestones,
+                owner_queue_more: count(queue.left_out()),
+                owner_queue: queue.rows,
+                project: overview.project.to_api(),
+                unclaimed,
+            },
+            blocked,
+            decisions,
+            milestone_statuses: overview
+                .milestones
+                .iter()
+                .map(|entry| (entry.milestone.number, entry.milestone.status))
+                .collect(),
+            more_blocked,
+            more_in_progress,
+            more_milestones,
+            needed_by: needed_by(&overview.milestones),
+            more_past_horizon,
+            more_ready_to_plan,
+            more_unclaimed,
+            more_waiting,
+            open_bugs,
+            past_horizon,
+            read_at_ms: staleness.now_ms,
+            queue_creators,
+            queue_more_others: queue.left_out_others,
+            queue_more_own: queue.left_out_own,
+            ready_to_plan,
+            ready: order,
+            runway,
+            runway_what,
+            waiting,
+        })
+    }
+
+    /// Returns how the tasks ready to take of `project` are ordered, by a
+    /// second read, a roadmap of the whole project within `limits`: by the
+    /// longest chain and what waits on each task. A caller whose own read
+    /// shows no task waiting on another skips it.
+    async fn ready_order(
+        &self,
+        project: &ProjectAccess,
+        limits: RoadmapLimits,
+    ) -> Result<ReadyOrder, SyncError> {
+        let roadmap = self
+            .whole_roadmap(project, RoadmapScope::All, limits)
+            .await?;
+        if roadmap.overflow {
+            return Ok(ReadyOrder::TooMany);
+        }
+        let chain = roadmap.chain.first().filter(|_| roadmap.chain_length > 1);
+
+        Ok(chain.map_or(ReadyOrder::Number, |step| ReadyOrder::Chain {
+            at_least: roadmap.chain_passes_checkpoint,
+            holds_up: roadmap
+                .tasks
+                .iter()
+                .filter(|task| task.holds_up > 0)
+                .map(|task| (task.number, task.holds_up))
+                .collect(),
+            length: roadmap.chain_length,
+            start: step.number,
+        }))
+    }
+
+    /// Returns the roadmap of `scope` over every open task of `project` that
+    /// `limits` lets a roadmap read, folding done work away.
+    async fn whole_roadmap(
+        &self,
+        project: &ProjectAccess,
+        scope: RoadmapScope,
+        limits: RoadmapLimits,
+    ) -> Result<Roadmap, SyncError> {
+        let staleness = self.staleness();
+        let limits = RoadmapLimits {
+            tasks: limits.open_tasks,
+            ..limits
+        };
+        let read = self
+            .store
+            .roadmap(project, scope, Some(DoneWork::Fold), limits, staleness)
+            .await?;
+
+        Ok(roadmap::build(
+            read,
+            scope,
+            Some(DoneWork::Fold),
+            limits,
+            domain_roadmap::read_time(staleness),
+        ))
+    }
+
+    /// Returns milestone `number` as an agent reads it: its open and closed
+    /// tasks, at most [`MILESTONE_GROUP_ROWS`] of each, and its latest
+    /// [`TASK_EVENTS`] events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn read_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneRead, SyncError> {
+        let read_at_ms = self.clock.now_ms();
+        let limits = MilestoneLimits {
+            events: TASK_EVENTS,
+            tasks: 2 * MILESTONE_GROUP_ROWS,
+        };
+        let mut detail = self.milestone_detail(project, number, limits).await?;
+        let (mut open, mut closed): (Vec<TaskSummary>, Vec<TaskSummary>) =
+            std::mem::take(&mut detail.tasks)
+                .into_iter()
+                .partition(|task| !matches!(task.state, TaskState::Done | TaskState::Canceled));
+        open.truncate(MILESTONE_GROUP_ROWS);
+        closed.truncate(MILESTONE_GROUP_ROWS);
+        let left_out = |all: u64, shown: &[TaskSummary]| {
+            usize::try_from(all)
+                .unwrap_or(usize::MAX)
+                .saturating_sub(shown.len())
+        };
+        let more_open = left_out(detail.counts.open(), &open);
+        let more_closed = left_out(detail.counts.closed, &closed);
+        let roadmap = self
+            .whole_roadmap(
+                project,
+                RoadmapScope::Milestone(number),
+                RoadmapLimits::ANSWER,
+            )
+            .await?;
+        let (chain, chain_length, chain_passes_checkpoint) = if roadmap.chain_length > 1 {
+            (
+                roadmap.chain.iter().map(|step| step.number).collect(),
+                roadmap.chain_length,
+                roadmap.chain_passes_checkpoint,
+            )
+        } else {
+            (Vec::new(), 0, false)
+        };
+
+        Ok(MilestoneRead {
+            chain,
+            chain_length,
+            chain_passes_checkpoint,
+            closed,
+            detail,
+            more_closed,
+            more_open,
+            open,
+            read_at_ms,
+        })
+    }
+
+    /// Creates an open milestone titled, with the goal and the acceptance
+    /// criteria of `text`, depending on the milestones `depends_on` names,
+    /// placed according to `(before, after)`, in `project` as `caller`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        (title, goal, criteria): (&str, &str, &[String]),
+        depends_on: &[u64],
+        placement: (Option<u64>, Option<u64>),
+    ) -> Result<model::Milestone, SyncError> {
+        let milestone =
+            self.new_milestone(caller, (title, goal, criteria), depends_on, placement)?;
+        let created = self.store.create_milestone(project, milestone).await?;
+
+        Ok(created.to_api())
+    }
+
+    /// Returns the milestone [`SyncService::create_milestone`] creates for
+    /// the same arguments, and the owner's accept of a proposal, which
+    /// creates one the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] for a title, goal, or criteria outside
+    /// their limits and for a placement that names both neighbors or none
+    /// that exists.
+    fn new_milestone(
+        &self,
+        caller: &Account,
+        (title, goal, criteria): (&str, &str, &[String]),
+        depends_on: &[u64],
+        (before, after): (Option<u64>, Option<u64>),
+    ) -> Result<NewMilestone, Refusal> {
+        Ok(NewMilestone {
+            at_ms: self.clock.now_ms(),
+            creator: caller.clone(),
+            depends_on: depends_on.to_vec(),
+            draft: MilestoneDraft::new(title, goal)?.with_criteria(criteria)?,
+            placement: milestone::plan_placement(before, after)?,
+        })
+    }
+
+    /// Changes what milestone `number` depends on by `change`, as `caller`
+    /// with the `session` label, and returns the milestone with what it
+    /// depends on and what depends on it, without tasks or events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `add` or `remove` when the change
+    /// names no milestone at all, and every refusal of the store's change.
+    pub async fn edit_milestone_dependencies(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        (change, session): (DependencyChange, Option<&str>),
+    ) -> Result<MilestoneDetail, SyncError> {
+        if change.add.is_empty() && change.remove.is_empty() {
+            return Err(Refusal::invalid("add or remove must name at least one milestone").into());
+        }
+        let session = claim::session_label(session)?;
+        self.store
+            .change_milestone_dependencies(
+                project,
+                number,
+                change,
+                caller,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.milestone_detail(
+            project,
+            number,
+            MilestoneLimits {
+                events: 0,
+                tasks: 0,
+            },
+        )
+        .await
+    }
+
+    /// Replaces the `title`, the `goal`, the acceptance criteria, or
+    /// several, of open milestone `number` as `caller`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn edit_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        text: (Option<&str>, Option<&str>, Option<&[String]>),
+    ) -> Result<model::Milestone, SyncError> {
+        let edit = MilestoneEdit::new(text)?;
+        let edited = self
+            .store
+            .edit_milestone(project, number, edit, caller, self.clock.now_ms())
+            .await?;
+
+        Ok(edited.to_api())
+    }
+
+    /// Moves open milestone `number` of `project` before or after another open
+    /// milestone as `caller` with `session`, returning the moved milestone and
+    /// the project's open milestones in ranked position order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn move_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        (before, after): (Option<u64>, Option<u64>),
+        session: Option<&str>,
+    ) -> Result<(model::Milestone, Vec<model::Milestone>), SyncError> {
+        let placement = milestone::require_placement(before, after)?;
+        let session = claim::session_label(session)?;
+        let moved = self
+            .store
+            .move_milestone(
+                project,
+                number,
+                placement,
+                caller,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+        let mut open: Vec<Milestone> = self
+            .store
+            .milestones(project)
+            .await?
+            .into_iter()
+            .filter(Milestone::is_open)
+            .collect();
+        open.sort_by_key(|milestone| milestone.position);
+
+        Ok((moved.to_api(), open.iter().map(Milestone::to_api).collect()))
+    }
+
+    /// Closes open milestone `number` as `status` as `caller`, confirming
+    /// its acceptance criteria when `criteria_met` names each of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn close_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        status: MilestoneStatus,
+        criteria_met: Option<&[u64]>,
+    ) -> Result<model::Milestone, SyncError> {
+        let closed = self
+            .store
+            .close_milestone(
+                project,
+                number,
+                (status, criteria_met),
+                caller,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        Ok(closed.to_api())
+    }
+
+    /// Opens closed milestone `number` again as `caller`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn reopen_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+    ) -> Result<model::Milestone, SyncError> {
+        let reopened = self
+            .store
+            .reopen_milestone(project, number, caller, self.clock.now_ms())
+            .await?;
+
+        Ok(reopened.to_api())
+    }
+
+    /// Files task `number` under the open milestone `milestone` as `caller`,
+    /// and returns the task with its milestone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_task_milestone(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        milestone: u64,
+    ) -> Result<TaskDetail, SyncError> {
+        self.store
+            .set_task_milestone(project, number, milestone, caller, self.clock.now_ms())
+            .await?;
+
+        self.detail(project, number, Some(0)).await
+    }
+
+    /// Returns the project's tasks of `kind`, or of every kind, that match
+    /// `query` in `scope`, by its words and by its meaning. A query that no
+    /// model embedded within [`QUERY_TIME_LIMIT`], because none is on, it is
+    /// loading, busy, or failing, ranks by its words alone, and the answer
+    /// says why.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn search(
+        &self,
+        project: &ProjectAccess,
+        query: &str,
+        (scope, kind, repository): (Scope, Option<model::TaskKind>, Option<&str>),
+        limit: Option<u64>,
+    ) -> Result<Timed<SearchAnswer>, SyncError> {
+        let repository = repository
+            .map(crate::domain::repository::check)
+            .transpose()?;
+        let mut search = SearchQuery {
+            kind,
+            repository,
+            ..SearchQuery::new(query, scope, limit)?
+        };
+        let word_match_only = match self.queries.embed(query).await {
+            Ok(semantic) => {
+                search.semantic = Some(semantic);
+                None
+            }
+            Err(unavailable) => {
+                if matches!(unavailable, Unavailable::TimedOut | Unavailable::Failed) {
+                    tracing::warn!(reason = unavailable.reason(), "search ranked by word match");
+                }
+                Some(unavailable)
+            }
+        };
+        let staleness = self.staleness();
+        let searched = self.store.search(project, &search).await?;
+
+        Ok(Timed {
+            read_at_ms: staleness.now_ms,
+            value: SearchAnswer {
+                hits: searched
+                    .found
+                    .iter()
+                    .map(|found| SearchHit {
+                        brief_line: text::first_line(&found.entry.task.brief).to_owned(),
+                        close: found.close,
+                        in_title: found.in_title,
+                        matched: found.matched,
+                        task: found.entry.to_summary(staleness),
+                        words: searched.words,
+                    })
+                    .collect(),
+                word_match_only,
+            },
+        })
+    }
+
+    /// Returns task `number` with its latest [`TASK_EVENTS`] events.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<Timed<TaskDetail>, SyncError> {
+        let read_at_ms = self.clock.now_ms();
+        let value = self.detail(project, number, Some(TASK_EVENTS)).await?;
+
+        Ok(Timed { read_at_ms, value })
+    }
+
+    /// Creates the task `request` asks for as `caller`, behind the duplicate
+    /// guard, and claims it when asked to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn create_task(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        request: &TaskRequest,
+    ) -> Result<CreatedTask, SyncError> {
+        task::require_criteria(request.kind, &request.acceptance_criteria)?;
+        task::require_human_input(request.kind, request.human_input.as_ref())?;
+        let draft = Draft::new(&request.title, &request.brief, request.milestone)?
+            .with_criteria(&request.acceptance_criteria)?
+            .with_human_input(request.human_input.as_ref())?;
+        task::check_claimable(request.claim, draft.human_input.as_ref())?;
+        let staleness = self.staleness();
+        let (claim, claim_id) = if request.claim {
+            let (claim, claim_id) =
+                self.claim_request(caller, request.session.as_deref(), staleness, false)?;
+
+            (Some(claim), Some(claim_id))
+        } else {
+            (None, None)
+        };
+        let task = NewTask {
+            claim,
+            creator: caller.clone(),
+            depends_on: request.depends_on.clone(),
+            draft,
+            follows_up: request.follows_up,
+            guard: Some(request.not_duplicates.clone()),
+            kind: task::check_kind(request.kind, request.found_in.as_ref())?,
+            links: link::new_links(&request.links)?,
+            repository: request.repository.clone(),
+            session: claim::session_label(request.session.as_deref())?,
+            staleness,
+        };
+        let entry = self.store.create_task(project, task).await?;
+        self.embedding_wake.notify_one();
+        let mut settled = BTreeSet::from_iter(request.not_duplicates.iter().copied());
+        settled.extend(&request.depends_on);
+        settled.extend(request.follows_up);
+        let mut related = self
+            .related(
+                project,
+                vec![Settled {
+                    entry: &entry,
+                    excluded: settled,
+                }],
+            )
+            .await;
+        let dependencies = if request.depends_on.is_empty() {
+            Vec::new()
+        } else {
+            let view = self.store.task(project, entry.task.number, Some(0)).await?;
+
+            summaries(&view.dependencies, staleness)
+        };
+
+        Ok(CreatedTask {
+            claim_id,
+            dependencies,
+            related: related.pop().unwrap_or_default(),
+            task: entry.to_summary(staleness),
+        })
+    }
+
+    /// Creates the tasks of `planned` as `caller`, in order and all or
+    /// none, each behind its own duplicate guard and unclaimed, and answers
+    /// each with what it depends on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `tasks` for an empty call or one
+    /// of more than [`CREATE_TASKS_MAX`] tasks, naming a task's position for
+    /// a value outside its limits, and naming both positions of two tasks
+    /// with one title, and every refusal of the store's creation.
+    pub async fn create_tasks(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        planned: &[PlannedRequest],
+    ) -> Result<Vec<CreatedTask>, SyncError> {
+        let staleness = self.staleness();
+        let tasks = Self::plan_tasks(caller, planned, staleness)?;
+        let entries = self.store.create_tasks(project, tasks).await?;
+        self.embedding_wake.notify_one();
+        let call: BTreeSet<u64> = entries.iter().map(|entry| entry.task.number).collect();
+        let settled = entries
+            .iter()
+            .zip(planned)
+            .map(|(entry, item)| {
+                let request = &item.request;
+                let mut excluded = call.clone();
+                excluded.extend(&request.not_duplicates);
+                excluded.extend(&request.depends_on);
+                excluded.extend(request.follows_up);
+
+                Settled { entry, excluded }
+            })
+            .collect();
+        let mut related = self.related(project, settled).await.into_iter();
+        let mut created = Vec::with_capacity(entries.len());
+        for (entry, item) in entries.into_iter().zip(planned) {
+            let dependencies =
+                if item.request.depends_on.is_empty() && item.depends_on_new.is_empty() {
+                    Vec::new()
+                } else {
+                    let view = self.store.task(project, entry.task.number, Some(0)).await?;
+
+                    summaries(&view.dependencies, staleness)
+                };
+            created.push(CreatedTask {
+                claim_id: None,
+                dependencies,
+                related: related.next().unwrap_or_default(),
+                task: entry.to_summary(staleness),
+            });
+        }
+
+        Ok(created)
+    }
+
+    /// Returns the tasks of the call `planned` as
+    /// [`SyncService::create_tasks`] creates them as `caller`, unclaimed,
+    /// each behind its own duplicate guard, and the owner's accept of a
+    /// proposal, which creates its tasks the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `tasks` for an empty call or one
+    /// of more than [`CREATE_TASKS_MAX`] tasks, naming a task's position for
+    /// a value outside its limits, and naming both positions of two tasks
+    /// with one title.
+    fn plan_tasks(
+        caller: &Account,
+        planned: &[PlannedRequest],
+        staleness: Staleness,
+    ) -> Result<Vec<PlannedTask>, SyncError> {
+        if planned.is_empty() || planned.len() > CREATE_TASKS_MAX {
+            return Err(Refusal::invalid(format!(
+                "tasks must name 1 to {CREATE_TASKS_MAX} tasks; file a larger plan in its order \
+                 across calls"
+            ))
+            .into());
+        }
+        let mut tasks = Vec::with_capacity(planned.len());
+        for (item, position) in planned.iter().zip(1..) {
+            let request = &item.request;
+            let at = |refusal: Refusal| refusal.at(position);
+            task::require_criteria(request.kind, &request.acceptance_criteria).map_err(at)?;
+            task::require_human_input(request.kind, request.human_input.as_ref()).map_err(at)?;
+            tasks.push(PlannedTask {
+                depends_on_new: item.depends_on_new.clone(),
+                task: NewTask {
+                    claim: None,
+                    creator: caller.clone(),
+                    depends_on: request.depends_on.clone(),
+                    draft: Draft::new(&request.title, &request.brief, request.milestone)
+                        .and_then(|draft| draft.with_criteria(&request.acceptance_criteria))
+                        .and_then(|draft| draft.with_human_input(request.human_input.as_ref()))
+                        .map_err(at)?,
+                    follows_up: request.follows_up,
+                    guard: Some(request.not_duplicates.clone()),
+                    kind: task::check_kind(request.kind, request.found_in.as_ref()).map_err(at)?,
+                    links: link::new_links(&request.links).map_err(at)?,
+                    repository: request.repository.clone(),
+                    session: claim::session_label(request.session.as_deref())?,
+                    staleness,
+                },
+            });
+        }
+        let titles: Vec<&str> = tasks
+            .iter()
+            .map(|planned| planned.task.draft.title.as_str())
+            .collect();
+        guard::check_siblings(&titles)?;
+
+        Ok(tasks)
+    }
+
+    /// Returns, for each of `created`, the open tasks of the project whose
+    /// meaning is close to its title and brief, as [`related::closest`]
+    /// picks them. It runs after the creation committed, outside the
+    /// project's lock, and is never a reason to fail it: the texts share the
+    /// query time limit, and a model that is off, loading, busy, slow, or
+    /// failing, or a store that cannot answer, leaves a list empty.
+    async fn related(
+        &self,
+        project: &ProjectAccess,
+        created: Vec<Settled<'_>>,
+    ) -> Vec<Vec<Related>> {
+        let texts: Vec<String> = created
+            .iter()
+            .map(|settled| {
+                Source {
+                    acceptance_criteria: settled.entry.task.acceptance_criteria.clone(),
+                    brief: settled.entry.task.brief.clone(),
+                    summary: None,
+                    title: settled.entry.task.title.clone(),
+                }
+                .text()
+            })
+            .collect();
+        let vectors = self.queries.embed_all(&texts).await;
+        if vectors
+            .iter()
+            .any(|vector| matches!(vector, Err(Unavailable::TimedOut | Unavailable::Failed)))
+        {
+            tracing::warn!("possibly related tasks left out: the embedding model did not answer");
+        }
+        let Some(model) = vectors
+            .iter()
+            .find_map(|vector| vector.as_ref().ok().map(|semantic| semantic.model.clone()))
+        else {
+            return vec![Vec::new(); created.len()];
+        };
+        let Ok(open) = self.store.open_embeddings(project, &model).await else {
+            tracing::warn!("possibly related tasks left out: the store did not answer");
+
+            return vec![Vec::new(); created.len()];
+        };
+
+        created
+            .into_iter()
+            .zip(vectors)
+            .map(|(settled, vector)| {
+                let Ok(semantic) = vector else {
+                    return Vec::new();
+                };
+                let mut excluded = settled.excluded;
+                excluded.insert(settled.entry.task.number);
+
+                related::closest(&semantic.vector, &open, &excluded)
+            })
+            .collect()
+    }
+
+    /// Changes what task `number` depends on by `change` as `caller`,
+    /// labeled `session`, and returns the task with what it now depends on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `add` or `remove` when the change
+    /// names no task at all, and every refusal of the store's change.
+    pub async fn edit_task_dependencies(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        (change, session): (DependencyChange, Option<&str>),
+    ) -> Result<TaskDetail, SyncError> {
+        if change.add.is_empty() && change.remove.is_empty() {
+            return Err(Refusal::invalid("add or remove must name at least one task").into());
+        }
+        let session = claim::session_label(session)?;
+        self.store
+            .change_task_dependencies(
+                project,
+                number,
+                change,
+                caller,
+                session,
+                self.clock.now_ms(),
+            )
+            .await?;
+
+        self.detail(project, number, Some(0)).await
+    }
+
+    /// Claims task `number` for `caller`'s session labeled `session`, ending
+    /// a live claim when `takeover` asks for it and the rules allow it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn claim_task(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        session: Option<&str>,
+        takeover: bool,
+    ) -> Result<GrantedClaim, SyncError> {
+        let staleness = self.staleness();
+        let (request, claim_id) = self.claim_request(caller, session, staleness, takeover)?;
+        let claimed = self.store.claim_task(project, number, request).await?;
+        let detail = self.detail(project, number, Some(0)).await?;
+
+        Ok(GrantedClaim {
+            claim_id,
+            replaced: claimed.replaced.as_ref().map(Hold::to_api),
+            task: claimed.entry.to_summary(staleness),
+            waits_on: unmet_dependencies(detail.dependencies),
+        })
+    }
+
+    /// Adds `note` to task `number` with the claim `claim_id`, and returns
+    /// the event's `seq`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn add_note(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        claim_id: &str,
+        note: &str,
+    ) -> Result<u64, SyncError> {
+        let note = text::text("note", note, 1, NOTE_MAX_CHARS)?;
+
+        self.store
+            .add_note(
+                project,
+                number,
+                claim_proof(claim_id),
+                caller,
+                note,
+                self.clock.now_ms(),
+            )
+            .await
+    }
+
+    /// Finishes task `number` with the claim `claim_id`, and says what it
+    /// left: the tasks that depend on it that are now ready to take, of the
+    /// first [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), and
+    /// the tasks it depends on that were still open. Naming each of its
+    /// acceptance criteria in `criteria_met` confirms them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn finish_task(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        claim_id: &str,
+        finish: (&str, Option<&str>, bool),
+        criteria_met: Option<&[u64]>,
+    ) -> Result<FinishedWork, SyncError> {
+        let (summary, result_url, nothing_needed) = finish;
+        let finish = Finish {
+            nothing_needed,
+            criteria_met: criteria_met.map(<[u64]>::to_vec),
+            ..Finish::new(summary, result_url)?
+        };
+        let now_ms = self.clock.now_ms();
+        self.store
+            .finish_task(
+                project,
+                number,
+                claim_proof(claim_id),
+                caller,
+                finish,
+                now_ms,
+            )
+            .await?;
+        self.embedding_wake.notify_one();
+        let detail = self.detail(project, number, Some(0)).await?;
+        let dependents = detail.dependents.unwrap_or_default();
+        let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Checkpoint {
+            (
+                detail.follow_ups.unwrap_or_default(),
+                dependents
+                    .iter()
+                    .filter(|dependent| {
+                        !matches!(dependent.state, TaskState::Done | TaskState::Canceled)
+                    })
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        Ok(FinishedWork {
+            dependents: open_dependents,
+            produced,
+            ready: dependents
+                .into_iter()
+                .filter(|dependent| {
+                    dependent.state == TaskState::Unclaimed && waits_on_nothing(dependent)
+                })
+                .collect(),
+            still_open: unmet_dependencies(detail.dependencies),
+            task: detail.task,
+        })
+    }
+
+    /// Ends the claim `claim_id` on task `number` without finishing, with
+    /// an optional `note` on where the work stopped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn release_task(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        claim_id: &str,
+        note: Option<&str>,
+    ) -> Result<TaskSummary, SyncError> {
+        let note = note
+            .map(|note| text::text("note", note, 0, NOTE_MAX_CHARS))
+            .transpose()?
+            .filter(|note| !note.is_empty());
+        let releaser = Releaser::Holder {
+            note,
+            proof: claim_proof(claim_id),
+        };
+        let entry = self
+            .store
+            .release_task(project, number, releaser, caller, self.clock.now_ms())
+            .await?;
+
+        Ok(entry.to_summary(self.staleness()))
+    }
+
+    /// Returns at most `limit` of the project's events after `after`, and
+    /// the latest `seq`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn changes(
+        &self,
+        project: &ProjectAccess,
+        after: u64,
+        limit: Option<u64>,
+    ) -> Result<(Vec<model::Event>, u64), SyncError> {
+        let limit = search::bounded_limit("limit", limit, DEFAULT_CHANGES, MAX_CHANGES)?;
+        let changes = self.store.changes(project, after, limit).await?;
+
+        Ok((
+            changes.events.iter().map(Event::to_api).collect(),
+            changes.latest_seq,
+        ))
+    }
+
+    /// Returns the stale threshold in milliseconds.
+    pub fn stale_after_ms(&self) -> u64 {
+        self.stale_after_ms
+    }
+
+    /// Returns the current time with the stale threshold.
+    fn staleness(&self) -> Staleness {
+        Staleness {
+            now_ms: self.clock.now_ms(),
+            stale_after_ms: self.stale_after_ms,
+        }
+    }
+
+    /// Returns `error`, and for a refusal by a `required` forecast, the gated
+    /// task with its milestone, which an API's answer carries and
+    /// the tools do not need. A task that cannot be read leaves the refusal
+    /// as it is.
+    async fn with_gated_work(&self, project: &ProjectAccess, error: SyncError) -> SyncError {
+        let SyncError::Refused(Refusal::HumanInputRequired(mut gated)) = error else {
+            return error;
+        };
+        let read = self.store.task(project, gated.number, Some(0)).await;
+        gated.work = read.ok().map(|view| {
+            (
+                view.entry.to_summary(self.staleness()),
+                view.milestone.to_api(),
+            )
+        });
+
+        SyncError::Refused(Refusal::HumanInputRequired(gated))
+    }
+
+    /// Returns a claim request for `caller`'s session and its new
+    /// `claim_id`.
+    fn claim_request(
+        &self,
+        caller: &Account,
+        session: Option<&str>,
+        staleness: Staleness,
+        takeover: bool,
+    ) -> Result<(ClaimRequest, String), SyncError> {
+        let claim_id = secret::claim_id(self.entropy.as_ref())?;
+        let request = ClaimRequest::new(
+            caller.clone(),
+            SecretHash::of(&claim_id),
+            session,
+            staleness,
+            takeover,
+        )?;
+
+        Ok((request, claim_id))
+    }
+
+    /// Returns task `number` of `project` as readers see it, with its
+    /// latest `event_limit` events or all of them.
+    async fn detail(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        event_limit: Option<usize>,
+    ) -> Result<TaskDetail, SyncError> {
+        let view: TaskView = self.store.task(project, number, event_limit).await?;
+        let staleness = self.staleness();
+        let lanes: Vec<LaneMilestone> = self
+            .store
+            .milestones(project)
+            .await?
+            .iter()
+            .map(domain_roadmap::lane_milestone)
+            .collect();
+        let waits = ag_sync_types::milestone::waits_on(&lanes);
+        let waiting = |entries: &[TaskEntry]| -> Vec<TaskSummary> {
+            waiting_summaries(entries, staleness, &view.unmet)
+                .into_iter()
+                .map(|summary| with_milestone_waits(summary, &waits))
+                .collect()
+        };
+
+        Ok(TaskDetail {
+            dependencies: Some(waiting(&view.dependencies)),
+            dependents: Some(waiting(&view.dependents)),
+            events: view.events.iter().map(Event::to_api).collect(),
+            follow_ups: Some(summaries(&view.follow_ups, staleness)),
+            follows_up: view
+                .follows_up
+                .as_ref()
+                .map(|entry| entry.to_summary(staleness)),
+            holder: view.entry.hold.as_ref().map(Hold::to_api),
+            milestone: view.milestone.to_api(),
+            more_dependents: view.more_dependents,
+            more_follow_ups: view.more_follow_ups,
+            task: with_task_milestone_waits(
+                model::Task {
+                    depends_on: Some(view.depends_on),
+                    links: Some(view.links.iter().map(clean_link).collect()),
+                    ..view.entry.to_api(staleness)
+                },
+                &waits,
+            ),
+        })
+    }
+
+    /// Returns milestone `number` of `project` as readers see it, with its
+    /// tasks and latest events within `limits`.
+    async fn milestone_detail(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        limits: MilestoneLimits,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let staleness = self.staleness();
+        let view = self
+            .store
+            .milestone(project, number, limits, staleness)
+            .await?;
+
+        let waits: Vec<u64> = view
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.is_open())
+            .map(|dependency| dependency.number)
+            .collect();
+        let waits = BTreeMap::from([(number, waits)]);
+
+        Ok(MilestoneDetail {
+            counts: counts_api(view.entry.counts),
+            dependencies: view.dependencies.iter().map(Milestone::to_api).collect(),
+            dependents: view.dependents.iter().map(Milestone::to_api).collect(),
+            events: view.events.iter().map(Event::to_api).collect(),
+            milestone: view.entry.milestone.to_api(),
+            more_tasks: view.more_tasks,
+            tasks: waiting_summaries(&view.tasks, staleness, &view.unmet)
+                .into_iter()
+                .map(|summary| with_milestone_waits(summary, &waits))
+                .collect(),
+        })
+    }
+}
+
+/// Returns `counts` as the API answers them.
+fn counts_api(counts: Counts) -> TaskCounts {
+    TaskCounts {
+        canceled: counts.canceled,
+        closed: counts.closed,
+        done: counts.done,
+        in_progress: counts.in_progress,
+        stale: counts.stale,
+        unclaimed: counts.unclaimed,
+    }
+}
+
+/// Returns `entry` as a milestone list shows it.
+fn milestone_summary(entry: &MilestoneEntry) -> MilestoneSummary {
+    MilestoneSummary {
+        counts: counts_api(entry.counts),
+        milestone: entry.milestone.to_api(),
+    }
+}
+
+/// Returns `entries`' milestones as the shared milestone rules read them.
+fn lane_milestones(entries: &[MilestoneEntry]) -> Vec<LaneMilestone> {
+    entries
+        .iter()
+        .map(|entry| domain_roadmap::lane_milestone(&entry.milestone))
+        .collect()
+}
+
+/// Returns the open milestones each milestone of `entries` depends on, for
+/// those that depend on any.
+fn milestone_waits(entries: &[MilestoneEntry]) -> BTreeMap<u64, Vec<u64>> {
+    ag_sync_types::milestone::waits_on(&lane_milestones(entries))
+}
+
+/// Returns the numbers of the milestones of `entries` that depend on each
+/// milestone, ascending, for those that any depends on.
+fn needed_by(entries: &[MilestoneEntry]) -> BTreeMap<u64, Vec<u64>> {
+    let mut needed: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    for entry in entries {
+        for depends_on in &entry.milestone.depends_on {
+            needed
+                .entry(*depends_on)
+                .or_default()
+                .push(entry.milestone.number);
+        }
+    }
+
+    needed
+}
+
+/// Returns `summary` saying which open milestones it waits on by `waits`,
+/// what each milestone waits on: none for a closed task, and an empty list
+/// for an open task whose milestone waits on nothing.
+fn with_milestone_waits(summary: TaskSummary, waits: &BTreeMap<u64, Vec<u64>>) -> TaskSummary {
+    if matches!(summary.state, TaskState::Done | TaskState::Canceled) {
+        return summary;
+    }
+
+    TaskSummary {
+        waits_on_milestones: Some(waits.get(&summary.milestone).cloned().unwrap_or_default()),
+        ..summary
+    }
+}
+
+/// Returns the whole `task` saying which open milestones it waits on by
+/// `waits`, as [`with_milestone_waits`] does for a list row.
+fn with_task_milestone_waits(task: model::Task, waits: &BTreeMap<u64, Vec<u64>>) -> model::Task {
+    if matches!(task.state, TaskState::Done | TaskState::Canceled) {
+        return task;
+    }
+
+    model::Task {
+        waits_on_milestones: Some(waits.get(&task.milestone).cloned().unwrap_or_default()),
+        ..task
+    }
+}
+
+/// Returns `entries` as list rows.
+fn summaries(entries: &[TaskEntry], staleness: Staleness) -> Vec<TaskSummary> {
+    entries
+        .iter()
+        .map(|entry| entry.to_summary(staleness))
+        .collect()
+}
+
+/// Returns `entries` as list rows that say what each waits on, by
+/// `unmet`.
+fn waiting_summaries(
+    entries: &[TaskEntry],
+    staleness: Staleness,
+    unmet: &BTreeMap<u64, Unmet>,
+) -> Vec<TaskSummary> {
+    entries
+        .iter()
+        .map(|entry| entry.to_waiting_summary(staleness, unmet))
+        .collect()
+}
+
+/// Returns the open tasks of `open` that are no checkpoint and are deeper
+/// than [`PLANNING_HORIZON`], by number, with what each waits on by
+/// `unmet`, which holds every open task the open tasks wait on.
+fn past_horizon(
+    open: &[TaskEntry],
+    staleness: Staleness,
+    unmet: &BTreeMap<u64, Unmet>,
+) -> Vec<TaskSummary> {
+    let graph = OpenGraph {
+        edges: unmet
+            .iter()
+            .flat_map(|(task, unmet)| {
+                unmet.waits_on.iter().map(|depends_on| Edge {
+                    depends_on: *depends_on,
+                    task: *task,
+                })
+            })
+            .collect(),
+        tasks: open.iter().map(|entry| entry.task.number).collect(),
+    };
+    let depths = graph.depths();
+    let past: Vec<TaskEntry> = open
+        .iter()
+        .filter(|entry| {
+            entry.task.kind != model::TaskKind::Checkpoint
+                && depths.get(&entry.task.number).copied().unwrap_or_default() > PLANNING_HORIZON
+        })
+        .cloned()
+        .collect();
+
+    waiting_summaries(&past, staleness, unmet)
+}
+
+/// Returns the ones of `dependencies` that are not done yet.
+fn unmet_dependencies(dependencies: Option<Vec<TaskSummary>>) -> Vec<TaskSummary> {
+    dependencies
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|dependency| dependency.state != TaskState::Done)
+        .collect()
+}
+
+/// Returns whether some open task waits on another, so that a roadmap's read
+/// derives what each holds up.
+fn has_waiting_tasks(unmet: &BTreeMap<u64, Unmet>) -> bool {
+    unmet.values().any(|unmet| !unmet.waits_on.is_empty())
+}
+
+/// Returns `number` as the count an answer carries.
+fn count(number: usize) -> u64 {
+    u64::try_from(number).unwrap_or(u64::MAX)
+}
+
+/// Returns what each task holds up for the owner queue, from `order`, or
+/// `None` for a project with more open tasks than `limits` lets a roadmap
+/// read, whose dependencies nothing read. A project with no task that waits
+/// on another has none that holds any up.
+fn queue_holds_up(
+    order: &ReadyOrder,
+    open: usize,
+    limits: RoadmapLimits,
+) -> Option<&BTreeMap<u64, u64>> {
+    static NOTHING_WAITS: BTreeMap<u64, u64> = BTreeMap::new();
+    if limits.overflows(count(open)) {
+        return None;
+    }
+
+    match order {
+        ReadyOrder::Chain { holds_up, .. } => Some(holds_up),
+        ReadyOrder::Number | ReadyOrder::TooMany => Some(&NOTHING_WAITS),
+    }
+}
+
+/// Returns the effective position of every milestone of `lanes`: the open ones
+/// by the shared rule, and the closed ones by their own `position`.
+fn effective_positions(lanes: &[LaneMilestone]) -> BTreeMap<u64, u64> {
+    let mut positions: BTreeMap<u64, u64> = lanes
+        .iter()
+        .map(|milestone| (milestone.number, milestone.position))
+        .collect();
+    positions.extend(ag_sync_types::milestone::effective_positions(lanes));
+
+    positions
+}
+
+/// Returns the runway of the project `overview` reads, from the effective
+/// positions of its milestones.
+pub fn runway_of(overview: &Overview) -> Runway {
+    let positions = effective_positions(&lane_milestones(&overview.milestones));
+
+    queue_runway(overview, &positions)
+}
+
+/// Returns the forecast, in words, of the question that blocks soonest, the
+/// first gate of `runway`.
+fn soonest_question(overview: &Overview, runway: &Runway) -> Option<String> {
+    let gate = runway.gates.first()?;
+    let entry = overview
+        .open
+        .iter()
+        .find(|entry| entry.task.number == gate.question)?;
+
+    entry
+        .task
+        .human_input
+        .as_ref()
+        .map(|input| input.forecast().words())
+}
+
+/// Returns the runway of `overview`'s open tasks, from what each waits on: a
+/// task is stalled by a block, stored or a canceled dependency, and held by
+/// a claim. `positions` holds the effective position of each milestone.
+fn queue_runway(overview: &Overview, positions: &BTreeMap<u64, u64>) -> Runway {
+    let tasks: Vec<Candidate> = overview
+        .open
+        .iter()
+        .map(|entry| Candidate {
+            gate: owner_queue::gate_of(
+                entry.task.human_input.as_ref(),
+                entry.task.human_input_recorded.as_ref(),
+            ),
+            held: entry.hold.is_some(),
+            number: entry.task.number,
+            position: positions
+                .get(&entry.task.milestone)
+                .copied()
+                .unwrap_or(u64::MAX),
+            stalled: entry.task.blocked.is_some()
+                || overview
+                    .unmet
+                    .get(&entry.task.number)
+                    .is_some_and(|unmet| !unmet.broken.is_empty()),
+        })
+        .collect();
+    let edges: Vec<Edge> = overview
+        .unmet
+        .iter()
+        .flat_map(|(task, unmet)| {
+            unmet.waits_on.iter().map(|depends_on| Edge {
+                depends_on: *depends_on,
+                task: *task,
+            })
+        })
+        .collect();
+
+    owner_queue::runway(&tasks, &edges)
+}
+
+/// Returns the login of the account that created each task of `queue`, by
+/// task number, as `overview` holds them.
+fn queue_creators(overview: &Overview, queue: &[OwnerQueueTask]) -> BTreeMap<u64, String> {
+    queue
+        .iter()
+        .filter_map(|row| {
+            overview
+                .open
+                .iter()
+                .find(|entry| entry.task.number == row.task.number)
+        })
+        .map(|entry| (entry.task.number, entry.task.created_by.clone()))
+        .collect()
+}
+
+/// Returns whether the open task `entry` is in the owner queue.
+fn is_queued(entry: &TaskEntry) -> bool {
+    owner_queue::queued(
+        entry.task.human_input.as_ref(),
+        entry.task.human_input_recorded.as_ref(),
+    )
+}
+
+/// Returns the open milestones of `overview` in work order, at most
+/// [`CONTEXT_MILESTONES`], and how many more there are.
+fn context_milestones(
+    overview: &Overview,
+    lanes: &[LaneMilestone],
+) -> (Vec<MilestoneSummary>, usize) {
+    let mut milestones: Vec<MilestoneSummary> = ag_sync_types::milestone::work_order(lanes)
+        .into_iter()
+        .filter_map(|number| {
+            overview
+                .milestones
+                .iter()
+                .find(|entry| entry.milestone.number == number)
+        })
+        .map(milestone_summary)
+        .collect();
+    let more = milestones.len().saturating_sub(CONTEXT_MILESTONES);
+    milestones.truncate(CONTEXT_MILESTONES);
+
+    (milestones, more)
+}
+
+/// The owner queue cut to [`OWNER_QUEUE_TASKS`] rows, and how many tasks the
+/// cut left out of each group.
+struct QueueCut {
+    /// Tasks other members created that the cut left out.
+    left_out_others: usize,
+    /// Tasks the asking account created that the cut left out.
+    left_out_own: usize,
+    /// The rows, the asking account's tasks first.
+    rows: Vec<OwnerQueueTask>,
+}
+
+impl QueueCut {
+    /// Returns how many tasks the cut left out.
+    fn left_out(&self) -> usize {
+        self.left_out_others + self.left_out_own
+    }
+}
+
+/// Returns the owner queue of `overview`'s open tasks in the order of
+/// [`Rank`], cut to [`OWNER_QUEUE_TASKS`] rows, and how many tasks it left
+/// out of each group. The tasks that the account `caller` created come
+/// first, so the cut leaves none of them out while it lists a task another
+/// member created; `None` asks for no such group. A task's `holds_up` comes
+/// from `holds_up`, and without it, which is no dependency read, the queue
+/// orders by gate, `positions`, level, and number alone and its rows carry
+/// none. `order` is the effective positions of the milestones and the
+/// runway, whose gates come first. A row shows no block that only the
+/// forecast's gate derives, since the forecast says it.
+fn owner_queue(
+    overview: &Overview,
+    staleness: Staleness,
+    holds_up: Option<&BTreeMap<u64, u64>>,
+    (positions, runway): (&BTreeMap<u64, u64>, &Runway),
+    caller: Option<&str>,
+) -> QueueCut {
+    let waits = milestone_waits(&overview.milestones);
+    let is_own = |entry: &TaskEntry| {
+        caller.is_some_and(|login| entry.task.created_by.eq_ignore_ascii_case(login))
+    };
+    let mut queued: Vec<(Rank, &TaskEntry, Option<u64>)> = overview
+        .open
+        .iter()
+        .filter(|entry| is_queued(entry))
+        .filter_map(|entry| {
+            let forecast = entry.task.human_input.as_ref()?;
+            let held_up = holds_up.map(|holds_up| {
+                holds_up
+                    .get(&entry.task.number)
+                    .copied()
+                    .unwrap_or_default()
+            });
+            let position = positions
+                .get(&entry.task.milestone)
+                .copied()
+                .unwrap_or(u64::MAX);
+
+            Some((
+                Rank::of(
+                    entry.task.number,
+                    position,
+                    held_up,
+                    forecast,
+                    runway.gate(entry.task.number),
+                ),
+                entry,
+                held_up,
+            ))
+        })
+        .collect();
+    queued.sort_by_key(|(rank, entry, _)| (!is_own(entry), *rank));
+    let own = queued.iter().filter(|(_, entry, _)| is_own(entry)).count();
+    let left_out = queued.len().saturating_sub(OWNER_QUEUE_TASKS);
+    let left_out_own = own.saturating_sub(OWNER_QUEUE_TASKS);
+    queued.truncate(OWNER_QUEUE_TASKS);
+    let rows = queued
+        .into_iter()
+        .map(|(_, entry, holds_up)| {
+            let mut task =
+                with_milestone_waits(entry.to_waiting_summary(staleness, &overview.unmet), &waits);
+            task.blocked = entry.task.blocked.as_ref().map(task::clean_blocked);
+
+            OwnerQueueTask { holds_up, task }
+        })
+        .collect();
+
+    QueueCut {
+        left_out_others: left_out - left_out_own,
+        left_out_own,
+        rows,
+    }
+}
+
+/// Sorts the ready `tasks` by the effective position of their milestones in
+/// `positions`, the lowest first, then by `order`: the task that starts
+/// the longest chain first, then by how many tasks wait on each, then by
+/// number. A task a roadmap did not read holds up none, and one whose
+/// milestone `positions` lacks counts last.
+fn sort_ready(tasks: &mut [TaskSummary], order: &ReadyOrder, positions: &BTreeMap<u64, u64>) {
+    let (holds_up, start) = match order {
+        ReadyOrder::Chain {
+            holds_up, start, ..
+        } => (Some(holds_up), Some(*start)),
+        ReadyOrder::Number | ReadyOrder::TooMany => (None, None),
+    };
+    tasks.sort_by_key(|task| {
+        (
+            positions.get(&task.milestone).copied().unwrap_or(u64::MAX),
+            Reverse(start == Some(task.number)),
+            Reverse(
+                holds_up
+                    .and_then(|holds_up| holds_up.get(&task.number).copied())
+                    .unwrap_or_default(),
+            ),
+            task.number,
+        )
+    });
+}
+
+/// Returns whether `summary` waits on no task and no milestone: it is ready
+/// to take when no session holds it.
+fn waits_on_nothing(summary: &TaskSummary) -> bool {
+    summary.waits_on.as_ref().is_none_or(Vec::is_empty)
+        && summary.broken.as_ref().is_none_or(Vec::is_empty)
+        && summary
+            .waits_on_milestones
+            .as_ref()
+            .is_none_or(Vec::is_empty)
+}
+
+/// Returns whether the open task `summary` is blocked on a roadmap: with a
+/// reason, or by a canceled dependency.
+fn is_blocked(summary: &TaskSummary) -> bool {
+    summary.blocked.is_some()
+        || summary
+            .broken
+            .as_ref()
+            .is_some_and(|broken| !broken.is_empty())
+}
+
+/// Returns the proof a presented `claim_id` makes: its hash.
+fn claim_proof(claim_id: &str) -> SecretHash {
+    SecretHash::of(claim_id.trim())
+}
+
+#[cfg(test)]
+#[path = "service_test_support_test.rs"]
+pub(crate) mod test_support;
+
+/// Returns `id` as an invitation identifier; any other shape names no
+/// invitation.
+fn invitation_id(id: &str) -> Result<InvitationId, Refusal> {
+    InvitationId::parse(id).ok_or(Refusal::InvitationNotFound)
+}
+
+/// Returns `member` as a GitHub identifier, which fits an `i64` as the
+/// store keeps it; any other value names no member.
+fn member_id(member: &str) -> Result<u64, Refusal> {
+    member
+        .parse::<i64>()
+        .ok()
+        .and_then(|id| u64::try_from(id).ok())
+        .ok_or(Refusal::MemberNotFound)
+}
+
+#[cfg(test)]
+#[path = "service_test.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "service_edit_test.rs"]
+mod edit_tests;

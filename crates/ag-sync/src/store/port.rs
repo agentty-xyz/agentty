@@ -1,0 +1,1765 @@
+use std::collections::{BTreeMap, HashMap};
+
+use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::calibration::{Closed, status_forecast};
+use ag_sync_types::edit::Request as EditRequest;
+use ag_sync_types::funnel::OnboardingFunnel;
+use ag_sync_types::human_input::Topic;
+use ag_sync_types::idea::Idea;
+use ag_sync_types::milestone::Placement;
+use ag_sync_types::model::{
+    Activity, DoneWork, EventKind, MilestoneStatus, RoadmapScope, StandingDecision, StatusForecast,
+    StatusTiming, TaskKind, TaskLink, TaskState,
+};
+use ag_sync_types::owner_queue;
+use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
+use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
+use async_trait::async_trait;
+
+use crate::domain::account::Account;
+use crate::domain::activity::{self, TaskTimes};
+use crate::domain::claim::ClaimRequest;
+use crate::domain::dependency::DependencyChange;
+use crate::domain::event::Event;
+use crate::domain::funnel::Window;
+use crate::domain::idea::IdeaId;
+use crate::domain::link::LinkChange;
+use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
+use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
+use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::refusal::SyncError;
+use crate::domain::related::Embedded;
+use crate::domain::search::{Ranking, SearchQuery};
+use crate::domain::secret::SecretHash;
+use crate::domain::task::{
+    self, Cancellation, Draft, Finish, Hold, KindChange, Staleness, TaskEntry, TaskStatus,
+};
+use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::work::Work;
+use crate::embedding::{Pending, Position};
+
+/// An idea a planner run took, with the project it belongs to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TakenIdea {
+    /// The idea, now `planning`.
+    pub idea: Idea,
+    /// The project the idea belongs to.
+    pub project: ProjectId,
+}
+
+/// What recovering the ideas that stopped runs left `planning` did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Recovered {
+    /// Ideas that were `planning` past their lease and are `failed`: their
+    /// runs are spent.
+    pub failed: u64,
+    /// When the earliest lease of an idea still `planning` ends, if one is.
+    pub next_ms: Option<u64>,
+    /// Ideas that were `planning` past their lease and are `submitted`
+    /// again.
+    pub requeued: u64,
+}
+
+/// The milestone the owner's accept files the proposal's tasks under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Filing {
+    /// An open milestone of the project, by its number.
+    Existing(u64),
+    /// A milestone the accept creates, as [`Store::create_milestone`] does.
+    New(NewMilestone),
+}
+
+/// What the owner's accept applies, built from the proposal by the same
+/// domain functions the MCP tools `create_milestone` and `create_tasks` use.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Acceptance {
+    /// The milestone the tasks are filed under.
+    pub milestone: Filing,
+    /// The proposal as it is applied, which the idea keeps.
+    pub proposal: Proposal,
+    /// The tasks in order, unclaimed, each behind its own duplicate guard.
+    /// The store files every one of them under the milestone, whose number
+    /// the new milestone takes only when it is created.
+    pub tasks: Vec<PlannedTask>,
+}
+
+/// What the owner's accept created.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Accepted {
+    /// The idea, now `accepted`, holding the proposal that was applied.
+    pub idea: Idea,
+    /// The number of the milestone the tasks were filed under.
+    pub milestone: u64,
+    /// The tasks it created, in order.
+    pub tasks: Vec<TaskEntry>,
+}
+
+/// What a search found: the tasks, best first, and how many words of the
+/// query counted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Searched {
+    /// The tasks found.
+    pub found: Vec<Found>,
+    /// See [`crate::domain::search::Ranking::words`].
+    pub words: usize,
+}
+
+impl Searched {
+    /// Returns what `ranking` found, each match with its entry among
+    /// `entries`; a match without one is left out.
+    pub fn of(ranking: Ranking, entries: impl IntoIterator<Item = TaskEntry>) -> Self {
+        let mut by_number: HashMap<u64, TaskEntry> = entries
+            .into_iter()
+            .map(|entry| (entry.task.number, entry))
+            .collect();
+
+        Self {
+            found: ranking
+                .matches
+                .into_iter()
+                .filter_map(|found| {
+                    by_number.remove(&found.number).map(|entry| Found {
+                        close: found.close,
+                        entry,
+                        in_title: found.in_title,
+                        matched: found.matched,
+                    })
+                })
+                .collect(),
+            words: ranking.words,
+        }
+    }
+}
+
+/// A task a search found and why it ranks where it does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Found {
+    /// Whether its meaning is close to the query's.
+    pub close: bool,
+    /// The task entry.
+    pub entry: TaskEntry,
+    /// How many of the counted words match its title.
+    pub in_title: usize,
+    /// How many of the counted words match its title, brief, or summary;
+    /// none when only its meaning is close.
+    pub matched: usize,
+}
+
+/// How many tasks of a project or a milestone are in each derived state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Counts {
+    /// How many tasks are canceled.
+    pub canceled: u64,
+    /// Done and canceled together.
+    pub closed: u64,
+    /// How many tasks are done.
+    pub done: u64,
+    /// How many tasks are in progress.
+    pub in_progress: u64,
+    /// Open bugs among them, which a project's list answers.
+    pub open_bugs: u64,
+    /// Open tasks in the owner queue, which a project's list answers.
+    pub owner_queue: u64,
+    /// How many tasks are stale.
+    pub stale: u64,
+    /// How many tasks are unclaimed.
+    pub unclaimed: u64,
+}
+
+impl Counts {
+    /// Counts one task in `state`.
+    pub fn count(&mut self, state: TaskState) {
+        self.add(state, 1);
+    }
+
+    /// Counts `entry` in the state it reads as at `staleness`, as an open
+    /// bug when it is one, and in the owner queue when it is in it.
+    pub fn count_entry(&mut self, entry: &TaskEntry, staleness: Staleness) {
+        self.count(entry.state(staleness));
+        if entry.task.kind == TaskKind::Bug && entry.task.status == TaskStatus::Open {
+            self.open_bugs += 1;
+        }
+        if entry.task.status == TaskStatus::Open
+            && owner_queue::queued(
+                entry.task.human_input.as_ref(),
+                entry.task.human_input_recorded.as_ref(),
+            )
+        {
+            self.owner_queue += 1;
+        }
+    }
+
+    /// Returns how many tasks there are in all.
+    pub fn total(&self) -> u64 {
+        self.in_progress + self.stale + self.unclaimed + self.closed
+    }
+
+    /// Counts `count` tasks in `state`.
+    pub fn add(&mut self, state: TaskState, count: u64) {
+        let counted = match state {
+            TaskState::Unclaimed => &mut self.unclaimed,
+            TaskState::InProgress => &mut self.in_progress,
+            TaskState::Stale => &mut self.stale,
+            TaskState::Done => &mut self.done,
+            TaskState::Canceled => &mut self.canceled,
+        };
+        *counted += count;
+        if matches!(state, TaskState::Done | TaskState::Canceled) {
+            self.closed += count;
+        }
+    }
+}
+
+/// A milestone with the counts of its tasks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneEntry {
+    /// Its tasks by state.
+    pub counts: Counts,
+    /// The milestone.
+    pub milestone: Milestone,
+}
+
+/// A project's latest state, for its board and its context.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Overview {
+    /// The most recently closed tasks, most recently closed first.
+    pub closed: Vec<TaskEntry>,
+    /// The latest events, oldest first.
+    pub events: Vec<Event>,
+    /// The `seq` of the latest event, or 0 before the first.
+    pub latest_seq: u64,
+    /// Every milestone, by number.
+    pub milestones: Vec<MilestoneEntry>,
+    /// Every open task, by number.
+    pub open: Vec<TaskEntry>,
+    /// The project.
+    pub project: Project,
+    /// What the open tasks wait on, by number; a task that waits on
+    /// nothing may be left out.
+    pub unmet: BTreeMap<u64, Unmet>,
+}
+
+/// Where a project stands, for its status page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Status {
+    /// Its tasks in progress, the latest active first, without their brief,
+    /// summary, and result.
+    pub active: Vec<TaskEntry>,
+    /// Its history, from the same read as its counts.
+    pub activity: Activity,
+    /// Its blocked tasks by [`task::longest_blocked`], without their brief,
+    /// summary, and result.
+    pub blocked: Vec<TaskEntry>,
+    /// All of its tasks by the derived state.
+    pub counts: Counts,
+    /// Its most recently closed done tasks, most recently closed first,
+    /// without their brief, summary, and claim.
+    pub finished: Vec<TaskEntry>,
+    /// Its forecasts of human input against what happened to the tasks that
+    /// closed within the window of its history, from the log.
+    pub forecast: StatusForecast,
+    /// Its milestones by [`milestone::shown_in_status`].
+    pub milestones: Vec<MilestoneEntry>,
+    /// Milestones that `milestones` leaves out.
+    pub more_milestones: u64,
+    /// The project.
+    pub project: Project,
+    /// Its stale tasks, the longest quiet first, without their brief,
+    /// summary, and result.
+    pub stale: Vec<TaskEntry>,
+    /// The times of its tasks done within the window of its history, from
+    /// the log.
+    pub timing: StatusTiming,
+}
+
+impl Status {
+    /// Returns the status of what a store read, at `staleness`, within
+    /// `limits`, by the domain's rules, so every store answers alike. A
+    /// status shows no brief and no summary, and no result of a held task
+    /// or claim of a done one, so it keeps none of them, whichever store
+    /// read them.
+    pub fn new(read: StatusRead, limits: StatusLimits, staleness: Staleness) -> Self {
+        let held: Vec<TaskEntry> = read.held.into_iter().map(without_text).collect();
+        let blocked: Vec<TaskEntry> = task::longest_blocked(&read.blocked, limits.blocked)
+            .into_iter()
+            .map(without_text)
+            .collect();
+        let mut counts = Counts::default();
+        let mut filed: HashMap<u64, Counts> = HashMap::new();
+        let held_counts = held
+            .iter()
+            .map(|entry| (entry.task.milestone, entry.state(staleness), 1));
+        for (milestone, state, count) in read.unheld.iter().copied().chain(held_counts) {
+            counts.add(state, count);
+            filed.entry(milestone).or_default().add(state, count);
+        }
+        counts.open_bugs = read.open_bugs;
+        let (stale, active) = task::held_by_state(&held, staleness, limits.stale, limits.active);
+        let (milestones, more_milestones) =
+            milestone::shown_in_status(read.milestones, limits.milestones);
+        let shown: Vec<u64> = milestones
+            .iter()
+            .map(|milestone| milestone.number)
+            .collect();
+        let done: Vec<DoneTiming> = read
+            .done
+            .iter()
+            .map(|life| DoneTiming {
+                closed_at_ms: life.closed_at_ms,
+                milestone: life.milestone,
+                timing: TaskTiming::of(
+                    life.created_at_ms,
+                    Some(life.closed_at_ms),
+                    staleness.now_ms,
+                    life.marks.iter().copied(),
+                ),
+            })
+            .collect();
+
+        Self {
+            active,
+            activity: activity::history(read.history, staleness.now_ms),
+            blocked,
+            counts,
+            finished: read
+                .finished
+                .into_iter()
+                .map(|mut entry| {
+                    entry.hold = None;
+                    entry.task.brief.clear();
+                    entry.task.summary = None;
+
+                    entry
+                })
+                .collect(),
+            forecast: status_forecast(&read.closed, staleness.now_ms),
+            milestones: milestones
+                .into_iter()
+                .map(|milestone| MilestoneEntry {
+                    counts: filed.remove(&milestone.number).unwrap_or_default(),
+                    milestone,
+                })
+                .collect(),
+            more_milestones,
+            project: read.project,
+            stale,
+            timing: status_timing(&done, staleness.now_ms, &shown),
+        }
+    }
+}
+
+/// Returns `entry` without its brief, summary, result, and human input,
+/// which a status shows for no open task. The block it reads as stays, the
+/// derived one of a gated task included, since the forecast that derives it
+/// goes.
+fn without_text(mut entry: TaskEntry) -> TaskEntry {
+    entry.task.blocked = entry.blocked();
+    entry.task.brief.clear();
+    entry.task.human_input = None;
+    entry.task.human_input_recorded = None;
+    entry.task.result_url = None;
+    entry.task.summary = None;
+
+    entry
+}
+
+/// What a store reads for a project's status, which [`Status::new`] shapes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatusRead {
+    /// Its open blocked tasks: all of them, or at least the limit's longest
+    /// blocked.
+    pub blocked: Vec<TaskEntry>,
+    /// Its most recently closed done tasks, most recently closed first, at
+    /// most the limit asked for.
+    pub finished: Vec<TaskEntry>,
+    /// Every task done at or after the start of the history's window, with
+    /// what its times need of its log.
+    pub done: Vec<DoneLife>,
+    /// Every task closed at or after the start of the history's window, done
+    /// or canceled, with what its forecast comparison needs of it.
+    pub closed: Vec<Closed>,
+    /// Every open task a session holds, with its claim.
+    pub held: Vec<TaskEntry>,
+    /// When every task of the project was created and closed.
+    pub history: Vec<TaskTimes>,
+    /// Every milestone.
+    pub milestones: Vec<Milestone>,
+    /// How many of its open tasks are bugs.
+    pub open_bugs: u64,
+    /// The project.
+    pub project: Project,
+    /// How many of the other tasks, closed or held by no session, there are
+    /// under each milestone in each state.
+    pub unheld: Vec<(u64, TaskState, u64)>,
+}
+
+/// A done task as its times need it: when it was created and closed, the
+/// milestone it is filed under, and the kind and time of the events of its
+/// log that its times follow from, oldest first.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DoneLife {
+    /// When the task closed, in Unix epoch milliseconds.
+    pub closed_at_ms: u64,
+    /// When the task was created, in Unix epoch milliseconds.
+    pub created_at_ms: u64,
+    /// The events that marked the task's life, with their times.
+    pub marks: Vec<(EventKind, u64)>,
+    /// The number of the milestone the task is filed under.
+    pub milestone: u64,
+}
+
+/// The kinds of event a task's times follow from, which a store reads of a
+/// done task: its claims, releases, takeovers, and blocks.
+pub const TIMING_EVENT_KINDS: [EventKind; 5] = [
+    EventKind::TaskClaimed,
+    EventKind::ClaimTakenOver,
+    EventKind::ClaimReleased,
+    EventKind::TaskBlocked,
+    EventKind::TaskUnblocked,
+];
+
+/// How much of a project's status a read answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StatusLimits {
+    /// The tasks in progress it answers.
+    pub active: usize,
+    /// The blocked tasks it answers.
+    pub blocked: usize,
+    /// The done tasks it answers.
+    pub finished: usize,
+    /// The milestones it answers.
+    pub milestones: usize,
+    /// The stale tasks it answers.
+    pub stale: usize,
+}
+
+impl StatusLimits {
+    /// Returns the limits of the status answer.
+    pub const ANSWER: Self = Self {
+        active: ag_sync_types::limit::STATUS_ACTIVE_TASKS,
+        blocked: ag_sync_types::limit::STATUS_BLOCKED_TASKS,
+        finished: ag_sync_types::limit::STATUS_FINISHED_TASKS,
+        milestones: ag_sync_types::limit::STATUS_MILESTONES,
+        stale: ag_sync_types::limit::STATUS_STALE_TASKS,
+    };
+}
+
+/// A task with its dependencies, milestone, and history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskView {
+    /// The tasks it depends on, each by number, with their live claims.
+    pub dependencies: Vec<TaskEntry>,
+    /// The tasks that depend on it, each by number, at most
+    /// [`ag_sync_types::limit::TASK_DEPENDENTS`].
+    pub dependents: Vec<TaskEntry>,
+    /// The numbers of the tasks it depends on, ascending.
+    pub depends_on: Vec<u64>,
+    /// The task entry.
+    pub entry: TaskEntry,
+    /// Events that name it, oldest first.
+    pub events: Vec<Event>,
+    /// Tasks that follow it up, the open ones first, each by number, at most
+    /// [`ag_sync_types::limit::TASK_FOLLOW_UPS`].
+    pub follow_ups: Vec<TaskEntry>,
+    /// The task it follows up, if any.
+    pub follows_up: Option<TaskEntry>,
+    /// Its links, in the order they were added.
+    pub links: Vec<TaskLink>,
+    /// The milestone it is filed under.
+    pub milestone: Milestone,
+    /// Tasks that depend on it that `dependents` leaves out.
+    pub more_dependents: u64,
+    /// Tasks that follow it up that `follow_ups` leaves out.
+    pub more_follow_ups: u64,
+    /// What the open tasks of `dependencies` and `dependents` wait on, by
+    /// number; a task that waits on nothing may be left out.
+    pub unmet: BTreeMap<u64, Unmet>,
+}
+
+/// A milestone with its tasks and history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MilestoneView {
+    /// The milestones it depends on, by number.
+    pub dependencies: Vec<Milestone>,
+    /// The milestones that depend on it, by number.
+    pub dependents: Vec<Milestone>,
+    /// The milestone with the counts of all its tasks.
+    pub entry: MilestoneEntry,
+    /// Events that name it, oldest first.
+    pub events: Vec<Event>,
+    /// Tasks filed under it that `tasks` leaves out.
+    pub more_tasks: u64,
+    /// Tasks filed under it: the open ones by number, then the closed ones,
+    /// the most recently closed first, cut to the limit asked for.
+    pub tasks: Vec<TaskEntry>,
+    /// What its open tasks of `tasks` wait on, by number; a task that waits
+    /// on nothing may be left out.
+    pub unmet: BTreeMap<u64, Unmet>,
+}
+
+/// How much of a milestone a read answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MilestoneLimits {
+    /// The latest events it answers.
+    pub events: usize,
+    /// The tasks it answers.
+    pub tasks: usize,
+}
+
+impl MilestoneLimits {
+    /// Returns the limits of the milestone answers.
+    pub const ANSWER: Self = Self {
+        events: ag_sync_types::limit::MILESTONE_EVENTS,
+        tasks: ag_sync_types::limit::MILESTONE_TASKS,
+    };
+}
+
+/// A new milestone to create.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewMilestone {
+    /// When it is created, in Unix epoch milliseconds.
+    pub at_ms: u64,
+    /// The account that creates it.
+    pub creator: Account,
+    /// The numbers of the milestones it depends on, as the caller named
+    /// them.
+    pub depends_on: Vec<u64>,
+    /// Its title and goal.
+    pub draft: MilestoneDraft,
+    /// Where to place it relative to another open milestone, or last when
+    /// `None`.
+    pub placement: Option<Placement>,
+}
+
+/// What a project starts with when it is created: an optional first
+/// milestone and the tasks filed under it, created in the same step.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Seed {
+    /// The milestone to create, if any.
+    pub milestone: Option<NewMilestone>,
+    /// The tasks to create.
+    pub tasks: Vec<NewTask>,
+}
+
+/// A new task to create.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewTask {
+    /// The claim to take on it at once, if the creator asks for one.
+    pub claim: Option<ClaimRequest>,
+    /// The account that creates it.
+    pub creator: Account,
+    /// The numbers of the tasks it depends on, as the caller named them.
+    pub depends_on: Vec<u64>,
+    /// Its title and brief.
+    pub draft: Draft,
+    /// The number of the done or canceled task it follows up, if any.
+    pub follows_up: Option<u64>,
+    /// Whether it is ordinary work or a bug, and where a bug was found,
+    /// checked by [`crate::domain::task::check_kind`].
+    pub kind: KindChange,
+    /// Its links in order, cleaned and decided by
+    /// [`crate::domain::link::new_links`]; its `task_created` adds them.
+    pub links: Vec<TaskLink>,
+    /// The duplicate guard to apply, as the numbers the caller has judged
+    /// not to be duplicates, or none to skip the guard.
+    pub guard: Option<Vec<u64>>,
+    /// The repository the caller names for it. [`Store::create_task`] and
+    /// [`Store::create_tasks`] file it by
+    /// [`crate::domain::repository::file`] against the project's list
+    /// under the lock; a start of work names one the list holds.
+    pub repository: Option<String>,
+    /// The cleaned label of the creator's session, for the event of a task
+    /// created without a claim. A claim's own label wins.
+    pub session: Option<String>,
+    /// The time of creation and the stale threshold the guard's answer is
+    /// read at.
+    pub staleness: Staleness,
+}
+
+impl NewTask {
+    /// Returns the session label `task_created` carries: the claim's when
+    /// the task is claimed at once, the creator's own otherwise.
+    pub fn event_session(&self) -> Option<String> {
+        self.claim
+            .as_ref()
+            .map_or_else(|| self.session.clone(), |claim| claim.session.clone())
+    }
+}
+
+/// A task of one `create_tasks` call.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedTask {
+    /// The positions, counted from 1, of the earlier tasks of the call it
+    /// depends on.
+    pub depends_on_new: Vec<u64>,
+    /// The task, unclaimed, behind its own duplicate guard.
+    pub task: NewTask,
+}
+
+/// What granting a claim replaced.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Claimed {
+    /// The task entry.
+    pub entry: TaskEntry,
+    /// The live claim a takeover ended.
+    pub replaced: Option<Hold>,
+}
+
+/// Who ends a live claim without finishing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Releaser {
+    /// The holding session, by the hash of its `claim_id`, with an
+    /// optional note.
+    Holder {
+        /// A note on where the work stands.
+        note: Option<String>,
+        /// The hash of the claim's proof.
+        proof: SecretHash,
+    },
+    /// An administrator, whatever the claim.
+    Administrator,
+}
+
+/// A project as the project list shows it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listed {
+    /// Its tasks by derived state.
+    pub counts: Counts,
+    /// Its open milestones, in no particular order.
+    pub open_milestones: Vec<Milestone>,
+    /// The project.
+    pub project: Project,
+}
+
+/// What a start of work did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Started {
+    /// Whether the start created the task.
+    pub created: bool,
+    /// Tasks the started task depends on, ascending by number.
+    pub dependencies: Vec<TaskEntry>,
+    /// The task the session now holds.
+    pub entry: TaskEntry,
+    /// Links attached to the started task, oldest first.
+    pub links: Vec<TaskLink>,
+    /// The milestone that task is filed under.
+    pub milestone: Milestone,
+    /// The project's open tasks after the start, by number.
+    pub open: Vec<TaskEntry>,
+    /// The project the work started in.
+    pub project: Project,
+    /// What the open tasks wait on, by number; a task that waits on
+    /// nothing may be left out.
+    pub unmet: BTreeMap<u64, Unmet>,
+}
+
+/// The project's events after a `seq`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Changes {
+    /// Oldest first.
+    pub events: Vec<Event>,
+    /// The `seq` of the project's latest event, or 0 before the first.
+    pub latest_seq: u64,
+}
+
+/// Everything Sync keeps.
+#[async_trait]
+pub trait Store: Send + Sync {
+    /// Creates `project` with its owner as its `owner` member, and when
+    /// `seed` names them, its first milestone and tasks in order, in one
+    /// step, each appending its event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectExists` when a project of any account has its
+    /// key, since no two projects share one, creating nothing.
+    async fn create_project(&self, project: Project, seed: Seed) -> Result<Project, SyncError>;
+
+    /// Returns every project the account `member` is a member of, whoever
+    /// owns it, by key and then owner, with its task counts by the state
+    /// derived at `staleness` and its open milestones.
+    async fn list_projects(
+        &self,
+        member: u64,
+        staleness: Staleness,
+    ) -> Result<Vec<Listed>, SyncError>;
+
+    /// Returns every project the account `member` is a member of, whoever
+    /// owns it, by key and then owner, without its task counts: the cheap
+    /// read of which projects an account reaches and what each lists.
+    async fn member_projects(&self, member: u64) -> Result<Vec<Project>, SyncError>;
+
+    /// Returns the one project with `key` when the account `member` is one
+    /// of its members, owned or joined, and `None` when no project has the
+    /// key or the account is not a member of the one that has it.
+    async fn find_project(
+        &self,
+        member: u64,
+        key: &ProjectKey,
+    ) -> Result<Option<Project>, SyncError>;
+
+    /// Returns the project's open tasks, its `closed_limit` most recently
+    /// closed tasks, its `event_limit` latest events, and every milestone
+    /// with its task counts by the state derived at `staleness`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn overview(
+        &self,
+        project: &ProjectAccess,
+        closed_limit: usize,
+        event_limit: usize,
+        staleness: Staleness,
+    ) -> Result<Overview, SyncError>;
+
+    /// Returns the project's status in one read: the counts of all its
+    /// tasks and of each milestone's, by the state derived at `staleness`, its
+    /// stale and in-progress tasks and its milestones within `limits`, and its
+    /// `limits.finished` most recently closed done tasks, shaped by
+    /// [`Status::new`]. It reads every held task and every milestone, and
+    /// counts the rest.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn status(
+        &self,
+        project: &ProjectAccess,
+        limits: StatusLimits,
+        staleness: Staleness,
+    ) -> Result<Status, SyncError>;
+
+    /// Returns what the project's roadmap reads, in one read, for
+    /// [`ag_sync_types::roadmap::build`]: every milestone, the closed tasks
+    /// counted by milestone and status, and, when `limits` does not overflow,
+    /// every open task without its brief and the dependencies of the open
+    /// tasks with what each task depended on is stored as; otherwise the
+    /// open tasks counted by milestone and the state derived at
+    /// `staleness`, and no dependency. When the read
+    /// [shows done work](RoadmapRead::shows_done) for `done`, it also reads
+    /// the scope's `limits.tasks` most recently closed done tasks, the
+    /// higher number first among those closed at once, each with the
+    /// numbers it depends on. Text is cleaned.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, and with `MilestoneNotFound` for a
+    /// `scope` that names no milestone of the project.
+    async fn roadmap(
+        &self,
+        project: &ProjectAccess,
+        scope: RoadmapScope,
+        done: Option<DoneWork>,
+        limits: RoadmapLimits,
+        staleness: Staleness,
+    ) -> Result<RoadmapRead, SyncError>;
+
+    /// Returns task `number` with its dependencies, its milestone, and its
+    /// latest `event_limit` events, or every event when `event_limit` is
+    /// `None`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`.
+    async fn task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        event_limit: Option<usize>,
+    ) -> Result<TaskView, SyncError>;
+
+    /// Returns at most `query.limit` tasks in `query.scope`, best first, as
+    /// [`SearchQuery::rank`] ranks them: those that match at least one of the
+    /// query's words in their title, brief, or summary, and, when the query
+    /// has a vector, those whose own vector of the same model is close to
+    /// it, each with how many of the query's words matched, how many of
+    /// those matched in its title, and whether its meaning is close.
+    ///
+    /// Both stores rank with [`SearchQuery::rank`] over the text of every
+    /// task of the project, and over its vectors of the query's model, read
+    /// with the tasks in one read-only transaction; vectors of another model
+    /// are ignored. They answer alike. That is a scan: when a project
+    /// outgrows it, an index, such as a full-text or vector one, replaces
+    /// it, as long as it answers the same tasks in the same order.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn search(
+        &self,
+        project: &ProjectAccess,
+        query: &SearchQuery,
+    ) -> Result<Searched, SyncError>;
+
+    /// Returns every open task of the project that has a vector made by
+    /// `model`, with its number and title, oldest first, read in one
+    /// read-only transaction. Tasks without a vector, or with one of another
+    /// model, are left out. Like [`Self::search`] it is a scan that an index
+    /// replaces when a project outgrows it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn open_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<Embedded>, SyncError>;
+
+    /// Returns at most `limit` tasks of every project whose vector is
+    /// missing or made by a model other than `model`, after `after` in the
+    /// order of [`Position`], with the text each has now. It is the
+    /// embedder's read, which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn pending_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<Pending>, SyncError>;
+
+    /// Stores `vector`, made by `model`, as the vector of the task
+    /// `pending` names, when its title, brief, and summary are still those
+    /// of `pending`, and returns whether it did. It neither appends an event
+    /// nor counts as the task's activity.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn store_embedding(
+        &self,
+        pending: &Pending,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` events after `after`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn changes(
+        &self,
+        project: &ProjectAccess,
+        after: u64,
+        limit: usize,
+    ) -> Result<Changes, SyncError>;
+
+    /// Creates a task numbered next in the project, appending
+    /// `task_created`, and, when `task.claim` is set, claims it for that
+    /// session, appending `task_claimed`. When `task.guard` is set, it
+    /// first compares the title with every open task by
+    /// [`crate::domain::guard::similar`] and refuses while
+    /// [`crate::domain::guard::blocking`] says so, all under the project's
+    /// lock, so two sessions cannot both create the same work. Comparing
+    /// reads every open task's title; an index of title words replaces that
+    /// scan when a project outgrows it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `Invalid` naming `repository` by
+    /// [`crate::domain::repository::file`], `Invalid` naming `milestone` for
+    /// a milestone that is not an open milestone of the project by
+    /// [`crate::domain::milestone::check_filing`], `Invalid` naming
+    /// `not_duplicates`, `follows_up`, or `depends_on` by
+    /// [`crate::domain::guard::check_named`],
+    /// [`crate::domain::task::check_follow_up`], and
+    /// [`crate::domain::dependency::plan_new`], or `PossibleDuplicates`. The
+    /// task's dependencies are stored in the same step and append no event
+    /// of their own.
+    async fn create_task(
+        &self,
+        project: &ProjectAccess,
+        task: NewTask,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Creates every task of `tasks` in order, all or none, as one change
+    /// under the project's lock: each checked as [`Store::create_task`]
+    /// checks one, its dependencies decided by
+    /// [`crate::domain::dependency::plan_call`], and the duplicate guard
+    /// applied by [`crate::domain::guard::bulk`] against the open titles
+    /// read once before the first is created. Each appends its own
+    /// `task_created`; none is claimed. Returns the created tasks in order.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `Invalid` naming the position of the
+    /// first task that breaks a rule, or `PossibleDuplicatesInCall` with
+    /// every task the guard holds.
+    async fn create_tasks(
+        &self,
+        project: &ProjectAccess,
+        tasks: Vec<PlannedTask>,
+    ) -> Result<Vec<TaskEntry>, SyncError>;
+
+    /// Files task `number` under the milestone `milestone` as `actor` at
+    /// `at_ms`, and appends `task_milestone_set`. Setting the
+    /// milestone the task has, closed or not, changes nothing, refuses
+    /// nothing, and appends nothing. A closed task may change its milestone
+    /// too.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `Invalid` naming
+    /// `milestone` by [`crate::domain::milestone::check_filing`].
+    async fn set_task_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Changes what task `number` depends on by `change`, as `actor` with
+    /// the `session` label at `at_ms`, under the project's lock: decided by
+    /// [`crate::domain::dependency::plan`], then, over the dependencies of
+    /// the open tasks the added ones reach, read under the same lock, by
+    /// [`crate::domain::dependency::check_cycle`]. It removes before it
+    /// adds and appends one `task_dependency_removed` or
+    /// `task_dependency_added` naming the task per dependency, in that
+    /// order, each by ascending number; a change that leaves the task as it
+    /// was appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`,
+    /// `Invalid` naming `add` or `remove`, or `DependencyCycle`.
+    async fn change_task_dependencies(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: DependencyChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Changes the links of task `number` by `change`, as `actor` with the
+    /// `session` label at `at_ms`, under the project's lock, as decided by
+    /// [`crate::domain::link::plan`]. It removes before it adds and appends
+    /// one `task_link_removed` per removed target, then one
+    /// `task_link_added` per relabeled link and per added link, each in the
+    /// call's order; an added link is ordered by its event's `seq`. A change
+    /// that leaves the task as it was appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
+    /// `Invalid` naming `add` or `remove`.
+    async fn change_task_links(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: LinkChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Corrects the title, brief, acceptance criteria, or human-input
+    /// forecast of task `number` as `request` asks, as `actor` with the
+    /// `session` label at `at_ms`, under the project's lock, as decided by
+    /// [`ag_sync_types::edit::Request::decide`], appending one `task_edited`
+    /// when it changes the title, brief, or criteria, then one
+    /// `task_human_input_set` when it changes the forecast. A forecast
+    /// stores `at_ms` as the time it was set, and the recorded input never
+    /// changes with it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `Invalid` for a
+    /// change of a closed task's brief, acceptance criteria, or forecast. A
+    /// change of the criteria alone leaves the task's vector as it is.
+    async fn edit_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: EditRequest,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Corrects the kind of open task `number` to `change`, as `actor` with
+    /// the `session` label at `at_ms`, under the project's lock, appending
+    /// `task_kind_changed`. A task already of that kind, found where it says,
+    /// changes nothing and appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `TaskClosed`.
+    async fn change_task_kind(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: KindChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Makes task `number`, in any state, name the repository of the
+    /// project's list that `requested` names, by
+    /// [`crate::domain::repository::named`], as `actor` with the `session`
+    /// label at `at_ms`, under the project's lock, appending
+    /// `task_repository_set`. Naming the repository the task names changes
+    /// nothing and appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `Invalid` naming
+    /// `repository`.
+    async fn set_task_repository(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        requested: &str,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Changes the project's repositories by `add` and `remove` for the
+    /// asking account, as `actor` with the `session` label at `at_ms`,
+    /// under the project's lock, as [`crate::domain::repository::plan`]
+    /// decides over the open tasks that name a repository. It appends one
+    /// `project_repository_removed` per removed and then one
+    /// `project_repository_added` per added repository, naming neither a
+    /// task nor a milestone; a change that leaves the list as it was
+    /// appends nothing. Returns the project.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, or `Invalid` naming `add`
+    /// or `remove`.
+    async fn change_repositories(
+        &self,
+        project: &ProjectAccess,
+        (add, remove): (&[String], &[String]),
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Project, SyncError>;
+
+    /// Returns the project's standing decisions, ordered by topic as
+    /// [`ag_sync_types::human_input::Topic::ALL`] lists them, in one read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn decisions(&self, project: &ProjectAccess) -> Result<Vec<StandingDecision>, SyncError>;
+
+    /// Sets the standing decision of `topic` to `text` as `actor` at
+    /// `at_ms`, under the project's lock, as
+    /// [`crate::domain::decision::set`] decides, replacing the one before
+    /// and appending `decision_set`, naming neither a task nor a
+    /// milestone. Setting the text the project keeps changes nothing and
+    /// appends nothing. Returns the decision the project keeps.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `AlwaysAsks`, or
+    /// `Invalid` naming `text`.
+    async fn set_decision(
+        &self,
+        project: &ProjectAccess,
+        (topic, text): (Topic, &str),
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<StandingDecision, SyncError>;
+
+    /// Revokes the standing decision of `topic` as `actor` at `at_ms`,
+    /// under the project's lock, as [`crate::domain::decision::revoke`]
+    /// decides: it deletes the decision and appends `decision_revoked`,
+    /// naming neither a task nor a milestone. Revoking a topic that has
+    /// none changes nothing and appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, or `AlwaysAsks`.
+    async fn revoke_decision(
+        &self,
+        project: &ProjectAccess,
+        topic: Topic,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError>;
+
+    /// Takes the oldest `submitted` idea of every project, by submission
+    /// time, then project key, then identifier, for a planner run at
+    /// `at_ms`: under its project's lock it moves the idea to `planning`,
+    /// as [`crate::domain::idea::begin_planning`] decides, and appends no
+    /// event. Returns it with its project, or nothing when no idea waits.
+    /// Of two takers of one idea, one takes it. It is the planner's read,
+    /// which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError>;
+
+    /// Recovers, at `now_ms`, the ideas that a stopped run left `planning`:
+    /// each idea whose `planning` began at `updated_at_ms`, with
+    /// `updated_at_ms` plus `lease_ms` not after `now_ms`
+    /// ([`crate::domain::idea::held`] is the opposite), oldest first. Under
+    /// its project's lock, and after reading it again there, as
+    /// [`crate::domain::idea::recover`] decides over the runs that took
+    /// it, it moves the idea back to `submitted`, appending nothing, or,
+    /// once [`crate::domain::idea::MAX_RUNS`] runs took it, to `failed`,
+    /// appending `idea_failed` as [`Store::fail_idea`] does. An idea that
+    /// another run took meanwhile is left alone, and of two recoverers of
+    /// one idea, one recovers it. Names no account, like
+    /// [`Store::take_idea`]. Returns how many ideas it did each to, and
+    /// when the earliest lease among the ideas still `planning` ends.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError>;
+
+    /// Stores `proposal` for the `planning` idea `id` of the project at
+    /// `at_ms`, under the project's lock, as
+    /// [`crate::domain::idea::propose`] decides: it moves the idea to
+    /// `proposed` and appends `idea_proposed` as the idea's submitter with
+    /// the session label `planner`. The store keeps the proposal as given;
+    /// the planner checks it first. Returns whether it did: `false`
+    /// changes nothing and appends nothing, for an idea that is missing or
+    /// not `planning`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn propose_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        proposal: &Proposal,
+        at_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Ends the `planning` idea `id` of the project as failed for `reason`
+    /// at `at_ms`, under the project's lock, as
+    /// [`crate::domain::idea::fail`] decides: it moves the idea to
+    /// `failed` with the reason as one cleaned line of at most 300
+    /// characters and appends `idea_failed` as the idea's submitter with
+    /// the session label `planner`. Returns whether it did: `false`
+    /// changes nothing and appends nothing, for an idea that is missing or
+    /// not `planning`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn fail_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        reason: &str,
+        at_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Applies the proposal of the `proposed` idea `id` for the owner, as
+    /// `actor` at `at_ms`, under the project's lock, in one transaction: as
+    /// [`crate::domain::idea::accept`] decides it, it creates the new
+    /// milestone as [`Store::create_milestone`] does or takes the open one
+    /// named, files every task of `acceptance` under it and creates them as
+    /// [`Store::create_tasks`] does, with its duplicate guard, appends
+    /// `idea_accepted` naming the idea, the milestone, and the tasks, and
+    /// stores the applied proposal with the state `accepted`. A refusal
+    /// undoes all of it. The tasks' creator is the actor.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `IdeaNotFound`,
+    /// `IdeaNotProposed`, and every refusal of the creations.
+    async fn accept_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        acceptance: Acceptance,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Accepted, SyncError>;
+
+    /// Turns the proposal of the `proposed` idea `id` down for the owner, as
+    /// `actor` at `at_ms`, under the project's lock, as
+    /// [`crate::domain::idea::reject`] decides: it moves the idea to
+    /// `rejected` with the proposal as it was and appends `idea_rejected`
+    /// with the cleaned reason. Returns the idea.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `IdeaNotFound`,
+    /// `IdeaNotProposed`, or `Invalid` naming `reason`.
+    async fn reject_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        reason: &str,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Idea, SyncError>;
+
+    /// Returns, in one read, what [`Proposal::check`] compares a proposal
+    /// with: the project's repositories, what each of its tasks and
+    /// milestones is stored as, its open tasks and the dependencies between
+    /// them, and the numbers its next task and milestone take.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn proposal_snapshot(&self, project: &ProjectAccess) -> Result<Snapshot, SyncError>;
+
+    /// Takes the idea `text` for the project as `submitter` at `at_ms`,
+    /// under the project's lock, as [`crate::domain::idea::submit`] decides
+    /// over the ideas the project took on that UTC day, whatever became of
+    /// them: it stores the idea `id` as `submitted` and appends
+    /// `idea_submitted`, naming neither a task nor a milestone, with the
+    /// identifier as its body. Returns the idea.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `Invalid` naming `text`, or
+    /// `IdeaLimit` for the 21st idea of the day.
+    async fn submit_idea(
+        &self,
+        project: &ProjectAccess,
+        id: &IdeaId,
+        text: &str,
+        submitter: &Account,
+        at_ms: u64,
+    ) -> Result<Idea, SyncError>;
+
+    /// Returns the idea `id` of the project, in one read, its text cleaned
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `IdeaNotFound`, also for an
+    /// identifier of another project.
+    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError>;
+
+    /// Returns at most `limit` ideas of the project, the latest submitted
+    /// first and then by identifier descending, in one read, their text
+    /// cleaned again.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError>;
+
+    /// Blocks or unblocks open task `number` as `request` asks, as `actor`
+    /// with the `session` label at `at_ms`, under the project's lock, as
+    /// decided by [`ag_sync_types::block::Request::decide`], appending
+    /// `task_blocked` or `task_unblocked`. It returns the task and whether
+    /// the request changed it; one that leaves it as it was appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `TaskClosed`.
+    async fn set_task_blocked(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: BlockRequest,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<(TaskEntry, bool), SyncError>;
+
+    /// Records `text`, cleaned by [`ag_sync_types::human_input::answer`], as
+    /// `actor`'s input for open task `number` at `at_ms`, under the
+    /// project's lock, replacing the one before, and appends
+    /// `human_input_recorded` with the cleaned text as its body. It changes
+    /// no claim, block, or forecast.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, then
+    /// `NoHumanInput` for a task that is unset or forecast as `none`, by
+    /// [`crate::domain::task::check_takes_input`], and last `Invalid` naming
+    /// `text`.
+    async fn record_human_input(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        text: &str,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Returns every milestone of the project, by number, without counts.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn milestones(&self, project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError>;
+
+    /// Returns milestone `number` with the counts of all its tasks at
+    /// `staleness`, at most `task_limit` of its tasks, its open ones first,
+    /// with how many it left out, the milestones it depends on and those
+    /// that depend on it, and its latest `event_limit` events.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `MilestoneNotFound`.
+    async fn milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        limits: MilestoneLimits,
+        staleness: Staleness,
+    ) -> Result<MilestoneView, SyncError>;
+
+    /// Creates an open milestone numbered next in the project and appends
+    /// `milestone_created`. Its dependencies, decided by
+    /// [`crate::domain::milestone::plan_new_dependencies`], are stored in
+    /// the same step and append no event of their own.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `Invalid` naming `depends_on`.
+    async fn create_milestone(
+        &self,
+        project: &ProjectAccess,
+        milestone: NewMilestone,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Applies `edit` to open milestone `number` as `actor` at `at_ms`,
+    /// appending `milestone_edited` when its title, goal, or acceptance
+    /// criteria change.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `MilestoneNotFound`, or
+    /// `MilestoneClosed` by [`crate::domain::milestone::check_open`].
+    async fn edit_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        edit: MilestoneEdit,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Moves open milestone `number` according to `placement` under the
+    /// project's lock as `actor` with `session` at `at_ms`, shifting the
+    /// affected range in one step and appending `milestone_moved`, or
+    /// appending nothing when it is already in that place.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `MilestoneNotFound`,
+    /// `MilestoneClosed`, or `Invalid` naming `before` or `after`.
+    async fn move_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        placement: Placement,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Changes what milestone `number` depends on by `change`, as `actor`
+    /// with the `session` label at `at_ms`, under the project's lock:
+    /// decided by [`crate::domain::milestone::plan_dependencies`], then,
+    /// over every milestone of the project, read under the same lock, by
+    /// [`crate::domain::milestone::check_cycle`]. It removes before it adds
+    /// and appends one `milestone_dependency_removed` or
+    /// `milestone_dependency_added` naming the milestone per dependency, in
+    /// that order, each by ascending number; a change that leaves the
+    /// milestone as it was appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `MilestoneNotFound`,
+    /// `MilestoneClosed`, `Invalid` naming `add` or `remove`, or
+    /// `DependencyCycle`.
+    async fn change_milestone_dependencies(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        change: DependencyChange,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Closes open milestone `number` as `status` as `actor` at `at_ms`,
+    /// leaving its tasks as they are, and appends `milestone_done` or
+    /// `milestone_canceled`. Closing it as done with `criteria_met` naming
+    /// each of its acceptance criteria confirms them, by
+    /// [`crate::domain::milestone::confirms_closure`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `MilestoneNotFound`,
+    /// `MilestoneClosed`, or `Invalid` for an open `status`, by
+    /// [`crate::domain::milestone::closure`], and for `criteria_met` that
+    /// the rules refuse, changing nothing.
+    async fn close_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        (status, criteria_met): (MilestoneStatus, Option<&[u64]>),
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Opens closed milestone `number` again as `actor` at `at_ms` and
+    /// appends `milestone_reopened`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `MilestoneNotFound`, or
+    /// `MilestoneOpen` by [`crate::domain::milestone::check_closed`].
+    async fn reopen_milestone(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Milestone, SyncError>;
+
+    /// Gives task `number` the claim `request` asks for, as
+    /// [`crate::domain::claim::decide`] allows, ending a live claim on a
+    /// takeover, and appends `task_claimed` or `claim_taken_over`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
+    /// `TaskHeld`.
+    async fn claim_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: ClaimRequest,
+    ) -> Result<Claimed, SyncError>;
+
+    /// Appends `note_added` with `note` as `actor`, when `proof` is the
+    /// hash of the task's live claim by [`crate::domain::claim::check_proof`],
+    /// and counts it as the claim's activity at `at_ms`. Returns the
+    /// event's `seq`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
+    /// `NotYourClaim`.
+    async fn add_note(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        actor: &Account,
+        note: String,
+        at_ms: u64,
+    ) -> Result<u64, SyncError>;
+
+    /// Marks task `number` done with `finish` as `actor` when `proof` is
+    /// the hash of its live claim, ends the claim, and appends
+    /// `task_finished` with the summary. A `finish` whose `criteria_met`
+    /// names each of the task's acceptance criteria confirms them, by
+    /// [`crate::domain::task::Finish::confirms`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
+    /// `NotYourClaim`, and `Invalid` for `criteria_met` that the rules
+    /// refuse, changing nothing.
+    async fn finish_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        actor: &Account,
+        finish: Finish,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Counts `at_ms` as the activity of task `number`'s live claim, when
+    /// `proof` is the hash of that claim by
+    /// [`crate::domain::claim::check_proof`]. It changes nothing else and
+    /// appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
+    /// `NotYourClaim`.
+    async fn report_activity(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        at_ms: u64,
+    ) -> Result<(), SyncError>;
+
+    /// Ends task `number`'s live claim as `actor`, and appends
+    /// `claim_released` with the holder's note, if any.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`; for the holder,
+    /// with `TaskClosed` or `NotYourClaim` by
+    /// [`crate::domain::claim::check_proof`]; for an administrator, with
+    /// `TaskUnclaimed` by [`crate::domain::claim::check_held`].
+    async fn release_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        releaser: Releaser,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Cancels open task `number` as `actor`, keeps the reason of
+    /// `cancellation` as the task's summary, ends its live claim, clears its
+    /// block, and appends `task_canceled` with the reason as its body and
+    /// the cancellation's session label.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `TaskClosed`.
+    async fn cancel_task(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        cancellation: &Cancellation,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<TaskEntry, SyncError>;
+
+    /// Starts `work` in the project `project` names, : in one change under the
+    /// project's lock, it decides by [`crate::domain::work::decide`] over the
+    /// project's tasks and milestones and claims the task that decision names,
+    /// appending `task_claimed` or `claim_taken_over`, or creates the task
+    /// under the milestone the decision names with the claim, appending
+    /// `task_created` and `task_claimed`. The task records the session's
+    /// repository when [`crate::domain::repository::of_session`] finds it
+    /// in the project's list: a created task names it, and a claimed one
+    /// that names none comes to name it, appending `task_repository_set`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, with `TaskInProgress`, with
+    /// `MilestoneRequired`, and for a takeover with `Invalid` or
+    /// `TaskClosed`.
+    async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError>;
+
+    /// Returns the members of the project and, when the asking account is
+    /// its owner, its invitations pending at `now_ms`; for any other member
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn members(&self, project: &ProjectAccess, now_ms: u64) -> Result<Members, SyncError>;
+
+    /// Invites `invitation.invitee` to the project for the asking account,
+    /// under the invitee's account lock and then the project's lock, as
+    /// [`crate::domain::member::check_invite`] decides over the members, the
+    /// invitations pending at `invitation.invited_at_ms`, after deleting the
+    /// project's expired ones, and how many of other projects the invitee
+    /// holds pending then. An invitee with a pending invitation keeps its
+    /// identifier and takes the new times and inviter. Returns the stored
+    /// invitation.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `AlreadyMember`, or
+    /// `LimitReached`.
+    async fn invite(
+        &self,
+        project: &ProjectAccess,
+        invitation: Invitation,
+    ) -> Result<Invitation, SyncError>;
+
+    /// Ends the project's invitation `id` pending at `now_ms`, under the
+    /// project's lock, for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, or `InvitationNotFound`.
+    async fn revoke_invitation(
+        &self,
+        project: &ProjectAccess,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<(), SyncError>;
+
+    /// Returns the invitations of the account `invitee` pending at
+    /// `now_ms`, each with its project, oldest first.
+    async fn invitations(&self, invitee: u64, now_ms: u64) -> Result<Vec<Received>, SyncError>;
+
+    /// Accepts the invitation `id` of the account `invitee` pending at
+    /// `now_ms`: under its project's lock, as
+    /// [`crate::domain::member::check_member_room`] decides, it ends the
+    /// invitation and makes the invitee a `member`, added by the owner that
+    /// invited it at `now_ms`, in one step. Returns the project it joined.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `InvitationNotFound` or `LimitReached`.
+    async fn accept_invitation(
+        &self,
+        invitee: u64,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<Project, SyncError>;
+
+    /// Ends the invitation `id` of the account `invitee` pending at
+    /// `now_ms`, and changes nothing else.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `InvitationNotFound`.
+    async fn decline_invitation(
+        &self,
+        invitee: u64,
+        id: &InvitationId,
+        now_ms: u64,
+    ) -> Result<(), SyncError>;
+
+    /// Makes the account `departing` stop being a member of the project, as
+    /// [`crate::domain::member::check_removal`] decides for the asking
+    /// account: in one change under the project's lock, it ends each live
+    /// claim `departing` holds there, by ascending task number, appending
+    /// `claim_released` as `actor` at `at_ms` with no session and the
+    /// departure's note, then deletes its member row. Tasks, notes, events,
+    /// and ended claims stay. Returns how it departed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `MemberNotFound`, or
+    /// `OwnerCannotLeave`.
+    async fn remove_member(
+        &self,
+        project: &ProjectAccess,
+        departing: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Departure, SyncError>;
+
+    /// Hands ownership of the project to its member `heir`, as
+    /// [`crate::domain::member::check_transfer`] decides for the asking
+    /// account: in one change under the project's lock, the asking owner
+    /// becomes a `member`, `heir` the `owner`, and the project's owner
+    /// `heir`. Appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `MemberNotFound`, or
+    /// `Invalid`.
+    async fn transfer_ownership(&self, project: &ProjectAccess, heir: u64)
+    -> Result<(), SyncError>;
+
+    /// Returns every project with the `seq` of its latest event, by key. It
+    /// is the notifier's read, which names no account: no tool or route
+    /// reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn project_heads(&self) -> Result<Vec<ProjectHead>, SyncError>;
+
+    /// Counts the onboarding funnel of the projects created in `window`, as
+    /// `ag_sync_types::funnel` decides it, from every project's events
+    /// whichever account owns it. It names no account and reads nothing but
+    /// counts: no tool reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn onboarding_funnel(&self, window: Window) -> Result<OnboardingFunnel, SyncError>;
+
+    /// Records the question notice `key` of the project as pending and due
+    /// at `due_at_ms`, inserted at `now_ms`, unless the project already has
+    /// one for the task and forecast time, and returns whether it did. A
+    /// second insert of one key changes nothing, whatever the notice has
+    /// become since, so a question is emailed at most once. Runs under the
+    /// project's lock and appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `TaskNotFound` for a task the
+    /// project lacks.
+    async fn insert_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` pending notices of every project that are due
+    /// at `now_ms`, the earliest `due_at_ms` first, then by project key,
+    /// task number, and forecast time, each with its project. It is the
+    /// notifier's read, which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn due_notices(&self, now_ms: u64, limit: usize) -> Result<Vec<DueNotice>, SyncError>;
+
+    /// Ends the pending notice `key` of the project at `now_ms` as `ending`
+    /// decides, counting the call the ending follows, and returns whether it
+    /// did: `false` changes nothing, for a notice that does not exist or is
+    /// not pending. Runs under the project's lock and appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn finish_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Keeps the pending notice `key` of the project pending after a failed
+    /// attempt at `now_ms`, counting it and due again at `due_at_ms`, and
+    /// returns whether it did: `false` changes nothing, for a notice that
+    /// does not exist or is not pending. Runs under the project's lock and
+    /// appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn reschedule_notice(
+        &self,
+        project: &ProjectAccess,
+        key: NoticeKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Stores `token`.
+    async fn create_token(&self, token: NewToken) -> Result<Token, SyncError>;
+
+    /// Returns the live tokens of the account `github_id`, newest first.
+    async fn list_tokens(&self, github_id: u64) -> Result<Vec<Token>, SyncError>;
+
+    /// Revokes the token `token_id` of the account `github_id`, which stops
+    /// working at once. Revoking a token that does not exist succeeds.
+    async fn revoke_token(&self, github_id: u64, token_id: &str) -> Result<(), SyncError>;
+
+    /// Revokes every token of the account `github_id`, which stop working
+    /// at once. An account without tokens succeeds.
+    async fn revoke_all_tokens(&self, github_id: u64) -> Result<(), SyncError>;
+
+    /// Returns the account of the live token whose hash is `hash`, and
+    /// records `now_ms` as its last use when
+    /// [`crate::domain::token::records_use`] says so, in the same step.
+    async fn authenticate(
+        &self,
+        hash: SecretHash,
+        now_ms: u64,
+    ) -> Result<Option<AuthenticatedToken>, SyncError>;
+}

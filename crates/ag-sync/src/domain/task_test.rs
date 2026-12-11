@@ -1,0 +1,800 @@
+use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::model::{
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, TaskKind, TaskState,
+    TaskSummary,
+};
+
+use super::test_support::{held, now, open_task, unheld};
+use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::refusal::Refusal;
+use crate::domain::task::{
+    Cancellation, Draft, Finish, TaskEntry, TaskStatus, Wording, block_request, check_claimable,
+    check_open, check_takes_input, held_by_state, longest_blocked, require_human_input,
+};
+use crate::service::test_support::{STALE_AFTER_MS, octocat};
+
+#[test]
+fn state_derives_from_the_status_and_the_claim() {
+    // Arrange
+    let quiet_since = TEST_NOW_MS - STALE_AFTER_MS;
+    let mut done = open_task(1, "Done");
+    done.status = TaskStatus::Done;
+    let mut canceled = open_task(2, "Canceled");
+    canceled.status = TaskStatus::Canceled;
+    let cases = [
+        (held(done, octocat(), TEST_NOW_MS), TaskState::Done),
+        (unheld(canceled), TaskState::Canceled),
+        (unheld(open_task(3, "Open")), TaskState::Unclaimed),
+        (
+            held(open_task(4, "Active"), octocat(), quiet_since),
+            TaskState::InProgress,
+        ),
+        (
+            held(open_task(5, "Quiet"), octocat(), quiet_since - 1),
+            TaskState::Stale,
+        ),
+    ];
+
+    for (entry, expected) in cases {
+        // Act
+        let state = entry.state(now());
+
+        // Assert
+        assert_eq!(state, expected, "{}", entry.task.title);
+    }
+}
+
+#[test]
+fn entries_answer_their_summary_and_whole_task() {
+    // Arrange
+    let mut task = open_task(12, "Add search");
+    task.brief = "Goal".to_owned();
+    task.milestone = 3;
+    let entry = held(task, octocat(), TEST_NOW_MS);
+
+    // Act
+    let summary = entry.to_summary(now());
+    let whole = entry.to_api(now());
+
+    // Assert
+    let holder = Holder {
+        claimed_at_ms: TEST_NOW_MS,
+        github_login: "octocat".to_owned(),
+        last_activity_at_ms: TEST_NOW_MS,
+        session: Some("api".to_owned()),
+    };
+    assert_eq!(
+        summary,
+        TaskSummary {
+            human_input: None,
+            human_input_recorded: None,
+            closed_at_ms: None,
+            first_claimed_at_ms: None,
+            blocked: None,
+            broken: None,
+            kind: TaskKind::Task,
+            link: None,
+            follows_up: None,
+            holder: Some(holder),
+            milestone: 3,
+            number: 12,
+            repository: None,
+            state: TaskState::InProgress,
+            title: "Add search".to_owned(),
+            updated_at_ms: TEST_NOW_MS,
+            waits_on: None,
+            waits_on_milestones: None,
+        }
+    );
+    assert_eq!(
+        whole,
+        model::Task {
+            human_input: None,
+            human_input_recorded: None,
+            first_claimed_at_ms: None,
+            acceptance_criteria: Vec::new(),
+            criteria_confirmed: false,
+            blocked: None,
+            found_in: None,
+            kind: TaskKind::Task,
+            links: None,
+            brief: "Goal".to_owned(),
+            closed_at_ms: None,
+            created_at_ms: TEST_NOW_MS,
+            created_by: "octocat".to_owned(),
+            depends_on: None,
+            follows_up: None,
+            milestone: 3,
+            number: 12,
+            repository: None,
+            result_url: None,
+            state: TaskState::InProgress,
+            summary: None,
+            title: "Add search".to_owned(),
+            updated_at_ms: TEST_NOW_MS,
+            waits_on_milestones: None,
+        }
+    );
+}
+
+#[test]
+fn drafts_clean_their_text_and_name_the_field_outside_its_limits() {
+    // Arrange
+    let long_brief = "b".repeat(4_001);
+
+    // Act
+    let draft = Draft::new(" Add\nsearch ", " Goal\n", 2);
+    let untitled = Draft::new("", "", 2);
+    let long = Draft::new("Title", &long_brief, 2);
+
+    // Assert
+    assert_eq!(
+        draft,
+        Ok(Draft {
+            human_input: None,
+            acceptance_criteria: Vec::new(),
+            brief: "Goal".to_owned(),
+            milestone: 2,
+            title: "Add search".to_owned(),
+        })
+    );
+    assert_eq!(
+        untitled,
+        Err(Refusal::Invalid(
+            "title must be 1 to 200 characters".to_owned()
+        ))
+    );
+    assert_eq!(
+        long,
+        Err(Refusal::Invalid(
+            "brief must be at most 4000 characters".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn wording_cleans_its_text_and_files_a_draft_under_a_milestone() {
+    // Arrange
+    let long_brief = "b".repeat(4_001);
+
+    // Act
+    let wording = Wording::new(" Add\nsearch ", " Goal\n");
+    let untitled = Wording::new("", "");
+    let long = Wording::new("Title", &long_brief);
+
+    // Assert
+    assert_eq!(
+        wording,
+        Ok(Wording {
+            brief: "Goal".to_owned(),
+            title: "Add search".to_owned(),
+        })
+    );
+    assert_eq!(
+        Wording::new(" Add\nsearch ", " Goal\n").map(|wording| wording.under(4)),
+        Ok(Draft {
+            human_input: None,
+            acceptance_criteria: Vec::new(),
+            brief: "Goal".to_owned(),
+            milestone: 4,
+            title: "Add search".to_owned(),
+        })
+    );
+    assert_eq!(
+        untitled,
+        Err(Refusal::Invalid(
+            "title must be 1 to 200 characters".to_owned()
+        ))
+    );
+    assert_eq!(
+        long,
+        Err(Refusal::Invalid(
+            "brief must be at most 4000 characters".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn cancellations_take_a_reason_and_keep_it_as_the_outcome() {
+    // Act
+    let canceled = Cancellation::new("  Superseded\r\nby #12 ", Some(" studio "));
+    let anonymous = Cancellation::new("Dropped", Some(" "));
+    let empty = Cancellation::new(" \n ", None);
+    let long = Cancellation::new(&"a".repeat(2_001), None);
+    let longest = Cancellation::new(&"a".repeat(2_000), None);
+    let unlabeled = Cancellation::new("Dropped", Some(&"s".repeat(101)));
+
+    // Assert
+    let canceled = canceled.expect("a reason in its limits");
+    assert_eq!(canceled.reason, "Superseded\nby #12");
+    assert_eq!(canceled.session.as_deref(), Some("studio"));
+    assert_eq!(
+        canceled.outcome(),
+        Finish {
+            criteria_met: None,
+            nothing_needed: false,
+            result_url: None,
+            summary: "Superseded\nby #12".to_owned(),
+        }
+    );
+    assert_eq!(anonymous.map(|cancel| cancel.session), Ok(None));
+    assert_eq!(
+        empty,
+        Err(Refusal::Invalid(
+            "reason must be 1 to 2000 characters".to_owned()
+        ))
+    );
+    assert_eq!(long, empty);
+    assert!(longest.is_ok());
+    assert_eq!(
+        unlabeled,
+        Err(Refusal::Invalid(
+            "session must be at most 100 characters".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_finish_confirms_the_criteria_the_shared_rules_confirm() {
+    // Arrange
+    let mut task = open_task(12, "Add search");
+    task.acceptance_criteria = vec!["Tests pass".to_owned(), "Docs match".to_owned()];
+    let naming = |numbers: &[u64]| Finish {
+        criteria_met: Some(numbers.to_vec()),
+        ..Finish::new("Done", None).expect("a summary in its limits")
+    };
+
+    // Act
+    let confirmed = naming(&[2, 1]).confirms(&task);
+    let unconfirmed = Finish::new("Done", None).and_then(|finish| finish.confirms(&task));
+    let lacking = naming(&[2]).confirms(&task);
+
+    // Assert
+    assert_eq!(confirmed, Ok(true));
+    assert_eq!(unconfirmed, Ok(false));
+    assert_eq!(
+        lacking,
+        Err(Refusal::invalid(
+            "#12 is finished only once every acceptance criterion is met: criteria_met lacks 1 \
+             (\"Tests pass\"). Finish the work, correct the criteria with edit_task if what done \
+             means changed, or release the task."
+        ))
+    );
+}
+
+#[test]
+fn finishes_take_a_summary_and_an_optional_web_url() {
+    // Arrange
+    let url = "https://github.com/acme/app/pull/1";
+
+    // Act
+    let with_url = Finish::new(" Added search ", Some(&format!(" {url} ")));
+    let without_url = Finish::new("Added search", Some(" "));
+    let plain_http = Finish::new("Added search", Some("http://example.com"));
+    let unsummarized = Finish::new("", None);
+
+    // Assert
+    assert_eq!(
+        with_url,
+        Ok(Finish {
+            criteria_met: None,
+            nothing_needed: false,
+            result_url: Some(url.to_owned()),
+            summary: "Added search".to_owned(),
+        })
+    );
+    assert_eq!(
+        without_url,
+        Ok(Finish {
+            criteria_met: None,
+            nothing_needed: false,
+            result_url: None,
+            summary: "Added search".to_owned(),
+        })
+    );
+    assert!(plain_http.is_ok());
+    assert_eq!(
+        unsummarized,
+        Err(Refusal::Invalid(
+            "summary must be 1 to 2000 characters".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn finishes_refuse_anything_but_a_web_url_with_a_host() {
+    // Arrange
+    let long = format!("https://example.com/{}", "p".repeat(2_048));
+    let invalid = [
+        "ftp://example.com",
+        "example.com",
+        "https://",
+        "https:///path",
+        "https://exa mple.com",
+        "https://example.com/\u{e9}",
+        long.as_str(),
+    ];
+
+    for url in invalid {
+        // Act
+        let finish = Finish::new("Added search", Some(url));
+
+        // Assert
+        assert_eq!(
+            finish,
+            Err(Refusal::Invalid(
+                "result_url must be an http:// or https:// URL of at most 2048 characters"
+                    .to_owned()
+            )),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn check_open_refuses_closed_tasks_with_their_status() {
+    // Arrange
+    let open = open_task(1, "Open");
+    let mut done = open_task(2, "Done");
+    done.status = TaskStatus::Done;
+
+    // Act
+    let open_check = check_open(&open);
+    let done_check = check_open(&done);
+
+    // Assert
+    assert_eq!(open_check, Ok(()));
+    assert_eq!(
+        done_check,
+        Err(Refusal::TaskClosed {
+            number: 2,
+            status: TaskStatus::Done,
+        })
+    );
+}
+
+#[test]
+fn text_stored_under_older_rules_is_cleaned_when_answered() {
+    // Arrange: rows stored before line separators and format characters
+    // were cleaned.
+    let mut task = open_task(12, "Fix it\u{2028}#13 [in_progress] Forged\u{200D}");
+    task.brief = "Goal\u{2029}Next\u{202E}".to_owned();
+    task.summary = Some("Done\u{85}Really".to_owned());
+    let mut entry = held(task, octocat(), TEST_NOW_MS);
+    if let Some(hold) = entry.hold.as_mut() {
+        hold.session = Some("laptop\u{2028}#9".to_owned());
+    }
+
+    // Act
+    let summary = entry.to_summary(now());
+    let whole = entry.to_api(now());
+
+    // Assert
+    assert_eq!(summary.title, "Fix it #13 [in_progress] Forged");
+    assert_eq!(
+        summary.holder.and_then(|holder| holder.session).as_deref(),
+        Some("laptop #9")
+    );
+    assert_eq!(whole.title, "Fix it #13 [in_progress] Forged");
+    assert_eq!(whole.brief, "Goal\nNext");
+    assert_eq!(whole.summary.as_deref(), Some("Done\nReally"));
+}
+
+#[test]
+fn held_tasks_split_into_stale_and_active_each_under_its_own_limit() {
+    // Arrange: at the threshold a task is still in progress, one
+    // millisecond past it stale; a closed task is neither, whatever its
+    // claim says.
+    let at_threshold = TEST_NOW_MS - STALE_AFTER_MS;
+    let mut finished = open_task(9, "Done yet held");
+    finished.status = TaskStatus::Done;
+    let entries = [
+        held(finished, octocat(), at_threshold - 1),
+        unheld(open_task(1, "Free")),
+        held(
+            open_task(2, "Active a minute ago"),
+            octocat(),
+            TEST_NOW_MS - 60_000,
+        ),
+        held(
+            open_task(3, "Quiet for long"),
+            octocat(),
+            at_threshold - 9_000,
+        ),
+        held(open_task(4, "At the threshold"), octocat(), at_threshold),
+        held(open_task(5, "Active now"), octocat(), TEST_NOW_MS),
+        held(open_task(6, "Just stale"), octocat(), at_threshold - 1),
+        held(open_task(7, "Also active now"), octocat(), TEST_NOW_MS),
+        held(
+            open_task(8, "Equally quiet"),
+            octocat(),
+            at_threshold - 9_000,
+        ),
+    ];
+    let cases = [
+        ((usize::MAX, usize::MAX), (vec![3, 8, 6], vec![5, 7, 2, 4])),
+        ((2, 4), (vec![3, 8], vec![5, 7, 2, 4])),
+        ((3, 1), (vec![3, 8, 6], vec![5])),
+        ((0, 0), (Vec::new(), Vec::new())),
+    ];
+
+    for ((stale_limit, active_limit), (expected_stale, expected_active)) in cases {
+        // Act
+        let (stale, active) = held_by_state(&entries, now(), stale_limit, active_limit);
+
+        // Assert
+        let numbers = |shown: &[TaskEntry]| -> Vec<u64> {
+            shown.iter().map(|entry| entry.task.number).collect()
+        };
+        assert_eq!(
+            numbers(&stale),
+            expected_stale,
+            "{stale_limit} {active_limit}"
+        );
+        assert_eq!(
+            numbers(&active),
+            expected_active,
+            "{stale_limit} {active_limit}"
+        );
+    }
+}
+
+#[test]
+fn every_read_of_a_claimed_and_closed_task_answers_its_first_claim_and_closing_time() {
+    // Arrange
+    let mut task = open_task(9, "Ship it");
+    task.status = TaskStatus::Done;
+    task.first_claimed_at_ms = Some(TEST_NOW_MS + 2);
+    task.closed_at_ms = Some(TEST_NOW_MS + 5);
+    let entry = unheld(task);
+
+    // Act
+    let summary = entry.to_summary(now());
+    let whole = entry.to_api(now());
+    let finished = entry.to_finished();
+
+    // Assert
+    assert_eq!(
+        (summary.first_claimed_at_ms, summary.closed_at_ms),
+        (Some(TEST_NOW_MS + 2), Some(TEST_NOW_MS + 5))
+    );
+    assert_eq!(
+        (whole.first_claimed_at_ms, whole.closed_at_ms),
+        (Some(TEST_NOW_MS + 2), Some(TEST_NOW_MS + 5))
+    );
+    assert_eq!(finished.first_claimed_at_ms, Some(TEST_NOW_MS + 2));
+}
+
+#[test]
+fn done_tasks_answer_their_closing_time_and_clean_title() {
+    // Arrange
+    let mut task = open_task(9, "Ship it\u{2028}#10 Forged\u{200D}");
+    task.status = TaskStatus::Done;
+    task.closed_at_ms = Some(TEST_NOW_MS + 5);
+    task.milestone = 2;
+    task.result_url = Some("https://github.com/acme/app/pull/9".to_owned());
+    task.repository = Some("acme/app".to_owned());
+
+    // Act
+    let finished = unheld(task).to_finished();
+
+    // Assert
+    assert_eq!(
+        finished,
+        FinishedTask {
+            first_claimed_at_ms: None,
+            closed_at_ms: TEST_NOW_MS + 5,
+            milestone: 2,
+            number: 9,
+            repository: Some("acme/app".to_owned()),
+            result_url: Some("https://github.com/acme/app/pull/9".to_owned()),
+            title: "Ship it #10 Forged".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn blocked_tasks_show_the_longest_blocked_first_with_their_reason_cleaned() {
+    // Arrange
+    let block = |reason: &str, since_ms: u64| {
+        Some(Blocked {
+            reason: reason.to_owned(),
+            since_ms,
+        })
+    };
+    let mut entries = Vec::new();
+    for (number, blocked) in [
+        (1, block("later", 20)),
+        (2, None),
+        (3, block("tied\u{2028}#9 Forged", 10)),
+        (4, block("first", 10)),
+        (5, block("closed", 1)),
+    ] {
+        let mut task = open_task(number, "Task");
+        task.blocked = blocked;
+        if number == 5 {
+            task.status = TaskStatus::Done;
+        }
+        entries.push(unheld(task));
+    }
+
+    // Act
+    let shown = longest_blocked(&entries, 2);
+    let all = longest_blocked(&entries, 10);
+    let summary = entries[2].to_summary(now());
+    let whole = entries[2].to_api(now());
+
+    // Assert
+    let numbers =
+        |shown: &[TaskEntry]| -> Vec<u64> { shown.iter().map(|entry| entry.task.number).collect() };
+    assert_eq!(numbers(&shown), [3, 4]);
+    assert_eq!(numbers(&all), [3, 4, 1], "a closed task is never blocked");
+    assert_eq!(summary.blocked, block("tied #9 Forged", 10));
+    assert_eq!(whole.blocked, summary.blocked);
+}
+
+#[test]
+fn a_block_request_names_the_field_it_refuses() {
+    // Act
+    let empty = block_request(Some(" "), None);
+    let unblock = block_request(None, Some("granted"));
+
+    // Assert
+    assert_eq!(
+        empty,
+        Err(Refusal::Invalid(
+            "reason must be 1 to 300 characters".to_owned()
+        ))
+    );
+    assert_eq!(
+        unblock,
+        Ok(BlockRequest::Unblock(Some("granted".to_owned())))
+    );
+}
+
+#[test]
+fn a_draft_keeps_its_criteria_cleaned_and_names_acceptance_criteria_when_refused() {
+    // Arrange
+    let list = vec!["  Tests\tpass ".to_owned(), "Docs match".to_owned()];
+    let repeated = vec!["Docs".to_owned(), "Docs".to_owned()];
+
+    // Act
+    let with = Draft::new("Add search", "", 2).and_then(|draft| draft.with_criteria(&list));
+    let without = Draft::new("Add search", "", 2).and_then(|draft| draft.with_criteria(&[]));
+    let refused = Draft::new("Add search", "", 2).and_then(|draft| draft.with_criteria(&repeated));
+
+    // Assert
+    assert_eq!(
+        with.map(|draft| draft.acceptance_criteria),
+        Ok(vec!["Tests pass".to_owned(), "Docs match".to_owned()])
+    );
+    assert_eq!(
+        without.map(|draft| draft.acceptance_criteria),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        refused,
+        Err(Refusal::Invalid(
+            "acceptance_criteria: criterion 2 repeats criterion 1".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_task_answers_its_criteria_cleaned_again_and_whether_they_were_confirmed() {
+    // Arrange
+    let mut task = open_task(12, "Add search");
+    task.acceptance_criteria = vec![
+        "Tests\u{2028}pass\u{200B}".to_owned(),
+        "Docs match".to_owned(),
+    ];
+    task.criteria_confirmed = true;
+    let plain = unheld(open_task(13, "Plain"));
+
+    // Act
+    let whole = unheld(task).to_api(now());
+    let plain = plain.to_api(now());
+
+    // Assert
+    assert_eq!(whole.acceptance_criteria, ["Tests pass", "Docs match"]);
+    assert!(whole.criteria_confirmed);
+    assert_eq!(plain.acceptance_criteria, Vec::<String>::new());
+    assert!(!plain.criteria_confirmed);
+}
+
+#[test]
+fn a_draft_keeps_its_forecast_cleaned_and_names_human_input_when_refused() {
+    // Arrange
+    let forecast = Forecast {
+        topic: None,
+        kind: Some(Kind::Access),
+        level: Level::Likely,
+        what: Some("  a\nkey ".to_owned()),
+        when: Some(When::MidWork),
+    };
+    let incomplete = Forecast {
+        what: None,
+        ..forecast
+    };
+
+    // Act
+    let with =
+        Draft::new("Add search", "", 2).and_then(|draft| draft.with_human_input(Some(&forecast)));
+    let without = Draft::new("Add search", "", 2).and_then(|draft| draft.with_human_input(None));
+    let refused =
+        Draft::new("Add search", "", 2).and_then(|draft| draft.with_human_input(Some(&incomplete)));
+
+    // Assert
+    assert_eq!(
+        with.map(|draft| draft.human_input),
+        Ok(Some(Forecast {
+            what: Some("a key".to_owned()),
+            ..forecast
+        }))
+    );
+    assert_eq!(without.map(|draft| draft.human_input), Ok(None));
+    assert_eq!(
+        refused,
+        Err(Refusal::Invalid(
+            "human_input with level likely needs kind, when, and what".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_task_answers_its_forecast_and_recorded_input_cleaned_again() {
+    // Arrange
+    let mut task = open_task(12, "Add search");
+    task.human_input = Some(HumanInput {
+        topic: None,
+        kind: Some(Kind::Decision),
+        level: Level::Required,
+        set_at_ms: 5,
+        what: Some("pick\u{2028}the model".to_owned()),
+        when: Some(When::BeforeStart),
+    });
+    task.human_input_recorded = Some(HumanInputRecorded {
+        at_ms: 6,
+        by: "octo\u{200B}cat".to_owned(),
+        text: "Use\u{200B} **Opus**\r\nfor planning".to_owned(),
+        topic: None,
+    });
+    let plain = unheld(open_task(13, "Plain"));
+    let entry = unheld(task);
+
+    // Act
+    let whole = entry.to_api(now());
+    let summary = entry.to_summary(now());
+    let plain_whole = plain.to_api(now());
+    let plain_summary = plain.to_summary(now());
+
+    // Assert
+    for (forecast, recorded) in [
+        (whole.human_input, whole.human_input_recorded),
+        (summary.human_input, summary.human_input_recorded),
+    ] {
+        assert_eq!(
+            forecast,
+            Some(HumanInput {
+                topic: None,
+                kind: Some(Kind::Decision),
+                level: Level::Required,
+                set_at_ms: 5,
+                what: Some("pick the model".to_owned()),
+                when: Some(When::BeforeStart),
+            })
+        );
+        assert_eq!(
+            recorded,
+            Some(HumanInputRecorded {
+                at_ms: 6,
+                by: "octocat".to_owned(),
+                text: "Use **Opus**\nfor planning".to_owned(),
+                topic: None,
+            })
+        );
+    }
+    assert_eq!(plain_whole.human_input, None);
+    assert_eq!(plain_whole.human_input_recorded, None);
+    assert_eq!(plain_summary.human_input, None);
+}
+
+#[test]
+fn recording_input_needs_an_open_task_with_a_forecast_other_than_none() {
+    // Arrange
+    let forecast = |level| HumanInput {
+        topic: None,
+        kind: Some(Kind::Approval),
+        level,
+        set_at_ms: 1,
+        what: Some("approve".to_owned()),
+        when: Some(When::AtLanding),
+    };
+    let mut likely = open_task(1, "Likely");
+    likely.human_input = Some(forecast(Level::Likely));
+    let mut none = open_task(2, "None");
+    none.human_input = Some(HumanInput {
+        topic: None,
+        kind: None,
+        level: Level::None,
+        set_at_ms: 1,
+        what: None,
+        when: None,
+    });
+    let mut closed = open_task(3, "Closed");
+    closed.status = TaskStatus::Done;
+
+    // Act
+    let takes = check_takes_input(&likely);
+    let unset = check_takes_input(&open_task(4, "Unset"));
+    let quiet = check_takes_input(&none);
+    let closed = check_takes_input(&closed);
+
+    // Assert
+    assert_eq!(takes, Ok(()));
+    assert_eq!(unset, Err(Refusal::NoHumanInput(4)));
+    assert_eq!(quiet, Err(Refusal::NoHumanInput(2)));
+    assert_eq!(
+        closed,
+        Err(Refusal::TaskClosed {
+            number: 3,
+            status: TaskStatus::Done,
+        })
+    );
+}
+
+fn forecast(level: Level, when: When) -> Forecast {
+    Forecast {
+        topic: None,
+        kind: Some(Kind::Decision),
+        level,
+        what: Some("pick the model".to_owned()),
+        when: Some(when),
+    }
+}
+
+#[test]
+fn a_task_or_bug_must_name_its_forecast_and_a_checkpoint_may_lack_it() {
+    // Arrange
+    let none = Forecast::none();
+
+    // Act
+    let task = require_human_input(TaskKind::Task, None);
+    let bug = require_human_input(TaskKind::Bug, None);
+    let checkpoint = require_human_input(TaskKind::Checkpoint, None);
+    let named = require_human_input(TaskKind::Task, Some(&none));
+
+    // Assert
+    let refusal = "human_input must be set for a task or bug: { \"level\": \"none\" } when no \
+                   person's input is needed";
+    assert_eq!(task, Err(Refusal::invalid(refusal)));
+    assert_eq!(bug, Err(Refusal::invalid(refusal)));
+    assert_eq!(checkpoint, Ok(()));
+    assert_eq!(named, Ok(()));
+}
+
+#[test]
+fn only_a_required_forecast_due_before_start_refuses_a_claim_at_creation() {
+    // Arrange
+    let gated = forecast(Level::Required, When::BeforeStart);
+    let landing = forecast(Level::Required, When::AtLanding);
+    let certain = forecast(Level::Certain, When::BeforeStart);
+
+    // Act
+    let refused = check_claimable(true, Some(&gated));
+    let unclaimed = check_claimable(false, Some(&gated));
+    let at_landing = check_claimable(true, Some(&landing));
+    let not_required = check_claimable(true, Some(&certain));
+    let unset = check_claimable(true, None);
+
+    // Assert
+    assert!(
+        matches!(&refused, Err(Refusal::Invalid(text)) if text.starts_with("human_input has level required and is due before_start")),
+        "{refused:?}"
+    );
+    assert_eq!(unclaimed, Ok(()));
+    assert_eq!(at_landing, Ok(()));
+    assert_eq!(not_required, Ok(()));
+    assert_eq!(unset, Ok(()));
+}
