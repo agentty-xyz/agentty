@@ -205,7 +205,7 @@ async fn reports_an_unreachable_token_endpoint_as_transport_failure() {
 }
 
 #[test]
-fn a_client_that_cannot_be_built_is_a_transport_error_instead_of_a_panic() {
+fn a_client_that_cannot_be_built_is_an_http_client_error_instead_of_a_panic() {
     // Arrange
     let builder = reqwest::Client::builder().use_preconfigured_tls(());
 
@@ -213,5 +213,5 @@ fn a_client_that_cannot_be_built_is_a_transport_error_instead_of_a_panic() {
     let result = build_client(builder);
 
     // Assert
-    assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));
+    assert!(matches!(result, Err(ChatGptAuthError::HttpClient(_))));
 }

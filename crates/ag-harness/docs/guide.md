@@ -1436,9 +1436,10 @@ Each detailed error reports its classification itself through `kind()`: `TurnErr
 `SessionError`, `ModelError`, and `BashError`; the conversions only delegate to it.
 `HarnessError` also converts from `ToolSetError`, `ComparisonBaseError`, `CatalogError`,
 `ModelMetadataError`, and `ProviderSpecError` as `Config`, and from `ChatGptSignInError`
-as `Auth`, `Transport` for a sign-in not finished in time, or `Config`; `RunError`
-converts from `SettlementError`. Sessions store the same `ErrorKind` a failed or
-interrupted turn reported, so `TurnRecord::error`, `recovery::HostTurnStatus`, and
+as `Auth`, `Transport` for a sign-in not finished in time, or `Config` (including a
+token HTTP client that cannot be built); `RunError` converts from `SettlementError`.
+Sessions store the same `ErrorKind` a failed or interrupted turn reported, so
+`TurnRecord::error`, `recovery::HostTurnStatus`, and
 `LifecycleEventKind::TurnFailed::kind` read the kind the live run returned.
 `TurnErrorType` is only the telemetry label (`error.type`); it agrees with the kind,
 only coarser. The exception is a turn whose failure could not be recorded: `TurnFailed`
