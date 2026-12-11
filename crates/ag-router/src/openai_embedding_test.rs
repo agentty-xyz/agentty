@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, body_json, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{MAX_BATCH_INPUTS, OpenAiEmbeddings, response_bound};
+use super::{COMPATIBLE_ID, MAX_BATCH_INPUTS, OpenAiEmbeddings, embedding_model, response_bound};
 use crate::embedding::{EmbeddingError, EmbeddingProvider, EmbeddingRequest, EmbeddingRouter};
+use crate::http::HttpTransport;
 use crate::model::ModelError;
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::retry::{Jitter, RetryNotice, RetryObserver, RetryPolicy};
 
 const KEY: &str = "test-key-4f2a";
@@ -993,4 +995,36 @@ impl RetryObserver for RecordedRetries {
     async fn retrying(&self, notice: RetryNotice) {
         self.notices.lock().expect("notices lock").push(notice);
     }
+}
+
+#[test]
+fn a_client_that_cannot_be_built_is_a_provider_configuration_error() {
+    // Arrange
+    let spec = ProviderSpec::new(
+        COMPATIBLE_ID,
+        WireProtocol::ChatCompletions,
+        "http://127.0.0.1:1/v1",
+    );
+    let model = embedding_model(
+        format!("{COMPATIBLE_ID}/bge"),
+        "1".to_string(),
+        nonzero(4),
+        nonzero(16),
+    )
+    .expect("valid model");
+    let unavailable = HttpTransport::with_builder(
+        reqwest::Client::builder().use_preconfigured_tls(()),
+        Duration::from_secs(1),
+    );
+
+    // Act
+    let error = OpenAiEmbeddings::build_over(spec, model, "bge", false, unavailable)
+        .expect_err("an unbuildable client fails construction");
+
+    // Assert
+    assert!(
+        matches!(&error, ModelError::InvalidProviderConfig { reason }
+            if reason.starts_with("cannot build the HTTP client for model requests: ")),
+        "{error}"
+    );
 }

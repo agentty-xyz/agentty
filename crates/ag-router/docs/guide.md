@@ -48,6 +48,10 @@ specification no request can be sent with, and every request runs it before any 
 access, failing with `ModelError::InvalidProviderConfig` naming the field. Header and
 query values, and credentials or a query in the base URL, are never printed by debug
 output or errors, and requests follow no redirect, so keys never reach another host.
+`Router::new`, `LocalServer::new`, and the `OpenAiEmbeddings` constructors build the
+HTTP client up front and fail instead of panicking when it cannot be built, such as when
+the system provides no CA certificates: `Router::new` and `LocalServer::new` with
+`HttpClientError`, the embeddings with `ModelError::InvalidProviderConfig`.
 
 ## Responses
 
