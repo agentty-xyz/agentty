@@ -184,7 +184,7 @@ pub(crate) async fn a_refused_change_changes_nothing(store: &dyn Store) -> TestR
             another_account,
             Err(SyncError::Refused(Refusal::ProjectNotFound))
         ),
-        "{another_account:?}"
+        "another account's change finds no project"
     );
     assert_eq!(
         view.depends_on,
