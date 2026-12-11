@@ -22,14 +22,14 @@ const UNNAMED: &str =
 
 /// The projects of `octocat` as a refusal lists them: `acme` and `bare`
 /// list nothing, `docs` and `web` share `acme/shared`. The project
-/// `secret`, which only `hubot` is a member of, is in no list.
+/// `hidden`, which only `hubot` is a member of, is in no list.
 const OCTOCATS_PROJECTS: &str = "Your projects: acme (none), bare (none), docs (acme/docs, \
                                  acme/shared), web (acme/shared, acme/web).\nCall project_context \
                                  again with project=<key>, or with working_repository set to a \
                                  repository one of them lists.";
 
 /// A server whose account, `octocat`, is a member of `acme`, `bare`, `docs`,
-/// and `web`, while `hubot` alone holds `secret`.
+/// and `web`, while `hubot` alone holds `hidden`.
 struct Fixture {
     /// `octocat` on the address that names no project.
     keyless: McpCaller,
@@ -43,7 +43,7 @@ impl Fixture {
             (OWNER, "bare", &[][..]),
             (OWNER, "docs", &["acme/docs", "acme/shared"][..]),
             (OWNER, "web", &["acme/shared", "acme/web"][..]),
-            (STRANGER, "secret", &["acme/secret"][..]),
+            (STRANGER, "hidden", &["acme/hidden"][..]),
         ] {
             project(&harness, owner, key, repositories)
                 .await
@@ -194,8 +194,8 @@ async fn project_wins_over_the_repository_and_a_key_of_no_project_is_refused_ali
         .context(&json!({ "project": "docs", "working_repository": "acme/web" }))
         .await?;
     let default_less = fixture.context(&json!({ "project": "acme" })).await?;
-    let secret = fixture
-        .context(&json!({ "project": "secret", "working_repository": "acme/secret" }))
+    let hidden = fixture
+        .context(&json!({ "project": "hidden", "working_repository": "acme/hidden" }))
         .await?;
     let nowhere = fixture.context(&json!({ "project": "nowhere" })).await?;
 
@@ -206,8 +206,8 @@ async fn project_wins_over_the_repository_and_a_key_of_no_project_is_refused_ali
         "{}",
         default_less.1
     );
-    assert_eq!(secret, (true, NO_SUCH_PROJECT.to_owned()));
-    assert_eq!(nowhere, secret);
+    assert_eq!(hidden, (true, NO_SUCH_PROJECT.to_owned()));
+    assert_eq!(nowhere, hidden);
 
     Ok(())
 }
@@ -226,7 +226,7 @@ async fn a_call_that_names_neither_is_refused_with_the_accounts_projects() -> Te
     // Assert
     assert_eq!(bare, (true, format!("{UNNAMED}{OCTOCATS_PROJECTS}")));
     assert_eq!(null, bare);
-    assert!(!bare.1.contains("secret"), "{}", bare.1);
+    assert!(!bare.1.contains("hidden"), "{}", bare.1);
     assert!(!bare.1.starts_with("In project"), "{}", bare.1);
 
     Ok(())
@@ -242,7 +242,7 @@ async fn a_repository_no_project_lists_is_refused_with_the_accounts_projects() -
         .context(&json!({ "working_repository": "acme/nothing" }))
         .await?;
     let another_accounts = fixture
-        .context(&json!({ "working_repository": "acme/secret" }))
+        .context(&json!({ "working_repository": "acme/hidden" }))
         .await?;
 
     // Assert
@@ -259,12 +259,12 @@ async fn a_repository_no_project_lists_is_refused_with_the_accounts_projects() -
     assert!(
         another_accounts
             .1
-            .starts_with("No project you are a member of lists the repository acme/secret."),
+            .starts_with("No project you are a member of lists the repository acme/hidden."),
         "a project of another account is not found by its repository: {}",
         another_accounts.1
     );
     assert!(
-        !another_accounts.1.contains("secret ("),
+        !another_accounts.1.contains("hidden ("),
         "{}",
         another_accounts.1
     );
@@ -489,7 +489,7 @@ async fn the_instructions_say_how_to_name_the_repository_and_fit_what_a_client_s
         ),
         "{instructions}"
     );
-    assert!(!instructions.contains("secret"), "{instructions}");
+    assert!(!instructions.contains("hidden"), "{instructions}");
     assert!(
         instructions.chars().count() <= CLIENT_SHOWS,
         "{} characters",
@@ -555,7 +555,7 @@ async fn an_account_is_listed_only_the_projects_it_is_a_member_of() -> TestResul
 
     // Assert
     assert!(
-        refused.1.contains("Your projects: secret (acme/secret)."),
+        refused.1.contains("Your projects: hidden (acme/hidden)."),
         "{}",
         refused.1
     );
