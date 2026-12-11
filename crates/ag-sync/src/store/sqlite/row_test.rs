@@ -70,11 +70,11 @@ fn a_cell_of_another_kind_or_none_is_malformed() {
         "three bytes are no f32 values"
     );
     assert!(
-        matches!(cells.json::<u8>(), Err(SqliteError::Json(_))),
+        matches!(cells.json::<u8>(), Err(SqliteError::Json)),
         "text that is not JSON"
     );
     assert!(
-        matches!(cells.opt_json::<u8>(), Err(SqliteError::Json(_))),
+        matches!(cells.opt_json::<u8>(), Err(SqliteError::Json)),
         "optional text that is not JSON"
     );
     let row = Row::new().int(1).int(1).text("x");

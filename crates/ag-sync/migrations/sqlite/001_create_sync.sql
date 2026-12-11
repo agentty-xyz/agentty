@@ -22,6 +22,8 @@ CREATE TABLE member (
     PRIMARY KEY (project, github_id)
 ) STRICT;
 
+CREATE INDEX member_by_account ON member (github_id);
+
 CREATE TABLE invitation (
     project TEXT NOT NULL,
     id TEXT NOT NULL,
