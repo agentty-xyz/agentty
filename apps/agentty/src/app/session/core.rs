@@ -1138,6 +1138,23 @@ impl SessionManager {
         self.replace_session_branch_names(session_branch_names);
     }
 
+    /// Detects the branch checked out in one session's worktree right now,
+    /// falling back to its derived default session branch when the session is
+    /// not loaded or detection is unavailable.
+    ///
+    /// Unlike [`Self::session_branch_name`], it never reads the cache, which
+    /// a reload fills while a worktree is still being prepared.
+    pub(crate) async fn detect_session_branch_name(&self, session_id: &str) -> String {
+        let Some(session) = self.session_for_id(session_id) else {
+            return session_branch(session_id);
+        };
+
+        self.git_client
+            .detect_git_info(session.folder.clone())
+            .await
+            .unwrap_or_else(|| session_branch(session_id))
+    }
+
     /// Detects the branch of each of `sessions` concurrently, falling back to
     /// its derived default session branch when detection is unavailable.
     pub(super) async fn detect_session_branch_names(

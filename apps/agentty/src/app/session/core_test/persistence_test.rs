@@ -236,6 +236,39 @@ async fn test_refresh_session_branch_names_runs_detection_concurrently() {
 }
 
 #[tokio::test]
+async fn test_detect_session_branch_name_ignores_the_cache_and_falls_back_to_the_default() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    let mut app = new_test_app(dir.path().to_path_buf()).await;
+    add_manual_session(&mut app, dir.path(), "alpha001", "First");
+    add_manual_session(&mut app, dir.path(), "bravo002", "Second");
+    app.sessions.replace_session_branch_names(HashMap::from([(
+        SessionId::from("alpha001"),
+        "stale".to_string(),
+    )]));
+    let mut mock_git_client = git::MockGitClient::new();
+    mock_git_client
+        .expect_detect_git_info()
+        .times(2)
+        .returning(|folder| {
+            let checked_out = folder.ends_with("alpha001");
+
+            Box::pin(async move { checked_out.then(|| "checked-out".to_string()) })
+        });
+    install_mock_git_client(&mut app, mock_git_client);
+
+    // Act
+    let detected = app.sessions.detect_session_branch_name("alpha001").await;
+    let undetected = app.sessions.detect_session_branch_name("bravo002").await;
+    let unloaded = app.sessions.detect_session_branch_name("missing").await;
+
+    // Assert
+    assert_eq!(detected, "checked-out");
+    assert_eq!(undetected, "wt/bravo002");
+    assert_eq!(unloaded, "wt/missing");
+}
+
+#[tokio::test]
 async fn test_load_done_session_without_folder_kept() {
     // Arrange — DB has a terminal row but no matching folder on disk
     let dir = tempdir().expect("failed to create temp dir");

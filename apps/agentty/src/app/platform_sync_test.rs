@@ -1,7 +1,7 @@
 //! Tests of sessions' tasks on a platform's Sync against a scripted
 //! platform.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -27,7 +27,9 @@ use crate::app::session::{SyncReviewRequestOutcome, session_branch};
 use crate::app::test_support::TestSessionRunFactory;
 use crate::app::{App, AppEvent, AppRuntimeEvent};
 use crate::domain::platform_sync::PlatformTaskChoice;
-use crate::domain::session::{ReviewRequest, ReviewRequestState, ReviewRequestSummary, Status};
+use crate::domain::session::{
+    ReviewRequest, ReviewRequestState, ReviewRequestSummary, SessionId, Status,
+};
 use crate::domain::session_message::SessionTranscript;
 use crate::domain::setting::SettingName;
 use crate::domain::transient_message::{TransientMessageLifecycle, TransientMessageSlot};
@@ -2312,6 +2314,33 @@ async fn a_held_task_reports_branch_and_link_updates_and_handles_refusals() {
     record_held(&app, &fourth, PLATFORM_URL, 15).await;
     app.report_platform_task_branch(&fourth).await;
     assert_eq!(platform.calls().len(), 4);
+}
+
+#[tokio::test]
+async fn the_branch_link_names_the_branch_the_worktree_has_now_not_a_cached_one() {
+    // Arrange: a reload cached the parent checkout's branch while the
+    // session's worktree was still being prepared.
+    let platform = Arc::new(ScriptedSync::with_starts(vec![Ok(start(true))]));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = create_session(&mut app, &runs).await;
+    record_held(&app, &session_id, PLATFORM_URL, 12).await;
+    app.sessions.replace_session_branch_names(HashMap::from([(
+        SessionId::from(session_id.as_str()),
+        "main".to_string(),
+    )]));
+
+    // Act
+    app.report_platform_task_branch(&session_id).await;
+    let links = wait_for_calls(&platform, "links", 1).await;
+
+    // Assert
+    assert_eq!(
+        links[0],
+        format!(
+            "links 12 clm_secret +[branch:{}] -[]",
+            session_branch(&session_id)
+        )
+    );
 }
 
 #[tokio::test]
