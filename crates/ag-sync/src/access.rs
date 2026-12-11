@@ -2,6 +2,14 @@
 //! the program embedding Sync signs. With none, only the tokens the store
 //! holds authenticate.
 
+use crate::domain::project::ProjectKey;
+
+/// Returns whether `text` is a project's key, which an address may name.
+#[must_use]
+pub fn is_project_key(text: &str) -> bool {
+    ProjectKey::parse(text).is_ok()
+}
+
 /// The account a signed access token acts for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TokenIdentity {

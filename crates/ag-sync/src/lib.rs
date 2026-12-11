@@ -3,7 +3,8 @@
 //! in-memory store, a `SQLite` store, and a Postgres store, and the ports
 //! through which a program supplies what the core does not own: delivery of
 //! notices, planning of ideas, embedding of text, and verification of extra
-//! credentials.
+//! credentials. It serves the MCP tools an agent calls over Streamable HTTP,
+//! behind the tokens it stores and the signed tokens a host verifies.
 
 pub mod access;
 pub mod body;
@@ -11,6 +12,8 @@ pub mod clock;
 pub mod domain;
 pub mod embedding;
 pub mod entropy;
+pub mod http;
+pub mod mcp;
 pub mod notice;
 pub mod notifier;
 pub mod planner;

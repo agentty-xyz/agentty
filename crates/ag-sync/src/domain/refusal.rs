@@ -131,8 +131,8 @@ pub struct Gated {
     pub what: String,
     /// When the input is due: before start, or at landing.
     pub when: When,
-    /// The gated task and its milestone, which the service adds for the
-    /// an API's answer; the tools need only the text.
+    /// The gated task and its milestone, which the service adds for a
+    /// front end's answer; the tools need only the text.
     pub work: Option<(TaskSummary, Milestone)>,
 }
 
@@ -141,6 +141,15 @@ impl Gated {
     /// `page`, where the person can answer it.
     pub fn message(&self, page: &str) -> String {
         ag_sync_types::human_input::required_message(self.number, &self.what, self.when, page)
+    }
+
+    /// Returns the text of the refusal with the path of the task's page, as
+    /// the tools and the endpoint's errors word it.
+    pub(crate) fn page_message(&self) -> String {
+        self.message(&format!(
+            "/sync/projects/{}/tasks/{}",
+            self.project, self.number
+        ))
     }
 }
 

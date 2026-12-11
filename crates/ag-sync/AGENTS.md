@@ -9,12 +9,13 @@ values, limits, and pure rules every store and reader computes alike live in
 
 ## Boundaries
 
-- Keep the crate to the domain, the service, the store port, and the ports below. A
-  program that embeds Sync composes them: it chooses the store, the clock, the random
-  source, and each adapter. The core reads no configuration, environment, or process
-  state, and names no host, hosting provider, or model provider. Accounts are GitHub
-  identities and agent sessions reach the use cases through MCP, so both appear in names
-  and docs; anything else about an account service stays behind a port.
+- Keep the crate to the domain, the service, the store port, the MCP server, and the
+  ports below. A program that embeds Sync composes them: it chooses the store, the
+  clock, the random source, and each adapter. The core reads no configuration,
+  environment, or process state, and names no host, hosting provider, or model provider.
+  Accounts are GitHub identities and agent sessions reach the use cases through MCP, so
+  both appear in names and docs; anything else about an account service stays behind a
+  port.
 - `src/domain` holds every rule as pure functions. A store calls them inside its own
   atomic operation and never reimplements one. Rules that every store must compute alike
   belong to `ag-sync-types`; the domain calls them, maps their refusals, and adds none
@@ -35,6 +36,12 @@ values, limits, and pure rules every store and reader computes alike live in
   `query!`, and a database error keeps only its `SQLSTATE`.
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
+- `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's
+  client receives, and `src/http` serves them at `/mcp/{project_key}` and `/mcp` over
+  stateless Streamable HTTP. The endpoint checks the token before any MCP handling: a
+  stored token is checked here, and a signed one only through `http::SignIn`, which the
+  program supplies. The texts a model reads are instructions: list each in
+  `evaluations/inventory.toml`, which `src/mcp/inventory_test.rs` compares.
 - A port is a trait with a fake used by the tests: `notifier::Notifier` delivers a
   question notice, `planner::Planner` plans an idea, `embedding::Embedder` turns text
   into a vector, and `access::AccessTokens` verifies a credential the core cannot check.
