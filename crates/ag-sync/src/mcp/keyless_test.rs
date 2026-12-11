@@ -260,13 +260,11 @@ async fn a_repository_no_project_lists_is_refused_with_the_accounts_projects() -
         another_accounts
             .1
             .starts_with("No project you are a member of lists the repository acme/hidden."),
-        "a project of another account is not found by its repository: {}",
-        another_accounts.1
+        "a project of another account is not found by its repository"
     );
     assert!(
         !another_accounts.1.contains("hidden ("),
-        "{}",
-        another_accounts.1
+        "the refusal lists a project of another account"
     );
 
     Ok(())
