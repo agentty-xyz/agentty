@@ -325,3 +325,34 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
         _ => return None,
     })
 }
+
+#[test]
+fn a_dependency_counts_within_its_own_filing_when_the_session_files_twice() {
+    // Arrange: the first filing ends in a checkpoint; the second filing's
+    // third task depends on its own second task, which is no checkpoint.
+    let first = vec![
+        task("Add a storage trait", &json!({})),
+        task("Choose the database", &json!({ "kind": "checkpoint" })),
+    ];
+    let second = vec![
+        task("Write the guide", &json!({})),
+        task("Document the limit", &json!({ "depends_on_new": [1] })),
+        task("Link the guide", &json!({ "depends_on_new": [2] })),
+    ];
+
+    // Act
+    let waits =
+        |tasks: &[Value]| (0..tasks.len()).any(|index| plan::waits_on_a_checkpoint(tasks, index));
+
+    // Assert
+    assert!(!waits(&first));
+    assert!(!waits(&second));
+    assert!(plan::waits_on_a_checkpoint(
+        &[
+            task("Add a storage trait", &json!({})),
+            task("Choose the database", &json!({ "kind": "checkpoint" })),
+            task("Migrate", &json!({ "depends_on_new": [2] })),
+        ],
+        2
+    ));
+}
