@@ -3,18 +3,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use super::{Engine, Missed};
 use crate::embedding::{EmbedError, Embedder, FakeEmbedder};
 
 /// A model that answers one fixed vector for every text.
 struct FixedModel(Vec<f32>);
 
+#[async_trait]
 impl Embedder for FixedModel {
     fn model(&self) -> &'static str {
         "fixed@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         Ok(self.0.clone())
     }
 }
@@ -22,12 +25,13 @@ impl Embedder for FixedModel {
 /// A model that crashes on every text.
 struct CrashingModel;
 
+#[async_trait]
 impl Embedder for CrashingModel {
     fn model(&self) -> &'static str {
         "crashing@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         std::panic::resume_unwind(Box::new("the model crashed"))
     }
 }
@@ -46,7 +50,7 @@ async fn an_engine_names_its_model_and_embeds_a_text() {
     assert_eq!(engine.model(), FakeEmbedder::MODEL);
     assert_eq!(
         vector,
-        Ok(FakeEmbedder.embed("rate limit").unwrap_or_default())
+        Ok(FakeEmbedder.embed("rate limit").await.unwrap_or_default())
     );
 }
 

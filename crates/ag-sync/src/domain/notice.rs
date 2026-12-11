@@ -194,13 +194,16 @@ impl Notice {
     }
 }
 
-/// A project and the `seq` of its latest event, 0 before the first: the
-/// notifier compares it with what it last read to find a project that
-/// changed.
+/// A project, the `seq` of its latest event, 0 before the first, and how
+/// many members it has: the notifier compares them with what it last read to
+/// find a project that changed. Joining a project adds no event, so the
+/// count tells the notifier that its eligible readers changed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectHead {
     /// The sequence number of the latest event.
     pub latest_seq: u64,
+    /// How many members the project has.
+    pub members: u64,
     /// The project.
     pub project: ProjectId,
 }

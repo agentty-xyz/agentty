@@ -396,6 +396,7 @@ name = "ag-sync"
 version = "0.25.0"
 dependencies = [
  "ag-evaluation",
+ "ag-router",
  "ag-sqlite",
  "ag-sync-types",
  "async-trait",

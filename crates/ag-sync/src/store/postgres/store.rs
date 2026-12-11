@@ -2218,16 +2218,18 @@ impl Store for PostgresStore {
     }
 
     async fn project_heads(&self) -> Result<Vec<ProjectHead>, SyncError> {
-        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT key, owner_github_id, next_event_seq - 1 FROM projects ORDER BY key",
+        let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+            "SELECT key, owner_github_id, next_event_seq - 1, (SELECT count(*) FROM \
+             project_members m WHERE m.project_id = projects.id) FROM projects ORDER BY key",
         )
         .fetch_all(&self.pool)
         .await?;
 
         rows.into_iter()
-            .map(|(key, owner, latest_seq)| {
+            .map(|(key, owner, latest_seq, members)| {
                 Ok(ProjectHead {
                     latest_seq: latest_seq.cast_unsigned(),
+                    members: members.cast_unsigned(),
                     project: ProjectId {
                         key: ProjectKey::parse(&key)
                             .ok()

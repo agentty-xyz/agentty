@@ -3,6 +3,7 @@
 
 use futures_util::future::join_all;
 
+use super::invitation_test::admit;
 use super::support_test::{
     Noticed, OWNER, STRANGER, TestResult, create_tasks, key, new_milestone, new_task, owned,
     project, seed,
@@ -421,6 +422,27 @@ pub(crate) async fn project_heads_answer_each_projects_latest_event_by_key(
         ]
     );
     assert!(after.iter().all(|head| head.project.owner == OWNER));
+
+    Ok(())
+}
+
+pub(crate) async fn a_joining_member_changes_the_projects_head(store: &dyn Noticed) -> TestResult {
+    // Arrange
+    seed_tasks(store).await?;
+    let members = |heads: Vec<ProjectHead>| {
+        heads
+            .into_iter()
+            .find(|head| head.project.key.as_str() == PROJECT_KEY)
+            .map(|head| head.members)
+    };
+    let before = members(store.project_heads().await?);
+
+    // Act
+    admit(store, &[STRANGER], 1).await?;
+
+    // Assert
+    assert_eq!(before, Some(1), "the owner alone");
+    assert_eq!(members(store.project_heads().await?), Some(2));
 
     Ok(())
 }

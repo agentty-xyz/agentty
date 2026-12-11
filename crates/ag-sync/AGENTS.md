@@ -46,6 +46,12 @@ values, limits, and pure rules every store and reader computes alike live in
   question notice, `planner::Planner` plans an idea, `embedding::Embedder` turns text
   into a vector, and `access::AccessTokens` verifies a credential the core cannot check.
   A missing port switches its feature off; it never changes another rule.
+- `src/embedding/worker.rs`, `src/planner/worker.rs`, and `src/question_notices.rs` are
+  the background workers: each is one task a program starts and wakes with a `Notify`.
+  `embedding::routed::Routed` embeds through any `ag-router` embedding provider. The
+  planner's guide, read-only tools, and answer schema are instructions a model reads:
+  list each in `evaluations/inventory.toml`, which `src/planner/inventory_test.rs`
+  compares. A host supplies the `Planner` that runs them.
 - A failure the store reports as `SyncError::Internal` is only logged, so it never
   carries task text, a token, or a credential.
 - Keep fixtures synthetic: invented projects, people, and repositories. The Postgres

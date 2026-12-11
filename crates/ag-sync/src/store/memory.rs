@@ -1945,6 +1945,7 @@ impl Store for MemoryStore {
             .iter()
             .map(|(project, ledger)| ProjectHead {
                 latest_seq: u64::try_from(ledger.events.len()).unwrap_or(u64::MAX),
+                members: u64::try_from(ledger.members.len()).unwrap_or(u64::MAX),
                 project: project.clone(),
             })
             .collect();

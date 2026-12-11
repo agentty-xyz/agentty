@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use async_trait::async_trait;
+
 use super::{Queries, Unavailable};
 use crate::embedding::engine::Engine;
 use crate::embedding::{EmbedError, Embedder, FakeEmbedder};
@@ -11,12 +13,13 @@ use crate::embedding::{EmbedError, Embedder, FakeEmbedder};
 /// A model that fails on every text.
 struct FailingModel;
 
+#[async_trait]
 impl Embedder for FailingModel {
     fn model(&self) -> &'static str {
         "failing@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         Err(EmbedError)
     }
 }
@@ -26,14 +29,15 @@ struct SlowModel {
     release: Arc<AtomicBool>,
 }
 
+#[async_trait]
 impl Embedder for SlowModel {
     fn model(&self) -> &'static str {
         "slow@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
         while !self.release.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(5));
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
 
         Ok(vec![1.0])
@@ -45,13 +49,14 @@ const LIMIT: Duration = Duration::from_millis(100);
 /// A model that takes 600 ms for each text.
 struct PacedModel;
 
+#[async_trait]
 impl Embedder for PacedModel {
     fn model(&self) -> &'static str {
         "paced@1"
     }
 
-    fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
-        std::thread::sleep(Duration::from_millis(600));
+    async fn embed(&self, _text: &str) -> Result<Vec<f32>, EmbedError> {
+        tokio::time::sleep(Duration::from_millis(600)).await;
 
         Ok(vec![1.0])
     }
@@ -76,7 +81,7 @@ async fn a_source_that_waits_for_a_model_says_it_is_loading_then_embeds() {
     );
     assert_eq!(
         semantic.map(|semantic| semantic.vector),
-        FakeEmbedder.embed("rate limit").ok()
+        FakeEmbedder.embed("rate limit").await.ok()
     );
 }
 
@@ -159,8 +164,8 @@ async fn several_texts_share_one_time_limit_and_each_answers_or_says_why_not() {
     assert_eq!(
         vectors,
         [
-            FakeEmbedder.embed("one").ok(),
-            FakeEmbedder.embed("two").ok()
+            FakeEmbedder.embed("one").await.ok(),
+            FakeEmbedder.embed("two").await.ok()
         ]
     );
     assert_eq!(

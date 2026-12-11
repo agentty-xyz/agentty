@@ -792,8 +792,64 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "b41f8cbd12469fef49dc5d6c65d2fd66e5fba0d6b2331317b9f4f037134dfc97"
+sha256 = "371848eda2818af601803bbe9f15e880dff3d41524c81d095e5d2e23d53a777c"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
+
+[[instruction]]
+id = "sync-planner-guide"
+kind = "template"
+source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
+owner = "ag-sync"
+sha256 = "d5c47f8f2afc4a5b3142949fa02bdafb2c8eec607e223f460bfdd47b6d7d3ad1"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-tool-list_milestones"
+kind = "tool"
+source = "crates/ag-sync/src/planner/tool.rs#list_milestones"
+owner = "ag-sync"
+sha256 = "e765c7f5377286eb0f1d05bc00da61079d3d6870e45bbe58e9d216df5bad827b"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-tool-get_milestone"
+kind = "tool"
+source = "crates/ag-sync/src/planner/tool.rs#get_milestone"
+owner = "ag-sync"
+sha256 = "0a1b1ff824cac6cf3cb1b32ca43486b64e0844dbe7f2bd86a205a9b879276fd8"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-tool-list_tasks"
+kind = "tool"
+source = "crates/ag-sync/src/planner/tool.rs#list_tasks"
+owner = "ag-sync"
+sha256 = "f4c7034994a95e56a6e6b439add99031542d7414e6c15f7946a43f533c2ca447"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-tool-get_task"
+kind = "tool"
+source = "crates/ag-sync/src/planner/tool.rs#get_task"
+owner = "ag-sync"
+sha256 = "d75ee96b21342d566600c84564a412c480f60ae0d122f83f4cbe299b1efb5205"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-tool-search_tasks"
+kind = "tool"
+source = "crates/ag-sync/src/planner/tool.rs#search_tasks"
+owner = "ag-sync"
+sha256 = "cd05ec8c405f208f0e2ea101b5c293e3d1bfd41900619a18158755c0df397ad8"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
+
+[[instruction]]
+id = "sync-planner-output-schema"
+kind = "schema"
+source = "crates/ag-sync/src/planner/answer.rs#proposal_schema"
+owner = "ag-sync"
+sha256 = "b53d088a33cae08e20e3326f4dd486ec8d57739478880eec67d7b4d0db83d335"
+unreachable = "no graded case exists yet; Sync's cases join the inventory with its evaluation suite"
 
 [[instruction]]
 id = "sync-instructions"

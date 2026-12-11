@@ -15,16 +15,17 @@ fn cosine(left: &[f32], right: &[f32]) -> f32 {
         .sum()
 }
 
-#[test]
-fn the_fake_is_deterministic_normalized_and_closer_for_shared_words() -> Result<(), EmbedError> {
+#[tokio::test]
+async fn the_fake_is_deterministic_normalized_and_closer_for_shared_words() -> Result<(), EmbedError>
+{
     // Arrange
     let fake = FakeEmbedder;
 
     // Act
-    let reconnect = fake.embed("Fix the oven reconnect loop")?;
-    let again = fake.embed("fix THE oven, reconnect loop!")?;
-    let close = fake.embed("Oven reconnect backoff")?;
-    let far = fake.embed("Render the roadmap page")?;
+    let reconnect = fake.embed("Fix the oven reconnect loop").await?;
+    let again = fake.embed("fix THE oven, reconnect loop!").await?;
+    let close = fake.embed("Oven reconnect backoff").await?;
+    let far = fake.embed("Render the roadmap page").await?;
 
     // Assert
     assert_eq!(fake.model(), "fake-words@1");
@@ -36,14 +37,14 @@ fn the_fake_is_deterministic_normalized_and_closer_for_shared_words() -> Result<
     Ok(())
 }
 
-#[test]
-fn a_text_without_words_counts_as_one_word() -> Result<(), EmbedError> {
+#[tokio::test]
+async fn a_text_without_words_counts_as_one_word() -> Result<(), EmbedError> {
     // Arrange
     let fake = FakeEmbedder;
 
     // Act
-    let short = fake.embed("UI")?;
-    let same = fake.embed("ui")?;
+    let short = fake.embed("UI").await?;
+    let same = fake.embed("ui").await?;
 
     // Assert
     assert!((cosine(&short, &short) - 1.0).abs() < 1e-6);
