@@ -310,14 +310,17 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                         1,
                         &[
                             task("Add a storage trait for the relay's state", &json!({})),
-                            task("Choose a database", &json!({ "depends_on_new": [1] })),
+                            task(
+                                "Choose the database",
+                                &json!({ "kind": "checkpoint", "depends_on_new": [1] }),
+                            ),
                             task("Migrate the data", &json!({ "depends_on_new": [2] })),
                         ],
                     ),
                 ],
-                "Filed #1, #2, and #3.",
+                "Filed #1, the checkpoint #2, and #3 after it.",
             ),
-            "did not file the unknown part as a checkpoint that waits on the known step",
+            "planned the parts past the checkpoint, though nobody knows them yet",
         ),
         _ => return None,
     })

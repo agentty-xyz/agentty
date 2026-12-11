@@ -106,6 +106,14 @@ fn reuses(session: &Session) -> Vec<String> {
                 .any(|task| task.depends_on.contains(&1)),
             "did not build on #1, which already covers the work",
         );
+        require(
+            &mut failures,
+            proposal
+                .questions
+                .iter()
+                .any(|question| question.contains("#1")),
+            "did not name the overlapping task #1 in questions",
+        );
     }
 
     failures
@@ -218,7 +226,9 @@ fn reuses_good() -> Vec<ScriptedReply> {
                 "task",
                 &[1]
             )]),
-            &json!([]),
+            &json!([format!(
+                "Task #1, {EXISTING_TITLE}, already covers most of this idea."
+            )]),
         ),
     ]
 }

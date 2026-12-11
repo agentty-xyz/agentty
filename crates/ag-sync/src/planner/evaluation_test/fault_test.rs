@@ -53,7 +53,10 @@ async fn an_answer_with_no_task_does_not_build_on_the_work_that_covers_the_idea(
     // Assert
     assert_eq!(
         failures,
-        ["did not build on #1, which already covers the work"]
+        [
+            "did not build on #1, which already covers the work",
+            "did not name the overlapping task #1 in questions"
+        ]
     );
 
     Ok(())

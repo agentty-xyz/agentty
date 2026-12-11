@@ -137,15 +137,14 @@ pub(crate) fn plans_no_checkpoint(failures: &mut Vec<String>, proposal: &Proposa
     );
 }
 
-/// Requires that no ordinary task waits, directly or through other tasks of
-/// the proposal, on a checkpoint: what a checkpoint leaves unknown is not
+/// Requires that no task waits, directly or through other tasks of the
+/// proposal, on a checkpoint: what a checkpoint leaves unknown is not
 /// planned past it.
 pub(crate) fn plans_nothing_past_a_checkpoint(failures: &mut Vec<String>, proposal: &Proposal) {
     let past = proposal
         .tasks
         .iter()
         .enumerate()
-        .filter(|(_, task)| task.kind != TaskKind::Checkpoint)
         .any(|(index, _)| waits_on_a_checkpoint(proposal, index));
     require(failures, !past, "planned work past a checkpoint");
 }

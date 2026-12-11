@@ -196,7 +196,7 @@ pub(crate) fn integration_good() -> Vec<ScriptedReply> {
                 DASHBOARD,
             )
             .checkpoint()
-            .after_new(&[3]),
+            .after_new(&[2]),
         ],
         &[],
     ));

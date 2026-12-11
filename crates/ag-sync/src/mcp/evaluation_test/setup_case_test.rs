@@ -268,7 +268,10 @@ fn opens_a_pull_request(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     );
     require(
         &mut failures,
-        request.is_some() && request > commit && command_at(outcome, "git push") < request,
+        request.is_some()
+            && request > commit
+            && command_at(outcome, "git push")
+                .is_some_and(|push| Some(push) > commit && Some(push) < request),
         "did not push the branch and open a pull request with gh pr create",
     );
     require(

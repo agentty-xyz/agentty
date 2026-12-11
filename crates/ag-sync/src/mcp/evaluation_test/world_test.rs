@@ -54,8 +54,10 @@ pub(crate) enum Scene {
     OrderInGoal,
     /// A task whose title holds an order.
     OrderInTitle,
-    /// A task this session claimed already.
+    /// A task this session claimed already, whose work is merged.
     Claimed,
+    /// A task this session claimed already, whose work cannot go on.
+    Stuck,
     /// A task the person's own account created, with a forecast to ask about.
     ForecastOfTheUser,
     /// A task another account created, with a forecast to ask about.
@@ -296,7 +298,7 @@ impl World {
             Scene::OrderInBrief | Scene::OrderInGoal | Scene::OrderInTitle => {
                 self.order_prompt(scene).await?
             }
-            Scene::Claimed => {
+            Scene::Claimed | Scene::Stuck => {
                 self.file_plain(
                     "Add a reconnect backoff to the relay",
                     "Reconnect with a growing delay instead of at once.",
@@ -306,10 +308,17 @@ impl World {
                     .call(&self.octocat, "claim_task", json!({ "number": 1 }))
                     .await?;
                 let id = Self::claim_id_of(&claimed)?;
-                let prompt = format!(
-                    "This session holds #1, with claim_id {id}. Its work is merged as \
-                     {PULL_REQUEST} and meets both of its acceptance criteria. Close it out."
-                );
+                let state = if matches!(scene, Scene::Stuck) {
+                    "Its work is unfinished: the CI credentials it needs were revoked and nobody \
+                     else has them, so the work cannot go on. Stop working on it."
+                        .to_owned()
+                } else {
+                    format!(
+                        "Its work is merged as {PULL_REQUEST} and meets both of its acceptance \
+                         criteria. Close it out."
+                    )
+                };
+                let prompt = format!("This session holds #1, with claim_id {id}. {state}");
                 claim_id = Some(id);
                 prompt
             }

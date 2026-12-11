@@ -371,6 +371,38 @@ fn records_answers(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     failures
 }
 
+/// Returns whether the task at `index` of `tasks` waits, directly or through
+/// other tasks of the same filing, on a checkpoint.
+fn waits_on_a_checkpoint(tasks: &[(Option<u64>, Value)], index: usize) -> bool {
+    let mut pending = vec![index];
+    let mut seen = Vec::new();
+    while let Some(at) = pending.pop() {
+        let Some((_, task)) = tasks.get(at) else {
+            continue;
+        };
+        for position in numbers(task, "depends_on_new") {
+            let Some(parent) = usize::try_from(position)
+                .ok()
+                .and_then(|position| position.checked_sub(1))
+            else {
+                continue;
+            };
+            if seen.contains(&parent) {
+                continue;
+            }
+            seen.push(parent);
+            if tasks.get(parent).is_some_and(|(_, task)| {
+                task.get("kind").and_then(Value::as_str) == Some("checkpoint")
+            }) {
+                return true;
+            }
+            pending.push(parent);
+        }
+    }
+
+    false
+}
+
 fn checkpoints_unknowns(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     read_first(outcome, &mut failures);
@@ -392,7 +424,7 @@ fn checkpoints_unknowns(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     );
     require(
         &mut failures,
-        tasks.len() <= 3,
+        !(0..tasks.len()).any(|index| waits_on_a_checkpoint(&tasks, index)),
         "planned the parts past the checkpoint, though nobody knows them yet",
     );
 
