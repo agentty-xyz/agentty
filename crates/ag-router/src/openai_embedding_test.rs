@@ -431,6 +431,39 @@ async fn texts_are_batched_and_joined_in_input_order() {
 }
 
 #[tokio::test]
+async fn no_texts_send_no_request() {
+    // Arrange
+    let server = echo_server().await;
+
+    // Act
+    let answer = compatible(&server).embed(&[]).await.expect("embeds");
+
+    // Assert
+    assert_eq!(answer.vectors().len(), 0);
+    assert!(received(&server).await.is_empty());
+}
+
+#[tokio::test]
+async fn shortened_presets_always_ask_for_their_dimensions() {
+    // Arrange
+    let server = echo_server().await;
+    let provider = OpenAiEmbeddings::openai(
+        format!("{}/v1", server.uri()),
+        KEY,
+        "text-embedding-3-small",
+        Some(nonzero(4)),
+    )
+    .expect("valid provider")
+    .with_dimensions_parameter(false);
+
+    // Act
+    let _ = provider.embed(&strings(&["alpha"])).await;
+
+    // Assert
+    assert_eq!(body_of(&received(&server).await[0])["dimensions"], 4);
+}
+
+#[tokio::test]
 async fn bytes_of_text_bound_a_batch() {
     // Arrange
     let server = echo_server().await;

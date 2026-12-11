@@ -124,6 +124,8 @@ pub struct OpenAiEmbeddings {
     model: EmbeddingModel,
     observer: Option<Arc<dyn RetryObserver>>,
     send_dimensions: bool,
+    /// Whether the preset shortened its vectors, which it must then ask for.
+    shortened: bool,
     spec: ProviderSpec,
     transport: HttpTransport,
     /// The model name the server is asked for.
@@ -220,12 +222,13 @@ impl OpenAiEmbeddings {
     }
 
     /// Validates `spec` and creates the provider for `model`, asking the
-    /// server for `upstream`.
+    /// server for `upstream`; a `shortened` model is always asked for its
+    /// dimensions.
     fn build(
         spec: ProviderSpec,
         model: EmbeddingModel,
         upstream: &str,
-        send_dimensions: bool,
+        shortened: bool,
     ) -> Result<Self, ModelError> {
         let headers = headers_of(&spec)?;
         let batch_inputs = response_bound(model.dimensions());
@@ -235,7 +238,8 @@ impl OpenAiEmbeddings {
             headers,
             model,
             observer: None,
-            send_dimensions,
+            send_dimensions: shortened,
+            shortened,
             spec,
             transport: HttpTransport::new(REQUEST_TIMEOUT),
             upstream: upstream.to_string(),
@@ -249,7 +253,7 @@ impl OpenAiEmbeddings {
     /// sends it for shortened vectors.
     #[must_use]
     pub fn with_dimensions_parameter(mut self, send: bool) -> Self {
-        self.send_dimensions = send;
+        self.send_dimensions = send || self.shortened;
 
         self
     }
@@ -412,6 +416,9 @@ impl EmbeddingProvider for OpenAiEmbeddings {
     }
 
     async fn embed(&self, texts: &[String]) -> Result<ProviderEmbeddings, EmbeddingError> {
+        if texts.is_empty() {
+            return Ok(ProviderEmbeddings::new(Vec::new(), 0));
+        }
         let mut vectors = Vec::with_capacity(texts.len());
         let mut input_tokens = 0_u64;
         let mut first = 0;
