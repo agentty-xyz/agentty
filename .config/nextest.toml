@@ -45,8 +45,8 @@ fail-fast = true
 # 15. The Postgres store runs the store contract against the same server.
 # 16. The Postgres migration tests connect to the same server.
 # 17. The test that recorded migrations are applied nothing connects to it too.
-# 18. The process test of `ag-sync-server` that keeps its record in Postgres
-#    connects to the same server.
+# 18. The process tests of `ag-sync-server` start the built binary, and one of
+#    them keeps its record in the same Postgres server.
 [profile.local-sandbox]
 inherits = "local"
 default-filter = '''
@@ -68,7 +68,7 @@ not (
   or (package(=ag-sync) and test(/^store::postgres::tests::contract_test::/))
   or (package(=ag-sync) and test(/^store::postgres::tests::migration_test::/))
   or (package(=ag-sync) and test(=store::postgres::tests::applied_test::a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps_its_data))
-  or (package(=ag-sync-server) and binary(=process) and test(=a_postgres_database_keeps_the_record_across_a_restart))
+  or (package(=ag-sync-server) and binary(=process))
 )
 '''
 
