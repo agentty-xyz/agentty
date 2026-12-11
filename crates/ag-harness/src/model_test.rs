@@ -2055,7 +2055,7 @@ fn a_client_without_ca_roots_fails_construction_with_a_configuration_error() {
         "model::tests::a_client_without_ca_roots_fails_construction_with_a_configuration_error";
     if std::env::var_os(WITHOUT_CA_ROOTS).is_some() {
         // Arrange / Act
-        let error = ModelClient::deepseek(DeepSeekConfig {
+        let error = super::ModelClient::deepseek(DeepSeekConfig {
             api_key: "test-key".to_string(),
             base_url: "https://example.com".to_string(),
             model: "deepseek-chat".to_string(),
