@@ -12,6 +12,8 @@ One Rust API for structured chat requests to several model providers.
   retried under a `RetryPolicy`, and every request streams.
 - **Embeddings too.** An `EmbeddingRequest` names its model as `provider/model` and
   returns one vector per text, with input-token usage and, for a priced model, its cost.
+  `OpenAiEmbeddings` serves OpenAI's embedding models and any server that implements its
+  `POST /embeddings` API.
 - **Keys stay put.** The host supplies credentials. They are never printed in debug
   output or errors, and requests follow no redirect.
 
@@ -104,6 +106,58 @@ million input tokens, and a revision. Store `EmbeddingModel::stable_id` beside e
 vector and compare vectors only under the same value. The `test-utils` feature adds
 `FakeEmbeddingProvider`, which answers deterministically without network access, for a
 host's tests.
+
+`OpenAiEmbeddings` is the remote provider, for any server that implements the OpenAI
+`POST {base}/embeddings` API:
+
+| Route prefix                | Constructor                    | Models                                                                                                                  |
+| --------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `openai/{model}`            | `OpenAiEmbeddings::openai`     | `text-embedding-3-small` ($0.02), `text-embedding-3-large` ($0.13), `text-embedding-ada-002` ($0.10) per million tokens |
+| `openai-compatible/{model}` | `OpenAiEmbeddings::compatible` | Any model of Ollama, vLLM, LM Studio, llama.cpp, or another compatible server, unpriced                                 |
+
+Requests are retried under the router's `RetryPolicy`, follow no redirect, and send the
+key only to the configured host. Texts are split into calls within the server's limits,
+and the vectors come back in input order. Vectors are returned as the server sends them:
+OpenAI's are normalized to length 1, another server's may not be, and a host that needs
+unit vectors scales them itself.
+
+```rust
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use ag_router::{EmbeddingProvider, EmbeddingRequest, EmbeddingRouter, OpenAiEmbeddings};
+
+async fn remote() -> Result<(), Box<dyn std::error::Error>> {
+    let openai = OpenAiEmbeddings::openai(
+        "https://api.openai.com/v1",
+        std::env::var("OPENAI_API_KEY")?,
+        "text-embedding-3-small",
+        None,
+    )?;
+    // Any server of the OpenAI embeddings API, such as Ollama: no key, no price.
+    let local = OpenAiEmbeddings::compatible(
+        "http://localhost:11434/v1",
+        None,
+        "nomic-embed-text",
+        NonZeroU32::new(768).ok_or("no dimensions")?,
+        NonZeroU32::new(8192).ok_or("no limit")?,
+    )?;
+    let providers: [Arc<dyn EmbeddingProvider>; 2] = [Arc::new(openai), Arc::new(local)];
+    let router = EmbeddingRouter::new(providers);
+
+    let answer = router
+        .embed(&EmbeddingRequest::new(
+            "openai-compatible/nomic-embed-text",
+            ["first text", "second"],
+        ))
+        .await?;
+    println!("{} vectors", answer.vectors().len());
+
+    Ok(())
+}
+```
+
+A provider of your own implements `EmbeddingProvider`:
 
 ```rust
 use std::num::NonZeroU32;
