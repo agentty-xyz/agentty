@@ -41,7 +41,8 @@ pub enum ChatGptSignInError {
     /// The credential file location is unknown.
     #[error(transparent)]
     AuthFile(#[from] AuthFileUnavailable),
-    /// The sign-in was denied, did not match, or could not be stored.
+    /// The sign-in was denied, did not match, could not be stored, or could
+    /// not build its token HTTP client.
     #[error(transparent)]
     Auth(#[from] ChatGptAuthError),
     /// The loopback callback listener failed.

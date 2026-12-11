@@ -917,6 +917,15 @@ fn harness_error_classifies_chatgpt_sign_in_failures() {
             }),
             ErrorKind::Auth,
         ),
+        (
+            ChatGptSignInError::Auth(ChatGptAuthError::HttpClient(
+                reqwest::Client::builder()
+                    .use_preconfigured_tls(())
+                    .build()
+                    .expect_err("an unusable TLS configuration cannot build a client"),
+            )),
+            ErrorKind::Config,
+        ),
         (ChatGptSignInError::TimedOut, ErrorKind::Transport),
         (
             ChatGptSignInError::AuthFile(AuthFileUnavailable),

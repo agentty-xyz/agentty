@@ -3,6 +3,7 @@ pub mod ag_router::chatgpt
 #[non_exhaustive] pub enum ag_router::chatgpt::ChatGptAuthError
 pub ag_router::chatgpt::ChatGptAuthError::Denied
 pub ag_router::chatgpt::ChatGptAuthError::Denied::error: alloc::string::String
+pub ag_router::chatgpt::ChatGptAuthError::HttpClient(reqwest::error::Error)
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCallback
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCallback::reason: &'static str
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCredentials

@@ -23,14 +23,14 @@ use crate::catalog::CatalogError;
 use crate::harness::HarnessBuildError;
 use crate::limit::LimitKind;
 use crate::model::{ModelError, ModelMetadataError, ModelRegistryError};
-#[cfg(feature = "providers-openai")]
-use crate::provider::ChatGptSignInError;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
     feature = "providers-openai"
 ))]
 use crate::provider::ProviderSpecError;
+#[cfg(feature = "providers-openai")]
+use crate::provider::{ChatGptAuthError, ChatGptSignInError};
 use crate::session::SessionError;
 use crate::tool::ToolSetError;
 use crate::turn::{SettlementError, SettlementPhase, TurnError};
@@ -569,15 +569,18 @@ impl From<ProviderSpecError> for HarnessError {
 
 /// Classifies a rejected or unstorable sign-in as [`ErrorKind::Auth`], one
 /// the user did not finish in time as a retryable
-/// [`ErrorKind::Transport`], and an unknown credential location or a
-/// failed callback listener as [`ErrorKind::Config`].
+/// [`ErrorKind::Transport`], and an unknown credential location, a failed
+/// callback listener, or a token HTTP client that cannot be built as
+/// [`ErrorKind::Config`].
 #[cfg(feature = "providers-openai")]
 impl From<ChatGptSignInError> for HarnessError {
     fn from(error: ChatGptSignInError) -> Self {
         let kind = match error {
+            ChatGptSignInError::Auth(ChatGptAuthError::HttpClient(_))
+            | ChatGptSignInError::AuthFile(_)
+            | ChatGptSignInError::Callback(_) => ErrorKind::Config,
             ChatGptSignInError::Auth(_) => ErrorKind::Auth,
             ChatGptSignInError::TimedOut => ErrorKind::Transport,
-            ChatGptSignInError::AuthFile(_) | ChatGptSignInError::Callback(_) => ErrorKind::Config,
         };
 
         Self {
