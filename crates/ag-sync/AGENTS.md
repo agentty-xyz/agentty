@@ -2,9 +2,10 @@
 
 The core of Sync, the record of the work happening in a project: tasks filed under
 milestones that agents and people take, note on, and finish. It holds the domain rules,
-the use cases of the service, the `Store` port with an in-memory store and a Postgres
-store, and the ports a program supplies for what the core does not own. The values,
-limits, and pure rules every store and reader computes alike live in `ag-sync-types`.
+the use cases of the service, the `Store` port with an in-memory, a SQLite, and a
+Postgres store, and the ports a program supplies for what the core does not own. The
+values, limits, and pure rules every store and reader computes alike live in
+`ag-sync-types`.
 
 ## Boundaries
 
