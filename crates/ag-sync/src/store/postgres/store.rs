@@ -162,22 +162,20 @@ impl PostgresStore {
         Ok(self.pool.begin_with(BEGIN_READ).await?)
     }
 
-    /// Ends the planner's run on the idea `id` as `change` decides, under
-    /// the project's lock, and appends `kind` as the idea's submitter with
-    /// the planner's session label; returns whether it changed. A run that
-    /// did not take the idea at `run_ms`, the `at_ms` of its `take_idea`,
-    /// changes nothing.
+    /// Ends the planner's run that took the idea `id` at `run_ms` as
+    /// `change` decides, under the project's lock, and appends `kind` as the
+    /// idea's submitter with the planner's session label; returns whether it
+    /// changed. A run that another run replaced changes nothing.
     async fn end_planning(
         &self,
         project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
+        (id, run_ms): (&IdeaId, u64),
         change: impl FnOnce(&Idea) -> Option<Idea> + Send,
         kind: EventKind,
         at_ms: u64,
     ) -> Result<bool, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let changed = if ledger.took_idea_at(id, run_ms).await? {
+        let changed = if ledger.runs_since(id, run_ms).await? {
             ledger
                 .find_idea(id)
                 .await?
@@ -1330,8 +1328,7 @@ impl Store for PostgresStore {
     ) -> Result<bool, SyncError> {
         self.end_planning(
             project,
-            id,
-            run_ms,
+            (id, run_ms),
             |planning| idea::propose(planning, proposal),
             EventKind::IdeaProposed,
             at_ms,
@@ -1417,8 +1414,7 @@ impl Store for PostgresStore {
     ) -> Result<bool, SyncError> {
         self.end_planning(
             project,
-            id,
-            run_ms,
+            (id, run_ms),
             |planning| idea::fail(planning, reason),
             EventKind::IdeaFailed,
             at_ms,

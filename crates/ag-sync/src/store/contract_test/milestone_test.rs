@@ -551,6 +551,18 @@ pub(crate) async fn a_milestone_read_shows_open_tasks_first_and_counts_the_rest(
     let all = store.milestone(&key()?, 1, limits(10, 3), at(0)).await?;
     let some = store.milestone(&key()?, 1, limits(3, 0), at(0)).await?;
     let open_only = store.milestone(&key()?, 1, limits(1, 1), at(0)).await?;
+    let floored = store
+        .milestone(
+            &key()?,
+            1,
+            MilestoneLimits {
+                events: 0,
+                tasks: 1,
+                closed_tasks: 2,
+            },
+            at(0),
+        )
+        .await?;
 
     // Assert
     let numbers = |view: &crate::store::MilestoneView| -> Vec<u64> {
@@ -565,6 +577,12 @@ pub(crate) async fn a_milestone_read_shows_open_tasks_first_and_counts_the_rest(
     assert_eq!(some.events, Vec::new());
     assert_eq!(numbers(&open_only), [3]);
     assert_eq!(open_only.more_tasks, 4);
+    assert_eq!(
+        numbers(&floored),
+        [3, 4, 2],
+        "the floor keeps the latest closed tasks when the open ones fill the limit"
+    );
+    assert_eq!(floored.more_tasks, 2);
     assert_eq!(
         open_only.entry.counts, all.entry.counts,
         "counts cover every task"

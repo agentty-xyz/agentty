@@ -305,25 +305,21 @@ impl Ledger {
         row.as_ref().map(record::idea_of).transpose()
     }
 
-    /// Returns whether the idea `id` is `planning` and was taken at `run_ms`,
-    /// the `at_ms` of its `take_idea`: a run that a recovery ended, and
-    /// another run replaced, did not take it then.
-    pub(crate) async fn took_idea_at(
-        &mut self,
-        id: &IdeaId,
-        run_ms: u64,
-    ) -> Result<bool, SyncError> {
-        let taken: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM ideas WHERE project_id = $1 AND id = $2 AND state = \
-             'planning' AND updated_at_ms = GREATEST($3, submitted_at_ms))",
+    /// Returns whether the run that took the idea `id` took it at `run_ms`,
+    /// which is never before the idea was submitted: a run that a recovery
+    /// ended, and another run replaced, did not.
+    pub(crate) async fn runs_since(&mut self, id: &IdeaId, run_ms: u64) -> Result<bool, SyncError> {
+        let since: Option<bool> = sqlx::query_scalar(
+            "SELECT updated_at_ms = GREATEST($3, submitted_at_ms) FROM ideas WHERE project_id = \
+             $1 AND id = $2",
         )
         .bind(self.project)
         .bind(id.as_str())
         .bind(bound(run_ms))
-        .fetch_one(&mut *self.transaction)
+        .fetch_optional(&mut *self.transaction)
         .await?;
 
-        Ok(taken)
+        Ok(since.unwrap_or(false))
     }
 
     /// Counts a run that took the idea `id`.
