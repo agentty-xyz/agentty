@@ -19,6 +19,7 @@
 
 pub mod memory;
 mod port;
+pub mod postgres;
 pub mod sqlite;
 
 pub use port::{

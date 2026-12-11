@@ -2,9 +2,9 @@
 
 The core of Sync, the record of the work happening in a project: tasks filed under
 milestones that agents and people take, note on, and finish. It holds the domain rules,
-the use cases of the service, the `Store` port with an in-memory store, and the ports a
-program supplies for what the core does not own. The values, limits, and pure rules
-every store and reader computes alike live in `ag-sync-types`.
+the use cases of the service, the `Store` port with an in-memory store and a Postgres
+store, and the ports a program supplies for what the core does not own. The values,
+limits, and pure rules every store and reader computes alike live in `ag-sync-types`.
 
 ## Boundaries
 
@@ -26,6 +26,12 @@ every store and reader computes alike live in `ag-sync-types`.
 - `src/store/memory.rs` is the in-memory store. `src/store/contract_test` holds the
   scenarios every adapter runs against a fresh store of its own, so the adapters cannot
   drift apart: add a scenario there before adding behavior to a store.
+- `src/store/postgres.rs` is the Postgres store. Its schema is the numbered files of
+  `migrations/`, embedded with `sqlx::migrate!` and applied when the store connects.
+  Never edit, renumber, or remove a migration: a database that applied one refuses to
+  start against a changed file, so add a new file and its line to the pins in
+  `src/store/postgres_test/applied_test.rs`. Queries are checked at run time, never with
+  `query!`, and a database error keeps only its `SQLSTATE`.
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - A port is a trait with a fake used by the tests: `notifier::Notifier` delivers a
@@ -34,7 +40,9 @@ every store and reader computes alike live in `ag-sync-types`.
   A missing port switches its feature off; it never changes another rule.
 - A failure the store reports as `SyncError::Internal` is only logged, so it never
   carries task text, a token, or a credential.
-- Keep fixtures synthetic: invented projects, people, and repositories.
+- Keep fixtures synthetic: invented projects, people, and repositories. The Postgres
+  tests connect to the throwaway server of `container/test-db.sh start`, each in a
+  database of its own, and fail without it.
 
 ## Integration
 

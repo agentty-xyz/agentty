@@ -1,0 +1,18 @@
+//! Postgres store tests. Each gets a database of its own on the throwaway
+//! server `container/test-db.sh start` runs, which CI starts too; without a
+//! reachable server they fail.
+
+#[path = "postgres_test/adapter_test.rs"]
+mod adapter_test;
+#[path = "postgres_test/applied_test.rs"]
+mod applied_test;
+#[path = "postgres_test/contract_test.rs"]
+mod contract_test;
+#[path = "postgres_test/database_test.rs"]
+mod database_test;
+#[path = "postgres_test/failure_test.rs"]
+mod failure_test;
+#[path = "postgres_test/migration_test.rs"]
+mod migration_test;
+#[path = "postgres_test/record_test.rs"]
+mod record_test;

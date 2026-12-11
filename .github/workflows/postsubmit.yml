@@ -58,6 +58,10 @@ jobs:
         id: rust-setup
         uses: $/.github/actions/setup-rust-prek
 
+      # The database tests of `ag-sync` connect to it.
+      - name: Start test Postgres
+        run: container/test-db.sh start
+
       # Every hook rewrites the same JUnit and timing files, so each run's
       # fresh reports and provenance are retained under its hook ID. A failing
       # hook does not stop the remaining members. Resolving features per selected package overrides
