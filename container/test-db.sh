@@ -28,7 +28,7 @@ running() {
 }
 
 remove() {
-  if [ -n "$("$engine" ps --all --quiet --filter "name=^${container}\$")" ]; then
+  if [[ -n "$("$engine" ps --all --quiet --filter "name=^${container}\$")" ]]; then
     "$engine" rm --force "$container" > /dev/null
   fi
 }
@@ -45,7 +45,7 @@ lock_acquire() {
       return 0
     fi
     holder="$(cat "$lock/pid" 2> /dev/null || true)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2> /dev/null; then
       rm -rf "$lock"
     fi
     sleep 1
@@ -57,11 +57,11 @@ lock_acquire() {
 start() {
   lock_acquire
   trap 'rm -rf "$lock"' EXIT
-  if [ -n "$(running)" ] \
-    && [ "$("$engine" inspect --format '{{ index .Config.Labels "agentty.image" }}' "$container")" != "$image" ]; then
+  if [[ -n "$(running)" ]] \
+    && [[ "$("$engine" inspect --format '{{ index .Config.Labels "agentty.image" }}' "$container")" != "$image" ]]; then
     remove
   fi
-  if [ -z "$(running)" ]; then
+  if [[ -z "$(running)" ]]; then
     remove
     "$engine" run --detach --rm --name "$container" \
       --label "agentty.image=$image" \
@@ -72,7 +72,7 @@ start() {
       > /dev/null
   fi
   for _ in $(seq 60); do
-    if [ -z "$(running)" ]; then
+    if [[ -z "$(running)" ]]; then
       echo "the test Postgres in container ${container} stopped while starting" >&2
       return 1
     fi
