@@ -1,0 +1,20 @@
+[package]
+name = "ag-sync-types"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+# Programs that embed Sync depend on it from this repository; it has no
+# crates.io release.
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

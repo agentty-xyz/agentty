@@ -1,0 +1,180 @@
+{
+ "tasks": [
+  {
+   "number": 1,
+   "milestone": 1,
+   "state": "done",
+   "depends_on": [],
+   "wave": null,
+   "holds_up": null,
+   "title": "Draft the parser grammar"
+  },
+  {
+   "number": 2,
+   "milestone": 1,
+   "state": "done",
+   "depends_on": [],
+   "wave": null,
+   "holds_up": null,
+   "title": "Choose the build tool"
+  },
+  {
+   "number": 3,
+   "milestone": 1,
+   "state": "working",
+   "depends_on": [
+    1
+   ],
+   "wave": 0,
+   "holds_up": 7,
+   "title": "Write the lexer"
+  },
+  {
+   "number": 4,
+   "milestone": 1,
+   "state": "stale",
+   "depends_on": [
+    2
+   ],
+   "wave": 0,
+   "holds_up": 1,
+   "title": "Set up the release pipeline"
+  },
+  {
+   "number": 5,
+   "milestone": 1,
+   "state": "ready",
+   "depends_on": [],
+   "wave": 0,
+   "holds_up": 4,
+   "title": "Add the formatter"
+  },
+  {
+   "number": 6,
+   "milestone": 1,
+   "state": "waiting",
+   "depends_on": [
+    3
+   ],
+   "wave": 1,
+   "holds_up": 5,
+   "title": "Write the parser"
+  },
+  {
+   "number": 7,
+   "milestone": 1,
+   "state": "waiting",
+   "depends_on": [
+    3,
+    4
+   ],
+   "wave": 1,
+   "holds_up": 0,
+   "title": "Publish the first build"
+  },
+  {
+   "number": 8,
+   "milestone": 1,
+   "state": "waiting",
+   "depends_on": [
+    6
+   ],
+   "wave": 2,
+   "holds_up": 4,
+   "title": "Add the type checker"
+  },
+  {
+   "number": 9,
+   "milestone": 1,
+   "state": "blocked",
+   "depends_on": [],
+   "wave": 0,
+   "holds_up": 0,
+   "title": "Pick the license"
+  },
+  {
+   "number": 10,
+   "milestone": 1,
+   "state": "waiting",
+   "depends_on": [
+    8,
+    5
+   ],
+   "wave": 3,
+   "holds_up": 3,
+   "title": "Add the compiler"
+  },
+  {
+   "number": 11,
+   "milestone": 1,
+   "state": "waiting",
+   "depends_on": [
+    10
+   ],
+   "wave": 4,
+   "holds_up": 2,
+   "title": "Add the debugger"
+  },
+  {
+   "number": 12,
+   "milestone": 2,
+   "state": "working",
+   "depends_on": [],
+   "wave": 0,
+   "holds_up": 3,
+   "title": "Draft the manual"
+  },
+  {
+   "number": 13,
+   "milestone": 2,
+   "state": "ready",
+   "depends_on": [],
+   "wave": 0,
+   "holds_up": 0,
+   "title": "Collect the examples"
+  },
+  {
+   "number": 14,
+   "milestone": 2,
+   "state": "waiting",
+   "depends_on": [
+    12
+   ],
+   "wave": 1,
+   "holds_up": 2,
+   "title": "Review the manual"
+  },
+  {
+   "number": 15,
+   "milestone": 3,
+   "state": "waiting",
+   "depends_on": [
+    11,
+    14
+   ],
+   "wave": 5,
+   "holds_up": 1,
+   "title": "Cut the release"
+  },
+  {
+   "number": 16,
+   "milestone": 3,
+   "state": "waiting",
+   "depends_on": [
+    15
+   ],
+   "wave": 6,
+   "holds_up": 0,
+   "title": "Announce the release"
+  }
+ ],
+ "chain": [
+  3,
+  6,
+  8,
+  10,
+  11,
+  15,
+  16
+ ]
+}

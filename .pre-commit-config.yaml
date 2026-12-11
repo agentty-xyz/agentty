@@ -331,6 +331,14 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: test-ag-sync-types-src
+        name: cargo nextest ag-sync-types src
+        description: Source tests for `crates/ag-sync-types/src`.
+        entry: cargo nextest run --locked --timings --profile ci -p ag-sync-types --lib
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: test-ag-tui-text-src
         name: cargo nextest ag-tui-text src
         description: Source tests for `crates/ag-tui-text/src`.

@@ -1,0 +1,234 @@
+//! Limits every Sync value keeps, counted in Unicode characters after Sync
+//! strips control characters, and the sizes of the lists a read answers. Sync
+//! refuses a value outside its limit with `422
+//! invalid_request`.
+
+/// Most characters of a project's `key`.
+pub const PROJECT_KEY_MAX_CHARS: usize = 63;
+
+/// Most characters of a project's `name`.
+pub const PROJECT_NAME_MAX_CHARS: usize = 100;
+
+/// Most characters of the `repository` a start of work names.
+pub const REPOSITORY_MAX_CHARS: usize = 200;
+
+/// Most repositories a project lists.
+pub const PROJECT_REPOSITORIES_MAX: usize = 20;
+
+/// Most characters of the owner of a repository a project lists, as GitHub
+/// limits an account's login.
+pub const REPOSITORY_OWNER_MAX_CHARS: usize = 39;
+
+/// Most characters of the name of a repository a project lists, as GitHub
+/// limits it.
+pub const REPOSITORY_NAME_MAX_CHARS: usize = 100;
+
+/// Most open tasks that name a repository the refusal to remove it names.
+pub const REPOSITORY_IN_USE_NAMED: usize = 5;
+
+/// Fewest characters of the `repository` a start of work names: a host, a
+/// `/`, and a path, with no empty segment.
+pub const WORK_REPOSITORY_MIN_CHARS: usize = 3;
+
+/// The characters other than ASCII letters and digits that the `repository`
+/// a start of work names may hold. `@` is not among them and a scheme's `//`
+/// is an empty segment, so the form carries no credential and no scheme.
+pub const WORK_REPOSITORY_PUNCTUATION: &str = "._-~:/";
+
+/// Most open milestones the project list answers of each project.
+pub const PROJECT_LIST_OPEN_MILESTONES: usize = 10;
+
+/// Most characters of a task's `title`.
+pub const TITLE_MAX_CHARS: usize = 200;
+
+/// Most characters of a task's `brief`.
+pub const BRIEF_MAX_CHARS: usize = 4_000;
+
+/// Most acceptance criteria a task or a milestone lists.
+pub const ACCEPTANCE_CRITERIA_MAX: usize = 10;
+
+/// Most characters of one acceptance criterion, on one line.
+pub const ACCEPTANCE_CRITERION_MAX_CHARS: usize = 200;
+
+/// Most tasks a task depends on, and most numbers each of a dependency
+/// change's `add` and `remove` names.
+pub const DEPENDENCIES_MAX: usize = 20;
+
+/// Most links a task keeps, and most a change of them adds or removes.
+pub const LINKS_MAX: usize = 5;
+
+/// Most characters of a link's `target`: an address, a branch, or a plan
+/// entry, on one line.
+pub const LINK_TARGET_MAX_CHARS: usize = 500;
+
+/// Most characters of a link's optional `label`, on one line.
+pub const LINK_LABEL_MAX_CHARS: usize = 40;
+
+/// Most characters of the reason a task is blocked, on one line.
+pub const BLOCKED_REASON_MAX_CHARS: usize = 300;
+
+/// Most characters of a milestone's `title`.
+pub const MILESTONE_TITLE_MAX_CHARS: usize = 200;
+
+/// Most characters of a milestone's `goal`.
+pub const MILESTONE_GOAL_MAX_CHARS: usize = 4_000;
+
+/// Most characters of a finished task's `summary` and of a canceled task's
+/// reason.
+pub const SUMMARY_MAX_CHARS: usize = 2_000;
+
+/// Most characters of a finished task's `result_url`.
+pub const RESULT_URL_MAX_CHARS: usize = 2_048;
+
+/// Most characters of a note, and of every event's `body`.
+pub const NOTE_MAX_CHARS: usize = 2_000;
+
+/// Most characters of a claim's optional `session` label.
+pub const SESSION_MAX_CHARS: usize = 100;
+
+/// Most characters of an access token's `name`.
+pub const TOKEN_NAME_MAX_CHARS: usize = 100;
+
+/// Most members a project has, its owner included.
+pub const PROJECT_MEMBERS_MAX: usize = 20;
+
+/// Most pending invitations a project has.
+pub const PROJECT_INVITATIONS_MAX: usize = 20;
+
+/// Most pending invitations an account holds, from every project together.
+pub const ACCOUNT_INVITATIONS_MAX: usize = 20;
+
+/// How long an invitation stays pending before it expires: 14 days, in
+/// milliseconds.
+pub const INVITATION_TTL_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
+
+/// Most characters of an actor's or token owner's `github_login`.
+pub const LOGIN_MAX_CHARS: usize = 100;
+
+/// Most follow-ups a task's read answers, the open ones first.
+pub const TASK_FOLLOW_UPS: usize = 20;
+
+/// Most tasks that depend on a task a task's read answers, by number.
+pub const TASK_DEPENDENTS: usize = 20;
+
+/// Most tasks a finish names as ready to take now; the rest are counted.
+pub const READY_NOW_TASKS: usize = 10;
+
+/// Most task numbers a creation's `not_duplicates` names.
+pub const NOT_DUPLICATES_MAX: usize = 50;
+
+/// The planning horizon: the deepest a task that is no checkpoint may be,
+/// counted as the longest chain of open tasks it waits on.
+pub const PLANNING_HORIZON: u64 = 10;
+
+/// Most tasks one `create_tasks` call files.
+pub const CREATE_TASKS_MAX: usize = 25;
+
+/// Most bytes of a request body, on the internal API and the MCP endpoint.
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// Closed tasks a project's board answers, most recently closed first.
+pub const BOARD_CLOSED_TASKS: usize = 50;
+
+/// Events a project's board answers: the latest ones, oldest first.
+pub const BOARD_EVENTS: usize = 50;
+
+/// Tasks of the owner queue a project's board answers, and a project's
+/// context lists.
+pub const OWNER_QUEUE_TASKS: usize = 50;
+
+/// Tasks a milestone's detail answers: its open ones first, then its most
+/// recently closed ones.
+pub const MILESTONE_TASKS: usize = 200;
+
+/// Events a milestone's detail answers: the latest ones, oldest first.
+pub const MILESTONE_EVENTS: usize = 200;
+
+/// Blocked tasks a project's status answers, the longest blocked first.
+pub const STATUS_BLOCKED_TASKS: usize = 25;
+
+/// Stale tasks a project's status answers, the longest quiet first.
+pub const STATUS_STALE_TASKS: usize = 25;
+
+/// Tasks in progress a project's status answers, latest activity first. Its
+/// own limit, apart from the stale tasks', because claims never expire: a
+/// project's stale tasks cannot crowd out the work that moves.
+pub const STATUS_ACTIVE_TASKS: usize = 25;
+
+/// Done tasks a project's status answers, most recently closed first.
+pub const STATUS_FINISHED_TASKS: usize = 10;
+
+/// UTC days a project's status answers the history of, ending with the day
+/// it was read.
+pub const STATUS_ACTIVITY_DAYS: u64 = 84;
+
+/// Surprises a project's status answers: the latest closed tasks that were
+/// blocked though no human input was forecast for them.
+pub const STATUS_SURPRISES: usize = 10;
+
+/// Milestones a project's status answers: the open ones first.
+pub const STATUS_MILESTONES: usize = 100;
+
+/// Most characters of the first line of a milestone's goal that a project's
+/// status answers.
+pub const STATUS_GOAL_LINE_MAX_CHARS: usize = 200;
+
+/// Other tasks in progress a start of work answers, latest activity first.
+pub const WORK_IN_PROGRESS_TASKS: usize = 20;
+
+/// Tasks a roadmap answers, the outside tasks its scope's tasks bring
+/// counted.
+pub const ROADMAP_TASKS: usize = 300;
+
+/// Most open tasks a project may have for a roadmap to read its
+/// dependencies; above it, a roadmap counts tasks by state only.
+pub const ROADMAP_OPEN_TASKS: usize = 2_000;
+
+/// Steps of the longest chain a roadmap answers: the first ones and the
+/// last.
+pub const ROADMAP_CHAIN: usize = 50;
+
+/// Milestone lanes a roadmap answers, the open milestones first.
+pub const ROADMAP_LANES: usize = 100;
+
+/// Most tasks a roadmap's scope may hold, canceled ones not counted, for it
+/// to answer the scope's done tasks without being asked.
+pub const ROADMAP_UNFOLDED_TASKS: usize = 24;
+
+/// Most characters of the `what` of a task's human-input forecast, on one
+/// line.
+pub const HUMAN_INPUT_WHAT_MAX_CHARS: usize = 200;
+
+/// Most characters of the text of a person's recorded input.
+pub const HUMAN_INPUT_TEXT_MAX_CHARS: usize = 2_000;
+
+/// Most characters of a standing decision's `text`.
+pub const STANDING_DECISION_TEXT_MAX_CHARS: usize = 2_000;
+
+/// Most ideas a project takes per UTC day, counted at submission: the
+/// 21st is refused until the next day.
+pub const IDEAS_PER_DAY: usize = 20;
+
+/// Most ideas a list of a project's ideas holds, the latest submitted
+/// first.
+pub const IDEAS_LISTED_MAX: usize = 50;
+
+/// Most characters of an idea's `text`.
+pub const IDEA_TEXT_MAX_CHARS: usize = 4_000;
+
+/// Most characters of the reason an idea failed, on one line.
+pub const IDEA_FAILURE_MAX_CHARS: usize = 300;
+
+/// Most characters of the reason an owner gives for rejecting a proposal,
+/// on one line.
+pub const IDEA_REJECTION_MAX_CHARS: usize = 300;
+
+/// Most tokens, input and output together, that one planning run spends
+/// before it ends as a failed idea: the per-run spend cap.
+pub const PLANNER_RUN_MAX_TOKENS: u64 = 200_000;
+
+/// Most questions for the owner a proposal holds.
+pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
+
+/// Most characters of one question for the owner, on one line.
+pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
