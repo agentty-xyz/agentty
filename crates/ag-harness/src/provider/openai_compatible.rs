@@ -6,7 +6,7 @@ use std::env;
 use ag_router::{LocalServer, RunningModel};
 
 use super::catalog::ModelConfigurationError;
-use crate::model::{HeuristicContextEstimator, ModelProfile};
+use crate::model::{HeuristicContextEstimator, ModelMetadataError, ModelProfile};
 
 pub(crate) const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub(crate) const OPENAI_COMPATIBLE_API_KEY_ENV: &str = "OPENAI_COMPATIBLE_API_KEY";
@@ -181,10 +181,8 @@ pub(crate) fn local_server(
         }
     };
 
-    Ok(LocalServer::new(
-        base_url,
-        environment(OPENAI_COMPATIBLE_API_KEY_ENV).ok(),
-    ))
+    LocalServer::new(base_url, environment(OPENAI_COMPATIBLE_API_KEY_ENV).ok())
+        .map_err(|error| ModelMetadataError::http_client(&error).into())
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! Local model server discovery against recorded Ollama and `OpenAI` API
 //! shapes.
 
-use ag_router::{LocalInventory, LocalServer, LocalServerError, LocalServerKind, RunningModel};
+use ag_router::{
+    HttpClientError, LocalInventory, LocalServer, LocalServerError, LocalServerKind, RunningModel,
+};
 use serde_json::json;
 use wiremock::matchers::{bearer_token, body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -11,7 +13,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 type ModelFields<'a> = (Option<u64>, &'a str, Option<u64>, Option<bool>);
 
 /// Returns a client for `server`'s `/v1` endpoint.
-fn local_server(server: &MockServer) -> LocalServer {
+fn local_server(server: &MockServer) -> Result<LocalServer, HttpClientError> {
     LocalServer::new(format!("{}/v1/", server.uri()), None)
 }
 
@@ -58,7 +60,10 @@ async fn ollama_inventory_reads_tags_capabilities_and_loaded_windows() {
     .await;
 
     // Act
-    let inventory = local_server(&server).inventory().await;
+    let inventory = local_server(&server)
+        .expect("local server builds")
+        .inventory()
+        .await;
 
     // Assert
     let inventory = inventory.expect("Ollama answers");
@@ -116,6 +121,7 @@ async fn older_ollama_tags_are_completed_from_show() {
 
     // Act
     let inventory = local_server(&server)
+        .expect("local server builds")
         .inventory()
         .await
         .expect("Ollama answers");
@@ -147,7 +153,8 @@ async fn other_servers_are_listed_through_the_models_api_with_credentials() {
         })))
         .mount(&server)
         .await;
-    let local_server = LocalServer::new(format!("{}/v1", server.uri()), Some("local-key".into()));
+    let local_server = LocalServer::new(format!("{}/v1", server.uri()), Some("local-key".into()))
+        .expect("local server builds");
 
     // Act
     let inventory = local_server.inventory().await.expect("models API answers");
@@ -176,6 +183,7 @@ async fn an_unreachable_server_reports_an_error() {
 
     // Act
     let inventory = LocalServer::new(base_url, Some(" ".into()))
+        .expect("local server builds")
         .inventory()
         .await;
 
@@ -190,6 +198,7 @@ async fn a_failing_models_api_reports_its_status() {
 
     // Act
     let error = local_server(&server)
+        .expect("local server builds")
         .inventory()
         .await
         .expect_err("no API answers");
@@ -215,6 +224,7 @@ async fn running_window_of_a_loaded_ollama_model_comes_from_ps() {
 
     // Act
     let window = local_server(&server)
+        .expect("local server builds")
         .running_context_window("qwen3:latest")
         .await;
 
@@ -250,6 +260,7 @@ async fn running_window_loads_an_unloaded_ollama_model_first() {
 
     // Act
     let window = local_server(&server)
+        .expect("local server builds")
         .running_context_window("qwen3:latest")
         .await;
 
@@ -270,9 +281,13 @@ async fn running_window_of_other_servers_comes_from_the_models_api() {
 
     // Act
     let known = local_server(&server)
+        .expect("local server builds")
         .running_context_window("Qwen/Qwen3-8B")
         .await;
-    let unknown = local_server(&server).running_context_window("other").await;
+    let unknown = local_server(&server)
+        .expect("local server builds")
+        .running_context_window("other")
+        .await;
 
     // Assert
     assert_eq!(known.expect("models API answers"), Some(16_384));
@@ -296,7 +311,7 @@ async fn running_model_reads_every_window_field_of_the_models_api() {
         ]}),
     )
     .await;
-    let local_server = local_server(&server);
+    let local_server = local_server(&server).expect("local server builds");
 
     // Act
     let mut windows = Vec::new();
@@ -361,7 +376,7 @@ async fn running_model_takes_the_smallest_window_and_response_limit_listed() {
         ]}),
     )
     .await;
-    let local_server = local_server(&server);
+    let local_server = local_server(&server).expect("local server builds");
 
     // Act
     let routed = local_server.running_model("vendor/model").await;
@@ -429,7 +444,7 @@ async fn running_model_ignores_malformed_windows_and_missing_models() {
         ]}),
     )
     .await;
-    let local_server = local_server(&server);
+    let local_server = local_server(&server).expect("local server builds");
 
     // Act
     let mut windows = Vec::new();
@@ -476,8 +491,14 @@ async fn running_model_reports_an_unreadable_models_api() {
         .await;
 
     // Act
-    let undecoded = local_server(&not_json).running_model("model").await;
-    let failed = local_server(&failing).running_model("model").await;
+    let undecoded = local_server(&not_json)
+        .expect("local server builds")
+        .running_model("model")
+        .await;
+    let failed = local_server(&failing)
+        .expect("local server builds")
+        .running_model("model")
+        .await;
 
     // Assert
     assert!(matches!(undecoded, Err(LocalServerError::Request { .. })));
@@ -509,7 +530,10 @@ async fn running_model_of_ollama_is_the_loaded_window_not_the_model_maximum() {
     .await;
 
     // Act
-    let running = local_server(&server).running_model("qwen3:latest").await;
+    let running = local_server(&server)
+        .expect("local server builds")
+        .running_model("qwen3:latest")
+        .await;
 
     // Assert
     assert_eq!(
@@ -545,6 +569,7 @@ async fn running_window_reports_a_failed_ollama_load() {
 
     // Act
     let window = local_server(&server)
+        .expect("local server builds")
         .running_context_window("missing")
         .await;
 

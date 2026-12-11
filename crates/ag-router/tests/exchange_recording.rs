@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ag_router::{
-    Auth, Completion, ModelMessage, ModelRequest, ProviderSpec, RetryPolicy, Router, WireProtocol,
+    Auth, Completion, HttpClientError, ModelMessage, ModelRequest, ProviderSpec, RetryPolicy,
+    Router, WireProtocol,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::method;
@@ -100,7 +101,7 @@ async fn mount(server: &MockServer, stream: &str, times: u64) {
 
 /// Returns a router of one `wire` specification for `server` whose base
 /// path, authentication, extra header, and query carry secrets.
-fn router(wire: WireProtocol, server: &MockServer) -> Router {
+fn router(wire: WireProtocol, server: &MockServer) -> Result<Router, HttpClientError> {
     Router::new([
         ProviderSpec::new("custom", wire, format!("{}/path-secret/v1", server.uri()))
             .with_auth(Auth::Bearer("bearer-secret".to_string()))
@@ -182,7 +183,7 @@ async fn records_a_streamed_exchange_of_every_protocol_without_secrets()
         let server = MockServer::start().await;
         mount(&server, &stream, 1).await;
         let directory = scratch()?;
-        let router = router(wire, &server).with_exchange_recording(directory.path());
+        let router = router(wire, &server)?.with_exchange_recording(directory.path());
 
         // Act
         let answer = ask(&router).await?;
@@ -237,7 +238,7 @@ async fn records_a_stream_sent_again_as_a_separate_exchange() -> Result<(), Box<
         mount(&server, &sse(&preamble), 1).await;
         mount(&server, &stream, 1).await;
         let directory = scratch()?;
-        let router = router(wire, &server).with_exchange_recording(directory.path());
+        let router = router(wire, &server)?.with_exchange_recording(directory.path());
 
         // Act
         let answer = ask(&router).await?;
@@ -261,8 +262,8 @@ async fn numbers_the_exchanges_of_every_router_recording_into_one_directory()
     let server = MockServer::start().await;
     mount(&server, &sse(&whole), 2).await;
     let directory = scratch()?;
-    let first = router(wire, &server).with_exchange_recording(directory.path());
-    let second = router(wire, &server).with_exchange_recording(directory.path());
+    let first = router(wire, &server)?.with_exchange_recording(directory.path());
+    let second = router(wire, &server)?.with_exchange_recording(directory.path());
 
     // Act
     ask(&first).await?;
@@ -283,7 +284,7 @@ async fn flushing_leaves_the_last_exchange_on_disk() -> Result<(), Box<dyn Error
     let server = MockServer::start().await;
     mount(&server, &sse(&whole), 1).await;
     let directory = scratch()?;
-    let router = router(wire, &server).with_exchange_recording(directory.path());
+    let router = router(wire, &server)?.with_exchange_recording(directory.path());
     ask(&router).await?;
 
     // Act
@@ -315,7 +316,7 @@ async fn tells_a_host_reporter_once_why_the_recording_ended() -> Result<(), Box<
     let reports = Arc::new(Mutex::new(Vec::new()));
     let reported = Arc::clone(&reports);
     let router =
-        router(wire, &server).with_reported_exchange_recording(&occupied, move |message| {
+        router(wire, &server)?.with_reported_exchange_recording(&occupied, move |message| {
             if let Ok(mut reports) = reported.lock() {
                 reports.push(message.to_string());
             }
@@ -344,8 +345,8 @@ async fn writes_nothing_unless_recording_is_asked_for() -> Result<(), Box<dyn Er
     mount(&server, &sse(&whole), 2).await;
     let scratch = scratch()?;
     let directory = scratch.path().join("exchanges");
-    let recording = router(wire, &server).with_exchange_recording(&directory);
-    let plain = router(wire, &server);
+    let recording = router(wire, &server)?.with_exchange_recording(&directory);
+    let plain = router(wire, &server)?;
 
     // Act
     let answer = ask(&plain).await?;

@@ -46,18 +46,32 @@ struct TokenErrorBody {
 
 /// Returns the HTTP client for token requests, which each fail after
 /// [`TOKEN_REQUEST_TIMEOUT`].
-pub(super) fn http_client() -> reqwest::Client {
+///
+/// # Errors
+/// Returns the transport failure when the client cannot be built, such as
+/// when the system provides no CA certificates.
+pub(super) fn http_client() -> Result<reqwest::Client, ChatGptAuthError> {
     http_client_with_timeout(TOKEN_REQUEST_TIMEOUT)
 }
 
 /// Returns an HTTP client whose requests each fail after `timeout`.
-pub(super) fn http_client_with_timeout(timeout: Duration) -> reqwest::Client {
+///
+/// # Errors
+/// Returns the transport failure when the client cannot be built.
+pub(super) fn http_client_with_timeout(
+    timeout: Duration,
+) -> Result<reqwest::Client, ChatGptAuthError> {
+    build_client(reqwest::Client::builder().timeout(timeout))
+}
+
+/// Builds the client `builder` describes.
+///
+/// # Errors
+/// Returns the transport failure when the client cannot be built.
+fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, ChatGptAuthError> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .unwrap_or_default()
+    builder.build().map_err(ChatGptAuthError::Transport)
 }
 
 /// Posts a form-encoded grant to the issuer's token endpoint.

@@ -6,7 +6,8 @@ use wiremock::matchers::{body_string, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
-    TOKEN_BODY_LIMIT_BYTES, TokenResponse, http_client, http_client_with_timeout, request_tokens,
+    TOKEN_BODY_LIMIT_BYTES, TokenResponse, build_client, http_client, http_client_with_timeout,
+    request_tokens,
 };
 use crate::chatgpt::error::ChatGptAuthError;
 use crate::http::ERROR_BODY_LIMIT_BYTES;
@@ -26,7 +27,7 @@ async fn token_server(response: ResponseTemplate) -> MockServer {
 
 async fn request(server: &MockServer) -> Result<TokenResponse, ChatGptAuthError> {
     request_tokens(
-        &http_client(),
+        &http_client().expect("HTTP client builds"),
         &server.uri(),
         &[("grant_type", "refresh_token")],
     )
@@ -56,7 +57,7 @@ async fn posts_the_form_and_decodes_a_successful_grant() {
 
     // Act
     let grant = request_tokens(
-        &http_client(),
+        &http_client().expect("HTTP client builds"),
         &format!("{}/", server.uri()),
         &[("grant_type", "refresh_token"), ("refresh_token", "a b&c")],
     )
@@ -177,7 +178,7 @@ async fn gives_up_on_a_token_endpoint_that_stops_responding() {
 
     // Act
     let result = request_tokens(
-        &http_client_with_timeout(Duration::from_millis(100)),
+        &http_client_with_timeout(Duration::from_millis(100)).expect("HTTP client builds"),
         &server.uri(),
         &[],
     )
@@ -197,7 +198,19 @@ async fn reports_an_unreachable_token_endpoint_as_transport_failure() {
     let issuer = "http://127.0.0.1:9";
 
     // Act
-    let result = request_tokens(&http_client(), issuer, &[]).await;
+    let result = request_tokens(&http_client().expect("HTTP client builds"), issuer, &[]).await;
+
+    // Assert
+    assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));
+}
+
+#[test]
+fn a_client_that_cannot_be_built_is_a_transport_error_instead_of_a_panic() {
+    // Arrange
+    let builder = reqwest::Client::builder().use_preconfigured_tls(());
+
+    // Act
+    let result = build_client(builder);
 
     // Assert
     assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));

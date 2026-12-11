@@ -10,7 +10,7 @@ use reqwest::header::HeaderMap;
 use crate::anthropic::AnthropicBackend;
 use crate::chat_completion::ChatCompletionBackend;
 use crate::exchange::{self, ExchangeRecorder};
-use crate::http::{HttpTransport, RetryCount};
+use crate::http::{HttpClientError, HttpTransport, RetryCount};
 use crate::model::{
     Completion, GeneratedResponse, GenerationOptions, ModelError, ModelErrorType, ModelRequest,
 };
@@ -87,10 +87,25 @@ impl Router {
     /// change the wire policy; replace a specification with
     /// [`Self::with_override`]. Each request validates its specification
     /// ([`ProviderSpec::validate`]) before any network access.
-    pub fn new(specs: impl IntoIterator<Item = ProviderSpec>) -> Self {
+    ///
+    /// # Errors
+    /// Returns [`HttpClientError`] when the HTTP client cannot be built,
+    /// such as when the system provides no CA certificates to verify
+    /// providers with, so a host reports a configuration error at startup.
+    /// The failure of the first attempt is kept for the life of the process.
+    pub fn new(specs: impl IntoIterator<Item = ProviderSpec>) -> Result<Self, HttpClientError> {
+        Self::with_transport(specs, stream::default_transport())
+    }
+
+    /// Creates a router from `specs` streaming through `streaming`, or
+    /// failing as `streaming` did.
+    fn with_transport(
+        specs: impl IntoIterator<Item = ProviderSpec>,
+        streaming: Result<Arc<HttpTransport>, HttpClientError>,
+    ) -> Result<Self, HttpClientError> {
         let mut router = Self {
             specs: HashMap::new(),
-            streaming: stream::default_transport(),
+            streaming: streaming?,
         };
         for spec in specs {
             router
@@ -99,7 +114,7 @@ impl Router {
                 .or_insert(spec);
         }
 
-        router
+        Ok(router)
     }
 
     /// Returns this router with `spec` in place of any specification with

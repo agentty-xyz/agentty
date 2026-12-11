@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::http::{HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::http::{
+    HttpClientError, HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError,
+};
 
 /// Bound for one whole streamed response. Long reasoning at the highest
 /// efforts can run for many minutes, so silence is bounded separately.
@@ -68,16 +70,15 @@ pub trait DeltaObserver: Send + Sync {
 /// Production transport for streamed requests, built on first use and
 /// shared by every router, so hosts that build a router per model do not
 /// build an HTTP client per router.
-static DEFAULT_TRANSPORT: LazyLock<Arc<HttpTransport>> = LazyLock::new(|| {
-    Arc::new(HttpTransport::streaming(
-        STREAM_IDLE_TIMEOUT,
-        REQUEST_TIMEOUT,
-    ))
-});
+static DEFAULT_TRANSPORT: LazyLock<Result<Arc<HttpTransport>, HttpClientError>> =
+    LazyLock::new(|| HttpTransport::streaming(STREAM_IDLE_TIMEOUT, REQUEST_TIMEOUT).map(Arc::new));
 
 /// Returns the shared production transport for streamed requests.
-pub(crate) fn default_transport() -> Arc<HttpTransport> {
-    Arc::clone(&DEFAULT_TRANSPORT)
+///
+/// # Errors
+/// Returns [`HttpClientError`] when its HTTP client cannot be built.
+pub(crate) fn default_transport() -> Result<Arc<HttpTransport>, HttpClientError> {
+    DEFAULT_TRANSPORT.clone()
 }
 
 /// Returns whether `response` streams server-sent events, rather than the

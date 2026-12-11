@@ -29,6 +29,8 @@ use super::{
     ReasoningEffort, TruncatedResponse,
 };
 use crate::error::ErrorKind;
+#[cfg(all(target_os = "linux", feature = "providers-compat"))]
+use crate::error::HarnessError;
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use crate::event::{EventSink, RunId};
 #[cfg(all(
@@ -50,6 +52,8 @@ use crate::provider::{
     feature = "providers-openai"
 ))]
 use crate::provider::{AnthropicConfig, CLAUDE_OPUS_5_5, OpenAiCompatibleConfig};
+#[cfg(all(target_os = "linux", feature = "providers-compat"))]
+use crate::provider::{DeepSeekConfig, ModelConfigurationError, ModelProvider};
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 use crate::request_option::{GenerationParams, OutputMode};
 use crate::schema_contract::{OutputSchema, OutputValidationError};
@@ -2033,4 +2037,66 @@ async fn deltas_of_a_request_without_streamed_items_are_dropped() {
     })
     .await;
     assert_eq!(next, None);
+}
+
+/// Marks the re-run of a test in a process with no CA certificates.
+#[cfg(all(target_os = "linux", feature = "providers-compat"))]
+const WITHOUT_CA_ROOTS: &str = "AG_HARNESS_TEST_WITHOUT_CA_ROOTS";
+
+/// Builds a client where the system provides no CA certificate, as in a
+/// container image built `FROM scratch`: construction fails with a
+/// configuration error rather than panicking. The system's roots load
+/// before any client exists, so the check runs in a child process whose
+/// certificate locations hold none.
+#[cfg(all(target_os = "linux", feature = "providers-compat"))]
+#[test]
+fn a_client_without_ca_roots_fails_construction_with_a_configuration_error() {
+    let test =
+        "model::tests::a_client_without_ca_roots_fails_construction_with_a_configuration_error";
+    if std::env::var_os(WITHOUT_CA_ROOTS).is_some() {
+        // Arrange / Act
+        let error = super::ModelClient::deepseek(DeepSeekConfig {
+            api_key: "test-key".to_string(),
+            base_url: "https://example.com".to_string(),
+            model: "deepseek-chat".to_string(),
+        })
+        .err()
+        .expect("a client without CA roots fails construction");
+
+        // Assert
+        assert!(
+            matches!(&error, ModelMetadataError::HttpClient { reason }
+                if reason.contains("No CA certificates were loaded")),
+            "{error}"
+        );
+        assert_eq!(HarnessError::from(error).kind(), ErrorKind::Config);
+        let local = ModelProvider::OpenAiCompatible
+            .local_server(|_| Err(std::env::VarError::NotPresent))
+            .err()
+            .expect("a local server without CA roots fails construction");
+        assert!(
+            matches!(local, ModelConfigurationError::Metadata(_)),
+            "{local}"
+        );
+
+        return;
+    }
+    let empty = tempfile::tempdir().expect("empty certificate directory");
+
+    // Act
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env(WITHOUT_CA_ROOTS, "1")
+        .env("SSL_CERT_FILE", "/dev/null")
+        .env("SSL_CERT_DIR", empty.path())
+        .output()
+        .expect("test binary runs");
+
+    // Assert
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && report.contains("1 passed"),
+        "{report}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

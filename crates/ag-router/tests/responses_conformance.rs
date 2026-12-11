@@ -82,7 +82,7 @@ async fn execute_golden(
     options: ag_router::GenerationOptions,
 ) -> Result<wiremock::Request, Box<dyn Error>> {
     let request = conformance::golden_request(model, true, options)?;
-    let _ = Router::new([spec]).execute(request).await;
+    let _ = Router::new([spec])?.execute(request).await;
 
     conformance::only_request(server).await
 }
@@ -171,7 +171,8 @@ async fn sends_header_auth_extra_headers_and_query_parameters() -> Result<(), Bo
 async fn parses_a_recorded_stream_with_usage_and_reasoning() -> Result<(), Box<dyn Error>> {
     // Arrange
     let server = server(200, stream(COMPLETED_EVENTS)?).await;
-    let router = Router::new([custom(&server).with_auth(Auth::Bearer("key".to_string()))]);
+    let router = Router::new([custom(&server).with_auth(Auth::Bearer("key".to_string()))])
+        .expect("router builds");
     let request = conformance::golden_request(
         "custom/gpt-6-luna",
         true,
@@ -253,11 +254,13 @@ async fn maps_streamed_and_http_failures() -> Result<(), Box<dyn Error>> {
 
     // Act
     let streamed = Router::new([spec(&failed)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
         .ok_or("the stream should fail")?;
     let rejected = Router::new([spec(&unauthorized)])
+        .expect("router builds")
         .execute(request()?)
         .await
         .err()
@@ -288,12 +291,18 @@ async fn rejects_invalid_specifications_and_bounds_before_any_request() -> Resul
     };
 
     // Act
-    let error = Router::new([invalid]).execute(request(None)?).await.err();
+    let error = Router::new([invalid])
+        .expect("router builds")
+        .execute(request(None)?)
+        .await
+        .err();
     let unbounded = Router::new([custom(&server).with_max_tokens_field(None)])
+        .expect("router builds")
         .execute(request(Some(512))?)
         .await
         .err();
     let too_small = Router::new([custom(&server)])
+        .expect("router builds")
         .execute(request(Some(8))?)
         .await
         .err();

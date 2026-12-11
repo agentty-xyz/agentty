@@ -14,8 +14,8 @@ use serde_json::json;
 
 use crate::embedding::{EmbeddingError, EmbeddingModel, EmbeddingProvider, ProviderEmbeddings};
 use crate::http::{
-    HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError,
-    decode_success_body, is_context_overflow,
+    HttpClientError, HttpTransport, ProviderRequest, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    TransportError, decode_success_body, is_context_overflow,
 };
 use crate::model::ModelError;
 use crate::provider_spec::{Auth, ProviderSpec, WireProtocol};
@@ -147,7 +147,8 @@ impl OpenAiEmbeddings {
     /// Returns [`ModelError::InvalidProviderConfig`] for a model `OpenAI`
     /// does not list, `dimensions` the model does not take or above its
     /// length, a base URL that is not an absolute `http` or `https` URL
-    /// without credentials, a query, or a fragment, or a blank key. No
+    /// without credentials, a query, or a fragment, a blank key, or an HTTP
+    /// client that cannot be built, such as without CA certificates. No
     /// reason quotes the base URL or the key.
     pub fn openai(
         base_url: impl Into<String>,
@@ -201,7 +202,8 @@ impl OpenAiEmbeddings {
     /// Returns [`ModelError::InvalidProviderConfig`] for a model name that
     /// would not form a `provider/model` identifier, a base URL that is not
     /// an absolute `http` or `https` URL without credentials, a query, or a
-    /// fragment, or a blank key. No reason quotes the base URL or the key.
+    /// fragment, a blank key, or an HTTP client that cannot be built, such
+    /// as without CA certificates. No reason quotes the base URL or the key.
     pub fn compatible(
         base_url: impl Into<String>,
         api_key: Option<String>,
@@ -230,7 +232,26 @@ impl OpenAiEmbeddings {
         upstream: &str,
         shortened: bool,
     ) -> Result<Self, ModelError> {
+        Self::build_over(
+            spec,
+            model,
+            upstream,
+            shortened,
+            HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT),
+        )
+    }
+
+    /// Creates the provider as [`Self::build`] does, sending through
+    /// `transport`, or failing as it did.
+    fn build_over(
+        spec: ProviderSpec,
+        model: EmbeddingModel,
+        upstream: &str,
+        shortened: bool,
+        transport: Result<HttpTransport, HttpClientError>,
+    ) -> Result<Self, ModelError> {
         let headers = headers_of(&spec)?;
+        let transport = transport.map_err(|error| invalid(&error.to_string()))?;
         let batch_inputs = response_bound(model.dimensions());
 
         Ok(Self {
@@ -241,7 +262,7 @@ impl OpenAiEmbeddings {
             send_dimensions: shortened,
             shortened,
             spec,
-            transport: HttpTransport::new(REQUEST_TIMEOUT),
+            transport,
             upstream: upstream.to_string(),
         })
     }

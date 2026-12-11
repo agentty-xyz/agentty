@@ -156,7 +156,7 @@ impl ChatGptLogin {
             (Some(previous), _) => previous.client_id.clone(),
         };
         let grant = token::request_tokens(
-            &token::http_client(),
+            &token::http_client()?,
             &self.issuer,
             &[
                 ("grant_type", "authorization_code"),

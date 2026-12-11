@@ -36,7 +36,7 @@ async fn ask() -> Result<(), Box<dyn std::error::Error>> {
         "https://api.meta.ai/v1",
         std::env::var("MODEL_API_KEY")?,
         "muse-spark-1.3",
-    )]);
+    )])?;
     let format = JsonSchemaFormat::new(
         "answer",
         OutputSchema::new(json!({

@@ -30,7 +30,8 @@ fn transport(request_timeout: Duration) -> HttpTransport {
             sleep: |_| tokio::time::sleep(Duration::ZERO),
             ..RetryClock::system()
         },
-        ..HttpTransport::new(request_timeout)
+        ..HttpTransport::with_builder(reqwest::Client::builder(), request_timeout)
+            .expect("HTTP client builds")
     }
 }
 
@@ -498,9 +499,29 @@ fn a_stream_failure_with_usage_keeps_it_with_the_status_it_stands_for() {
 }
 
 #[test]
+fn a_client_that_cannot_be_built_is_an_error_naming_why_instead_of_a_panic() {
+    // Arrange
+    let builder = reqwest::Client::builder().use_preconfigured_tls(());
+
+    // Act
+    let error = HttpTransport::with_builder(builder, REQUEST_TIMEOUT)
+        .err()
+        .expect("a client without usable TLS cannot be built");
+
+    // Assert
+    let message = error.to_string();
+    assert!(
+        message.starts_with("cannot build the HTTP client for model requests: "),
+        "{message}"
+    );
+    assert!(message.contains("TLS"), "{message}");
+}
+
+#[test]
 fn streaming_transport_keeps_the_whole_request_bound() {
     // Arrange / Act
-    let transport = HttpTransport::streaming(Duration::from_secs(7), Duration::from_secs(70));
+    let transport = HttpTransport::streaming(Duration::from_secs(7), Duration::from_secs(70))
+        .expect("HTTP client builds");
 
     // Assert
     assert_eq!(transport.request_timeout, Duration::from_secs(70));

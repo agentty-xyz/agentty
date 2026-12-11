@@ -688,6 +688,14 @@ pub fn ag_router::GenerationOptions::default() -> Self
 impl core::fmt::Debug for ag_router::GenerationOptions
 pub fn ag_router::GenerationOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::GenerationOptions
+pub struct ag_router::HttpClientError
+impl core::clone::Clone for ag_router::HttpClientError
+pub fn ag_router::HttpClientError::clone(&self) -> Self
+impl core::error::Error for ag_router::HttpClientError
+impl core::fmt::Debug for ag_router::HttpClientError
+pub fn ag_router::HttpClientError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_router::HttpClientError
+pub fn ag_router::HttpClientError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_router::ImageContent
 impl ag_router::ImageContent
 pub const ag_router::ImageContent::MAX_BYTES: usize
@@ -746,7 +754,7 @@ impl core::marker::StructuralPartialEq for ag_router::LocalModel
 pub struct ag_router::LocalServer
 impl ag_router::LocalServer
 pub async fn ag_router::LocalServer::inventory(&self) -> core::result::Result<ag_router::LocalInventory, ag_router::LocalServerError>
-pub fn ag_router::LocalServer::new(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
+pub fn ag_router::LocalServer::new(impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> core::result::Result<Self, ag_router::HttpClientError>
 pub async fn ag_router::LocalServer::running_context_window(&self, &str) -> core::result::Result<core::option::Option<u64>, ag_router::LocalServerError>
 pub async fn ag_router::LocalServer::running_model(&self, &str) -> core::result::Result<core::option::Option<ag_router::RunningModel>, ag_router::LocalServerError>
 pub struct ag_router::ModelRequest
@@ -887,7 +895,7 @@ pub async fn ag_router::Router::execute(&self, ag_router::ModelRequest) -> core:
 pub async fn ag_router::Router::execute_observed(&self, ag_router::ModelRequest, alloc::rcs::arc::Arc<dyn ag_router::RetryObserver>) -> core::result::Result<ag_router::Completion, ag_router::ModelError>
 pub async fn ag_router::Router::execute_streamed(&self, ag_router::ModelRequest, alloc::rcs::arc::Arc<dyn ag_router::DeltaObserver>, core::option::Option<alloc::rcs::arc::Arc<dyn ag_router::RetryObserver>>) -> core::result::Result<ag_router::Completion, ag_router::ModelError>
 pub fn ag_router::Router::keeps_prefix_across_schemas(&self, &str) -> core::result::Result<bool, ag_router::ModelError>
-pub fn ag_router::Router::new(impl core::iter::traits::collect::IntoIterator<Item = ag_router::ProviderSpec>) -> Self
+pub fn ag_router::Router::new(impl core::iter::traits::collect::IntoIterator<Item = ag_router::ProviderSpec>) -> core::result::Result<Self, ag_router::HttpClientError>
 pub fn ag_router::Router::replays_reasoning_text(&self, &str) -> core::result::Result<bool, ag_router::ModelError>
 pub fn ag_router::Router::replays_turn_instructions(&self, &str) -> core::result::Result<bool, ag_router::ModelError>
 pub fn ag_router::Router::structured_output(&self, &str) -> core::result::Result<ag_router::StructuredOutputMode, ag_router::ModelError>
