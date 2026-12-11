@@ -1,0 +1,134 @@
+//! Which rows an operation reads: the projects and tokens it concerns.
+
+use std::collections::HashMap;
+
+use sqlx::{Sqlite, Transaction};
+
+use super::row::Cell;
+use super::{SqliteError, ledger};
+use crate::domain::project::ProjectAccess;
+use crate::domain::secret::SecretHash;
+use crate::store::memory::State;
+
+/// Which rows an operation reads and may change.
+pub(super) struct Scope {
+    /// The projects, whole.
+    projects: Projects,
+    /// The tokens.
+    tokens: Tokens,
+}
+
+/// Which projects an operation reads.
+enum Projects {
+    /// Every project.
+    All,
+    /// The projects with an invitation of the account, and one more.
+    Invited(u64, Option<String>),
+    /// The project with the key.
+    Key(String),
+    /// The projects the account is a member of.
+    Member(u64),
+    /// None.
+    None,
+}
+
+/// Which tokens an operation reads.
+enum Tokens {
+    /// The tokens of the account.
+    Account(u64),
+    /// The token with the hash of its secret.
+    Hash(SecretHash),
+    /// None.
+    None,
+}
+
+impl Scope {
+    /// Returns the scope of every project.
+    pub(super) fn all() -> Self {
+        Self::of(Projects::All)
+    }
+
+    /// Returns the scope of the projects with an invitation of `invitee`,
+    /// and of the project with the key `key`, if it is given.
+    pub(super) fn invited(invitee: u64, key: Option<&str>) -> Self {
+        Self::of(Projects::Invited(invitee, key.map(str::to_owned)))
+    }
+
+    /// Returns the scope of the project with the key `key`.
+    pub(super) fn key(key: &str) -> Self {
+        Self::of(Projects::Key(key.to_owned()))
+    }
+
+    /// Returns the scope of the projects the account `member` is a member
+    /// of.
+    pub(super) fn member(member: u64) -> Self {
+        Self::of(Projects::Member(member))
+    }
+
+    /// Returns the scope of the project `access` names.
+    pub(super) fn project(access: &ProjectAccess) -> Self {
+        Self::key(access.project.key.as_str())
+    }
+
+    /// Returns the scope of the tokens of the account `github_id`.
+    pub(super) fn account(github_id: u64) -> Self {
+        Self {
+            projects: Projects::None,
+            tokens: Tokens::Account(github_id),
+        }
+    }
+
+    /// Returns the scope of the token whose secret has the hash `hash`.
+    pub(super) fn token(hash: &SecretHash) -> Self {
+        Self {
+            projects: Projects::None,
+            tokens: Tokens::Hash(*hash),
+        }
+    }
+
+    /// Returns the scope of `projects` and no token.
+    fn of(projects: Projects) -> Self {
+        Self {
+            projects,
+            tokens: Tokens::None,
+        }
+    }
+
+    /// Reads what the scope names.
+    pub(super) async fn load(
+        &self,
+        transaction: &mut Transaction<'static, Sqlite>,
+    ) -> Result<State, SqliteError> {
+        let connection = &mut **transaction;
+        let mut keys = match &self.projects {
+            Projects::All => ledger::all_keys(connection).await?,
+            Projects::Invited(invitee, _) => ledger::invitation_keys(connection, *invitee).await?,
+            Projects::Key(key) => vec![key.clone()],
+            Projects::Member(member) => ledger::member_keys(connection, *member).await?,
+            Projects::None => Vec::new(),
+        };
+        if let Projects::Invited(_, Some(key)) = &self.projects {
+            keys.push(key.clone());
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let mut state = State::default();
+        for key in keys {
+            if let Some(ledger) = ledger::load(connection, &key).await? {
+                state.projects.insert(ledger.project.id.clone(), ledger);
+            }
+        }
+        state.tokens = match &self.tokens {
+            Tokens::Account(github_id) => {
+                ledger::load_tokens(connection, ("github_id", &Cell::int(*github_id))).await?
+            }
+            Tokens::Hash(hash) => {
+                ledger::load_tokens(connection, ("hash", &Cell::Blob(hash.as_bytes().to_vec())))
+                    .await?
+            }
+            Tokens::None => HashMap::default(),
+        };
+
+        Ok(state)
+    }
+}

@@ -1,0 +1,326 @@
+//! The store contract against the `SQLite` store, over a file of its own per
+//! scenario, and the behavior only a file has.
+
+use std::path::Path;
+
+use ag_sync_types::model::MemberRole;
+use futures_util::future::join_all;
+use tempfile::TempDir;
+
+use crate::domain::notice::{Notice, NoticeKey};
+use crate::domain::project::ProjectId;
+use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::search::{Scope, SearchQuery, Semantic};
+use crate::domain::secret::SecretHash;
+use crate::domain::token::{NewToken, Token};
+use crate::service::test_support::octocat;
+use crate::store::Store;
+use crate::store::contract::support_test::{
+    Joinable, Noticed, TestResult, at, claim, create_tasks, key, new_task, seed,
+};
+use crate::store::contract::{
+    acceptance_test, block_test, call_test, checkpoint_test, claim_test, concurrency_test,
+    decision_answer_test, decision_test, dependency_test, edit_test, embedding_test,
+    follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
+    idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
+    milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, ownership_test,
+    project_test, repository_test, roadmap_test, scenarios, status_test, task_test, token_test,
+    work_test, work_time_test,
+};
+use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
+
+/// A store over a file in a directory of its own, which lives as long as the
+/// fixture does.
+pub(crate) struct Fixture {
+    /// The store over the file.
+    pub(crate) store: SqliteStore,
+    /// Keeps the directory until the fixture is dropped.
+    _directory: TempDir,
+}
+
+impl Fixture {
+    /// Opens a store over a new file.
+    pub(crate) async fn open() -> TestResult<Self> {
+        let directory =
+            tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+        let store = SqliteStore::open(&directory.path().join("sync.db")).await?;
+
+        Ok(Self {
+            store,
+            _directory: directory,
+        })
+    }
+}
+
+/// Runs each scenario against a store over a fresh file.
+macro_rules! on_sqlite {
+    ($($module:ident::$scenario:ident),* $(,)?) => {$(
+        #[tokio::test]
+        async fn $scenario() -> TestResult {
+            $module::$scenario(&Fixture::open().await?.store).await
+        }
+    )*};
+}
+
+scenarios!(on_sqlite);
+
+#[async_trait::async_trait]
+impl Joinable for SqliteStore {
+    async fn join(&self, project: &ProjectId, member: u64) -> TestResult {
+        let found = sqlx::query("SELECT key FROM project WHERE key = ?")
+            .bind(project.key.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(SqliteError::from)?;
+        if found.is_none() {
+            return Err(Refusal::ProjectNotFound.into());
+        }
+        let github_id = i64::try_from(member).unwrap_or_default();
+        sqlx::query(
+            "INSERT OR REPLACE INTO member (project, github_id, added_at_ms, added_by, role) \
+             VALUES (?, ?, 0, ?, ?)",
+        )
+        .bind(project.key.as_str())
+        .bind(github_id)
+        .bind(i64::try_from(project.owner).unwrap_or_default())
+        .bind(serde_json::to_string(&MemberRole::Member).map_err(SqliteError::from)?)
+        .execute(&self.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+        Ok(())
+    }
+
+    async fn leave(&self, project: &ProjectId, member: u64) -> TestResult {
+        sqlx::query("DELETE FROM member WHERE project = ? AND github_id = ?")
+            .bind(project.key.as_str())
+            .bind(i64::try_from(member).unwrap_or_default())
+            .execute(&self.pool)
+            .await
+            .map_err(SqliteError::from)?;
+
+        Ok(())
+    }
+}
+
+joinable_scenarios!(on_sqlite);
+
+#[async_trait::async_trait]
+impl Noticed for SqliteStore {
+    async fn notice(&self, project: &ProjectId, key: NoticeKey) -> TestResult<Option<Notice>> {
+        let mut connection = self.pool.acquire().await.map_err(SqliteError::from)?;
+        let ledger = ledger::load(&mut connection, project.key.as_str()).await?;
+
+        Ok(ledger.and_then(|ledger| ledger.notices.get(&key).copied()))
+    }
+}
+
+noticed_scenarios!(on_sqlite);
+
+/// The model the tests store vectors of.
+const MODEL: &str = "test-model@1";
+
+/// Returns the failure `result` is, which must be an internal one, as text.
+fn failure<Value>(result: Result<Value, SyncError>) -> TestResult<String> {
+    match result {
+        Err(SyncError::Internal(error)) => Ok(error.to_string()),
+        _ => Err(SyncError::Internal(
+            "the call did not fail internally".into(),
+        )),
+    }
+}
+
+/// Stores `vector` as the vector of the task `number` of the project `acme`.
+async fn embed(store: &SqliteStore, number: u64, vector: &[f32]) -> TestResult {
+    let pending = store
+        .pending_embeddings(MODEL, None, 100)
+        .await?
+        .into_iter()
+        .find(|pending| pending.position.number == number)
+        .ok_or_else(|| SyncError::Internal("the task is not waiting for a vector".into()))?;
+    assert!(store.store_embedding(&pending, MODEL, vector).await?);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
+    // Arrange
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("nested").join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Login rate limit", "Release notes"]).await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    embed(&store, 1, &[1.0, 0.0]).await?;
+    embed(&store, 2, &[0.0, 1.0]).await?;
+    store
+        .create_token(NewToken {
+            hash: SecretHash::of("ags_1"),
+            token: Token::new(octocat(), "tok_1".to_owned(), "laptop", at(0).now_ms)?,
+        })
+        .await?;
+    let first = store.task(&key()?, 1, None).await?;
+    let second = store.task(&key()?, 2, None).await?;
+    let changes = store.changes(&key()?, 0, 1000).await?;
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let semantic = SearchQuery {
+        semantic: Some(Semantic {
+            model: MODEL.to_owned(),
+            vector: vec![0.0, 1.0],
+        }),
+        ..SearchQuery::new("zzz", Scope::All, Some(50))?
+    };
+    let searched = reopened.search(&key()?, &semantic).await?;
+    let authenticated = reopened
+        .authenticate(SecretHash::of("ags_1"), at(1).now_ms)
+        .await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Assert
+    assert_eq!(reopened.task(&key()?, 1, None).await?, first);
+    assert_eq!(reopened.task(&key()?, 2, None).await?, second);
+    assert_eq!(reopened.changes(&key()?, 0, 1000).await?, changes);
+    assert!(first.entry.hold.is_some());
+    let found: Vec<(u64, bool)> = searched
+        .found
+        .iter()
+        .map(|found| (found.entry.task.number, found.close))
+        .collect();
+    assert_eq!(found, [(2, true)]);
+    assert_eq!(
+        authenticated.map(|token| token.account.github_id),
+        Some(octocat().github_id)
+    );
+    assert_eq!(migrations, 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn simultaneous_writes_of_stores_over_one_file_take_turns() -> TestResult {
+    // Arrange
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let stores = [
+        SqliteStore::open(&path).await?,
+        SqliteStore::open(&path).await?,
+    ];
+    seed(&stores[0]).await?;
+
+    // Act
+    let stores = &stores;
+    let created = join_all((0..16).map(|index| async move {
+        let store = &stores[index % 2];
+
+        store
+            .create_task(&key()?, new_task(&format!("Task {index}"))?)
+            .await
+    }))
+    .await;
+
+    // Assert
+    let mut numbers = Vec::new();
+    for entry in created {
+        numbers.push(entry?.task.number);
+    }
+    numbers.sort_unstable();
+    assert_eq!(numbers, (1..=16).collect::<Vec<u64>>());
+    let seqs: Vec<u64> = stores[1]
+        .changes(&key()?, 0, 1000)
+        .await?
+        .events
+        .iter()
+        .map(|event| event.seq)
+        .collect();
+    assert_eq!(seqs, (1..=17).collect::<Vec<u64>>());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_in_memory_keeps_what_it_is_given_while_it_lives() -> TestResult {
+    // Arrange
+    let store = SqliteStore::open(Path::new(":memory:")).await?;
+    seed(&store).await?;
+
+    // Act
+    create_tasks(&store, &["One"]).await?;
+
+    // Assert
+    assert_eq!(store.task(&key()?, 1, None).await?.entry.task.title, "One");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_closed_database_fails_reads_and_writes_as_internal_failures() -> TestResult {
+    // Arrange
+    let fixture = Fixture::open().await?;
+    seed(&fixture.store).await?;
+    fixture.store.pool.close().await;
+
+    // Act
+    let read = fixture.store.member_projects(1).await;
+    let write = fixture.store.create_task(&key()?, new_task("One")?).await;
+
+    // Assert
+    assert!(failure(read)?.starts_with("SQLite operation failed"));
+    assert!(failure(write)?.starts_with("SQLite operation failed"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_created_is_not_opened() -> TestResult {
+    // Arrange
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let blocker = directory.path().join("file");
+    std::fs::write(&blocker, b"").map_err(|error| SyncError::Internal(Box::new(error)))?;
+
+    // Act
+    let opened = SqliteStore::open(&blocker.join("sync.db")).await;
+
+    // Assert
+    let error = opened.err().map(|error| error.to_string());
+    assert!(
+        error.is_some_and(|text| text.starts_with("the SQLite file could not be opened")),
+        "a path below a file is not a database"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_row_the_store_did_not_write_fails_the_operation_that_reads_it() -> TestResult {
+    // Arrange
+    let fixture = Fixture::open().await?;
+    seed(&fixture.store).await?;
+    create_tasks(&fixture.store, &["One"]).await?;
+    sqlx::query("UPDATE task SET status = 'weird'")
+        .execute(&fixture.store.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Act
+    let malformed = fixture.store.task(&key()?, 1, None).await;
+    sqlx::query("UPDATE task SET status = 'open', kind = 'not json'")
+        .execute(&fixture.store.pool)
+        .await
+        .map_err(SqliteError::from)?;
+    let invalid = fixture.store.task(&key()?, 1, None).await;
+
+    // Assert
+    assert_eq!(failure(malformed)?, "a stored row is malformed");
+    assert!(failure(invalid)?.starts_with("a stored value is not valid JSON"));
+
+    Ok(())
+}

@@ -388,6 +388,7 @@ dependencies = [
 name = "ag-sync"
 version = "0.25.0"
 dependencies = [
+ "ag-sqlite",
  "ag-sync-types",
  "async-trait",
  "futures-util",
@@ -396,6 +397,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
 ]
