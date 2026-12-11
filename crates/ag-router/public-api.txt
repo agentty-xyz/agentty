@@ -116,6 +116,26 @@ pub fn ag_router::Completion::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_router::Completion
 pub fn ag_router::Completion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::Completion
+#[non_exhaustive] pub enum ag_router::EmbeddingError
+pub ag_router::EmbeddingError::EmptyBatch
+#[non_exhaustive] pub ag_router::EmbeddingError::InputTooLong
+pub ag_router::EmbeddingError::InputTooLong::index: usize
+pub ag_router::EmbeddingError::InputTooLong::max_input_tokens: u32
+pub ag_router::EmbeddingError::InvalidModelId
+pub ag_router::EmbeddingError::InvalidResponse
+pub ag_router::EmbeddingError::InvalidRevision
+pub ag_router::EmbeddingError::NoProvider
+#[non_exhaustive] pub ag_router::EmbeddingError::Provider
+pub ag_router::EmbeddingError::Provider::status: core::option::Option<u16>
+impl ag_router::EmbeddingError
+pub fn ag_router::EmbeddingError::http_status(&self) -> core::option::Option<u16>
+pub fn ag_router::EmbeddingError::input_too_long(usize, u32) -> Self
+pub fn ag_router::EmbeddingError::provider(core::option::Option<u16>) -> Self
+impl core::error::Error for ag_router::EmbeddingError
+impl core::fmt::Debug for ag_router::EmbeddingError
+pub fn ag_router::EmbeddingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_router::EmbeddingError
+pub fn ag_router::EmbeddingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ag_router::ErrorClass
 pub ag_router::ErrorClass::ContextOverflow
 pub ag_router::ErrorClass::InvalidOutput
@@ -573,6 +593,85 @@ pub fn ag_router::EffortNames::default() -> Self
 impl core::fmt::Debug for ag_router::EffortNames
 pub fn ag_router::EffortNames::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::EffortNames
+pub struct ag_router::EmbeddingModel
+impl ag_router::EmbeddingModel
+pub fn ag_router::EmbeddingModel::cost_micro_usd(&self, u64) -> core::option::Option<u64>
+pub fn ag_router::EmbeddingModel::dimensions(&self) -> core::num::nonzero::NonZeroU32
+pub fn ag_router::EmbeddingModel::id(&self) -> &str
+pub fn ag_router::EmbeddingModel::max_input_tokens(&self) -> core::num::nonzero::NonZeroU32
+pub fn ag_router::EmbeddingModel::name(&self) -> &str
+pub fn ag_router::EmbeddingModel::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, core::num::nonzero::NonZeroU32, core::num::nonzero::NonZeroU32) -> core::result::Result<Self, ag_router::EmbeddingError>
+pub fn ag_router::EmbeddingModel::price_micro_usd_per_million_tokens(&self) -> core::option::Option<u64>
+pub fn ag_router::EmbeddingModel::provider(&self) -> &str
+pub fn ag_router::EmbeddingModel::revision(&self) -> &str
+pub fn ag_router::EmbeddingModel::stable_id(&self) -> alloc::string::String
+pub fn ag_router::EmbeddingModel::with_price_micro_usd_per_million_tokens(self, core::option::Option<u64>) -> Self
+impl core::clone::Clone for ag_router::EmbeddingModel
+pub fn ag_router::EmbeddingModel::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::EmbeddingModel
+impl core::cmp::PartialEq for ag_router::EmbeddingModel
+pub fn ag_router::EmbeddingModel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::EmbeddingModel
+pub fn ag_router::EmbeddingModel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::EmbeddingModel
+pub struct ag_router::EmbeddingRequest
+impl ag_router::EmbeddingRequest
+pub fn ag_router::EmbeddingRequest::model(&self) -> &str
+pub fn ag_router::EmbeddingRequest::new<Text: core::convert::Into<alloc::string::String>>(impl core::convert::Into<alloc::string::String>, impl core::iter::traits::collect::IntoIterator<Item = Text>) -> Self
+pub fn ag_router::EmbeddingRequest::texts(&self) -> &[alloc::string::String]
+impl core::clone::Clone for ag_router::EmbeddingRequest
+pub fn ag_router::EmbeddingRequest::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::EmbeddingRequest
+impl core::cmp::PartialEq for ag_router::EmbeddingRequest
+pub fn ag_router::EmbeddingRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::EmbeddingRequest
+pub fn ag_router::EmbeddingRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::EmbeddingRequest
+pub struct ag_router::EmbeddingResponse
+impl ag_router::EmbeddingResponse
+pub fn ag_router::EmbeddingResponse::into_vectors(self) -> alloc::vec::Vec<alloc::vec::Vec<f32>>
+pub fn ag_router::EmbeddingResponse::model(&self) -> &ag_router::EmbeddingModel
+pub fn ag_router::EmbeddingResponse::usage(&self) -> ag_router::EmbeddingUsage
+pub fn ag_router::EmbeddingResponse::vectors(&self) -> &[alloc::vec::Vec<f32>]
+impl core::clone::Clone for ag_router::EmbeddingResponse
+pub fn ag_router::EmbeddingResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for ag_router::EmbeddingResponse
+pub fn ag_router::EmbeddingResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::EmbeddingResponse
+pub fn ag_router::EmbeddingResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::EmbeddingResponse
+pub struct ag_router::EmbeddingRouter
+impl ag_router::EmbeddingRouter
+pub async fn ag_router::EmbeddingRouter::embed(&self, &ag_router::EmbeddingRequest) -> core::result::Result<ag_router::EmbeddingResponse, ag_router::EmbeddingError>
+pub fn ag_router::EmbeddingRouter::model(&self, &str) -> core::option::Option<&ag_router::EmbeddingModel>
+pub fn ag_router::EmbeddingRouter::new(impl core::iter::traits::collect::IntoIterator<Item = alloc::rcs::arc::Arc<dyn ag_router::EmbeddingProvider>>) -> Self
+impl core::fmt::Debug for ag_router::EmbeddingRouter
+pub fn ag_router::EmbeddingRouter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ag_router::EmbeddingUsage
+impl ag_router::EmbeddingUsage
+pub fn ag_router::EmbeddingUsage::cost_micro_usd(&self) -> core::option::Option<u64>
+pub fn ag_router::EmbeddingUsage::input_tokens(&self) -> u64
+impl core::clone::Clone for ag_router::EmbeddingUsage
+pub fn ag_router::EmbeddingUsage::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::EmbeddingUsage
+impl core::cmp::PartialEq for ag_router::EmbeddingUsage
+pub fn ag_router::EmbeddingUsage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::EmbeddingUsage
+pub fn ag_router::EmbeddingUsage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_router::EmbeddingUsage
+impl core::marker::StructuralPartialEq for ag_router::EmbeddingUsage
+pub struct ag_router::FakeEmbeddingProvider
+impl ag_router::FakeEmbeddingProvider
+pub fn ag_router::FakeEmbeddingProvider::calls(&self) -> usize
+pub fn ag_router::FakeEmbeddingProvider::new(ag_router::EmbeddingModel) -> Self
+pub fn ag_router::FakeEmbeddingProvider::received(&self) -> alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>
+pub fn ag_router::FakeEmbeddingProvider::with_failure(self, core::option::Option<u16>) -> Self
+pub fn ag_router::FakeEmbeddingProvider::with_vector(self, impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<f32>) -> Self
+impl ag_router::EmbeddingProvider for ag_router::FakeEmbeddingProvider
+pub fn ag_router::FakeEmbeddingProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::FakeEmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
+impl core::fmt::Debug for ag_router::FakeEmbeddingProvider
+pub fn ag_router::FakeEmbeddingProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_router::GenerationOptions
 pub ag_router::GenerationOptions::max_output_tokens: core::option::Option<core::num::nonzero::NonZeroU32>
 pub ag_router::GenerationOptions::prefix_schema: core::option::Option<ag_router::OutputSchema>
@@ -684,6 +783,18 @@ impl core::cmp::PartialEq for ag_router::OutputSchema
 pub fn ag_router::OutputSchema::eq(&self, &Self) -> bool
 impl core::fmt::Debug for ag_router::OutputSchema
 pub fn ag_router::OutputSchema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ag_router::ProviderEmbeddings
+impl ag_router::ProviderEmbeddings
+pub fn ag_router::ProviderEmbeddings::input_tokens(&self) -> u64
+pub fn ag_router::ProviderEmbeddings::new(alloc::vec::Vec<alloc::vec::Vec<f32>>, u64) -> Self
+pub fn ag_router::ProviderEmbeddings::vectors(&self) -> &[alloc::vec::Vec<f32>]
+impl core::clone::Clone for ag_router::ProviderEmbeddings
+pub fn ag_router::ProviderEmbeddings::clone(&self) -> Self
+impl core::cmp::PartialEq for ag_router::ProviderEmbeddings
+pub fn ag_router::ProviderEmbeddings::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::ProviderEmbeddings
+pub fn ag_router::ProviderEmbeddings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::ProviderEmbeddings
 pub struct ag_router::ProviderSpec
 impl ag_router::ProviderSpec
 pub fn ag_router::ProviderSpec::for_model(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -860,6 +971,12 @@ impl ag_router::CredentialSource for ag_router::chatgpt::ChatGptAuth
 pub fn ag_router::chatgpt::ChatGptAuth::bearer_token<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::string::String, alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait ag_router::DeltaObserver: core::marker::Send + core::marker::Sync
 pub fn ag_router::DeltaObserver::delta<'life0, 'async_trait>(&'life0 self, ag_router::ResponseDelta) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait ag_router::EmbeddingProvider: core::marker::Send + core::marker::Sync
+pub fn ag_router::EmbeddingProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::EmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
+impl ag_router::EmbeddingProvider for ag_router::FakeEmbeddingProvider
+pub fn ag_router::FakeEmbeddingProvider::embed<'life0, 'life1, 'async_trait>(&'life0 self, &'life1 [alloc::string::String]) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<ag_router::ProviderEmbeddings, ag_router::EmbeddingError>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait, 'life1: 'async_trait
+pub fn ag_router::FakeEmbeddingProvider::model(&self) -> &ag_router::EmbeddingModel
 pub trait ag_router::RetryObserver: core::marker::Send + core::marker::Sync
 pub fn ag_router::RetryObserver::retrying<'life0, 'async_trait>(&'life0 self, ag_router::RetryNotice) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_router::bounded_diagnostic(impl core::fmt::Display) -> alloc::string::String

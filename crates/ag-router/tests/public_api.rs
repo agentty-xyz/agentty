@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_router::{
-    Completion, ErrorClass, ImageContent, ImageMediaType, InputBlock, Jitter, JsonSchemaFormat,
-    ModelError, ModelMessage, ModelRequest, OutputSchema, ProviderSpec, RetryKind, RetryNotice,
-    RetryObserver, RetryPolicy, Router, ToolCall, ToolDefinition, TurnInput, preset,
+    Completion, EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest,
+    EmbeddingRouter, ErrorClass, ImageContent, ImageMediaType, InputBlock, Jitter,
+    JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, OutputSchema, ProviderEmbeddings,
+    ProviderSpec, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router, ToolCall,
+    ToolDefinition, TurnInput, preset,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, body_partial_json, method, path};
@@ -1700,6 +1702,62 @@ async fn retries_an_opted_in_overload_under_the_spec_policy_and_reports_it()
     assert_eq!(retries[0].kind, RetryKind::Overloaded);
     assert_eq!(retries[0].status, Some(529));
     assert!(retries[0].after <= Duration::from_millis(1));
+
+    Ok(())
+}
+
+/// Embedding provider written the way a host writes one: one value per word.
+struct WordCounts(EmbeddingModel);
+
+#[async_trait::async_trait]
+impl EmbeddingProvider for WordCounts {
+    fn model(&self) -> &EmbeddingModel {
+        &self.0
+    }
+
+    async fn embed(&self, texts: &[String]) -> Result<ProviderEmbeddings, EmbeddingError> {
+        let words: Vec<u8> = texts
+            .iter()
+            .map(|text| u8::try_from(text.split_whitespace().count()).unwrap_or(u8::MAX))
+            .collect();
+        let vectors = words
+            .iter()
+            .map(|&count| vec![f32::from(count); 2])
+            .collect();
+
+        Ok(ProviderEmbeddings::new(
+            vectors,
+            words.iter().map(|&count| u64::from(count)).sum(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn embeds_texts_through_a_host_provider() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let model = EmbeddingModel::new(
+        "words/count",
+        "1",
+        NonZeroU32::new(2).ok_or("zero dimensions")?,
+        NonZeroU32::new(16).ok_or("zero limit")?,
+    )?
+    .with_price_micro_usd_per_million_tokens(Some(100_000));
+    let provider: Arc<dyn EmbeddingProvider> = Arc::new(WordCounts(model));
+    let router = EmbeddingRouter::new([provider]);
+
+    // Act
+    let response = router
+        .embed(&EmbeddingRequest::new(
+            "words/count",
+            ["first text", "second"],
+        ))
+        .await?;
+
+    // Assert
+    assert_eq!(response.vectors(), [vec![2.0, 2.0], vec![1.0, 1.0]]);
+    assert_eq!(response.model().stable_id(), "words/count@1");
+    assert_eq!(response.usage().input_tokens(), 3);
+    assert_eq!(response.usage().cost_micro_usd(), Some(1));
 
     Ok(())
 }
