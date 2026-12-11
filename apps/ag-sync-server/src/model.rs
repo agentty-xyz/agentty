@@ -329,11 +329,12 @@ async fn download(
 }
 
 /// Writes `bytes` to `path`, with its directories, through a file beside it
-/// that is renamed once complete.
+/// that is renamed once complete. The file is this process's own, so two
+/// fetches into one directory do not collide.
 async fn store(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     tokio::fs::create_dir_all(path.parent().unwrap_or(path)).await?;
     let mut partial = PathBuf::from(path);
-    partial.add_extension("part");
+    partial.add_extension(format!("{}.part", std::process::id()));
     tokio::fs::write(&partial, bytes).await?;
 
     tokio::fs::rename(&partial, path).await

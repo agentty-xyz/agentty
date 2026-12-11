@@ -83,7 +83,8 @@ pub(crate) struct Fetch {
         long,
         env = "SYNC_MODEL_SOURCE",
         value_name = "URL",
-        default_value = "https://huggingface.co"
+        default_value = "https://huggingface.co",
+        hide_env_values = true
     )]
     pub(crate) source: String,
 }
@@ -160,7 +161,8 @@ pub(crate) struct Serve {
     #[arg(
         long = "embedding-base-url",
         env = "SYNC_EMBEDDING_BASE_URL",
-        value_name = "URL"
+        value_name = "URL",
+        hide_env_values = true
     )]
     pub(crate) embedding_base_url: Option<String>,
     /// The numbers in a vector of a remote embedding model.

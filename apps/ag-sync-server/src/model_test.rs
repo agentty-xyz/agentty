@@ -229,7 +229,12 @@ async fn a_download_that_differs_from_its_checksum_never_reaches_the_directory()
         Some("onnx/model_int8.onnx does not match its checksum".to_owned())
     );
     assert!(!directory.path().join(FILES[0].0).exists());
-    assert!(!directory.path().join("onnx/model_int8.onnx.part").exists());
+    assert_eq!(
+        std::fs::read_dir(directory.path())
+            .expect("directory")
+            .count(),
+        0
+    );
 }
 
 #[tokio::test]

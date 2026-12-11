@@ -61,6 +61,7 @@ pub(crate) fn command(arguments: &[&str], environment: &[(&str, &str)]) -> Comma
 /// Runs `command` to its end and returns its output.
 pub(crate) fn run_to_completion(mut command: Command) -> TestResult<Output> {
     let child = command.spawn()?;
+    let pid = child.id();
     let deadline = Instant::now() + PROCESS_TIMEOUT;
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
@@ -70,7 +71,14 @@ pub(crate) fn run_to_completion(mut command: Command) -> TestResult<Output> {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(output) => return Ok(output?),
             Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
-            Err(_) => return Err("the process did not end in time".into()),
+            Err(_) => {
+                Command::new("kill")
+                    .args(["-KILL".to_owned(), pid.to_string()])
+                    .status()?;
+                let _ = receiver.recv_timeout(PROCESS_TIMEOUT);
+
+                return Err("the process did not end in time".into());
+            }
         }
     }
 }
