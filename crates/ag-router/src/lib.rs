@@ -11,9 +11,10 @@
 //! `provider/model` and carries texts, and an [`EmbeddingRouter`] answers with
 //! one vector per text, the input-token usage, and the cost of a priced
 //! [`EmbeddingModel`]. [`OpenAiEmbeddings`] serves `OpenAI`'s embedding
-//! models and any server that implements its `POST /embeddings` API, and
-//! `FakeEmbeddingProvider`, behind the `test-utils` feature, serves host tests
-//! without network access.
+//! models and any server that implements its `POST /embeddings` API,
+//! `LocalOnnxProvider`, behind the `local-onnx` feature, embeds in process
+//! with an ONNX model, and `FakeEmbeddingProvider`, behind the `test-utils`
+//! feature, serves host tests without network access.
 
 mod anthropic;
 mod anthropic_schema;
@@ -27,6 +28,8 @@ mod exchange;
 mod fake_embedding;
 mod http;
 mod input;
+#[cfg(feature = "local-onnx")]
+mod local_onnx;
 mod local_server;
 mod model;
 mod openai_embedding;
@@ -43,6 +46,8 @@ mod schema;
 mod stream;
 mod template_text;
 mod tool;
+#[cfg(feature = "local-onnx")]
+mod wordpiece;
 
 pub use credential::CredentialSource;
 pub use embedding::{
@@ -54,6 +59,8 @@ pub use exchange::flush_exchange_recordings;
 pub use fake_embedding::FakeEmbeddingProvider;
 pub use http::HttpClientError;
 pub use input::{ImageContent, ImageMediaType, InputBlock, InputError, TurnInput};
+#[cfg(feature = "local-onnx")]
+pub use local_onnx::{LocalOnnxError, LocalOnnxFiles, LocalOnnxProvider};
 pub use local_server::{
     LocalInventory, LocalModel, LocalServer, LocalServerError, LocalServerKind, RunningModel,
 };

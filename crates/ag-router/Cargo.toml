@@ -11,15 +11,28 @@ keywords = ["llm", "openai", "anthropic", "router"]
 categories = ["api-bindings"]
 
 [features]
+# Adds `LocalOnnxProvider`, an `EmbeddingProvider` that runs a BERT-style ONNX
+# model and its WordPiece tokenizer in process on tract's pure-Rust runtime.
+local-onnx = [
+  "dep:bytes",
+  "dep:hex",
+  "dep:prost",
+  "dep:tract-onnx",
+  "dep:unicode-general-category",
+  "dep:unicode-normalization",
+]
 # Exports `FakeEmbeddingProvider`, a deterministic provider for host tests.
 test-utils = []
 
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+bytes = { workspace = true, optional = true }
 fastrand.workspace = true
+hex = { workspace = true, optional = true }
 httpdate.workspace = true
 jsonschema.workspace = true
+prost = { workspace = true, optional = true }
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -28,6 +41,9 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tract-onnx = { workspace = true, optional = true }
+unicode-general-category = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
 url.workspace = true
 uuid.workspace = true
 
@@ -35,6 +51,7 @@ uuid.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+ag-router = { workspace = true, features = ["local-onnx"] }
 wiremock.workspace = true
 
 [lints]
