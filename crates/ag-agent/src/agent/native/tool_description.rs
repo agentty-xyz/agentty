@@ -3,11 +3,14 @@
 
 use ag_contracts::{ActivityKind, LineRange};
 use ag_harness::tool::{ReadAction, ToolCall, ToolCallArguments};
+use serde_json::Value;
 
 use crate::agent::activity_content::{line_range, one_line};
 
 /// Longest command a tool row's input preview keeps, in characters.
 const INPUT_LIMIT: usize = 4096;
+/// Name of the experimental tool whose call a read-only child loop answers.
+const DELEGATE_TOOL: &str = "delegate";
 
 /// What a tool row shows about a call before it is answered.
 #[derive(Debug, Eq, PartialEq)]
@@ -17,7 +20,7 @@ pub(super) struct ToolDescription {
     pub(super) kind: ActivityKind,
     /// Line range a file read selects.
     pub(super) lines: Option<LineRange>,
-    /// Path, query, or command flattened to one line.
+    /// Path, query, command, or delegated question flattened to one line.
     pub(super) target: Option<String>,
 }
 
@@ -58,8 +61,21 @@ impl ToolDescription {
             }
             _ => {}
         }
+        if name == DELEGATE_TOOL {
+            description.target = arguments.and_then(Self::delegated_question);
+        }
 
         description
+    }
+
+    /// Returns the question a `delegate` call hands to its child, on one
+    /// line, or `None` when its arguments hold none.
+    fn delegated_question(arguments: &str) -> Option<String> {
+        serde_json::from_str::<Value>(arguments)
+            .ok()?
+            .get("question")?
+            .as_str()
+            .and_then(one_line)
     }
 
     /// Classifies a call by its tool's name: a `read` without decodable

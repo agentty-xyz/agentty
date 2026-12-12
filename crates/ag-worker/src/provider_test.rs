@@ -242,6 +242,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
     let (events, _events_rx) = tokio::sync::mpsc::unbounded_channel();
     let turn = TurnRequest {
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),
         execution_policy: ExecutionPolicy::default(),

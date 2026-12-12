@@ -296,6 +296,7 @@ pub(super) fn preparation_test_worker_context(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: runtime.branch_operation_lock,
         cancel_token: runtime.cancel_token,
@@ -1230,6 +1231,7 @@ pub(super) fn mock_existing_session_rebase_channel(
                 && request.request_kind == AgentRequestKind::UtilityPrompt
                 && request.permission_mode == PermissionMode::AutoEdit
                 && request.host_caches == HostCacheSharing::Shared
+                && request.delegation == ag_contracts::Delegation::Off
                 && request.main_checkout_root.as_ref() == Some(&main_checkout_root)
                 && request.continuation.provider_conversation_id() == Some("thread-before")
                 && request.continuation.persisted_instruction_conversation_id()
@@ -1386,6 +1388,7 @@ pub(super) fn rebase_assist_worker_harness(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1501,6 +1504,7 @@ pub(super) async fn queue_test_context(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -1548,6 +1552,7 @@ pub(super) async fn queue_helper_context(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

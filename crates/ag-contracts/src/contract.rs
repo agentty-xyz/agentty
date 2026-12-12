@@ -344,6 +344,9 @@ pub struct TurnRequest {
     pub context_compaction: ContextCompaction,
     /// Prior context needed to continue this turn.
     pub continuation: TurnContinuation,
+    /// Whether the turn offers the experimental `delegate` tool. Only
+    /// in-process harness turns delegate; other agents ignore it.
+    pub delegation: Delegation,
     /// Resolved harness policy. The worker replaces this with its configured
     /// policy before dispatch; application callers supply the default value.
     pub execution_policy: crate::ExecutionPolicy,
@@ -554,6 +557,43 @@ pub enum ContextCompaction {
         /// summaries.
         summary_model: Option<String>,
     },
+}
+
+/// Whether a turn may hand questions about the repository to read-only
+/// child loops through the experimental `delegate` tool.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Delegation {
+    /// The turn offers no `delegate` tool.
+    #[default]
+    Off,
+    /// The turn offers the `delegate` tool with the harness's default
+    /// bounds.
+    On {
+        /// Model that answers the delegated questions, written as
+        /// [`TurnRequest::model`] is, or `None` for that model. It must be
+        /// a cataloged model of the same provider; any other fails the turn
+        /// before its first request.
+        model: Option<String>,
+    },
+}
+
+impl Delegation {
+    /// Returns whether the turn offers the `delegate` tool.
+    #[must_use]
+    pub fn is_on(&self) -> bool {
+        matches!(self, Self::On { .. })
+    }
+
+    /// Returns the model named to answer delegated questions, when the turn
+    /// delegates and names one.
+    #[must_use]
+    pub fn model(&self) -> Option<&str> {
+        match self {
+            Self::Off => None,
+            Self::On { model } => model.as_deref(),
+        }
+    }
 }
 
 /// Incremental event emitted during one agent turn.

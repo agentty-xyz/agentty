@@ -209,6 +209,7 @@ async fn test_apply_turn_result_skips_background_push_while_messages_are_queued(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

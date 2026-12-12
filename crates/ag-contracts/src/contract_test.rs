@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 use crate::contract::{
     AgentChannel, AgentDefinitionPrompt, AgentDefinitionPromptUpdate, AgentError, AgentFuture,
-    AgentRequestKind, HostCacheSharing, SessionRef, StartSessionRequest, TaskContext,
+    AgentRequestKind, Delegation, HostCacheSharing, SessionRef, StartSessionRequest, TaskContext,
     TaskContextDependency, TaskContextHumanInput, TaskContextLink, TurnContinuation, TurnEvent,
     TurnRequest, TurnResult, normalize_instruction_conversation_id,
 };
@@ -25,6 +25,24 @@ fn test_host_cache_sharing_defaults_to_per_session_caches() {
     );
     assert!(!HostCacheSharing::PerSession.is_shared());
     assert!(HostCacheSharing::Shared.is_shared());
+}
+
+#[test]
+fn test_delegation_is_off_by_default_and_names_its_model_only_when_on() {
+    // Arrange
+    let same_model = Delegation::On { model: None };
+    let named = Delegation::On {
+        model: Some("claude-haiku-5-5".to_string()),
+    };
+
+    // Act, Assert
+    assert_eq!(Delegation::default(), Delegation::Off);
+    assert!(!Delegation::Off.is_on());
+    assert_eq!(Delegation::Off.model(), None);
+    assert!(same_model.is_on());
+    assert_eq!(same_model.model(), None);
+    assert!(named.is_on());
+    assert_eq!(named.model(), Some("claude-haiku-5-5"));
 }
 
 #[test]

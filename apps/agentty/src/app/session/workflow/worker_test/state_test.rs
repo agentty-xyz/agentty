@@ -7,11 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     ActivityEvent, ActivityKind, ActivityStatus, AgentError, AgentRequestKind, MockAgentChannel,
-    OutputEvent, OutputKind, TurnEvent, TurnNotice, TurnResult,
+    OutputEvent, OutputKind, TurnEvent, TurnNotice,
 };
 use ag_forge as forge;
 use ag_git::{DiffStats, MockGitClient};
-use ag_protocol::AgentResponse;
 use ag_worker::SessionRunClient;
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -306,13 +305,7 @@ async fn test_run_channel_turn_warns_when_main_checkout_status_changes() {
                 events
                     .send(TurnEvent::Activity(activity_event()))
                     .expect("test fixture should succeed");
-                Ok(TurnResult {
-                    assistant_message: AgentResponse::plain("done"),
-                    context_reset: false,
-                    harness_report: None,
-                    provider_conversation_id: None,
-                    usage: ag_contracts::TurnUsage::default(),
-                })
+                Ok(successful_turn_result("done"))
             })
         });
 
@@ -350,6 +343,7 @@ async fn test_run_channel_turn_warns_when_main_checkout_status_changes() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -816,6 +810,9 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
                         reason: "invalid output".to_string(),
                     }),
                     TurnEvent::Notice(TurnNotice::ContextCompacted { model: None }),
+                    TurnEvent::Notice(TurnNotice::DelegateModelDropped {
+                        model: "claude-haiku-5-5".to_string(),
+                    }),
                     TurnEvent::Notice(TurnNotice::OutputIncomplete),
                     TurnEvent::Notice(TurnNotice::ExchangeRecordingOff {
                         reason: "Provider exchanges are not recorded.".to_string(),
@@ -860,6 +857,8 @@ async fn test_run_channel_turn_saves_turn_notices_before_the_answer() {
             "[Context Warning] Could not summarize earlier turns (invalid output); the oldest no \
              longer fit and were dropped from the context.",
             "[Context] Summarized earlier turns to fit the context window.",
+            "[Context Warning] Delegate model `claude-haiku-5-5` does not qualify for the \
+             session's new model, so the session's model answers delegated questions.",
             "[Incomplete Answer] The model kept hitting its output limit, so the answer below is \
              cut off. Ask it to continue, or to answer in smaller pieces.",
             "[Diagnostics Warning] Provider exchanges are not recorded.",
@@ -1017,6 +1016,7 @@ async fn run_turn_with_cargo_cache(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),

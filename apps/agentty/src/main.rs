@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use ag_contracts::ReasoningLevel;
+use ag_contracts::{Delegation, ReasoningLevel};
 use ag_git::{GitClient, RealGitClient};
 use ag_telemetry::otlp::{
     ExportFailure, ExportFailureNotice, ExportRoutes, OtlpError, OtlpExport, Service,
@@ -200,6 +200,16 @@ struct RunArgs {
     /// question.
     #[arg(long, value_enum, value_name = "POLICY", default_value = "fail")]
     answer_questions: QuestionPolicy,
+    /// Experimental: lets the session's turns hand questions about the
+    /// repository to read-only helpers through a `delegate` tool. Only the
+    /// native harness delegates.
+    #[arg(long)]
+    delegate: bool,
+    /// Experimental: id of the model that answers delegated questions, a
+    /// model of the same provider as `--model`; without it, the session's
+    /// own model answers them.
+    #[arg(long, value_name = "ID", requires = "delegate")]
+    delegate_model: Option<String>,
     /// Reasoning effort of the session's turns.
     #[arg(long, value_name = "LEVEL")]
     effort: Option<ReasoningLevel>,
@@ -232,8 +242,10 @@ impl RunArgs {
     /// Returns what the run sends, reading `--prompt-file` when given.
     ///
     /// # Errors
-    /// Returns an error when the prompt file cannot be read.
+    /// Returns an error when `--delegate` is given for an agent CLI, which
+    /// cannot delegate, or the prompt file cannot be read.
     fn request(&self) -> Result<HeadlessRequest, AppError> {
+        let delegation = self.delegation()?;
         // Clap requires exactly one of `--prompt` and `--prompt-file`.
         let prompt = match &self.prompt_file {
             Some(path) => fs::read_to_string(path).map_err(|error| {
@@ -248,10 +260,35 @@ impl RunArgs {
         Ok(HeadlessRequest {
             agent: self.agent,
             answer_questions: self.answer_questions,
+            delegation,
             effort: self.effort,
             follow_ups: self.follow_ups.clone(),
             model: self.model.clone(),
             prompt,
+        })
+    }
+
+    /// Returns whether the run's turns delegate, as `--delegate` and
+    /// `--delegate-model` ask; Clap accepts the model only with the flag.
+    ///
+    /// # Errors
+    /// Returns an error when `--delegate` is given for an agent CLI: only
+    /// the native harness runs the `delegate` tool, and ignoring the flag
+    /// would report a run that never delegated as one that could.
+    fn delegation(&self) -> Result<Delegation, AppError> {
+        if !self.delegate {
+            return Ok(Delegation::Off);
+        }
+        if self.agent != AgentKind::Harness {
+            return Err(AppError::Workflow(format!(
+                "`--delegate` needs the native harness: the `{}` agent CLI cannot delegate. Drop \
+                 the flag or use `--agent harness`.",
+                self.agent
+            )));
+        }
+
+        Ok(Delegation::On {
+            model: self.delegate_model.clone(),
         })
     }
 }

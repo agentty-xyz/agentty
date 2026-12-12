@@ -163,6 +163,7 @@ pub(crate) async fn run_one_shot(
         &HarnessContext {
             approval: None,
             compacts: false,
+            delegate_model: None,
             environment: &environment,
             instruction_files: uses_workspace,
             reasoning_level: request.reasoning_level,

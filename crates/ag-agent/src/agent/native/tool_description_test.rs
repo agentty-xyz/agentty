@@ -101,6 +101,38 @@ fn arguments_the_harness_tolerates_describe_the_call() {
 }
 
 #[test]
+fn delegate_calls_target_their_question_on_one_line() {
+    // Arrange
+    let calls = [
+        r#"{"question": "Where is the base branch\n  verified?"}"#,
+        r#"{"question": 7}"#,
+        r#"{"topic": "base branch"}"#,
+        "not json",
+    ];
+
+    // Act
+    let descriptions = calls.map(|arguments| {
+        let description = describe("delegate", arguments);
+
+        (description.kind, description.target)
+    });
+
+    // Assert
+    assert_eq!(
+        descriptions,
+        [
+            (
+                ActivityKind::Tool,
+                Some("Where is the base branch verified?".to_string())
+            ),
+            (ActivityKind::Tool, None),
+            (ActivityKind::Tool, None),
+            (ActivityKind::Tool, None),
+        ]
+    );
+}
+
+#[test]
 fn write_calls_target_their_path() {
     // Arrange
     let arguments = r#"{"path": "src/composer.rs", "patch": "@@ -1 +1 @@\n-a\n+b\n"}"#;

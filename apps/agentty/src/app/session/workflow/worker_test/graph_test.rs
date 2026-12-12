@@ -1404,6 +1404,8 @@ fn single_node_graph() -> ExecutionGraph {
 
 async fn graph_context(scenario: &'static str) -> SessionWorkerContext {
     let mut context = queue_helper_context(Arc::new(Mutex::new(VecDeque::new()))).await;
+    // Only the session's chat turns follow this; graph nodes never delegate.
+    context.delegation = ag_contracts::Delegation::On { model: None };
     let project = context
         .db
         .projects()
@@ -1611,6 +1613,7 @@ fn graph_factory(
                 assert_eq!(request.continuation.provider_conversation_id(), None);
                 assert_eq!(request.continuation.replay_transcript(), None);
                 assert_eq!(request.host_caches, HostCacheSharing::Shared);
+                assert_eq!(request.delegation, ag_contracts::Delegation::Off);
                 // A document that cannot be read leaves the section out.
                 assert_eq!(
                     request.prompt.text.contains("Session document (version"),

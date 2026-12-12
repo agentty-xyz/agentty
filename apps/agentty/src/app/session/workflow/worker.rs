@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use ag_contracts::{
-    AgentError, AgentRequestKind, PermissionMode, SessionCommandClient, SessionMcpServer,
-    TurnContinuation, TurnEvent, TurnRequest, TurnResult,
+    AgentError, AgentRequestKind, Delegation, PermissionMode, SessionCommandClient,
+    SessionMcpServer, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
 };
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
@@ -816,6 +816,10 @@ pub(super) struct SessionWorkerContext {
     pub(super) child_pid: Arc<Mutex<Option<u32>>>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) db: AppRepositories,
+    /// Whether this session's chat turns offer the experimental `delegate`
+    /// tool, as a headless run asked for it; off for every other session.
+    /// Task, graph, assist, and utility turns never delegate.
+    pub(super) delegation: Delegation,
     pub(super) folder: PathBuf,
     pub(super) fs_client: Arc<dyn FsClient>,
     pub(super) git_client: Arc<dyn GitClient>,
@@ -869,6 +873,7 @@ impl SessionWorkerContext {
             child_pid: Arc::clone(&runtime.child_pid),
             clock: services.clock(),
             db: services.db().clone(),
+            delegation: services.session_delegation(&runtime.session_id),
             folder: runtime.folder.clone(),
             fs_client: services.fs_client(),
             git_client: services.git_client(),
@@ -1163,54 +1168,7 @@ impl SessionWorkerRebaseAssistClient {
     /// cannot be persisted.
     async fn run_assist_turn(&self, prompt: String) -> Result<(), SessionError> {
         let turn_cancel_token = self.turn_cancel_token()?;
-        let reasoning_level = turn::load_session_reasoning_level(&self.db, &self.session_id).await;
-        let speed_mode = turn::load_session_speed_mode(&self.db, &self.session_id).await;
-        let provider_conversation_id = self
-            .db
-            .sessions()
-            .get_session_provider_conversation_id(&self.session_id)
-            .await
-            .ok()
-            .flatten();
-        let persisted_instruction_conversation_id = self
-            .db
-            .sessions()
-            .get_session_instruction_conversation_id(&self.session_id)
-            .await
-            .ok()
-            .flatten();
-        let req = TurnRequest {
-            // Assist turns resolve conflicts in a few short turns.
-            context_compaction: ag_contracts::ContextCompaction::Off,
-            provider_call_budget: None,
-            execution_policy: ag_contracts::ExecutionPolicy::default(),
-            continuation: TurnContinuation::provider(
-                Some(turn::live_transcript_source(&self.transcript)),
-                persisted_instruction_conversation_id,
-                provider_conversation_id,
-                None,
-            ),
-            folder: self.folder.clone(),
-            main_checkout_root: self.main_checkout_root.clone(),
-            model: self.session_agent.model().provider_model_str().to_string(),
-            orchestrator_brief: None,
-            permission_mode: ag_contracts::PermissionMode::AutoEdit,
-            agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
-            prompt: TurnPrompt::from_agent_data(prompt),
-            reasoning_level,
-            request_kind: AgentRequestKind::UtilityPrompt,
-            response_style: ag_contracts::ResponseStyle::default(),
-            // Assist turns end without questions the user could approve with.
-            sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
-            host_caches: SessionTaskService::load_host_cache_sharing(&self.db, &self.session_id)
-                .await,
-            speed_mode,
-            sync_mcp: None,
-            // Utility prompts carry no session context.
-            task_context: None,
-            task_milestone: None,
-            tool_environment: ag_contracts::ToolEnvironment::default(),
-        };
+        let req = self.assist_turn_request(prompt).await;
         let (event_tx, relayed_rx) = mpsc::unbounded_channel::<TurnEvent>();
         let (relay_tx, event_rx) = mpsc::unbounded_channel::<TurnEvent>();
         let live_usage = turn::LiveUsage::new(
@@ -1279,6 +1237,61 @@ impl SessionWorkerRebaseAssistClient {
             .map_err(|_| SessionError::Workflow("cancel token lock poisoned".to_string()))?;
 
         Ok(guard.clone())
+    }
+
+    /// Returns the utility turn that runs `prompt` on the session's model,
+    /// continuing its provider conversation with its current settings.
+    async fn assist_turn_request(&self, prompt: String) -> TurnRequest {
+        let reasoning_level = turn::load_session_reasoning_level(&self.db, &self.session_id).await;
+        let speed_mode = turn::load_session_speed_mode(&self.db, &self.session_id).await;
+        let provider_conversation_id = self
+            .db
+            .sessions()
+            .get_session_provider_conversation_id(&self.session_id)
+            .await
+            .ok()
+            .flatten();
+        let persisted_instruction_conversation_id = self
+            .db
+            .sessions()
+            .get_session_instruction_conversation_id(&self.session_id)
+            .await
+            .ok()
+            .flatten();
+
+        TurnRequest {
+            // Assist turns resolve conflicts in a few short turns.
+            context_compaction: ag_contracts::ContextCompaction::Off,
+            delegation: Delegation::Off,
+            provider_call_budget: None,
+            execution_policy: ag_contracts::ExecutionPolicy::default(),
+            continuation: TurnContinuation::provider(
+                Some(turn::live_transcript_source(&self.transcript)),
+                persisted_instruction_conversation_id,
+                provider_conversation_id,
+                None,
+            ),
+            folder: self.folder.clone(),
+            main_checkout_root: self.main_checkout_root.clone(),
+            model: self.session_agent.model().provider_model_str().to_string(),
+            orchestrator_brief: None,
+            permission_mode: ag_contracts::PermissionMode::AutoEdit,
+            agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+            prompt: TurnPrompt::from_agent_data(prompt),
+            reasoning_level,
+            request_kind: AgentRequestKind::UtilityPrompt,
+            response_style: ag_contracts::ResponseStyle::default(),
+            // Assist turns end without questions the user could approve with.
+            sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
+            host_caches: SessionTaskService::load_host_cache_sharing(&self.db, &self.session_id)
+                .await,
+            speed_mode,
+            sync_mcp: None,
+            // Utility prompts carry no session context.
+            task_context: None,
+            task_milestone: None,
+            tool_environment: ag_contracts::ToolEnvironment::default(),
+        }
     }
 
     /// Runs the provider turn while honoring the shared cancellation token.
