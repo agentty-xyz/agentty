@@ -447,7 +447,7 @@ fn create_token(login: &str, flags: &[&str]) -> TestResult<(String, String)> {
     let (code, out, notes) = operate(&["token", "create", login, "--name", "laptop"], flags)?;
     assert_eq!(code, Some(0), "{notes}");
     let token = out.trim_end().to_owned();
-    assert!(token.starts_with("ags_") && token.len() == 68, "{token}");
+    assert!(token.starts_with("ags_") && token.len() == 68);
     let id = notes
         .split_whitespace()
         .find(|word| word.starts_with("tok_"))

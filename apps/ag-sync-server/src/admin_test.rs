@@ -137,7 +137,7 @@ async fn a_token_is_printed_once_and_listed_without_its_secret() {
 
     // Assert
     let secret = secret.trim_end();
-    assert!(secret.starts_with("ags_") && secret.len() == 68, "{secret}");
+    assert!(secret.starts_with("ags_") && secret.len() == 68);
     let columns: Vec<&str> = listing.trim_end().split('\t').collect();
     assert_eq!(columns.len(), 4, "{listing}");
     assert!(columns[0].starts_with("tok_"));
