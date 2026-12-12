@@ -278,11 +278,38 @@ fn test_other_row_adds_a_quiet_note_about_earlier_versions() {
         UsageNote {
             is_quiet: true,
             mark: "other",
-            text: "rows from earlier versions may also hold commit, title, pull-request, and \
-                   graph work."
+            text: "rows from earlier versions may also hold commit, title, rebase, pull-request, \
+                   and graph work."
                 .to_string(),
         }
     );
+}
+
+#[test]
+fn test_other_note_follows_only_records_of_the_other_purpose() {
+    // Arrange
+    let named = [
+        UsagePurpose::Turn,
+        UsagePurpose::Title,
+        UsagePurpose::CommitAssist,
+        UsagePurpose::Review,
+        UsagePurpose::Rebase,
+        UsagePurpose::PullRequest,
+        UsagePurpose::GraphDriver,
+        UsagePurpose::GraphChat,
+    ];
+    let usage = session_usage(
+        named
+            .iter()
+            .map(|purpose| priced_record("claude-opus-5-5", *purpose))
+            .collect(),
+    );
+
+    // Act
+    let content = usage_panel_content(&usage);
+
+    // Assert
+    assert!(content.notes.iter().all(|note| note.mark != "other"));
 }
 
 #[test]

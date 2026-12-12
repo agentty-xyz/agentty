@@ -636,10 +636,10 @@ The panel sums the estimated cost, tokens, turns, and requests, shows the latest
 largest context fill, and lists one row per model and purpose. Utility work such as
 titles, commit messages, reviews, rebases, pull-request text, execution graph runs, and
 graph chat appears dimmed after the model; anything else reads `other`. Earlier versions
-recorded commit, title, pull-request, and graph work under `other`, so a quiet note
-under the table says so whenever an `other` row appears. `Input` includes cached tokens
-and `Output` includes reasoning. Narrow terminals drop the cache-write, reasoning,
-context, and cached columns first; the cost column stays.
+recorded commit, title, rebase, pull-request, and graph work under `other`, so a quiet
+note under the table says so whenever an `other` row appears. `Input` includes cached
+tokens and `Output` includes reasoning. Narrow terminals drop the cache-write,
+reasoning, context, and cached columns first; the cost column stays.
 
 Figures carry a mark when they are not exact, and a note under the table names the
 cause:

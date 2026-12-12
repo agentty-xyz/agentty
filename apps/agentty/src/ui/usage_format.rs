@@ -58,10 +58,10 @@ const LOWER_BOUND_SUB_CENT_TEXT: &str = "$0.00";
 /// Purpose label of utility work under no named purpose.
 const OTHER_PURPOSE_LABEL: &str = "other";
 
-/// Note under the table when an `other` row appears, which may hold work
-/// that earlier versions did not record under its own purpose.
+/// Note under the table when a [`UsagePurpose::Other`] row appears, which
+/// may hold work that earlier versions did not record under its own purpose.
 const OTHER_PURPOSE_NOTE: &str =
-    "rows from earlier versions may also hold commit, title, pull-request, and graph work.";
+    "rows from earlier versions may also hold commit, title, rebase, pull-request, and graph work.";
 
 /// Label of the bold totals row.
 const SESSION_TOTAL_LABEL: &str = "Session total";
@@ -1070,9 +1070,9 @@ fn usage_notes(
     }
     // Earlier versions recorded this work under `other`, and stored rows are
     // never relabeled.
-    if rows
+    if records
         .iter()
-        .any(|row| row.purpose == Some(OTHER_PURPOSE_LABEL))
+        .any(|record| record.purpose == UsagePurpose::Other)
     {
         notes.push(UsageNote {
             is_quiet: true,
