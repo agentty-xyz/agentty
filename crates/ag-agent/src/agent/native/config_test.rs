@@ -19,8 +19,9 @@ use ag_harness::model::{
     ReasoningEffort,
 };
 use ag_harness::provider::{
-    AnthropicConfig, CostTier, DEEPSEEK_FLASH, DEEPSEEK_V4_PRO, GLM_5_3, GLM_5_3_FLASH, HY4_FLASH,
-    MINIMAX_M3_1_FLASH, ModelConfiguration, ModelProvider, RunningModel,
+    AnthropicConfig, CostTier, DEEPSEEK_FLASH, DEEPSEEK_V4_PRO, GEMINI_4_CARBON, GEMINI_4_NEON,
+    GLM_5_3, GLM_5_3_FLASH, HY4_FLASH, MINIMAX_M3_1_FLASH, ModelConfiguration, ModelProvider,
+    RunningModel,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
@@ -378,6 +379,7 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
     let anthropic = HarnessModelStatus::ApiKeyRequired("anthropic");
     let dashscope = HarnessModelStatus::MissingConfiguration("DASHSCOPE_BASE_URL");
     let deepseek = HarnessModelStatus::ApiKeyRequired("deepseek");
+    let gemini = HarnessModelStatus::ApiKeyRequired("gemini");
     let minimax = HarnessModelStatus::ApiKeyRequired("minimax");
     let openai = HarnessModelStatus::ApiKeyRequired("openai");
     let ready = HarnessModelStatus::Ready;
@@ -423,6 +425,8 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::Glm53Flash, ModelCost::Cheap, zai),
             (AgentModel::MiniMaxM31Flash, ModelCost::Cheap, minimax),
             (AgentModel::Hy4Flash, ModelCost::Cheap, tencent),
+            (AgentModel::Gemini4Neon, ModelCost::Premium, gemini),
+            (AgentModel::Gemini4Carbon, ModelCost::Premium, gemini),
         ]
     );
 }
@@ -436,8 +440,8 @@ async fn harness_models_name_their_providers_and_windows() {
 
     // Assert
     assert_eq!(options[0].provider, "OpenAI-compatible server");
-    // The harness catalog declares the DeepSeek, GLM, MiniMax, and Tencent
-    // windows.
+    // The harness catalog declares the DeepSeek, GLM, MiniMax, Tencent, and
+    // Gemini windows.
     for (index, provider, window) in [
         (29, "DeepSeek", 1_048_576),
         (30, "DeepSeek", 1_048_576),
@@ -445,6 +449,8 @@ async fn harness_models_name_their_providers_and_windows() {
         (32, "Z.ai", 1_000_000),
         (33, "MiniMax", 1_000_000),
         (34, "Tencent TokenHub", 1_048_576),
+        (35, "Google AI Studio", 1_048_576),
+        (36, "Google AI Studio", 1_048_576),
     ] {
         assert_eq!(options[index].provider, provider, "{index}");
         assert_eq!(options[index].context_window, Some(window), "{index}");
@@ -1376,9 +1382,11 @@ async fn harness_models_gate_deepseek_on_its_api_key() {
 }
 
 #[test]
-/// Resolves each picked GLM, `MiniMax`, and Tencent model to its provider and
-/// catalog entry, and round-trips its registration key to the picked id.
-fn glm_minimax_and_tencent_picks_resolve_to_their_provider_and_catalog_entry() {
+/// Resolves each picked GLM, `MiniMax`, Tencent, and Gemini model to its
+/// provider and catalog entry, and round-trips its registration key to the
+/// picked id. Gemini 4 Neon shares its id with Antigravity's model, which
+/// the harness serves only through the Gemini API.
+fn glm_minimax_tencent_and_gemini_picks_resolve_to_their_provider_and_catalog_entry() {
     // Arrange
     let environment = environment(&[]);
     let cases = [
@@ -1390,6 +1398,16 @@ fn glm_minimax_and_tencent_picks_resolve_to_their_provider_and_catalog_entry() {
             MINIMAX_M3_1_FLASH,
         ),
         (AgentModel::Hy4Flash, ModelProvider::Tencent, HY4_FLASH),
+        (
+            AgentModel::Gemini4Neon,
+            ModelProvider::Gemini,
+            GEMINI_4_NEON,
+        ),
+        (
+            AgentModel::Gemini4Carbon,
+            ModelProvider::Gemini,
+            GEMINI_4_CARBON,
+        ),
     ];
 
     for (picked, provider, model) in cases {
@@ -1409,9 +1427,10 @@ fn glm_minimax_and_tencent_picks_resolve_to_their_provider_and_catalog_entry() {
 }
 
 #[tokio::test]
-/// Marks the GLM, `MiniMax`, and Tencent models ready once their provider's
-/// key is stored, and asks for that key otherwise, each provider on its own.
-async fn harness_models_gate_glm_minimax_and_tencent_on_their_api_keys() {
+/// Marks the GLM, `MiniMax`, Tencent, and Gemini models ready once their
+/// provider's key is stored, and asks for that key otherwise, each provider
+/// on its own.
+async fn harness_models_gate_glm_minimax_tencent_and_gemini_on_their_api_keys() {
     // Arrange
     let base_url = unreachable_base_url();
     let cases = [
@@ -1426,6 +1445,11 @@ async fn harness_models_gate_glm_minimax_and_tencent_on_their_api_keys() {
             vec![AgentModel::MiniMaxM31Flash],
         ),
         ("TOKENHUB_API_KEY", "tencent", vec![AgentModel::Hy4Flash]),
+        (
+            "GEMINI_API_KEY",
+            "gemini",
+            vec![AgentModel::Gemini4Neon, AgentModel::Gemini4Carbon],
+        ),
     ];
     let statuses_of = |options: Vec<HarnessModelOption>, models: &[AgentModel]| {
         options

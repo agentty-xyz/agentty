@@ -8,9 +8,9 @@ use serde_json::json;
 use crate::agent::model_profile::declared;
 
 /// Harness models whose profiles the harness catalog declares itself: the
-/// Kimi, Muse, Qwen flash, `DeepSeek`, GLM, `MiniMax`, Tencent, ChatGPT-plan,
-/// and Claude models.
-const CATALOG_PROFILED: [AgentModel; 26] = [
+/// Kimi, Muse, Qwen flash, `DeepSeek`, GLM, `MiniMax`, Tencent, Gemini,
+/// ChatGPT-plan, and Claude models.
+const CATALOG_PROFILED: [AgentModel; 28] = [
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
     AgentModel::KimiK3,
@@ -23,6 +23,8 @@ const CATALOG_PROFILED: [AgentModel; 26] = [
     AgentModel::Glm53Flash,
     AgentModel::MiniMaxM31Flash,
     AgentModel::Hy4Flash,
+    AgentModel::Gemini4Neon,
+    AgentModel::Gemini4Carbon,
     AgentModel::ChatGptGpt62Sol,
     AgentModel::ChatGptGpt62Astra,
     AgentModel::ChatGptGpt61Sol,
@@ -93,9 +95,9 @@ fn declared_profiles_preserve_proactive_compaction_budgets() {
 fn harness_models_weigh_requests_with_measured_estimators() {
     // Arrange
     // The harness profiles the shared Codex models and the Kimi, Muse, Qwen
-    // flash, DeepSeek, GLM, MiniMax, Tencent, ChatGPT-plan, and Claude models
-    // from its provider catalog, and served OpenAI-compatible models from the
-    // server or environment.
+    // flash, DeepSeek, GLM, MiniMax, Tencent, Gemini, ChatGPT-plan, and Claude
+    // models from its provider catalog, and served OpenAI-compatible models
+    // from the server or environment.
     let harness_models = AgentKind::Harness
         .models()
         .iter()

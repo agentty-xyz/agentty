@@ -310,6 +310,14 @@ define_model_catalog! {
             description: "Hy4 flash, a fast and cheap Tencent model.",
             fast: false,
         },
+        /// Gemini Carbon model backed by `gemini-4-carbon`, served through
+        /// the Gemini API. The harness shares [`AgentModel::Gemini4Neon`]
+        /// with [`AgentKind::Antigravity`] instead of declaring it again.
+        Gemini4Carbon = 44 => {
+            id: "gemini-4-carbon",
+            description: "Gemini 4 Carbon model served through the Gemini API.",
+            fast: false,
+        },
         /// `gpt-6.2-sol` billed to the user's `ChatGPT` plan.
         ChatGptGpt62Sol = 36 => {
             id: "chatgpt/gpt-6.2-sol",
@@ -406,11 +414,13 @@ const ANTIGRAVITY_MODELS: &[AgentModel] = &[
 /// adding one never changes which configured model a new session starts on. The
 /// standard-priced `claude-sonnet-5-5` leads the Claude models, so an Anthropic
 /// key that leaves it the first ready model starts sessions on it rather than
-/// on a premium one. The `DeepSeek`, Z.ai GLM, `MiniMax`, and Tencent models
-/// come last, in the order their providers were added, so one of their keys
-/// starts new sessions on such a model only when no other model is ready. A
-/// shared model keeps the provider its selection stores, so a Claude or Codex
-/// CLI selection never moves to the harness, nor the reverse.
+/// on a premium one. The `DeepSeek`, Z.ai GLM, `MiniMax`, Tencent, and Gemini
+/// models come last, in the order their providers were added, so one of their
+/// keys starts new sessions on such a model only when no other model is ready.
+/// The cheaper Gemini 4 Neon, which the harness shares with
+/// [`AgentKind::Antigravity`], leads Gemini 4 Carbon. A shared model keeps
+/// the provider its selection stores, so a Claude, Codex, or Antigravity CLI
+/// selection never moves to the harness, nor the reverse.
 const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
@@ -446,6 +456,8 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::Glm53Flash,
     AgentModel::MiniMaxM31Flash,
     AgentModel::Hy4Flash,
+    AgentModel::Gemini4Neon,
+    AgentModel::Gemini4Carbon,
 ];
 
 /// Id prefix of every [`AgentModel::OpenAiCompatible`] model.
@@ -695,8 +707,9 @@ impl AgentModel {
 ///
 /// Existing databases did not persist `agent`, so rows with a missing or
 /// invalid agent value fall back to a compatibility provider inferred from
-/// the persisted model string. Raw `gemini-*` rows belong to Antigravity,
-/// the only provider serving those models.
+/// the persisted model string. Such rows predate the harness, so a current
+/// id belongs to its owning provider, as `gemini-4-neon` does to
+/// Antigravity, and retired `gemini-*` ids belong to Antigravity.
 pub fn parse_persisted_session_agent_model(
     agent_value: Option<&str>,
     model_value: &str,
@@ -902,9 +915,9 @@ impl AgentKind {
     /// Returns this provider's models in their catalog display order.
     ///
     /// Antigravity also serves Claude Opus and Sonnet, and the harness serves
-    /// the Codex models available through `OpenAI`'s Responses API and the
-    /// Claude models available through the Anthropic Messages API, beside
-    /// their own.
+    /// the Codex models available through `OpenAI`'s Responses API, the
+    /// Claude models available through the Anthropic Messages API, and
+    /// Antigravity's Gemini 4 Neon through the Gemini API, beside their own.
     pub fn models(self) -> &'static [AgentModel] {
         match self {
             Self::Antigravity => ANTIGRAVITY_MODELS,

@@ -282,6 +282,55 @@ fn summary_requests_keep_their_model_price_and_window() {
 }
 
 #[test]
+/// Records Gemini requests under the bare ids users pick, the Neon one
+/// shared with Antigravity, priced and windowed from the Gemini catalog.
+fn gemini_requests_keep_their_picked_ids_prices_and_windows() {
+    // Arrange
+    let neon = "gemini/gemini-4-neon";
+    let carbon = "gemini/gemini-4-carbon";
+    let mut meter = meter(neon);
+
+    // Act
+    meter.observe(&request(
+        &json!(carbon),
+        &request_cost(carbon, 2_000),
+        2_000,
+        0,
+    ));
+    meter.observe(&request(&Value::Null, &request_cost(neon, 1_000), 1_000, 0));
+    let usage = meter.finish();
+
+    // Assert
+    let gemini_window = ModelProvider::Gemini
+        .model_spec("gemini-4-neon")
+        .and_then(|spec| spec.context_window());
+    assert_eq!(gemini_window, Some(1_048_576));
+    for (model_usage, id) in usage
+        .models
+        .iter()
+        .zip(["gemini-4-carbon", "gemini-4-neon"])
+    {
+        assert_eq!(model_usage.model, id);
+        assert_eq!(
+            model_usage
+                .context
+                .and_then(|context| context.window_tokens),
+            gemini_window,
+            "{id}"
+        );
+        assert_eq!(
+            model_usage
+                .cost
+                .and_then(CostEstimate::charge)
+                .map(|cost| cost.basis),
+            Some(CostBasis::ListPrice),
+            "{id}"
+        );
+    }
+    assert_eq!(usage.models.len(), 2);
+}
+
+#[test]
 fn endpoint_reported_costs_price_openai_compatible_requests() {
     // Arrange
     let reported = json!({"micro_usd": 860, "pricing": "endpoint"});
