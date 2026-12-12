@@ -666,7 +666,8 @@ impl ProviderSpec {
     /// Sets the `max_tokens` an Anthropic Messages request sends when the
     /// request sets no output-token bound, in place of 16,000. The API
     /// requires a bound; requests stream, so a larger one is bounded only by
-    /// the streaming transport's idle timeout, not by wall-clock time. Other
+    /// the streaming transport's idle and progress timeouts, not by
+    /// wall-clock time. Other
     /// protocols send no bound then, so validation rejects this setting for
     /// them.
     #[must_use]

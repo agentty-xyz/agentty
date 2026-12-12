@@ -145,9 +145,10 @@ limit resets, and `ModelError::retry_after` returns that reset uncapped.
 Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
 with `stream_options.include_usage`, which every preset keeps;
 `ProviderSpec::with_stream_usage(false)` turns it off for a server that rejects it. A
-stream has no wall-clock limit, so one that keeps making progress is read to its end,
-but it fails as timed out after 5 minutes without model progress: keepalives, such as
-SSE comment lines, Anthropic `ping` events, and empty deltas, do not count. A Chat
+stream has no wall-clock limit, so one that keeps making progress is read to its end. It
+fails as timed out after 5 minutes of silence, or after 30 minutes without model
+progress, when it sends only keepalives, such as SSE comment lines, Anthropic `ping`
+events, and empty deltas; the longer window lets hidden reasoning run. A Chat
 Completions or Anthropic Messages server that ignores `stream` and answers with one JSON
 body is read as before. `Router::execute_streamed` reports each `ResponseDelta` (text,
 reasoning, or a call's arguments by its position) to a `DeltaObserver` as it arrives.

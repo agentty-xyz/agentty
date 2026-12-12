@@ -13,13 +13,16 @@ use crate::http::{
     HttpClientError, HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError,
 };
 
-/// Longest time a stream may go without model progress, matching Codex
-/// CLI's default stream idle timeout. Progress is an event that carries
-/// content or lifecycle data; keepalives, such as comment lines and `ping`
-/// events, do not count. It is the only bound on a streamed response: long
-/// reasoning at the highest efforts can run for any number of minutes, so a
-/// response that keeps making progress is never cut off by wall-clock time.
+/// Longest silence tolerated on an open stream, matching Codex CLI's default
+/// stream idle timeout.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+/// Longest time a stream may go without model progress: an event other than
+/// a keepalive, such as a comment line, a `ping` event, or an empty delta.
+/// Hidden reasoning may send only keepalives for many minutes, so this is
+/// far longer than [`STREAM_IDLE_TIMEOUT`]. With it, those two are the only
+/// bounds on a streamed response: one that keeps making progress is never
+/// cut off by wall-clock time.
+const STREAM_PROGRESS_TIMEOUT: Duration = Duration::from_mins(30);
 
 /// One fragment of a response's content, reported to a [`DeltaObserver`]
 /// as it streams.
@@ -64,9 +67,9 @@ pub trait DeltaObserver: Send + Sync {
     /// Reports `delta`; the stream is not read further until this call
     /// returns, and cancelling the request while it runs stops the call.
     ///
-    /// The stream's idle timeout restarts only once this call returns, but
-    /// the connection may fail as idle once reading resumes after a pause
-    /// longer than that timeout, so return promptly.
+    /// The stream's progress timeout restarts only once this call returns,
+    /// but the connection may fail as idle once reading resumes after a
+    /// pause longer than the stream's idle timeout, so return promptly.
     async fn delta(&self, delta: ResponseDelta);
 }
 
@@ -74,7 +77,9 @@ pub trait DeltaObserver: Send + Sync {
 /// shared by every router, so hosts that build a router per model do not
 /// build an HTTP client per router.
 static DEFAULT_TRANSPORT: LazyLock<Result<Arc<HttpTransport>, HttpClientError>> =
-    LazyLock::new(|| HttpTransport::streaming(STREAM_IDLE_TIMEOUT).map(Arc::new));
+    LazyLock::new(|| {
+        HttpTransport::streaming(STREAM_IDLE_TIMEOUT, STREAM_PROGRESS_TIMEOUT).map(Arc::new)
+    });
 
 /// Returns the shared production transport for streamed requests.
 ///
@@ -195,8 +200,8 @@ impl SseDecoder {
 #[error("the response stream closed before the response completed")]
 pub(crate) struct StreamClosed;
 
-/// The stream stayed open but made no progress for its idle timeout, so
-/// reading it timed out; like a timed-out read, it is not sent again.
+/// The stream stayed open but made no progress for its progress timeout,
+/// so reading it timed out; like a timed-out read, it is not sent again.
 #[derive(Debug, thiserror::Error)]
 #[error("the response stream timed out after {0:?} without progress")]
 pub(crate) struct StreamStalled(pub(crate) Duration);
@@ -205,26 +210,25 @@ pub(crate) struct StreamStalled(pub(crate) Duration);
 /// the reader reports more progress, so a stream that only sends
 /// keepalives fails as [`StreamStalled`]; see
 /// [`HttpTransport::progress_watch`].
+///
+/// It times out on Tokio's timer, never on the retry clock a test may make
+/// instant, since an instant deadline would stall every stream.
 pub(crate) struct ProgressWatch {
-    /// The idle timeout and the pending deadline, when the transport has one.
+    /// The progress timeout and the pending deadline, when the transport
+    /// has one.
     deadline: Option<(Duration, Pin<Box<tokio::time::Sleep>>)>,
     /// Progress reported so far.
     progress: u64,
-    sleep: fn(Duration) -> tokio::time::Sleep,
 }
 
 impl ProgressWatch {
-    /// Creates a watch whose deadline `idle_timeout` after now, when given,
-    /// `sleep` waits out.
-    pub(crate) fn new(
-        idle_timeout: Option<Duration>,
-        sleep: fn(Duration) -> tokio::time::Sleep,
-    ) -> Self {
+    /// Creates a watch whose deadline is `progress_timeout` after now, when
+    /// given.
+    pub(crate) fn new(progress_timeout: Option<Duration>) -> Self {
         Self {
-            deadline: idle_timeout
-                .map(|idle_timeout| (idle_timeout, Box::pin(sleep(idle_timeout)))),
+            deadline: progress_timeout
+                .map(|timeout| (timeout, Box::pin(tokio::time::sleep(timeout)))),
             progress: 0,
-            sleep,
         }
     }
 
@@ -238,11 +242,11 @@ impl ProgressWatch {
         response: &mut ProviderResponse,
     ) -> Result<Option<impl Deref<Target = [u8]> + use<>>, TransportError> {
         let next = match &mut self.deadline {
-            Some((idle_timeout, deadline)) => tokio::select! {
+            Some((timeout, deadline)) => tokio::select! {
                 biased;
                 next = response.chunk() => next,
                 () = deadline => {
-                    return Err(TransportError::transport(StreamStalled(*idle_timeout)));
+                    return Err(TransportError::transport(StreamStalled(*timeout)));
                 }
             },
             None => response.chunk().await,
@@ -258,8 +262,8 @@ impl ProgressWatch {
             return;
         }
         self.progress = progress;
-        if let Some((idle_timeout, deadline)) = &mut self.deadline {
-            *deadline = Box::pin((self.sleep)(*idle_timeout));
+        if let Some((timeout, deadline)) = &mut self.deadline {
+            *deadline = Box::pin(tokio::time::sleep(*timeout));
         }
     }
 }

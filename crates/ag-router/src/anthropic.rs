@@ -100,17 +100,6 @@ const ERROR_STATUSES: [(&str, u16); 10] = [
 const REPLAYED_BLOCK_TYPES: [&str; 4] = ["redacted_thinking", "text", "thinking", "tool_use"];
 /// Signed reasoning block types, replayed verbatim.
 const THINKING_BLOCK_TYPES: [&str; 2] = ["redacted_thinking", "thinking"];
-/// Stream events that make progress whatever they carry; a
-/// `content_block_delta` does only when its fragment is not empty, and a
-/// `ping` never does.
-const LIFECYCLE_EVENTS: [&str; 6] = [
-    "content_block_start",
-    "content_block_stop",
-    "error",
-    "message_delta",
-    "message_start",
-    "message_stop",
-];
 /// Header listing the beta features a request opts into.
 const BETA_HEADER: &str = "anthropic-beta";
 /// Beta that lets a request set `thinking.block_binding`.
@@ -970,8 +959,8 @@ struct MessageStream {
     output_chars: u64,
     /// Read a call to [`OUTPUT_TOOL_NAME`] as the answer.
     output_tool: bool,
-    /// Events read so far that made progress: every known event but an
-    /// empty delta, so not `ping`.
+    /// Events read so far that made progress: every event but a `ping` or
+    /// a `content_block_delta` whose fragment is empty.
     progress: u64,
     /// Watches the answer text, or the input of a call read as the answer,
     /// for a degenerate loop.
@@ -1051,9 +1040,6 @@ impl MessageStream {
             _ => return Ok(()),
         };
         let fragment = fragment.unwrap_or_default();
-        if !fragment.is_empty() {
-            self.progress += 1;
-        }
         if delta.kind != "signature_delta" {
             self.output_chars += stream::output_chars(&fragment);
         }
@@ -1120,11 +1106,17 @@ impl EventReader for MessageStream {
     }
 
     /// Reads one event, returning whether it is `message_stop`. Unknown
-    /// events, such as `ping`, are skipped and make no progress.
+    /// events, such as `ping`, are skipped; every event but a `ping` or an
+    /// empty delta makes progress, so does an event this reader skips.
     fn dispatch(&mut self, data: &str) -> Result<bool, TransportError> {
         let event =
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
-        if LIFECYCLE_EVENTS.contains(&event.kind.as_str()) {
+        let keepalive = match event.kind.as_str() {
+            "ping" => true,
+            "content_block_delta" => event.delta.as_ref().is_some_and(EventDelta::is_empty),
+            _ => false,
+        };
+        if !keepalive {
             self.progress += 1;
         }
         match event.kind.as_str() {
@@ -1277,6 +1269,22 @@ struct EventDelta {
     text: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     thinking: Option<String>,
+}
+
+impl EventDelta {
+    /// Returns whether this is a delta of a known kind whose fragment is
+    /// empty or missing; a delta of an unknown kind is never empty.
+    fn is_empty(&self) -> bool {
+        let fragment = match self.kind.as_str() {
+            "input_json_delta" => &self.partial_json,
+            "signature_delta" => &self.signature,
+            "text_delta" => &self.text,
+            "thinking_delta" => &self.thinking,
+            _ => return false,
+        };
+
+        fragment.as_deref().is_none_or(str::is_empty)
+    }
 }
 
 /// The failure an `error` event reports.

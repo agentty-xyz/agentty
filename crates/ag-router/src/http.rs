@@ -202,9 +202,14 @@ pub(crate) struct HttpTransport {
 enum RequestBound {
     /// The whole request, body included, of an unstreamed response.
     Whole(Duration),
-    /// Only the absence of progress, for a streamed response: see
-    /// [`HttpTransport::streaming`].
-    Progress(Duration),
+    /// Only silence and the absence of progress, for a streamed response:
+    /// see [`HttpTransport::streaming`].
+    Progress {
+        /// Longest silence on the connection.
+        idle: Duration,
+        /// Longest time without model progress.
+        progress: Duration,
+    },
 }
 
 impl HttpTransport {
@@ -224,16 +229,22 @@ impl HttpTransport {
     /// however long it runs. A request fails when no response arrives within
     /// `idle_timeout` of sending, or when the body stays silent for
     /// `idle_timeout` between chunks; a stream reader watching it through
-    /// [`Self::progress_watch`] also fails it once `idle_timeout` passes
-    /// without an event that carries content or lifecycle data, so
-    /// keepalives do not hold a stalled stream open.
+    /// [`Self::progress_watch`] also fails it once `progress_timeout` passes
+    /// without model progress, so keepalives alone do not hold a stalled
+    /// stream open forever.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
-    pub(crate) fn streaming(idle_timeout: Duration) -> Result<Self, HttpClientError> {
+    pub(crate) fn streaming(
+        idle_timeout: Duration,
+        progress_timeout: Duration,
+    ) -> Result<Self, HttpClientError> {
         Self::build(
-            reqwest::Client::builder().read_timeout(idle_timeout),
-            RequestBound::Progress(idle_timeout),
+            reqwest::Client::builder(),
+            RequestBound::Progress {
+                idle: idle_timeout,
+                progress: progress_timeout,
+            },
         )
     }
 
@@ -252,12 +263,16 @@ impl HttpTransport {
     }
 
     /// Creates a transport whose requests `bound` bounds and whose client
-    /// `builder` builds.
+    /// `builder` builds, reading each response under the idle timeout of a
+    /// streaming bound.
     fn build(
-        builder: reqwest::ClientBuilder,
+        mut builder: reqwest::ClientBuilder,
         bound: RequestBound,
     ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
+        if let RequestBound::Progress { idle, .. } = bound {
+            builder = builder.read_timeout(idle);
+        }
 
         Ok(Self {
             client: Self::client(builder)?,
@@ -268,16 +283,15 @@ impl HttpTransport {
     }
 
     /// Returns the watch a stream reader reads its chunks through, which
-    /// fails the stream once it makes no progress for the idle timeout of a
-    /// streaming transport, timed on this transport's clock; under a
-    /// whole-request bound it never fires.
+    /// fails the stream once it makes no progress for the progress timeout
+    /// of a streaming transport; under a whole-request bound it never fires.
     pub(crate) fn progress_watch(&self) -> ProgressWatch {
-        let idle_timeout = match self.bound {
-            RequestBound::Progress(idle_timeout) => Some(idle_timeout),
+        let progress_timeout = match self.bound {
+            RequestBound::Progress { progress, .. } => Some(progress),
             RequestBound::Whole(_) => None,
         };
 
-        ProgressWatch::new(idle_timeout, self.clock.sleep)
+        ProgressWatch::new(progress_timeout)
     }
 
     /// Builds a client that follows no redirect, so authentication and

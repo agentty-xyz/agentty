@@ -866,6 +866,50 @@ fn reasoning_enabled(reasoning_effort: model::ReasoningEffort) -> bool {
     reasoning_effort != model::ReasoningEffort::Low
 }
 
+/// Returns whether the stream chunk `chunk` only keeps its stream open: it
+/// reports no usage or failure, and each of its choices, if any, carries an
+/// empty delta, or one with only a role, and nothing else but its index.
+/// Any other field, such as reasoning under a name this reader does not
+/// know, makes the chunk progress.
+fn is_keepalive_chunk(chunk: &Value) -> bool {
+    let choices_keep_alive = match chunk.get("choices") {
+        Some(Value::Array(choices)) => choices.iter().all(|choice| {
+            let Value::Object(fields) = choice else {
+                return is_blank(choice);
+            };
+            fields.iter().all(|(name, value)| match name.as_str() {
+                "index" => true,
+                "delta" => match value {
+                    Value::Object(delta) => delta
+                        .iter()
+                        .all(|(name, value)| name == "role" || is_blank(value)),
+                    other => is_blank(other),
+                },
+                _ => is_blank(value),
+            })
+        }),
+        Some(other) => is_blank(other),
+        None => true,
+    };
+
+    choices_keep_alive
+        && ["error", "usage"]
+            .iter()
+            .all(|name| chunk.get(name).is_none_or(is_blank))
+}
+
+/// Returns whether `value` carries nothing: `null`, or an empty string,
+/// array, or object.
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 /// Returns the reasoning one delta or message reports: its
 /// `reasoning_content`, or without text there the `reasoning` some gateways
 /// send instead, so a response carrying the same text in both fields is read
@@ -976,9 +1020,8 @@ struct ChunkStream {
     observed: bool,
     /// Characters of content, reasoning, and call arguments read so far.
     output_chars: u64,
-    /// Chunks read so far that made progress: ones carrying text, part of
-    /// a call, a finish reason, usage, or a failure, rather than only an
-    /// empty delta.
+    /// Chunks read so far that made progress: every chunk but a keepalive,
+    /// as [`is_keepalive_chunk`] decides.
     progress: u64,
     /// Whether a call to [`OUTPUT_TOOL_NAME`] is the answer, so its
     /// arguments are answer text.
@@ -1181,17 +1224,19 @@ impl EventReader for ChunkStream {
         if data == "[DONE]" {
             return Ok(true);
         }
-        let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
+        let value = serde_json::from_str::<Value>(data).map_err(TransportError::InvalidResponse)?;
+        if !is_keepalive_chunk(&value) {
+            self.progress += 1;
+        }
+        let chunk = serde_json::from_value::<ChatCompletionChunk>(value)
             .map_err(TransportError::InvalidResponse)?;
         if let Some(error) = chunk.error.and_then(ChunkError::reported) {
-            self.progress += 1;
             self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
         self.model = self.model.take().or(chunk.model);
         self.system_fingerprint = self.system_fingerprint.take().or(chunk.system_fingerprint);
         if chunk.usage.is_some() {
-            self.progress += 1;
             self.usage = chunk.usage;
         }
         let first = chunk
@@ -1208,11 +1253,9 @@ impl EventReader for ChunkStream {
             self.usage = choice.usage;
         }
         if let Some(error) = choice.error.and_then(ChunkError::reported) {
-            self.progress += 1;
             self.failure.get_or_insert(error);
         }
         if choice.finish_reason.is_some() {
-            self.progress += 1;
             self.finish_reason = choice.finish_reason;
         }
         if choice.native_finish_reason.is_some() {
@@ -1222,7 +1265,6 @@ impl EventReader for ChunkStream {
             return Ok(false);
         };
         if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
-            self.progress += 1;
             self.grow(text.len())?;
             self.output_chars += stream::output_chars(&text);
             if self.repetition.push(&text) {
@@ -1234,7 +1276,6 @@ impl EventReader for ChunkStream {
         if let Some(text) = reported_reasoning(delta.reasoning_content, delta.reasoning)
             .filter(|text| !text.is_empty())
         {
-            self.progress += 1;
             self.grow(text.len())?;
             self.output_chars += stream::output_chars(&text);
             self.reasoning_content
@@ -1243,7 +1284,6 @@ impl EventReader for ChunkStream {
             self.report(ResponseDelta::Reasoning(text));
         }
         for call in delta.tool_calls.into_iter().flatten() {
-            self.progress += 1;
             self.read_call(call)?;
         }
 

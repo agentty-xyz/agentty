@@ -316,13 +316,15 @@ fn reasoning_view_reads_summaries_of_exactly_the_replayed_items() {
     assert_eq!(reasoning_view("plain"), ReasoningView::Text("plain"));
 }
 
-/// Idle timeout of the streams the progress tests read.
-const IDLE_TIMEOUT: Duration = Duration::from_millis(300);
+/// Progress timeout of the streams the progress tests read.
+const PROGRESS_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// Returns a backend reading streams through a transport that fails one
-/// after [`IDLE_TIMEOUT`] without progress.
+/// after [`PROGRESS_TIMEOUT`] without progress, and only after far longer
+/// silence.
 fn streaming_backend(spec: &ProviderSpec) -> ResponsesBackend<'_> {
-    let http = HttpTransport::streaming(IDLE_TIMEOUT).expect("HTTP client builds");
+    let http = HttpTransport::streaming(PROGRESS_TIMEOUT * 20, PROGRESS_TIMEOUT)
+        .expect("HTTP client builds");
 
     ResponsesBackend::new(
         spec,
@@ -335,42 +337,57 @@ fn streaming_backend(spec: &ProviderSpec) -> ResponsesBackend<'_> {
 }
 
 #[tokio::test]
-async fn a_stream_of_only_comments_fails_once_its_idle_timeout_passes_without_progress() {
-    // Arrange
+async fn a_stream_of_only_keepalives_fails_once_its_progress_timeout_passes() {
     let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
-    let backend = streaming_backend(&spec);
-    // Comments arrive well within the idle timeout, for twice its length.
-    let frames = vec![": ping\n\n".to_string(); 12];
-    let (mut response, server) = stream_events(&backend.http, frames, IDLE_TIMEOUT / 6).await;
+    let keepalives = [
+        ": ping\n\n".to_string(),
+        format!("data: {}\n\n", json!({"type": "keepalive"})),
+        format!("data: {}\n\n", json!({"type": "ping"})),
+        format!(
+            "data: {}\n\n",
+            json!({"type": "response.output_text.delta", "delta": ""})
+        ),
+    ];
+    for keepalive in keepalives {
+        // Arrange
+        let backend = streaming_backend(&spec);
+        // Keepalives arrive well within the timeout, for twice its length.
+        let frames = vec![keepalive.clone(); 12];
+        let (mut response, server) =
+            stream_events(&backend.http, frames, PROGRESS_TIMEOUT / 6).await;
 
-    // Act
-    let result = backend
-        .read(
-            &mut response,
-            &mut EventStream::default(),
-            &mut RetryCount::default(),
-        )
-        .await;
-    drop(response);
-    server.await.expect("stream server should finish");
+        // Act
+        let result = backend
+            .read(
+                &mut response,
+                &mut EventStream::default(),
+                &mut RetryCount::default(),
+            )
+            .await;
+        drop(response);
+        server.await.expect("stream server should finish");
 
-    // Assert
-    let error = result.err().expect("a stream of only comments must fail");
-    assert!(is_stalled(&error), "expected a stall, got {error}");
+        // Assert
+        let error = result.err().expect("a stream of only keepalives must fail");
+        assert!(
+            is_stalled(&error),
+            "{keepalive:?}: expected a stall, got {error}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn a_stream_whose_deltas_keep_coming_within_its_idle_timeout_is_read_to_its_end() {
+async fn a_stream_whose_deltas_keep_coming_within_its_progress_timeout_is_read_to_its_end() {
     // Arrange
     let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
     let backend = streaming_backend(&spec);
     let delta = json!({"type": "response.output_text.delta", "delta": "a"});
     let completed = json!({"type": "response.completed", "response": {"status": "completed"}});
-    // Deltas arrive within the idle timeout, for twice its length.
+    // Deltas arrive within the progress timeout, for twice its length.
     let frames = std::iter::repeat_n(format!("data: {delta}\n\n"), 6)
         .chain([format!("data: {completed}\n\n")])
         .collect();
-    let (mut response, server) = stream_events(&backend.http, frames, IDLE_TIMEOUT / 3).await;
+    let (mut response, server) = stream_events(&backend.http, frames, PROGRESS_TIMEOUT / 3).await;
 
     // Act
     let result = backend

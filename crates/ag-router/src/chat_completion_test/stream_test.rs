@@ -12,22 +12,26 @@ use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
 
 #[tokio::test]
-async fn a_stream_of_only_empty_deltas_fails_once_its_idle_timeout_passes_without_progress() {
+async fn a_stream_of_only_empty_deltas_fails_once_its_progress_timeout_passes() {
     // Arrange
-    let idle_timeout = Duration::from_millis(300);
+    let progress_timeout = Duration::from_millis(300);
     let spec = ProviderSpec::new("custom", WireProtocol::ChatCompletions, "http://localhost");
+    let http = HttpTransport::streaming(progress_timeout * 20, progress_timeout)
+        .expect("HTTP client builds");
     let backend = ChatCompletionBackend::new(
         &spec,
         "model".to_string(),
         reqwest::header::HeaderMap::new(),
-        Arc::new(HttpTransport::streaming(idle_timeout).expect("HTTP client builds")),
+        Arc::new(http),
         None,
         None,
     );
-    let empty = json!({"choices": [{"index": 0, "delta": {"content": ""}}]});
-    // Empty deltas arrive well within the idle timeout, for twice its length.
+    let empty = json!({"id": "c1", "choices": [{"index": 0, "finish_reason": null,
+        "delta": {"role": "assistant", "content": ""}}]});
+    // Empty deltas arrive well within the progress timeout, for twice its
+    // length.
     let frames = vec![format!("data: {empty}\n\n"); 12];
-    let (mut response, server) = stream_events(&backend.http, frames, idle_timeout / 6).await;
+    let (mut response, server) = stream_events(&backend.http, frames, progress_timeout / 6).await;
 
     // Act
     let result = backend
@@ -43,6 +47,63 @@ async fn a_stream_of_only_empty_deltas_fails_once_its_idle_timeout_passes_withou
     // Assert
     let error = result.expect_err("a stream of only empty deltas must fail");
     assert!(is_stalled(&error), "expected a stall, got {error}");
+}
+
+#[test]
+fn every_chunk_but_one_of_only_empty_or_role_only_choices_makes_progress() {
+    // Arrange
+    let cases = [
+        (json!({"id": "c1"}), false),
+        (json!({"choices": [], "usage": null}), false),
+        (json!({"choices": null}), false),
+        (json!({"choices": [null]}), false),
+        (
+            json!({"choices": [{"index": 0, "delta": null, "logprobs": null}]}),
+            false,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": null}}]}),
+            false,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"content": "a"}}]}),
+            true,
+        ),
+        (
+            json!({"choices": [{"index": 0, "finish_reason": "stop"}]}),
+            true,
+        ),
+        (json!({"choices": [], "usage": {"prompt_tokens": 1}}), true),
+        (json!({"error": {"message": "overloaded"}}), true),
+        // Reasoning under a field or in a shape this reader does not know
+        // still makes progress.
+        (
+            json!({"choices": [{"index": 0, "delta": {"reasoning_details": [{"text": "a"}]}}]}),
+            true,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"reasoning": {"text": "a"}}}]}),
+            true,
+        ),
+        (json!({"choices": [{"index": 0, "delta": "a"}]}), true),
+        (
+            json!({"choices": [{"index": 0, "seq": 1, "flag": true}]}),
+            true,
+        ),
+        (json!({"choices": [7]}), true),
+        (json!({"choices": "a"}), true),
+    ];
+
+    for (chunk, progresses) in cases {
+        let mut chunks = ChunkStream::new(false);
+
+        // Act
+        // A chunk of a shape the reader cannot decode still counts.
+        let _ = chunks.push(format!("data: {chunk}\n\n").as_bytes());
+
+        // Assert
+        assert_eq!(chunks.progress > 0, progresses, "{chunk}");
+    }
 }
 
 #[test]

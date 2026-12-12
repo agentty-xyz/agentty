@@ -553,7 +553,8 @@ fn is_timeout(error: &TransportError) -> bool {
 async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time() {
     // Arrange
     let idle_timeout = STREAM_CHUNK_GAP * 4;
-    let streaming = HttpTransport::streaming(idle_timeout).expect("HTTP client builds");
+    let streaming =
+        HttpTransport::streaming(idle_timeout, idle_timeout).expect("HTTP client builds");
     let bounded = HttpTransport::with_builder(
         reqwest::Client::builder().read_timeout(idle_timeout),
         idle_timeout,
@@ -573,7 +574,13 @@ async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time(
     bounded_server.await.expect("bounded server should finish");
 
     // Assert
-    assert_eq!(streaming.bound, RequestBound::Progress(idle_timeout));
+    assert_eq!(
+        streaming.bound,
+        RequestBound::Progress {
+            idle: idle_timeout,
+            progress: idle_timeout
+        }
+    );
     assert_eq!(
         streamed.expect("a body that keeps streaming must be read to its end"),
         vec![0; STREAM_CHUNKS]
@@ -585,7 +592,9 @@ async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time(
 #[tokio::test]
 async fn a_streamed_response_silent_past_its_idle_timeout_fails_as_timed_out() {
     // Arrange
-    let streaming = HttpTransport::streaming(STREAM_CHUNK_GAP).expect("HTTP client builds");
+    // Silence alone fails it, long before the progress timeout.
+    let streaming = HttpTransport::streaming(STREAM_CHUNK_GAP, Duration::from_mins(30))
+        .expect("HTTP client builds");
     let (address, server) = serve_streamed_body(1, STREAM_CHUNK_GAP * 5);
 
     // Act
