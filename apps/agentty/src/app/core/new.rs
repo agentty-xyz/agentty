@@ -58,7 +58,8 @@ impl App {
     /// and the history of Harness sessions, which run in process, under
     /// [`AGENTTY_HARNESS_DIR`](super::AGENTTY_HARNESS_DIR). The saved
     /// `Max Subagents` setting caps provider-native subagents for every worker
-    /// this launch composes.
+    /// this launch composes. Every model request of its Harness session
+    /// turns and utility runs draws from `harness_cost_cap`, when given.
     ///
     /// # Errors
     /// Returns an error if startup project metadata cannot be persisted,
@@ -70,6 +71,7 @@ impl App {
         working_dir: PathBuf,
         git_branch: Option<String>,
         repositories: impl Into<AppRepositories>,
+        harness_cost_cap: Option<ag_worker::HarnessCostCap>,
     ) -> Result<Self, AppError> {
         let repositories = repositories.into();
         let clients = AppClients::new(&agentty_root)
@@ -77,7 +79,8 @@ impl App {
             .with_trusted_cargo_cache(&agentty_root)
             .with_max_concurrent_subagents(
                 load_max_concurrent_subagents_setting(&repositories).await,
-            );
+            )
+            .with_harness_cost_cap(harness_cost_cap);
         let current_version_display_text = current_version_display_text(
             std::env::var_os(E2E_PIN_DISPLAY_VERSION_ENV_VAR).as_deref(),
             env!("CARGO_PKG_VERSION"),

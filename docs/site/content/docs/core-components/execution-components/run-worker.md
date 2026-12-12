@@ -110,3 +110,9 @@ edit, Bash, web, and plan-mode tools and inherits configured MCP servers. Subage
 limits are supported for Codex and Claude, and tool and MCP overrides only for Claude.
 Explicit unsupported controls fail before model execution; the native harness accepts
 none.
+
+A cost cap is no policy control: `RuntimeConfig::with_harness_cost_cap` hands the native
+harness one `HarnessCostCap`, a harness `SharedBudget` that every in-process session
+turn and utility run of the workers composed from that configuration reserves from
+before each model request. The host keeps a clone to read the spend;
+`agentty run --max-cost-usd` sets it.

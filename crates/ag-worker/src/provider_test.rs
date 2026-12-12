@@ -1,7 +1,7 @@
 //! Runtime configuration, provider discovery, and native harness unit tests.
 
 use std::env;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::process::Command;
 
 use ag_contracts::{
@@ -12,8 +12,8 @@ use ag_contracts::{
 use ag_session::{AgentAvailabilityProbe, AgentCliInfo, AgentKind, AgentModel, HarnessModelStatus};
 
 use crate::{
-    RealAgentAvailabilityProbe, RuntimeConfig, cleanup_session_worktree_artifacts, setup_backend,
-    supports_turn_steering, uses_persistent_session,
+    HarnessCostCap, RealAgentAvailabilityProbe, RuntimeConfig, cleanup_session_worktree_artifacts,
+    setup_backend, supports_turn_steering, uses_persistent_session,
 };
 
 #[tokio::test]
@@ -238,7 +238,8 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
     let data_root = tempfile::tempdir().expect("data root");
     let config = RuntimeConfig::default()
         .with_native_harness(data_root.path().to_path_buf())
-        .with_trusted_cargo_cache(data_root.path().join("cache"));
+        .with_trusted_cargo_cache(data_root.path().join("cache"))
+        .with_harness_cost_cap(HarnessCostCap::new(NonZeroU64::MIN));
     let (events, _events_rx) = tokio::sync::mpsc::unbounded_channel();
     let turn = TurnRequest {
         base_commit: None,

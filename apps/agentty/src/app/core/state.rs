@@ -9,7 +9,7 @@ use ag_forge::{RealReviewRequestClient, ReviewRequestClient};
 use ag_git::{GitClient, GitError, RealGitClient};
 use ag_session::AgentAvailabilityProbe;
 use ag_telemetry::Span;
-use ag_worker::{RealAgentAvailabilityProbe, RuntimeConfig};
+use ag_worker::{HarnessCostCap, RealAgentAvailabilityProbe, RuntimeConfig};
 use app::branch_publish::{
     BranchPublishTaskContext, BranchPublishTaskFailure, BranchPublishTaskSession,
     run_branch_publish_action,
@@ -255,6 +255,21 @@ impl AppClients {
         self.runtime_config = self
             .runtime_config
             .with_max_concurrent_subagents(limit.limit());
+        self.session_run_factory =
+            Arc::new(RealSessionRunFactory::new(self.runtime_config.clone()));
+
+        self
+    }
+
+    /// Draws every model request of the Harness session turns and utility
+    /// runs this bundle composes from `cap`; `None` leaves them uncapped.
+    /// Call it after [`Self::with_harness_data_root`].
+    #[must_use]
+    pub(crate) fn with_harness_cost_cap(mut self, cap: Option<HarnessCostCap>) -> Self {
+        let Some(cap) = cap else {
+            return self;
+        };
+        self.runtime_config = self.runtime_config.with_harness_cost_cap(cap);
         self.session_run_factory =
             Arc::new(RealSessionRunFactory::new(self.runtime_config.clone()));
 

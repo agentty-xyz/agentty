@@ -2,6 +2,7 @@
 //! extraction of headless runs.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -15,15 +16,15 @@ use ag_session::{
     Session, SessionError as ApiSessionError, SessionFocusedReview, SessionId, SessionMessage,
     SessionMessageKind, SessionSettings, SessionStatus,
 };
-use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW};
+use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW, HarnessCostCap};
 use serde_json::json;
 
 use super::{
     CostSummary, DiscardedResponseSummary, FocusedReviewSummary, HeadlessOutcome, HeadlessRun,
     QuestionPolicy, RequestSummary, RequestTokens, STALL_CONFIRMATION, Stall, StallGuard,
     TokenSummary, TurnSummary, VisibleProgress, WatchedOperation, agent_selection,
-    automatic_answers, is_settled, missing_session, report_activity, turn_failure, workflow_error,
-    write_message,
+    automatic_answers, is_settled, missing_session, parse_max_cost_usd, report_activity,
+    turn_failure, workflow_error, write_message,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection};
 use crate::infra::db::{
@@ -92,6 +93,27 @@ fn outcomes_follow_the_last_turn_and_classify_cut_off_failures() {
             HeadlessOutcome::Incomplete,
         ),
         (
+            vec![turn(
+                TranscriptTurnStatus::Failed,
+                Some("budget_exhausted:tokens"),
+            )],
+            HeadlessOutcome::Incomplete,
+        ),
+        (
+            vec![turn(
+                TranscriptTurnStatus::Failed,
+                Some("budget_exhausted:cost"),
+            )],
+            HeadlessOutcome::CostCap,
+        ),
+        (
+            vec![
+                turn(TranscriptTurnStatus::Failed, Some("budget_exhausted:cost")),
+                turn(TranscriptTurnStatus::Completed, None),
+            ],
+            HeadlessOutcome::Review,
+        ),
+        (
             vec![turn(TranscriptTurnStatus::Failed, Some("auth"))],
             HeadlessOutcome::Failed,
         ),
@@ -113,11 +135,110 @@ fn outcomes_follow_the_last_turn_and_classify_cut_off_failures() {
             HeadlessOutcome::Review,
             HeadlessOutcome::Failed,
             HeadlessOutcome::Incomplete,
-            HeadlessOutcome::Question
+            HeadlessOutcome::Question,
+            HeadlessOutcome::CostCap
         ]
         .map(HeadlessOutcome::exit_code),
-        [0, 3, 4, 5]
+        [0, 3, 4, 5, 6]
     );
+}
+
+#[test]
+fn a_cost_cap_reads_dollar_amounts_with_up_to_six_decimal_places_above_zero() {
+    // Arrange
+    let valid = [
+        ("5", 5_000_000),
+        ("0.25", 250_000),
+        ("1.000001", 1_000_001),
+        ("0.000001", 1),
+        ("18446744073709.551615", u64::MAX),
+        (".5", 500_000),
+        ("5.", 5_000_000),
+    ];
+    let invalid = [
+        "",
+        ".",
+        "0",
+        "0.000000",
+        "0.0000001",
+        "-1",
+        "+1",
+        "$5",
+        "1e3",
+        "1,5",
+        " 1",
+        "1.2.3",
+        "five",
+        "18446744073709.551616",
+        "99999999999999999999",
+    ];
+
+    for (value, micro_usd) in valid {
+        // Act
+        let cap = parse_max_cost_usd(value);
+
+        // Assert
+        assert_eq!(cap.map(|cap| cap.max_micro_usd()), Ok(micro_usd), "{value}");
+    }
+    for value in invalid {
+        // Act
+        let error = parse_max_cost_usd(value).expect_err(value);
+
+        // Assert
+        assert!(
+            error.contains("above 0 with at most 6 decimal places"),
+            "{error}"
+        );
+        assert!(error.ends_with(&format!("got `{value}`")), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_stopped_at_its_cost_cap_says_so_and_summarizes_the_cap() {
+    // Arrange
+    let (mut app, _directory, _pool) = new_git_test_app_with_pool().await;
+    let session_id = SessionId::from(app.create_session().await.expect("session"));
+    let cap = HarnessCostCap::new(NonZeroU64::new(1_200_000).expect("cap"));
+    let run = HeadlessRun {
+        agent: AgentKind::Harness,
+        cost_cap: Some(cap),
+        printed_position: -1,
+        progress: None,
+        service: app.session_service(),
+        session_id,
+        settled_turns: 0,
+        stall_guard: StallGuard::default(),
+    };
+    let session = run.load(&mut app).await.expect("session");
+    let mut output = Vec::new();
+
+    // Act
+    run.write_cost_cap(HeadlessOutcome::CostCap, &mut output);
+    run.write_cost_cap(HeadlessOutcome::Incomplete, &mut output);
+    let report = run
+        .report(
+            &mut app,
+            HeadlessOutcome::CostCap,
+            Some("budget_exhausted:cost".to_string()),
+            session,
+            Duration::from_secs(1),
+            "muse-spark-1.3".to_string(),
+        )
+        .await
+        .expect("summary");
+
+    // Assert
+    assert_eq!(
+        String::from_utf8(output).expect("output"),
+        "[Cost Cap] Stopped at the cost cap of $1.20: the harness model requests cost $0.00 so \
+         far.\n"
+    );
+    assert_eq!(report.outcome, HeadlessOutcome::CostCap);
+    assert_eq!(report.exit_code, 6);
+    assert_eq!(report.cost.cap_micro_usd, Some(1_200_000));
+    let summary = serde_json::to_value(&report).expect("summary");
+    assert_eq!(summary["outcome"], "cost_cap");
+    assert_eq!(summary["cost"]["cap_micro_usd"], 1_200_000);
 }
 
 #[test]
@@ -634,6 +755,7 @@ async fn a_run_stops_waiting_for_a_stalled_operation_and_still_summarizes_its_se
     let now = app.services.clock().now_instant();
     let mut run = HeadlessRun {
         agent: AgentKind::Claude,
+        cost_cap: None,
         printed_position: -1,
         progress: None,
         service: app.session_service(),
@@ -1298,6 +1420,7 @@ fn usage_sums_tokens_and_charges_and_drops_details_some_row_lacks() {
         cost,
         CostSummary {
             api_equivalent_micro_usd: Some(250_000),
+            cap_micro_usd: None,
             charge_micro_usd: Some(1_500_000),
             incomplete: false,
             unreported_requests: 0,
@@ -1362,6 +1485,7 @@ fn a_cost_is_incomplete_only_once_usage_went_unreported() {
         with_cut_off,
         CostSummary {
             api_equivalent_micro_usd: None,
+            cap_micro_usd: None,
             charge_micro_usd: Some(5526),
             incomplete: true,
             unreported_requests: 1,
@@ -1377,6 +1501,7 @@ fn a_cost_is_incomplete_only_once_usage_went_unreported() {
         with_resent,
         CostSummary {
             api_equivalent_micro_usd: None,
+            cap_micro_usd: None,
             charge_micro_usd: requests[0].cost_micro_usd,
             incomplete: true,
             unreported_requests: 0,

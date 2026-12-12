@@ -454,7 +454,7 @@ async fn session_run_options(
         options = options.extend_tools(handlers)?;
     }
 
-    Ok((options, escape_approvals))
+    Ok((options.with_cost_cap(config.cost_cap()), escape_approvals))
 }
 
 /// Validates `req`'s [`TurnRequest::base_commit`] as the commit the turn's
