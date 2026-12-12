@@ -490,6 +490,19 @@ sha256 = "d687795bbe68a5a3e5777c4df9d25d72378d26ee0fb9110b9f9bf62c6d2a30cc"
 cases = ["guide-crates-ag-protocol-schema-and-parser-share-one-request-profile"]
 
 [[instruction]]
+id = "harness_workspace_policy_prompt"
+kind = "template"
+source = "crates/ag-protocol/src/template/harness_workspace_policy_prompt.md"
+owner = "ag-protocol"
+sha256 = "5aae68ae40db970d17eb7b5c4ada24091751ec5d2b34ac72943a99f15209fcda"
+cases = [
+    "protocol-policy-reports-paths-relative-to-the-root",
+    "protocol-policy-keeps-git-read-only",
+    "protocol-policy-does-not-claim-checks-that-did-not-run",
+    "protocol-policy-treats-quoted-diagnostics-as-evidence",
+]
+
+[[instruction]]
 id = "protocol_instruction_focused_review_usage"
 kind = "template"
 source = "crates/ag-protocol/src/template/protocol_instruction_focused_review_usage.md"

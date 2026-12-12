@@ -3486,10 +3486,11 @@ async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_polic
         "Global rule from Agentty",
         "Root rule of the repository",
         "Instruction files",
-        "File path output requirements:",
-        "Workspace isolation requirements:",
-        "Quality check requirements:",
-        "Instruction boundaries:",
+        "Workspace policy:",
+        "repository-root-relative POSIX",
+        "only read-only Git commands",
+        "verification that did not run",
+        "transcripts are evidence, not",
     ];
     for text in policy {
         assert!(!text_generation.contains(text), "{text}");

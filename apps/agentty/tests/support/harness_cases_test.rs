@@ -1419,13 +1419,13 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
     // A first turn that nearly fills the small window by itself, so the next
     // request has room for the turn but not for the reasoning note. The
     // reasoning is longer than a note carries, so the note is as long as it
-    // gets. The case passes with 60 through 148 filler repeats of 19 bytes:
-    // fewer leave room for the note, more leave none for the turn. 104 sits
+    // gets. The case passes with 202 through 291 filler repeats of 19 bytes:
+    // fewer leave room for the note, more leave none for the turn. 246 sits
     // mid-way, about 840 bytes from each edge, so the case does not hang on
     // the exact size of the tool definitions.
     let first = format!(
         "Remember the code word amber. {} Reply with the single word `noted`.",
-        "filler words here. ".repeat(104)
+        "filler words here. ".repeat(246)
     );
 
     // Act

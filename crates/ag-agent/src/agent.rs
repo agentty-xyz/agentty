@@ -41,7 +41,9 @@ pub(crate) use instruction::{InstructionDeliveryMode, plan_instruction_delivery}
 pub use native::{
     NativeHarnessConfig, TrustedCargoCache, dispatch_sandbox_helper, flush_exchange_recordings,
 };
-pub(crate) use prompt::{PromptPreparationRequest, prepare_prompt_text, session_turn_prompt};
+pub(crate) use prompt::{
+    PromptPreparationRequest, WorkspacePolicy, prepare_prompt_text, session_turn_prompt,
+};
 pub(crate) use provider::{
     build_command_stdin_payload, cli_turn_steering, is_app_server_thought_chunk,
     parse_execution_output, parse_stream_payload, parse_turn_response,
