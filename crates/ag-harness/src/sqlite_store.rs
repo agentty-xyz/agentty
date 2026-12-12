@@ -1664,8 +1664,9 @@ struct StoredAssistantReasoningOwned {
 /// replay so. Malformed arguments are stored as a JSON string holding the
 /// model's raw text, so replay keeps them verbatim.
 ///
-/// Assistant text and the provider's signature are optional and omitted when
-/// absent, so payloads stored before they existed decode unchanged.
+/// Assistant text, the provider's signature, and its reasoning state are
+/// optional and omitted when absent, so payloads stored before they existed
+/// decode unchanged.
 #[derive(Deserialize, Serialize)]
 struct StoredToolCall {
     arguments: Value,
@@ -1675,7 +1676,21 @@ struct StoredToolCall {
     name: String,
     reasoning_content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning_details: Option<StoredReasoningDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     thought_signature: Option<StoredThoughtSignature>,
+}
+
+/// The reasoning state a provider returned on the assistant message of a
+/// stored tool call, kept as the JSON it sent, with the provider
+/// specification identifier, model, and server origin that it is replayed to
+/// (see [`ag_router::ReasoningDetails`]).
+#[derive(Deserialize, Serialize)]
+struct StoredReasoningDetails {
+    model: String,
+    origin: String,
+    provider: String,
+    value: Value,
 }
 
 /// The signature a provider returned with a stored tool call, with the
@@ -1714,6 +1729,14 @@ impl StoredToolCall {
             id: call.id().to_string(),
             name: call.name().to_string(),
             reasoning_content: call.reasoning_content().map(str::to_string),
+            reasoning_details: call
+                .reasoning_details()
+                .map(|details| StoredReasoningDetails {
+                    model: details.model().to_string(),
+                    origin: details.origin().to_string(),
+                    provider: details.provider().to_string(),
+                    value: details.value().clone(),
+                }),
             thought_signature: call
                 .thought_signature()
                 .map(|signature| StoredThoughtSignature {
@@ -1735,10 +1758,19 @@ impl StoredToolCall {
                 signature.value,
             )
         });
+        let details = self.reasoning_details.take().map(|details| {
+            ag_router::ReasoningDetails::new(
+                details.provider,
+                details.model,
+                details.origin,
+                details.value,
+            )
+        });
 
         self.into_call_without_text()?
             .with_assistant_text(assistant_text)
             .and_then(|call| call.with_thought_signature(signature))
+            .and_then(|call| call.with_reasoning_details(details))
             .map_err(|error| SessionError::InvalidData {
                 reason: error.to_string(),
             })

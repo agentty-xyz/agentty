@@ -3502,8 +3502,9 @@ fn reduce_calls(
 
 /// Rebuilds a tool call with its provider reasoning replaced by
 /// [`CLEARED_REASONING`], keeping its identifier, arguments, assistant
-/// text, and signature; a call without reasoning instead clears the
-/// projected reasoning note leading its assistant text.
+/// text, signature, and reasoning state, which the provider requires back
+/// unchanged; a call without reasoning instead clears the projected
+/// reasoning note leading its assistant text.
 fn cleared_reasoning_call(call: &ToolCall) -> Option<ToolCall> {
     let Some(reasoning) = call.reasoning_content() else {
         let text = session_model::cleared_note_text(call.assistant_text()?, false)?;
@@ -3522,12 +3523,13 @@ fn cleared_reasoning_call(call: &ToolCall) -> Option<ToolCall> {
     )
     .and_then(|cleared| cleared.with_assistant_text(call.assistant_text().map(str::to_string)))
     .and_then(|cleared| cleared.with_thought_signature(call.thought_signature().cloned()))
+    .and_then(|cleared| cleared.with_reasoning_details(call.reasoning_details().cloned()))
     .ok()
 }
 
 /// Rebuilds a `write` call with its patch replaced by a note on the outcome
 /// its result recorded, keeping its identifier, path, argument order,
-/// reasoning, assistant text, and signature.
+/// reasoning, assistant text, signature, and reasoning state.
 fn shrunk_write_call(
     call: &ToolCall,
     write_outcomes: &HashMap<String, String>,
@@ -3555,6 +3557,7 @@ fn shrunk_write_call(
     )
     .and_then(|shrunk| shrunk.with_assistant_text(call.assistant_text().map(str::to_string)))
     .and_then(|shrunk| shrunk.with_thought_signature(call.thought_signature().cloned()))
+    .and_then(|shrunk| shrunk.with_reasoning_details(call.reasoning_details().cloned()))
     .ok()
 }
 

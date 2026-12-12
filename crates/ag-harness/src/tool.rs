@@ -489,6 +489,11 @@ pub struct ToolCall {
     assistant_text: Option<String>,
     id: String,
     reasoning_content: Option<String>,
+    /// The reasoning state the provider returned on the assistant message
+    /// carrying this call, replayed on that message to that provider, model,
+    /// and server only (see [`ag_router::ReasoningDetails`]).
+    /// Boxed, as most calls carry none.
+    reasoning_details: Option<Box<ag_router::ReasoningDetails>>,
     /// The kinds of repair decoding made to a built-in tool's arguments;
     /// none for arguments kept verbatim for a host tool, which are
     /// repaired when its handler runs.
@@ -561,6 +566,7 @@ impl ToolCall {
                     assistant_text: None,
                     id,
                     reasoning_content,
+                    reasoning_details: None,
                     repairs: Vec::new(),
                     sent: None,
                     thought_signature: None,
@@ -602,6 +608,7 @@ impl ToolCall {
             assistant_text: None,
             id,
             reasoning_content,
+            reasoning_details: None,
             repairs,
             sent,
             thought_signature: None,
@@ -677,6 +684,42 @@ impl ToolCall {
     /// Returns the signature the provider returned with this call, if any.
     pub(crate) fn thought_signature(&self) -> Option<&ag_router::ThoughtSignature> {
         self.thought_signature.as_deref()
+    }
+
+    /// Attaches the reasoning state the provider returned on the assistant
+    /// message carrying this call, which belongs to a response's first call
+    /// like its reasoning. It is stored with the call and replayed on that
+    /// message, and the router sends it only to the provider, model, and
+    /// server that returned it. A value that is not a nonempty JSON array is
+    /// not kept.
+    ///
+    /// # Errors
+    /// Returns [`crate::ModelError`] for reasoning state whose JSON text is
+    /// oversized.
+    pub(crate) fn with_reasoning_details(
+        mut self,
+        details: Option<ag_router::ReasoningDetails>,
+    ) -> Result<Self, model::ModelError> {
+        if let Some(details) = &details {
+            schema_contract::ensure_content_size(&details.value().to_string())
+                .map_err(model::ModelError::from_validation)?;
+        }
+        self.reasoning_details = details
+            .filter(|details| {
+                details
+                    .value()
+                    .as_array()
+                    .is_some_and(|array| !array.is_empty())
+            })
+            .map(Box::new);
+
+        Ok(self)
+    }
+
+    /// Returns the reasoning state the provider returned on the assistant
+    /// message carrying this call, if any.
+    pub(crate) fn reasoning_details(&self) -> Option<&ag_router::ReasoningDetails> {
+        self.reasoning_details.as_deref()
     }
 
     /// Returns the typed arguments for this native tool call.
@@ -867,9 +910,10 @@ impl ToolCall {
         self.assistant_text.as_deref()
     }
 
-    /// Returns this call with its identifier, arguments, and signature,
-    /// replayed with `reasoning_content` and `assistant_text` instead of its
-    /// own, as a request to a model of another reasoning family replays it.
+    /// Returns this call with its identifier, arguments, signature, and
+    /// reasoning state, replayed with `reasoning_content` and
+    /// `assistant_text` instead of its own, as a request to a model of
+    /// another reasoning family replays it.
     pub(crate) fn replayed_as(
         &self,
         reasoning_content: Option<String>,
@@ -880,6 +924,7 @@ impl ToolCall {
             assistant_text,
             id: self.id.clone(),
             reasoning_content,
+            reasoning_details: self.reasoning_details.clone(),
             repairs: self.repairs.clone(),
             sent: self.sent.clone(),
             thought_signature: self.thought_signature.clone(),
@@ -902,6 +947,7 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("reasoning_details", &self.reasoning_details)
             .field("repairs", &self.repairs)
             .field("sent", &self.sent.as_ref().map(|_| "[REDACTED]"))
             .field("thought_signature", &self.thought_signature)

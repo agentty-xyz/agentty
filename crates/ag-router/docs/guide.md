@@ -81,16 +81,23 @@ request matching all three, so another server or model sharing an identifier, as
 servers and gateways share `openai-compatible`, never receives it; Responses, Anthropic
 Messages, and any other provider never do either. Gemini signs only the first call of a
 step; when that call is a forced-tool answer dropped so the step's other calls run
-first, its signature moves to the first kept call. An optional
-`GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse, Kimi, and
-Tencent, which reuse a cached prefix for requests sharing a key; `DeepSeek`, Qwen, and
-Z.ai requests leave it off. A request that asks for another schema than the conversation
-it continues sets `GenerationOptions::prefix_schema` to the conversation's schema:
-`DeepSeek`, Kimi, Qwen, Z.ai, and Tencent keep stating that one in their leading schema
-instruction, so the request keeps the cached prefix
-(`Router::keeps_prefix_across_schemas`), and the caller states the requested schema
-after the conversation; Muse receives the requested schema natively. Provider selection
-is explicit; routing does not retry a request on another provider.
+first, its signature moves to the first kept call. The `reasoning_details` array that
+OpenRouter returns on a reasoning model's assistant message, and expects back unchanged
+and in order, is kept on the step's first call (`ToolCall::reasoning_details`) as the
+JSON it sent, bound the same way (`ReasoningDetails`), and replayed on that step's
+assistant message under the same rule. Streamed entries are joined as OpenRouter's own
+SDK joins them: consecutive `reasoning.text` deltas until one carries a signature, and
+consecutive `reasoning.summary` deltas, merge into one entry; every other entry, such as
+`reasoning.encrypted`, stays whole. An optional `GenerationOptions::prompt_cache_key` is
+sent as `prompt_cache_key` to Muse, Kimi, and Tencent, which reuse a cached prefix for
+requests sharing a key; `DeepSeek`, Qwen, and Z.ai requests leave it off. A request that
+asks for another schema than the conversation it continues sets
+`GenerationOptions::prefix_schema` to the conversation's schema: `DeepSeek`, Kimi, Qwen,
+Z.ai, and Tencent keep stating that one in their leading schema instruction, so the
+request keeps the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller
+states the requested schema after the conversation; Muse receives the requested schema
+natively. Provider selection is explicit; routing does not retry a request on another
+provider.
 
 ## Retries
 

@@ -49,6 +49,17 @@ fn fit_owned(
     fit.fit(&ByteEstimator, budget, request, None).map(sent)
 }
 
+/// Returns the reasoning state a gateway returned on a step, which fitting
+/// keeps unchanged.
+fn reasoning_details() -> ag_router::ReasoningDetails {
+    ag_router::ReasoningDetails::new(
+        "openrouter",
+        "google/gemini-3-flash",
+        "0a1b2c",
+        json!([{"type": "reasoning.encrypted", "data": "enc"}]),
+    )
+}
+
 fn call_of(message: &ModelMessage) -> &ToolCall {
     match message {
         ModelMessage::AssistantToolCall(call) => call,
@@ -246,7 +257,8 @@ fn fit_clears_older_reasoning_once_results_cannot_shrink() {
     let batch = vec![
         reasoned_read_call("r1", Some(&reasoning))
             .with_assistant_text(Some("name.txt names Ada".to_string()))
-            .expect("bounded text"),
+            .and_then(|call| call.with_reasoning_details(Some(reasoning_details())))
+            .expect("bounded text and reasoning state"),
         reasoned_read_call("r2", None),
     ];
     request.record_tool_calls(batch.clone());
@@ -277,6 +289,7 @@ fn fit_clears_older_reasoning_once_results_cannot_shrink() {
     };
     assert_eq!(calls[0].reasoning_content(), Some(CLEARED_REASONING));
     assert_eq!(calls[0].assistant_text(), Some("name.txt names Ada"));
+    assert_eq!(calls[0].reasoning_details(), Some(&reasoning_details()));
     assert_eq!(
         calls[0].arguments_json().ok(),
         batch[0].arguments_json().ok()
@@ -304,6 +317,7 @@ fn fit_shrinks_older_write_patches_to_their_recorded_outcome() {
             (index == 0).then(|| "r".repeat(1000)),
         )
         .and_then(|call| call.with_assistant_text(Some(format!("writing step {index}"))))
+        .and_then(|call| call.with_reasoning_details(Some(reasoning_details())))
         .expect("write call");
         request.record_tool_call(call.clone());
         request.record_tool_result(&call, outcome.clone());
@@ -346,6 +360,12 @@ fn fit_shrinks_older_write_patches_to_their_recorded_outcome() {
         call_of(&fitted.messages()[1]).assistant_text(),
         Some("writing step 0")
     );
+    for index in [1, 3, 5] {
+        assert_eq!(
+            call_of(&fitted.messages()[index]).reasoning_details(),
+            Some(&reasoning_details())
+        );
+    }
     assert_eq!(fitted.messages()[7], request.messages()[7]);
 }
 

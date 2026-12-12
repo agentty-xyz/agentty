@@ -3,7 +3,9 @@
 use serde_json::json;
 
 use crate::model::ModelError;
-use crate::tool::{ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name};
+use crate::tool::{
+    ReasoningDetails, ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name,
+};
 
 #[test]
 fn generic_tool_definition_exposes_wire_fields() {
@@ -199,5 +201,57 @@ fn keeps_a_bounded_thought_signature_for_its_origin_only() {
         call().thought_signature_for("gemini", "gemini-3-flash", origin),
         None
     );
+    assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
+}
+
+#[test]
+fn keeps_bounded_reasoning_details_for_their_origin_only() {
+    // Arrange
+    let call = || ToolCall::from_json("id".to_string(), "lookup", "{}", None).expect("valid call");
+    let origin = "0a1b2c";
+    let details = |value: serde_json::Value| {
+        ReasoningDetails::new("openrouter", "google/gemini-3-flash", origin, value)
+    };
+    let value = json!([{"type": "reasoning.encrypted", "data": "enc-secret"}]);
+    let oversized = json!(["x".repeat(crate::schema::RESPONSE_CONTENT_LIMIT_BYTES)]);
+
+    // Act
+    let detailed = call()
+        .with_reasoning_details(Some(details(value.clone())))
+        .expect("bounded details");
+    let empty = call()
+        .with_reasoning_details(Some(details(json!([]))))
+        .expect("empty details");
+    let object = call()
+        .with_reasoning_details(Some(details(json!({"type": "reasoning.text"}))))
+        .expect("details that are not an array");
+    let error = call().with_reasoning_details(Some(details(oversized)));
+
+    // Assert
+    let kept = detailed.reasoning_details().expect("details kept");
+    assert_eq!(kept.provider(), "openrouter");
+    assert_eq!(kept.model(), "google/gemini-3-flash");
+    assert_eq!(kept.origin(), origin);
+    assert_eq!(kept.value(), &value);
+    assert_eq!(
+        detailed.reasoning_details_for("openrouter", "google/gemini-3-flash", origin),
+        Some(&value)
+    );
+    assert_eq!(
+        detailed.reasoning_details_for("other", "google/gemini-3-flash", origin),
+        None
+    );
+    assert_eq!(
+        detailed.reasoning_details_for("openrouter", "google/gemini-3-pro", origin),
+        None
+    );
+    assert_eq!(
+        detailed.reasoning_details_for("openrouter", "google/gemini-3-flash", "3d4e5f"),
+        None
+    );
+    assert!(!format!("{detailed:?}").contains("enc-secret"));
+    assert!(format!("{detailed:?}").contains("google/gemini-3-flash"));
+    assert_eq!(empty.reasoning_details(), None);
+    assert_eq!(object.reasoning_details(), None);
     assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
 }
