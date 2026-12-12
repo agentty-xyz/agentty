@@ -116,6 +116,87 @@ async fn oversized_selected_criteria_fail_before_provider_submission() {
 }
 
 #[tokio::test]
+async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
+    // Arrange
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&prompts);
+    let mut client = ag_worker::MockRunClient::new();
+    client.expect_submit().returning(move |request| {
+        request
+            .provider_call_budget
+            .as_ref()
+            .expect("budget")
+            .consume()?;
+        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt);
+        observed.lock().expect("prompts").push(request.prompt);
+        let decisions = (0..count.unwrap_or_default())
+            .map(|candidate_index| {
+                serde_json::json!({
+                    "candidate_index": candidate_index,
+                    "suggestion_index": 0,
+                    "reason": "Fixture source supports this finding"
+                })
+            })
+            .collect::<Vec<_>>();
+        let answer = serde_json::json!({
+            "project_impact": [],
+            "suggestions": [{"details": "Candidate finding", "severity": "medium"}],
+            "candidate_decisions": decisions,
+        });
+
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(answer.to_string()),
+            usage: ag_contracts::TurnUsage::default(),
+        })
+    });
+
+    // Act
+    review_assist_text(
+        Path::new("project"),
+        (
+            AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+            ReasoningLevel::Medium,
+            crate::domain::agent::SpeedMode::Normal,
+        ),
+        "diff --git a/src/x.rs b/src/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
+        Some("Accepted decision"),
+        ReviewRules::default(),
+        client,
+        |_| {},
+    )
+    .await
+    .expect("complete review");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts");
+    assert_eq!(prompts.len(), 3, "discovery, cross-file, and reduce");
+    let (discovery, cross_file, reduction) = (&prompts[0], &prompts[1], &prompts[2]);
+    let instruction = cross_file
+        .strip_prefix(discovery.as_str())
+        .expect("the cross-file pass repeats the discovery prompt");
+    assert_eq!(
+        instruction,
+        format!("\n\n{}", crate::app::review_prompt::CROSS_FILE_INSTRUCTION)
+    );
+    let (history_prefix, _) = discovery
+        .split_once("Unified diff:")
+        .expect("discovery diff section");
+    assert!(history_prefix.contains("Accepted decision"));
+    assert!(reduction.starts_with(history_prefix));
+    assert_eq!(
+        crate::app::review_prompt::reduction_candidate_count(reduction),
+        Some(1)
+    );
+    assert!(
+        reduction
+            .rsplit_once("\n\nReduce review: 1 candidates.\n")
+            .expect("reduce trailer")
+            .0
+            .contains("Candidate finding")
+    );
+}
+
+#[tokio::test]
 async fn final_passes_keep_original_criteria_when_summaries_retain_only_some_paths() {
     // Arrange
     let rules = project_review_rules(serde_json::json!({"rules":[
@@ -148,11 +229,15 @@ async fn final_passes_keep_original_criteria_when_summaries_retain_only_some_pat
         let response = if request.request_kind == ag_contracts::AgentRequestKind::UtilityPrompt {
             // A valid summary can retain one header while omitting every other path.
             AgentResponse::plain("diff --git a/src/first.rs b/src/first.rs")
-        } else if request.prompt.starts_with("Cross-file review:") || request.prompt.starts_with("Reduce review:") {
+        } else if let Some(phase) = if request.prompt.ends_with(crate::app::review_prompt::CROSS_FILE_INSTRUCTION) {
+            Some("cross-file")
+        } else {
+            crate::app::review_prompt::reduction_candidate_count(&request.prompt).map(|_| "reduction")
+        } {
             assert!(request.prompt.contains("Check first policy"));
             assert!(request.prompt.contains("Check second policy"));
             assert!(request.prompt.contains("Python:"));
-            captured.lock().expect("phases").push(if request.prompt.starts_with("Cross-file review:") { "cross-file" } else { "reduction" });
+            captured.lock().expect("phases").push(phase);
             let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt).unwrap_or_default();
             AgentResponse::plain(serde_json::json!({
                 "project_impact":[],"suggestions":[],

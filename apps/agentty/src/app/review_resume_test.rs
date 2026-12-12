@@ -36,6 +36,14 @@ fn request() -> OneShotRequest {
     }
 }
 
+/// Builds a reduce prompt for one candidate, with its host trailer last.
+fn reduction_prompt(shared: &str) -> String {
+    format!(
+        "{shared}\n\nReduce review: 1 candidates.\n{}",
+        crate::app::review_prompt::REDUCE_INSTRUCTION
+    )
+}
+
 #[tokio::test]
 async fn resumes_successful_calls_across_clients_and_invalidates_changed_input() {
     // Arrange
@@ -146,7 +154,7 @@ fn only_valid_reviews_and_bounded_summaries_are_cached() {
     let mut request = request();
     // Act / Assert
     assert!(!ReviewResumeClient::cacheable(&request, "invalid"));
-    request.prompt = "Reduce review: 1 candidates.\nVerify source".into();
+    request.prompt = reduction_prompt("Verify source");
     assert!(!ReviewResumeClient::cacheable(
         &request,
         r#"{"project_impact":[],"suggestions":[]}"#
@@ -212,7 +220,7 @@ async fn invalid_disposition_is_not_cached(answer: &'static str) {
     });
     let worker = Arc::new(worker);
     let mut request = request();
-    request.prompt = "Reduce review: 1 candidates.\nVerify source".into();
+    request.prompt = reduction_prompt("Verify source");
 
     // Act / Assert
     for _ in 0..2 {
@@ -263,7 +271,7 @@ async fn previously_cached_omitted_dispositions_are_replaced_with_a_valid_fresh_
     });
     let worker = Arc::new(worker);
     let mut request = request();
-    request.prompt = "Reduce review: 1 candidates.\nVerify source".into();
+    request.prompt = reduction_prompt("Verify source");
     let first = ReviewResumeClient::new(
         worker.clone(),
         &database,
@@ -331,17 +339,19 @@ async fn completed_audit_preserves_discovery_and_group_scoped_rejection_reasons_
     let mut worker = MockRunClient::new();
     worker.expect_submit().times(3).returning(move |request| {
         Ok(OneShotSubmission {
-            response: AgentResponse::plain(if request.prompt.starts_with("Reduce review:") {
-                answer
-            } else {
-                discovery
-            }),
+            response: AgentResponse::plain(
+                if crate::app::review_prompt::reduction_candidate_count(&request.prompt).is_some() {
+                    answer
+                } else {
+                    discovery
+                },
+            ),
             usage: TurnUsage::default(),
         })
     });
     let worker = Arc::new(worker);
     let mut request = request();
-    request.prompt = "Reduce review: 1 candidates.\nCandidate: bypassed input guard".into();
+    request.prompt = reduction_prompt("Candidate: bypassed input guard");
 
     // Act
     let first = ReviewResumeClient::new(
@@ -357,8 +367,7 @@ async fn completed_audit_preserves_discovery_and_group_scoped_rejection_reasons_
     first.submit(self::request()).await.expect("save discovery");
     first.submit(request.clone()).await.expect("save decisions");
     let mut second_group = request.clone();
-    second_group.prompt =
-        "Reduce review: 1 candidates.\nCandidate: missing caller validation".into();
+    second_group.prompt = reduction_prompt("Candidate: missing caller validation");
     first.submit(second_group).await.expect("save other group");
     let request_id = uuid::Uuid::new_v4();
     let retry = ReviewResumeClient::new(worker, &database, "session", 1, "history", request_id)

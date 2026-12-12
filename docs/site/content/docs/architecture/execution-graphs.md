@@ -207,6 +207,17 @@ calls and waits, and cancelling the graph or cleaning up the session cancels run
 calls. Fragment text stays with the host, not the snapshot. Retries start a new graph
 and reuse successful calls through review checkpoints.
 
+Every phase sends the shared review prompt first, with its policy, criteria, history,
+and review content, and puts its own instruction after it. A single-batch cross-file
+pass repeats the discovery prompt byte for byte before its instruction. A multi-batch
+cross-file pass puts its shared cross-file overview in a fenced section after the diff,
+not in the history, so the history it condenses for a provider limit is written back and
+the reduce pass reuses it. The reduce pass sends candidate findings in place of the
+diff, so it shares the prompt up to the diff section. Providers that cache the longest
+matching token prefix can then read that shared part instead of processing it again.
+Anthropic's cache matches only at marked content-block boundaries, and each prompt is
+still one block, so there the later passes still write the whole prompt to the cache.
+
 ## Lifecycle and Explicit Recovery
 
 Startup restores records without dispatching them, because a node whose turn may have
