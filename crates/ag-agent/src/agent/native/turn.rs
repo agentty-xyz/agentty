@@ -189,9 +189,7 @@ pub(crate) async fn run_one_shot(
     .render()?;
     let meter = UsageMeter::new(&selection, &environment, running_model);
     charge_run(request.provider_call_budget.as_ref())?;
-    let run_request = options
-        .with_cost_cap(request.execution_policy.cost_cap.clone())
-        .request(prompt);
+    let run_request = options.with_cost_cap(config.cost_cap()).request(prompt);
     let (stream, handle) = harness.run(run_request).into_parts();
     let cancel = handle.cancel_token();
     let mut outcome = pin!(handle.outcome());

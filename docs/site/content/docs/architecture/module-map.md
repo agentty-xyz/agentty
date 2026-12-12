@@ -56,7 +56,9 @@ helper; see the
 It also re-exports `ag-agent`'s `TrustedCargoCache`: Agentty's `infra/` refreshes a
 project's Cargo cache through it outside the sandbox, `app/` decides when, and, under
 the cache root the host passes to `RuntimeConfig::with_trusted_cargo_cache`, `ag-agent`
-copies from it into each sandboxed session's `CARGO_HOME`.
+copies from it into each sandboxed session's `CARGO_HOME`. Its `HarnessCostCap`, passed
+to `RuntimeConfig::with_harness_cost_cap`, is the one budget every harness session and
+utility run reserves from; the host reads the spend from its own clone.
 
 ## Application Layers (`apps/agentty/src/`)
 

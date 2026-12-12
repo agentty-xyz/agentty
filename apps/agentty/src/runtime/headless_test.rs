@@ -8,15 +8,15 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{
-    AgentError, CostCap, ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope,
-    SpeedMode, TranscriptTurn, TranscriptTurnStatus,
+    AgentError, ReasoningLevel, ResponseStyle, SandboxEscapeRequest, SandboxEscapeScope, SpeedMode,
+    TranscriptTurn, TranscriptTurnStatus,
 };
 use ag_protocol::QuestionItem;
 use ag_session::{
     Session, SessionError as ApiSessionError, SessionFocusedReview, SessionId, SessionMessage,
     SessionMessageKind, SessionSettings, SessionStatus,
 };
-use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW};
+use ag_worker::{HEARTBEAT_INTERVAL, HEARTBEAT_STALL_WINDOW, HarnessCostCap};
 use serde_json::json;
 
 use super::{
@@ -93,6 +93,27 @@ fn outcomes_follow_the_last_turn_and_classify_cut_off_failures() {
             HeadlessOutcome::Incomplete,
         ),
         (
+            vec![turn(
+                TranscriptTurnStatus::Failed,
+                Some("budget_exhausted:tokens"),
+            )],
+            HeadlessOutcome::Incomplete,
+        ),
+        (
+            vec![turn(
+                TranscriptTurnStatus::Failed,
+                Some("budget_exhausted:cost"),
+            )],
+            HeadlessOutcome::CostCap,
+        ),
+        (
+            vec![
+                turn(TranscriptTurnStatus::Failed, Some("budget_exhausted:cost")),
+                turn(TranscriptTurnStatus::Completed, None),
+            ],
+            HeadlessOutcome::Review,
+        ),
+        (
             vec![turn(TranscriptTurnStatus::Failed, Some("auth"))],
             HeadlessOutcome::Failed,
         ),
@@ -131,14 +152,15 @@ fn a_cost_cap_reads_dollar_amounts_with_up_to_six_decimal_places_above_zero() {
         ("1.000001", 1_000_001),
         ("0.000001", 1),
         ("18446744073709.551615", u64::MAX),
+        (".5", 500_000),
+        ("5.", 5_000_000),
     ];
     let invalid = [
         "",
+        ".",
         "0",
         "0.000000",
         "0.0000001",
-        ".5",
-        "5.",
         "-1",
         "+1",
         "$5",
@@ -171,40 +193,12 @@ fn a_cost_cap_reads_dollar_amounts_with_up_to_six_decimal_places_above_zero() {
     }
 }
 
-#[test]
-fn a_refused_request_ends_a_send_at_the_cost_cap_unless_it_failed_otherwise() {
-    // Arrange
-    let refused = CostCap::new(NonZeroU64::MIN);
-    assert!(!refused.admit(2));
-    let unrefused = CostCap::new(NonZeroU64::MIN);
-    let cases = [
-        (HeadlessOutcome::Review, HeadlessOutcome::CostCap),
-        (HeadlessOutcome::Incomplete, HeadlessOutcome::CostCap),
-        (HeadlessOutcome::Failed, HeadlessOutcome::Failed),
-        (HeadlessOutcome::Question, HeadlessOutcome::Question),
-    ];
-
-    for (outcome, expected) in cases {
-        // Act
-        let capped = outcome.capped_by(Some(&refused));
-        let within = outcome.capped_by(Some(&unrefused));
-        let uncapped = outcome.capped_by(None);
-
-        // Assert
-        assert_eq!(capped, expected, "{outcome:?}");
-        assert_eq!(within, outcome);
-        assert_eq!(uncapped, outcome);
-    }
-}
-
 #[tokio::test]
 async fn a_run_stopped_at_its_cost_cap_says_so_and_summarizes_the_cap() {
     // Arrange
     let (mut app, _directory, _pool) = new_git_test_app_with_pool().await;
     let session_id = SessionId::from(app.create_session().await.expect("session"));
-    let cap = CostCap::new(NonZeroU64::new(1_200_000).expect("cap"));
-    cap.charge(1_203_120);
-    assert!(!cap.admit(0));
+    let cap = HarnessCostCap::new(NonZeroU64::new(1_200_000).expect("cap"));
     let run = HeadlessRun {
         agent: AgentKind::Harness,
         cost_cap: Some(cap),
@@ -219,13 +213,13 @@ async fn a_run_stopped_at_its_cost_cap_says_so_and_summarizes_the_cap() {
     let mut output = Vec::new();
 
     // Act
-    let outcome = run.capped(HeadlessOutcome::Incomplete, &mut output);
-    let failed = run.capped(HeadlessOutcome::Failed, &mut output);
+    run.write_cost_cap(HeadlessOutcome::CostCap, &mut output);
+    run.write_cost_cap(HeadlessOutcome::Incomplete, &mut output);
     let report = run
         .report(
             &mut app,
-            outcome,
-            Some("budget_exhausted".to_string()),
+            HeadlessOutcome::CostCap,
+            Some("budget_exhausted:cost".to_string()),
             session,
             Duration::from_secs(1),
             "muse-spark-1.3".to_string(),
@@ -234,11 +228,9 @@ async fn a_run_stopped_at_its_cost_cap_says_so_and_summarizes_the_cap() {
         .expect("summary");
 
     // Assert
-    assert_eq!(outcome, HeadlessOutcome::CostCap);
-    assert_eq!(failed, HeadlessOutcome::Failed);
     assert_eq!(
         String::from_utf8(output).expect("output"),
-        "[Cost Cap] Stopped at the cost cap of $1.20: the harness model requests cost $1.20312 so \
+        "[Cost Cap] Stopped at the cost cap of $1.20: the harness model requests cost $0.00 so \
          far.\n"
     );
     assert_eq!(report.outcome, HeadlessOutcome::CostCap);

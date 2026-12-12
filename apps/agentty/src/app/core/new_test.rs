@@ -6,7 +6,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ag_contracts::CostCap;
 use ag_telemetry::{FutureExt as _, KeyValue, Outcome, Span, TraceContextExt as _};
 use opentelemetry::global;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
@@ -240,7 +239,7 @@ async fn test_new_uses_production_client_bundle() {
             base_path,
             None,
             database,
-            Some(CostCap::new(NonZeroU64::MIN)),
+            Some(ag_worker::HarnessCostCap::new(NonZeroU64::MIN)),
         )
         .await
         .expect("public constructor should build app");

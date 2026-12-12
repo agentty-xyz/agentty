@@ -20,7 +20,7 @@ pub(crate) use ag_contracts::is_input_size_error;
 pub use agent::MockAgentBackend;
 pub use agent::{
     AgentAvailabilityProbe, AgentBackend, AgentBackendError, AgentTransport, BuildCommandRequest,
-    NativeHarnessConfig, RealAgentAvailabilityProbe, RealOneShotClient,
+    HarnessCostCap, NativeHarnessConfig, RealAgentAvailabilityProbe, RealOneShotClient,
     StaticAgentAvailabilityProbe, TrustedCargoCache, cleanup_session_worktree_artifacts,
     create_app_server_client, create_backend, dispatch_sandbox_helper, executable_name,
     flush_exchange_recordings, instruction_bootstrap_key, supports_turn_steering, transport_mode,

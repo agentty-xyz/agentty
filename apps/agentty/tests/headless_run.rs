@@ -1305,10 +1305,15 @@ async fn a_run_that_passes_its_cost_cap_stops_before_its_next_request_and_exits_
     let summary = summary(&json_out)?;
     assert_eq!(summary["outcome"], "cost_cap");
     assert_eq!(summary["exit_code"], 6);
-    assert_eq!(summary["failure"], "budget_exhausted");
+    assert_eq!(summary["failure"], "budget_exhausted:cost");
     assert_eq!(
         summary["turns"],
-        json!([{"failure": "budget_exhausted", "status": "failed"}])
+        json!([{
+            "attempts": null,
+            "failure": "budget_exhausted:cost",
+            "retry_wait_ms": null,
+            "status": "failed"
+        }])
     );
     assert_eq!(summary["cost"]["cap_micro_usd"], 5_000, "{summary}");
     assert_eq!(summary["cost"]["charge_micro_usd"], 10_000, "{summary}");
@@ -1319,6 +1324,55 @@ async fn a_run_that_passes_its_cost_cap_stops_before_its_next_request_and_exits_
         .iter()
         .any(|request| String::from_utf8_lossy(&request.body).contains("call-read\""));
     assert!(!answered, "the request past the cap was sent");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cost_cap_below_one_request_estimate_refuses_the_first_request_and_names_it() -> TestResult
+{
+    // Arrange
+    // Each priced request reserves its model's whole output limit, so a
+    // one-micro-dollar cap refuses the first one before it is sent.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Create notes",
+                "--max-cost-usd",
+                "0.000001",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains(
+            "[Cost Cap] Stopped at the cost cap of $0.000001: the harness model requests cost \
+             $0.00 so far. The next request was estimated at $"
+        ),
+        "{stdout}"
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["outcome"], "cost_cap");
+    assert_eq!(summary["failure"], "budget_exhausted:cost");
+    let sent = server.received_requests().await.unwrap_or_default();
+    assert_eq!(sent.len(), 0, "a request past the cap was sent");
 
     Ok(())
 }

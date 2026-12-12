@@ -28,6 +28,7 @@ pub(crate) use config::{
     HarnessContext, ModelSelection, RunOptions, failure, harness_models, output_schema,
     process_environment, repository, running_model, system_prompt,
 };
+pub use cost_cap::HarnessCostCap;
 pub use exchange_recording::flush_exchange_recordings;
 pub(crate) use exchange_recording::take_notices as take_exchange_recording_notices;
 pub(crate) use mcp_tools::load_mcp_tool_handlers;

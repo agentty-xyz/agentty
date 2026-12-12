@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{env, io};
 
 use ag_contracts::{
-    CommandScope, CostCap, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
+    CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
     SessionCommandRequest, ToolEnvironment, TranscriptTurn,
 };
 use ag_harness::bash::{BashArguments, BashConfig};
@@ -42,7 +42,7 @@ use ag_telemetry::{Context, TraceContextExt as _};
 use async_trait::async_trait;
 
 use super::cargo_cache::TrustedCargoCache;
-use super::cost_cap::CostCapLedger;
+use super::cost_cap::HarnessCostCap;
 use super::sandbox::{
     CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX, command_output, sandbox_state,
 };
@@ -184,6 +184,9 @@ pub struct NativeHarnessConfig {
     /// Directory of the per-project Cargo caches session turns reuse, or
     /// `None` when sessions download their own dependencies.
     cargo_cache_root: Option<PathBuf>,
+    /// Cap every session turn and utility run draws its model requests
+    /// from, or `None` for uncapped runs.
+    cost_cap: Option<HarnessCostCap>,
     data_root: PathBuf,
     environment: EnvironmentSource,
     /// Whether this process already removed the utility temporary
@@ -212,6 +215,7 @@ impl NativeHarnessConfig {
     ) -> Self {
         Self {
             cargo_cache_root: None,
+            cost_cap: None,
             data_root: std::path::absolute(&data_root).unwrap_or(data_root),
             environment: Arc::new(environment),
             swept_utility_directories: Arc::default(),
@@ -227,6 +231,21 @@ impl NativeHarnessConfig {
         self.cargo_cache_root = Some(std::path::absolute(&cache_root).unwrap_or(cache_root));
 
         self
+    }
+
+    /// Makes every session turn and utility run draw its model requests
+    /// from `cost_cap`, whose clones share one account; keep a clone to
+    /// read what the runs spent.
+    #[must_use]
+    pub fn with_cost_cap(mut self, cost_cap: HarnessCostCap) -> Self {
+        self.cost_cap = Some(cost_cap);
+
+        self
+    }
+
+    /// Returns the cap every run draws from, if any.
+    pub(crate) fn cost_cap(&self) -> Option<&HarnessCostCap> {
+        self.cost_cap.as_ref()
     }
 
     /// Runs `request`'s command with Bash in its folder inside the sandbox
@@ -1200,8 +1219,9 @@ impl ModelSelection {
     /// usage, as [`super::usage::UsageMeter`] presents them. A `ChatGPT`
     /// plan model and a locally served one have no prices and stay
     /// unpriced. The entry also carries the catalog's output limit, which
-    /// sizes each request's output bound; Agentty sets no budget ledger, so
-    /// neither the prices nor the limit meter anything.
+    /// sizes each request's output bound. A run with a cost cap, set through
+    /// [`NativeHarnessConfig::with_cost_cap`], uses these prices and this
+    /// output limit to estimate each request before sending it.
     fn register(
         &self,
         model: Arc<dyn Model>,
@@ -1384,7 +1404,7 @@ pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSch
 pub(crate) struct RunOptions {
     bash: Option<BashConfig>,
     /// Cap the run's model requests draw from, if any.
-    cost_cap: Option<CostCap>,
+    cost_cap: Option<HarnessCostCap>,
     output: OutputSchema,
     tools: ToolSet,
 }
@@ -1455,8 +1475,8 @@ impl RunOptions {
 
     /// Draws the run's model requests from `cost_cap`, or from no cap for
     /// `None`.
-    pub(crate) fn with_cost_cap(mut self, cost_cap: Option<CostCap>) -> Self {
-        self.cost_cap = cost_cap;
+    pub(crate) fn with_cost_cap(mut self, cost_cap: Option<&HarnessCostCap>) -> Self {
+        self.cost_cap = cost_cap.cloned();
 
         self
     }
@@ -1468,7 +1488,7 @@ impl RunOptions {
 
     /// Returns a run request for `input` with these options.
     pub(crate) fn request(self, input: String) -> RunRequest {
-        let request = CostCapLedger::apply(
+        let request = HarnessCostCap::apply(
             RunRequest::new(input).output(self.output).tools(self.tools),
             self.cost_cap.as_ref(),
         );

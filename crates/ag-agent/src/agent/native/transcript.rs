@@ -6,7 +6,7 @@ use ag_contracts::{
 };
 use ag_harness::event::{Item, ToolCallStatus};
 use ag_harness::transcript::{TranscriptInput, TurnStatus};
-use ag_harness::{RunOutput, TurnRecord};
+use ag_harness::{ErrorKind, RunOutput, TurnRecord};
 use serde_json::Value;
 
 /// Text that stands in for an input block that is not text, such as an
@@ -23,7 +23,7 @@ pub(super) fn turn(record: TurnRecord) -> TranscriptTurn {
     );
     if let Some(failure) = record.error {
         turn.attempts = failure.attempts;
-        turn.failure = Some(failure.kind.to_string());
+        turn.failure = Some(failure_name(failure.kind));
         turn.retry_wait = failure.retry_wait;
     }
     turn.input = record.input.into_iter().map(input_text).collect();
@@ -37,6 +37,16 @@ pub(super) fn turn(record: TurnRecord) -> TranscriptTurn {
     });
 
     turn
+}
+
+/// Returns the name of a turn's failure `kind`, with the limit a
+/// `budget_exhausted` failure reached after a colon, such as
+/// `budget_exhausted:cost`.
+fn failure_name(kind: ErrorKind) -> String {
+    match kind {
+        ErrorKind::BudgetExhausted(limit) => format!("{kind}:{limit}"),
+        kind => kind.to_string(),
+    }
 }
 
 /// Returns an input block's text, or [`NON_TEXT_INPUT`] for any other

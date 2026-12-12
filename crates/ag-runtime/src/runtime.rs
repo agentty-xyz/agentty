@@ -44,6 +44,18 @@ impl RuntimeFactory {
         self
     }
 
+    /// Makes every in-process [`AgentKind::Harness`] session turn and
+    /// utility run draw its model requests from `cost_cap`; call it after
+    /// [`Self::with_native_harness`], without which it has no effect.
+    #[must_use]
+    pub fn with_harness_cost_cap(mut self, cost_cap: ag_agent::HarnessCostCap) -> Self {
+        self.native_harness = self
+            .native_harness
+            .map(|config| config.with_cost_cap(cost_cap));
+
+        self
+    }
+
     /// Composes a fresh runtime for one worker-owned session.
     pub fn session(&self, kind: AgentKind) -> SessionRuntime {
         SessionRuntime {

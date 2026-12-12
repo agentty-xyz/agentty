@@ -1,11 +1,8 @@
-//! `App` subagent limit, Harness cost cap, and `tmux` launch configuration
-//! setting unit tests.
+//! `App` subagent limit and `tmux` launch configuration setting unit tests.
 
-use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ag_contracts::CostCap;
 use mockall::predicate::eq;
 
 use super::super::AppClients;
@@ -55,38 +52,6 @@ fn max_concurrent_subagents_caps_every_harness_that_enforces_a_limit() {
             .max_concurrent_subagents,
         None
     );
-}
-
-#[test]
-fn harness_cost_cap_applies_only_to_the_harness_and_only_when_given() {
-    // Arrange
-    let cap = CostCap::new(NonZeroU64::MIN);
-    let clients = AppClients::new(Path::new("/agentty-home"));
-
-    // Act
-    let uncapped = clients.with_harness_cost_cap(None);
-    let capped = AppClients::new(Path::new("/agentty-home"))
-        .with_max_concurrent_subagents(SubagentLimit::Eight)
-        .with_harness_cost_cap(Some(cap.clone()));
-
-    // Assert
-    let harness = capped.runtime_config.execution_policy(AgentKind::Harness);
-    assert_eq!(harness.cost_cap, Some(cap));
-    assert_eq!(
-        uncapped
-            .runtime_config
-            .execution_policy(AgentKind::Harness)
-            .cost_cap,
-        None
-    );
-    for kind in [AgentKind::Claude, AgentKind::Codex] {
-        let policy = capped.runtime_config.execution_policy(kind);
-        assert_eq!(policy.cost_cap, None);
-        assert_eq!(
-            policy.max_concurrent_subagents,
-            Some(SubagentLimit::Eight.limit())
-        );
-    }
 }
 
 #[tokio::test]

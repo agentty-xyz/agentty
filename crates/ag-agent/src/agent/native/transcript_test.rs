@@ -86,7 +86,7 @@ fn completed_turn_keeps_its_input_items_and_usage() {
 }
 
 #[test]
-fn stopped_turns_keep_their_status_failure_and_unanswered_calls() {
+fn stopped_turns_keep_their_status_failure_with_its_limit_and_unanswered_calls() {
     // Arrange
     let stopped = |status: &str, error: Value| {
         record(&json!({
@@ -120,12 +120,17 @@ fn stopped_turns_keep_their_status_failure_and_unanswered_calls() {
         json!({"kind": "transport", "attempts": 3, "retry_wait_ms": 1_500}),
     ));
     let interrupted = turn(stopped("interrupted", Value::Null));
+    let exhausted = turn(stopped(
+        "failed",
+        json!({"kind": "budget_exhausted", "limit": "cost"}),
+    ));
 
     // Assert
     assert_eq!(failed.status, TranscriptTurnStatus::Failed);
     assert_eq!(failed.failure.as_deref(), Some("transport"));
     assert_eq!(failed.attempts, Some(3));
     assert_eq!(failed.retry_wait, Some(Duration::from_millis(1_500)));
+    assert_eq!(exhausted.failure.as_deref(), Some("budget_exhausted:cost"));
     assert_eq!(failed.usage, None);
     assert_eq!(
         failed.items,

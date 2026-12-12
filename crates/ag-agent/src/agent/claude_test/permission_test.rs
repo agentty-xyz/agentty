@@ -44,7 +44,6 @@ fn test_claude_auto_edit_mode_uses_write_capable_allowed_tools() {
         &backend,
         BuildCommandRequest {
             execution_policy: &ag_contracts::ExecutionPolicy {
-                cost_cap: None,
                 max_concurrent_subagents: std::num::NonZeroUsize::new(2),
                 mcp: ag_contracts::McpPolicy::Disabled,
                 tools: ag_contracts::ToolPolicy::AutoApprove(

@@ -39,7 +39,8 @@ pub use backend::{AgentBackend, AgentBackendError, AgentTransport, BuildCommandR
 pub use instruction::instruction_bootstrap_key;
 pub(crate) use instruction::{InstructionDeliveryMode, plan_instruction_delivery};
 pub use native::{
-    NativeHarnessConfig, TrustedCargoCache, dispatch_sandbox_helper, flush_exchange_recordings,
+    HarnessCostCap, NativeHarnessConfig, TrustedCargoCache, dispatch_sandbox_helper,
+    flush_exchange_recordings,
 };
 pub(crate) use prompt::{PromptPreparationRequest, prepare_prompt_text, session_turn_prompt};
 pub(crate) use provider::{

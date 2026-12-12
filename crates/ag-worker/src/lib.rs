@@ -16,6 +16,10 @@ mod turn;
 mod usage_telemetry;
 mod utility;
 
+/// Cost cap that in-process harness sessions and utilities draw from: hosts
+/// enable it with [`RuntimeConfig::with_harness_cost_cap`] and keep a clone
+/// to read what was spent.
+pub use ag_runtime::HarnessCostCap;
 /// Per-project Cargo cache that native sandboxed sessions copy from: hosts
 /// refresh it outside the sandbox and enable it with
 /// [`RuntimeConfig::with_trusted_cargo_cache`] under the same root.

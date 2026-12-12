@@ -89,10 +89,10 @@ fails the run.
 
 ## Execution Policy
 
-`ag-worker::RuntimeConfig` owns the subagent, built-in tool, MCP, and cost policy for
-each harness; hosts set it with `with_execution_policy`. Each worker replaces the
-request's `ExecutionPolicy` before runtime dispatch, for session turns, utility runs,
-retries, and repairs alike. Per-turn settings are resolved separately during
+`ag-worker::RuntimeConfig` owns the subagent, built-in tool, and MCP policy for each
+harness; hosts set it with `with_execution_policy`. Each worker replaces the request's
+`ExecutionPolicy` before runtime dispatch, for session turns, utility runs, retries, and
+repairs alike. Per-turn settings are resolved separately during
 [turn preparation](@/docs/architecture/runtime-flow.md#headless-execution-ownership).
 
 - Worker capacity bounds concurrent utility runs; it does not count provider children.
@@ -102,12 +102,15 @@ retries, and repairs alike. Per-turn settings are resolved separately during
   allowlist; read-only permissions remain an independent restriction.
 - `McpPolicy` inherits or disables configured MCP servers. Restricting built-in tools
   alone does not restrict MCP tools.
-- `cost_cap` shares one `CostCap` across every run given the policy: the native harness
-  checks each model request's estimated cost against it before sending the request and
-  charges the request's cost after it. `agentty run --max-cost-usd` sets it.
 
 By default, Codex and Claude request two concurrent children, and Claude preapproves its
 edit, Bash, web, and plan-mode tools and inherits configured MCP servers. Subagent
-limits are supported for Codex and Claude, tool and MCP overrides only for Claude, and a
-cost cap only for the native harness, since agent CLIs report cost when a turn ends.
-Explicit unsupported controls fail before model execution.
+limits are supported for Codex and Claude, and tool and MCP overrides only for Claude.
+Explicit unsupported controls fail before model execution; the native harness accepts
+none.
+
+A cost cap is no policy control: `RuntimeConfig::with_harness_cost_cap` hands the native
+harness one `HarnessCostCap`, a harness `SharedBudget` that every in-process session
+turn and utility run of the workers composed from that configuration reserves from
+before each model request. The host keeps a clone to read the spend;
+`agentty run --max-cost-usd` sets it.

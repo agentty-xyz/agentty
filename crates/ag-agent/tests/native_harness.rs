@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_agent::{
-    NativeHarnessConfig, RealOneShotClient, create_agent_channel, instruction_bootstrap_key,
+    HarnessCostCap, NativeHarnessConfig, RealOneShotClient, create_agent_channel,
+    instruction_bootstrap_key,
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, CostBasis, CostCap, CostEstimate, ExecutionPolicy,
+    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
     OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
     SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
@@ -1197,7 +1198,7 @@ async fn session_provider_budget_is_enforced_by_the_native_harness() {
 }
 
 #[tokio::test]
-async fn session_and_utility_runs_draw_their_model_requests_from_the_policy_cost_cap() {
+async fn session_and_utility_runs_of_one_config_draw_from_its_shared_cost_cap() {
     // Arrange
     let server = MockServer::start().await;
     respond(&server, "Capped question", answer("Answer"), 1).await;
@@ -1210,35 +1211,41 @@ async fn session_and_utility_runs_draw_their_model_requests_from_the_policy_cost
     .await;
     let data_root = tempfile::tempdir().expect("data root");
     let worktree = tempfile::tempdir().expect("worktree");
-    let config = config(data_root.path(), environment(&server));
-    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
-    let client = RealOneShotClient::pooled(None).with_native_harness(config);
-    let roomy = CostCap::new(NonZeroU64::new(1_000_000).expect("one dollar"));
-    let spent = CostCap::new(NonZeroU64::MIN);
-    let capped_turn = |cap: &CostCap| {
-        let mut request = turn_request(worktree.path(), QWEN_MODEL, "Capped question");
-        request.execution_policy.cost_cap = Some(cap.clone());
-
-        request
-    };
+    let roomy = HarnessCostCap::new(NonZeroU64::new(1_000_000).expect("one dollar"));
+    let tiny = HarnessCostCap::new(NonZeroU64::MIN);
+    let roomy_config = config(data_root.path(), environment(&server)).with_cost_cap(roomy.clone());
+    let tiny_config = config(data_root.path(), environment(&server)).with_cost_cap(tiny.clone());
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&roomy_config));
+    let client = RealOneShotClient::pooled(None).with_native_harness(roomy_config);
+    let refusing_channel = create_agent_channel(AgentKind::Harness, None, Some(&tiny_config));
     let mut utility = utility_request(worktree.path(), None);
     utility.model = QWEN_MODEL.to_string();
-    utility.execution_policy.cost_cap = Some(spent.clone());
+    let turn = |session_question: &str| turn_request(worktree.path(), QWEN_MODEL, session_question);
 
     // Act
-    let (within, _) = run_turn(&channel, "capped-session", capped_turn(&roomy)).await;
-    let (refused_turn, _) = run_turn(&channel, "refused-session", capped_turn(&spent)).await;
-    let refused_utility = client.submit(utility).await;
+    let (within, _) = run_turn(&channel, "capped-session", turn("Capped question")).await;
+    let turn_spend = roomy.spent_micro_usd();
+    let title = client.submit(utility).await;
+    let (refused, _) = run_turn(
+        &refusing_channel,
+        "refused-session",
+        turn("Capped question"),
+    )
+    .await;
 
     // Assert
     within.expect("a turn within the cap answers");
-    assert!(roomy.spent_micro_usd() > 0);
-    assert!(!roomy.refused());
-    assert!(refused_turn.is_err());
-    assert!(refused_utility.is_err());
-    assert!(spent.refused());
-    assert_eq!(spent.spent_micro_usd(), 0);
-    assert_eq!(request_bodies(&server).await.len(), 1);
+    title.expect("a utility within the cap answers");
+    assert!(turn_spend > 0);
+    assert!(roomy.spent_micro_usd() > turn_spend);
+    assert_eq!(roomy.refused_estimate_micro_usd(), None);
+    assert!(refused.is_err());
+    assert_eq!(tiny.spent_micro_usd(), 0);
+    assert!(
+        tiny.refused_estimate_micro_usd()
+            .is_some_and(|estimate| estimate > 1)
+    );
+    assert_eq!(request_bodies(&server).await.len(), 2);
 }
 
 #[tokio::test]

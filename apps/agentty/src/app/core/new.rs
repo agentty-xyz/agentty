@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ag_contracts::CostCap;
 use ag_git::GitClient;
 use ag_telemetry::{FutureExt as _, Outcome, Span};
 use tokio::sync::mpsc;
@@ -72,7 +71,7 @@ impl App {
         working_dir: PathBuf,
         git_branch: Option<String>,
         repositories: impl Into<AppRepositories>,
-        harness_cost_cap: Option<CostCap>,
+        harness_cost_cap: Option<ag_worker::HarnessCostCap>,
     ) -> Result<Self, AppError> {
         let repositories = repositories.into();
         let clients = AppClients::new(&agentty_root)
