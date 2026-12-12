@@ -792,7 +792,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "9d6f137e68a0ea6e9d6f2ed03423d5fc021dec0d3192bbcab8531439bfeafeea"
+sha256 = "28c83e9103fa8c169d8cb104a0785007a531089a20bf92720ac21393558b90e4"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
