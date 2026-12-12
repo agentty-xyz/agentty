@@ -344,7 +344,11 @@ argument or its value, and sessions do not store them. Undeclared properties are
 dropped: a built-in tool rejects them by name. Arguments that still fail are answered
 with a rejected result that names the problem, repeats the arguments received, lists the
 tool's fields, and asks for a corrected call. Built-in schemas declare optional fields
-without `null`, since no transport sends tool schemas in strict mode.
+without `null`, since no transport sends tool schemas in strict mode. For the same
+reason, a built-in schema is sent without the keywords that only constrain values, such
+as `pattern`, `minLength`, and `maximum`: the Harness still repairs and approves
+arguments against the full schema, and decoding checks the same rules with the same
+errors.
 
 - `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
   path that matches no repository file returns a corrective error instead of an empty

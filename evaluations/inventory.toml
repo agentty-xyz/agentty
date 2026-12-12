@@ -206,7 +206,7 @@ id = "harness-builtin-tools"
 kind = "tool-definitions"
 source = "crates/ag-harness/src/harness_test/builtin_definitions.json"
 owner = "ag-harness"
-sha256 = "272fd18fc51b97a6df1f4ccc438effce68b7a20acaf2d699599a0a91bc2eabed"
+sha256 = "7c9698722a34bef9c1366842b15f072fac3e50335e2885f88aa1f5dce6093a3f"
 cases = [
     "sandboxed-bash-states-real-enforcement",
     "sandbox-denial-is-reported",

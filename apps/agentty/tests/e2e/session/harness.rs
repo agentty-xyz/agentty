@@ -2924,9 +2924,18 @@ const COMPACTION_NOTICE: &str = "[Context] Summarized earlier turns with";
 
 /// Returns the answer to compaction scenario turn `number`, ending in a
 /// marker that stays visible below a long answer.
+///
+/// A long answer is sized so that two of them stay below the small window's
+/// compaction threshold and three exceed it, so the session compacts once,
+/// before turn 4. That holds from about 446 through 738 filler repeats of 12
+/// bytes; 560 leaves about 4,100 bytes of history on either side of the
+/// threshold (three long answers above it, two below it). Crossing on a
+/// whole long turn, not on a short one, keeps the
+/// scenario independent of the exact size of the tool definitions and system
+/// prompt, which differ between platforms and change with them.
 fn compaction_answer(number: usize) -> String {
     let filler = if number <= LONG_ANSWER_TURNS {
-        "long answer ".repeat(400)
+        "long answer ".repeat(560)
     } else {
         String::new()
     };

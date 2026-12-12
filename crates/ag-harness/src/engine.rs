@@ -2811,7 +2811,10 @@ async fn run_handler(
     // The handler runs with the repaired arguments; the call is recorded
     // and replayed with the model's own. Decoded built-in arguments
     // already follow their schema, so this changes only a host call's.
-    repairs.extend(argument_repair::repair(tool.0.parameters(), &mut arguments));
+    repairs.extend(argument_repair::repair(
+        tool.0.validation_parameters(),
+        &mut arguments,
+    ));
     repairs.sort_unstable();
     repairs.dedup();
     // A host call's duration starts once it is approved, not while a

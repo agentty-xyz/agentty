@@ -164,18 +164,14 @@ impl Builtin {
         }
     }
 
-    /// Returns the schema of every argument this tool decodes, whatever a
-    /// turn's options leave out of the definition it advertises.
+    /// Returns the full schema of every argument this tool decodes, with its
+    /// validation keywords, whatever a turn's options leave out of the
+    /// definition it advertises.
     fn parameters(self) -> Value {
         match self {
-            Self::Bash => {
-                let mut definition = ToolDefinition::bash(Enforcement::None);
-                definition.offer_outside_sandbox_reason();
-
-                definition.parameters
-            }
-            Self::Read => ToolDefinition::read().parameters,
-            Self::Write => ToolDefinition::write().parameters,
+            Self::Bash => bash_parameters(true),
+            Self::Read => read_parameters(true),
+            Self::Write => write_parameters(),
         }
     }
 
@@ -220,11 +216,20 @@ impl Builtin {
 /// Definitions describe only the wire contract advertised to a model. They do
 /// not execute tools or access the filesystem; a [`ToolHandler`] pairs one
 /// with its execution.
+///
+/// A built-in tool advertises its parameters without the keywords that only
+/// constrain values, such as `pattern` or `maxLength`: the harness checks
+/// those itself when it decodes a call, and leaving them out keeps every
+/// request's tool definitions small.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToolDefinition {
     description: String,
     name: Cow<'static, str>,
     parameters: Value,
+    /// The full schema a built-in tool's arguments are repaired and
+    /// validated against, with the keywords `parameters` leaves out; `None`
+    /// when that is `parameters` itself. Boxed, as host tools carry none.
+    validation: Option<Box<Value>>,
 }
 
 /// Why [`ToolDefinition::new`] rejected a definition.
@@ -277,7 +282,29 @@ impl ToolDefinition {
             description: description.into(),
             name: Cow::Owned(name),
             parameters,
+            validation: None,
         })
+    }
+
+    /// Defines the built-in tool `name`, described by `description`, whose
+    /// arguments follow the full JSON Schema `schema`.
+    fn builtin(name: &'static str, description: String, schema: Value) -> Self {
+        Self {
+            description,
+            name: Cow::Borrowed(name),
+            parameters: Value::Null,
+            validation: None,
+        }
+        .with_schema(schema)
+    }
+
+    /// Returns this definition validating arguments against the full
+    /// `schema` and advertising it without its validation keywords.
+    fn with_schema(mut self, schema: Value) -> Self {
+        self.parameters = advertised_schema(&schema);
+        self.validation = Some(Box::new(schema));
+
+        self
     }
 
     /// Defines shell source; the host fixes executable, grants, and limits.
@@ -293,11 +320,11 @@ impl ToolDefinition {
             }
         };
 
-        Self {
-            description: format!("{isolation} {BASH_LIMITS}"),
-            name: Cow::Borrowed(BASH_NAME),
-            parameters: json!({"type":"object", "properties":{"command":{"type":"string","minLength":1,"maxLength":65536}}, "required":["command"], "additionalProperties":false}),
-        }
+        Self::builtin(
+            BASH_NAME,
+            format!("{isolation} {BASH_LIMITS}"),
+            bash_parameters(false),
+        )
     }
 
     /// Defines shell source as [`Self::bash`] does for `configuration`'s
@@ -334,20 +361,10 @@ impl ToolDefinition {
         {
             definition.description =
                 format!("{} {BASH_UNSANDBOXED_REQUESTS}", definition.description);
-            definition.offer_outside_sandbox_reason();
+            definition = definition.with_schema(bash_parameters(true));
         }
 
         definition
-    }
-
-    /// Declares the `bash` `outside_sandbox_reason` argument.
-    fn offer_outside_sandbox_reason(&mut self) {
-        self.parameters["properties"]["outside_sandbox_reason"] = json!({
-            "type": "string",
-            "minLength": 1,
-            "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
-            "description": BASH_REASON_PARAMETER
-        });
     }
 
     /// Defines the native `read` function tool.
@@ -358,61 +375,11 @@ impl ToolDefinition {
     /// `null` for a field the chosen action requires. The decoder still
     /// reads `null` as a field left out.
     pub fn read() -> Self {
-        Self {
-            description: READ_DESCRIPTION.to_string(),
-            name: Cow::Borrowed(READ_NAME),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "action": {
-                        "type": "string",
-                        "enum": ["file", "list", "search", "diff", "show"],
-                        "description": READ_ACTION_PARAMETER
-                    },
-                    "path": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": MAX_PATH_BYTES,
-                        "pattern": "^[^\\\\\\u0000]*$",
-                        "not": {
-                            "type": "string",
-                            "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
-                        },
-                        "description": READ_PATH_PARAMETER
-                    },
-                    "query": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": MAX_QUERY_BYTES,
-                        "pattern": "^[^\\u0000]*$",
-                        "description": READ_QUERY_PARAMETER
-                    },
-                    "ignore_case": {
-                        "type": "boolean",
-                        "description": READ_IGNORE_CASE_PARAMETER
-                    },
-                    "side": {
-                        "type": "string",
-                        "enum": ["base", "head"],
-                        "description": READ_SIDE_PARAMETER
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": u64::MAX,
-                        "description": READ_OFFSET_PARAMETER
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": u64::MAX,
-                        "description": READ_LIMIT_PARAMETER
-                    }
-                },
-                "required": ["action"],
-                "additionalProperties": false
-            }),
-        }
+        Self::builtin(
+            READ_NAME,
+            READ_DESCRIPTION.to_string(),
+            read_parameters(true),
+        )
     }
 
     /// Defines the read capabilities available with the turn's selected base.
@@ -422,11 +389,7 @@ impl ToolDefinition {
             definition.description =
                 format!("{READ_DESCRIPTION} Comparison base OID: {}.", base.oid());
         } else {
-            let properties = &mut definition.parameters["properties"];
-            properties["action"]["enum"] = json!(["file", "list", "search", "show"]);
-            properties["action"]["description"] = json!(READ_ACTION_PARAMETER_WITHOUT_BASE);
-            properties["side"]["enum"] = json!(["head"]);
-            properties["side"]["description"] = json!(READ_SIDE_PARAMETER_WITHOUT_BASE);
+            definition = definition.with_schema(read_parameters(false));
         }
 
         definition
@@ -434,23 +397,11 @@ impl ToolDefinition {
 
     /// Defines the native `write` function tool.
     pub fn write() -> Self {
-        Self {
-            description: WRITE_DESCRIPTION.to_string(),
-            name: Cow::Borrowed(WRITE_NAME),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "path": repository_path_schema(),
-                    "patch": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": MAX_PATCH_BYTES
-                    }
-                },
-                "required": ["path", "patch"],
-                "additionalProperties": false
-            }),
-        }
+        Self::builtin(
+            WRITE_NAME,
+            WRITE_DESCRIPTION.to_string(),
+            write_parameters(),
+        )
     }
 
     /// Returns the description sent with the native function definition.
@@ -463,10 +414,172 @@ impl ToolDefinition {
         &self.name
     }
 
-    /// Returns the JSON Schema for the native function arguments.
+    /// Returns the JSON Schema for the native function arguments, as it is
+    /// sent to models.
     pub fn parameters(&self) -> &Value {
         &self.parameters
     }
+
+    /// Returns the JSON Schema arguments are repaired and validated against:
+    /// a built-in tool's full schema, with the validation keywords
+    /// [`Self::parameters`] leaves out, or a host tool's parameters.
+    pub(crate) fn validation_parameters(&self) -> &Value {
+        self.validation.as_deref().unwrap_or(&self.parameters)
+    }
+}
+
+/// Keywords of a built-in tool's schema that only constrain values and
+/// that the harness checks itself when it decodes a call, so the schema
+/// sent to models leaves them out. No provider sends tool schemas in a
+/// strict mode that needs them.
+const VALIDATION_KEYWORDS: [&str; 6] = [
+    "maxLength",
+    "maximum",
+    "minLength",
+    "minimum",
+    "not",
+    "pattern",
+];
+
+/// Returns `schema` without its [`VALIDATION_KEYWORDS`], also in the
+/// schemas of its `properties` and `items`.
+fn advertised_schema(schema: &Value) -> Value {
+    let Value::Object(keywords) = schema else {
+        return schema.clone();
+    };
+
+    Value::Object(
+        keywords
+            .iter()
+            .filter(|(keyword, _)| !VALIDATION_KEYWORDS.contains(&keyword.as_str()))
+            .map(|(keyword, value)| {
+                let value = match value {
+                    Value::Object(properties) if keyword == "properties" => Value::Object(
+                        properties
+                            .iter()
+                            .map(|(name, property)| (name.clone(), advertised_schema(property)))
+                            .collect(),
+                    ),
+                    items if keyword == "items" => advertised_schema(items),
+                    value => value.clone(),
+                };
+
+                (keyword.clone(), value)
+            })
+            .collect(),
+    )
+}
+
+/// Returns the full `bash` arguments schema, declaring
+/// `outside_sandbox_reason` when `outside_sandbox_reason` is set.
+fn bash_parameters(outside_sandbox_reason: bool) -> Value {
+    let mut schema = json!({
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "minLength": 1, "maxLength": 65536}
+        },
+        "required": ["command"],
+        "additionalProperties": false
+    });
+    if outside_sandbox_reason {
+        schema["properties"]["outside_sandbox_reason"] = json!({
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_OUTSIDE_SANDBOX_REASON_CHARS,
+            "description": BASH_REASON_PARAMETER
+        });
+    }
+
+    schema
+}
+
+/// Returns the full `read` arguments schema, offering `diff` and the `base`
+/// side only with a comparison base.
+fn read_parameters(comparison_base: bool) -> Value {
+    let (actions, action, sides, side) = if comparison_base {
+        (
+            json!(["file", "list", "search", "diff", "show"]),
+            READ_ACTION_PARAMETER,
+            json!(["base", "head"]),
+            READ_SIDE_PARAMETER,
+        )
+    } else {
+        (
+            json!(["file", "list", "search", "show"]),
+            READ_ACTION_PARAMETER_WITHOUT_BASE,
+            json!(["head"]),
+            READ_SIDE_PARAMETER_WITHOUT_BASE,
+        )
+    };
+
+    json!({
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": actions,
+                "description": action
+            },
+            "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_PATH_BYTES,
+                "pattern": "^[^\\\\\\u0000]*$",
+                "not": {
+                    "type": "string",
+                    "pattern": "(^|/)\\.[gG][iI][tT](/|$)"
+                },
+                "description": READ_PATH_PARAMETER
+            },
+            "query": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_QUERY_BYTES,
+                "pattern": "^[^\\u0000]*$",
+                "description": READ_QUERY_PARAMETER
+            },
+            "ignore_case": {
+                "type": "boolean",
+                "description": READ_IGNORE_CASE_PARAMETER
+            },
+            "side": {
+                "type": "string",
+                "enum": sides,
+                "description": side
+            },
+            "offset": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": u64::MAX,
+                "description": READ_OFFSET_PARAMETER
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": u64::MAX,
+                "description": READ_LIMIT_PARAMETER
+            }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+    })
+}
+
+/// Returns the full `write` arguments schema.
+fn write_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": repository_path_schema(),
+            "patch": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": MAX_PATCH_BYTES
+            }
+        },
+        "required": ["path", "patch"],
+        "additionalProperties": false
+    })
 }
 
 fn repository_path_schema() -> Value {

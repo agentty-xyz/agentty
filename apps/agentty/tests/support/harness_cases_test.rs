@@ -1402,7 +1402,7 @@ async fn encrypted_reasoning_without_a_summary_is_replaced_by_an_omission_note()
 async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
     // Arrange
     let case = case_named(super::MODEL_SWITCH_CASE);
-    let reasoning = format!("The code word is amber. {}", "think ".repeat(100));
+    let reasoning = format!("The code word is amber. {}", "think ".repeat(300));
     let rules = vec![
         Rule::when(&[&case.prompt], answer("amber")),
         Rule::when(
@@ -1417,10 +1417,15 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
         ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "6144".to_string()),
     ];
     // A first turn that nearly fills the small window by itself, so the next
-    // request has room for the turn but not for the reasoning note.
+    // request has room for the turn but not for the reasoning note. The
+    // reasoning is longer than a note carries, so the note is as long as it
+    // gets. The case passes with 60 through 148 filler repeats of 19 bytes:
+    // fewer leave room for the note, more leave none for the turn. 104 sits
+    // mid-way, about 840 bytes from each edge, so the case does not hang on
+    // the exact size of the tool definitions.
     let first = format!(
         "Remember the code word amber. {} Reply with the single word `noted`.",
-        "filler words here. ".repeat(120)
+        "filler words here. ".repeat(104)
     );
 
     // Act
