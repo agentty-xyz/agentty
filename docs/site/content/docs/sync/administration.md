@@ -1,7 +1,7 @@
 +++
 title = "Members, Tokens, and Operator Commands"
 description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas and standing decisions with the ag-sync command."
-weight = 7
+weight = 8
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs"]

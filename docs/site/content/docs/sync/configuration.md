@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every flag and environment variable of the ag-sync binary: serving, stores, embeddings, the planner, the local model files, and the operator commands."
-weight = 8
+weight = 9
 +++
 
 <a id="sync-config"></a> The `ag-sync` binary reads its settings from flags. Every flag

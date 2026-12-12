@@ -1,7 +1,7 @@
 +++
 title = "MCP Endpoint and Tools"
 description = "The address and credentials an agent client uses to reach Sync over MCP, the server instructions and prompts, and every tool."
-weight = 3
+weight = 4
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs"]

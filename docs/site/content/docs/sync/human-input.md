@@ -1,7 +1,7 @@
 +++
 title = "Human Input and Standing Decisions"
 description = "How a Sync task forecasts the person's input it needs, how a session records the answer, and how a project owner answers a topic in advance."
-weight = 2
+weight = 3
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs"]
