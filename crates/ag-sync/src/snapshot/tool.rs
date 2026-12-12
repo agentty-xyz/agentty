@@ -263,21 +263,29 @@ fn walk(
     visit: &mut dyn FnMut(&Entry) -> bool,
     wide: &mut bool,
 ) -> Option<bool> {
-    let mut entries: Vec<Entry> = fs::read_dir(directory)
+    let mut found: Vec<fs::DirEntry> = fs::read_dir(directory)
         .ok()?
         .flatten()
         .take(MAX_DIRECTORY_ENTRIES + 1)
-        .filter_map(|found| {
-            let name = found.file_name().into_string().ok()?;
-            let kind = found.file_type().ok()?;
+        .collect();
+    // The cap counts what the directory holds, links and `.git` included.
+    if found.len() > MAX_DIRECTORY_ENTRIES {
+        found.truncate(MAX_DIRECTORY_ENTRIES);
+        *wide = true;
+    }
+    let mut entries: Vec<Entry> = found
+        .into_iter()
+        .filter_map(|item| {
+            let name = item.file_name().into_string().ok()?;
+            let kind = item.file_type().ok()?;
             if name.eq_ignore_ascii_case(GIT_DIRECTORY) || !(kind.is_file() || kind.is_dir()) {
                 return None;
             }
 
             Some(Entry {
-                bytes: found.metadata().map_or(0, |metadata| metadata.len()),
+                bytes: item.metadata().map_or(0, |metadata| metadata.len()),
                 is_directory: kind.is_dir(),
-                path: found.path(),
+                path: item.path(),
                 relative: if prefix.is_empty() {
                     name
                 } else {
@@ -286,10 +294,6 @@ fn walk(
             })
         })
         .collect();
-    if entries.len() > MAX_DIRECTORY_ENTRIES {
-        entries.truncate(MAX_DIRECTORY_ENTRIES);
-        *wide = true;
-    }
     entries.sort_by(|left, right| left.relative.cmp(&right.relative));
 
     for entry in &entries {
