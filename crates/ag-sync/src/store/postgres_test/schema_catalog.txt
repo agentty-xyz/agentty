@@ -1,0 +1,367 @@
+extension plpgsql
+extension vector
+relation S claims_id_seq
+relation S milestones_id_seq
+relation S projects_id_seq
+relation i claims_one_live_per_task
+relation i claims_pkey
+relation i events_by_milestone
+relation i events_by_task
+relation i events_pkey
+relation i ideas_by_day
+relation i ideas_pkey
+relation i ideas_running
+relation i ideas_waiting
+relation i milestone_dependencies_pkey
+relation i milestone_dependents
+relation i milestones_pkey
+relation i milestones_project_id
+relation i milestones_project_number
+relation i milestones_project_position_key
+relation i project_invitations_by_account
+relation i project_invitations_one_per_account
+relation i project_invitations_pkey
+relation i project_members_by_account
+relation i project_members_one_owner
+relation i project_members_pkey
+relation i projects_key
+relation i projects_pkey
+relation i question_notices_due
+relation i question_notices_pkey
+relation i standing_decisions_pkey
+relation i task_dependencies_pkey
+relation i task_dependents
+relation i task_links_pkey
+relation i tasks_blocked
+relation i tasks_by_milestone
+relation i tasks_closed_by_milestone
+relation i tasks_closed_latest
+relation i tasks_follow_ups
+relation i tasks_open
+relation i tasks_open_bugs
+relation i tasks_owner_queue
+relation i tasks_pkey
+relation i tokens_expires_at_idx
+relation i tokens_github_id_id_key
+relation i tokens_pkey
+relation r claims
+relation r events
+relation r ideas
+relation r milestone_dependencies
+relation r milestones
+relation r project_invitations
+relation r project_members
+relation r projects
+relation r question_notices
+relation r standing_decisions
+relation r task_dependencies
+relation r task_links
+relation r tasks
+relation r tokens
+column claims 1 id bigint not null identity a
+column claims 10 project_id bigint not null
+column claims 2 task_number bigint not null
+column claims 3 id_hash bytea not null
+column claims 4 github_id bigint not null
+column claims 5 github_login text not null
+column claims 6 session text
+column claims 7 claimed_at_ms bigint not null
+column claims 8 last_activity_at_ms bigint not null
+column claims 9 ended_at_ms bigint
+column events 1 seq bigint not null
+column events 2 task_number bigint
+column events 3 kind text not null
+column events 4 actor text not null
+column events 5 session text
+column events 6 body text
+column events 7 at_ms bigint not null
+column events 8 project_id bigint not null
+column events 9 milestone_id bigint
+column ideas 1 project_id bigint not null
+column ideas 10 attempts integer not null default 0
+column ideas 2 id text collate C not null
+column ideas 3 submitter text not null
+column ideas 4 text text not null
+column ideas 5 state text collate C not null
+column ideas 6 failure text
+column ideas 7 proposal jsonb
+column ideas 8 submitted_at_ms bigint not null
+column ideas 9 updated_at_ms bigint not null
+column milestone_dependencies 1 project_id bigint not null
+column milestone_dependencies 2 milestone_id bigint not null
+column milestone_dependencies 3 depends_on_id bigint not null
+column milestone_dependencies 4 created_at_ms bigint not null
+column milestones 1 id bigint not null identity a
+column milestones 10 closed_at_ms bigint
+column milestones 11 acceptance_criteria text[] not null default '{}'::text[]
+column milestones 12 criteria_confirmed boolean not null default false
+column milestones 13 position bigint not null
+column milestones 2 project_id bigint not null
+column milestones 3 number bigint not null
+column milestones 4 title text not null
+column milestones 5 goal text not null
+column milestones 6 status text not null
+column milestones 7 created_by text not null
+column milestones 8 created_at_ms bigint not null
+column milestones 9 updated_at_ms bigint not null
+column project_invitations 1 id text collate C not null
+column project_invitations 2 project_id bigint not null
+column project_invitations 3 github_id bigint not null
+column project_invitations 4 invited_by bigint not null
+column project_invitations 5 invited_at_ms bigint not null
+column project_invitations 6 expires_at_ms bigint not null
+column project_members 1 project_id bigint not null
+column project_members 2 github_id bigint not null
+column project_members 3 role text not null
+column project_members 4 added_by bigint not null
+column project_members 5 added_at_ms bigint not null
+column projects 1 key text collate C not null
+column projects 2 name text not null
+column projects 3 created_at_ms bigint not null
+column projects 4 next_task_number bigint not null default 1
+column projects 5 next_event_seq bigint not null default 1
+column projects 6 id bigint not null identity a
+column projects 7 owner_github_id bigint not null
+column projects 8 next_milestone_number bigint not null default 1
+column projects 9 repositories text[] not null default '{}'::text[]
+column question_notices 1 project_id bigint not null
+column question_notices 2 task_number bigint not null
+column question_notices 3 set_at_ms bigint not null
+column question_notices 4 status text collate C not null
+column question_notices 5 outcome text collate C
+column question_notices 6 attempts bigint not null
+column question_notices 7 due_at_ms bigint not null
+column question_notices 8 created_at_ms bigint not null
+column question_notices 9 updated_at_ms bigint not null
+column standing_decisions 1 project_id bigint not null
+column standing_decisions 2 topic text collate C not null
+column standing_decisions 3 text text not null
+column standing_decisions 4 set_by text not null
+column standing_decisions 5 set_at_ms bigint not null
+column task_dependencies 1 project_id bigint not null
+column task_dependencies 2 task_number bigint not null
+column task_dependencies 3 depends_on bigint not null
+column task_dependencies 4 created_at_ms bigint not null
+column task_links 1 project_id bigint not null
+column task_links 2 task_number bigint not null
+column task_links 3 target text not null
+column task_links 4 label text
+column task_links 5 seq bigint not null
+column task_links 6 place smallint not null
+column tasks 1 number bigint not null
+column tasks 10 closed_at_ms bigint
+column tasks 11 project_id bigint not null
+column tasks 12 milestone_id bigint not null
+column tasks 13 follows_up bigint
+column tasks 14 kind text not null default 'task'::text
+column tasks 15 found_in_target text
+column tasks 16 found_in_label text
+column tasks 17 blocked_reason text
+column tasks 18 blocked_at_ms bigint
+column tasks 19 repository text
+column tasks 2 title text not null
+column tasks 20 embedding vector
+column tasks 21 embedding_model text
+column tasks 22 acceptance_criteria text[] not null default '{}'::text[]
+column tasks 23 criteria_confirmed boolean not null default false
+column tasks 24 human_input_level text
+column tasks 25 human_input_kind text
+column tasks 26 human_input_when text
+column tasks 27 human_input_what text
+column tasks 28 human_input_set_at_ms bigint
+column tasks 29 human_input_text text
+column tasks 3 brief text not null
+column tasks 30 human_input_by text
+column tasks 31 human_input_at_ms bigint
+column tasks 32 human_input_topic text
+column tasks 33 created_by_github_id bigint
+column tasks 34 human_input_decision text
+column tasks 4 status text not null
+column tasks 5 summary text
+column tasks 6 result_url text
+column tasks 7 created_by text not null
+column tasks 8 created_at_ms bigint not null
+column tasks 9 updated_at_ms bigint not null
+column tokens 1 hash bytea not null
+column tokens 2 id text collate C not null
+column tokens 3 github_id bigint not null
+column tokens 4 github_login text not null
+column tokens 5 name text not null
+column tokens 6 created_at_ms bigint not null
+column tokens 7 last_used_at_ms bigint
+column tokens 8 project_key text collate C
+column tokens 9 expires_at_ms bigint
+constraint claims claims_claimed_at_ms_check CHECK ((claimed_at_ms >= 0))
+constraint claims claims_ended_at_ms_check CHECK ((ended_at_ms >= 0))
+constraint claims claims_github_id_check CHECK ((github_id >= 0))
+constraint claims claims_id_hash_check CHECK ((octet_length(id_hash) = 32))
+constraint claims claims_last_activity_at_ms_check CHECK ((last_activity_at_ms >= 0))
+constraint claims claims_pkey PRIMARY KEY (id)
+constraint claims claims_project_id_task_number_fkey FOREIGN KEY (project_id, task_number) REFERENCES tasks(project_id, number)
+constraint events events_at_ms_check CHECK ((at_ms >= 0))
+constraint events events_kind_check CHECK ((kind = ANY (ARRAY['task_created'::text, 'task_claimed'::text, 'claim_taken_over'::text, 'note_added'::text, 'claim_released'::text, 'task_finished'::text, 'task_canceled'::text, 'milestone_created'::text, 'milestone_edited'::text, 'milestone_moved'::text, 'milestone_urgency_changed'::text, 'milestone_dependency_added'::text, 'milestone_dependency_removed'::text, 'milestone_done'::text, 'milestone_canceled'::text, 'milestone_reopened'::text, 'task_milestone_set'::text, 'task_milestone_cleared'::text, 'task_dependency_added'::text, 'task_dependency_removed'::text, 'task_blocked'::text, 'task_unblocked'::text, 'task_link_added'::text, 'task_link_removed'::text, 'task_kind_changed'::text, 'task_edited'::text, 'task_repository_set'::text, 'task_human_input_set'::text, 'human_input_recorded'::text, 'human_input_withdrawn'::text, 'project_repository_added'::text, 'project_repository_removed'::text, 'decision_set'::text, 'decision_revoked'::text, 'idea_submitted'::text, 'idea_proposed'::text, 'idea_failed'::text, 'idea_accepted'::text, 'idea_rejected'::text])))
+constraint events events_milestone_in_project FOREIGN KEY (project_id, milestone_id) REFERENCES milestones(project_id, id)
+constraint events events_names_something CHECK ((((task_number IS NULL) AND (milestone_id IS NULL)) = (kind = ANY (ARRAY['project_repository_added'::text, 'project_repository_removed'::text, 'decision_set'::text, 'decision_revoked'::text, 'idea_submitted'::text, 'idea_proposed'::text, 'idea_failed'::text, 'idea_accepted'::text, 'idea_rejected'::text]))))
+constraint events events_pkey PRIMARY KEY (project_id, seq)
+constraint events events_project_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint events events_project_id_task_number_fkey FOREIGN KEY (project_id, task_number) REFERENCES tasks(project_id, number)
+constraint events events_seq_check CHECK ((seq >= 1))
+constraint ideas ideas_attempts CHECK ((attempts >= 0))
+constraint ideas ideas_failure CHECK (
+CASE state
+    WHEN 'failed'::text THEN ((failure IS NOT NULL) AND ((char_length(failure) >= 1) AND (char_length(failure) <= 300)))
+    ELSE (failure IS NULL)
+END)
+constraint ideas ideas_pkey PRIMARY KEY (project_id, id)
+constraint ideas ideas_project FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint ideas ideas_proposal CHECK (((state = ANY (ARRAY['proposed'::text, 'accepted'::text, 'rejected'::text])) = (proposal IS NOT NULL)))
+constraint ideas ideas_state CHECK ((state = ANY (ARRAY['submitted'::text, 'planning'::text, 'proposed'::text, 'failed'::text, 'accepted'::text, 'rejected'::text])))
+constraint ideas ideas_text CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000)))
+constraint ideas ideas_times CHECK (((submitted_at_ms >= 0) AND (updated_at_ms >= submitted_at_ms)))
+constraint milestone_dependencies milestone_dependencies_created CHECK ((created_at_ms >= 0))
+constraint milestone_dependencies milestone_dependencies_milestone FOREIGN KEY (project_id, milestone_id) REFERENCES milestones(project_id, id)
+constraint milestone_dependencies milestone_dependencies_not_itself CHECK ((milestone_id <> depends_on_id))
+constraint milestone_dependencies milestone_dependencies_pkey PRIMARY KEY (milestone_id, depends_on_id)
+constraint milestone_dependencies milestone_dependencies_target FOREIGN KEY (project_id, depends_on_id) REFERENCES milestones(project_id, id)
+constraint milestones milestones_acceptance_criteria_max CHECK ((cardinality(acceptance_criteria) <= 10))
+constraint milestones milestones_check CHECK (((status = 'open'::text) = (closed_at_ms IS NULL)))
+constraint milestones milestones_closed_at_ms_check CHECK ((closed_at_ms >= 0))
+constraint milestones milestones_created_at_ms_check CHECK ((created_at_ms >= 0))
+constraint milestones milestones_criteria_confirmed_done CHECK (((NOT criteria_confirmed) OR (status = 'done'::text)))
+constraint milestones milestones_number_check CHECK ((number >= 1))
+constraint milestones milestones_pkey PRIMARY KEY (id)
+constraint milestones milestones_position_positive CHECK (("position" >= 1))
+constraint milestones milestones_project_id UNIQUE (project_id, id)
+constraint milestones milestones_project_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint milestones milestones_project_number UNIQUE (project_id, number)
+constraint milestones milestones_project_position_key UNIQUE (project_id, "position") DEFERRABLE INITIALLY DEFERRED
+constraint milestones milestones_status_check CHECK ((status = ANY (ARRAY['open'::text, 'done'::text, 'canceled'::text])))
+constraint milestones milestones_updated_at_ms_check CHECK ((updated_at_ms >= 0))
+constraint project_invitations project_invitations_expiry CHECK ((expires_at_ms > invited_at_ms))
+constraint project_invitations project_invitations_github_id CHECK ((github_id >= 0))
+constraint project_invitations project_invitations_id CHECK ((id ~ '^inv_[0-9a-f]{24}$'::text))
+constraint project_invitations project_invitations_invited_at CHECK ((invited_at_ms >= 0))
+constraint project_invitations project_invitations_invited_by CHECK ((invited_by >= 0))
+constraint project_invitations project_invitations_one_per_account UNIQUE (project_id, github_id)
+constraint project_invitations project_invitations_pkey PRIMARY KEY (id)
+constraint project_invitations project_invitations_project FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint project_members project_members_added_at CHECK ((added_at_ms >= 0))
+constraint project_members project_members_added_by CHECK ((added_by >= 0))
+constraint project_members project_members_github_id CHECK ((github_id >= 0))
+constraint project_members project_members_pkey PRIMARY KEY (project_id, github_id)
+constraint project_members project_members_project FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint project_members project_members_role CHECK ((role = ANY (ARRAY['owner'::text, 'member'::text])))
+constraint projects projects_created_at_ms_check CHECK ((created_at_ms >= 0))
+constraint projects projects_key UNIQUE (key)
+constraint projects projects_next_event_seq_check CHECK ((next_event_seq >= 1))
+constraint projects projects_next_milestone_number_check CHECK ((next_milestone_number >= 1))
+constraint projects projects_next_task_number_check CHECK ((next_task_number >= 1))
+constraint projects projects_owner_github_id_check CHECK ((owner_github_id >= 0))
+constraint projects projects_pkey PRIMARY KEY (id)
+constraint projects projects_repositories_max CHECK ((cardinality(repositories) <= 20))
+constraint question_notices question_notices_attempts CHECK ((attempts >= 0))
+constraint question_notices question_notices_outcome CHECK (COALESCE(
+CASE status
+    WHEN 'sent'::text THEN (outcome = 'sent'::text)
+    WHEN 'skipped'::text THEN (outcome = ANY (ARRAY['no_address'::text, 'opted_out'::text, 'not_eligible'::text, 'unconfigured'::text]))
+    ELSE (outcome IS NULL)
+END, false))
+constraint question_notices question_notices_pkey PRIMARY KEY (project_id, task_number, set_at_ms)
+constraint question_notices question_notices_status CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'obsolete'::text, 'failed'::text])))
+constraint question_notices question_notices_task FOREIGN KEY (project_id, task_number) REFERENCES tasks(project_id, number)
+constraint question_notices question_notices_times CHECK (((set_at_ms >= 0) AND (due_at_ms >= 0) AND (created_at_ms >= 0) AND (updated_at_ms >= created_at_ms)))
+constraint standing_decisions standing_decisions_pkey PRIMARY KEY (project_id, topic)
+constraint standing_decisions standing_decisions_project FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint standing_decisions standing_decisions_set_at CHECK ((set_at_ms >= 0))
+constraint standing_decisions standing_decisions_text CHECK (((char_length(text) >= 1) AND (char_length(text) <= 2000)))
+constraint standing_decisions standing_decisions_topic CHECK ((topic = ANY (ARRAY['merge'::text, 'takeover'::text, 'dependency_bump'::text, 'data_deletion'::text, 'spending'::text, 'release'::text, 'public_api_break'::text])))
+constraint task_dependencies task_dependencies_created CHECK ((created_at_ms >= 0))
+constraint task_dependencies task_dependencies_not_itself CHECK ((task_number <> depends_on))
+constraint task_dependencies task_dependencies_pkey PRIMARY KEY (project_id, task_number, depends_on)
+constraint task_dependencies task_dependencies_target FOREIGN KEY (project_id, depends_on) REFERENCES tasks(project_id, number)
+constraint task_dependencies task_dependencies_task FOREIGN KEY (project_id, task_number) REFERENCES tasks(project_id, number)
+constraint task_links task_links_pkey PRIMARY KEY (project_id, task_number, target)
+constraint task_links task_links_place CHECK ((place >= 0))
+constraint task_links task_links_seq CHECK ((seq >= 1))
+constraint task_links task_links_task FOREIGN KEY (project_id, task_number) REFERENCES tasks(project_id, number)
+constraint tasks tasks_acceptance_criteria_max CHECK ((cardinality(acceptance_criteria) <= 10))
+constraint tasks tasks_blocked_at CHECK ((blocked_at_ms >= 0))
+constraint tasks tasks_blocked_both CHECK (((blocked_reason IS NULL) = (blocked_at_ms IS NULL)))
+constraint tasks tasks_blocked_open CHECK (((status = 'open'::text) OR (blocked_reason IS NULL)))
+constraint tasks tasks_check CHECK (((status = 'open'::text) = (closed_at_ms IS NULL)))
+constraint tasks tasks_closed_at_ms_check CHECK ((closed_at_ms >= 0))
+constraint tasks tasks_created_at_ms_check CHECK ((created_at_ms >= 0))
+constraint tasks tasks_created_by_github_id CHECK ((created_by_github_id >= 0))
+constraint tasks tasks_criteria_confirmed_done CHECK (((NOT criteria_confirmed) OR (status = 'done'::text)))
+constraint tasks tasks_embedding_model CHECK (((embedding IS NULL) = (embedding_model IS NULL)))
+constraint tasks tasks_follows_up_earlier CHECK ((follows_up < number))
+constraint tasks tasks_follows_up_task FOREIGN KEY (project_id, follows_up) REFERENCES tasks(project_id, number)
+constraint tasks tasks_found_in_bug CHECK (((found_in_target IS NULL) OR (kind = 'bug'::text)))
+constraint tasks tasks_found_in_label CHECK (((found_in_label IS NULL) OR (found_in_target IS NOT NULL)))
+constraint tasks tasks_human_input_decision CHECK (((human_input_decision IS NULL) OR ((human_input_text IS NOT NULL) AND (human_input_decision = ANY (ARRAY['merge'::text, 'takeover'::text, 'dependency_bump'::text])))))
+constraint tasks tasks_human_input_recorded CHECK ((((human_input_text IS NULL) = (human_input_by IS NULL)) AND ((human_input_text IS NULL) = (human_input_at_ms IS NULL)) AND ((human_input_text IS NULL) OR (human_input_level IS NOT NULL)) AND ((human_input_text IS NULL) OR (((char_length(human_input_text) >= 1) AND (char_length(human_input_text) <= 2000)) AND (human_input_at_ms >= 0)))))
+constraint tasks tasks_human_input_shape CHECK (COALESCE(
+CASE
+    WHEN (human_input_level IS NULL) THEN ((human_input_kind IS NULL) AND (human_input_when IS NULL) AND (human_input_what IS NULL) AND (human_input_set_at_ms IS NULL))
+    WHEN (human_input_level = 'none'::text) THEN ((human_input_kind IS NULL) AND (human_input_when IS NULL) AND (human_input_what IS NULL) AND (human_input_set_at_ms >= 0))
+    WHEN (human_input_level = ANY (ARRAY['likely'::text, 'certain'::text])) THEN ((human_input_kind = ANY (ARRAY['decision'::text, 'access'::text, 'manual_action'::text, 'approval'::text])) AND (human_input_when = ANY (ARRAY['before_start'::text, 'mid_work'::text, 'at_landing'::text])) AND ((char_length(human_input_what) >= 1) AND (char_length(human_input_what) <= 200)) AND (human_input_set_at_ms >= 0))
+    WHEN (human_input_level = 'required'::text) THEN ((human_input_kind = ANY (ARRAY['decision'::text, 'access'::text, 'manual_action'::text, 'approval'::text])) AND (human_input_when = ANY (ARRAY['before_start'::text, 'at_landing'::text])) AND ((char_length(human_input_what) >= 1) AND (char_length(human_input_what) <= 200)) AND (human_input_set_at_ms >= 0))
+    ELSE false
+END, false))
+constraint tasks tasks_human_input_topic CHECK (((human_input_topic IS NULL) OR (COALESCE((human_input_level = ANY (ARRAY['likely'::text, 'certain'::text, 'required'::text])), false) AND (human_input_topic = ANY (ARRAY['merge'::text, 'takeover'::text, 'dependency_bump'::text, 'data_deletion'::text, 'spending'::text, 'release'::text, 'public_api_break'::text])))))
+constraint tasks tasks_kind CHECK ((kind = ANY (ARRAY['task'::text, 'bug'::text, 'checkpoint'::text])))
+constraint tasks tasks_milestone_in_project FOREIGN KEY (project_id, milestone_id) REFERENCES milestones(project_id, id)
+constraint tasks tasks_number_check CHECK ((number >= 1))
+constraint tasks tasks_pkey PRIMARY KEY (project_id, number)
+constraint tasks tasks_project_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id)
+constraint tasks tasks_status_check CHECK ((status = ANY (ARRAY['open'::text, 'done'::text, 'canceled'::text])))
+constraint tasks tasks_updated_at_ms_check CHECK ((updated_at_ms >= 0))
+constraint tokens tokens_created_at_ms_check CHECK ((created_at_ms >= 0))
+constraint tokens tokens_ephemeral_pair CHECK (((project_key IS NULL) = (expires_at_ms IS NULL)))
+constraint tokens tokens_expires_at_ms_check CHECK (((expires_at_ms IS NULL) OR (expires_at_ms >= 0)))
+constraint tokens tokens_github_id_check CHECK ((github_id >= 0))
+constraint tokens tokens_github_id_id_key UNIQUE (github_id, id)
+constraint tokens tokens_hash_check CHECK ((octet_length(hash) = 32))
+constraint tokens tokens_last_used_at_ms_check CHECK ((last_used_at_ms >= 0))
+constraint tokens tokens_pkey PRIMARY KEY (hash)
+index CREATE INDEX events_by_milestone ON public.events USING btree (milestone_id, seq) WHERE (milestone_id IS NOT NULL)
+index CREATE INDEX events_by_task ON public.events USING btree (project_id, task_number, seq)
+index CREATE INDEX ideas_by_day ON public.ideas USING btree (project_id, submitted_at_ms)
+index CREATE INDEX ideas_running ON public.ideas USING btree (updated_at_ms) WHERE (state = 'planning'::text)
+index CREATE INDEX ideas_waiting ON public.ideas USING btree (submitted_at_ms) WHERE (state = 'submitted'::text)
+index CREATE INDEX milestone_dependents ON public.milestone_dependencies USING btree (depends_on_id, milestone_id)
+index CREATE INDEX project_invitations_by_account ON public.project_invitations USING btree (github_id)
+index CREATE INDEX project_members_by_account ON public.project_members USING btree (github_id, project_id)
+index CREATE INDEX question_notices_due ON public.question_notices USING btree (due_at_ms) WHERE (status = 'pending'::text)
+index CREATE INDEX task_dependents ON public.task_dependencies USING btree (project_id, depends_on, task_number)
+index CREATE INDEX tasks_blocked ON public.tasks USING btree (project_id, blocked_at_ms, number) WHERE ((status = 'open'::text) AND (blocked_at_ms IS NOT NULL))
+index CREATE INDEX tasks_by_milestone ON public.tasks USING btree (milestone_id, number)
+index CREATE INDEX tasks_closed_by_milestone ON public.tasks USING btree (project_id, milestone_id, status) WHERE (status <> 'open'::text)
+index CREATE INDEX tasks_closed_latest ON public.tasks USING btree (project_id, closed_at_ms DESC, number DESC) WHERE (status <> 'open'::text)
+index CREATE INDEX tasks_follow_ups ON public.tasks USING btree (project_id, follows_up, number) WHERE (follows_up IS NOT NULL)
+index CREATE INDEX tasks_open ON public.tasks USING btree (project_id, number) WHERE (status = 'open'::text)
+index CREATE INDEX tasks_open_bugs ON public.tasks USING btree (project_id) WHERE ((status = 'open'::text) AND (kind = 'bug'::text))
+index CREATE INDEX tasks_owner_queue ON public.tasks USING btree (project_id, number) WHERE ((status = 'open'::text) AND (human_input_level = ANY (ARRAY['likely'::text, 'certain'::text, 'required'::text])) AND (human_input_text IS NULL))
+index CREATE INDEX tokens_expires_at_idx ON public.tokens USING btree (expires_at_ms) WHERE (expires_at_ms IS NOT NULL)
+index CREATE UNIQUE INDEX claims_one_live_per_task ON public.claims USING btree (project_id, task_number) WHERE (ended_at_ms IS NULL)
+index CREATE UNIQUE INDEX claims_pkey ON public.claims USING btree (id)
+index CREATE UNIQUE INDEX events_pkey ON public.events USING btree (project_id, seq)
+index CREATE UNIQUE INDEX ideas_pkey ON public.ideas USING btree (project_id, id)
+index CREATE UNIQUE INDEX milestone_dependencies_pkey ON public.milestone_dependencies USING btree (milestone_id, depends_on_id)
+index CREATE UNIQUE INDEX milestones_pkey ON public.milestones USING btree (id)
+index CREATE UNIQUE INDEX milestones_project_id ON public.milestones USING btree (project_id, id)
+index CREATE UNIQUE INDEX milestones_project_number ON public.milestones USING btree (project_id, number)
+index CREATE UNIQUE INDEX milestones_project_position_key ON public.milestones USING btree (project_id, "position")
+index CREATE UNIQUE INDEX project_invitations_one_per_account ON public.project_invitations USING btree (project_id, github_id)
+index CREATE UNIQUE INDEX project_invitations_pkey ON public.project_invitations USING btree (id)
+index CREATE UNIQUE INDEX project_members_one_owner ON public.project_members USING btree (project_id) WHERE (role = 'owner'::text)
+index CREATE UNIQUE INDEX project_members_pkey ON public.project_members USING btree (project_id, github_id)
+index CREATE UNIQUE INDEX projects_key ON public.projects USING btree (key)
+index CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)
+index CREATE UNIQUE INDEX question_notices_pkey ON public.question_notices USING btree (project_id, task_number, set_at_ms)
+index CREATE UNIQUE INDEX standing_decisions_pkey ON public.standing_decisions USING btree (project_id, topic)
+index CREATE UNIQUE INDEX task_dependencies_pkey ON public.task_dependencies USING btree (project_id, task_number, depends_on)
+index CREATE UNIQUE INDEX task_links_pkey ON public.task_links USING btree (project_id, task_number, target)
+index CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (project_id, number)
+index CREATE UNIQUE INDEX tokens_github_id_id_key ON public.tokens USING btree (github_id, id)
+index CREATE UNIQUE INDEX tokens_pkey ON public.tokens USING btree (hash)

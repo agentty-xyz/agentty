@@ -92,7 +92,7 @@ pub(crate) fn run(options: &Options) -> Result<(), String> {
 
 /// Whether crates.io holds a release to compare a crate with.
 #[derive(Debug, PartialEq)]
-enum Baseline {
+pub(crate) enum Baseline {
     /// crates.io does not list the crate.
     Missing,
     /// crates.io lists at least one release.
@@ -103,7 +103,7 @@ impl Baseline {
     /// Classifies a `cargo info --registry crates-io` result. Only Cargo's
     /// not-found error counts as missing, so network and index failures stay
     /// failures.
-    fn from_lookup(name: &str, lookup: &Output) -> Result<Self, String> {
+    pub(crate) fn from_lookup(name: &str, lookup: &Output) -> Result<Self, String> {
         if lookup.status.success() {
             return Ok(Self::Published);
         }

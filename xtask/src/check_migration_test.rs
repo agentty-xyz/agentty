@@ -11,7 +11,9 @@ use mockall::Sequence;
 use mockall::predicate::eq;
 use tempfile::tempdir;
 
-use crate::check_migration::{Git, MigrationCheck, MockGit, RealGit, run};
+use crate::check_migration::{
+    Edit, Git, MigrationCheck, MockGit, MockRegistry, RealGit, RealRegistry, Registry, run,
+};
 use crate::file_system::MockFileSystem;
 
 /// Fork point the history mocks report for `origin/main`.
@@ -56,6 +58,41 @@ fn git_history(worktree: &str, staged: &str) -> MockGit {
     git
 }
 
+/// Returns a Git mock like [`git_history`] that also serves `git show` of
+/// each crate manifest at [`FORK`], once.
+fn git_with_manifests(
+    worktree: &str,
+    staged: &str,
+    manifests: &[(&str, Result<&str, &str>)],
+) -> MockGit {
+    let mut git = git_history(worktree, staged);
+    for (directory, manifest) in manifests {
+        let expected = format!("{FORK}:crates/{directory}/Cargo.toml");
+        let manifest = manifest
+            .map(ToString::to_string)
+            .map_err(ToString::to_string);
+        git.expect_output()
+            .withf(move |arguments| arguments == ["show", expected.as_str()])
+            .once()
+            .return_once(move |_| manifest);
+    }
+
+    git
+}
+
+/// Returns a registry that answers once whether the package `name` was
+/// released.
+fn registry_for(name: &str, is_released: bool) -> MockRegistry {
+    let mut registry = MockRegistry::new();
+    registry
+        .expect_is_released()
+        .with(eq(name.to_string()))
+        .once()
+        .return_once(move |_| Ok(is_released));
+
+    registry
+}
+
 fn directory_entries(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
 }
@@ -84,6 +121,7 @@ fn unique_prefixes_ignore_non_sql_files_and_accept_empty_directories() {
         let check = MigrationCheck {
             file_system: &file_system,
             git: &git,
+            registry: &MockRegistry::new(),
         };
 
         // Act
@@ -102,6 +140,7 @@ fn duplicate_prefix_errors_are_sorted_and_include_file_names() {
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &MockRegistry::new(),
     };
 
     // Act
@@ -129,6 +168,7 @@ fn misnamed_migrations_are_reported_before_duplicate_prefixes() {
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &MockRegistry::new(),
     };
 
     // Act
@@ -177,6 +217,7 @@ fn discovery_sorts_migration_directories_and_skips_missing_ones() {
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &MockRegistry::new(),
     };
 
     // Act
@@ -189,15 +230,18 @@ fn discovery_sorts_migration_directories_and_skips_missing_ones() {
 #[test]
 fn edited_existing_migrations_are_reported_once_with_their_change() {
     // Arrange
-    let git = git_history(
+    let git = git_with_manifests(
         "M\0crates/a/migrations/001_first.sql\0A\0crates/a/migrations/003_new.sql\0",
         "D\0crates/a/migrations/002_second.sql\0T\0crates/a/migrations/004_link.sql\0M\0crates/a/\
          migrations/001_first.sql\0",
+        &[("a", Ok("[package]\nname = \"crate-a\"\n"))],
     );
     let file_system = MockFileSystem::new();
+    let registry = registry_for("crate-a", true);
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &registry,
     };
 
     // Act
@@ -242,11 +286,13 @@ fn history_check_reports_a_missing_base_and_diff_failures() {
     let missing_result = MigrationCheck {
         file_system: &file_system,
         git: &missing_base,
+        registry: &MockRegistry::new(),
     }
     .check_history("origin/main");
     let diff_result = MigrationCheck {
         file_system: &file_system,
         git: &failing_diff,
+        registry: &MockRegistry::new(),
     }
     .check_history("origin/main");
 
@@ -267,12 +313,301 @@ fn history_check_reports_a_missing_base_and_diff_failures() {
 }
 
 #[test]
-fn name_status_parsing_ignores_additions_and_an_incomplete_entry() {
+fn deleting_migrations_of_a_crate_that_was_never_released_is_accepted() {
+    // Arrange
+    let git = git_with_manifests(
+        "D\0crates/a/migrations/002_second.sql\0D\0crates/a/migrations/001_first.sql\0",
+        "D\0crates/a/migrations/003_third.sql\0",
+        &[("a", Ok("[package]\nname = \"crate-a\"\n"))],
+    );
+    let file_system = MockFileSystem::new();
+    let registry = registry_for("crate-a", false);
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &registry,
+    };
+
     // Act
-    let paths = MigrationCheck::edited_paths("A\0added.sql\0M\0edited.sql\0D");
+    let result = check.check_history("origin/main");
+
+    // Assert: one lookup serves every deletion in the crate.
+    assert_eq!(result, Ok(()));
+}
+
+#[test]
+fn modifying_migrations_of_a_crate_that_was_never_released_is_still_rejected() {
+    // Arrange
+    let git = git_history(
+        "M\0crates/a/migrations/001_first.sql\0",
+        "T\0crates/a/migrations/002_second.sql\0",
+    );
+    let file_system = MockFileSystem::new();
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &MockRegistry::new(),
+    };
+
+    // Act
+    let result = check.check_history("origin/main");
+
+    // Assert: neither change consults the registry.
+    let message = result.expect_err("modified migrations");
+    assert!(message.contains("crates/a/migrations/001_first.sql (modified)"));
+    assert!(message.contains("crates/a/migrations/002_second.sql (changed)"));
+}
+
+#[test]
+fn a_deletion_is_rejected_in_a_released_crate_and_accepted_in_an_unreleased_one() {
+    // Arrange
+    let git = git_with_manifests(
+        "D\0crates/old/migrations/001_first.sql\0D\0crates/new/migrations/001_first.sql\0",
+        "",
+        &[
+            (
+                "old",
+                Ok("[package]\nname = \"crate-old\"\nversion = \"1.0.0\"\n"),
+            ),
+            (
+                "new",
+                Ok("[package]\nname = \"crate-new\"\nversion = \"1.0.0\"\n"),
+            ),
+        ],
+    );
+    let mut registry = MockRegistry::new();
+    registry
+        .expect_is_released()
+        .with(eq("crate-old".to_string()))
+        .once()
+        .return_once(|_| Ok(true));
+    registry
+        .expect_is_released()
+        .with(eq("crate-new".to_string()))
+        .once()
+        .return_once(|_| Ok(false));
+    let file_system = MockFileSystem::new();
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &registry,
+    };
+
+    // Act
+    let result = check.check_history("origin/main");
 
     // Assert
-    assert_eq!(paths, vec!["  edited.sql (modified)".to_string()]);
+    let message = result.expect_err("released crate");
+    assert!(message.contains("crates/old/migrations/001_first.sql (deleted or renamed)"));
+    assert!(!message.contains("crates/new/"));
+}
+
+#[test]
+fn a_crate_that_cannot_reach_crates_io_keeps_the_full_check_without_a_registry_lookup() {
+    // Arrange
+    for manifest in [
+        "[package]\nname = \"crate-a\"\npublish = false\n",
+        "[package]\nname = \"crate-a\"\npublish = []\n",
+        "[package]\nname = \"crate-a\"\npublish = [\"private\"]\n",
+        "[package]\nname = \"crate-a\"\npublish.workspace = true\n",
+    ] {
+        let git = git_with_manifests(
+            "D\0crates/a/migrations/001_first.sql\0",
+            "",
+            &[("a", Ok(manifest))],
+        );
+        let file_system = MockFileSystem::new();
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &MockRegistry::new(),
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert
+        assert!(
+            result
+                .expect_err("unpublishable crate")
+                .contains("crates/a/migrations/001_first.sql (deleted or renamed)")
+        );
+    }
+}
+
+#[test]
+fn a_crate_that_may_publish_to_crates_io_is_looked_up() {
+    // Arrange
+    for manifest in [
+        "[package]\nname = \"crate-a\"\npublish = true\n",
+        "[package]\nname = \"crate-a\"\npublish = [\"private\", \"crates-io\"]\n",
+    ] {
+        let git = git_with_manifests(
+            "D\0crates/a/migrations/001_first.sql\0",
+            "",
+            &[("a", Ok(manifest))],
+        );
+        let file_system = MockFileSystem::new();
+        let registry = registry_for("crate-a", false);
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &registry,
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert
+        assert_eq!(result, Ok(()));
+    }
+}
+
+#[test]
+fn a_deletion_outside_a_crate_directory_is_rejected_without_a_lookup() {
+    // Arrange
+    let git = git_history("D\0tools/migrations/001_first.sql\0", "");
+    let file_system = MockFileSystem::new();
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &MockRegistry::new(),
+    };
+
+    // Act
+    let result = check.check_history("origin/main");
+
+    // Assert
+    assert!(
+        result
+            .expect_err("unknown location")
+            .contains("tools/migrations/001_first.sql (deleted or renamed)")
+    );
+}
+
+#[test]
+fn a_manifest_that_is_missing_at_the_fork_or_incomplete_keeps_the_check_failing() {
+    // Arrange
+    let cases = [
+        (
+            Err("git show failed: bad object"),
+            "Failed to read crates/a/Cargo.toml at the fork point: git show failed: bad object",
+        ),
+        (Ok("[package"), "Failed to parse crates/a/Cargo.toml:"),
+        (
+            Ok("[workspace]\n"),
+            "crates/a/Cargo.toml has no `[package]` table",
+        ),
+        (
+            Ok("[package]\nversion = \"1.0.0\"\n"),
+            "crates/a/Cargo.toml names no package",
+        ),
+    ];
+
+    for (manifest, expected) in cases {
+        let git = git_with_manifests(
+            "D\0crates/a/migrations/001_first.sql\0",
+            "",
+            &[("a", manifest)],
+        );
+        let file_system = MockFileSystem::new();
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &MockRegistry::new(),
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert
+        assert!(result.expect_err("manifest failure").starts_with(expected));
+    }
+}
+
+#[test]
+fn a_failed_registry_lookup_keeps_the_check_failing() {
+    // Arrange
+    let git = git_with_manifests(
+        "D\0crates/a/migrations/001_first.sql\0",
+        "",
+        &[("a", Ok("[package]\nname = \"crate-a\"\n"))],
+    );
+    let file_system = MockFileSystem::new();
+    let mut registry = MockRegistry::new();
+    registry
+        .expect_is_released()
+        .once()
+        .return_once(|_| Err("Could not look up crate-a on crates.io: offline".to_string()));
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &registry,
+    };
+
+    // Act
+    let result = check.check_history("origin/main");
+
+    // Assert
+    assert_eq!(
+        result,
+        Err("Could not look up crate-a on crates.io: offline".to_string())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn real_registry_tells_a_listed_crate_from_an_unlisted_one_and_reports_other_failures() {
+    // Arrange
+    let directory = tempdir().expect("Cargo stub directory");
+    let stub = directory.path().join("cargo");
+    let missing = RealRegistry {
+        cargo: OsString::from("xtask-missing-cargo"),
+    };
+    let mut results = Vec::new();
+
+    // Act
+    for script in [
+        "#!/bin/sh\nexit 0\n",
+        "#!/bin/sh\necho 'error: could not find `crate-a` in registry `crates-io`' >&2\nexit 101\n",
+        "#!/bin/sh\necho 'network down' >&2\nexit 101\n",
+    ] {
+        fs::write(&stub, script).expect("Cargo stub");
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("executable stub");
+        let registry = RealRegistry {
+            cargo: stub.clone().into_os_string(),
+        };
+        results.push(registry.is_released("crate-a"));
+    }
+    let unavailable = missing.is_released("crate-a");
+
+    // Assert
+    assert_eq!(results[0], Ok(true));
+    assert_eq!(results[1], Ok(false));
+    assert_eq!(
+        results[2],
+        Err("Could not look up crate-a on crates.io: network down".to_string())
+    );
+    assert!(
+        unavailable
+            .expect_err("missing cargo")
+            .starts_with("Failed to run cargo:")
+    );
+}
+
+#[test]
+fn name_status_parsing_ignores_additions_and_an_incomplete_entry() {
+    // Act
+    let edits = MigrationCheck::edits("A\0added.sql\0M\0edited.sql\0D");
+
+    // Assert
+    assert_eq!(
+        edits,
+        vec![Edit {
+            path: "edited.sql".to_string(),
+            status: 'M',
+        }]
+    );
 }
 
 #[test]
@@ -288,6 +623,7 @@ fn discovery_and_validation_report_read_failures() {
         let check = MigrationCheck {
             file_system: &file_system,
             git: &git,
+            registry: &MockRegistry::new(),
         };
 
         // Act
@@ -321,6 +657,7 @@ fn discovery_reports_metadata_failures() {
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &MockRegistry::new(),
     };
 
     // Act
@@ -352,6 +689,7 @@ fn workflow_propagates_duplicate_prefixes() {
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
+        registry: &MockRegistry::new(),
     };
 
     // Act

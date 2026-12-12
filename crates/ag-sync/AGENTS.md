@@ -30,11 +30,15 @@ values, limits, and pure rules every store and reader computes alike live in
   scenarios every adapter runs against a fresh store of its own, so the adapters cannot
   drift apart: add a scenario there before adding behavior to a store.
 - `src/store/postgres.rs` is the Postgres store. Its schema is the numbered files of
-  `migrations/`, embedded with `sqlx::migrate!` and applied when the store connects.
-  Never edit, renumber, or remove a migration: a database that applied one refuses to
-  start against a changed file, so add a new file and its line to the pins in
-  `src/store/postgres_test/applied_test.rs`. Queries are checked at run time, never with
-  `query!`, and a database error keeps only its `SQLSTATE`.
+  `migrations/`, embedded with `sqlx::migrate!` and applied when the store connects; the
+  first, `001_baseline.sql`, creates every table a new installation starts with. Never
+  edit, renumber, or remove a migration once a release has shipped it: a database that
+  applied one refuses to start against a changed file, so add a new file and its line to
+  the pins in `src/store/postgres_test/applied_test.rs`. The `check-migrations` hook
+  enforces this for every crate that crates.io lists and every crate that cannot be
+  published there. `src/store/postgres_test/schema_test.rs` checks the baseline against
+  the schema snapshot in `schema_catalog.txt`. Queries are checked at run time, never
+  with `query!`, and a database error keeps only its `SQLSTATE`.
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's
