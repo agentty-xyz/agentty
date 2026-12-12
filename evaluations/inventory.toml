@@ -205,7 +205,7 @@ id = "harness-builtin-tools"
 kind = "tool-definitions"
 source = "crates/ag-harness/src/harness_test/builtin_definitions.json"
 owner = "ag-harness"
-sha256 = "936e11b10896b61fe1027ddf8100a2cb0a824cf47710782abb8be1477b8d0223"
+sha256 = "f9bbaf1965fa09c427f36c830957175388d433227c7e23e17483f8b96bab09d5"
 cases = [
     "sandboxed-bash-states-real-enforcement",
     "sandbox-denial-is-reported",
@@ -213,6 +213,14 @@ cases = [
     "harness-read-continues-from-next-offset",
     "harness-write-patch-names-the-repeated-line",
 ]
+
+[[instruction]]
+id = "harness-delegate-tool"
+kind = "tool-definitions"
+source = "crates/ag-harness/src/harness_test/delegate_definition.json"
+owner = "ag-harness"
+sha256 = "5f8f823ce16ee6439113854e3a542d79d1ef08039b991134a5cce17e37e06cc5"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
 id = "compaction_generation_instructions"
