@@ -29,8 +29,8 @@ fn oversized_content_is_reported_before_a_missing_tool_call() {
     );
 
     // Act
-    let oversized_error = backend.decode_tool_call_parts(Some(&oversized), None, vec![]);
-    let missing_error = backend.decode_tool_call_parts(Some("notes"), None, vec![]);
+    let oversized_error = backend.decode_tool_call_parts(Some(&oversized), None, None, vec![]);
+    let missing_error = backend.decode_tool_call_parts(Some("notes"), None, None, vec![]);
 
     // Assert
     assert!(matches!(

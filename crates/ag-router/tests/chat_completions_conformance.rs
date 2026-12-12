@@ -1898,3 +1898,207 @@ async fn moves_the_signature_of_a_dropped_forced_tool_answer_to_the_first_kept_c
 
     Ok(())
 }
+
+/// Returns the reasoning state `calls` carry, as `(provider, value)` pairs.
+fn reasoning_details(calls: &[ag_router::ToolCall]) -> Vec<Option<(String, Value)>> {
+    calls
+        .iter()
+        .map(|call| {
+            call.reasoning_details()
+                .map(|details| (details.provider().to_string(), details.value().clone()))
+        })
+        .collect()
+}
+
+/// Returns the text of the last request `server` received.
+async fn last_request_body(server: &MockServer) -> Result<String, Box<dyn Error>> {
+    let requests = server
+        .received_requests()
+        .await
+        .ok_or("request recording disabled")?;
+
+    Ok(String::from_utf8(
+        requests.last().ok_or("no request")?.body.clone(),
+    )?)
+}
+
+#[tokio::test]
+async fn replays_the_reasoning_details_of_an_unstreamed_step_to_its_provider()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    // As `OpenRouter` returns a reasoning model's state on the message, with
+    // fields in an order and numbers in a form a re-encoding could change.
+    let details = r#"[{"type":"reasoning.text","text":"Read both.","signature":null,"id":"rt-1","format":"google-gemini-v1","index":0},{"type":"reasoning.encrypted","data":"Q2lRQlZ5","id":"tool_call_a","format":"google-gemini-v1","index":1,"weight":1.50}]"#;
+    let server = exchange_server(
+        format!(
+            r#"{{"choices":[{{"index":0,"finish_reason":"tool_calls","message":{{"role":"assistant","content":null,"reasoning_details":{details},"tool_calls":[{{"id":"call_a","type":"function","function":{{"name":"read","arguments":"{{\"path\":\"a.txt\"}}"}}}},{{"id":"call_b","type":"function","function":{{"name":"read","arguments":"{{\"path\":\"b.txt\"}}"}}}}]}}}}]}}"#
+        ),
+        "application/json",
+    )
+    .await;
+
+    // Act
+    let calls = first_step(&server).await?;
+    let read_details = reasoning_details(&calls);
+    let origin = calls[0]
+        .reasoning_details()
+        .map(|details| (details.model().to_string(), details.origin().to_string()));
+    let replayed = replay_calls(&server, custom(&server), "custom/gemini-3-flash", calls).await?;
+    let body = last_request_body(&server).await?;
+
+    // Assert
+    assert_eq!(
+        read_details,
+        [
+            Some(("custom".to_string(), serde_json::from_str(details)?)),
+            None
+        ]
+    );
+    assert_eq!(
+        origin,
+        Some((
+            "gemini-3-flash".to_string(),
+            signature_origin(&format!("{}/v1", server.uri()))
+        ))
+    );
+    assert_eq!(replayed["role"], "assistant");
+    assert_eq!(replayed["tool_calls"][1]["id"], "call_b");
+    assert!(
+        body.contains(&format!(r#""reasoning_details":{details}"#)),
+        "{body}"
+    );
+    assert_eq!(body.matches("reasoning_details").count(), 1, "{body}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn replays_the_reasoning_details_of_a_streamed_step_to_its_provider()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let delta =
+        |delta: Value| json!({"choices": [{"index": 0, "delta": delta, "finish_reason": null}]});
+    let text = |text: &str| {
+        json!({"type": "reasoning.text", "text": text, "signature": null,
+            "format": "google-gemini-v1", "index": 0})
+    };
+    let encrypted = json!({"type": "reasoning.encrypted", "data": "Q2lRQlZ5",
+        "id": "tool_call_a", "format": "google-gemini-v1", "index": 1});
+    let mut body = events(&[
+        delta(json!({"reasoning": "Read ", "reasoning_details": [text("Read ")]})),
+        delta(json!({"reasoning": "both.", "reasoning_details": [text("both.")]})),
+        delta(json!({"reasoning_details": [encrypted], "tool_calls": [
+            {"index": 0, "id": "call_a", "type": "function",
+             "function": {"name": "read", "arguments": "{\"path\":\"a.txt\"}"}}]})),
+        delta(json!({"tool_calls": [
+            {"index": 1, "id": "call_b", "type": "function",
+             "function": {"name": "read", "arguments": "{\"path\":\"b.txt\"}"}}]})),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    body.push_str("data: [DONE]\n\n");
+    let server = exchange_server(body, "text/event-stream").await;
+    let expected = json!([text("Read both."), encrypted]);
+
+    // Act
+    let calls = first_step(&server).await?;
+    let read_details = reasoning_details(&calls);
+    let replayed = replay_calls(&server, custom(&server), "custom/gemini-3-flash", calls).await?;
+
+    // Assert
+    assert_eq!(
+        read_details,
+        [Some(("custom".to_string(), expected.clone())), None]
+    );
+    assert_eq!(replayed["reasoning_details"], expected);
+    assert_eq!(replayed["tool_calls"][0].get("reasoning_details"), None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn never_sends_reasoning_details_to_another_provider_server_model_or_protocol()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    // Each case differs from where the state came from in one way only.
+    let detailed = |base_url: String| -> Result<Vec<ag_router::ToolCall>, ModelError> {
+        Ok(vec![
+            ag_router::ToolCall::from_json("call_a".to_string(), "read", "{}", None)?
+                .with_reasoning_details(Some(ag_router::ReasoningDetails::new(
+                    "custom",
+                    "gemini-3-flash",
+                    signature_origin(&base_url),
+                    json!([{"type": "reasoning.encrypted", "data": "enc-secret"}]),
+                )))?,
+        ])
+    };
+    let any_path = || async {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(mock::reply(400, "{}", "application/json"))
+            .mount(&server)
+            .await;
+        server
+    };
+    let other_id = any_path().await;
+    let other_model = any_path().await;
+    let other_server = any_path().await;
+    let responses = any_path().await;
+    let anthropic = any_path().await;
+    let base_url = |server: &MockServer| format!("{}/v1", server.uri());
+    let chat = |id: &str, server: &MockServer| {
+        ProviderSpec::new(id, WireProtocol::ChatCompletions, base_url(server))
+    };
+    let cases = [
+        (
+            &other_id,
+            chat("other", &other_id),
+            "other/gemini-3-flash",
+            base_url(&other_id),
+        ),
+        (
+            &other_model,
+            chat("custom", &other_model),
+            "custom/gemini-3-pro",
+            base_url(&other_model),
+        ),
+        (
+            &other_server,
+            chat("custom", &other_server),
+            "custom/gemini-3-flash",
+            "http://127.0.0.1:1/v1".to_string(),
+        ),
+        (
+            &responses,
+            ProviderSpec::new("custom", WireProtocol::Responses, base_url(&responses)),
+            "custom/gemini-3-flash",
+            base_url(&responses),
+        ),
+        (
+            &anthropic,
+            ProviderSpec::new(
+                "custom",
+                WireProtocol::AnthropicMessages,
+                base_url(&anthropic),
+            )
+            .with_auth(Auth::Header {
+                name: "x-api-key".to_string(),
+                value: "test-key".to_string(),
+            }),
+            "custom/gemini-3-flash",
+            base_url(&anthropic),
+        ),
+    ];
+
+    for (server, spec, model, detailed_at) in cases {
+        // Act
+        let _ = replay_calls(server, spec, model, detailed(detailed_at)?).await?;
+
+        // Assert
+        let body = String::from_utf8(conformance::only_request(server).await?.body)?;
+        assert!(body.contains("call_a"), "{model}: {body}");
+        assert!(!body.contains("enc-secret"), "{model}: {body}");
+        assert!(!body.contains("reasoning_details"), "{model}: {body}");
+    }
+
+    Ok(())
+}

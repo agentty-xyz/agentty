@@ -125,6 +125,102 @@ impl fmt::Debug for ThoughtSignature {
     }
 }
 
+/// Opaque reasoning state a provider returned on the assistant message that
+/// carried a step's tool calls, such as the `reasoning_details` array
+/// `OpenRouter` returns for reasoning models, bound to where it came from in
+/// the same way as a [`ThoughtSignature`]: the identifier of the provider
+/// specification, the model, and the server's origin.
+///
+/// The provider expects the array back, unchanged and in order, on that
+/// assistant message in every later request of the conversation. It is
+/// replayed only over Chat Completions, and only to a request whose
+/// specification identifier, model, and origin all match; every other request
+/// leaves it out. Debug output shows how many entries it holds and their
+/// `type`s, never their content.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ReasoningDetails {
+    /// Length of `value` as compact JSON text, measured once.
+    json_bytes: usize,
+    model: String,
+    origin: String,
+    provider: String,
+    value: Value,
+}
+
+impl ReasoningDetails {
+    /// Creates the reasoning state `value`, the JSON array the provider sent,
+    /// that `model`, served by the provider specification identified by
+    /// `provider` at the server `origin` identifies, returned. `origin` is in
+    /// the form [`ThoughtSignature::origin`] describes.
+    pub fn new(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        origin: impl Into<String>,
+        value: Value,
+    ) -> Self {
+        Self {
+            json_bytes: value.to_string().len(),
+            model: model.into(),
+            origin: origin.into(),
+            provider: provider.into(),
+            value,
+        }
+    }
+
+    /// Returns the length in bytes of the reasoning state as compact JSON
+    /// text, as it is sent and stored.
+    pub fn json_bytes(&self) -> usize {
+        self.json_bytes
+    }
+
+    /// Returns the identifier of the provider specification that returned
+    /// the reasoning state.
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    /// Returns the model that returned the reasoning state.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Returns the server that returned the reasoning state, in the form
+    /// [`ThoughtSignature::origin`] describes.
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    /// Returns the reasoning state as the provider sent it: its entries, in
+    /// order, with their fields and values unchanged.
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+}
+
+/// Shows the entry count and each entry's `type`, which tell why a replay
+/// was rejected, and redacts the content: `text`, `summary`, `data`, and
+/// `signature` never appear. An entry without a string `type` shows as
+/// `None`.
+impl fmt::Debug for ReasoningDetails {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self.value.as_array().map_or(&[][..], Vec::as_slice);
+        let types = entries
+            .iter()
+            .map(|entry| entry.get("type").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+
+        formatter
+            .debug_struct("ReasoningDetails")
+            .field("entries", &entries.len())
+            .field("json_bytes", &self.json_bytes)
+            .field("model", &self.model)
+            .field("origin", &self.origin)
+            .field("provider", &self.provider)
+            .field("types", &types)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One model-requested function call. Execution belongs to the caller.
 ///
 /// A call whose arguments are not a JSON object is kept with its raw text and
@@ -138,6 +234,8 @@ pub struct ToolCall {
     id: String,
     name: String,
     reasoning_content: Option<String>,
+    /// Boxed, as most calls carry none, so messages holding a call stay small.
+    reasoning_details: Option<Box<ReasoningDetails>>,
     /// Boxed, as most calls carry none, so messages holding a call stay small.
     thought_signature: Option<Box<ThoughtSignature>>,
 }
@@ -164,6 +262,7 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("reasoning_details", &self.reasoning_details)
             .field("thought_signature", &self.thought_signature)
             .finish()
     }
@@ -219,6 +318,7 @@ impl ToolCall {
             id,
             name,
             reasoning_content,
+            reasoning_details: None,
             thought_signature: None,
         })
     }
@@ -257,6 +357,38 @@ impl ToolCall {
         }
         self.thought_signature = signature
             .filter(|signature| !signature.value().is_empty())
+            .map(Box::new);
+
+        Ok(self)
+    }
+
+    /// Attaches the reasoning state the provider returned on the assistant
+    /// message carrying this call, to be replayed on that message (see
+    /// [`ReasoningDetails`]). Like reasoning, it belongs to a response's first
+    /// call. A value that is not a nonempty JSON array is not kept.
+    ///
+    /// # Errors
+    /// Returns [`ModelError::ResponseContentTooLarge`] for reasoning state
+    /// whose JSON text is oversized.
+    pub fn with_reasoning_details(
+        mut self,
+        details: Option<ReasoningDetails>,
+    ) -> Result<Self, ModelError> {
+        // The whole array is kept or the call fails: a partial array would
+        // not be the state the provider returned.
+        if details
+            .as_ref()
+            .is_some_and(|details| details.json_bytes > schema::RESPONSE_CONTENT_LIMIT_BYTES)
+        {
+            return Err(ModelError::ResponseContentTooLarge);
+        }
+        self.reasoning_details = details
+            .filter(|details| {
+                details
+                    .value
+                    .as_array()
+                    .is_some_and(|array| !array.is_empty())
+            })
             .map(Box::new);
 
         Ok(self)
@@ -341,6 +473,31 @@ impl ToolCall {
                     && signature.origin == origin
             })
             .map(ThoughtSignature::value)
+    }
+
+    /// Returns the reasoning state the provider returned on the assistant
+    /// message carrying this call, if any.
+    pub fn reasoning_details(&self) -> Option<&ReasoningDetails> {
+        self.reasoning_details.as_deref()
+    }
+
+    /// Returns the reasoning state replayed on the assistant message carrying
+    /// this call to `model` through the provider specification identified by
+    /// `provider` at the server `origin` identifies: its own when all three
+    /// match where it came from, never state another provider, server, or
+    /// model returned.
+    pub(crate) fn reasoning_details_for(
+        &self,
+        provider: &str,
+        model: &str,
+        origin: &str,
+    ) -> Option<&Value> {
+        self.reasoning_details
+            .as_deref()
+            .filter(|details| {
+                details.provider == provider && details.model == model && details.origin == origin
+            })
+            .map(ReasoningDetails::value)
     }
 }
 

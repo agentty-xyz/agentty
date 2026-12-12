@@ -462,9 +462,19 @@ follows no redirect, so authentication and extra headers stay with the configure
 also carries a `ReasoningFamily`, derived from its provider name unless the host sets
 one, which decides whose recorded reasoning a model replays natively after a model
 switch. A thought signature that a Chat Completions provider, such as Gemini, attaches
-to a tool call is stored with the call and survives resume. It replays only to the
-specification, model, and server that returned it; the server is stored as a digest of
-its base URL, never the URL itself.
+to a tool call is stored with the call and survives resume. So does the
+`reasoning_details` array that OpenRouter returns on a reasoning model's tool step,
+stored with the step's first call and kept unchanged through context fitting. Both
+replay only to the specification, model, and server that returned them; the server is
+stored as a digest of its base URL, never the URL itself. Context fitting cannot shrink
+the array, since the provider requires it back unchanged; it can clear the step's
+reasoning text but still counts the array's full size. The array as JSON has the same 2
+MiB bound as a response's content, which it can exceed while the reasoning text stays
+under its own; the step then fails with `ResponseContentTooLarge` rather than replay
+part of it. In `ForcedTool` structured output, when the dropped answer was the step's
+first call, the whole array replays with the kept calls, so an encrypted entry tied to
+that call may not match them; the Gemini provider work will check this against
+OpenRouter live.
 
 - **`openai`** uses the stateless Responses API, so the harness still owns history.
   Encrypted reasoning items are stored with the response and replayed verbatim; run

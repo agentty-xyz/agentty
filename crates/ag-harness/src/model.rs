@@ -860,6 +860,7 @@ impl ModelClient {
         )
         .and_then(|routed| routed.with_assistant_text(call.assistant_text().map(str::to_string)))
         .and_then(|routed| routed.with_thought_signature(call.thought_signature().cloned()))
+        .and_then(|routed| routed.with_reasoning_details(call.reasoning_details().cloned()))
         .map_err(Self::from_router_error)
     }
 
@@ -920,7 +921,8 @@ impl ModelClient {
                     call.reasoning_content().map(str::to_string),
                 )?
                 .with_assistant_text(call.assistant_text().map(str::to_string))?
-                .with_thought_signature(call.thought_signature().cloned())
+                .with_thought_signature(call.thought_signature().cloned())?
+                .with_reasoning_details(call.reasoning_details().cloned())
             })
             .collect()
     }
@@ -1834,7 +1836,8 @@ impl ModelMessage {
     }
 
     /// Payload bytes of one replayed tool call: its identifier, name,
-    /// arguments, reasoning, assistant text, and signature.
+    /// arguments, reasoning, assistant text, signature, and the JSON text of
+    /// its reasoning state.
     fn call_retained_bytes(call: &tool::ToolCall) -> usize {
         let arguments = call
             .arguments_json()
@@ -1849,6 +1852,10 @@ impl ModelMessage {
             .saturating_add(
                 call.thought_signature()
                     .map_or(0, |signature| signature.value().len()),
+            )
+            .saturating_add(
+                call.reasoning_details()
+                    .map_or(0, ag_router::ReasoningDetails::json_bytes),
             )
     }
 }

@@ -891,6 +891,22 @@ impl core::clone::Clone for ag_router::ProviderSpec
 pub fn ag_router::ProviderSpec::clone(&self) -> Self
 impl core::fmt::Debug for ag_router::ProviderSpec
 pub fn ag_router::ProviderSpec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ag_router::ReasoningDetails
+impl ag_router::ReasoningDetails
+pub fn ag_router::ReasoningDetails::json_bytes(&self) -> usize
+pub fn ag_router::ReasoningDetails::model(&self) -> &str
+pub fn ag_router::ReasoningDetails::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, serde_json::value::Value) -> Self
+pub fn ag_router::ReasoningDetails::origin(&self) -> &str
+pub fn ag_router::ReasoningDetails::provider(&self) -> &str
+pub fn ag_router::ReasoningDetails::value(&self) -> &serde_json::value::Value
+impl core::clone::Clone for ag_router::ReasoningDetails
+pub fn ag_router::ReasoningDetails::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::ReasoningDetails
+impl core::cmp::PartialEq for ag_router::ReasoningDetails
+pub fn ag_router::ReasoningDetails::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::ReasoningDetails
+pub fn ag_router::ReasoningDetails::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::ReasoningDetails
 #[non_exhaustive] pub struct ag_router::RetryNotice
 pub ag_router::RetryNotice::after: core::time::Duration
 pub ag_router::RetryNotice::attempt: u32
@@ -1003,8 +1019,10 @@ pub fn ag_router::ToolCall::id(&self) -> &str
 pub fn ag_router::ToolCall::malformed_reason(&self) -> core::option::Option<&str>
 pub fn ag_router::ToolCall::name(&self) -> &str
 pub fn ag_router::ToolCall::reasoning_content(&self) -> core::option::Option<&str>
+pub fn ag_router::ToolCall::reasoning_details(&self) -> core::option::Option<&ag_router::ReasoningDetails>
 pub fn ag_router::ToolCall::thought_signature(&self) -> core::option::Option<&ag_router::ThoughtSignature>
 pub fn ag_router::ToolCall::with_assistant_text(self, core::option::Option<alloc::string::String>) -> core::result::Result<Self, ag_router::ModelError>
+pub fn ag_router::ToolCall::with_reasoning_details(self, core::option::Option<ag_router::ReasoningDetails>) -> core::result::Result<Self, ag_router::ModelError>
 pub fn ag_router::ToolCall::with_thought_signature(self, core::option::Option<ag_router::ThoughtSignature>) -> core::result::Result<Self, ag_router::ModelError>
 impl core::clone::Clone for ag_router::ToolCall
 pub fn ag_router::ToolCall::clone(&self) -> Self

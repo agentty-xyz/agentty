@@ -10,7 +10,9 @@
 //! ended inside a call as finished for its calls; it is read as cut off. A
 //! call's thought signature, sent under `extra_content` as Gemini's
 //! `OpenAI`-compatible endpoint does, is kept on the call and replayed only
-//! to the same provider specification, model, and server.
+//! to the same provider specification, model, and server. So is the
+//! `reasoning_details` array `OpenRouter` returns on a reasoning model's
+//! message, kept on the step's first call and replayed on its message.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -266,11 +268,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// bound the request sent, finished for `length` whatever it reports.
     fn decode(
         &self,
-        completion: ChatCompletion,
+        mut completion: ChatCompletion,
         output_tool: bool,
         output_bound: Option<u32>,
     ) -> GeneratedResponse {
         let cut_off = completion.cut_off(output_bound);
+        let details = self.reasoning_details(std::mem::take(&mut completion.reasoning_details));
         let (mut metadata, content, reasoning_content, tool_calls) = completion.into_parts();
         if cut_off {
             metadata = metadata.with_finish_reason(LENGTH_FINISH_REASON);
@@ -301,10 +304,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     first.extra_content = Some(ExtraContent::carrying(signature));
                 }
                 // The answer came before the calls' results, so the model
-                // answers again once it has seen them.
+                // answers again once it has seen them. The message's
+                // reasoning state stays with the step it was returned on.
                 return self.decode_tool_call(
                     content.as_deref(),
                     reasoning_content.as_deref(),
+                    details,
                     calls,
                     metadata,
                 );
@@ -338,12 +343,14 @@ impl<'spec> ChatCompletionBackend<'spec> {
             "tool_calls" => self.decode_tool_call(
                 content.as_deref(),
                 reasoning_content.as_deref(),
+                details,
                 tool_calls,
                 metadata,
             ),
             LENGTH_FINISH_REASON => self.decode_truncated(
                 content.unwrap_or_default(),
                 reasoning_content,
+                details,
                 tool_calls,
                 metadata,
             ),
@@ -569,6 +576,10 @@ impl<'spec> ChatCompletionBackend<'spec> {
             })
             .flatten();
         let origin = self.policy.signature_origin();
+        let reasoning_details = calls
+            .first()
+            .and_then(|call| call.reasoning_details_for(&self.policy.id, &self.model, &origin))
+            .cloned();
         let tool_calls = calls
             .iter()
             .map(|call| ChatCompletionOutgoingToolCall {
@@ -590,6 +601,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 .and_then(tool::ToolCall::assistant_text)
                 .map(str::to_string),
             reasoning_content,
+            reasoning_details,
             role: "assistant",
             tool_calls,
         }
@@ -790,14 +802,28 @@ impl<'spec> ChatCompletionBackend<'spec> {
         error.into_model_error(&self.policy.display_name, &self.policy.overflow_markers)
     }
 
+    /// Returns the message-level reasoning state `entries` as this provider's,
+    /// or `None` when the response carried none.
+    fn reasoning_details(&self, entries: Vec<Value>) -> Option<tool::ReasoningDetails> {
+        (!entries.is_empty()).then(|| {
+            tool::ReasoningDetails::new(
+                self.policy.id.clone(),
+                self.model.clone(),
+                self.policy.signature_origin(),
+                Value::Array(entries),
+            )
+        })
+    }
+
     fn decode_tool_call(
         &self,
         content: Option<&str>,
         reasoning_content: Option<&str>,
+        details: Option<tool::ReasoningDetails>,
         calls: Vec<ChatCompletionToolCall>,
         metadata: model::CompletionMetadata,
     ) -> GeneratedResponse {
-        match self.decode_tool_call_parts(content, reasoning_content, calls) {
+        match self.decode_tool_call_parts(content, reasoning_content, details, calls) {
             Ok(calls) => GeneratedResponse::tool_calls(calls, metadata),
             Err(error) => GeneratedResponse::failed(error, metadata),
         }
@@ -812,6 +838,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
         &self,
         content: String,
         reasoning_content: Option<String>,
+        details: Option<tool::ReasoningDetails>,
         mut tool_calls: Vec<ChatCompletionToolCall>,
         metadata: model::CompletionMetadata,
     ) -> GeneratedResponse {
@@ -826,7 +853,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let calls = if tool_calls.is_empty() {
             Ok(Vec::new())
         } else {
-            self.decode_tool_call_parts(Some(&content), reasoning_content.as_deref(), tool_calls)
+            self.decode_tool_call_parts(
+                Some(&content),
+                reasoning_content.as_deref(),
+                details,
+                tool_calls,
+            )
         };
 
         match calls {
@@ -840,10 +872,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
         }
     }
 
+    /// Decodes a response's calls, keeping its text, reasoning, and
+    /// reasoning state `details` on the first.
     fn decode_tool_call_parts(
         &self,
         content: Option<&str>,
         reasoning_content: Option<&str>,
+        mut details: Option<tool::ReasoningDetails>,
         calls: Vec<ChatCompletionToolCall>,
     ) -> Result<Vec<tool::ToolCall>, model::ModelError> {
         if let Some(content) = content {
@@ -857,7 +892,8 @@ impl<'spec> ChatCompletionBackend<'spec> {
             let first = index == 0;
             decoded.push(
                 self.decode_one_tool_call(call, first.then_some(reasoning_content).flatten())?
-                    .with_assistant_text(first.then_some(content).flatten().map(str::to_string))?,
+                    .with_assistant_text(first.then_some(content).flatten().map(str::to_string))?
+                    .with_reasoning_details(details.take())?,
             );
         }
         model::ensure_unique_tool_call_ids(&decoded)?;
@@ -971,6 +1007,55 @@ fn reported_reasoning(
         .or(reasoning_content)
 }
 
+/// Adds one streamed `reasoning_details` `entry` to the `details` read so
+/// far, as `OpenRouter`'s own AI SDK provider accumulates them: a
+/// `reasoning.text` delta continues the last entry while that is unsigned
+/// text, and a `reasoning.summary` delta continues a last summary, appending
+/// its `text` or `summary` and filling the fields the last entry lacks, such
+/// as the `signature` that closes a text block; every other entry, such as
+/// `reasoning.encrypted`, is kept whole as its own entry.
+fn merge_reasoning_detail(details: &mut Vec<Value>, entry: Value) {
+    let Value::Object(fields) = entry else {
+        details.push(entry);
+        return;
+    };
+    let text_key = match fields.get("type").and_then(Value::as_str) {
+        Some("reasoning.text") => Some("text"),
+        Some("reasoning.summary") => Some("summary"),
+        _ => None,
+    };
+    let last = text_key.and_then(|text_key| {
+        details
+            .last_mut()
+            .and_then(Value::as_object_mut)
+            .filter(|last| last.get("type") == fields.get("type"))
+            .filter(|last| text_key == "summary" || !is_signed(last))
+            .map(|last| (text_key, last))
+    });
+    let Some((text_key, last)) = last else {
+        details.push(Value::Object(fields));
+        return;
+    };
+    for (key, value) in fields {
+        let text = key == text_key;
+        let slot = last.entry(key).or_insert(Value::Null);
+        if slot.is_null() {
+            *slot = value;
+        } else if let (true, Value::String(known), Value::String(more)) = (text, slot, &value) {
+            known.push_str(more);
+        }
+    }
+}
+
+/// Returns whether a `reasoning.text` entry carries a signature, which
+/// closes the block it signs.
+fn is_signed(entry: &serde_json::Map<String, Value>) -> bool {
+    entry
+        .get("signature")
+        .and_then(Value::as_str)
+        .is_some_and(|signature| !signature.is_empty())
+}
+
 /// Provider-independent fields extracted from the first completion choice.
 struct ChatCompletion {
     content: Option<String>,
@@ -979,6 +1064,9 @@ struct ChatCompletion {
     /// `finish_reason`, such as `OpenRouter`, reports it beside that one.
     native_finish_reason: Option<String>,
     reasoning_content: Option<String>,
+    /// Entries of the message's `reasoning_details`, in order, as gateways
+    /// such as `OpenRouter` return them for reasoning models.
+    reasoning_details: Vec<Value>,
     tool_calls: Vec<ChatCompletionToolCall>,
 }
 
@@ -1068,6 +1156,8 @@ struct ChunkStream {
     /// arguments are answer text.
     output_tool: bool,
     reasoning_content: Option<String>,
+    /// Message reasoning state accumulated from its streamed fragments.
+    reasoning_details: Vec<Value>,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
     /// Whether the usage's cost is read, as the provider specification
@@ -1147,6 +1237,7 @@ impl ChunkStream {
             metadata,
             native_finish_reason: self.native_finish_reason,
             reasoning_content: self.reasoning_content,
+            reasoning_details: self.reasoning_details,
             tool_calls: self
                 .calls
                 .into_iter()
@@ -1331,6 +1422,10 @@ impl EventReader for ChunkStream {
                 .push_str(&text);
             self.report(ResponseDelta::Reasoning(text));
         }
+        for entry in delta.reasoning_details.into_iter().flatten() {
+            self.grow(entry.to_string().len())?;
+            merge_reasoning_detail(&mut self.reasoning_details, entry);
+        }
         for call in delta.tool_calls.into_iter().flatten() {
             self.read_call(call)?;
         }
@@ -1432,6 +1527,8 @@ enum ChatCompletionMessagePayload {
         content: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         reasoning_content: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reasoning_details: Option<Value>,
         role: &'static str,
         tool_calls: Vec<ChatCompletionOutgoingToolCall>,
     },
@@ -1594,6 +1691,7 @@ impl ChatCompletionResponse {
                 choice.message.reasoning_content,
                 choice.message.reasoning,
             ),
+            reasoning_details: choice.message.reasoning_details.unwrap_or_default(),
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
         }))
     }
@@ -1705,6 +1803,10 @@ struct ChunkDelta {
     reasoning: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     reasoning_content: Option<String>,
+    /// Fragments of the message's reasoning state; one sent in another
+    /// shape than an array reads as absent.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    reasoning_details: Option<Vec<Value>>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     tool_calls: Option<Vec<ChunkToolCall>>,
 }
@@ -1752,6 +1854,10 @@ struct ChatCompletionMessage {
     reasoning: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
+    /// Reasoning state the provider expects back on this message; one sent
+    /// in another shape than an array reads as absent.
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    reasoning_details: Option<Vec<Value>>,
     #[serde(default)]
     tool_calls: Option<Vec<ChatCompletionToolCall>>,
 }

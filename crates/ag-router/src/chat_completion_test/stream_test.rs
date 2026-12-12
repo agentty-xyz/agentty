@@ -625,3 +625,56 @@ fn reads_a_stream_whose_reasoning_is_not_text() {
     assert_eq!(chunks.content.as_deref(), Some("ab"));
     assert_eq!(chunks.reasoning_content.as_deref(), Some("plan"));
 }
+
+#[test]
+fn accumulates_streamed_reasoning_details_as_openrouter_does() {
+    // Arrange
+    let delta = |details: serde_json::Value| {
+        let chunk = json!({"choices": [{"index": 0, "delta": {"reasoning_details": details}}]});
+
+        format!("data: {chunk}\n\n")
+    };
+    let text = |text: &str, signature: Option<&str>| {
+        json!({"type": "reasoning.text", "text": text, "signature": signature,
+            "id": null, "format": "unknown", "index": 0})
+    };
+    let summary =
+        |summary: &str| json!({"type": "reasoning.summary", "summary": summary, "index": 0});
+    let encrypted = |data: &str| json!({"type": "reasoning.encrypted", "data": data, "id": "r1"});
+    let stream = [
+        delta(json!([text("Need ", None), text("a", None)])),
+        // A later fragment fills what the first lacked, and its signature
+        // closes the block.
+        delta(
+            json!([{"type": "reasoning.text", "text": " plan.", "signature": "sig-1",
+            "id": "rt-1", "index": 0}]),
+        ),
+        delta(json!([text("Next", None)])),
+        delta(json!([summary("Look "), summary("up.")])),
+        delta(json!([encrypted("enc-a"), encrypted("enc-b")])),
+        delta(json!(["opaque", text("Last", None)])),
+        delta(json!({"type": "reasoning.text"})),
+    ]
+    .concat();
+    let mut chunks = ChunkStream::new(false);
+
+    // Act
+    let read = chunks.push(stream.as_bytes());
+
+    // Assert
+    assert!(matches!(read, Ok(false)));
+    assert_eq!(
+        chunks.reasoning_details,
+        [
+            json!({"type": "reasoning.text", "text": "Need a plan.", "signature": "sig-1",
+                "id": "rt-1", "format": "unknown", "index": 0}),
+            text("Next", None),
+            json!({"type": "reasoning.summary", "summary": "Look up.", "index": 0}),
+            encrypted("enc-a"),
+            encrypted("enc-b"),
+            json!("opaque"),
+            text("Last", None),
+        ]
+    );
+    assert!(chunks.content_bytes > 0);
+}

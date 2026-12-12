@@ -1251,7 +1251,15 @@ fn batched_tool_message_retained_bytes_sums_each_call() {
                 "signature",
             )))
         })
-        .expect("bounded text and signature"),
+        .and_then(|call| {
+            call.with_reasoning_details(Some(ag_router::ReasoningDetails::new(
+                "openrouter",
+                "google/gemini-3-flash",
+                "0a1b2c",
+                json!([{"data": "enc"}]),
+            )))
+        })
+        .expect("bounded text, signature, and reasoning state"),
         tool::ToolCall::read(
             "call_readme".to_string(),
             serde_json::from_value(json!({"path": "README.md"}))
@@ -1266,7 +1274,8 @@ fn batched_tool_message_retained_bytes_sums_each_call() {
         + r#"{"path":"Cargo.toml"}"#.len()
         + "reasoning".len()
         + "notes".len()
-        + "signature".len();
+        + "signature".len()
+        + r#"[{"data":"enc"}]"#.len();
     let expected = first + "call_readme".len() + "read".len() + r#"{"path":"README.md"}"#.len();
 
     // Act
@@ -1996,9 +2005,15 @@ fn reasoning_messages_route_with_their_answer_and_reasoning() {
 
 #[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
-fn tool_calls_carry_their_thought_signature_to_and_from_the_router() {
+fn tool_calls_carry_their_thought_signature_and_reasoning_details_to_and_from_the_router() {
     // Arrange
     let signature = ag_router::ThoughtSignature::new("gemini", "gemini-3-flash", "0a1b2c", "sig-a");
+    let details = ag_router::ReasoningDetails::new(
+        "gemini",
+        "gemini-3-flash",
+        "0a1b2c",
+        json!([{"type": "reasoning.encrypted", "data": "enc-a"}]),
+    );
     let routed_call = ag_router::ToolCall::from_json(
         "call_read".to_string(),
         "read",
@@ -2006,6 +2021,7 @@ fn tool_calls_carry_their_thought_signature_to_and_from_the_router() {
         None,
     )
     .and_then(|call| call.with_thought_signature(Some(signature.clone())))
+    .and_then(|call| call.with_reasoning_details(Some(details.clone())))
     .expect("signed router call");
 
     // Act
@@ -2025,6 +2041,13 @@ fn tool_calls_carry_their_thought_signature_to_and_from_the_router() {
             .call()
             .and_then(tool::ToolCall::thought_signature),
         Some(&signature)
+    );
+    assert_eq!(
+        completion
+            .response()
+            .call()
+            .and_then(tool::ToolCall::reasoning_details),
+        Some(&details)
     );
     assert_eq!(
         routed,

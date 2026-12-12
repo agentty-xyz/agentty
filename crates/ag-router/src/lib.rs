@@ -83,7 +83,8 @@ pub use schema::{
 };
 pub use stream::{DeltaObserver, ResponseDelta};
 pub use tool::{
-    ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name, replayable_function_name,
+    ReasoningDetails, ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name,
+    replayable_function_name,
 };
 
 /// Compiles the README's Rust examples as doctests.

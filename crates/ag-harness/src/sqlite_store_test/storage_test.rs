@@ -885,11 +885,68 @@ fn persisted_calls_store_their_thought_signature_only_when_present() {
         r#""thought_signature":{"model":"gemini-3-flash","origin":"0a1b2c","#,
         r#""provider":"gemini","value":"sig-a"}"#
     )));
+    assert!(!encoded_signed.payload.contains("reasoning_details"));
     assert_eq!(
         encoded_signed.payload.matches("thought_signature").count(),
         1
     );
     assert_eq!(decoded_signed, signed);
+    assert!(matches!(
+        decoded_oversized,
+        Err(SessionError::InvalidData { .. })
+    ));
+}
+
+#[test]
+fn persisted_calls_store_their_reasoning_details_only_when_present() {
+    // Arrange
+    let legacy =
+        r#"{"arguments":{"command":"ls"},"id":"call","name":"bash","reasoning_content":null}"#;
+    let oversized = serde_json::json!({
+        "arguments": {"command": "ls"},
+        "id": "call",
+        "name": "bash",
+        "reasoning_content": null,
+        "reasoning_details": {
+            "model": "google/gemini-3-flash",
+            "origin": "0a1b2c",
+            "provider": "openrouter",
+            "value": ["x".repeat(ag_router::RESPONSE_CONTENT_LIMIT_BYTES)]
+        }
+    })
+    .to_string();
+    // Fields in an order and a number in a form a re-encoding could change.
+    let value: serde_json::Value = serde_json::from_str(
+        r#"[{"type":"reasoning.encrypted","data":"enc-a","id":"r1","index":0,"weight":1.50}]"#,
+    )
+    .expect("reasoning state parses");
+    let details =
+        ag_router::ReasoningDetails::new("openrouter", "google/gemini-3-flash", "0a1b2c", value);
+    let detailed = ModelMessage::AssistantToolCalls(vec![
+        read_call("read-one")
+            .with_reasoning_details(Some(details))
+            .expect("bounded reasoning state"),
+        read_call("read-two"),
+    ]);
+
+    // Act
+    let decoded_legacy = EncodedMessage::into_message("assistant_tool_call", legacy);
+    let encoded = EncodedMessage::from_message(&detailed).expect("encode");
+    let decoded = EncodedMessage::into_message(encoded.kind, &encoded.payload).expect("decode");
+    let decoded_oversized = EncodedMessage::into_message("assistant_tool_call", &oversized);
+
+    // Assert
+    assert!(matches!(
+        decoded_legacy,
+        Ok(ModelMessage::AssistantToolCall(call)) if call.reasoning_details().is_none()
+    ));
+    assert!(encoded.payload.contains(concat!(
+        r#""reasoning_details":{"model":"google/gemini-3-flash","origin":"0a1b2c","#,
+        r#""provider":"openrouter","value":[{"type":"reasoning.encrypted","data":"enc-a","#,
+        r#""id":"r1","index":0,"weight":1.50}]}"#
+    )));
+    assert_eq!(encoded.payload.matches("reasoning_details").count(), 1);
+    assert_eq!(decoded, detailed);
     assert!(matches!(
         decoded_oversized,
         Err(SessionError::InvalidData { .. })
