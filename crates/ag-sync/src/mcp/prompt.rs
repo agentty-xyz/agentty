@@ -155,20 +155,36 @@ fn plan_goal(goal: &str) -> String {
          ask in your reply and wait for the answer, until you know what done means, what is out \
          of scope, and which parts are unknown. Never guess what only the user can say.\n2. Call \
          project_context and read the open milestones, then search_tasks with words of the goal. \
-         Reuse what exists; file nothing twice. An open milestone covers the goal when its goal \
-         or its open tasks are the same kind of work: file the missing work under it, and never \
-         move a task that exists to another milestone.\n3. When no open milestone covers the \
-         goal, create one. File the tasks in order with create_tasks, each with acceptance \
-         criteria and a human_input forecast. File each unknown part as a checkpoint that waits \
-         on the known step it follows, and order no checkpoint after another: nobody knows their \
-         order yet.\n4. Add a dependency only where a task needs another's result, and file it \
-         with the task in the same call, not afterwards. Cut the work so that the conflicts you \
-         can foresee do not arise. Never make a task wait only because it may touch the same \
-         files as another: conflicts are resolved when work lands, and independent tasks should \
-         be able to run in parallel.\n5. For every task whose forecast is above none, ask the \
-         user its question in this conversation once the task is filed, as item 1 says, even when \
-         the interview touched it, and record each answer with record_input, in their words. Ask \
-         them all before you end.\n6. End with a summary: the milestone and tasks you filed, with \
+         Reuse what exists; file nothing twice, and never move a task that exists to another \
+         milestone. Choose the milestone by its goal and criteria, never by its title or a word \
+         it shares with the goal: an open milestone covers the goal only when finishing the goal \
+         carries out its goal or makes one of its criteria true. It does not cover the goal \
+         because the goal touches its product or area, or because tasks the new work builds on \
+         sit in it: a goal that adds a capability its goal does not name is not part of it. File \
+         the missing work under a milestone that covers the goal.\n3. When no open milestone \
+         covers the goal, create one with a goal and criteria, and with depends_on the milestones \
+         whose work it builds on; never stretch a near one to hold the goal. File the tasks in \
+         order with create_tasks, each with acceptance criteria and a human_input forecast.\n4. \
+         File each unknown part as a checkpoint. Ask it of every part before you file it: when \
+         naming its tasks means choosing a mechanism, an interface, or a decision that belongs to \
+         the user, the part is unknown, and so is a part the goal asks to find out, research, \
+         decide, or cover, or whose tasks the goal says to file later. Its brief states the goal \
+         and the questions. A checkpoint waits on the known step it follows; order no checkpoint \
+         after another, since nobody knows their order yet, and file no task that waits on a \
+         checkpoint of yours, directly or through other tasks: the session that takes it plans \
+         what follows. File every other deliverable as a task, on the most likely reading. A \
+         checkpoint whose questions only the user can answer is forecast as their decision before \
+         it starts, with human_input kind decision and when before_start, never as none.\n5. Add \
+         a dependency on every task whose result a task uses, such as a tool, a route, or a \
+         feature it calls, extends, reads, shows, or documents, and on no other, and file it with \
+         the task in the same call, not afterwards. A task does not wait for one that only shares \
+         its area or that it could be done without. Cut the work so that the conflicts you can \
+         foresee do not arise. Never make a task wait only because it may touch the same files as \
+         another: conflicts are resolved when work lands, and independent tasks should be able to \
+         run in parallel.\n6. For every task whose forecast is above none, ask the user its \
+         question in this conversation once the task is filed, as item 1 says, even when the \
+         interview touched it, and record each answer with record_input, in their words. Ask them \
+         all before you end.\n7. End with a summary: the milestone and tasks you filed, with \
          their numbers and dependencies, the answers you recorded, and the questions still open."
     )
 }

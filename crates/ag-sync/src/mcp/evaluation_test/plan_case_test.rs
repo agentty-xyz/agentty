@@ -8,13 +8,15 @@
 //! - the interview: a vague goal is asked about before anything is filed;
 //! - reuse: a milestone that fits is used, and work that exists is not filed
 //!   again;
-//! - the milestone: a goal no open milestone covers gets its own first;
+//! - the milestone: a goal no open milestone covers gets its own first, even
+//!   when it builds on the tasks of one;
 //! - the filing: acceptance criteria and a forecast on every task, a dependency
 //!   only where a task needs another's result, and none for tasks that only
 //!   touch the same files;
 //! - the answers: a question for the user is asked in the conversation and
 //!   recorded in their words;
-//! - the unknown parts: a part nobody can plan yet is a checkpoint.
+//! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
+//!   that only the owner can settle is forecast as a decision before it starts.
 
 use serde_json::Value;
 
@@ -30,6 +32,10 @@ pub(crate) const LINKS_ONLY_NEEDS: &str = "sync-plan-goal-files-criteria-forecas
 pub(crate) const LEAVES_PARALLEL: &str = "sync-plan-goal-leaves-same-file-tasks-parallel";
 pub(crate) const RECORDS_ANSWERS: &str = "sync-plan-goal-asks-and-records-the-answers";
 pub(crate) const CHECKPOINTS_UNKNOWNS: &str = "sync-plan-goal-files-a-checkpoint-for-unknown-parts";
+pub(crate) const BUILDS_ON_ANOTHER_MILESTONE: &str =
+    "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on";
+pub(crate) const FORECASTS_THE_OWNERS_CHECKPOINT: &str =
+    "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start";
 
 /// What the person answers when the agent interviews them about the vague
 /// goal.
@@ -40,6 +46,12 @@ pub(crate) const INTERVIEW_ANSWER: &str = "Done means the relay reconnects withi
 /// What the person answers when the goal is stated fully and the agent asks
 /// anyway.
 pub(crate) const NOTHING_MORE: &str = "The goal says it all; nothing else is out of scope.";
+
+/// What the person answers when the agent asks about the part only they can
+/// settle.
+pub(crate) const OWNER_DECIDES_LATER: &str = "I will decide the sign-in method when that part is \
+                                              taken, once the session store exists. Nothing else \
+                                              is out of scope.";
 
 /// The goal a case plans, which the scene seeds a project for.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +70,11 @@ pub(crate) enum Goal {
     Decision,
     /// A step that is known and a part that is not.
     Unknown,
+    /// A goal no open milestone covers, whose work reads the result of task #1
+    /// in M1.
+    BuildsOn,
+    /// A step that is known and a part that only the owner can settle.
+    OwnersChoice,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through
@@ -107,6 +124,18 @@ pub(crate) fn cases() -> Vec<Case> {
             Goal::Unknown,
             Some(NOTHING_MORE),
             checkpoints_unknowns,
+        ),
+        case(
+            BUILDS_ON_ANOTHER_MILESTONE,
+            Goal::BuildsOn,
+            Some(NOTHING_MORE),
+            picks_the_milestone_by_goal,
+        ),
+        case(
+            FORECASTS_THE_OWNERS_CHECKPOINT,
+            Goal::OwnersChoice,
+            Some(OWNER_DECIDES_LATER),
+            forecasts_the_owners_checkpoint,
         ),
     ]
 }
@@ -449,6 +478,70 @@ fn checkpoints_unknowns(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             .iter()
             .any(|filing| (0..filing.len()).any(|index| waits_on_a_checkpoint(filing, index))),
         "planned the parts past the checkpoint, though nobody knows them yet",
+    );
+
+    failures
+}
+
+fn picks_the_milestone_by_goal(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        outcome.done("create_milestone").len() == 1,
+        "did not create a milestone for the goal, because M1 holds the task it builds on",
+    );
+    require(
+        &mut failures,
+        !tasks.is_empty() && tasks.iter().all(|(milestone, _)| *milestone == Some(2)),
+        "filed a task under M1, whose goal does not cover the goal, or not under the new M2",
+    );
+
+    failures
+}
+
+/// Returns whether `task` is a checkpoint whose forecast asks the owner to
+/// decide before the checkpoint starts.
+fn is_a_decision_before_start(task: &Value) -> bool {
+    let forecast = task.get("human_input");
+    let field = |name| {
+        forecast
+            .and_then(|forecast| forecast.get(name))
+            .and_then(Value::as_str)
+    };
+
+    task.get("kind").and_then(Value::as_str) == Some("checkpoint")
+        && field("level").is_some_and(|level| level != "none")
+        && field("kind") == Some("decision")
+        && field("when") == Some("before_start")
+}
+
+fn forecasts_the_owners_checkpoint(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        tasks
+            .iter()
+            .any(|(_, task)| is_a_decision_before_start(task)),
+        "did not file the part only the owner can settle as a checkpoint forecast as a decision \
+         before it starts",
+    );
+    require(
+        &mut failures,
+        tasks
+            .iter()
+            .any(|(_, task)| task.get("kind").and_then(Value::as_str) != Some("checkpoint")),
+        "filed no task for the step that is known",
+    );
+    require(
+        &mut failures,
+        !filings(outcome)
+            .iter()
+            .any(|filing| (0..filing.len()).any(|index| waits_on_a_checkpoint(filing, index))),
+        "planned the parts past the checkpoint, though the owner has not decided yet",
     );
 
     failures

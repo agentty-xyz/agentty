@@ -1015,7 +1015,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "936f09f3d734efe88705551d6021d85b93eadb7ed969f8d339ef0d52d8a5cfc0"
+sha256 = "964a355bac2f69267016a87662b79d43589a5b393c8da8c44631990219c1a809"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1024,6 +1024,8 @@ cases = [
     "sync-plan-goal-leaves-same-file-tasks-parallel",
     "sync-plan-goal-asks-and-records-the-answers",
     "sync-plan-goal-files-a-checkpoint-for-unknown-parts",
+    "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on",
+    "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start",
 ]
 
 [[instruction]]

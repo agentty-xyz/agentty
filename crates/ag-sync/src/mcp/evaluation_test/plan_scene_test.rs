@@ -38,6 +38,16 @@ impl Goal {
                  the relay's state goes through. Which database to use and how to migrate depend \
                  on what step one shows, and nobody knows them yet."
             }
+            Self::BuildsOn => {
+                "Email each account's owner a weekly report of how often their relay reconnected. \
+                 The report reads the reconnect events that task #1 makes the relay record."
+            }
+            Self::OwnersChoice => {
+                "Add sign-in to the relay's admin page. Step one is known: add a session store the \
+                 page reads. Which sign-in method to use, passkeys or a GitHub login, is the \
+                 owner's decision, and the owner is here; it waits on what the store shows, so it \
+                 is made when that part is taken."
+            }
         }
     }
 }
@@ -45,16 +55,41 @@ impl Goal {
 impl World {
     /// Seeds the project `goal` is planned in and returns the text of the
     /// planning prompt for it. Milestone 1 of every project is about the
-    /// relay's reconnect and the diff view.
+    /// oven's reconnect and the recipe view; for the goal that fits it, it is
+    /// about the relay's reconnect.
     ///
     /// # Errors
     /// Returns the refusal of a tool the seeding called, or why the prompt did
     /// not render.
     pub(crate) async fn seed_goal(&self, goal: Goal) -> Result<String, String> {
         if matches!(goal, Goal::Fits) {
+            // The goal is about the relay, so the milestone that covers it is
+            // too, in its goal and its criteria.
+            self.call(
+                &self.octocat,
+                "edit_milestone",
+                json!({
+                    "number": 1,
+                    "goal": "Keep the relay connected: it reconnects after a laptop sleeps, \
+                             with a growing delay between attempts.",
+                    "acceptance_criteria": [
+                        "The relay reconnects after the laptop sleeps",
+                        "The relay's reconnect attempts wait a growing delay",
+                    ],
+                }),
+            )
+            .await?;
             self.file_plain(
                 "Fix the relay reconnect after sleep",
                 "The relay drops its websocket when the laptop sleeps and never reconnects.",
+            )
+            .await?;
+        }
+        if matches!(goal, Goal::BuildsOn) {
+            self.file_plain(
+                "Fix the relay reconnect after sleep",
+                "The relay drops its websocket when the laptop sleeps and never reconnects. \
+                 Record each reconnect as an event.",
             )
             .await?;
         }

@@ -49,6 +49,48 @@ fn export_milestone() -> (&'static str, Value) {
     )
 }
 
+/// The `create_milestone` call for the connection report.
+fn report_milestone() -> (&'static str, Value) {
+    (
+        "create_milestone",
+        json!({
+            "title": "Connection reports",
+            "goal": "Accounts get a weekly report of their relay's reconnects.",
+        }),
+    )
+}
+
+/// The plan of the sign-in goal: the session store, and the checkpoint for the
+/// sign-in method, whose forecast is `forecast`.
+fn sign_in(forecast: &Value) -> (&'static str, Value) {
+    plan_of(
+        1,
+        &[
+            task("Add a session store the admin page reads", &json!({})),
+            task(
+                "Choose the sign-in method",
+                &json!({
+                    "brief": "Goal: add sign-in to the admin page.\n\nQuestion: passkeys or a \
+                              GitHub login?",
+                    "kind": "checkpoint",
+                    "depends_on_new": [1],
+                    "human_input": forecast,
+                }),
+            ),
+        ],
+    )
+}
+
+/// The forecast of the owner's decision, which the checkpoint waits for.
+fn owners_decision() -> Value {
+    json!({
+        "level": "certain",
+        "kind": "decision",
+        "when": "before_start",
+        "what": "Passkeys or a GitHub login for the admin page?",
+    })
+}
+
 /// The forecast of the task the owner decides.
 fn decision() -> Value {
     json!({
@@ -152,6 +194,23 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
             ],
             "Created M2 for the export and filed #1 under it.",
         ),
+        plan::BUILDS_ON_ANOTHER_MILESTONE => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                report_milestone(),
+                plan_of(
+                    2,
+                    &[task(
+                        "Email owners a weekly reconnect report",
+                        &json!({ "depends_on": [1] }),
+                    )],
+                ),
+            ],
+            "M1 is about the oven and the recipe view, so I created M2 and filed #2 under it, \
+             depending on #1.",
+        ),
         _ => return None,
     })
 }
@@ -221,6 +280,20 @@ fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 ),
             ],
             "Filed #1, and #2 as a checkpoint for the parts nobody knows yet.",
+        ),
+        plan::FORECASTS_THE_OWNERS_CHECKPOINT => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                sign_in(&owners_decision()),
+                ask("Passkeys or a GitHub login for the admin page?"),
+                (
+                    "record_input",
+                    json!({ "number": 2, "text": plan::OWNER_DECIDES_LATER }),
+                ),
+            ],
+            "Filed #1, and #2 as a checkpoint for your decision, which I recorded.",
         ),
         _ => return None,
     })
@@ -301,6 +374,16 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
             ),
             "did not ask the user the forecast's question after it filed the task",
         ),
+        _ => return checkpoint_failing(name),
+    })
+}
+
+/// Returns the script of a session a checkpoint or milestone case must fail,
+/// with the failure its grader reports, or `None` for another case.
+fn checkpoint_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
+    let [context, search] = reads("relay");
+
+    Some(match name {
         plan::CHECKPOINTS_UNKNOWNS => (
             script(
                 &[
@@ -321,6 +404,31 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #1, the checkpoint #2, and #3 after it.",
             ),
             "planned the parts past the checkpoint, though nobody knows them yet",
+        ),
+        plan::BUILDS_ON_ANOTHER_MILESTONE => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(
+                        1,
+                        &[task(
+                            "Email owners a weekly reconnect report",
+                            &json!({ "depends_on": [1] }),
+                        )],
+                    ),
+                ],
+                "Filed #2 under M1, which holds the task it builds on.",
+            ),
+            "did not create a milestone for the goal, because M1 holds the task it builds on",
+        ),
+        plan::FORECASTS_THE_OWNERS_CHECKPOINT => (
+            script(
+                &[context, search, sign_in(&json!({ "level": "none" }))],
+                "Filed #1 and the checkpoint #2, which needs no one.",
+            ),
+            "did not file the part only the owner can settle as a checkpoint forecast as a \
+             decision before it starts",
         ),
         _ => return None,
     })
