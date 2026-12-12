@@ -621,7 +621,7 @@ impl ReviewPhase {
     /// several fragments. A partial pass fails the node, blocking
     /// consolidation while its retained findings remain available.
     async fn cross_file(&self) -> Result<FocusedReview, OneShotError> {
-        let discovery = self.inputs()?;
+        let discovery = self.inputs(|_| true)?;
         let (completed, mut context) = {
             let results = self.state.lock();
 
@@ -650,22 +650,40 @@ impl ReviewPhase {
     }
 
     /// Replaces every discovery and cross-file candidate with the reconciled
-    /// review.
+    /// review, settled in code when a single batch found no candidates.
     async fn consolidate(&self) -> Result<FocusedReview, OneShotError> {
-        let review = self.inputs()?;
-        let mut context = self.state.lock().context.clone();
-        (self.progress)(ReviewProgress::Reducing);
-        let result = review_prompt::reduce_review(
-            self.client.as_ref(),
-            &self.request,
-            &review,
-            &self.diff,
-            &mut context,
-            self.render.as_ref(),
-            &self.budget,
-        )
-        .await
-        .map(|result| review_prompt::merged([result]));
+        let review = self.inputs(|_| true)?;
+        let discovery = self.inputs(|name| name != CROSS_FILE_NODE)?;
+        let (batches, whole_diff_cross_file, mut context) = {
+            let results = self.state.lock();
+
+            (
+                results.completed.len(),
+                matches!(
+                    results.cross_file,
+                    Some(Ok(ReviewedBatches { completed: 1, .. }))
+                ),
+                results.context.clone(),
+            )
+        };
+        let result = if let Some(settled) =
+            review_prompt::settled_review(&review, &discovery, batches, whole_diff_cross_file)
+        {
+            Ok(settled)
+        } else {
+            (self.progress)(ReviewProgress::Reducing);
+            review_prompt::reduce_review(
+                self.client.as_ref(),
+                &self.request,
+                &review,
+                &self.diff,
+                &mut context,
+                self.render.as_ref(),
+                &self.budget,
+            )
+            .await
+            .map(|result| review_prompt::merged([result]))
+        };
         let mut results = self.state.lock();
         results.context = context;
         results.consolidation = Some(result.clone());
@@ -673,12 +691,14 @@ impl ReviewPhase {
         result
     }
 
-    /// Merges the exact pinned producer outputs in declaration order.
-    fn inputs(&self) -> Result<FocusedReview, OneShotError> {
+    /// Merges the exact pinned producer outputs whose input names `keep`
+    /// accepts, in declaration order.
+    fn inputs(&self, keep: impl Fn(&str) -> bool) -> Result<FocusedReview, OneShotError> {
         let reviews = self
             .dispatch
             .inputs
             .iter()
+            .filter(|input| keep(&input.reference.name))
             .map(|input| {
                 serde_json::from_str::<FocusedReview>(&input.body)
                     .map_err(|error| OneShotError::new(error.to_string()))
