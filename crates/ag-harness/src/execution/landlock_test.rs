@@ -204,7 +204,6 @@ mod linux {
             confine(&configuration).is_err(),
             "socket grants exclude the network grant"
         );
-        configuration.network = false;
         if super::super::confines_unix_sockets(abi()) {
             let handled = ruleset(
                 super::super::ACCESS_RESOLVE_UNIX,
@@ -220,7 +219,7 @@ mod linux {
             add_rule(&handled, &anchor, super::super::ACCESS_RESOLVE_UNIX)
                 .expect("a socket file takes the path right");
         } else {
-            configuration.unix_sockets = vec![socket];
+            configuration.network = false;
             assert!(
                 confine(&configuration).is_err(),
                 "kernels without path confinement refuse socket grants"

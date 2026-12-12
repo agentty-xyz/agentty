@@ -932,8 +932,8 @@ async fn native_linux_unix_socket_grants_reach_only_listed_sockets_or_are_refuse
     let confined = landlock_abi() >= 9;
 
     // Act
-    let offline = harness.turn(&command, offline).await;
-    let networked = harness.turn(&command, networked).await;
+    let offline = harness.turn(command.as_str(), offline).await;
+    let networked = harness.turn(command.as_str(), networked).await;
 
     // Assert
     let refused = |result: &Result<_, ag_harness::TurnError>| {
