@@ -112,18 +112,29 @@ pub struct TranscriptUsage {
     /// Reasoning tokens, or `None` when a model request of the turn did not
     /// report its count; `Some(0)` is a reported zero.
     pub reasoning: Option<u64>,
+    /// Model requests of the turn whose provider reported no input or output
+    /// count. While it is not zero, `input` and `output` are lower bounds,
+    /// and no request reported usage when both are also zero.
+    pub unreported_requests: u32,
 }
 
 impl TranscriptUsage {
-    /// Returns usage of `input` and `output` tokens, with no cached input
-    /// and an unknown reasoning count.
+    /// Returns usage of `input` and `output` tokens, with no cached input,
+    /// an unknown reasoning count, and no unreported request.
     pub fn new(input: u64, output: u64) -> Self {
         Self {
             cache_read: 0,
             input,
             output,
             reasoning: None,
+            unreported_requests: 0,
         }
+    }
+
+    /// Returns whether no model request of the turn reported its input or
+    /// output count, which leaves every count unknown.
+    pub fn is_unreported(&self) -> bool {
+        self.unreported_requests > 0 && self.input == 0 && self.output == 0
     }
 }
 

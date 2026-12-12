@@ -34,6 +34,7 @@ pub(super) fn turn(record: TurnRecord) -> TranscriptTurn {
         transcript_usage.cache_read = usage.cache_read;
         transcript_usage.reasoning =
             (usage.reasoning_unreported_requests == 0).then_some(usage.reasoning);
+        transcript_usage.unreported_requests = usage.unreported_requests;
 
         transcript_usage
     });

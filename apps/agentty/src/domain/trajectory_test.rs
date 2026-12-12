@@ -6,7 +6,7 @@ use ag_contracts::{
 };
 
 use crate::domain::trajectory::{
-    Trajectory, TrajectoryDetail, TrajectoryExpansion, TrajectoryNode, TrajectoryRole,
+    TokenTotal, Trajectory, TrajectoryDetail, TrajectoryExpansion, TrajectoryNode, TrajectoryRole,
     TrajectoryRow, TurnStats, status_label,
 };
 
@@ -388,6 +388,147 @@ fn nodes_name_the_node_that_holds_them() {
     }
 }
 
+/// Returns an exact token total of `count`.
+fn known(count: u64) -> TokenTotal {
+    TokenTotal::Known {
+        count,
+        is_lower_bound: false,
+    }
+}
+
+/// Returns a trajectory of one turn per usage in `usages`, each `(input,
+/// output, unreported_requests)`.
+fn trajectory_with_usage(usages: &[(u64, u64, u32)]) -> Trajectory {
+    let turns = usages
+        .iter()
+        .zip(0..)
+        .map(|(&(input, output, unreported_requests), index)| {
+            let mut turn = turn(index, &["Create notes"], None, Vec::new());
+            let mut usage = TranscriptUsage::new(input, output);
+            usage.cache_read = 5;
+            usage.reasoning = Some(4);
+            usage.unreported_requests = unreported_requests;
+            turn.usage = Some(usage);
+
+            turn
+        })
+        .collect();
+
+    Trajectory::new(turns)
+}
+
+/// Returns a lower-bound token total of `count`.
+fn lower_bound(count: u64) -> TokenTotal {
+    TokenTotal::Known {
+        count,
+        is_lower_bound: true,
+    }
+}
+
+#[test]
+fn turn_stats_mark_unreported_requests_as_the_usage_panel_does() {
+    // Arrange
+    let cases = [
+        ("every request reported", (100, 20, 0), known(120)),
+        ("reported zero", (0, 0, 0), known(0)),
+        ("partly reported", (100, 0, 1), lower_bound(100)),
+        ("nothing reported", (0, 0, 1), TokenTotal::Unreported),
+    ];
+
+    for (name, usage, expected) in cases {
+        // Act
+        let stats = trajectory_with_usage(&[usage]).turn_stats(0);
+
+        // Assert
+        assert_eq!(stats.tokens, Some(expected), "{name}");
+    }
+}
+
+#[test]
+fn token_totals_mark_unreported_requests_as_the_usage_panel_does() {
+    // Arrange
+    let cases = [
+        ("one reported turn", vec![(100, 20, 0)], known(120)),
+        (
+            "nothing reported in any turn",
+            vec![(0, 0, 1), (0, 0, 2)],
+            TokenTotal::Unreported,
+        ),
+        (
+            "one turn unreported",
+            vec![(100, 20, 0), (0, 0, 1)],
+            lower_bound(120),
+        ),
+        (
+            "one turn unreported first",
+            vec![(0, 0, 1), (100, 20, 0)],
+            lower_bound(120),
+        ),
+        (
+            "one turn partly reported",
+            vec![(100, 20, 0), (30, 0, 1)],
+            lower_bound(150),
+        ),
+    ];
+
+    for (name, usages, expected) in cases {
+        let trajectory = trajectory_with_usage(&usages);
+
+        // Act
+        let (_, tokens) = trajectory.totals();
+
+        // Assert
+        assert_eq!(tokens, expected, "{name}");
+    }
+}
+
+#[test]
+fn token_total_labels_spell_unknown_and_lower_bounds_as_the_usage_panel_does() {
+    // Arrange
+    let cases = [
+        (known(1_500), "1500"),
+        (lower_bound(1_500), "≥1500"),
+        (TokenTotal::Unreported, "?"),
+    ];
+
+    for (total, expected) in cases {
+        // Act
+        let label = total.label(|count| count.to_string());
+
+        // Assert
+        assert_eq!(label, expected);
+    }
+}
+
+#[test]
+fn turn_details_show_unreported_token_counts_as_the_usage_panel_does() {
+    // Arrange
+    let cases = [
+        (
+            "every request reported",
+            (100, 20, 0),
+            ["100", "5", "20", "4"],
+        ),
+        ("reported zero", (0, 0, 0), ["0", "5", "0", "4"]),
+        ("partly reported", (100, 0, 1), ["≥100", "—", "≥0", "—"]),
+        ("nothing reported", (0, 0, 1), ["?", "?", "?", "?"]),
+    ];
+
+    for (name, usage, expected) in cases {
+        // Act
+        let detail = trajectory_with_usage(&[usage]).detail(TrajectoryNode::Turn(0));
+
+        // Assert
+        let tokens = detail
+            .facts
+            .iter()
+            .filter(|(label, _)| label.ends_with(" tokens"))
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(tokens, expected, "{name}");
+    }
+}
+
 #[test]
 fn turn_stats_and_totals_count_calls_tokens_and_duration() {
     // Arrange
@@ -404,12 +545,12 @@ fn turn_stats_and_totals_count_calls_tokens_and_duration() {
             calls: 1,
             duration: Duration::from_secs(3),
             status: TranscriptTurnStatus::Completed,
-            tokens: Some(120),
+            tokens: Some(known(120)),
         }
     );
     assert_eq!(second.status, TranscriptTurnStatus::Failed);
     assert_eq!(second.tokens, None);
-    assert_eq!(trajectory.totals(), (2, 120));
+    assert_eq!(trajectory.totals(), (2, known(120)));
     assert_eq!(trajectory.turn_count(), 2);
     assert!(!trajectory.is_empty());
     assert!(Trajectory::new(Vec::new()).is_empty());

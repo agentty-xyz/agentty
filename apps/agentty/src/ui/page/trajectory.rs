@@ -231,7 +231,7 @@ fn header_line(panel: &TrajectoryPanel, session_title: &str) -> Line<'static> {
                 "  ·  {} · {} · {} tok",
                 count_label(trajectory.turn_count(), "turn"),
                 count_label(calls, "call"),
-                format_token_count(tokens)
+                tokens.label(format_token_count)
             ),
             Style::default().fg(palette::text_muted()),
         ));
@@ -348,7 +348,7 @@ fn turn_stat_spans(trajectory: &Trajectory, turn: usize) -> Vec<Span<'static>> {
     let duration = i64::try_from(stats.duration.as_secs()).unwrap_or(i64::MAX);
     let mut facts = vec![format_duration_compact(duration)];
     if let Some(tokens) = stats.tokens {
-        facts.push(format!("{} tok", format_token_count(tokens)));
+        facts.push(format!("{} tok", tokens.label(format_token_count)));
     }
     facts.push(count_label(stats.calls, "call"));
     let mut spans = vec![Span::styled(

@@ -14,6 +14,32 @@ fn new_usage_holds_its_input_and_output_with_an_unknown_reasoning_count() {
     assert_eq!(usage.output, 7);
     assert_eq!(usage.cache_read, 0);
     assert_eq!(usage.reasoning, None);
+    assert_eq!(usage.unreported_requests, 0);
+}
+
+#[test]
+fn usage_is_unreported_only_when_no_request_reported_tokens() {
+    // Arrange
+    let usage = |input: u64, output: u64, unreported_requests: u32| {
+        let mut usage = TranscriptUsage::new(input, output);
+        usage.unreported_requests = unreported_requests;
+
+        usage
+    };
+    let cases = [
+        ("every request reported", usage(30, 7, 0), false),
+        ("reported zero tokens", usage(0, 0, 0), false),
+        ("partly reported", usage(30, 0, 1), false),
+        ("nothing reported", usage(0, 0, 2), true),
+    ];
+
+    for (name, usage, expected) in cases {
+        // Act
+        let is_unreported = usage.is_unreported();
+
+        // Assert
+        assert_eq!(is_unreported, expected, "{name}");
+    }
 }
 
 #[test]
