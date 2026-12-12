@@ -88,18 +88,45 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
          through your client's question tool, and carry on once they answer; when it has none, \
          ask in your reply and wait for the answer, until you know what done means",
         "2. Call project_context and read the open milestones, then search_tasks",
-        "file the missing work under it, and never move a task that exists to another milestone.",
-        "3. When no open milestone covers the goal, create one. File the tasks in order with \
-         create_tasks, each with acceptance criteria and a human_input forecast.",
-        "File each unknown part as a checkpoint that waits on the known step it follows, and \
-         order no checkpoint after another: nobody knows their order yet.",
-        "5. For every task whose forecast is above none, ask the user its question in this \
+        "never move a task that exists to another milestone.",
+        "3. When no open milestone covers the goal, create one with a goal and criteria, and with \
+         depends_on the milestones whose work it builds on; never stretch a near one to hold the \
+         goal. File the tasks in order with create_tasks, each with acceptance criteria and a \
+         human_input forecast.",
+        "4. File each unknown part as a checkpoint.",
+        "A checkpoint waits on the known step it follows; order no checkpoint after another, \
+         since nobody knows their order yet, and file no task that waits on a checkpoint of \
+         yours, directly or through other tasks: the session that takes it plans what follows.",
+        "6. For every task whose forecast is above none, ask the user its question in this \
          conversation once the task is filed, as item 1 says, even when the interview touched it, \
          and record each answer with record_input, in their words.",
-        "6. End with a summary:",
+        "7. End with a summary:",
         "the questions still open.",
     ] {
         assert!(text.contains(step), "{step}: {text}");
+    }
+}
+
+#[test]
+fn the_planning_prompt_chooses_the_milestone_by_goal_and_the_checkpoint_by_the_guide() {
+    // Arrange
+    let arguments = goal(&json!("Ship it"));
+
+    // Act
+    let text = plan_text(&arguments);
+
+    // Assert
+    for rule in [
+        "Choose the milestone by its goal and criteria, never by its title or a word it shares \
+         with the goal: an open milestone covers the goal only when finishing the goal carries \
+         out its goal or makes one of its criteria true.",
+        "or because tasks the new work builds on sit in it",
+        "when naming its tasks means choosing a mechanism, an interface, or a decision that \
+         belongs to the user, the part is unknown",
+        "is forecast as their decision before it starts, with human_input kind decision and when \
+         before_start, never as none.",
+    ] {
+        assert!(text.contains(rule), "{rule}: {text}");
     }
 }
 
@@ -113,8 +140,9 @@ fn the_planning_prompt_files_dependencies_only_for_results_and_never_for_shared_
 
     // Assert
     assert!(text.contains(
-        "Add a dependency only where a task needs another's result, and file it with the task in \
-         the same call, not afterwards."
+        "5. Add a dependency on every task whose result a task uses, such as a tool, a route, or \
+         a feature it calls, extends, reads, shows, or documents, and on no other, and file it \
+         with the task in the same call, not afterwards."
     ));
     assert!(text.contains("conflicts you can foresee do not arise"));
     assert!(text.contains(
