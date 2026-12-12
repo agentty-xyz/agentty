@@ -36,6 +36,9 @@
 //! `temperature`) and then matched to the serialized key order. They are
 //! hand-written, not recorded from the live API; the live structured-output
 //! check with `KIMI_MODEL=kimi-k3.1-pro` waits for an API key. The
+//! `gemini-4-*` fixtures are hand-written from the Gemini API's documented
+//! OpenAI-compatible Chat Completions endpoint, not recorded from the live
+//! API. The
 //! `anthropic_messages/` responses follow the Messages API reference too. The
 //! recorder:
 //!

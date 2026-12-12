@@ -373,8 +373,8 @@ async fn review(
   and a bound must suit the provider (the ChatGPT plan takes none, the OpenAI API at
   least 16); otherwise the run fails with `ErrorKind::Config` before any request.
   Providers that state the schema in a leading prompt message (DeepSeek, Kimi, Qwen,
-  Z.ai, Tencent, OpenAI-compatible) miss the cached prefix when a run changes the output
-  mode.
+  Z.ai, Tencent, Gemini, OpenAI-compatible) miss the cached prefix when a run changes
+  the output mode.
 - **Runs can be bounded.** `RunRequest::limits` takes `RunLimits` for model requests,
   tool calls, input plus output tokens, and wall-clock time; every limit is unset by
   default and none is stored with the session. A run that reaches one fails with
@@ -508,8 +508,8 @@ async fn review(
   this and later requests only. A summary is requested only when the rounds not yet
   offered to one weigh a fifth of the budget, and is accepted when it matches the
   summary schema, fits 15% of the budget, and is smaller than its source. When
-  `Model::keeps_prefix_across_schemas` holds (DeepSeek, Kimi, Qwen, Z.ai, and Tencent
-  through `ModelClient`), the request is the turn's last request with the summary
+  `Model::keeps_prefix_across_schemas` holds (DeepSeek, Kimi, Qwen, Z.ai, Tencent, and
+  Gemini through `ModelClient`), the request is the turn's last request with the summary
   instruction appended and `ModelRequest::prefix_schema` set, so the provider serves it
   from the cached prefix; otherwise, or when that does not fit, it is a tool-free
   request of its own at low reasoning effort. A cataloged summary model (see
@@ -553,9 +553,10 @@ async fn review(
   stateless turn gets a fresh key shared by its tool loop. `ModelRequest::cache_key`
   exposes it to `Model` adapters. Built-in providers send it as `prompt_cache_key` to
   Muse, Kimi, Tencent TokenHub, and `OpenAI`, which reuse a cached prefix for requests
-  sharing a key, and leave it off for Qwen, DeepSeek, Z.ai, and MiniMax, which cache
-  prefixes without one. The `ChatGPT` plan also receives it as the `session-id` header,
-  which that backend routes by. Checkpoint and round-summary requests carry none.
+  sharing a key, and leave it off for Qwen, DeepSeek, Z.ai, MiniMax, and Gemini, which
+  cache prefixes without one. The `ChatGPT` plan also receives it as the `session-id`
+  header, which that backend routes by. Checkpoint and round-summary requests carry
+  none.
 - **Read results are bounded as they run.** One `read` result may weigh 25% of the
   calibrated input budget: a `file` or `show` read keeps its leading whole lines and
   states the lines shown, the file's line count, and the exact `offset` and `limit` that
@@ -964,13 +965,13 @@ resends its history, encrypted reasoning from earlier responses is replayed verb
 while events and transcripts show only its summary text, and output is constrained by a
 native JSON Schema format. `declared_profile` returns each cataloged model's documented
 window under the default estimator with a 50% margin, as it does for the Qwen flash
-models and the DeepSeek, Z.ai GLM, MiniMax, and Tencent Hy4 flash models, which have no
-fitted estimator yet. For the Muse and Kimi models it returns the documented window
-under an estimator fitted to the provider's reported tokens, and `None` for other models
-and the remaining Qwen models, whose hosts declare their own. The Kimi catalog lists
-`KIMI_K3_1_PRO` (`kimi-k3.1-pro`), `KIMI_K3`, and `KIMI_K2_6`; Kimi K3.1 Pro shares Kimi
-K3's 1M-token window, 131,072-token output reservation, and estimator, and asks for
-`json_schema` output on requests without tools. Kimi defaults to
+models and the DeepSeek, Z.ai GLM, MiniMax, Tencent Hy4 flash, and Gemini 4 models,
+which have no fitted estimator yet. For the Muse and Kimi models it returns the
+documented window under an estimator fitted to the provider's reported tokens, and
+`None` for other models and the remaining Qwen models, whose hosts declare their own.
+The Kimi catalog lists `KIMI_K3_1_PRO` (`kimi-k3.1-pro`), `KIMI_K3`, and `KIMI_K2_6`;
+Kimi K3.1 Pro shares Kimi K3's 1M-token window, 131,072-token output reservation, and
+estimator, and asks for `json_schema` output on requests without tools. Kimi defaults to
 `https://api.moonshot.ai/v1` (override with `KIMI_BASE_URL`). DeepSeek
 (`ModelProvider::DeepSeek`, `DEEPSEEK_API_KEY`) serves `deepseek-flash` (V4.1 Flash,
 which also reads images) and `deepseek-v4-pro` (V4 Pro) through Chat Completions at
@@ -992,16 +993,26 @@ Tencent Cloud TokenHub's Chat Completions API at its international
 with a 1M window and 64K output limit read as 1,048,576 and 65,536 tokens. Its catalog
 prices are TokenHub's USD list prices; a limited-time notice bills Hy4 inference at half
 of them, which the catalog does not model, so recorded costs may be an upper bound.
-MiniMax (`ModelProvider::MiniMax`, `MINIMAX_API_KEY`, needs `providers-anthropic`)
-serves `MiniMax-M3.1-Flash` (`MINIMAX_M3_1_FLASH`, which reads images) through MiniMax's
-Anthropic-compatible Messages API at `https://api.minimax.io/anthropic/v1` (override
-with `MINIMAX_BASE_URL`, which may also name the `https://api.minimax.io/anthropic`
-root), with a 1,000,000-token window and a 524,288-token output limit. It always thinks,
-takes all five efforts, and replays its signed thinking unchanged between MiniMax
-models, as Claude's is between Claude models. MiniMax documents no native
-`output_config.format`, so its schema always stays in the prompt: it has no
-structured-output fallback, rejects `StructuredOutputMode::JsonSchema`, and does not
-declare the `structured_output` capability:
+Gemini (`ModelProvider::Gemini`, `GEMINI_API_KEY`, a Google AI Studio key) serves
+`gemini-4-neon` (`GEMINI_4_NEON`) and `gemini-4-carbon` (`GEMINI_4_CARBON`), both of
+which read images, through the Gemini API's beta OpenAI-compatible Chat Completions
+endpoint at `https://generativelanguage.googleapis.com/v1beta/openai` (override with
+`GEMINI_BASE_URL`), each with a 1,048,576-token window and a 65,536-token output limit
+that thinking shares. Both always think: Gemini 4 Neon takes efforts up to `xhigh`, so
+`max` goes out as `xhigh`, and Gemini 4 Carbon up to `high`. Each step's tool calls
+carry thought signatures, which replay to the same model and endpoint only. Their
+catalog prices are the Standard paid tier's; `gemini/gemini-4-carbon` is the last
+`Role::SMART` candidate. MiniMax (`ModelProvider::MiniMax`, `MINIMAX_API_KEY`, needs
+`providers-anthropic`) serves `MiniMax-M3.1-Flash` (`MINIMAX_M3_1_FLASH`, which reads
+images) through MiniMax's Anthropic-compatible Messages API at
+`https://api.minimax.io/anthropic/v1` (override with `MINIMAX_BASE_URL`, which may also
+name the `https://api.minimax.io/anthropic` root), with a 1,000,000-token window and a
+524,288-token output limit. It always thinks, takes all five efforts, and replays its
+signed thinking unchanged between MiniMax models, as Claude's is between Claude models.
+MiniMax documents no native `output_config.format`, so its schema always stays in the
+prompt: it has no structured-output fallback, rejects
+`StructuredOutputMode::JsonSchema`, and does not declare the `structured_output`
+capability:
 
 ```rust
 use ag_harness::provider::{GPT_6_1_SOL, ModelConfiguration, ModelProvider};

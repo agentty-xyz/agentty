@@ -6,13 +6,15 @@ use testty::feature::Redaction;
 /// Harness provider variables every recorded run starts with: keys and
 /// endpoints blank, and the local model server on a port nothing listens
 /// on. A scenario serving a provider sets its variables again.
-pub(crate) const HARNESS_PROVIDER_ENV: [(&str, &str); 24] = [
+pub(crate) const HARNESS_PROVIDER_ENV: [(&str, &str); 26] = [
     ("ANTHROPIC_API_KEY", ""),
     ("ANTHROPIC_BASE_URL", ""),
     ("DASHSCOPE_API_KEY", ""),
     ("DASHSCOPE_BASE_URL", ""),
     ("DEEPSEEK_API_KEY", ""),
     ("DEEPSEEK_BASE_URL", ""),
+    ("GEMINI_API_KEY", ""),
+    ("GEMINI_BASE_URL", ""),
     ("KIMI_API_KEY", ""),
     ("KIMI_BASE_URL", ""),
     ("MINIMAX_API_KEY", ""),

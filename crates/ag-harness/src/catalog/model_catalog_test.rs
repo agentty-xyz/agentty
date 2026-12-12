@@ -816,6 +816,62 @@ fn environment_ranks_tencent_hy4_flash_last_among_cheap_candidates() {
     }
 }
 
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[test]
+fn environment_ranks_gemini_4_carbon_last_among_smart_candidates() {
+    // Arrange
+    let alone = lookup(&[("GEMINI_API_KEY", "gemini-key")]);
+    let others = [
+        ("ANTHROPIC_API_KEY", "claude-key"),
+        ("DEEPSEEK_API_KEY", "deepseek-key"),
+        ("OPENAI_API_KEY", "openai-key"),
+        ("ZAI_API_KEY", "zai-key"),
+    ];
+    let mut with_gemini = others.to_vec();
+    with_gemini.push(("GEMINI_API_KEY", "gemini-key"));
+    let roles = [Role::SMART, Role::CHEAP, Role::FAST, Role::VISION];
+
+    // Act
+    let catalog = ModelCatalog::from_environment_with(alone).expect("valid environment");
+    let before = ModelCatalog::from_environment_with(lookup(&others)).expect("valid environment");
+    let after =
+        ModelCatalog::from_environment_with(lookup(&with_gemini)).expect("valid environment");
+
+    // Assert
+    assert_eq!(
+        spec_ids(&catalog),
+        ["gemini/gemini-4-carbon", "gemini/gemini-4-neon"]
+    );
+    for role in [Role::SMART, Role::VISION] {
+        assert_eq!(
+            ids(catalog.candidates(&role)),
+            ["gemini/gemini-4-carbon"],
+            "{role}"
+        );
+    }
+    for role in [Role::CHEAP, Role::FAST] {
+        assert_eq!(ids(catalog.candidates(&role)), Vec::<&str>::new(), "{role}");
+    }
+    let smart = ids(after.candidates(&Role::SMART));
+    assert_eq!(smart.last(), Some(&"gemini/gemini-4-carbon"));
+    assert_eq!(smart[smart.len() - 2], "zai/glm-5.3");
+    // Adding the key changes no role's default.
+    for role in roles {
+        let resolved = |catalog: &ModelCatalog| {
+            catalog
+                .resolve(&ModelSelector::Role(role.clone()))
+                .expect("default model")
+                .id()
+                .clone()
+        };
+        assert_eq!(resolved(&after), resolved(&before), "{role}");
+    }
+}
+
 #[cfg(all(feature = "providers-compat", feature = "providers-openai"))]
 #[test]
 fn environment_skips_a_provider_whose_required_base_url_is_absent() {

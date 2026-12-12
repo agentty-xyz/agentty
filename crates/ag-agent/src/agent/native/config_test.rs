@@ -561,6 +561,7 @@ fn providers_have_display_names() {
             "Z.ai",
             "MiniMax",
             "Tencent TokenHub",
+            "Google AI Studio",
             "OpenAI",
             "ChatGPT plan",
             "Anthropic",
@@ -1588,6 +1589,7 @@ fn registrations_declare_revision_profiles_and_capabilities() {
         ("CHATGPT_AUTH_FILE", &auth_file),
         ("MINIMAX_API_KEY", "key"),
         ("TOKENHUB_API_KEY", "key"),
+        ("GEMINI_API_KEY", "key"),
         ("ZAI_API_KEY", "key"),
     ]);
     let models = ModelProvider::all().iter().flat_map(|provider| {
@@ -1755,6 +1757,8 @@ fn bash_environment_orders_essentials_and_drops_provider_variables() {
         ("CLAUDE_CODE_OAUTH_TOKEN", "secret"),
         ("DASHSCOPE_API_KEY", "secret"),
         ("DEEPSEEK_BASE_URL", "https://deepseek.example"),
+        ("GEMINI_API_KEY", "secret"),
+        ("GEMINI_BASE_URL", "https://gemini.example/v1beta/openai"),
         ("HOME", "/home/test"),
         ("KIMI_BASE_URL", "http://kimi"),
         ("MINIMAX_API_KEY", "secret"),

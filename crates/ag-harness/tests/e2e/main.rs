@@ -6,6 +6,7 @@ type DynError = Box<dyn std::error::Error + Send + Sync>;
 mod context_budget_fixture;
 mod deepseek;
 mod features;
+mod gemini;
 #[path = "support/greeting.rs"]
 mod greeting;
 mod hosted;

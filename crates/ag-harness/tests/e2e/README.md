@@ -96,6 +96,37 @@ AG_LIVE_PROVIDERS=tencent AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
 ```
 
+## Gemini
+
+`GEMINI_BASE_URL` defaults to the Gemini API's OpenAI-compatible
+`https://generativelanguage.googleapis.com/v1beta/openai`, and `GEMINI_MODEL` to
+`gemini-4-neon`; set it to `gemini-4-carbon` for Gemini 4 Carbon. `GEMINI_API_KEY` is a
+Google AI Studio key. `gemini::test_gemini_reasoning_effort` sends the greeting of
+`gemini::test_gemini` at the low reasoning effort:
+
+```sh
+GEMINI_API_KEY=... \
+cargo test --locked -p ag-harness --test e2e gemini:: -- --ignored --nocapture
+```
+
+The feature checks run Gemini only when `AG_LIVE_PROVIDERS` names `gemini`, and print a
+`LIVE ... provider=gemini result=skipped` line when `GEMINI_API_KEY` is unset. A tool
+loop replays each step's thought signature, so `test_malformed_tool_arguments` checks
+that Gemini accepts them. `image::test_gemini_images` runs the image checks on the
+selected model. These checks have not run live yet, so the overflow cases rely on the
+documented 1,048,576-token window:
+
+```sh
+AG_LIVE_PROVIDERS=gemini AG_LIVE_ROUNDS=1 \
+cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
+```
+
+To reach Gemini through OpenRouter instead, point `GEMINI_BASE_URL` at
+`https://openrouter.ai/api/v1`, set `GEMINI_API_KEY` to an OpenRouter key, and
+`GEMINI_MODEL` to an OpenRouter model id such as `google/gemini-4-neon`. The preset does
+not know that id, so it sends no reasoning effort; OpenRouter returns its
+`reasoning_details`, which replay as the Gemini API's signatures do.
+
 ## Kimi
 
 `KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.

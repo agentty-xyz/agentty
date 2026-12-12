@@ -514,9 +514,24 @@ fn compatible_presets_keep_their_reasoning_families() {
         base_url: BASE_URL.to_string(),
         model: "hy4-flash".to_string(),
     });
+    let gemini = ProviderSpec::gemini(super::super::GeminiConfig {
+        api_key: "key".to_string(),
+        base_url: BASE_URL.to_string(),
+        model: "gemini-4-neon".to_string(),
+    });
 
     // Act
-    let families = [&kimi, &muse, &qwen, &compatible, &deepseek, &zai, &tencent].map(|spec| {
+    let families = [
+        &kimi,
+        &muse,
+        &qwen,
+        &compatible,
+        &deepseek,
+        &zai,
+        &tencent,
+        &gemini,
+    ]
+    .map(|spec| {
         (
             spec.reasoning_family().clone(),
             ReasoningFamily::for_provider(spec.name()),
@@ -535,6 +550,8 @@ fn compatible_presets_keep_their_reasoning_families() {
     assert_eq!(zai.name(), "zai");
     assert_eq!(families[6].0, ReasoningFamily::Provider);
     assert_eq!(tencent.name(), "tencent");
+    assert_eq!(families[7].0, ReasoningFamily::Provider);
+    assert_eq!(gemini.name(), "gcp.gemini");
 }
 
 #[cfg(feature = "providers-openai")]

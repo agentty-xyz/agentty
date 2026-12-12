@@ -382,6 +382,7 @@ free local model server or a paid hosted provider:
 | Z.ai         | Paid | `ZAI_API_KEY`                        | Optional `ZAI_BASE_URL`               |
 | MiniMax      | Paid | `MINIMAX_API_KEY`                    | Optional `MINIMAX_BASE_URL`           |
 | Tencent      | Paid | `TOKENHUB_API_KEY`                   | Optional `TOKENHUB_BASE_URL`          |
+| Gemini       | Paid | `GEMINI_API_KEY`                     | Optional `GEMINI_BASE_URL`            |
 
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
@@ -405,6 +406,12 @@ Tencent TokenHub serves `hy4-flash` (Hy4 flash) at its international
 `https://tokenhub-intl.tencentcloudmaas.com/v1` by default; set `TOKENHUB_BASE_URL` to
 use another. Keys from TokenHub's Guangzhou site do not work on the international one,
 and recorded costs assume the international list prices.
+
+`/model` does not list the harness's Gemini models yet, though Agentty imports and
+stores a Google AI Studio key under `gemini`. The `ag-harness` library serves
+`gemini-4-neon` and `gemini-4-carbon` through Google's OpenAI-compatible endpoint,
+`https://generativelanguage.googleapis.com/v1beta/openai`, by default; set
+`GEMINI_BASE_URL` to use another. Recorded costs assume the Standard paid tier's prices.
 
 Every reasoning level in `/reasoning` works on these models: a provider that accepts
 fewer efforts receives the nearest one it supports. GLM takes `low`, `high`, and `max`,

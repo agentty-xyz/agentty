@@ -16,6 +16,7 @@ fn a_provider_and_a_model_parse_and_display_as_they_were_given() {
     for text in [
         "anthropic/claude-sonnet-5-5",
         "deepseek/deepseek-flash",
+        "gemini/gemini-4-neon",
         "kimi/kimi-k3",
         "minimax/MiniMax-M3.1-Flash",
         "muse/muse-spark-1.3",
@@ -125,6 +126,7 @@ fn every_provider_builds_its_preset_for_the_model_and_the_given_endpoint() {
     for (text, name) in [
         ("anthropic/claude-sonnet-5-5", "anthropic"),
         ("deepseek/deepseek-flash", "deepseek"),
+        ("gemini/gemini-4-neon", "gcp.gemini"),
         ("kimi/kimi-k3", "moonshot_ai"),
         ("minimax/MiniMax-M3.1-Flash", "minimax"),
         ("muse/muse-spark-1.3", "meta"),

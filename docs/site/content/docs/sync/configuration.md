@@ -108,12 +108,12 @@ setting only one stops the start.
 | `--planner-time-limit <SECONDS>`            | `SYNC_PLANNER_TIME_LIMIT`     | `300`          | Seconds one run may take, 1 to 3,600.                                                                                                                                                            |
 | `--planner-checkout <OWNER/NAME=DIRECTORY>` | `SYNC_PLANNER_CHECKOUTS`      | none           | A checkout the planner may read. Repeat the flag, or give the variable the pairs separated by commas. A comma always separates pairs, so a directory name holds none; an empty value is refused. |
 
-The provider is one that takes an API key: `anthropic`, `deepseek`, `kimi`, `minimax`,
-`muse`, `openai`, `openai-compatible`, `qwen`, `tencent`, or `zai`. The model's context
-must hold the context limit, of which its answer may use 8,192 tokens. The cost limit
-and the request limit are at least 1. The base URL rules are those of the embedding base
-URL. The provider receives the idea's text and what the planner reads of the project's
-tasks.
+The provider is one that takes an API key: `anthropic`, `deepseek`, `gemini`, `kimi`,
+`minimax`, `muse`, `openai`, `openai-compatible`, `qwen`, `tencent`, or `zai`. The
+model's context must hold the context limit, of which its answer may use 8,192 tokens.
+The cost limit and the request limit are at least 1. The base URL rules are those of the
+embedding base URL. The provider receives the idea's text and what the planner reads of
+the project's tasks.
 
 Each checkout names a repository, as a project lists it, and the directory of its
 working tree on this host. Without one, the planner reads no repository. A checkout
