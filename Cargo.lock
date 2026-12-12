@@ -265,6 +265,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-release"
+version = "0.25.0"
+dependencies = [
+ "askama",
+ "clap",
+ "flate2",
+ "hex",
+ "mockall",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ag-remote"
 version = "0.25.0"
 dependencies = [
@@ -6886,11 +6907,8 @@ name = "xtask"
 version = "0.25.0"
 dependencies = [
  "ag-layout",
- "askama",
  "base64 0.23.1",
  "clap",
- "flate2",
- "hex",
  "mockall",
  "percent-encoding",
  "proc-macro2",
@@ -6899,13 +6917,11 @@ dependencies = [
  "regex",
  "roxmltree",
  "rustc-demangle",
- "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.11.1",
  "syn 3.0.10",
- "tar",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
