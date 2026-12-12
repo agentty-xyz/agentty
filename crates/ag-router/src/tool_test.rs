@@ -153,29 +153,50 @@ fn keeps_bounded_assistant_text_and_drops_blank_text() {
 }
 
 #[test]
-fn keeps_a_bounded_thought_signature_for_its_provider_only() {
+fn keeps_a_bounded_thought_signature_for_its_origin_only() {
     // Arrange
     let call = || ToolCall::from_json("id".to_string(), "lookup", "{}", None).expect("valid call");
+    let url = "https://example.com/v1";
+    let signature = |value: String| ThoughtSignature::new("gemini", "gemini-3-flash", url, value);
     let oversized = "x".repeat(crate::schema::RESPONSE_CONTENT_LIMIT_BYTES + 1);
 
     // Act
     let signed = call()
-        .with_thought_signature(Some(ThoughtSignature::new("gemini", "sig-secret")))
+        .with_thought_signature(Some(signature("sig-secret".to_string())))
         .expect("bounded signature");
     let empty = call()
-        .with_thought_signature(Some(ThoughtSignature::new("gemini", "")))
+        .with_thought_signature(Some(signature(String::new())))
         .expect("empty signature");
-    let error = call().with_thought_signature(Some(ThoughtSignature::new("gemini", oversized)));
+    let error = call().with_thought_signature(Some(signature(oversized)));
 
     // Assert
-    let signature = signed.thought_signature().expect("signature kept");
-    assert_eq!(signature.provider(), "gemini");
-    assert_eq!(signature.value(), "sig-secret");
-    assert_eq!(signed.thought_signature_for("gemini"), Some("sig-secret"));
-    assert_eq!(signed.thought_signature_for("other"), None);
+    let kept = signed.thought_signature().expect("signature kept");
+    assert_eq!(kept.provider(), "gemini");
+    assert_eq!(kept.model(), "gemini-3-flash");
+    assert_eq!(kept.base_url(), url);
+    assert_eq!(kept.value(), "sig-secret");
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-flash", url),
+        Some("sig-secret")
+    );
+    assert_eq!(
+        signed.thought_signature_for("other", "gemini-3-flash", url),
+        None
+    );
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-pro", url),
+        None
+    );
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-flash", "http://localhost:11434/v1"),
+        None
+    );
     assert!(!format!("{signed:?}").contains("sig-secret"));
-    assert!(format!("{signed:?}").contains("gemini"));
+    assert!(format!("{signed:?}").contains("gemini-3-flash"));
     assert_eq!(empty.thought_signature(), None);
-    assert_eq!(call().thought_signature_for("gemini"), None);
+    assert_eq!(
+        call().thought_signature_for("gemini", "gemini-3-flash", url),
+        None
+    );
     assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
 }

@@ -10,7 +10,7 @@
 //! ended inside a call as finished for its calls; it is read as cut off. A
 //! call's thought signature, sent under `extra_content` as Gemini's
 //! `OpenAI`-compatible endpoint does, is kept on the call and replayed only
-//! to the same provider specification.
+//! to the same provider specification, model, and base URL.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -283,10 +283,23 @@ impl<'spec> ChatCompletionBackend<'spec> {
             .flatten();
         let answered = output_tool && tool_calls.iter().any(ChatCompletionToolCall::answers);
         if answered && matches!(metadata.finish_reason(), "stop" | "tool_calls") {
-            let (answers, calls): (Vec<_>, Vec<_>) = tool_calls
+            let (answers, mut calls): (Vec<_>, Vec<_>) = tool_calls
                 .into_iter()
                 .partition(ChatCompletionToolCall::answers);
-            if !calls.is_empty() {
+            if let Some(first) = calls.first_mut() {
+                // Gemini signs only the first call of a step, which may be
+                // the dropped answer. Its signature moves to the first kept
+                // call, so the replayed step still opens with a signed
+                // call; this relies on Gemini accepting the signature on
+                // the step's first replayed call, as its documentation
+                // requires it there, rather than on the call it came with.
+                if first.thought_signature().is_none()
+                    && let Some(signature) = answers
+                        .iter()
+                        .find_map(ChatCompletionToolCall::thought_signature)
+                {
+                    first.extra_content = Some(ExtraContent::carrying(signature));
+                }
                 // The answer came before the calls' results, so the model
                 // answers again once it has seen them.
                 return self.decode_tool_call(
@@ -555,11 +568,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     .map(str::to_string)
             })
             .flatten();
+        let base_url = self.policy.signature_base_url();
         let tool_calls = calls
             .iter()
             .map(|call| ChatCompletionOutgoingToolCall {
                 extra_content: call
-                    .thought_signature_for(&self.policy.id)
+                    .thought_signature_for(&self.policy.id, &self.model, &base_url)
                     .map(ExtraContent::carrying),
                 function: ChatCompletionOutgoingFunctionCall {
                     arguments: call.wire_arguments(),
@@ -866,7 +880,14 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let signature = call
             .extra_content
             .and_then(ExtraContent::thought_signature)
-            .map(|value| tool::ThoughtSignature::new(self.policy.id.clone(), value));
+            .map(|value| {
+                tool::ThoughtSignature::new(
+                    self.policy.id.clone(),
+                    self.model.clone(),
+                    self.policy.signature_base_url(),
+                    value,
+                )
+            });
 
         tool::ToolCall::from_json(
             call.id,
@@ -1127,9 +1148,11 @@ impl ChunkStream {
             self.calls.push(StreamedToolCall::default());
         }
         let function = fragment.function.unwrap_or_default();
+        // An empty signature is none, so a later fragment's real one is kept.
         let signature = fragment
             .extra_content
-            .and_then(ExtraContent::thought_signature);
+            .and_then(ExtraContent::thought_signature)
+            .filter(|signature| !signature.is_empty());
         let grown = [
             &fragment.id,
             &fragment.kind,
@@ -1871,6 +1894,15 @@ struct ChatCompletionToolCall {
 }
 
 impl ChatCompletionToolCall {
+    /// Returns the nonempty thought signature this call carries, if any.
+    fn thought_signature(&self) -> Option<&str> {
+        self.extra_content
+            .as_ref()
+            .and_then(|extra| extra.google.as_ref())
+            .and_then(|google| google.thought_signature.as_deref())
+            .filter(|signature| !signature.is_empty())
+    }
+
     /// Returns whether this is a call to [`OUTPUT_TOOL_NAME`].
     fn answers(&self) -> bool {
         self.function.get("name").and_then(Value::as_str) == Some(OUTPUT_TOOL_NAME)

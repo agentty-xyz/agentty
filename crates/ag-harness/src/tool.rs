@@ -498,8 +498,10 @@ pub struct ToolCall {
     /// verbatim as malformed or unknown.
     sent: Option<String>,
     /// The signature the provider returned with this call, replayed with it
-    /// to that provider only (see [`ag_router::ThoughtSignature`]).
-    thought_signature: Option<ag_router::ThoughtSignature>,
+    /// to that provider, model, and server only (see
+    /// [`ag_router::ThoughtSignature`]).
+    /// Boxed, as most calls carry none.
+    thought_signature: Option<Box<ag_router::ThoughtSignature>>,
 }
 
 impl ToolCall {
@@ -652,8 +654,8 @@ impl ToolCall {
 
     /// Attaches the signature the provider returned with this call. It is
     /// stored with the call and replayed with it, and the router sends it
-    /// only to the provider that returned it. A signature whose value is
-    /// empty is not kept.
+    /// only to the provider, model, and server that returned it. A signature
+    /// whose value is empty is not kept.
     ///
     /// # Errors
     /// Returns [`crate::ModelError`] for an oversized signature.
@@ -665,14 +667,16 @@ impl ToolCall {
             schema_contract::ensure_content_size(signature.value())
                 .map_err(model::ModelError::from_validation)?;
         }
-        self.thought_signature = signature.filter(|signature| !signature.value().is_empty());
+        self.thought_signature = signature
+            .filter(|signature| !signature.value().is_empty())
+            .map(Box::new);
 
         Ok(self)
     }
 
     /// Returns the signature the provider returned with this call, if any.
     pub(crate) fn thought_signature(&self) -> Option<&ag_router::ThoughtSignature> {
-        self.thought_signature.as_ref()
+        self.thought_signature.as_deref()
     }
 
     /// Returns the typed arguments for this native tool call.

@@ -463,7 +463,7 @@ also carries a `ReasoningFamily`, derived from its provider name unless the host
 one, which decides whose recorded reasoning a model replays natively after a model
 switch. A thought signature that a Chat Completions provider, such as Gemini, attaches
 to a tool call is stored with the call and survives resume. It replays only to the
-specification that returned it.
+specification, model, and base URL that returned it.
 
 - **`openai`** uses the stateless Responses API, so the harness still owns history.
   Encrypted reasoning items are stored with the response and replayed verbatim; run

@@ -50,24 +50,39 @@ const MALFORMED_ARGUMENTS_KEY: &str = "malformed_arguments";
 
 /// Opaque signature a provider attached to one tool call, such as the
 /// thought signature Gemini's thinking models attach to their function calls,
-/// with the identifier of the provider specification that returned it.
+/// bound to where it came from: the identifier of the provider specification
+/// (see [`crate::ProviderSpec::id`]), the model, and the base URL without
+/// credentials, query, or fragment.
 ///
 /// The provider expects it back, unchanged, on the call it came with in every
-/// later request of the conversation. It is replayed only to the provider
-/// specification with the same identifier (see [`crate::ProviderSpec::id`]),
-/// and only over Chat Completions; every other request leaves it out. Its
-/// value is redacted from debug output.
+/// later request of the conversation. It is replayed only over Chat
+/// Completions, and only to a request whose specification identifier, model,
+/// and base URL all match, so a server or model sharing a specification
+/// identifier, as local servers and gateways do, never receives another's
+/// signature; every other request leaves it out. Its value is redacted from
+/// debug output.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ThoughtSignature {
+    base_url: String,
+    model: String,
     provider: String,
     value: String,
 }
 
 impl ThoughtSignature {
-    /// Creates the signature `value` that the provider specification
-    /// identified by `provider` returned.
-    pub fn new(provider: impl Into<String>, value: impl Into<String>) -> Self {
+    /// Creates the signature `value` that `model`, served by the provider
+    /// specification identified by `provider` at `base_url`, returned.
+    /// `base_url` is the specification's base URL without credentials,
+    /// query, or fragment, as the router records it.
+    pub fn new(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        base_url: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
         Self {
+            base_url: base_url.into(),
+            model: model.into(),
             provider: provider.into(),
             value: value.into(),
         }
@@ -77,6 +92,17 @@ impl ThoughtSignature {
     /// the signature.
     pub fn provider(&self) -> &str {
         &self.provider
+    }
+
+    /// Returns the model that returned the signature.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Returns the base URL, without credentials, query, or fragment, of the
+    /// server that returned the signature.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 
     /// Returns the signature exactly as the provider sent it.
@@ -89,6 +115,8 @@ impl fmt::Debug for ThoughtSignature {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ThoughtSignature")
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
             .field("provider", &self.provider)
             .field("value", &"[REDACTED]")
             .finish()
@@ -108,7 +136,8 @@ pub struct ToolCall {
     id: String,
     name: String,
     reasoning_content: Option<String>,
-    thought_signature: Option<ThoughtSignature>,
+    /// Boxed, as most calls carry none, so messages holding a call stay small.
+    thought_signature: Option<Box<ThoughtSignature>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -224,7 +253,9 @@ impl ToolCall {
         if let Some(signature) = &signature {
             schema::ensure_content_size(signature.value()).map_err(ModelError::from)?;
         }
-        self.thought_signature = signature.filter(|signature| !signature.value().is_empty());
+        self.thought_signature = signature
+            .filter(|signature| !signature.value().is_empty())
+            .map(Box::new);
 
         Ok(self)
     }
@@ -286,16 +317,26 @@ impl ToolCall {
 
     /// Returns the signature the provider returned with this call, if any.
     pub fn thought_signature(&self) -> Option<&ThoughtSignature> {
-        self.thought_signature.as_ref()
+        self.thought_signature.as_deref()
     }
 
-    /// Returns the signature replayed with this call to the provider
-    /// specification identified by `provider`: its own signature, never one
-    /// another provider returned.
-    pub(crate) fn thought_signature_for(&self, provider: &str) -> Option<&str> {
+    /// Returns the signature replayed with this call to `model` through the
+    /// provider specification identified by `provider` at `base_url`: its
+    /// own signature when all three match where it came from, never one
+    /// another provider, server, or model returned.
+    pub(crate) fn thought_signature_for(
+        &self,
+        provider: &str,
+        model: &str,
+        base_url: &str,
+    ) -> Option<&str> {
         self.thought_signature
-            .as_ref()
-            .filter(|signature| signature.provider == provider)
+            .as_deref()
+            .filter(|signature| {
+                signature.provider == provider
+                    && signature.model == model
+                    && signature.base_url == base_url
+            })
             .map(ThoughtSignature::value)
     }
 }

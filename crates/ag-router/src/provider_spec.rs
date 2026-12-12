@@ -959,6 +959,12 @@ impl ProviderSpec {
         self.validate_protocol()
     }
 
+    /// Returns the base URL without credentials, query, or fragment, which
+    /// identifies the server a thought signature came from.
+    pub(crate) fn signature_base_url(&self) -> String {
+        redacted_base_url(&self.base_url)
+    }
+
     /// Returns the request endpoint for `path` under the base URL, with the
     /// configured query parameters.
     pub(crate) fn endpoint(&self, path: &str) -> String {

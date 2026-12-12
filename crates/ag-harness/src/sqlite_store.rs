@@ -1679,9 +1679,12 @@ struct StoredToolCall {
 }
 
 /// The signature a provider returned with a stored tool call, with the
-/// identifier of the provider specification it is replayed to.
+/// provider specification identifier, model, and credential-free base URL
+/// it is replayed to.
 #[derive(Deserialize, Serialize)]
 struct StoredThoughtSignature {
+    base_url: String,
+    model: String,
     provider: String,
     value: String,
 }
@@ -1713,6 +1716,8 @@ impl StoredToolCall {
             thought_signature: call
                 .thought_signature()
                 .map(|signature| StoredThoughtSignature {
+                    base_url: signature.base_url().to_string(),
+                    model: signature.model().to_string(),
                     provider: signature.provider().to_string(),
                     value: signature.value().to_string(),
                 }),
@@ -1721,10 +1726,14 @@ impl StoredToolCall {
 
     fn into_call(mut self) -> Result<ToolCall, SessionError> {
         let assistant_text = self.assistant_text.take();
-        let signature = self
-            .thought_signature
-            .take()
-            .map(|signature| ag_router::ThoughtSignature::new(signature.provider, signature.value));
+        let signature = self.thought_signature.take().map(|signature| {
+            ag_router::ThoughtSignature::new(
+                signature.provider,
+                signature.model,
+                signature.base_url,
+                signature.value,
+            )
+        });
 
         self.into_call_without_text()?
             .with_assistant_text(assistant_text)

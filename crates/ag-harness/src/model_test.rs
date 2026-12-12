@@ -1246,6 +1246,8 @@ fn batched_tool_message_retained_bytes_sums_each_call() {
         .and_then(|call| {
             call.with_thought_signature(Some(ag_router::ThoughtSignature::new(
                 "gemini",
+                "gemini-3-flash",
+                "https://example.com/v1",
                 "signature",
             )))
         })
@@ -1996,7 +1998,12 @@ fn reasoning_messages_route_with_their_answer_and_reasoning() {
 #[test]
 fn tool_calls_carry_their_thought_signature_to_and_from_the_router() {
     // Arrange
-    let signature = ag_router::ThoughtSignature::new("gemini", "sig-a");
+    let signature = ag_router::ThoughtSignature::new(
+        "gemini",
+        "gemini-3-flash",
+        "https://example.com/v1",
+        "sig-a",
+    );
     let routed_call = ag_router::ToolCall::from_json(
         "call_read".to_string(),
         "read",

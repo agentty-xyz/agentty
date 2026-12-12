@@ -854,12 +854,19 @@ fn persisted_calls_store_their_thought_signature_only_when_present() {
         "name": "bash",
         "reasoning_content": null,
         "thought_signature": {
+            "base_url": "https://example.com/v1",
+            "model": "gemini-3-flash",
             "provider": "gemini",
             "value": "x".repeat(ag_router::RESPONSE_CONTENT_LIMIT_BYTES + 1)
         }
     })
     .to_string();
-    let signature = ag_router::ThoughtSignature::new("gemini", "sig-a");
+    let signature = ag_router::ThoughtSignature::new(
+        "gemini",
+        "gemini-3-flash",
+        "https://example.com/v1",
+        "sig-a",
+    );
     let signed = ModelMessage::AssistantToolCalls(vec![
         read_call("read-one")
             .with_thought_signature(Some(signature))
@@ -879,11 +886,10 @@ fn persisted_calls_store_their_thought_signature_only_when_present() {
         decoded_legacy,
         Ok(ModelMessage::AssistantToolCall(call)) if call.thought_signature().is_none()
     ));
-    assert!(
-        encoded_signed
-            .payload
-            .contains(r#""thought_signature":{"provider":"gemini","value":"sig-a"}"#)
-    );
+    assert!(encoded_signed.payload.contains(concat!(
+        r#""thought_signature":{"base_url":"https://example.com/v1","#,
+        r#""model":"gemini-3-flash","provider":"gemini","value":"sig-a"}"#
+    )));
     assert_eq!(
         encoded_signed.payload.matches("thought_signature").count(),
         1
