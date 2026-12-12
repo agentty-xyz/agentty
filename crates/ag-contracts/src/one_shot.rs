@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ag_protocol::{AgentResponse, SessionTurnKind, TurnPromptAttachment};
+use ag_protocol::{AgentResponse, TurnPromptAttachment};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
@@ -41,10 +41,6 @@ pub struct OneShotRequest {
     pub reasoning_level: ReasoningLevel,
     /// Canonical request kind for this isolated prompt.
     pub request_kind: AgentRequestKind,
-    /// Kind of a session-turn prompt, which selects the optional fields its
-    /// answer schema offers; other request kinds ignore it. A one-shot
-    /// prompt starts no conversation, so its kind costs no cached prefix.
-    pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for the one-shot prompt.
     pub speed_mode: SpeedMode,
 }

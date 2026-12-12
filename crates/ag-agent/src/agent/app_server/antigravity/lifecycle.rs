@@ -32,7 +32,7 @@ pub(super) struct AntigravityRuntimeState {
     reasoning_level: ReasoningLevel,
     restored_context: bool,
     /// Session-turn kind whose answer schema the process started with.
-    session_turn_kind: SessionTurnKind,
+    session_turn_kind: Option<SessionTurnKind>,
     sync_mcp: Option<ag_contracts::SessionMcpServer>,
     /// Tool environment the process started with, which its commands keep.
     tool_environment: ag_contracts::ToolEnvironment,

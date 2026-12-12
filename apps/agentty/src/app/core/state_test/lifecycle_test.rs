@@ -143,7 +143,6 @@ async fn replacing_fixture_clients_preserves_utility_cancellation_and_deletion_c
             provider_call_budget: None,
             reasoning_level: ReasoningLevel::default(),
             request_kind: AgentRequestKind::UtilityPrompt,
-            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
             speed_mode: SpeedMode::default(),
         };
         let caller = tokio::spawn(async move { client.submit(request).await });

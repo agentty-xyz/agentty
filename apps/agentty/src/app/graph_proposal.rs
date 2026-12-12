@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{AgentRequestKind, OneShotRequest, PermissionMode, ProviderCallBudget};
-use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, SessionTurnKind, TurnPrompt};
+use ag_protocol::{GraphProposalOutcome, GraphProposalResponse, TurnPrompt};
 use ag_session::{
     AgentDefinition, AgentSelection, ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus,
     GenerateGraphProposalRequest, GraphNodeStatus, GraphProposalAction, GraphProposalCandidate,
@@ -713,7 +713,6 @@ async fn generate_inner(
             )),
             reasoning_level: ag_contracts::ReasoningLevel::default(),
             request_kind: AgentRequestKind::GraphProposal,
-            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::Normal,
         })
         .await

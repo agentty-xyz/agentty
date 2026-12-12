@@ -585,7 +585,7 @@ fn session_turn_options(speed_mode: SpeedMode) -> lifecycle::CodexTurnOptions<'s
     lifecycle::CodexTurnOptions {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::default(),
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode,
         steering: None,
     }

@@ -29,7 +29,10 @@
 //! utility prompts run commands only inside the native sandbox, and the
 //! Harness cases of `support/harness_cases.rs`, which run as turns of a new
 //! session in a repository of their own, after the earlier turns their case
-//! names.
+//! names. A case built for an orchestrator, graph-node, or review-comment
+//! turn also runs as the turn of a new session on every provider, since
+//! only a session turn sends that kind's answer schema; a one-shot request
+//! offers every optional field.
 //!
 //! The binary is its own test harness so that `main` can call
 //! `dispatch_sandbox_helper` before anything else, as Agentty's `main`
@@ -507,9 +510,11 @@ impl Fixture {
     }
 }
 
-/// Runs one repetition of `case` in `folder`: a Harness case as a turn of a
-/// session of its own, so no repetition replays another's history, and every
-/// other case as a one-shot request through the worker.
+/// Runs one repetition of `case` in `folder`: a Harness case, or one built
+/// for a session-turn kind other than `Chat`, as a turn of a session of its
+/// own, so no repetition replays another's history and the turn sends its
+/// kind's schema, and every other case as a one-shot request through the
+/// worker.
 async fn submit(
     worker: &RunWorker,
     config: &RuntimeConfig,
@@ -518,14 +523,16 @@ async fn submit(
     settings: &Settings,
     repetition: usize,
 ) -> Result<(AgentResponse, TurnUsage), String> {
-    if grader::harness_cases::is_harness_case(case.name) {
+    if grader::runs_in_session(case) {
         let session = format!("evaluation-{}-{repetition}", case.name);
+        let agent = settings.provider.parse::<ag_session::AgentKind>()?;
 
         return grader::harness_cases::run_in_session(
             config,
             case,
             &session,
             folder,
+            agent,
             &settings.model,
             settings.effort,
         )

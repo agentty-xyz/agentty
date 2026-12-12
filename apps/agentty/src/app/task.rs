@@ -1065,7 +1065,6 @@ impl TaskService {
                         permission_mode: ag_contracts::PermissionMode::ReadOnly,
                         prompt: String::new(),
                         request_kind: ag_contracts::AgentRequestKind::FocusedReview,
-                        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
                         reasoning_level,
                         speed_mode,
                     },

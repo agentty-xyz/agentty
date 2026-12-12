@@ -71,8 +71,9 @@ pub(crate) struct RuntimeTurnOptions {
     pub(crate) protocol_profile: ProtocolRequestProfile,
     /// Reasoning effort requested for the turn.
     pub(crate) reasoning_level: ReasoningLevel,
-    /// Kind of session turn, which picks the optional fields of its schema.
-    pub(crate) session_turn_kind: SessionTurnKind,
+    /// Kind of session turn, which picks the optional fields of its schema;
+    /// `None` offers them all.
+    pub(crate) session_turn_kind: Option<SessionTurnKind>,
     /// Service speed requested for the turn.
     pub(crate) speed_mode: SpeedMode,
 }

@@ -35,7 +35,7 @@ fn request(folder: PathBuf) -> AppServerTurnRequest {
         replay_transcript: None,
         request_kind: ag_contracts::AgentRequestKind::SessionResume,
         session_id: "session-1".to_string(),
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
@@ -54,7 +54,7 @@ fn runtime_matching_includes_reasoning_and_attachment_access() {
     request.reasoning_level = ReasoningLevel::Low;
     let different_reasoning = state.matches_request(&request);
     request.reasoning_level = ReasoningLevel::High;
-    request.session_turn_kind = ag_protocol::SessionTurnKind::Orchestrator;
+    request.session_turn_kind = Some(ag_protocol::SessionTurnKind::Orchestrator);
     let different_turn_kind = state.matches_request(&request);
 
     // Assert
@@ -125,7 +125,7 @@ async fn provider_turn_surfaces_closed_transport_failure() {
         RuntimeTurnOptions {
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             reasoning_level: ReasoningLevel::Low,
-            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+            session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
             speed_mode: SpeedMode::Fast,
         },
         stream_tx,

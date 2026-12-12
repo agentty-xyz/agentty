@@ -139,7 +139,7 @@ fn make_request() -> AppServerTurnRequest {
         request_kind: AgentRequestKind::SessionStart,
         replay_transcript: None,
         session_id: "session-1".to_string(),
-        session_turn_kind: SessionTurnKind::Chat,
+        session_turn_kind: Some(SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),

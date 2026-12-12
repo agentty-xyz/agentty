@@ -80,7 +80,6 @@ pub(super) async fn decide<Reply>(
             )),
             reasoning_level: ReasoningLevel::default(),
             request_kind: ag_contracts::AgentRequestKind::TextGeneration,
-            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
             speed_mode: SpeedMode::Normal,
         })
         .await;

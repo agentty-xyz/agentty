@@ -432,7 +432,10 @@ async fn session_run_options(
     if let Some(notice) = sandbox.notice() {
         let _ = events.send(TurnEvent::Notice(notice));
     }
-    let schema = output_schema(req.request_kind.protocol_profile(), req.session_turn_kind)?;
+    let schema = output_schema(
+        req.request_kind.protocol_profile(),
+        Some(req.session_turn_kind),
+    )?;
 
     let mut options = RunOptions::new(
         schema,
@@ -804,7 +807,7 @@ impl SessionOpener<'_> {
                 let session = harness
                     .session(
                         self.session_id,
-                        output_schema(self.profile, self.session_turn_kind)?,
+                        output_schema(self.profile, Some(self.session_turn_kind))?,
                     )
                     .system_prompt(system_prompt())
                     .create()

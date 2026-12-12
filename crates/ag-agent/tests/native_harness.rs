@@ -140,7 +140,6 @@ fn utility_request(folder: &Path, budget: Option<ProviderCallBudget>) -> OneShot
         provider_call_budget: budget,
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::UtilityPrompt,
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::Normal,
     }
 }

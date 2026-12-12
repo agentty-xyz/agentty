@@ -151,7 +151,7 @@ impl AgentChannel for AppServerAgentChannel {
                     .persisted_instruction_conversation_id,
                 reasoning_level: req.reasoning_level,
                 session_id,
-                session_turn_kind: req.session_turn_kind,
+                session_turn_kind: Some(req.session_turn_kind),
                 speed_mode: req.speed_mode,
                 sync_mcp: req.sync_mcp,
                 tool_environment: req.tool_environment,

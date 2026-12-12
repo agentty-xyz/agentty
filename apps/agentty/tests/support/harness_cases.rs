@@ -22,11 +22,13 @@ use ag_worker::{RuntimeConfig, SessionRunClient};
 
 use super::Case;
 
-/// Runs `case` as the last turn of a new Harness session in `folder`, after
+/// Runs `case` as the last turn of a new `agent` session in `folder`, after
 /// the turns of [`session_history`], as Agentty runs a session turn: unlike a
-/// one-shot utility turn, it sends the native system prompt, and a turn with
-/// write access runs without the sandbox that only the live binary's helper
-/// provides. `session_id` names the session; every run needs a new one.
+/// one-shot utility turn, it sends the answer schema of the case's
+/// session-turn kind and, on Harness, the native system prompt, and a turn
+/// with write access runs without the sandbox that only the live binary's
+/// helper provides. `session_id` names the session; every run needs a new
+/// one.
 ///
 /// # Errors
 /// Returns the error that ended a turn.
@@ -35,6 +37,7 @@ pub(crate) async fn run_in_session(
     case: &Case,
     session_id: &str,
     folder: &Path,
+    agent: ag_session::AgentKind,
     model: &str,
     effort: ReasoningLevel,
 ) -> Result<TurnResult, AgentError> {
@@ -42,15 +45,19 @@ pub(crate) async fn run_in_session(
         .into_iter()
         .map(|prompt| (model, prompt))
         .collect();
-    turns.push((model, case.prompt.as_str()));
+    // An orchestrator turn sends its message, and the adapter renders the
+    // brief the turn carries before it, as the host's turn does.
+    let prompt = orchestrator_input(case).map_or(case.prompt.as_str(), |turn| &turn.message);
+    turns.push((model, prompt));
 
-    run_turns(config, case, session_id, folder, effort, &turns).await
+    run_turns(config, case, session_id, folder, agent, effort, &turns).await
 }
 
-/// Runs `turns`, each a model and a prompt, as the turns of one new Harness
-/// session in `folder`, with the permission and request kind of `case`, and
-/// returns the last turn's result. The session compacts its history on its
-/// own model. A turn that fails does not stop the ones after it.
+/// Runs `turns`, each a model and a prompt, as the turns of one new `agent`
+/// session in `folder`, with the permission, request kind, and session-turn
+/// kind of `case`, and returns the last turn's result. The session compacts
+/// its history on its own model. A turn that fails does not stop the ones
+/// after it.
 ///
 /// # Errors
 /// Returns the error that ended the last turn.
@@ -59,14 +66,11 @@ pub(crate) async fn run_turns(
     case: &Case,
     session_id: &str,
     folder: &Path,
+    agent: ag_session::AgentKind,
     effort: ReasoningLevel,
     turns: &[(&str, &str)],
 ) -> Result<TurnResult, AgentError> {
-    let client = SessionRunClient::new(
-        session_id.to_string(),
-        ag_session::AgentKind::Harness,
-        config,
-    );
+    let client = SessionRunClient::new(session_id.to_string(), agent, config);
     let mut last: Option<Result<TurnResult, AgentError>> = None;
     let mut earlier = ag_contracts::TurnUsage::default();
     let base_commit = fixture_commit(folder);
@@ -146,11 +150,19 @@ fn session_turn(
         session_turn_kind: case.session_turn_kind,
         speed_mode: SpeedMode::Normal,
         sync_mcp: None,
-        orchestrator_brief: None,
+        orchestrator_brief: orchestrator_input(case).map(|turn| Box::new(turn.brief.clone())),
         task_context: None,
         task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
+}
+
+/// Returns what `case` gives a turn that orchestrates the session's graphs,
+/// if it is one.
+fn orchestrator_input(case: &Case) -> Option<&super::OrchestratorInput> {
+    case.orchestration
+        .as_ref()
+        .and_then(|orchestration| orchestration.turn.as_ref())
 }
 
 /// Returns the Harness-only cases, grouped by the behavior they exercise.

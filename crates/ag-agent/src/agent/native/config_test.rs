@@ -47,7 +47,11 @@ use crate::agent::native::sandbox::{CommandSandbox, SESSION_SANDBOX, UTILITY_SAN
 
 /// Returns the output schema of an ordinary chat session turn.
 fn session_schema() -> OutputSchema {
-    output_schema(ProtocolRequestProfile::SessionTurn, SessionTurnKind::Chat).expect("schema")
+    output_schema(
+        ProtocolRequestProfile::SessionTurn,
+        Some(SessionTurnKind::Chat),
+    )
+    .expect("schema")
 }
 
 #[test]
@@ -1210,8 +1214,7 @@ async fn resume_only_model_never_sends_requests() {
     let model = ResumeOnlyModel {
         metadata: metadata.clone(),
     };
-    let schema = output_schema(ProtocolRequestProfile::UtilityPrompt, SessionTurnKind::Chat)
-        .expect("schema");
+    let schema = output_schema(ProtocolRequestProfile::UtilityPrompt, None).expect("schema");
 
     // Act
     let error = Model::complete(&model, ModelRequest::new("Hi", schema))
@@ -2702,7 +2705,7 @@ async fn protocol_schemas_send_only_keywords_claude_accepts() {
         .expect("client")
         .with_structured_output(StructuredOutputMode::JsonSchema)
         .expect("Claude models take native output");
-        let schema = output_schema(profile, SessionTurnKind::Chat).expect("schema");
+        let schema = output_schema(profile, None).expect("schema");
 
         // Act
         let _rejected = client.complete(ModelRequest::new("Answer", schema)).await;

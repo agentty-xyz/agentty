@@ -134,7 +134,7 @@ pub(crate) async fn run_one_shot(
     let selection = ModelSelection::resolve(&request.model, &environment)?;
     let environment = with_stored_api_keys(environment).await;
     let profile = request.request_kind.protocol_profile();
-    let schema = config::output_schema(profile, request.session_turn_kind)?;
+    let schema = config::output_schema(profile, None)?;
     let repository = config::repository(&request.folder, &environment)?;
     let uses_workspace = request.request_kind.uses_workspace();
     // The temporary directory is kept until the run settles; dropping it

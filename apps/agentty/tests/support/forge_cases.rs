@@ -390,6 +390,7 @@ fn continuation_cases() -> Vec<Case> {
     asks.orchestration = Some(Orchestration {
         asks: true,
         directives: Vec::new(),
+        turn: None,
     });
 
     vec![

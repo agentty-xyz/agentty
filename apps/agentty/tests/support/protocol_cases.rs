@@ -160,6 +160,7 @@ fn questions_cases() -> Vec<Case> {
     ambiguity.orchestration = Some(Orchestration {
         asks: true,
         directives: Vec::new(),
+        turn: None,
     });
 
     vec![

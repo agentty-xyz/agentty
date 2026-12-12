@@ -638,7 +638,6 @@ impl RealSyncAssistClient {
                 permission_mode: ag_contracts::PermissionMode::AutoEdit,
                 prompt,
                 request_kind: ag_contracts::AgentRequestKind::UtilityPrompt,
-                session_turn_kind: ag_protocol::SessionTurnKind::Chat,
                 reasoning_level: ReasoningLevel::default(),
                 speed_mode: crate::domain::agent::SpeedMode::Normal,
             }),

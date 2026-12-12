@@ -44,7 +44,6 @@ fn request() -> OneShotRequest {
         provider_call_budget: None,
         reasoning_level: ReasoningLevel::Medium,
         request_kind: AgentRequestKind::FocusedReview,
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::Normal,
     }
 }

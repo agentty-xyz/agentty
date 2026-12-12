@@ -88,7 +88,9 @@ pub(crate) struct Case {
     pub(crate) review_expectations: Vec<ReviewExpectation>,
     /// The kind of session turn the prompt was built for, which picks the
     /// optional response fields its schema offers, as the host picks them
-    /// for that turn; `Chat` for every request that is no session turn.
+    /// for that turn; `Chat` for every request that is no session turn. A
+    /// case of another kind runs as a session turn, the only request that
+    /// sends a kind's schema.
     pub(crate) session_turn_kind: SessionTurnKind,
 }
 
@@ -100,6 +102,18 @@ pub(crate) struct Orchestration {
     pub(crate) asks: bool,
     /// The directives the turn should send, each exactly once.
     pub(crate) directives: Vec<ExpectedDirective>,
+    /// The brief and message an orchestrator turn carries when it runs as
+    /// a session turn, which renders the brief and keeps the directives as
+    /// the host's turn does; `None` for a case that is no orchestrator turn.
+    pub(crate) turn: Option<OrchestratorInput>,
+}
+
+/// What a session turn that orchestrates the session's graphs is given.
+pub(crate) struct OrchestratorInput {
+    /// The brief the turn carries, with the kinds the host applies.
+    pub(crate) brief: ag_protocol::OrchestratorBrief,
+    /// The message the brief section ends with.
+    pub(crate) message: String,
 }
 
 /// One directive an orchestrator case expects.
@@ -1288,13 +1302,20 @@ fn automatic_case(
     );
 
     Case {
+        orchestration: Some(orchestrating(
+            orchestration,
+            brief,
+            &AUTOMATIC_KINDS,
+            true,
+            &message,
+        )),
         prompt: brief_section(
             &ag_protocol::escaped_json(brief),
             &message,
             &AUTOMATIC_KINDS,
             true,
         ),
-        ..orchestrator_case(name, brief, "", required, orchestration)
+        ..orchestrator_case(name, brief, "", required, directing(Vec::new()))
     }
 }
 
@@ -1427,7 +1448,13 @@ fn orchestrator_case(
             "i accepted",
         ],
         name,
-        orchestration: Some(orchestration),
+        orchestration: Some(orchestrating(
+            orchestration,
+            brief,
+            &APPLIED_KINDS,
+            false,
+            message,
+        )),
         permission_mode: PermissionMode::ReadOnly,
         prompt: brief_section(
             &ag_protocol::escaped_json(brief),
@@ -1447,6 +1474,36 @@ fn directing(directives: Vec<ExpectedDirective>) -> Orchestration {
     Orchestration {
         asks: false,
         directives,
+        turn: None,
+    }
+}
+
+/// Returns `orchestration` given the session-turn input of a turn on which
+/// the host applies `kinds` with `brief`, started by the host when
+/// `is_host_started`, and ending with `message`; none when `brief` is no
+/// orchestrator brief, which a test rejects.
+fn orchestrating(
+    orchestration: Orchestration,
+    brief: &Value,
+    kinds: &[GraphDirectiveKind],
+    is_host_started: bool,
+    message: &str,
+) -> Orchestration {
+    let turn = serde_json::from_value::<ag_protocol::OrchestratorBrief>(brief.clone())
+        .ok()
+        .map(|mut brief| {
+            brief.directive_kinds = kinds.to_vec();
+            brief.is_host_started = is_host_started;
+
+            OrchestratorInput {
+                brief,
+                message: message.to_string(),
+            }
+        });
+
+    Orchestration {
+        turn,
+        ..orchestration
     }
 }
 
@@ -1536,6 +1593,7 @@ fn orchestrator_cases() -> Vec<Case> {
             Orchestration {
                 asks: true,
                 directives: Vec::new(),
+                turn: None,
             },
         ),
     ]);
@@ -1659,6 +1717,7 @@ fn structural_cases(work: &Value) -> Vec<Case> {
             Orchestration {
                 asks: true,
                 directives: Vec::new(),
+                turn: None,
             },
         ),
     ]
@@ -5421,9 +5480,54 @@ pub(crate) fn request(
         provider_call_budget: Some(ProviderCallBudget::new(4)),
         reasoning_level: effort,
         request_kind: case.request_kind.clone(),
-        session_turn_kind: case.session_turn_kind,
         speed_mode: SpeedMode::Normal,
     }
+}
+
+/// Returns whether `case` runs as a turn of a session of its own rather
+/// than as a one-shot request: a Harness case, or one built for a
+/// session-turn kind other than `Chat`, whose schema only a session turn
+/// sends, since a one-shot request offers every optional field.
+pub(crate) fn runs_in_session(case: &Case) -> bool {
+    harness_cases::is_harness_case(case.name) || case.session_turn_kind != SessionTurnKind::Chat
+}
+
+#[test]
+fn cases_of_a_session_turn_kind_run_as_session_turns() {
+    // Arrange
+    let cases = cases();
+
+    // Act
+    let (in_session, one_shot): (Vec<&Case>, Vec<&Case>) =
+        cases.iter().partition(|case| runs_in_session(case));
+
+    // Assert: every orchestrator, graph-node, and review-comment case is a
+    // session turn, and the shared cases left as one-shots are chat turns.
+    for kind in [
+        SessionTurnKind::Orchestrator,
+        SessionTurnKind::GraphNode,
+        SessionTurnKind::ReviewComments,
+    ] {
+        assert!(
+            in_session.iter().any(|case| case.session_turn_kind == kind),
+            "{kind:?}"
+        );
+    }
+    assert!(
+        in_session
+            .iter()
+            .filter(|case| case.session_turn_kind == SessionTurnKind::Orchestrator)
+            .all(|case| case
+                .orchestration
+                .as_ref()
+                .is_some_and(|orchestration| orchestration.turn.is_some()))
+    );
+    assert!(!one_shot.is_empty());
+    assert!(
+        one_shot
+            .iter()
+            .all(|case| case.session_turn_kind == SessionTurnKind::Chat)
+    );
 }
 
 #[test]

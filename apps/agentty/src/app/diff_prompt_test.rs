@@ -31,7 +31,6 @@ fn request() -> OneShotRequest {
         permission_mode: PermissionMode::ReadOnly,
         prompt: String::new(),
         request_kind: AgentRequestKind::FocusedReview,
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         reasoning_level: ReasoningLevel::Medium,
         speed_mode: SpeedMode::Normal,
     }

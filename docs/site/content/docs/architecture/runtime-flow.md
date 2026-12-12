@@ -436,13 +436,14 @@ sentence, which also says when to leave the field empty, and leaves the items of
 `review_comment_outcomes` to the prompt that supplies the thread IDs. The transport
 schema offers each of the three optional fields only to the `SessionTurnKind` that uses
 it: `graph_directives` to a read-only orchestrator turn, `review_comment_outcomes` to
-every other turn of a session with a forge review request, and `notes` to a graph node.
-The host picks the kind from the turn's setup, never from its content, so every turn of
-one kind sends the same schema bytes and keeps the prompt cache, and the parser still
-accepts and defaults every field. Switching kind within one conversation costs the
-cached prefix and, on Antigravity, a runtime restart, so the review kind follows the
-session's review request rather than each turn's threads. A test pins the byte budget of
-each profile and kind's schema.
+every other turn of a session with a forge review request, and `notes` to a graph node;
+a one-shot prompt, which has no kind, is offered all three. The host picks the kind from
+the turn's setup, never from its content, so every turn of one kind sends the same
+schema bytes and keeps the prompt cache, and the parser still accepts and defaults every
+field. Switching kind within one conversation costs the cached prefix and, on
+Antigravity, a runtime restart, so the review kind follows the session's review request
+rather than each turn's threads. A test pins the byte budget of each profile and kind's
+schema.
 
 `graph_directives` are actions on the session's execution graphs that only a turn
 orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,

@@ -34,7 +34,8 @@ use ag_harness::{
     OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
 use ag_protocol::{
-    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_turn_output_schema,
+    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_protocol_output_schema,
+    bounded_turn_output_schema,
 };
 use ag_session::{
     AgentKind, AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
@@ -1390,22 +1391,24 @@ pub(crate) fn system_prompt() -> &'static str {
 }
 
 /// Returns the protocol output schema for one request profile and, for a
-/// session turn, its kind, with the bounds of a usable clarification
-/// question declared: the harness validates every final answer against it,
-/// so a question that breaks them is corrected rather than delivered.
+/// session turn, its kind, or every optional field for `None`, as for a
+/// one-shot prompt, with the bounds of a usable clarification question
+/// declared: the harness validates every final answer against it, so a
+/// question that breaks them is corrected rather than delivered.
 ///
 /// # Errors
 /// Returns an error when the harness rejects the protocol schema.
 pub(crate) fn output_schema(
     profile: ProtocolRequestProfile,
-    session_turn_kind: SessionTurnKind,
+    session_turn_kind: Option<SessionTurnKind>,
 ) -> Result<OutputSchema, String> {
-    OutputSchema::new(bounded_turn_output_schema(
-        profile,
-        session_turn_kind,
-        SchemaRequiredPolicy::MinimumProtocolKeys,
-    ))
-    .map_err(failure("The harness rejected the protocol schema"))
+    let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
+    let schema = match session_turn_kind {
+        Some(kind) => bounded_turn_output_schema(profile, kind, policy),
+        None => bounded_protocol_output_schema(profile, policy),
+    };
+
+    OutputSchema::new(schema).map_err(failure("The harness rejected the protocol schema"))
 }
 
 /// Explicit output schema, tools, comparison base, and cost cap of one

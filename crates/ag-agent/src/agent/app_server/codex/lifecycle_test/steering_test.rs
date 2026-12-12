@@ -123,7 +123,7 @@ async fn running_turn_delivers_steering_prompts_and_reports_codex_answers() {
         prompt: TurnPrompt::from("Implement the task"),
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::default(),
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
         steering: Some(&inbox),
         stream_tx,
@@ -214,7 +214,7 @@ fn steerable_turn_input<'a>(
         prompt: TurnPrompt::from("Implement the task"),
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::default(),
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
         steering: Some(inbox),
         stream_tx,
@@ -335,7 +335,7 @@ async fn restarted_and_compacted_attempts_resend_prompts_the_inbox_accepted() {
     let options = CodexTurnOptions {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::default(),
-        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
         steering: Some(&inbox),
     };
