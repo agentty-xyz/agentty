@@ -1855,7 +1855,7 @@ impl ModelMessage {
             )
             .saturating_add(
                 call.reasoning_details()
-                    .map_or(0, |details| details.value().to_string().len()),
+                    .map_or(0, ag_router::ReasoningDetails::json_bytes),
             )
     }
 }

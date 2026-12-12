@@ -88,10 +88,20 @@ JSON it sent, bound the same way (`ReasoningDetails`), and replayed on that step
 assistant message under the same rule. Streamed entries are joined as OpenRouter's own
 SDK joins them: consecutive `reasoning.text` deltas until one carries a signature, and
 consecutive `reasoning.summary` deltas, merge into one entry; every other entry, such as
-`reasoning.encrypted`, stays whole. An optional `GenerationOptions::prompt_cache_key` is
-sent as `prompt_cache_key` to Muse, Kimi, and Tencent, which reuse a cached prefix for
-requests sharing a key; `DeepSeek`, Qwen, and Z.ai requests leave it off. A request that
-asks for another schema than the conversation it continues sets
+`reasoning.encrypted`, stays whole. The array as JSON is bounded by the same 2 MiB as a
+response's content (`RESPONSE_CONTENT_LIMIT_BYTES`, `ReasoningDetails::json_bytes`),
+which encrypted entries and field names can exceed while the reasoning text stays under
+its own limit; such a step fails as `ModelError::ResponseContentTooLarge` rather than
+replay part of the array. Since the array goes back unchanged, a caller fitting a
+conversation into a context window cannot shrink it. In `ForcedTool` structured output,
+when the dropped answer was the step's first call, the whole array still replays with
+the kept calls, so an encrypted entry tied to the dropped call may not match them;
+whether OpenRouter's Gemini models accept that is not yet checked against a live
+endpoint. Debug output of `ReasoningDetails` shows its entry count and entry `type`s and
+redacts their content. An optional `GenerationOptions::prompt_cache_key` is sent as
+`prompt_cache_key` to Muse, Kimi, and Tencent, which reuse a cached prefix for requests
+sharing a key; `DeepSeek`, Qwen, and Z.ai requests leave it off. A request that asks for
+another schema than the conversation it continues sets
 `GenerationOptions::prefix_schema` to the conversation's schema: `DeepSeek`, Kimi, Qwen,
 Z.ai, and Tencent keep stating that one in their leading schema instruction, so the
 request keeps the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller

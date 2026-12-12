@@ -249,9 +249,45 @@ fn keeps_bounded_reasoning_details_for_their_origin_only() {
         detailed.reasoning_details_for("openrouter", "google/gemini-3-flash", "3d4e5f"),
         None
     );
+    assert_eq!(kept.json_bytes(), value.to_string().len());
     assert!(!format!("{detailed:?}").contains("enc-secret"));
     assert!(format!("{detailed:?}").contains("google/gemini-3-flash"));
     assert_eq!(empty.reasoning_details(), None);
     assert_eq!(object.reasoning_details(), None);
     assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
+}
+
+#[test]
+fn reasoning_details_debug_shows_entry_types_and_redacts_their_content() {
+    // Arrange
+    let array = ReasoningDetails::new(
+        "openrouter",
+        "google/gemini-3-flash",
+        "0a1b2c",
+        json!([
+            {"type": "reasoning.text", "text": "text-secret", "signature": "sig-secret"},
+            {"type": "reasoning.summary", "summary": "summary-secret"},
+            {"type": "reasoning.encrypted", "data": "data-secret"},
+            {"data": "untyped-secret"}
+        ]),
+    );
+    let object = ReasoningDetails::new("openrouter", "model", "0a1b2c", json!({"type": "x"}));
+
+    // Act
+    let shown = format!("{array:?}");
+    let shown_object = format!("{object:?}");
+
+    // Assert
+    assert_eq!(
+        shown,
+        format!(
+            "ReasoningDetails {{ entries: 4, json_bytes: {}, model: \"google/gemini-3-flash\", \
+             origin: \"0a1b2c\", provider: \"openrouter\", types: [Some(\"reasoning.text\"), \
+             Some(\"reasoning.summary\"), Some(\"reasoning.encrypted\"), None], .. }}",
+            array.json_bytes()
+        )
+    );
+    assert!(!shown.contains("secret"));
+    assert!(shown_object.contains("entries: 0"));
+    assert!(shown_object.contains("types: []"));
 }

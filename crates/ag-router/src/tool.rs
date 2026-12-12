@@ -135,9 +135,12 @@ impl fmt::Debug for ThoughtSignature {
 /// assistant message in every later request of the conversation. It is
 /// replayed only over Chat Completions, and only to a request whose
 /// specification identifier, model, and origin all match; every other request
-/// leaves it out. Its value is redacted from debug output.
+/// leaves it out. Debug output shows how many entries it holds and their
+/// `type`s, never their content.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ReasoningDetails {
+    /// Length of `value` as compact JSON text, measured once.
+    json_bytes: usize,
     model: String,
     origin: String,
     provider: String,
@@ -156,11 +159,18 @@ impl ReasoningDetails {
         value: Value,
     ) -> Self {
         Self {
+            json_bytes: value.to_string().len(),
             model: model.into(),
             origin: origin.into(),
             provider: provider.into(),
             value,
         }
+    }
+
+    /// Returns the length in bytes of the reasoning state as compact JSON
+    /// text, as it is sent and stored.
+    pub fn json_bytes(&self) -> usize {
+        self.json_bytes
     }
 
     /// Returns the identifier of the provider specification that returned
@@ -187,15 +197,27 @@ impl ReasoningDetails {
     }
 }
 
+/// Shows the entry count and each entry's `type`, which tell why a replay
+/// was rejected, and redacts the content: `text`, `summary`, `data`, and
+/// `signature` never appear. An entry without a string `type` shows as
+/// `None`.
 impl fmt::Debug for ReasoningDetails {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self.value.as_array().map_or(&[][..], Vec::as_slice);
+        let types = entries
+            .iter()
+            .map(|entry| entry.get("type").and_then(Value::as_str))
+            .collect::<Vec<_>>();
+
         formatter
             .debug_struct("ReasoningDetails")
+            .field("entries", &entries.len())
+            .field("json_bytes", &self.json_bytes)
             .field("model", &self.model)
             .field("origin", &self.origin)
             .field("provider", &self.provider)
-            .field("value", &"[REDACTED]")
-            .finish()
+            .field("types", &types)
+            .finish_non_exhaustive()
     }
 }
 
@@ -352,8 +374,13 @@ impl ToolCall {
         mut self,
         details: Option<ReasoningDetails>,
     ) -> Result<Self, ModelError> {
-        if let Some(details) = &details {
-            schema::ensure_content_size(&details.value.to_string()).map_err(ModelError::from)?;
+        // The whole array is kept or the call fails: a partial array would
+        // not be the state the provider returned.
+        if details
+            .as_ref()
+            .is_some_and(|details| details.json_bytes > schema::RESPONSE_CONTENT_LIMIT_BYTES)
+        {
+            return Err(ModelError::ResponseContentTooLarge);
         }
         self.reasoning_details = details
             .filter(|details| {

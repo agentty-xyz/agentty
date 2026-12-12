@@ -893,6 +893,7 @@ impl core::fmt::Debug for ag_router::ProviderSpec
 pub fn ag_router::ProviderSpec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ag_router::ReasoningDetails
 impl ag_router::ReasoningDetails
+pub fn ag_router::ReasoningDetails::json_bytes(&self) -> usize
 pub fn ag_router::ReasoningDetails::model(&self) -> &str
 pub fn ag_router::ReasoningDetails::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, serde_json::value::Value) -> Self
 pub fn ag_router::ReasoningDetails::origin(&self) -> &str

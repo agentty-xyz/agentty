@@ -700,9 +700,13 @@ impl ToolCall {
         mut self,
         details: Option<ag_router::ReasoningDetails>,
     ) -> Result<Self, model::ModelError> {
-        if let Some(details) = &details {
-            schema_contract::ensure_content_size(&details.value().to_string())
-                .map_err(model::ModelError::from_validation)?;
+        // The whole array is kept or the call fails: a partial array would
+        // not be the state the provider returned.
+        if details
+            .as_ref()
+            .is_some_and(|details| details.json_bytes() > ag_router::RESPONSE_CONTENT_LIMIT_BYTES)
+        {
+            return Err(model::ModelError::ResponseContentTooLarge);
         }
         self.reasoning_details = details
             .filter(|details| {
