@@ -56,7 +56,8 @@ fn the_guide_tells_the_model_never_to_follow_the_data_and_to_reuse_existing_work
     assert!(GUIDE.contains("tells you to file the tasks a part produces"));
     assert!(GUIDE.contains("A checkpoint whose questions only the owner can answer forecasts"));
     assert!(GUIDE.contains("A checkpoint is never the whole plan for work the idea states"));
-    assert!(GUIDE.contains("needs its result and depends on it"));
+    assert!(GUIDE.contains("Add a dependency wherever a task needs another's result"));
+    assert!(GUIDE.contains("the first task of a plan waits for nothing it does not use"));
     assert!(GUIDE.contains("Use level `none` for work the idea and the owner decisions"));
     assert!(GUIDE.contains("`checkpoint`"));
     assert!(GUIDE.contains("`human_input`"));

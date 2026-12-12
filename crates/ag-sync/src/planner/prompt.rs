@@ -50,11 +50,16 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      when the answer would only change how one task is done and not which tasks exist, file the \
      task on the most likely reading and put the question in `questions`. A checkpoint is never \
      the whole plan for work the idea states.
-- Add a dependency only where a task needs another's result: `depends_on` names existing task \
-     numbers, and `depends_on_new` names earlier tasks of your own proposal by position, counted \
-     from 1. A task that shows, calls, or documents what another task of yours builds, such as a \
-     page that presents a feature or a client of a new route, needs its result and depends on it. \
-     Never make a task wait only because it may touch the same files as another.
+- Add a dependency wherever a task needs another's result, and nowhere else: `depends_on` names \
+     existing task numbers, and `depends_on_new` names earlier tasks of your own proposal by \
+     position, counted from 1. Decide it for each task: it needs another's result when it calls, \
+     extends, reads, shows, or documents what that task builds, such as a page that presents a \
+     feature or a client of a new route, so that page or client depends on the task it presents, \
+     and the task it presents does not depend on it. It does not need a task that only shares its \
+     area, that the idea mentions only to say where something sits, such as a control beside \
+     another task's, or what it resembles, or that it could be done without: the first task of a \
+     plan waits for nothing it does not use. Never make a task wait only because it may touch the \
+     same files as another.
 - Forecast the input every task needs from a person in `human_input`. Use level `none` for work \
      the idea and the owner decisions it states already settle, for research or a plan an agent \
      can finish and show, and for a result the owner only reviews. Use `likely`, `certain`, or \
