@@ -4,11 +4,11 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description.workspace = true
+description = "Sync's core: the record of the work in a project, with its stores and MCP server"
 repository.workspace = true
-# Programs that embed Sync depend on it from this repository; it has no
-# crates.io release.
-publish = false
+readme = "README.md"
+keywords = ["sync", "tasks", "mcp", "agents", "milestones"]
+categories = ["development-tools", "web-programming::http-server"]
 
 [lints]
 workspace = true
