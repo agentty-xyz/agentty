@@ -83,22 +83,40 @@ pub(crate) struct Host {
     pub(crate) platform: &'static str,
     /// The Seatbelt front end (macOS only).
     pub(crate) seatbelt: PathBuf,
+    /// Whether the sandbox confines Unix-socket grants to their paths: on
+    /// macOS always, on Linux where Landlock can.
+    pub(crate) unix_sockets: bool,
 }
 
 impl Host {
     /// Returns the facts of the host this process runs on.
     pub(crate) fn current() -> Self {
         #[cfg(target_os = "linux")]
-        let landlock = super::landlock::validate_write_grants(1, super::landlock::abi()).is_ok();
+        let (landlock, unix_sockets) = {
+            let abi = super::landlock::abi();
+            (
+                super::landlock::validate_write_grants(1, abi).is_ok(),
+                super::landlock::confines_unix_sockets(abi),
+            )
+        };
         #[cfg(not(target_os = "linux"))]
-        let landlock = false;
+        let (landlock, unix_sockets) = (false, cfg!(target_os = "macos"));
 
         Self {
             landlock,
             platform: std::env::consts::OS,
             seatbelt: PathBuf::from(SEATBELT),
+            unix_sockets,
         }
     }
+}
+
+/// Returns the Unix-socket grants a launch carries on a host that does
+/// (`confined`) or does not confine them to their paths. Without that
+/// confinement every Unix-domain socket stays closed, and the harness warns
+/// or refuses the turn before any command runs.
+fn launch_sockets(sockets: Vec<PathBuf>, confined: bool) -> Vec<PathBuf> {
+    if confined { sockets } else { Vec::new() }
 }
 
 /// Executables a native sandbox launch goes through once checked.
@@ -301,7 +319,7 @@ impl NativeProcess {
             hidden_paths: access.hidden_paths,
             read_scope: policy.read_scope(),
             system: self.configuration.snapshot.grants(Capability::SystemReads),
-            unix_sockets: access.unix_sockets,
+            unix_sockets: launch_sockets(access.unix_sockets, Host::current().unix_sockets),
             workspace: policy.workspace().to_path_buf(),
             write_file_nodes: access.write_file_nodes,
             write_files: access.write_files,

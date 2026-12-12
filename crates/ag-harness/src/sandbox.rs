@@ -121,9 +121,11 @@ pub enum SandboxUnavailableReason {
     /// Seatbelt cannot start a sandbox, for example because this process
     /// already runs inside one.
     SeatbeltUnavailable,
-    /// The configuration grants Unix-domain sockets, which only the macOS
-    /// sandbox can allow by path. Unlike the other reasons, commands still
-    /// run inside the sandbox, with every Unix-domain socket denied.
+    /// The configuration grants Unix-domain sockets, which the sandbox can
+    /// allow by path only on macOS and on Linux 7.1 or later, whose Landlock
+    /// (ABI 9) confines connections to the granted paths. Unlike the other
+    /// reasons, commands still run inside the sandbox, with every
+    /// Unix-domain socket denied.
     UnixSocketsUnsupported,
 }
 
@@ -149,7 +151,7 @@ impl SandboxUnavailableReason {
                 "Seatbelt cannot start a sandbox here, for example inside another sandbox."
             }
             Self::UnixSocketsUnsupported => {
-                "The sandbox on this platform cannot allow Unix-domain sockets, so granted sockets \
+                "The sandbox on this host cannot allow Unix-domain sockets, so granted sockets \
                  such as an SSH agent's stay blocked."
             }
         }
@@ -172,7 +174,8 @@ impl SandboxUnavailableReason {
     ///   and Git-write grants, which need Landlock.
     /// - [`Self::SeatbeltUnavailable`]: a host already isolated another way can
     ///   choose `Sandbox::Unsandboxed`.
-    /// - [`Self::UnixSocketsUnsupported`]: grant sockets only on macOS.
+    /// - [`Self::UnixSocketsUnsupported`]: grant sockets only on macOS and on
+    ///   Linux 7.1 or later.
     pub fn remedy(self) -> &'static str {
         match self {
             Self::UnsupportedPlatform => "Run the application on Linux or macOS.",
@@ -202,7 +205,7 @@ impl SandboxUnavailableReason {
             }
             Self::UnixSocketsUnsupported => {
                 "Run commands that need a socket, such as SSH with agent keys, outside the \
-                 application, or use it on macOS."
+                 application, or use it on macOS or Linux 7.1 or later."
             }
         }
     }
@@ -390,7 +393,8 @@ impl SandboxGate {
 
     /// Returns `configuration`, which runs inside the native sandbox, with a
     /// warning when this host cannot honor one of its grants: Unix-domain
-    /// sockets outside macOS stay denied.
+    /// sockets stay denied outside macOS and Linux kernels whose Landlock
+    /// confines them to their paths.
     ///
     /// # Errors
     /// Returns [`TurnError::SandboxUnavailable`] for such a grant when the
@@ -400,7 +404,7 @@ impl SandboxGate {
         configuration: BashConfig,
         if_unavailable: IfUnavailable,
     ) -> Result<(BashConfig, Option<SandboxWarning>), TurnError> {
-        let unsupported = (self.host.platform != "macos"
+        let unsupported = (!self.host.unix_sockets
             && !configuration.snapshot.unix_sockets.is_empty())
         .then_some(SandboxUnavailableReason::UnixSocketsUnsupported);
 

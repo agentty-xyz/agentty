@@ -513,9 +513,15 @@ impl BashConfig {
     /// refuses a socket inside the workspace or a writable directory, where
     /// a command could replace it.
     ///
-    /// Only macOS can allow sockets by path. Linux cannot tell sockets
-    /// apart, so they stay denied there, as in Claude Code's sandbox, and
-    /// the harness reports
+    /// macOS allows sockets by path through Seatbelt. Linux allows them on
+    /// kernels whose Landlock confines connections to socket paths (ABI 9,
+    /// Linux 7.1): commands may then open Unix-domain stream and
+    /// sequenced-packet sockets and connect to the granted sockets and to
+    /// sockets created inside the sandbox, but not to other socket files or
+    /// to abstract sockets created outside it, also under the network grant;
+    /// datagram sockets stay closed. A granted socket missing when a command
+    /// starts stays unreachable for that command. On older Linux kernels
+    /// every Unix-domain socket stays denied, and the harness reports
     /// [`crate::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported`]:
     /// a warning on each turn, or a refused turn under
     /// [`crate::sandbox::IfUnavailable::Refuse`].
@@ -900,8 +906,12 @@ impl BashConfig {
     /// Unix-domain sockets other than the system resolver's and those
     /// [`Self::with_unix_socket`] grants; on Linux by sharing the
     /// host network namespace while seccomp still refuses every socket
-    /// family but IPv4 and IPv6; connected Unix-domain stream socket pairs,
-    /// which reach no other socket, work with or without this grant. An
+    /// family but IPv4 and IPv6, and the Unix-domain sockets that
+    /// [`Self::with_unix_socket`] grants open, whose abstract names the
+    /// host then shares: commands can listen on one as they can on an IP
+    /// port, while Landlock keeps the host's own abstract sockets out of
+    /// reach; connected Unix-domain stream socket pairs, which reach no
+    /// other socket, work with or without this grant. An
     /// executor's
     /// [`Enforcement`] describes the isolation it applies to policies without
     /// this grant; with it, the configuration reports at most

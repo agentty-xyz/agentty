@@ -34,8 +34,8 @@ pub(super) struct Launch {
     /// Whether the system directories were granted, so Linux adds a private
     /// `/proc` and a minimal `/dev`.
     pub(super) system: bool,
-    /// Resolved Unix-domain sockets commands may connect to; only macOS
-    /// allows them.
+    /// Resolved Unix-domain sockets commands may connect to; Linux receives
+    /// them only where Landlock confines connections to their paths.
     #[serde(default)]
     pub(super) unix_sockets: Vec<PathBuf>,
     pub(super) workspace: PathBuf,

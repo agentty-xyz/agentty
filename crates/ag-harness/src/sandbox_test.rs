@@ -279,7 +279,7 @@ async fn unavailable_sandbox_is_checked_again_until_a_remedy_applies() {
 
 #[cfg(feature = "native-sandbox")]
 #[tokio::test]
-async fn socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse() {
+async fn socket_grants_without_path_confinement_warn_inside_the_sandbox_or_refuse() {
     // Arrange
     let fixture = GateFixture::new();
     fixture.script("sandbox-exec", 0);
@@ -302,11 +302,19 @@ async fn socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse() {
             landlock: false,
             platform: "macos",
             seatbelt: fixture.tools.join("sandbox-exec"),
+            unix_sockets: true,
         },
         ..SandboxGate::default()
     };
+    // A Linux kernel whose Landlock confines sockets to their paths.
+    let mut confining = fixture.linux_gate();
+    confining.host.unix_sockets = true;
 
     // Act
+    let (_, confining_warning) = confining
+        .resolve(&native, &fixture.workspace)
+        .await
+        .expect("socket grants confined");
     let (warned, warning) = fixture
         .linux_gate()
         .resolve(&native, &fixture.workspace)
@@ -335,6 +343,7 @@ async fn socket_grants_outside_macos_warn_inside_the_sandbox_or_refuse() {
         ))
     ));
     assert_eq!(macos_warning, None);
+    assert_eq!(confining_warning, None);
 }
 
 #[cfg(feature = "native-sandbox")]
@@ -406,6 +415,7 @@ impl GateFixture {
                 landlock: true,
                 platform: "linux",
                 seatbelt: self.tools.join("sandbox-exec"),
+                unix_sockets: false,
             },
             ..SandboxGate::default()
         }

@@ -1352,7 +1352,7 @@
           "const": "seatbelt_unavailable"
         },
         {
-          "description": "The configuration grants Unix-domain sockets, which only the macOS\nsandbox can allow by path. Unlike the other reasons, commands still\nrun inside the sandbox, with every Unix-domain socket denied.",
+          "description": "The configuration grants Unix-domain sockets, which the sandbox can\nallow by path only on macOS and on Linux 7.1 or later, whose Landlock\n(ABI 9) confines connections to the granted paths. Unlike the other\nreasons, commands still run inside the sandbox, with every\nUnix-domain socket denied.",
           "type": "string",
           "const": "unix_sockets_unsupported"
         }

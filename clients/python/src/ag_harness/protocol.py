@@ -1922,9 +1922,11 @@ type SandboxUnavailableReason = (
     # Seatbelt cannot start a sandbox, for example because this process
     # already runs inside one.
     | Literal["seatbelt_unavailable"]
-    # The configuration grants Unix-domain sockets, which only the macOS
-    # sandbox can allow by path. Unlike the other reasons, commands still
-    # run inside the sandbox, with every Unix-domain socket denied.
+    # The configuration grants Unix-domain sockets, which the sandbox can
+    # allow by path only on macOS and on Linux 7.1 or later, whose Landlock
+    # (ABI 9) confines connections to the granted paths. Unlike the other
+    # reasons, commands still run inside the sandbox, with every
+    # Unix-domain socket denied.
     | Literal["unix_sockets_unsupported"]
 )
 

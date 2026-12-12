@@ -16,8 +16,8 @@ use tokio::net::UnixStream;
 
 use super::{
     Access, Host, HostCacheLimits, Inspection, LocalInspection, Native, NativeLaunch,
-    NativeProcess, allowed_root, bounded_bytes, git_directories, pointer, probe, resolve_access,
-    resolve_hidden, validate_executable,
+    NativeProcess, allowed_root, bounded_bytes, git_directories, launch_sockets, pointer, probe,
+    resolve_access, resolve_hidden, validate_executable,
 };
 use crate::bash::{BashConfig, HostCachePin, HostCachePins};
 use crate::command_journal::CommandCleanupScope;
@@ -1483,11 +1483,22 @@ impl ProbeFixture {
     }
 }
 
+#[test]
+fn launches_carry_socket_grants_only_where_the_host_confines_them() {
+    // Arrange
+    let sockets = vec![PathBuf::from("/run/agent.sock")];
+
+    // Act / Assert
+    assert_eq!(launch_sockets(sockets.clone(), true), sockets);
+    assert_eq!(launch_sockets(sockets, false), Vec::<PathBuf>::new());
+}
+
 fn host(platform: &'static str, landlock: bool, seatbelt: &Path) -> Host {
     Host {
         landlock,
         platform,
         seatbelt: seatbelt.to_path_buf(),
+        unix_sockets: platform == "macos",
     }
 }
 

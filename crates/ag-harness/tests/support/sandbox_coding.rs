@@ -3,6 +3,8 @@
 //! the Unix-socket allowlist, approved commands excluded from the sandbox
 //! or asked to run outside it, and the advisory denial note.
 
+#[cfg(target_os = "linux")]
+use std::os::linux::net::SocketAddrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -742,11 +744,15 @@ async fn native_full_disk_read_hides_other_sessions_beside_the_temporary_directo
     assert!(!stdout.contains("secret-value"), "{result}");
 }
 
-/// Starts a listener at `path` that greets its one connection.
+/// Starts a listener at `path` that greets each connection.
 fn greeting_socket(path: &Path) {
-    let listener = std::os::unix::net::UnixListener::bind(path).expect("socket");
+    greet(std::os::unix::net::UnixListener::bind(path).expect("socket"));
+}
+
+/// Greets each connection `listener` accepts.
+fn greet(listener: std::os::unix::net::UnixListener) {
     std::thread::spawn(move || {
-        if let Some(Ok(mut stream)) = listener.incoming().next() {
+        for mut stream in listener.incoming().flatten() {
             let _ = std::io::Write::write_all(&mut stream, b"hello");
         }
     });
@@ -813,37 +819,91 @@ async fn native_linux_allows_connected_socket_pairs_but_no_unix_socket() {
     }
 }
 
-/// Linux cannot allow sockets by path, so a socket grant warns, or, as
-/// here, refuses the turn when the harness refuses to run without it.
+/// Connects to a socket path, a second socket path, and an abstract socket
+/// name given as arguments, and tries to open a Unix-domain datagram
+/// socket, printing what each attempt reached.
+#[cfg(target_os = "linux")]
+const SOCKET_PROBE: &str = r"import socket, sys
+
+def attempt(address):
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    except OSError:
+        return 'closed'
+    try:
+        client.connect(address)
+    except OSError:
+        return 'refused'
+    return client.recv(16).decode()
+
+def datagram():
+    try:
+        socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    except OSError:
+        return 'closed'
+    return 'open'
+
+print(attempt(sys.argv[1]), attempt(sys.argv[2]), attempt('\0' + sys.argv[3]), datagram())
+";
+
+/// Linux allows sockets by path where Landlock confines connections to them
+/// (ABI 9, Linux 7.1): with and without the network grant, a listed socket
+/// answers, while an unlisted one beside it, an abstract socket the host
+/// listens on, and datagram sockets stay unreachable. Older kernels keep
+/// every Unix-domain socket closed, so the grant warns, or, as here,
+/// refuses the turn when the harness refuses to run without it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn native_unix_socket_grants_are_refused_on_linux() {
+async fn native_linux_unix_socket_grants_reach_only_listed_sockets_or_are_refused() {
     // Arrange
     let workspace = Workspace::new();
+    std::fs::write(workspace.path().join("probe.py"), SOCKET_PROBE).expect("probe script");
+    // Socket paths are limited to about 100 bytes, so keep them short.
     let sockets = tempfile::tempdir_in("/tmp").expect("socket directory");
-    let socket = sockets
-        .path()
-        .canonicalize()
-        .expect("canonical")
-        .join("agent");
-    greeting_socket(&socket);
-    let options = configuration(&workspace, |configuration| {
-        configuration
-            .with_unix_socket(socket.clone())
-            .expect("socket grant")
-    });
-
-    // Act
-    let result = workspace.harness().turn("true", options).await;
-
-    // Assert
-    assert!(
-        matches!(
-            result,
-            Err(ag_harness::TurnError::SandboxUnavailable(
-                ag_harness::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported
-            ))
-        ),
-        "{result:?}"
+    let sockets = sockets.path().canonicalize().expect("canonical sockets");
+    for name in ["listed", "unlisted"] {
+        greeting_socket(&sockets.join(name));
+    }
+    let abstract_name = format!("ag-harness-{}", std::process::id());
+    greet(
+        std::os::unix::net::UnixListener::bind_addr(
+            &std::os::unix::net::SocketAddr::from_abstract_name(&abstract_name)
+                .expect("abstract address"),
+        )
+        .expect("abstract socket"),
     );
+    let command = format!(
+        "python3 probe.py {} {} {abstract_name}",
+        quoted(&sockets.join("listed")),
+        quoted(&sockets.join("unlisted")),
+    );
+    let harness = workspace.harness();
+    let grant = |configuration: BashConfig| {
+        configuration
+            .with_unix_socket(sockets.join("listed"))
+            .expect("socket grant")
+    };
+
+    for options in [
+        configuration(&workspace, grant),
+        configuration(&workspace, |configuration| {
+            grant(configuration).with_network()
+        }),
+    ] {
+        // Act
+        let result = harness.turn(&command, options).await;
+
+        // Assert
+        let output = match result {
+            Err(ag_harness::TurnError::SandboxUnavailable(
+                ag_harness::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported,
+            )) => continue,
+            result => result.expect("turn").into_output(),
+        };
+        assert_eq!(output["exit_code"], 0, "{output}");
+        assert_eq!(
+            output["stdout"], "hello refused refused closed\n",
+            "{output}"
+        );
+    }
 }

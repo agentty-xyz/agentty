@@ -388,26 +388,30 @@ errors.
   closed without a known home directory; writable roots kept out of home and system
   directories, since host tools would run what commands plant there, with host
   dependency caches as the one explicit, narrowly checked exception a host grants only
-  when the user accepts that risk; a per-path Unix-socket allowlist that only macOS
-  enforces (Linux reports it through the sandbox warning); and excluded programs whose
-  plain-word commands run without a shell, outside the sandbox, only when the
-  `ApprovalHandler` explicitly decides `Decision::AllowUnsandboxed` after seeing the
-  exact argument vector; a plain allow keeps them sandboxed. A host that grants
-  unsandboxed requests also lets the model ask to run any command outside the sandbox by
-  adding an `outside_sandbox_reason`: the approval shows the reason and the exact shell
-  invocation, and only `Decision::AllowUnsandboxed` runs it, through the shell, with the
-  excluded programs' minimal environment and no temporary directory. Hidden paths are
-  the policy's only narrowing field, so host executors receive them only by declaring
-  support. A sandboxed command whose failure reads like an operating-system denial gets
-  an advisory `likely_sandbox_denial` flag; it never triggers an unsandboxed rerun by
-  itself. Each executor reports its `Enforcement` (none, filesystem, or filesystem and
-  network), and the model-facing `bash` description states exactly that, names the
-  excluded programs, and offers `outside_sandbox_reason` only where it is honoured, so
-  an unsandboxed command is never presented as sandboxed. Output is captured within one
-  bounded budget. A command whose source ends in a pipeline runs behind an `EXIT` trap
-  that writes Bash's `PIPESTATUS` to a randomly named file in the turn's temporary
-  directory, which the harness reads and deletes once the command settles. No descriptor
-  outlives the shell, and the command's output never carries the status, so the result's
+  when the user accepts that risk; a per-path Unix-socket allowlist that Seatbelt
+  enforces on macOS and Landlock on Linux 7.1 or later (ABI 9), which confines
+  connections to the granted paths and keeps abstract sockets outside the sandbox out of
+  reach, while seccomp opens only Unix-domain stream and sequenced-packet sockets; older
+  Linux kernels keep every Unix-domain socket closed and report the grant through the
+  sandbox warning; and excluded programs whose plain-word commands run without a shell,
+  outside the sandbox, only when the `ApprovalHandler` explicitly decides
+  `Decision::AllowUnsandboxed` after seeing the exact argument vector; a plain allow
+  keeps them sandboxed. A host that grants unsandboxed requests also lets the model ask
+  to run any command outside the sandbox by adding an `outside_sandbox_reason`: the
+  approval shows the reason and the exact shell invocation, and only
+  `Decision::AllowUnsandboxed` runs it, through the shell, with the excluded programs'
+  minimal environment and no temporary directory. Hidden paths are the policy's only
+  narrowing field, so host executors receive them only by declaring support. A sandboxed
+  command whose failure reads like an operating-system denial gets an advisory
+  `likely_sandbox_denial` flag; it never triggers an unsandboxed rerun by itself. Each
+  executor reports its `Enforcement` (none, filesystem, or filesystem and network), and
+  the model-facing `bash` description states exactly that, names the excluded programs,
+  and offers `outside_sandbox_reason` only where it is honoured, so an unsandboxed
+  command is never presented as sandboxed. Output is captured within one bounded budget.
+  A command whose source ends in a pipeline runs behind an `EXIT` trap that writes
+  Bash's `PIPESTATUS` to a randomly named file in the turn's temporary directory, which
+  the harness reads and deletes once the command settles. No descriptor outlives the
+  shell, and the command's output never carries the status, so the result's
   `pipe_status` names the failing stage of `cargo test | tail` without `pipefail` or any
   change to the exit status or output. A turn without a temporary directory reports no
   stages. The command can forge or suppress the value, so it is display-only.

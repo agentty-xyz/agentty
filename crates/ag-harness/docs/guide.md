@@ -768,7 +768,7 @@ too:
 | `with_writable_root`        | Reads and writes one directory outside the workspace, every home directory, and system directories                                                                             |
 | `with_host_cache_directory` | Reads and writes one of the host's own dependency cache directories, such as `~/.cargo/registry`; the user must accept the risk                                                |
 | `with_host_cache_file`      | Reads and writes the contents of one host cache file, such as Cargo's `.package-cache` lock                                                                                    |
-| `with_unix_socket`          | Allows connecting to one Unix-domain socket, such as `ssh-agent`'s, pinned when configured; macOS only, Linux warns                                                            |
+| `with_unix_socket`          | Allows connecting to one Unix-domain socket, such as `ssh-agent`'s, pinned when configured; on macOS and Linux 7.1 or later, older Linux kernels warn                          |
 | `with_excluded_command`     | Runs explicitly approved plain commands of one pinned program outside the sandbox, without a shell                                                                             |
 | `with_unsandboxed_requests` | Lets the model ask, with an `outside_sandbox_reason`, to run any command outside the sandbox once explicitly approved                                                          |
 | `with_excluded_environment` | Passes one environment value to excluded and requested commands only                                                                                                           |
