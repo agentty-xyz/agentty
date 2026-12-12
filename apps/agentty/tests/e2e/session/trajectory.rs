@@ -25,6 +25,11 @@ const REASONING: &str = "The user wants a notes file; write it, then confirm.";
 const NOTES_ANSWER: &str = "Created notes.txt with the word harness.";
 /// Answer the scripted provider returns to the follow-up turn.
 const SUMMARY_ANSWER: &str = "The notes file holds one line: harness.";
+/// Inspector fact of a turn whose provider reported no reasoning count, as
+/// the padded label column writes it.
+const UNKNOWN_REASONING_FACT: &str = "Reasoning tokens  —";
+/// Inspector fact of a turn whose provider reported zero reasoning tokens.
+const ZERO_REASONING_FACT: &str = "Reasoning tokens  0";
 
 /// Scripts a provider that reasons, narrates, and writes `notes.txt` before
 /// answering, then answers a follow-up turn. The commit-message utility,
@@ -169,7 +174,7 @@ async fn test_trajectory_inspector() -> E2eResult {
                     // provider reported no reasoning count.
                     .write_text("L")
                     .press_key("g")
-                    .wait_for_text("Reasoning tokens", 3000)
+                    .step(common::wait_for_frame_text(&[UNKNOWN_REASONING_FACT], &[]))
                     .wait_for_stable_frame(300, 3000)
                     .capture_labeled("unknown_reasoning", "Turn 1 usage, reasoning unknown")
                     // Select the first turn's assistant message.
@@ -194,6 +199,10 @@ async fn test_trajectory_inspector() -> E2eResult {
                     .capture_labeled("collapsed_overview", "Every turn collapsed")
                     // Inspect the second turn, which reported zero reasoning.
                     .write_text("G")
+                    .step(common::wait_for_frame_text(
+                        &[ZERO_REASONING_FACT],
+                        &[UNKNOWN_REASONING_FACT],
+                    ))
                     .wait_for_stable_frame(300, 3000)
                     .capture_labeled("zero_reasoning", "Turn 2 usage, reasoning reported as zero")
                     // Filter the tree to nodes mentioning the notes file.

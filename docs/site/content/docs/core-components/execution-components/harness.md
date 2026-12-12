@@ -166,4 +166,6 @@ database can apply pending migrations, and the read first settles turns whose le
 expired as interrupted, so it may write and wait on the database; hosts run it off their
 foreground task. A turn that failed on a model request carries the request's attempts
 and the time it waited between them, when the harness recorded them. Implementations and
-test doubles build `TranscriptTurn` values with `TranscriptTurn::new`.
+test doubles build `TranscriptTurn` values with `TranscriptTurn::new` and
+`TranscriptUsage` values with `TranscriptUsage::new`; a turn's `reasoning` count is
+`None` when a model request in the turn did not report it.
