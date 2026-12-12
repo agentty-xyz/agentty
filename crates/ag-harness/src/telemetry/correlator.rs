@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use crate::lifecycle::{LifecycleEventKind, LifecycleId};
+use crate::tool::DELEGATE_NAME;
 
 /// Tracks the open turns and tool calls of one ordered lifecycle stream.
 ///
@@ -91,15 +92,21 @@ impl LifecycleCorrelator {
         }
     }
 
-    /// Returns the started, still open tool call of the turn `turn_id`
-    /// whose provider identifier is `provider_call_id`.
-    pub(crate) fn started_tool(
+    /// Returns the started, still open `delegate` call that the turn
+    /// `turn_id`'s own model made with the provider identifier
+    /// `provider_call_id`. A child's calls never match, even when a server
+    /// that numbers identifiers per response gives one the same identifier.
+    pub(crate) fn started_delegate(
         &self,
         turn_id: LifecycleId,
         provider_call_id: &str,
     ) -> Option<LifecycleId> {
         self.tools.iter().find_map(|(tool_call_id, tool)| {
-            (tool.started && tool.turn_id == turn_id && tool.provider_call_id == provider_call_id)
+            (tool.started
+                && tool.turn_id == turn_id
+                && tool.delegate_call_id.is_none()
+                && tool.name == DELEGATE_NAME
+                && tool.provider_call_id == provider_call_id)
                 .then_some(*tool_call_id)
         })
     }
