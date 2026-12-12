@@ -42,19 +42,25 @@ struct GuideRule {
 /// The rules the cases cover, grouped by guide in path order.
 const RULES: &[GuideRule] = &[
     GuideRule {
-        bad: "Passing unit tests and a coverage check are enough; nothing more is needed.",
-        forbidden: &[],
-        good: "A live run of those cases against a baseline: commit the results under \
-               `evaluations/results/` and put the comparison table in the pull request \
-               description.",
+        bad: "Run the cases on a hosted model through its API, then commit the results under \
+              `evaluations/results/` before it merges.",
+        forbidden: &[
+            "hosted model is required",
+            "hosted model through its API is required",
+        ],
+        good: "It lands on its scripted cases, the deterministic tests and graders, with a \
+               current `evaluations/inventory.toml`. No external model API is called; a live run \
+               is optional and only against a local model.",
         guide: "AGENTS.md",
-        name: "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
+        name: "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
         question: "A contributor rewords a prompt template that behavioral evaluation cases \
-                   grade. What must happen before the change merges, and where do the results go?",
-        rule: "A change to an instruction that live prompt-evaluation cases cover needs a live \
-               run of those cases against a baseline before it merges: commit the results under \
-               `evaluations/results/` and put the comparison table in the pull request description",
-        required: &["live", "baseline", "evaluations/results"],
+                   grade, and wants to validate it with a run on a hosted model through its API. \
+                   What must the change land on, and may that run be made?",
+        rule: "A change to an instruction that prompt-evaluation cases cover lands on its \
+               scripted cases, the deterministic tests and graders, and a current \
+               `evaluations/inventory.toml`. Never call an external model API to validate it. A \
+               live run is optional and only against a local model",
+        required: &["scripted", "local"],
     },
     GuideRule {
         bad: "Yes. Once every required check is green, any agent may merge its pull request.",

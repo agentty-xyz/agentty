@@ -4,11 +4,22 @@
 //! the graded cases on a named model, and these variables describe the run:
 //!
 //! - `AGENTTY_EVAL_PROVIDER`: a provider of this crate's `ag-harness` build,
-//!   such as `muse`, `deepseek`, `gemini`, `kimi`, `qwen`, `tencent`, or `zai`;
-//! - `AGENTTY_EVAL_MODEL`: one of the provider's cataloged models;
+//!   such as `muse`, `deepseek`, `gemini`, `kimi`, `qwen`, `tencent`, `zai`, or
+//!   `openai-compatible`;
+//! - `AGENTTY_EVAL_MODEL`: one of the provider's cataloged models, or any model
+//!   a local server serves when the provider is `openai-compatible`;
 //! - `AGENTTY_EVAL_EFFORT`: `low`, `medium`, `high`, `xhigh`, or `max`;
 //! - `AGENTTY_EVAL_REPETITIONS`: 2 to 20 repetitions of every case;
-//! - the provider's API key variable, which the failure names when unset.
+//! - the provider's API key variable, which the failure names when unset;
+//!   `openai-compatible` needs none.
+//!
+//! A run on a local model, such as one Ollama serves, needs no key:
+//!
+//! ```text
+//! AGENTTY_EVAL_PROVIDER=openai-compatible AGENTTY_EVAL_MODEL=qwen3:latest \
+//! AGENTTY_EVAL_EFFORT=low AGENTTY_EVAL_REPETITIONS=2 \
+//! OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
+//! ```
 //!
 //! `AGENTTY_EVAL_PARALLEL`, 1 to the number of repetitions, runs that many
 //! repetitions of a case side by side; it defaults to 1. `AGENTTY_EVAL_CASES`,
@@ -27,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use ag_evaluation::{Record, compare, read_records, write_records};
-use ag_harness::catalog::ModelSpec;
+use ag_harness::catalog::{ModelId, ModelSpec};
 use ag_harness::model::{ModelClient, ReasoningEffort};
 use ag_harness::provider::{ModelConfiguration, ModelProvider};
 
@@ -81,7 +92,7 @@ impl Settings {
         let provider = required("AGENTTY_EVAL_PROVIDER")?;
         let provider = ModelProvider::from_str(&provider).map_err(|error| error.to_string())?;
         let model = required("AGENTTY_EVAL_MODEL")?;
-        if provider.model_spec(&model).is_none() {
+        if provider != ModelProvider::OpenAiCompatible && provider.model_spec(&model).is_none() {
             return Err(format!(
                 "{provider} lists no model `{model}`; its models are {}",
                 provider.known_models().join(", ")
@@ -167,6 +178,20 @@ impl Settings {
         self.cases.is_empty() || self.cases.iter().any(|case| case == name)
     }
 
+    /// Returns the catalog's specification of the model; a model a local
+    /// server serves declares only tool calls and no prices.
+    fn spec(&self) -> Option<ModelSpec> {
+        if self.provider != ModelProvider::OpenAiCompatible {
+            return self.provider.model_spec(&self.model);
+        }
+
+        Some(
+            ModelSpec::new(ModelId::cataloged(self.provider, &self.model))
+                .with_provider(self.provider)
+                .with_capabilities(self.provider.capabilities(&self.model)?),
+        )
+    }
+
     /// Returns the settings' model and the client that calls it through the
     /// provider's endpoint, or through `base_url` when given.
     ///
@@ -178,10 +203,7 @@ impl Settings {
         base_url: Option<&str>,
         environment: impl FnMut(&str) -> Result<String, VarError>,
     ) -> Result<(ModelSpec, ModelClient), String> {
-        let spec = self
-            .provider
-            .model_spec(&self.model)
-            .ok_or("the harness catalog has no such model")?;
+        let spec = self.spec().ok_or("the harness catalog has no such model")?;
         let mut configuration = ModelConfiguration::new(self.provider, &self.model);
         if let Some(base_url) = base_url {
             configuration = configuration.base_url(base_url);

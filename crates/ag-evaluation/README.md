@@ -1,6 +1,6 @@
 # `ag-evaluation`
 
-Support for live prompt evaluations of programs that embed `ag-harness`:
+Support for prompt evaluations of programs that embed `ag-harness`:
 
 - records of each case repetition, stored as JSON lines, with the SHA-256 fingerprint of
   the text the case covers;

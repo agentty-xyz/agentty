@@ -151,6 +151,31 @@ async fn refuses_to_start_without_the_key() {
 }
 
 #[tokio::test]
+async fn plans_on_a_local_model_without_a_key() {
+    // Arrange
+    let all = [
+        ("AGENTTY_EVAL_PROVIDER", "openai-compatible"),
+        ("AGENTTY_EVAL_MODEL", "qwen3:latest"),
+        ("AGENTTY_EVAL_EFFORT", "low"),
+        ("AGENTTY_EVAL_REPETITIONS", "2"),
+        ("AGENTTY_EVAL_CASES", NOTICES),
+    ];
+
+    // Act
+    let (result, out, _) = evaluation(&all, twice(NOTICES, true)).await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let records: Vec<Record> = out
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(Record::passed), "{records:?}");
+    assert!(records.iter().all(|record| record.model == "qwen3:latest"));
+}
+
+#[tokio::test]
 async fn plans_every_repetition_writes_its_records_and_passes() -> Result<(), BoxError> {
     // Arrange
     let directory = TempDir::new()?;

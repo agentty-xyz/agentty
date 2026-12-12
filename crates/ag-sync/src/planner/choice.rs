@@ -81,7 +81,7 @@ impl ModelChoice {
             ModelProvider::OpenAi => ProviderSpec::openai(config!(OpenAiConfig)),
             ModelProvider::OpenAiCompatible => {
                 ProviderSpec::openai_compatible(OpenAiCompatibleConfig {
-                    api_key: Some(api_key),
+                    api_key: Some(api_key).filter(|key| !key.is_empty()),
                     base_url,
                     model,
                 })

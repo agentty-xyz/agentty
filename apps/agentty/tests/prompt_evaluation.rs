@@ -5,10 +5,17 @@
 //! `AGENTTY_EVAL_EFFORT` (low/medium/high/xhigh), and
 //! `AGENTTY_EVAL_REPETITIONS` (2..=20); `AGENTTY_EVAL_CASES`, a
 //! comma-separated list of case names, optionally limits a run to the cases
-//! a prompt change affects. Harness providers read their API key
-//! from Agentty's key file, `auth/api_keys.json` under `AGENTTY_ROOT` (else
-//! `~/.agentty`), and import a key variable into it; point `AGENTTY_ROOT` at
-//! a scratch directory to keep a run away from real keys. The manual
+//! a prompt change affects. A run needs no external model API: serve a model
+//! on this machine through an OpenAI-compatible endpoint and run, for example,
+//! `AGENTTY_EVAL_PROVIDER=harness
+//! AGENTTY_EVAL_MODEL=openai-compatible/qwen3:latest` with
+//! `OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1`, Ollama's endpoint,
+//! which is also the default, and `OPENAI_COMPATIBLE_CONTEXT_WINDOW` set to
+//! the window the server runs the model with. That model needs no key. A
+//! hosted Harness provider, which no instruction change needs, reads its API
+//! key from Agentty's key file, `auth/api_keys.json` under `AGENTTY_ROOT` (else
+//! `~/.agentty`), and imports a key variable into it; point `AGENTTY_ROOT` at a
+//! scratch directory to keep a run away from real keys. The manual
 //! prompt-evaluation hook prints one JSON record per case and repetition to
 //! standard output, in the form `ag-evaluation` defines.
 //! `AGENTTY_EVAL_OUTPUT`, a file path, also writes the records there, where a

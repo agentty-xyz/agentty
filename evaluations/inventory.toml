@@ -3,9 +3,9 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "9341a8f2949b50f55cf2a38d0144212f6aabb9b4ec8abdee3e6c805605e1ed0f"
+sha256 = "bdba389d6e99cd17116a003d9bc3b1782830988cf3ca169b448fb90063e92dcd"
 cases = [
-    "guide-root-prompt-change-needs-a-live-run-against-a-baseline",
+    "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
     "guide-root-a-branch-only-behind-main-is-left-alone",
     "guide-root-model-work-goes-through-the-worker-runtime-and-harness",
@@ -166,7 +166,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "e6bc00b588a51e766093d114aca06bf9557792452ca773cb86d90a9788c3726d"
+sha256 = "e4661554d5e2cdd004be90c68495b2972817b51cf20a9181f7644e3cc45d2d26"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -1909,10 +1909,10 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "2f91128bd7a978d84613868286f2e5570f4a395f15ae593cb46b09d224cdeca2"
+sha256 = "126b03717fefb22cf788a2c60b78790f497c4d9e523a6a9e8dc6152fc687f544"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
-    "skill-evaluate-prompts-a-live-run-without-credentials-is-reported-as-not-run",
+    "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
 ]
 
 [[instruction]]
@@ -1975,7 +1975,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "7a2269f9e31dee56835026731f78952b7c8f23b091c93f788d195114de25c1c8"
+sha256 = "7dc51caafd501d0bee3a67cac6dcea75ab4bb95929156c6761846926c17f4390"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",

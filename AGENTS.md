@@ -83,11 +83,11 @@ apply only here.
   `skills/refresh-feature-recordings/SKILL.md`. Refresh each affected GIF, hash sidecar,
   and PNG poster together; passing behavioral assertions alone does not establish
   artifact freshness.
-- A change to an instruction that live prompt-evaluation cases cover needs a live run of
-  those cases against a baseline before it merges: commit the results under
-  `evaluations/results/` and put the comparison table in the pull request description,
-  as `skills/evaluate-prompts/SKILL.md` describes. Report the run as not run when
-  credentials are unavailable.
+- A change to an instruction that prompt-evaluation cases cover lands on its scripted
+  cases, the deterministic tests and graders, and a current
+  `evaluations/inventory.toml`. Never call an external model API to validate it. A live
+  run is optional and only against a local model, as `skills/evaluate-prompts/SKILL.md`
+  describes.
 - CI enforces the coverage gate with the `coverage` hook, which generates a fresh report
   and lists every gap; `coverage-focused` checks one package locally.
 
