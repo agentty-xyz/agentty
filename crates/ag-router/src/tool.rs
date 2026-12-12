@@ -51,38 +51,38 @@ const MALFORMED_ARGUMENTS_KEY: &str = "malformed_arguments";
 /// Opaque signature a provider attached to one tool call, such as the
 /// thought signature Gemini's thinking models attach to their function calls,
 /// bound to where it came from: the identifier of the provider specification
-/// (see [`crate::ProviderSpec::id`]), the model, and the base URL without
-/// credentials, query, or fragment.
+/// (see [`crate::ProviderSpec::id`]), the model, and the server's origin
+/// (see [`Self::origin`]).
 ///
 /// The provider expects it back, unchanged, on the call it came with in every
 /// later request of the conversation. It is replayed only over Chat
 /// Completions, and only to a request whose specification identifier, model,
-/// and base URL all match, so a server or model sharing a specification
+/// and origin all match, so a server or model sharing a specification
 /// identifier, as local servers and gateways do, never receives another's
 /// signature; every other request leaves it out. Its value is redacted from
 /// debug output.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ThoughtSignature {
-    base_url: String,
     model: String,
+    origin: String,
     provider: String,
     value: String,
 }
 
 impl ThoughtSignature {
     /// Creates the signature `value` that `model`, served by the provider
-    /// specification identified by `provider` at `base_url`, returned.
-    /// `base_url` is the specification's base URL without credentials,
-    /// query, or fragment, as the router records it.
+    /// specification identified by `provider` at the server `origin`
+    /// identifies, returned. `origin` is in the form [`Self::origin`]
+    /// describes.
     pub fn new(
         provider: impl Into<String>,
         model: impl Into<String>,
-        base_url: impl Into<String>,
+        origin: impl Into<String>,
         value: impl Into<String>,
     ) -> Self {
         Self {
-            base_url: base_url.into(),
             model: model.into(),
+            origin: origin.into(),
             provider: provider.into(),
             value: value.into(),
         }
@@ -99,10 +99,12 @@ impl ThoughtSignature {
         &self.model
     }
 
-    /// Returns the base URL, without credentials, query, or fragment, of the
-    /// server that returned the signature.
-    pub fn base_url(&self) -> &str {
-        &self.base_url
+    /// Returns the server that returned the signature as the lowercase hex
+    /// SHA-256 digest of its specification's parsed base URL with any
+    /// trailing `/` trimmed, so it is recorded without the URL, whose path
+    /// may carry a gateway token.
+    pub fn origin(&self) -> &str {
+        &self.origin
     }
 
     /// Returns the signature exactly as the provider sent it.
@@ -115,8 +117,8 @@ impl fmt::Debug for ThoughtSignature {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ThoughtSignature")
-            .field("base_url", &self.base_url)
             .field("model", &self.model)
+            .field("origin", &self.origin)
             .field("provider", &self.provider)
             .field("value", &"[REDACTED]")
             .finish()
@@ -321,21 +323,22 @@ impl ToolCall {
     }
 
     /// Returns the signature replayed with this call to `model` through the
-    /// provider specification identified by `provider` at `base_url`: its
-    /// own signature when all three match where it came from, never one
-    /// another provider, server, or model returned.
+    /// provider specification identified by `provider` at the server
+    /// `origin` identifies (see [`ThoughtSignature::origin`]): its own
+    /// signature when all three match where it came from, never one another
+    /// provider, server, or model returned.
     pub(crate) fn thought_signature_for(
         &self,
         provider: &str,
         model: &str,
-        base_url: &str,
+        origin: &str,
     ) -> Option<&str> {
         self.thought_signature
             .as_deref()
             .filter(|signature| {
                 signature.provider == provider
                     && signature.model == model
-                    && signature.base_url == base_url
+                    && signature.origin == origin
             })
             .map(ThoughtSignature::value)
     }

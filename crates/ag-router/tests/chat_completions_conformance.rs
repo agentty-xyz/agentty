@@ -22,6 +22,7 @@ use ag_router::{
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
@@ -1584,6 +1585,17 @@ async fn exchange_server(first: String, content_type: &str) -> MockServer {
     server
 }
 
+/// Returns the origin a thought signature from `base_url` records: the
+/// lowercase hex SHA-256 digest of the URL without a trailing `/`.
+fn signature_origin(base_url: &str) -> String {
+    Sha256::digest(base_url.trim_end_matches('/').as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 /// Runs the first step of a tool exchange on `server` and returns its calls.
 async fn first_step(server: &MockServer) -> Result<Vec<ag_router::ToolCall>, Box<dyn Error>> {
     let request = ag_router::ModelRequest::text_chat(
@@ -1677,10 +1689,16 @@ async fn replays_the_thought_signature_of_an_unstreamed_call_to_its_provider()
     let origin = calls[0].thought_signature().map(|signature| {
         (
             signature.model().to_string(),
-            signature.base_url().to_string(),
+            signature.origin().to_string(),
         )
     });
-    let replayed = replay_calls(&server, custom(&server), "custom/gemini-3-flash", calls).await?;
+    // A trailing `/` on the base URL names the same server.
+    let slashed = ProviderSpec::new(
+        "custom",
+        WireProtocol::ChatCompletions,
+        format!("{}/v1/", server.uri()),
+    );
+    let replayed = replay_calls(&server, slashed, "custom/gemini-3-flash", calls).await?;
 
     // Assert
     assert_eq!(
@@ -1689,7 +1707,10 @@ async fn replays_the_thought_signature_of_an_unstreamed_call_to_its_provider()
     );
     assert_eq!(
         origin,
-        Some(("gemini-3-flash".to_string(), format!("{}/v1", server.uri())))
+        Some((
+            "gemini-3-flash".to_string(),
+            signature_origin(&format!("{}/v1", server.uri()))
+        ))
     );
     assert_eq!(
         replayed["tool_calls"][0]["extra_content"],
@@ -1757,7 +1778,7 @@ async fn never_sends_a_thought_signature_to_another_provider_server_model_or_pro
                 .with_thought_signature(Some(ag_router::ThoughtSignature::new(
                     "custom",
                     "gemini-3-flash",
-                    base_url,
+                    signature_origin(&base_url),
                     "sig-a",
                 )))?,
         ])

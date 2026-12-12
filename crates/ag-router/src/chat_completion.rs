@@ -10,7 +10,7 @@
 //! ended inside a call as finished for its calls; it is read as cut off. A
 //! call's thought signature, sent under `extra_content` as Gemini's
 //! `OpenAI`-compatible endpoint does, is kept on the call and replayed only
-//! to the same provider specification, model, and base URL.
+//! to the same provider specification, model, and server.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -568,12 +568,12 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     .map(str::to_string)
             })
             .flatten();
-        let base_url = self.policy.signature_base_url();
+        let origin = self.policy.signature_origin();
         let tool_calls = calls
             .iter()
             .map(|call| ChatCompletionOutgoingToolCall {
                 extra_content: call
-                    .thought_signature_for(&self.policy.id, &self.model, &base_url)
+                    .thought_signature_for(&self.policy.id, &self.model, &origin)
                     .map(ExtraContent::carrying),
                 function: ChatCompletionOutgoingFunctionCall {
                     arguments: call.wire_arguments(),
@@ -884,7 +884,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 tool::ThoughtSignature::new(
                     self.policy.id.clone(),
                     self.model.clone(),
-                    self.policy.signature_base_url(),
+                    self.policy.signature_origin(),
                     value,
                 )
             });

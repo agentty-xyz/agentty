@@ -980,9 +980,9 @@ impl core::marker::Copy for ag_router::ThinkingOptions
 impl core::marker::StructuralPartialEq for ag_router::ThinkingOptions
 pub struct ag_router::ThoughtSignature
 impl ag_router::ThoughtSignature
-pub fn ag_router::ThoughtSignature::base_url(&self) -> &str
 pub fn ag_router::ThoughtSignature::model(&self) -> &str
 pub fn ag_router::ThoughtSignature::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_router::ThoughtSignature::origin(&self) -> &str
 pub fn ag_router::ThoughtSignature::provider(&self) -> &str
 pub fn ag_router::ThoughtSignature::value(&self) -> &str
 impl core::clone::Clone for ag_router::ThoughtSignature

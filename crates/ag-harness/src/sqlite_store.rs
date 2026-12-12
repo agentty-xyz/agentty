@@ -1679,12 +1679,13 @@ struct StoredToolCall {
 }
 
 /// The signature a provider returned with a stored tool call, with the
-/// provider specification identifier, model, and credential-free base URL
-/// it is replayed to.
+/// provider specification identifier, model, and server origin, a digest of
+/// the base URL, that it is replayed to (see
+/// [`ag_router::ThoughtSignature::origin`]).
 #[derive(Deserialize, Serialize)]
 struct StoredThoughtSignature {
-    base_url: String,
     model: String,
+    origin: String,
     provider: String,
     value: String,
 }
@@ -1716,8 +1717,8 @@ impl StoredToolCall {
             thought_signature: call
                 .thought_signature()
                 .map(|signature| StoredThoughtSignature {
-                    base_url: signature.base_url().to_string(),
                     model: signature.model().to_string(),
+                    origin: signature.origin().to_string(),
                     provider: signature.provider().to_string(),
                     value: signature.value().to_string(),
                 }),
@@ -1730,7 +1731,7 @@ impl StoredToolCall {
             ag_router::ThoughtSignature::new(
                 signature.provider,
                 signature.model,
-                signature.base_url,
+                signature.origin,
                 signature.value,
             )
         });

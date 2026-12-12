@@ -3,11 +3,12 @@
 //! one provider, so a host adds an OpenAI-compatible, Responses, or Anthropic
 //! Messages provider without code changes.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
+use sha2::{Digest as _, Sha256};
 
 use crate::credential::CredentialSource;
 use crate::input::TurnInput;
@@ -959,10 +960,19 @@ impl ProviderSpec {
         self.validate_protocol()
     }
 
-    /// Returns the base URL without credentials, query, or fragment, which
-    /// identifies the server a thought signature came from.
-    pub(crate) fn signature_base_url(&self) -> String {
-        redacted_base_url(&self.base_url)
+    /// Returns the lowercase hex SHA-256 digest of the parsed base URL with
+    /// any trailing `/` trimmed, which identifies the server a thought
+    /// signature came from without recording the URL, whose path may carry
+    /// a gateway token.
+    pub(crate) fn signature_origin(&self) -> String {
+        let url = url::Url::parse(&self.base_url).map_or_default(String::from);
+
+        Sha256::digest(url.trim_end_matches('/').as_bytes())
+            .iter()
+            .fold(String::with_capacity(64), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            })
     }
 
     /// Returns the request endpoint for `path` under the base URL, with the

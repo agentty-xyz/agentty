@@ -465,12 +465,8 @@ async fn assistant_text_beside_tool_calls_replays_after_reopen() {
 #[tokio::test]
 async fn thought_signatures_of_tool_calls_replay_after_reopen() {
     // Arrange
-    let signature = ag_router::ThoughtSignature::new(
-        "gemini",
-        "gemini-3-flash",
-        "https://example.com/v1",
-        "sig-read",
-    );
+    let signature =
+        ag_router::ThoughtSignature::new("gemini", "gemini-3-flash", "0a1b2c", "sig-read");
     let mut model = model();
     let mut sequence = Sequence::new();
     let returned = signature.clone();
