@@ -1,6 +1,6 @@
 base_url = "https://agentty.xyz"
 title = "Agentty"
-description = "Agentty is an ADE (Agentic Development Environment) for structured, controllable AI-assisted software development."
+description = "Agentty is a set of open-source tools for agentic development: a terminal ADE, an agent harness, a model router, remote control, and Sync."
 author = "Agentty"
 default_language = "en"
 compile_sass = true

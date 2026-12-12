@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>Agentty ADE</h1>
+<h1>Agentty</h1>
 
 ![NPM Version](https://img.shields.io/npm/v/agentty)
 [![codecov](https://codecov.io/gh/agentty-xyz/agentty/graph/badge.svg?token=YRGKGTM0HP)](https://codecov.io/gh/agentty-xyz/agentty)
@@ -12,12 +12,14 @@
 [![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=agentty-xyz_agentty&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=agentty-xyz_agentty)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=agentty-xyz_agentty&metric=coverage)](https://sonarcloud.io/summary/new_code?id=agentty-xyz_agentty)
 
-Agentty is an ADE (Agentic Development Environment) for the terminal. It runs AI coding
-agents in sessions, each on its own Git worktree branch, and shows every session's
-output and diff so you can review the changes before you merge them. It is built with
-Rust and [Ratatui](https://ratatui.rs).
+Agentty is a set of open-source tools for agentic development, built with Rust. Its
+flagship is a terminal ADE (Agentic Development Environment) that runs AI coding agents
+in sessions, each on its own Git worktree branch, and shows every session's output and
+diff so you can review the changes before you merge them. The tools around it, an agent
+harness, a model router, remote control, and a record of the work in a project, work on
+their own and compose in your applications.
 
-[Quick Start](#quick-start) · [Installation](#installation) ·
+[Tools](#tools) · [Quick Start](#quick-start) · [Installation](#installation) ·
 [Supported CLI Agents](#supported-cli-agents) · [Usage](#usage) ·
 [Documentation](#documentation) · [Contributing](#contributing) · [License](#license)
 
@@ -26,6 +28,35 @@ Rust and [Ratatui](https://ratatui.rs).
 </div>
 
 ______________________________________________________________________
+
+## Tools
+
+- **[Agentty](https://agentty.xyz/docs/getting-started/overview/)**: the terminal ADE,
+  built with [Ratatui](https://ratatui.rs), with agent sessions on isolated Git
+  worktrees, review, merge, and pull requests.
+- **[`ag-harness`](crates/ag-harness/README.md)**: a Rust library for LLM agents with
+  typed answers, deny-by-default tools, and durable sessions.
+- **[`ag-harness` CLI](apps/ag-harness-cli/README.md)**: a terminal chat with a model
+  over a repository, with an unstable `serve` protocol for clients.
+- **[`ag-router`](crates/ag-router/README.md)**: one Rust API for structured chat, tool
+  calls, and embeddings across model providers.
+- **[Remote control](https://agentty.xyz/docs/usage/remote-control/)** (preview): follow
+  and steer sessions from a browser or phone, encrypted end to end; `ag-remote` is its
+  crate.
+- **[`ag-relay`](https://agentty.xyz/docs/architecture/remote-control-design/)**: a
+  library that joins devices to Agentty instances, for a platform to embed.
+- **[Sync](https://agentty.xyz/docs/sync/)**: the record of the work in a project, as
+  tasks under milestones that agents take, note, and finish over MCP.
+- **[`ag-sync`](apps/ag-sync-server/README.md)**: Sync's self-hosted server binary and
+  [core library](crates/ag-sync/README.md), with guides to run it
+  [locally](https://agentty.xyz/docs/sync/local/) and on
+  [Fly.io](https://agentty.xyz/docs/sync/fly/).
+- **[`testty`](apps/testty/README.md)**: a framework for end-to-end tests of terminal
+  apps through a real PTY.
+
+Sync has no release yet, so it installs from source, as its guides describe. The
+[module map](https://agentty.xyz/docs/architecture/module-map/) lists the other `ag-*`
+crates these tools share.
 
 ## Quick Start
 
@@ -159,6 +190,8 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   remote control.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
   authentication, and models.
+- [Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and configuration,
+  with guides to running it locally and on Fly.io.
 - [Architecture](https://agentty.xyz/docs/architecture/) and
   [core components](https://agentty.xyz/docs/core-components/), including the
   programmatic session API's

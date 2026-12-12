@@ -1,10 +1,10 @@
 +++
 title = "Agentty"
 template = "index.html"
-description = "An Agentic Development Environment (ADE) for structured, controllable AI-assisted development."
+description = "Open-source tools for agentic development: a terminal ADE, an agent harness, a model router, remote control, and Sync."
 [extra]
-seo_title = "Agentty | Agentic Development Environment for the Terminal"
+seo_title = "Agentty | Open-Source Tools for Agentic Development"
 +++
 
-An **Agentic Development Environment (ADE)** for structured, controllable AI-assisted
-development.
+Open-source **tools for agentic development**: a terminal Agentic Development
+Environment (ADE), an agent harness, a model router, remote control, and Sync.
