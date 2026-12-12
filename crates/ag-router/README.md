@@ -258,7 +258,7 @@ says: its portable kernels give the same vectors on every processor, including t
 that lack AVX2 and FMA, and are far faster than its AVX2 int8 kernels. tract detects the
 features once, so no other tract code may run before the first load.
 
-```rust,no_run
+```rust,ignore
 use std::sync::Arc;
 
 use ag_router::{

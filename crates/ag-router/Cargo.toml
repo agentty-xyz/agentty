@@ -51,7 +51,6 @@ uuid.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-ag-router = { workspace = true, features = ["local-onnx"] }
 wiremock.workspace = true
 
 [lints]

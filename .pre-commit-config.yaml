@@ -179,6 +179,7 @@ repos:
         description: Run workspace source and public API tests with `cargo-nextest`.
         entry: >-
           cargo nextest run --locked --timings --profile ci --workspace
+          --features ag-router/local-onnx
         language: system
         always_run: true
         pass_filenames: false
@@ -196,16 +197,17 @@ repos:
         name: cargo nextest focused
         description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES; Agentty PTY suites run only through `test-agentty-e2e`. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
         entry: >-
-          bash -eu -o pipefail -c 'package_args=(--workspace);
+          bash -eu -o pipefail -c 'package_args=(--workspace); feature_args=(--features ag-router/local-onnx);
           if [[ -n "${AGENTTY_TEST_PACKAGES:-}" ]]; then
           set -f; packages=($AGENTTY_TEST_PACKAGES); set +f;
           if [[ ${#packages[@]} -eq 0 ]]; then
           echo "AGENTTY_TEST_PACKAGES must contain package names" >&2; exit 1; fi;
-          package_args=();
-          for package in "${packages[@]}"; do package_args+=(-p "$package"); done; fi;
+          package_args=(); feature_args=();
+          for package in "${packages[@]}"; do package_args+=(-p "$package");
+          if [[ "$package" == ag-router ]]; then feature_args=(--features ag-router/local-onnx); fi; done; fi;
           profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
           echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
-          cargo nextest run --locked --timings --profile "$profile" "${package_args[@]}"
+          cargo nextest run --locked --timings --profile "$profile" "${package_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
           --no-tests=fail -E "${AGENTTY_TEST_FILTER:?Set AGENTTY_TEST_FILTER to a nextest filterset}"'
         language: system
         always_run: true
@@ -444,6 +446,7 @@ repos:
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --timings --workspace
+          --features ag-router/local-onnx
           --lib --bins --examples --tests
           --locked --profile ci --lcov
           --no-default-ignore-filename-regex --ignore-filename-regex
@@ -463,7 +466,8 @@ repos:
           set -f; packages=(${AGENTTY_TEST_PACKAGES:-}); coverage_paths=(${AGENTTY_COVERAGE_PATHS:-}); set +f;
           if [[ ${#packages[@]} -eq 0 ]]; then
           echo "Set AGENTTY_TEST_PACKAGES to whitespace-separated package names" >&2; exit 1; fi;
-          package_args=(); for package in "${packages[@]}"; do package_args+=(-p "$package"); done;
+          package_args=(); feature_args=(); for package in "${packages[@]}"; do package_args+=(-p "$package");
+          if [[ "$package" == ag-router ]]; then feature_args=(--features ag-router/local-onnx); fi; done;
           filter_args=(); if [[ -n "${AGENTTY_TEST_FILTER:-}" ]]; then filter_args=(-E "$AGENTTY_TEST_FILTER"); fi;
           profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
           echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
@@ -484,7 +488,7 @@ repos:
           CARGO_PROFILE_DEV_TRIM_PATHS=none
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
-          cargo llvm-cov nextest --timings "${package_args[@]}"
+          cargo llvm-cov nextest --timings "${package_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
           --bins --examples --tests
           --locked --profile "$profile" --no-tests=fail --lcov
           --no-default-ignore-filename-regex --ignore-filename-regex
