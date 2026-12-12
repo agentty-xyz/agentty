@@ -48,10 +48,13 @@ flowchart LR
 
 ## Start a Server
 
-Install the server, then serve an empty record from a SQLite file:
+Build and install the server from a checkout of the repository, then serve an empty
+record from a SQLite file:
 
 ```bash
-cargo install ag-sync-server
+git clone https://github.com/agentty-xyz/agentty.git
+cd agentty
+cargo install --locked --path apps/ag-sync-server
 ag-sync model fetch
 ag-sync serve --sqlite sync.db
 ```
@@ -74,6 +77,8 @@ credential for `http://127.0.0.1:8788/mcp`, as
 
 - [Run Sync on Your Machine](@/docs/sync/local.md): a guide from install to an agent
   calling the tools.
+- [Deploy Sync to Fly.io](@/docs/sync/fly.md): a guide to hosting the self-host image,
+  on SQLite or Postgres.
 - [Projects, Milestones, and Tasks](@/docs/sync/model.md): the record's model and rules.
 - [Human Input and Standing Decisions](@/docs/sync/human-input.md): how a task asks a
   person and how an owner answers in advance.
