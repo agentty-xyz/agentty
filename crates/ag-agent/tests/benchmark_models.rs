@@ -1,15 +1,15 @@
 //! Checks the models Agentty's live benchmark runs on and delegates to
 //! against the harness provider catalog.
 //!
-//! The benchmark lives in the `agentty` crate, which cannot reach the
-//! catalog, so this target includes its model table and fails when a listed
-//! model leaves the catalog, loses tool calls, or stops being the cheaper
-//! one, before a live run could.
+//! The benchmark lives in the `agentty` app, which cannot reach the
+//! catalog, so this crate owns the model table the benchmark includes, and
+//! this target fails when a listed model leaves the catalog, loses tool
+//! calls, or stops being the cheaper one, before a live run could.
 
 use ag_harness::catalog::Pricing;
 use ag_harness::provider::ModelProvider;
 
-#[path = "../../../apps/agentty/tests/live_benchmark/model.rs"]
+#[path = "support/benchmark_models.rs"]
 mod model;
 
 /// Returns the catalog provider `name` selects and the model id it knows

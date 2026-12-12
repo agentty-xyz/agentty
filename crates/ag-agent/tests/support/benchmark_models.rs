@@ -1,9 +1,10 @@
-//! Harness catalog models the benchmark runs on by default and delegates
-//! to.
+//! Harness catalog models Agentty's live benchmark runs on by default and
+//! delegates to.
 //!
-//! `ag-agent`'s `benchmark_models` test includes this file and checks every
-//! entry against the harness provider catalog, which this crate cannot
+//! The `benchmark_models` test of this crate checks every entry against the
+//! harness provider catalog, which the `agentty` app's benchmark cannot
 //! reach, so a retired or repriced model fails a test instead of a live run.
+//! The benchmark includes this file by path.
 
 /// The models of one harness provider.
 pub(crate) struct ProviderModels {

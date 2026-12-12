@@ -9,6 +9,9 @@ mod answer;
 mod case;
 mod clone;
 mod delegation;
+// `ag-agent` owns the model table so its catalog test runs on a packaged
+// crate; this benchmark reads the same file.
+#[path = "../../../../crates/ag-agent/tests/support/benchmark_models.rs"]
 mod model;
 mod provider;
 mod summary;
@@ -64,7 +67,7 @@ async fn main() -> Result<(), DynError> {
                     "RUN provider={} case={}{}",
                     run.provider.as_str(),
                     case.name,
-                    run.mode.run_label(config.delegation_selection.is_some())
+                    run.mode.run_label(config.compares_delegation)
                 )?;
                 stdout.flush()?;
                 let record = run_case(&config, run, case, repetition).await?;
@@ -79,7 +82,7 @@ async fn main() -> Result<(), DynError> {
     for line in tally.lines() {
         writeln!(stdout, "{line}")?;
     }
-    if config.delegation_selection.is_some() {
+    if config.compares_delegation {
         for line in mode_tally.lines() {
             writeln!(stdout, "{line}")?;
         }
@@ -147,23 +150,30 @@ impl ProviderRun {
     }
 }
 
+/// What each run keeps besides its log and record.
+struct Artifacts {
+    /// Whether scratch directories stay for the terminal UI to open.
+    keep: bool,
+    /// Whether each run records its provider exchanges beside its log.
+    record_exchanges: bool,
+}
+
 /// What the benchmark runs, read from the environment.
 struct Config {
     /// Whether a revision from before the expected answers were hidden may
     /// run, although its clone spells them out.
     allow_unprotected: bool,
+    /// What each run leaves behind besides its log and record.
+    artifacts: Artifacts,
     cases: Vec<&'static Case>,
-    /// The delegation modes [`MODES_ENV`] selects, as it spells them, when
-    /// it is set: the summary then breaks pass counts down by mode.
-    delegation_selection: Option<String>,
-    /// Whether scratch directories stay for the terminal UI to open.
-    keep: bool,
+    /// Whether [`MODES_ENV`] selects delegation modes, set to a value that
+    /// is not blank: runs and records then name their mode, and the summary
+    /// breaks pass counts down by mode.
+    compares_delegation: bool,
     /// OTLP traces URL every run exports to, when set.
     otlp_endpoint: Option<String>,
     /// Directory holding run logs.
     output: PathBuf,
-    /// Whether each run records its provider exchanges beside its log.
-    record_exchanges: bool,
     repetitions: usize,
     /// JSON Lines file each run's record is appended to.
     results: PathBuf,
@@ -257,11 +267,15 @@ impl Config {
 
         Ok(Self {
             allow_unprotected: env::var_os(UNPROTECTED_REVISION_VARIABLE).is_some(),
+            artifacts: Artifacts {
+                keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
+                record_exchanges: env::var_os("AGENTTY_BENCHMARK_EXCHANGES").is_some(),
+            },
             cases,
-            delegation_selection,
-            keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
+            compares_delegation: delegation_selection
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
-            record_exchanges: env::var_os("AGENTTY_BENCHMARK_EXCHANGES").is_some(),
             repetitions: env::var("AGENTTY_BENCHMARK_REPETITIONS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -334,7 +348,7 @@ async fn run_case(
     if let Some(endpoint) = &config.otlp_endpoint {
         command.args(["--otlp-endpoint", endpoint]);
     }
-    if config.record_exchanges {
+    if config.artifacts.record_exchanges {
         command.env(
             "AG_HARNESS_EXCHANGE_DIR",
             log_path.with_extension("exchanges"),
@@ -382,11 +396,11 @@ async fn run_case(
         .cloned()
         .unwrap_or_default(),
     );
-    if config.delegation_selection.is_some() {
+    if config.compares_delegation {
         record.insert("delegate_model".to_string(), json!(run.child_model));
         record.insert("delegation_mode".to_string(), json!(run.mode.as_str()));
     }
-    if config.keep {
+    if config.artifacts.keep {
         let kept = scratch.keep();
         record.insert("scratch".to_string(), json!(kept));
     }
