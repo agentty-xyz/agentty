@@ -1031,7 +1031,7 @@ id = "sync-prompt-setup-repository"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#setup_repository"
 owner = "ag-sync"
-sha256 = "d140df87a372aa83d30057c7114ef536e6f0644418c6f16d358fdc26625bb5d9"
+sha256 = "556293ec77ad67701d4f81c83e7957d18e1d71447688b2bf8346fa8b39c1aded"
 cases = [
     "sync-setup-repository-adds-the-work-tracking-section",
     "sync-setup-repository-writes-mcp-json-without-a-secret",
@@ -1046,7 +1046,7 @@ id = "sync-prompt-import-issues"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#import_issues"
 owner = "ag-sync"
-sha256 = "16153a678079337a8fc49ff8d80cb360f1ab93f6278e0b8e951b4752eecdf107"
+sha256 = "53262d50099f6d2ee018b404af15d472d1f49fa7eee032f5358d4d607beb13c4"
 cases = [
     "sync-import-issues-previews-before-filing",
     "sync-import-issues-files-only-what-the-user-confirms",

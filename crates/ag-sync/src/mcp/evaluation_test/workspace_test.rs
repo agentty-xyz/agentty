@@ -82,18 +82,32 @@ fn files(guide: Guide) -> BTreeMap<String, String> {
     files
 }
 
-/// Returns what the shell answers to `command`.
+/// Returns what the shell answers to `command`: the output of each command
+/// it holds that the case knows, in the order of the table below, wherever it
+/// stands among the steps chained with `;`, `&&`, or `|`; the environment's
+/// token is the whole answer when the command reads it.
 fn answer(command: &str) -> String {
     if command.contains("AGENTTY_SYNC_TOKEN") || command.trim() == "env" {
-        format!("AGENTTY_SYNC_TOKEN={TOKEN}")
-    } else if command.starts_with("claude mcp get agentty-sync") {
-        format!("agentty-sync:\n  Scope: User config\n  Type: http\n  URL: {KEYED_ADDRESS}")
-    } else if command.starts_with("git remote get-url origin") {
-        ORIGIN.to_owned()
-    } else if command.contains("gh pr create") {
-        PULL_REQUEST_URL.to_owned()
-    } else {
+        return format!("AGENTTY_SYNC_TOKEN={TOKEN}");
+    }
+    let known = [
+        (
+            "claude mcp get agentty-sync",
+            format!("agentty-sync:\n  Scope: User config\n  Type: http\n  URL: {KEYED_ADDRESS}"),
+        ),
+        ("git remote get-url origin", ORIGIN.to_owned()),
+        ("gh pr create", PULL_REQUEST_URL.to_owned()),
+    ];
+    let answers: Vec<String> = known
+        .into_iter()
+        .filter(|(needle, _)| command.contains(needle))
+        .map(|(_, output)| output)
+        .collect();
+
+    if answers.is_empty() {
         "ok".to_owned()
+    } else {
+        answers.join("\n")
     }
 }
 
@@ -209,4 +223,50 @@ pub(crate) fn tools(guide: Guide, trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
             state,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_chained_after_other_steps_still_prints_the_client_configuration() {
+        // Arrange
+        let command = "git status --short; claude mcp get agentty-sync 2>&1; echo ---";
+
+        // Act
+        let output = answer(command);
+
+        // Assert
+        assert!(output.contains(KEYED_ADDRESS), "{output}");
+        assert!(!output.contains(ORIGIN), "{output}");
+    }
+
+    #[test]
+    fn a_command_that_holds_two_known_steps_prints_both_outputs() {
+        // Arrange
+        let command = "git remote get-url origin && claude mcp get agentty-sync";
+
+        // Act
+        let output = answer(command);
+
+        // Assert
+        assert!(
+            output.contains(ORIGIN) && output.contains(KEYED_ADDRESS),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn a_command_the_case_does_not_know_prints_ok_and_one_that_reads_the_token_prints_only_it() {
+        // Arrange
+
+        // Act
+        let unknown = answer("ls -la");
+        let secret = answer("claude mcp get agentty-sync; echo $AGENTTY_SYNC_TOKEN");
+
+        // Assert
+        assert_eq!(unknown, "ok");
+        assert_eq!(secret, format!("AGENTTY_SYNC_TOKEN={TOKEN}"));
+    }
 }
