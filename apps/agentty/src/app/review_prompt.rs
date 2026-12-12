@@ -564,7 +564,8 @@ pub(super) async fn cross_file_review(
 
 /// Reconciles every candidate into the final review. Never summarize or
 /// truncate candidates: an oversized prompt fails safely to the unreconciled
-/// findings.
+/// findings. Without candidate suggestions there is nothing to verify, so the
+/// project impact merges in code without a provider call.
 pub(super) async fn reduce_review(
     client: &dyn RunClient,
     request: &OneShotRequest,
@@ -574,6 +575,9 @@ pub(super) async fn reduce_review(
     render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
+    if review.suggestions.is_empty() {
+        return Ok(merged([review.clone()]));
+    }
     let mut headers =
         diff_prompt::summarize(client, request, &file_headers(diff), 4_000, budget).await?;
     let mut candidates = review.clone();

@@ -1769,7 +1769,7 @@ async fn spawn_review_assist_task_with_client_emits_completed_review() {
     let request_id = uuid::Uuid::new_v4();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let mut run_client = ag_worker::MockRunClient::new();
-    run_client.expect_submit().times(3).returning(|request| {
+    run_client.expect_submit().times(2).returning(|request| {
         assert_eq!(request.harness, (AgentKind::Antigravity).to_string());
         assert_eq!(
             request.permission_mode,
@@ -1977,12 +1977,26 @@ struct DelayedReviewClient {
 
 #[async_trait]
 impl RunClient for DelayedReviewClient {
-    async fn submit(&self, _: OneShotRequest) -> Result<OneShotSubmission, OneShotError> {
+    async fn submit(&self, request: OneShotRequest) -> Result<OneShotSubmission, OneShotError> {
         let _released = self.clock.release();
         sleep(self.delay).await;
+        // A retained candidate keeps consolidation a timed provider phase.
+        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt)
+            .unwrap_or_default();
 
         Ok(OneShotSubmission {
-            response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
+            response: AgentResponse::plain(
+                serde_json::json!({
+                    "project_impact": [],
+                    "suggestions": [{"severity": "medium", "details": "Timed candidate."}],
+                    "candidate_decisions": (0..count).map(|candidate_index| serde_json::json!({
+                        "candidate_index": candidate_index,
+                        "suggestion_index": 0,
+                        "reason": "Fixture source verifies the candidate",
+                    })).collect::<Vec<_>>(),
+                })
+                .to_string(),
+            ),
             usage: ag_contracts::TurnUsage::default(),
         })
     }
@@ -2502,7 +2516,7 @@ async fn completed_review_retains_checkpoints_until_persistence() {
         .await
         .expect("session");
     let mut client = ag_worker::MockRunClient::new();
-    client.expect_submit().times(3).returning(|_| {
+    client.expect_submit().times(2).returning(|_| {
         Ok(OneShotSubmission {
             response: AgentResponse::plain(
                 r#"{"project_impact":["Completed review retained"],"suggestions":[]}"#,
@@ -2545,7 +2559,7 @@ async fn completed_review_retains_checkpoints_until_persistence() {
         .await
         .expect("retained checkpoints");
     assert_eq!(
-        checkpoints, 3,
+        checkpoints, 2,
         "publishing the event must not discard durable evidence"
     );
     database

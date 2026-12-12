@@ -194,9 +194,10 @@ while it was off. See
 Each focused-review generation launches its own static graph. Optional history
 summarization runs first. The captured diff is split into one node per fragment without
 provider calls; a cross-file node joins every fragment's validated review, and a
-consolidation node joins both phases through exact pinned inputs. Every node is a
-`BackgroundRead` fresh utility, so reviews overlap ordinary session work and
-conflict-free sync.
+consolidation node joins both phases through exact pinned inputs. When neither phase
+reports a candidate finding, consolidation merges their project impact in code instead
+of sending a provider request. Every node is a `BackgroundRead` fresh utility, so
+reviews overlap ordinary session work and conflict-free sync.
 
 Fragment nodes run in bounded waves, the executor's wave limit, with a shared cap on
 concurrent provider calls. A failure drains running peers and stops later waves;

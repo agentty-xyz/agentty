@@ -1446,7 +1446,11 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
     let review = FocusedReview {
         candidate_decisions: Vec::new(),
         project_impact: Vec::new(),
-        suggestions: Vec::new(),
+        suggestions: vec![FocusedReviewSuggestion {
+            details: "Candidate finding.".into(),
+            evidence: None,
+            severity: FocusedReviewSeverity::High,
+        }],
     };
 
     // Act
@@ -1464,6 +1468,130 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
 
     // Assert
     assert_eq!(error.to_string(), "render failed");
+}
+
+#[tokio::test]
+async fn reduction_without_candidates_merges_project_impact_without_a_request() {
+    // Arrange
+    let mut client = MockRunClient::new();
+    client.expect_submit().never();
+    let review = FocusedReview {
+        candidate_decisions: Vec::new(),
+        project_impact: vec![
+            "Adds a retry path.".into(),
+            "Adds a retry path.".into(),
+            "Changes the cache key.".into(),
+        ],
+        suggestions: Vec::new(),
+    };
+
+    // Act
+    let reduced = reduce_review(
+        &client,
+        &request(),
+        &review,
+        "original diff",
+        &mut String::new(),
+        &|_, _, _| Err(OneShotError::new("render must not run")),
+        &ProviderCallBudget::new(1),
+    )
+    .await
+    .expect("deterministic reduction");
+
+    // Assert
+    assert_eq!(
+        reduced,
+        FocusedReview {
+            candidate_decisions: Vec::new(),
+            project_impact: vec!["Adds a retry path.".into(), "Changes the cache key.".into()],
+            suggestions: Vec::new(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn review_without_candidates_skips_the_reduce_request() {
+    // Arrange
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
+    let mut client = MockRunClient::new();
+    client.expect_submit().times(2).returning(move |request| {
+        let impact = if request.prompt.starts_with("Cross-file review:") {
+            "Cross-file impact."
+        } else {
+            "Discovery impact."
+        };
+        recorded.lock().expect("prompts lock").push(request.prompt);
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(format!(
+                r#"{{"project_impact":["{impact}"],"suggestions":[]}}"#
+            )),
+            usage: TurnUsage::default(),
+        })
+    });
+
+    // Act
+    let text = submit(
+        client,
+        request(),
+        "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
+        "",
+        |diff, history, _| Ok(render(diff, history)),
+        |_| {},
+    )
+    .await
+    .expect("complete review");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts lock");
+    assert!(
+        prompts
+            .iter()
+            .all(|prompt| !prompt.starts_with("Reduce review:"))
+    );
+    let discovery = text.find("Discovery impact.").expect("discovery impact");
+    let cross_file = text.find("Cross-file impact.").expect("cross-file impact");
+    assert!(discovery < cross_file);
+    assert_eq!(
+        FocusedReviewStatus::for_text(&text),
+        FocusedReviewStatus::Ready
+    );
+}
+
+#[tokio::test]
+async fn review_with_candidates_still_sends_the_reduce_request() {
+    // Arrange
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
+    let mut client = MockRunClient::new();
+    client.expect_submit().times(3).returning(move |request| {
+        recorded
+            .lock()
+            .expect("prompts lock")
+            .push(request.prompt.clone());
+        Ok(accounted(&request, response()))
+    });
+
+    // Act
+    let text = submit(
+        client,
+        request(),
+        "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
+        "",
+        |diff, history, _| Ok(render(diff, history)),
+        |_| {},
+    )
+    .await
+    .expect("complete review");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts lock");
+    assert!(
+        prompts
+            .last()
+            .is_some_and(|prompt| prompt.starts_with("Reduce review: 1 candidates."))
+    );
+    assert!(text.contains("Preserved finding."));
 }
 
 #[tokio::test]
@@ -1627,7 +1755,7 @@ fn headers_keep_renames_and_deduplicate_continuations() {
 async fn smaller_provider_limit_reduces_history_without_summarizing_diff() {
     // Arrange
     let mut client = MockRunClient::new();
-    client.expect_submit().times(5).returning(|request| {
+    client.expect_submit().times(4).returning(|request| {
         request
             .provider_call_budget
             .as_ref()
@@ -1643,10 +1771,7 @@ async fn smaller_provider_limit_reduces_history_without_summarizing_diff() {
         if request.prompt.len() > 2_000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
-        assert!(
-            request.prompt.contains("ORIGINAL DIFF")
-                || request.prompt.starts_with("Reduce review:")
-        );
+        assert!(request.prompt.contains("ORIGINAL DIFF"));
         Ok(OneShotSubmission {
             response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
             usage: TurnUsage::default(),
