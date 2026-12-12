@@ -353,10 +353,10 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: test-ag-sync-server-src
-        name: cargo nextest ag-sync-server src
-        description: Source tests for `apps/ag-sync-server/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-sync-server --bin ag-sync
+      - id: test-sync-server-src
+        name: cargo nextest sync-server src
+        description: Source tests for `apps/sync/src`.
+        entry: cargo nextest run --locked --timings --profile ci -p sync-server --bin sync-server
         language: system
         always_run: true
         pass_filenames: false

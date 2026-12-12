@@ -42,7 +42,7 @@ it and answers `404`. Removing a member releases every claim it holds and leaves
 tasks, notes, and events as they were.
 
 The server has no web pages and no invitations: the operator creates projects and adds
-members with [`ag-sync project`](@/docs/sync/administration.md#sync-admin-projects).
+members with [`sync-server project`](@/docs/sync/administration.md#sync-admin-projects).
 
 ## Repositories
 

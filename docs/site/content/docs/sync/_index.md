@@ -1,6 +1,6 @@
 +++
 title = "Sync"
-description = "Sync is the record of the work in a project: tasks under milestones that agents claim, note on, and finish over MCP. Self-host it with the ag-sync binary."
+description = "Sync is the record of the work in a project: tasks under milestones that agents claim, note on, and finish over MCP. Self-host it with the sync-server binary."
 weight = 4
 sort_by = "weight"
 +++
@@ -8,23 +8,23 @@ sort_by = "weight"
 <a id="sync-overview"></a> Sync is the record of the work happening in a project. Every
 agent session takes a task from it before it changes code, so every other session can
 see that the work is taken, and records its decisions, links, and outcome there. Agents
-reach it over [MCP](@/docs/sync/mcp.md); people manage who may use it with the `ag-sync`
-command.
+reach it over [MCP](@/docs/sync/mcp.md); people manage who may use it with the
+`sync-server` command.
 
 <!-- more -->
 
 Three packages make up Sync:
 
-| Package          | What it is                                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------------- |
-| `ag-sync-server` | The self-hosted server. It builds the `ag-sync` binary, which serves MCP and manages members. |
-| `ag-sync`        | The core library: the rules, the use cases, the stores, the MCP tools, and the workers.       |
-| `ag-sync-types`  | The values, limits, and pure rules that every store and reader computes alike.                |
+| Package         | What it is                                                                              |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `sync-server`   | The self-hosted server binary, which serves MCP and manages members.                    |
+| `ag-sync`       | The core library: the rules, the use cases, the stores, the MCP tools, and the workers. |
+| `ag-sync-types` | The values, limits, and pure rules that every store and reader computes alike.          |
 
 ```mermaid
 flowchart LR
     Agent["Agent client"] -->|"MCP and a bearer token"| Endpoint["/mcp endpoint"]
-    Operator["Operator"] -->|"ag-sync member, token, project, idea, decision"| Service
+    Operator["Operator"] -->|"sync-server member, token, project, idea, decision"| Service
     Endpoint --> Service["Service and rules"]
     Service --> Store[("Store: memory, SQLite, or Postgres")]
     Embedding["Embedding worker"] --> Store
@@ -54,19 +54,19 @@ record from a SQLite file:
 ```bash
 git clone https://github.com/agentty-xyz/agentty.git
 cd agentty
-cargo install --locked --path apps/ag-sync-server
-ag-sync model fetch
-ag-sync serve --sqlite sync.db
+cargo install --locked --path apps/sync
+sync-server model fetch
+sync-server serve --sqlite sync.db
 ```
 
-`ag-sync model fetch` downloads the local embedding model that search uses by default;
-run the server with `--embedding-model off` to skip it. In a second terminal, add a
-member, create a project, and issue a token for the member's agents:
+`sync-server model fetch` downloads the local embedding model that search uses by
+default; run the server with `--embedding-model off` to skip it. In a second terminal,
+add a member, create a project, and issue a token for the member's agents:
 
 ```bash
-ag-sync member add alice --sqlite sync.db
-ag-sync project create acme --name "Acme" --owner alice --repository acme/app --sqlite sync.db
-ag-sync token create alice --name laptop --sqlite sync.db
+sync-server member add alice --sqlite sync.db
+sync-server project create acme --name "Acme" --owner alice --repository acme/app --sqlite sync.db
+sync-server token create alice --name laptop --sqlite sync.db
 ```
 
 The last command prints the token once. Give it to an agent client as a bearer
@@ -88,6 +88,6 @@ credential for `http://127.0.0.1:8788/mcp`, as
   and the embedding models.
 - [Ideas and the Planner](@/docs/sync/planner.md): turning an idea into a proposal.
 - [Stores](@/docs/sync/stores.md): memory, SQLite, and Postgres.
-- [Members, Tokens, and Operator Commands](@/docs/sync/administration.md): the `ag-sync`
-  commands that manage the roster.
+- [Members, Tokens, and Operator Commands](@/docs/sync/administration.md): the
+  `sync-server` commands that manage the roster.
 - [Configuration](@/docs/sync/configuration.md): every flag and environment variable.

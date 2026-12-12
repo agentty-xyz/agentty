@@ -15,24 +15,24 @@ use crate::serve::{EmbeddingChoice, StoreChoice};
 /// The model refused by an unknown name, which every remote test shares.
 const KEY: &str = "test-key-not-a-secret";
 
-/// Parses `ag-sync serve` with `arguments`.
+/// Parses `sync-server serve` with `arguments`.
 fn serve(arguments: &[&str]) -> Serve {
-    let mut line = vec!["ag-sync", "serve"];
+    let mut line = vec!["sync-server", "serve"];
     line.extend_from_slice(arguments);
     let command = Cli::try_parse_from(line)
-        .expect("`ag-sync serve` parses")
+        .expect("`sync-server serve` parses")
         .command;
 
     match command {
         Command::Serve(serve) => Some(*serve),
         _ => None,
     }
-    .expect("`ag-sync serve` is the serve command")
+    .expect("`sync-server serve` is the serve command")
 }
 
-/// Parses `ag-sync model fetch` with `arguments`.
+/// Parses `sync-server model fetch` with `arguments`.
 fn fetch(arguments: &[&str]) -> Result<Fetch, clap::Error> {
-    let mut line = vec!["ag-sync", "model", "fetch"];
+    let mut line = vec!["sync-server", "model", "fetch"];
     line.extend_from_slice(arguments);
     let command = Cli::try_parse_from(line)?.command;
 
@@ -42,12 +42,12 @@ fn fetch(arguments: &[&str]) -> Result<Fetch, clap::Error> {
         } => Some(fetch),
         _ => None,
     }
-    .expect("`ag-sync model fetch` is the fetch command"))
+    .expect("`sync-server model fetch` is the fetch command"))
 }
 
-/// Parses `ag-sync` with `line` into the command it names.
+/// Parses `sync-server` with `line` into the command it names.
 fn command(line: &[&str]) -> Command {
-    let mut arguments = vec!["ag-sync"];
+    let mut arguments = vec!["sync-server"];
     arguments.extend_from_slice(line);
 
     Cli::try_parse_from(arguments)
@@ -320,9 +320,9 @@ fn an_embedding_model_that_cannot_be_built_is_refused_without_the_key() {
 fn values_out_of_range_are_refused_by_the_command_line() {
     // Arrange
     let lines: [&[&str]; 3] = [
-        &["ag-sync", "serve", "--stale-after", "0"],
-        &["ag-sync", "serve", "--listen", "not-an-address"],
-        &["ag-sync", "serve", "--embedding-dimensions", "0"],
+        &["sync-server", "serve", "--stale-after", "0"],
+        &["sync-server", "serve", "--listen", "not-an-address"],
+        &["sync-server", "serve", "--embedding-dimensions", "0"],
     ];
 
     // Act
@@ -405,7 +405,7 @@ fn a_base_url_is_an_http_url_without_credentials_query_or_fragment() {
 #[test]
 fn the_planner_base_url_help_names_the_provider_that_needs_it_and_the_default() {
     // Arrange
-    let serve_help = help(&["ag-sync", "serve", "--help"]);
+    let serve_help = help(&["sync-server", "serve", "--help"]);
     let flat_help = serve_help.split_whitespace().collect::<Vec<_>>().join(" ");
 
     // Assert
@@ -421,8 +421,8 @@ fn the_planner_base_url_help_names_the_provider_that_needs_it_and_the_default() 
 #[test]
 fn every_flag_documents_its_environment_variable_in_the_help() {
     // Arrange
-    let serve_help = help(&["ag-sync", "serve", "--help"]);
-    let fetch_help = help(&["ag-sync", "model", "fetch", "--help"]);
+    let serve_help = help(&["sync-server", "serve", "--help"]);
+    let fetch_help = help(&["sync-server", "model", "fetch", "--help"]);
 
     // Assert
     for variable in [
@@ -647,7 +647,7 @@ fn a_planner_limit_out_of_range_is_a_usage_error_naming_the_flag() {
 
     for [flag, value] in lines {
         // Act
-        let refused = Cli::try_parse_from(["ag-sync", "serve", "--in-memory", flag, value]);
+        let refused = Cli::try_parse_from(["sync-server", "serve", "--in-memory", flag, value]);
 
         // Assert
         assert!(

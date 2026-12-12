@@ -1,4 +1,4 @@
-# The self-host image build (`container/ag-sync.Containerfile`) uses the
+# The self-host image build (`container/sync-server.Containerfile`) uses the
 # repository root as its context and needs only the Cargo workspace. Cargo reads
 # every member manifest, so the member directories stay; build output does not.
 *

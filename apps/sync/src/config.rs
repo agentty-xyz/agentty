@@ -31,7 +31,7 @@ pub(crate) const DEFAULT_STALE_AFTER_SECONDS: u64 = 14_400;
 /// name, and a flag overrides its variable.
 #[derive(Parser)]
 #[command(
-    name = "ag-sync",
+    name = "sync-server",
     version,
     about = "Self-hosted record of the work happening in a project, served to agents over MCP"
 )]
@@ -41,7 +41,7 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// What `ag-sync` does.
+/// What `sync-server` does.
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Serves the MCP endpoint until a stop signal arrives.
@@ -118,7 +118,7 @@ pub(crate) struct Output {
     pub(crate) json: bool,
 }
 
-/// What `ag-sync project` does. A project is named by its key and acted on
+/// What `sync-server project` does. A project is named by its key and acted on
 /// as its owner, a member of the roster, so no command takes the owner
 /// again after `create`.
 #[derive(Subcommand)]
@@ -169,7 +169,7 @@ pub(crate) enum ProjectCommand {
     },
 }
 
-/// What `ag-sync project member` does. A member of the roster joins at
+/// What `sync-server project member` does. A member of the roster joins at
 /// once: no invitation waits for it to accept.
 #[derive(Subcommand)]
 pub(crate) enum ProjectMemberCommand {
@@ -195,7 +195,7 @@ pub(crate) enum ProjectMemberCommand {
     },
 }
 
-/// What `ag-sync idea` does. An idea is named by its project's key and its
+/// What `sync-server idea` does. An idea is named by its project's key and its
 /// own identifier, which starts with `idea_`.
 #[derive(Subcommand)]
 pub(crate) enum IdeaCommand {
@@ -233,7 +233,7 @@ pub(crate) enum IdeaCommand {
     },
 }
 
-/// What `ag-sync decision` does. A standing decision answers one topic for
+/// What `sync-server decision` does. A standing decision answers one topic for
 /// every question of a project that asks about it, so an agent does not wait
 /// for a person to answer again.
 #[derive(Subcommand)]
@@ -262,7 +262,7 @@ pub(crate) enum DecisionCommand {
     },
 }
 
-/// What `ag-sync member` does. A member has a login, which names it to the
+/// What `sync-server member` does. A member has a login, which names it to the
 /// other commands, and an identifier the store issues.
 #[derive(Subcommand)]
 pub(crate) enum MemberCommand {
@@ -282,7 +282,7 @@ pub(crate) enum MemberCommand {
     },
 }
 
-/// What `ag-sync token` does. A token is what a member's agent sends as its
+/// What `sync-server token` does. A token is what a member's agent sends as its
 /// bearer credential; it maps to exactly one member.
 #[derive(Subcommand)]
 pub(crate) enum TokenCommand {
@@ -309,7 +309,7 @@ pub(crate) enum TokenCommand {
     },
 }
 
-/// What `ag-sync model` does.
+/// What `sync-server model` does.
 #[derive(Subcommand)]
 pub(crate) enum ModelCommand {
     /// Downloads the local embedding model's files over HTTPS into the model
@@ -332,7 +332,7 @@ pub(crate) struct ModelFiles {
     pub(crate) directory: PathBuf,
 }
 
-/// Settings of `ag-sync model fetch`.
+/// Settings of `sync-server model fetch`.
 #[derive(Args)]
 pub(crate) struct Fetch {
     /// Where the model's files go.
@@ -392,7 +392,7 @@ impl Storage {
     }
 }
 
-/// Settings of `ag-sync serve`. Exactly one of the three stores is chosen.
+/// Settings of `sync-server serve`. Exactly one of the three stores is chosen.
 #[derive(Args)]
 pub(crate) struct Serve {
     /// Address to listen on.
@@ -422,7 +422,7 @@ pub(crate) struct Serve {
     )]
     pub(crate) stale_after_seconds: u64,
     /// The model that embeds tasks for search: `local` runs the model that
-    /// `ag-sync model fetch` downloads, in this process and without a key;
+    /// `sync-server model fetch` downloads, in this process and without a key;
     /// `openai/<model>` or `openai-compatible/<model>` embeds through a
     /// remote API; `fake` embeds with a deterministic stand-in for tests;
     /// `off` embeds nothing, so a search ranks by words alone. An empty

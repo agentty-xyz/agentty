@@ -47,7 +47,7 @@ ______________________________________________________________________
   library that joins devices to Agentty instances, for a platform to embed.
 - **[Sync](https://agentty.xyz/docs/sync/)**: the record of the work in a project, as
   tasks under milestones that agents take, note, and finish over MCP.
-- **[`ag-sync`](apps/ag-sync-server/README.md)**: Sync's self-hosted server binary and
+- **[`sync-server`](apps/sync/README.md)**: Sync's self-hosted server binary and
   [core library](crates/ag-sync/README.md), with guides to run it
   [locally](https://agentty.xyz/docs/sync/local/) and on
   [Fly.io](https://agentty.xyz/docs/sync/fly/).

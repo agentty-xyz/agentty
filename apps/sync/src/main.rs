@@ -1,4 +1,4 @@
-//! `ag-sync`: the self-hosted Sync server. Agents take, note on, and finish
+//! `sync-server`: the self-hosted Sync server. Agents take, note on, and finish
 //! tasks over MCP; this program holds the configuration and the composition
 //! of the `ag-sync` core library, which owns every rule.
 
@@ -32,7 +32,7 @@ async fn main() -> ExitCode {
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(%error, "ag-sync failed");
+            tracing::error!(%error, "sync-server failed");
 
             ExitCode::FAILURE
         }

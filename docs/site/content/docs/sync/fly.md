@@ -1,10 +1,10 @@
 +++
 title = "Deploy Sync to Fly.io"
-description = "Build the ag-sync self-host image on Fly.io, keep its record in SQLite on a volume or in Managed Postgres, check the health probe, create the first token, and connect an agent."
+description = "Build the sync-server self-host image on Fly.io, keep its record in SQLite on a volume or in Managed Postgres, check the health probe, create the first token, and connect an agent."
 weight = 1
 +++
 
-<a id="sync-fly"></a> This guide deploys the `ag-sync` self-host image to
+<a id="sync-fly"></a> This guide deploys the `sync-server` self-host image to
 [Fly.io](https://fly.io) as one app with one machine. It uses an app called `my-sync`,
 an organization called `<org>`, and a region called `<region>`; use your own. The other
 pages explain the choices: this one only says what to run. To try Sync on one machine
@@ -18,7 +18,7 @@ You need:
   and signed in with `fly auth login`, as
   [Fly.io's installation guide](https://fly.io/docs/flyctl/install/) describes.
 - A checkout of the repository. The image is not published, so Fly.io builds it from the
-  repository's `container/ag-sync.Containerfile`, which compiles the server and
+  repository's `container/sync-server.Containerfile`, which compiles the server and
   downloads the embedding model into the image.
 
 ```bash
@@ -68,15 +68,15 @@ app = "my-sync"
 primary_region = "<region>"
 
 [build]
-  dockerfile = "container/ag-sync.Containerfile"
-  ignorefile = "container/ag-sync.containerignore"
+  dockerfile = "container/sync-server.Containerfile"
+  ignorefile = "container/sync-server.containerignore"
 
 [env]
-  SYNC_SQLITE = "/var/lib/ag-sync/sync.db"
+  SYNC_SQLITE = "/var/lib/sync-server/sync.db"
 
 [mounts]
   source = "sync_data"
-  destination = "/var/lib/ag-sync"
+  destination = "/var/lib/sync-server"
 
 [http_service]
   internal_port = 8788
@@ -101,9 +101,9 @@ What each part does:
 
 - `[build]` builds the image from the repository's `Containerfile`, with its ignore
   file, so the build context holds only the sources the build reads.
-- `SYNC_SQLITE` names the database file inside the image's `/var/lib/ag-sync` directory,
-  which the `[mounts]` section replaces with the volume. The image already listens on
-  `0.0.0.0:8788`, which `internal_port` names.
+- `SYNC_SQLITE` names the database file inside the image's `/var/lib/sync-server`
+  directory, which the `[mounts]` section replaces with the volume. The image already
+  listens on `0.0.0.0:8788`, which `internal_port` names.
 - `auto_stop_machines = "off"` keeps the machine running. The server has background
   workers for embeddings and the planner, and a stopped machine would run none of them.
 - The check calls the [`/healthz` probe](@/docs/sync/mcp.md#sync-mcp-addresses), which
@@ -145,30 +145,31 @@ fly logs --app my-sync --no-tail
 ```
 
 If the first deploy reports an unhealthy machine and the logs end with a permission
-error on the database, the volume's directory does not belong to the image's `ag-sync`
-user. Start the machine, give the directory to that user once, and deploy again:
+error on the database, the volume's directory does not belong to the image's
+`sync-server` user. Start the machine, give the directory to that user once, and deploy
+again:
 
 ```bash
 fly machine start --app my-sync
-fly ssh console --app my-sync -C "chown ag-sync:ag-sync /var/lib/ag-sync"
+fly ssh console --app my-sync -C "chown sync-server:sync-server /var/lib/sync-server"
 ```
 
 ## Add a Member, a Project, and a Token
 
 <a id="sync-fly-members"></a>
 
-Sync has no sign-in: the roster is managed with `ag-sync` commands, as
+Sync has no sign-in: the roster is managed with `sync-server` commands, as
 [Members, Tokens, and Operator Commands](@/docs/sync/administration.md) describes. The
 image carries the same binary, so run them in the machine with `fly ssh console`, whose
 session has the machine's environment and so finds the store. The SQLite file belongs to
-the `ag-sync` user, so the commands run as that user and leave no file behind that the
-server cannot write:
+the `sync-server` user, so the commands run as that user and leave no file behind that
+the server cannot write:
 
 ```bash
-as_sync='setpriv --reuid=ag-sync --regid=ag-sync --init-groups'
-fly ssh console --app my-sync -C "$as_sync ag-sync member add alice"
-fly ssh console --app my-sync -C "$as_sync ag-sync project create acme --name Acme --owner alice --repository acme/app"
-fly ssh console --app my-sync -C "$as_sync ag-sync token create alice --name laptop"
+as_sync='setpriv --reuid=sync-server --regid=sync-server --init-groups'
+fly ssh console --app my-sync -C "$as_sync sync-server member add alice"
+fly ssh console --app my-sync -C "$as_sync sync-server project create acme --name Acme --owner alice --repository acme/app"
+fly ssh console --app my-sync -C "$as_sync sync-server token create alice --name laptop"
 ```
 
 The last command prints the token once, and Sync stores only its hash. Keep it out of
@@ -240,7 +241,7 @@ fly deploy --ha=false
 The operator commands need no `setpriv` here, because no file is written:
 
 ```bash
-fly ssh console --app my-sync -C "ag-sync member add alice"
+fly ssh console --app my-sync -C "sync-server member add alice"
 ```
 
 [Postgres](@/docs/sync/stores.md#sync-stores-postgres) says what the database needs and

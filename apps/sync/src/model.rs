@@ -1,6 +1,6 @@
 //! The local embedding model's files: where `ag-router`'s `LocalOnnxProvider`
 //! reads `mxbai-embed-xsmall-v1` quantized to 8 bits, the SHA-256 checksums
-//! it checks them against before it parses them, and `ag-sync model fetch`,
+//! it checks them against before it parses them, and `sync-server model fetch`,
 //! which downloads the files at the pinned revision and checks the same
 //! checksums.
 
@@ -187,7 +187,7 @@ pub(crate) enum FetchError {
     },
 }
 
-/// What `ag-sync model fetch` did with each file.
+/// What `sync-server model fetch` did with each file.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Fetched {
     /// The files downloaded.
@@ -196,7 +196,7 @@ pub(crate) struct Fetched {
     pub(crate) kept: Vec<String>,
 }
 
-/// Runs `ag-sync model fetch` against `checksums`, and logs each file.
+/// Runs `sync-server model fetch` against `checksums`, and logs each file.
 ///
 /// # Errors
 ///

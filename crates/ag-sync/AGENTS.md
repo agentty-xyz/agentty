@@ -93,14 +93,14 @@ values, limits, and pure rules every store and reader computes alike live in
 
 ## Integration
 
-- `apps/ag-sync-server` builds the `ag-sync` binary, the self-hosted program that
-  composes this crate. It holds no rule: it reads flags and `SYNC_*` variables, picks
-  the store (Postgres, SQLite, or in memory), the embedding model, and the planner (off
-  when neither `SYNC_PLANNER_MODEL` nor `SYNC_PLANNER_API_KEY` is set; setting only one
+- `apps/sync` builds the `sync-server` binary, the self-hosted program that composes
+  this crate. It holds no rule: it reads flags and `SYNC_*` variables, picks the store
+  (Postgres, SQLite, or in memory), the embedding model, and the planner (off when
+  neither `SYNC_PLANNER_MODEL` nor `SYNC_PLANNER_API_KEY` is set; setting only one
   refuses to start), starts the workers, and serves the router. Its `member`, `token`,
   `project`, `idea`, and `decision` commands are the operator's, each calling a use case
   of this crate and printing the answer; a rule they need goes here first.
-  `ag-sync model fetch` downloads the local embedding model.
+  `sync-server model fetch` downloads the local embedding model.
 - Consult `crates/ag-sync/src/lib.rs` for the module list. `body` holds what the use
   cases take and answer, `notice` what a notifier delivers, and `ag-sync-types` the
   values they carry.

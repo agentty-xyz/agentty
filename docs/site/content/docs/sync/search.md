@@ -112,9 +112,9 @@ vector with the task and the identifier of the model that made it.
 | `off`                       | Nothing. Searches rank by word match alone and no task is related.                                      |
 | `fake`                      | A deterministic stand-in for tests, built from word hashes. Not a model of meaning.                     |
 
-The local model's files are not in the binary. `ag-sync model fetch` downloads them from
-a pinned revision of the model's repository and checks their SHA-256 checksums, and the
-server checks them again before it parses them. If the files are missing or fail the
+The local model's files are not in the binary. `sync-server model fetch` downloads them
+from a pinned revision of the model's repository and checks their SHA-256 checksums, and
+the server checks them again before it parses them. If the files are missing or fail the
 check, the server logs the reason and keeps serving, but embeds nothing, not even a
 query, until it is restarted.
 
