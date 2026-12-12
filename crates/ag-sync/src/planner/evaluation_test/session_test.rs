@@ -1,6 +1,7 @@
 //! A planner run over a seeded project, and what it left to grade.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
 use ag_sync_types::idea::Idea;
@@ -11,6 +12,9 @@ use serde_json::Value;
 use crate::BoxError;
 use crate::body::{CreateProject, CreateTask};
 use crate::domain::project::ProjectAccess;
+use crate::embedding::engine::Engine;
+use crate::embedding::query::Queries;
+use crate::embedding::worker::Worker;
 use crate::planner::evaluation::case::Case;
 use crate::planner::evaluation::driver::Driver;
 use crate::planner::evaluation::repository_case::Checkouts;
@@ -18,6 +22,7 @@ use crate::planner::evaluation::snapshot::Snapshot;
 use crate::planner::{PlanFailure, Planner, PlanningInput};
 use crate::service::test_support::{Harness, OWNER, actor, octocat, own};
 use crate::snapshot::RepositorySnapshots;
+use crate::store::Store;
 
 /// The title of the one open task of the project the first cases start from.
 pub(crate) const EXISTING_TITLE: &str = "Resume probe readings after an oven reconnect";
@@ -203,7 +208,30 @@ async fn small_project(harness: &Harness) -> Result<ProjectAccess, BoxError> {
 ///
 /// Returns what the service refuses while seeding.
 pub(crate) async fn scene(case: &Case) -> Result<Scene, BoxError> {
-    let harness = Harness::new().await.map_err(debug)?;
+    scene_embedding(case, None).await
+}
+
+/// Seeds the project like [`scene`], with searches that embed their query
+/// through `engine` and the vectors of every task it filed, when there is one.
+///
+/// # Errors
+///
+/// Returns what the service refuses while seeding.
+pub(crate) async fn scene_embedding(
+    case: &Case,
+    engine: Option<Arc<Engine>>,
+) -> Result<Scene, BoxError> {
+    let queries = engine.as_ref().map(|engine| {
+        let queries = Queries::loading(Duration::from_secs(60));
+        queries.ready(Arc::clone(engine));
+
+        Arc::new(queries)
+    });
+    let harness = match queries {
+        Some(queries) => Harness::embedding(queries).await,
+        None => Harness::new().await,
+    }
+    .map_err(debug)?;
     let (access, world) = match case.world {
         Some(world) => {
             let world = world();
@@ -216,6 +244,22 @@ pub(crate) async fn scene(case: &Case) -> Result<Scene, BoxError> {
         .submit_idea(&access, &case.idea, &octocat())
         .await
         .map_err(debug)?;
+
+    if let Some(engine) = engine {
+        let store: Arc<dyn Store> = Arc::clone(&harness.store) as Arc<dyn Store>;
+        let round = Worker::new(
+            store,
+            engine,
+            Arc::clone(&harness.wake),
+            Duration::from_secs(1),
+            Duration::from_secs(60),
+        )
+        .round()
+        .await;
+        if round.failed > 0 || round.timed_out > 0 || round.interrupted {
+            return Err(format!("the tasks were not all embedded: {round:?}").into());
+        }
+    }
 
     let checkouts = case
         .trees

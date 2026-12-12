@@ -41,11 +41,12 @@ use std::error::Error;
 use std::io::{self, Write};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ag_evaluation::{Record, fingerprint};
 use ag_harness::catalog::Pricing;
+use ag_router::{EmbeddingProvider, LocalOnnxFiles, LocalOnnxProvider};
 use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -58,11 +59,13 @@ use tokio::net::TcpListener;
 
 use crate::BoxError;
 use crate::clock::{Clock, SystemClock, rfc3339};
+use crate::embedding::engine::Engine;
+use crate::embedding::routed::Routed;
 use crate::live::{Settings, finish};
 use crate::planner::answer::proposal_schema_value;
 use crate::planner::choice::ModelChoice;
 use crate::planner::evaluation::case::{Case, case_names, cases};
-use crate::planner::evaluation::session::{Session, scene};
+use crate::planner::evaluation::session::{Session, scene_embedding};
 use crate::planner::model::{Limits, ModelPlanner};
 use crate::planner::{Planner, prompt, repository, tool};
 
@@ -71,6 +74,13 @@ use crate::planner::{Planner, prompt, repository, tool};
 const ATTEMPTS: u64 = 3;
 /// The reason of a run that stopped at its time limit.
 const STALLED: &str = "The planner reached its time limit";
+/// The embedding setup of a run, which `run_evaluation` sets once from the
+/// environment: the local model that embeds the projects' tasks and the
+/// searches' queries, and whether the planner also reads the tasks nearest
+/// its idea. Unset, a run is the planner as the cases ran it before.
+static EMBEDDING: OnceLock<(Option<Arc<Engine>>, bool)> = OnceLock::new();
+/// The checksums of the local model's files, as the self-host server pins them.
+const MODEL_CHECKSUMS: &str = include_str!("../../../../../apps/ag-sync-server/model.sha256");
 /// How long one request to the model's endpoint may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(250);
 
@@ -275,7 +285,8 @@ async fn plan(
     case: &Case,
     (choice, key, upstream, limits): (&ModelChoice, &str, &str, Limits),
 ) -> Result<Run, BoxError> {
-    let scene = scene(case).await?;
+    let (engine, neighbors) = EMBEDDING.get().cloned().unwrap_or_default();
+    let scene = scene_embedding(case, engine).await?;
     let (proxy, base_url) = Proxy::serve(upstream).await?;
     let mut planner = ModelPlanner::new(
         key.to_owned(),
@@ -290,13 +301,27 @@ async fn plan(
     if let Some(adapter) = &adapter {
         planner = planner.with_snapshots(Arc::clone(adapter));
     }
+    if neighbors {
+        planner = planner.with_neighbors();
+    }
     let result = planner.plan(scene.input()).await;
-    let prompt = if adapter.is_some() {
-        prompt::render_with_repositories(&scene.idea)
-    } else {
-        prompt::render(&scene.idea)
-    };
     let requests = proxy.requests();
+    // The first message the model read: the guide, any neighbors, the idea.
+    let prompt = requests
+        .first()
+        .and_then(|request| request["messages"].as_array())
+        .and_then(|messages| messages.iter().find(|message| message["role"] == "user"))
+        .and_then(|message| message["content"].as_str())
+        .map_or_else(
+            || {
+                if adapter.is_some() {
+                    prompt::render_with_repositories(&scene.idea)
+                } else {
+                    prompt::render(&scene.idea)
+                }
+            },
+            str::to_owned,
+        );
 
     Ok(Run {
         fingerprint: fingerprint(&[&prompt, &instructions(adapter.is_some())]),
@@ -499,9 +524,49 @@ pub(crate) async fn run_evaluation(
         .or_else(|| settings.provider.default_base_url().map(str::to_owned))
         .ok_or("the provider has no endpoint of its own: set its base-URL variable")?;
 
+    let engine = match environment("AGENTTY_EVAL_EMBEDDING_DIR")
+        .ok()
+        .filter(|directory| !directory.trim().is_empty())
+    {
+        Some(directory) => Some(load_engine(Path::new(&directory))?),
+        None => None,
+    };
+    let neighbors = engine.is_some()
+        && environment("AGENTTY_EVAL_RETRIEVAL").is_ok_and(|setting| setting == "on");
+    // A second run in the process keeps the first's setup.
+    let _ = EMBEDDING.set((engine, neighbors));
+
     let records = evaluate(&settings, (&choice, &key, &upstream, limits()), out).await?;
 
     finish(&settings, &records, err)
+}
+
+/// Loads the local embedding model in `directory`, checked against the
+/// checksums the self-host server pins.
+///
+/// # Errors
+/// Returns why the model's files do not load.
+fn load_engine(directory: &Path) -> Result<Arc<Engine>, Box<dyn Error>> {
+    let checksum = |file: &str| {
+        MODEL_CHECKSUMS
+            .lines()
+            .filter_map(|line| line.split_once(char::is_whitespace))
+            .find(|(_, name)| name.trim() == file)
+            .map_or_default(|(digest, _)| digest.to_owned())
+    };
+    let files = LocalOnnxFiles::new(
+        directory,
+        checksum("onnx/model_int8.onnx"),
+        checksum("tokenizer.json"),
+    );
+    let provider = LocalOnnxProvider::mxbai_embed_xsmall_v1_int8(&files)
+        .map_err(|error| format!("the embedding model did not load: {error}"))?;
+    let stored = provider.model().stable_id();
+
+    Ok(Arc::new(Engine::new(Arc::new(Routed::new(
+        Arc::new(provider),
+        stored,
+    )))))
 }
 
 /// Plans the cases on the model the environment names. It calls a live model,

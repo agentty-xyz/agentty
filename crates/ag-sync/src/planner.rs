@@ -10,6 +10,7 @@ pub mod model;
 mod port;
 pub mod prompt;
 pub mod repository;
+pub mod retrieval;
 pub mod tool;
 pub mod worker;
 

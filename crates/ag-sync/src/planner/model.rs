@@ -41,7 +41,7 @@ use crate::planner::answer::{proposal_from_answer, proposal_schema_value};
 use crate::planner::choice::ModelChoice;
 use crate::planner::repository::{self, Repositories};
 use crate::planner::tool::{Kind, Reader, definition};
-use crate::planner::{PlanFailure, Planner, PlanningInput, prompt};
+use crate::planner::{PlanFailure, Planner, PlanningInput, prompt, retrieval};
 use crate::service::SyncService;
 use crate::snapshot::RepositorySnapshots;
 
@@ -67,6 +67,7 @@ pub struct ModelPlanner {
     catalog: Arc<ModelCatalog>,
     limits: Limits,
     model: ModelId,
+    neighbors: bool,
     priced: bool,
     service: Arc<SyncService>,
     snapshots: Option<Arc<dyn RepositorySnapshots>>,
@@ -115,6 +116,7 @@ impl ModelPlanner {
             catalog: Arc::new(catalog),
             limits,
             model,
+            neighbors: false,
             priced,
             service,
             snapshots: None,
@@ -126,6 +128,15 @@ impl ModelPlanner {
     #[must_use]
     pub fn with_snapshots(mut self, adapter: Arc<dyn RepositorySnapshots>) -> Self {
         self.snapshots = Some(adapter);
+
+        self
+    }
+
+    /// Returns the planner that reads the tasks nearest each idea by meaning
+    /// before its first turn, and fences them in its message as context.
+    #[must_use]
+    pub fn with_neighbors(mut self) -> Self {
+        self.neighbors = true;
 
         self
     }
@@ -183,11 +194,13 @@ impl Planner for ModelPlanner {
         let Ok((harness, schema, repositories)) = self.harness(&input.access) else {
             return Err(final_failure("The planner could not be set up"));
         };
-        let message = if repositories.is_some() {
-            prompt::render_with_repositories(&input.idea)
+        let neighbors = if self.neighbors {
+            retrieval::nearest(&self.service, &input.access, &input.idea).await
         } else {
-            prompt::render(&input.idea)
+            Vec::new()
         };
+        let message =
+            prompt::render_with_neighbors(&input.idea, repositories.is_some(), &neighbors);
         let budget = if self.priced {
             SharedBudget::new().with_max_micro_usd(self.limits.cost_micro_usd)
         } else {
@@ -219,6 +232,7 @@ impl Planner for ModelPlanner {
         tracing::info!(
             idea = IdeaId::of(&input.idea).as_str(),
             model_turns = run.report.model_requests().len(),
+            neighbors = neighbors.len(),
             cost_micro_usd,
             error_kind = ?error_kind,
             "planner run ended"
