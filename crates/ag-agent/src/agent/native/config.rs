@@ -34,7 +34,7 @@ use ag_harness::{
     OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
 use ag_protocol::{
-    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_protocol_output_schema,
+    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_turn_output_schema,
 };
 use ag_session::{
     AgentKind, AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
@@ -1400,7 +1400,7 @@ pub(crate) fn output_schema(
     profile: ProtocolRequestProfile,
     session_turn_kind: SessionTurnKind,
 ) -> Result<OutputSchema, String> {
-    OutputSchema::new(bounded_protocol_output_schema(
+    OutputSchema::new(bounded_turn_output_schema(
         profile,
         session_turn_kind,
         SchemaRequiredPolicy::MinimumProtocolKeys,

@@ -44,17 +44,25 @@ pub fn agent_response_output_schema(required_policy: SchemaRequiredPolicy) -> Va
 
 /// Returns the output schema selected for one protocol request profile.
 ///
-/// A session turn's schema offers only the optional fields its
-/// `session_turn` kind uses; other profiles ignore the kind.
+/// A session turn's schema offers every optional field, as for a turn of
+/// no particular kind; [`turn_output_schema`] offers only the fields one
+/// [`SessionTurnKind`] uses.
 pub fn protocol_output_schema(
+    profile: ProtocolRequestProfile,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    output_schema(profile, None, required_policy)
+}
+
+/// Returns the output schema selected for one protocol request profile,
+/// whose session-turn schema offers only the optional fields its
+/// `session_turn` kind uses; other profiles ignore the kind.
+pub fn turn_output_schema(
     profile: ProtocolRequestProfile,
     session_turn: SessionTurnKind,
     required_policy: SchemaRequiredPolicy,
 ) -> Value {
-    let mut schema = protocol_schema(profile, Some(session_turn));
-    normalize_schema_for_transport(&mut schema, required_policy);
-
-    schema
+    output_schema(profile, Some(session_turn), required_policy)
 }
 
 /// Returns [`protocol_output_schema`] with the bounds of a usable
@@ -72,10 +80,37 @@ pub fn protocol_output_schema(
 /// enforces.
 pub fn bounded_protocol_output_schema(
     profile: ProtocolRequestProfile,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    with_question_bounds(protocol_output_schema(profile, required_policy))
+}
+
+/// Returns [`turn_output_schema`] with the question bounds
+/// [`bounded_protocol_output_schema`] adds.
+pub fn bounded_turn_output_schema(
+    profile: ProtocolRequestProfile,
     session_turn: SessionTurnKind,
     required_policy: SchemaRequiredPolicy,
 ) -> Value {
-    let mut schema = protocol_output_schema(profile, session_turn, required_policy);
+    with_question_bounds(turn_output_schema(profile, session_turn, required_policy))
+}
+
+/// Returns the transport schema for `profile`, keeping only the optional
+/// session-turn fields `session_turn` offers, or all of them for `None`.
+fn output_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: Option<SessionTurnKind>,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    let mut schema = protocol_schema(profile, session_turn);
+    normalize_schema_for_transport(&mut schema, required_policy);
+
+    schema
+}
+
+/// Declares the bounds of a usable clarification question in `schema`,
+/// which is returned unchanged when it has no questions.
+fn with_question_bounds(mut schema: Value) -> Value {
     let text = "/$defs/QuestionItem/properties/text";
     let options = "/$defs/QuestionItem/properties/options";
     let option = "/$defs/QuestionItem/properties/options/items";

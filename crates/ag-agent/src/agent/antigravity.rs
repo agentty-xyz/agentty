@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use ag_protocol::{SchemaRequiredPolicy, protocol_output_schema};
+use ag_protocol::{SchemaRequiredPolicy, turn_output_schema};
 
 use super::availability;
 use super::backend::{AgentBackend, AgentBackendError, BuildCommandRequest};
@@ -106,7 +106,7 @@ impl AgentBackend for AntigravityBackend {
             .arg("stream-json")
             .arg("--json-schema")
             .arg(
-                protocol_output_schema(
+                turn_output_schema(
                     request_kind.protocol_profile(),
                     session_turn_kind,
                     SchemaRequiredPolicy::MinimumProtocolKeys,

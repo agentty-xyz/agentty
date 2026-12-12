@@ -7,10 +7,11 @@ use serde_json::Value;
 use crate::model::{ProtocolRequestProfile, SessionTurnKind, questions_field_description};
 use crate::schema::{
     SchemaRequiredPolicy, agent_response_json_schema, agent_response_output_schema,
-    bounded_protocol_output_schema, focused_review_json_schema, inject_additional_properties_false,
-    inject_dynamic_schema_guidance, inject_minimum_required_protocol_key, keep_session_turn_fields,
-    normalize_required_for_codex, protocol_json_schema_json, protocol_output_schema,
-    remove_unreferenced_definitions,
+    bounded_protocol_output_schema, bounded_turn_output_schema, focused_review_json_schema,
+    inject_additional_properties_false, inject_dynamic_schema_guidance,
+    inject_minimum_required_protocol_key, keep_session_turn_fields, normalize_required_for_codex,
+    protocol_json_schema_json, protocol_output_schema, remove_unreferenced_definitions,
+    turn_output_schema,
 };
 
 /// Directory of the committed schemas, relative to the repository root.
@@ -84,7 +85,7 @@ fn session_notes_are_a_plain_string_array_on_every_transport() {
         (SchemaRequiredPolicy::MinimumProtocolKeys, false),
     ] {
         // Act
-        let schema = protocol_output_schema(
+        let schema = turn_output_schema(
             ProtocolRequestProfile::SessionTurn,
             SessionTurnKind::GraphNode,
             policy,
@@ -113,7 +114,7 @@ fn bounded_schema_adds_only_the_question_bounds_to_the_transport_schema() {
         // Arrange
         let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
         let kind = SessionTurnKind::Chat;
-        let mut expected = protocol_output_schema(profile, kind, policy);
+        let mut expected = turn_output_schema(profile, kind, policy);
         let question = &mut expected["$defs"]["QuestionItem"]["properties"];
         question["text"]["minLength"] = serde_json::json!(1);
         question["text"]["maxLength"] = serde_json::json!(2000);
@@ -122,11 +123,42 @@ fn bounded_schema_adds_only_the_question_bounds_to_the_transport_schema() {
         question["options"]["items"]["maxLength"] = serde_json::json!(300);
 
         // Act
-        let bounded = bounded_protocol_output_schema(profile, kind, policy);
+        let bounded = bounded_turn_output_schema(profile, kind, policy);
 
         // Assert
         assert_eq!(bounded, expected);
-        assert_ne!(bounded, protocol_output_schema(profile, kind, policy));
+        assert_ne!(bounded, turn_output_schema(profile, kind, policy));
+    }
+}
+
+#[test]
+/// A schema chosen by profile alone offers a session turn every optional
+/// field, bounded or not.
+fn a_schema_chosen_by_profile_alone_offers_every_optional_field() {
+    for policy in [
+        SchemaRequiredPolicy::AllProperties,
+        SchemaRequiredPolicy::MinimumProtocolKeys,
+    ] {
+        // Arrange
+        let profile = ProtocolRequestProfile::SessionTurn;
+
+        // Act
+        let schemas = [
+            protocol_output_schema(profile, policy),
+            bounded_protocol_output_schema(profile, policy),
+        ];
+
+        // Assert
+        for schema in schemas {
+            let properties = schema["properties"].as_object().expect("properties");
+            for field in ["graph_directives", "notes", "review_comment_outcomes"] {
+                assert!(properties.contains_key(field), "{field} for {policy:?}");
+            }
+        }
+        assert_eq!(
+            protocol_output_schema(profile, policy)["properties"],
+            agent_response_output_schema(policy)["properties"]
+        );
     }
 }
 
@@ -174,7 +206,7 @@ fn session_turn_kinds_offer_only_the_optional_field_they_use() {
             SchemaRequiredPolicy::MinimumProtocolKeys,
         ] {
             // Act
-            let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, kind, policy);
+            let schema = turn_output_schema(ProtocolRequestProfile::SessionTurn, kind, policy);
 
             // Assert
             let keys = |pointer: &str| -> Vec<&str> {
@@ -205,8 +237,8 @@ fn other_profiles_ignore_the_session_turn_kind() {
         let policy = SchemaRequiredPolicy::AllProperties;
 
         // Act
-        let chat = protocol_output_schema(profile, SessionTurnKind::Chat, policy);
-        let orchestrator = protocol_output_schema(profile, SessionTurnKind::Orchestrator, policy);
+        let chat = turn_output_schema(profile, SessionTurnKind::Chat, policy);
+        let orchestrator = turn_output_schema(profile, SessionTurnKind::Orchestrator, policy);
 
         // Assert
         assert_eq!(chat, orchestrator, "{profile:?}");
@@ -273,10 +305,10 @@ fn bounded_schema_leaves_a_profile_without_questions_unchanged() {
         let kind = SessionTurnKind::Chat;
 
         // Act
-        let bounded = bounded_protocol_output_schema(profile, kind, policy);
+        let bounded = bounded_turn_output_schema(profile, kind, policy);
 
         // Assert
-        assert_eq!(bounded, protocol_output_schema(profile, kind, policy));
+        assert_eq!(bounded, turn_output_schema(profile, kind, policy));
     }
 }
 
@@ -285,7 +317,7 @@ fn bounded_schema_leaves_a_profile_without_questions_unchanged() {
 /// options, and rejects blank or over-long text and unusable options.
 fn bounded_schema_accepts_usable_questions_and_rejects_degenerate_ones() {
     // Arrange
-    let schema = bounded_protocol_output_schema(
+    let schema = bounded_turn_output_schema(
         ProtocolRequestProfile::SessionTurn,
         SessionTurnKind::Chat,
         SchemaRequiredPolicy::MinimumProtocolKeys,
@@ -581,7 +613,7 @@ fn focused_review_json_schema_describes_structured_findings() {
 #[test]
 fn focused_review_output_schema_is_transport_compatible() {
     // Arrange / Act
-    let schema = protocol_output_schema(
+    let schema = turn_output_schema(
         ProtocolRequestProfile::FocusedReview,
         SessionTurnKind::Chat,
         SchemaRequiredPolicy::AllProperties,
@@ -686,13 +718,9 @@ fn compact_schemas_stay_within_their_byte_budgets() {
 
     // Act
     let sizes = budgets.map(|(profile, kind, ..)| {
-        let native = bounded_protocol_output_schema(
-            profile,
-            kind,
-            SchemaRequiredPolicy::MinimumProtocolKeys,
-        );
-        let all_properties =
-            protocol_output_schema(profile, kind, SchemaRequiredPolicy::AllProperties);
+        let native =
+            bounded_turn_output_schema(profile, kind, SchemaRequiredPolicy::MinimumProtocolKeys);
+        let all_properties = turn_output_schema(profile, kind, SchemaRequiredPolicy::AllProperties);
 
         (native.to_string().len(), all_properties.to_string().len())
     });
@@ -875,7 +903,7 @@ fn utility_schemas_require_only_task_fields_on_every_transport() {
             ),
         ] {
             // Act
-            let schema = crate::protocol_output_schema(profile, SessionTurnKind::Chat, policy);
+            let schema = crate::protocol_output_schema(profile, policy);
             let properties = schema["properties"].as_object().expect("properties");
 
             // Assert
@@ -953,7 +981,7 @@ impl CommittedSchema {
         (profile, kind): (ProtocolRequestProfile, SessionTurnKind),
         policy: SchemaRequiredPolicy,
     ) -> Self {
-        let schema = protocol_output_schema(profile, kind, policy);
+        let schema = turn_output_schema(profile, kind, policy);
         let generated = format!(
             "{}\n",
             serde_json::to_string_pretty(&schema).expect("the schema should encode")

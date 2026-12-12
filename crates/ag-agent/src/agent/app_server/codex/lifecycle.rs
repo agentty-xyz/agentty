@@ -7,7 +7,7 @@ use std::time::Duration;
 use ag_contracts::{PermissionMode, ReasoningLevel, SpeedMode, TurnUsage};
 use ag_protocol::{
     ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, TurnPrompt,
-    TurnPromptContentPart, protocol_output_schema,
+    TurnPromptContentPart, turn_output_schema,
 };
 use ag_session::AgentKind;
 use ag_telemetry::{Context, FutureExt as _};
@@ -1136,7 +1136,7 @@ pub(super) fn build_turn_start_payload(input: &CodexTurnStartPayloadInput<'_>) -
             "effort": reasoning::codex(input.reasoning_level),
             "summary": Value::Null,
             "agent_profile": Value::Null,
-            "outputSchema": protocol_output_schema(
+            "outputSchema": turn_output_schema(
                 input.protocol_profile,
                 input.session_turn_kind,
                 SchemaRequiredPolicy::AllProperties,

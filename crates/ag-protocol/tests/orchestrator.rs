@@ -7,7 +7,7 @@ use ag_protocol::{
     InvalidGraphDirective, InvalidGraphDirectiveReason, ProtocolRequestProfile,
     ProtocolSchemaInstructionMode, SchemaRequiredPolicy, SessionTurnKind,
     parse_agent_response_strict, prepend_protocol_instructions, prepend_protocol_refresh_reminder,
-    protocol_output_schema,
+    turn_output_schema,
 };
 use serde_json::{Value, json};
 
@@ -248,7 +248,7 @@ fn directive_schemas_require_every_key_on_every_transport() {
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ] {
         // Arrange
-        let schema = protocol_output_schema(
+        let schema = turn_output_schema(
             ProtocolRequestProfile::SessionTurn,
             SessionTurnKind::Orchestrator,
             policy,
@@ -304,7 +304,7 @@ fn directive_schemas_require_every_key_on_every_transport() {
 #[test]
 fn directive_schemas_carry_only_their_shape_and_no_list_bound() {
     // Arrange
-    let schema = protocol_output_schema(
+    let schema = turn_output_schema(
         ProtocolRequestProfile::SessionTurn,
         SessionTurnKind::Orchestrator,
         SchemaRequiredPolicy::AllProperties,
@@ -372,7 +372,7 @@ fn session_turn_instructions_limit_directives_to_turns_with_a_status_block() {
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ]
     .map(|policy| {
-        let schema = protocol_output_schema(
+        let schema = turn_output_schema(
             ProtocolRequestProfile::SessionTurn,
             SessionTurnKind::Orchestrator,
             policy,
@@ -408,7 +408,7 @@ fn only_an_orchestrator_turn_is_offered_directives() {
         SessionTurnKind::ReviewComments,
     ] {
         // Arrange
-        let schema = protocol_output_schema(
+        let schema = turn_output_schema(
             ProtocolRequestProfile::SessionTurn,
             kind,
             SchemaRequiredPolicy::MinimumProtocolKeys,

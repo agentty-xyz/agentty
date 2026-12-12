@@ -12,7 +12,7 @@ use crate::envelope::{
     prepend_response_contract, render_template, workspace_instructions,
 };
 use crate::model::{ProtocolRequestProfile, SessionTurnKind};
-use crate::schema::{SchemaRequiredPolicy, protocol_output_schema};
+use crate::schema::{SchemaRequiredPolicy, turn_output_schema};
 
 /// Returns the workspace root used by envelope rendering tests.
 fn test_workspace_root() -> &'static Path {
@@ -278,7 +278,7 @@ fn session_turn_schema_states_the_conditions_the_instructions_defer_to() {
         for (kind, field, condition) in conditions {
             // Act
             let schema =
-                protocol_output_schema(ProtocolRequestProfile::SessionTurn, kind, required_policy);
+                turn_output_schema(ProtocolRequestProfile::SessionTurn, kind, required_policy);
 
             // Assert
             let description = schema["properties"][field]["description"]

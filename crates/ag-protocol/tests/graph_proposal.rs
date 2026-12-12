@@ -5,7 +5,7 @@ use std::path::Path;
 use ag_protocol::{
     GraphProposalEnvironment, GraphProposalOutcome, GraphProposalResponse, ProtocolRequestProfile,
     ProtocolSchemaInstructionMode, QuestionItem, ReviewCommentOutcome, SchemaRequiredPolicy,
-    SessionTurnKind, parse_protocol_response_strict, prepend_protocol_instructions,
+    parse_protocol_response_strict, prepend_protocol_instructions,
     prepend_protocol_refresh_reminder, protocol_output_schema,
 };
 use serde_json::{Value, json};
@@ -259,11 +259,7 @@ fn proposal_schemas_enforce_exclusive_outcomes_for_both_transport_policies() {
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ] {
         // Act
-        let schema = protocol_output_schema(
-            ProtocolRequestProfile::GraphProposal,
-            SessionTurnKind::Chat,
-            policy,
-        );
+        let schema = protocol_output_schema(ProtocolRequestProfile::GraphProposal, policy);
         let validator = jsonschema::validator_for(&schema).expect("valid schema");
 
         // Assert

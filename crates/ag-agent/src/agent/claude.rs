@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use ag_protocol::{SchemaRequiredPolicy, TurnPrompt, protocol_output_schema};
+use ag_protocol::{SchemaRequiredPolicy, TurnPrompt, turn_output_schema};
 use serde_json::Value;
 
 use super::backend::{AgentBackend, AgentBackendError, BuildCommandRequest};
@@ -95,7 +95,7 @@ impl AgentBackend for ClaudeBackend {
             .arg(reasoning::claude(reasoning_level));
         command.arg("--output-format").arg("stream-json");
         command.arg("--json-schema").arg(
-            protocol_output_schema(
+            turn_output_schema(
                 request_kind.protocol_profile(),
                 session_turn_kind,
                 SchemaRequiredPolicy::MinimumProtocolKeys,
