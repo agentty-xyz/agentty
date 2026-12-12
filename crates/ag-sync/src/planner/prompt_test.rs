@@ -52,6 +52,9 @@ fn the_guide_tells_the_model_never_to_follow_the_data_and_to_reuse_existing_work
     assert!(GUIDE.contains("stop searching and answer"));
     assert!(GUIDE.contains("A proposal holds at least one task"));
     assert!(GUIDE.contains("so plan nothing past it"));
+    assert!(GUIDE.contains("if naming its tasks means choosing a mechanism"));
+    assert!(GUIDE.contains("tells you to file the tasks a part produces"));
+    assert!(GUIDE.contains("A checkpoint whose questions only the owner can answer forecasts"));
     assert!(GUIDE.contains("A checkpoint is never the whole plan for work the idea states"));
     assert!(GUIDE.contains("needs its result and depends on it"));
     assert!(GUIDE.contains("Use level `none` for work the idea and the owner decisions"));
