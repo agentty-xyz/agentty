@@ -32,7 +32,7 @@ use crate::limit::LimitKind;
 use crate::run::{RunOutcome, RunOutput, Usage};
 use crate::sandbox::SandboxWarning;
 use crate::tool::{ArgumentRepair, ToolCall};
-use crate::turn::{ContextActivity, HostToolOutcome, ToolActivity};
+use crate::turn::{ContextActivity, DelegateOutcome, HostToolOutcome, ToolActivity};
 use crate::usage::Cost;
 
 /// Events a run may emit before a consumer reads them; a run whose stream
@@ -274,6 +274,12 @@ pub enum RunEventKind {
         /// [`crate::catalog::Pricing`], it is the amount the endpoint
         /// reported it charged, or `None` without one.
         cost: Option<Cost>,
+        /// Provider identifier of the `delegate` tool call whose child loop
+        /// sent this request ([`crate::Delegation`]); absent for every
+        /// other request, so a consumer can tell the run's own requests
+        /// from its children's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delegate_call_id: Option<String>,
         /// Catalog identifier of the model that answered this request, such
         /// as the summary model answering a round summary request, when the
         /// harness selected it from a [`crate::ModelCatalog`]; `None` for a
@@ -281,6 +287,18 @@ pub enum RunEventKind {
         model: Option<ModelId>,
         /// Tokens of this request.
         usage: Usage,
+    },
+    /// The child loop answering a `delegate` tool call
+    /// ([`crate::Delegation`]) finished one tool call of its own. It falls
+    /// between the `delegate` call's [`Self::ToolCallRequested`] and
+    /// [`Self::ItemCompleted`]; the child's calls open no items, and their
+    /// arguments and results are not reported.
+    #[non_exhaustive]
+    DelegateToolCall {
+        /// What the child's call did.
+        activity: DelegateToolActivity,
+        /// Provider identifier of the `delegate` call the child answers.
+        call_id: String,
     },
     /// The next model request is sent reduced to fit the context budget.
     /// Counts describe that whole request, so a reduction carried over from
@@ -624,6 +642,34 @@ impl ToolCallItem {
     }
 }
 
+/// One tool call of a delegated child loop, carried by
+/// [`RunEventKind::DelegateToolCall`]: what a [`ToolCallItem`] reports
+/// without the call's arguments and result.
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct DelegateToolActivity {
+    /// Time the call took to answer, in whole milliseconds.
+    pub duration_ms: u64,
+    /// Function name the child's model called.
+    pub name: String,
+    /// How the call was answered.
+    pub status: ToolCallStatus,
+    /// Bounded one-line description of what the call did.
+    pub summary: String,
+}
+
+impl DelegateToolActivity {
+    /// Describes a child's tool call as `activity` reports it.
+    pub(crate) fn new(activity: &ToolActivity) -> Self {
+        Self {
+            duration_ms: RunEventKind::whole_millis(activity.duration()),
+            name: activity.name().to_string(),
+            status: ToolCallStatus::from(activity),
+            summary: activity.to_string(),
+        }
+    }
+}
+
 /// What a tool reported beyond its result text, carried by a live
 /// [`ToolCallItem`].
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -678,13 +724,18 @@ impl From<&ToolActivity> for ToolCallStatus {
             | ToolActivity::BashLikelySandboxDenial { .. }
             | ToolActivity::Read { .. }
             | ToolActivity::ReadInspection { .. }
-            | ToolActivity::Write { .. } => Self::Completed,
+            | ToolActivity::Write { .. }
+            | ToolActivity::Delegate {
+                outcome: DelegateOutcome::Answered,
+                ..
+            } => Self::Completed,
             ToolActivity::Host {
                 outcome: HostToolOutcome::Denied,
                 ..
             } => Self::Denied,
             ToolActivity::Host { outcome, .. } if !outcome.is_rejected() => Self::Completed,
             ToolActivity::MalformedArguments { .. }
+            | ToolActivity::Delegate { .. }
             | ToolActivity::Host { .. }
             | ToolActivity::ReadInspectionRejected { .. }
             | ToolActivity::ReadRejected { .. }

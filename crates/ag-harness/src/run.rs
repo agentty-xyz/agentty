@@ -19,6 +19,7 @@ use crate::budget::BudgetLedger;
 use crate::cancellation::{ControlledTurn, SettlementError, TurnControl, TurnRecord};
 use crate::catalog::Pricing;
 use crate::comparison::ComparisonBase;
+use crate::delegation::Delegation;
 use crate::error::{ErrorKind, RunError};
 use crate::event::{EventSink, EventStream, RunId};
 use crate::input::TurnInput;
@@ -50,6 +51,7 @@ pub struct RunRequest {
     bash: Option<BashConfig>,
     budget: Option<Arc<dyn BudgetLedger>>,
     comparison_base: Option<ComparisonBase>,
+    delegation: Option<Delegation>,
     generation: GenerationParams,
     host_id: Option<String>,
     input: TurnInput,
@@ -66,6 +68,7 @@ impl RunRequest {
             bash: None,
             budget: None,
             comparison_base: None,
+            delegation: None,
             generation: GenerationParams::default(),
             host_id: None,
             input: input.into(),
@@ -173,6 +176,16 @@ impl RunRequest {
         self
     }
 
+    /// Offers the experimental `delegate` tool in this run, like
+    /// [`TurnOptions::with_delegation`]: the model may hand a question to a
+    /// read-only child loop bounded by `delegation`. A run without it
+    /// offers no such tool.
+    pub fn delegation(mut self, delegation: Delegation) -> Self {
+        self.delegation = Some(delegation);
+
+        self
+    }
+
     /// Returns the ledger set with [`Self::budget`], if any.
     pub(crate) fn ledger(&self) -> Option<Arc<dyn BudgetLedger>> {
         self.budget.clone()
@@ -211,6 +224,9 @@ impl RunRequest {
         }
         if let Some(base) = self.comparison_base {
             options = options.with_comparison_base(base);
+        }
+        if let Some(delegation) = self.delegation {
+            options = options.with_delegation(delegation);
         }
         if let Some(instructions) = self.instructions {
             options = options.with_instructions(instructions);

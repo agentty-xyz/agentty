@@ -6799,6 +6799,7 @@ fn discovery_finds_each_kind_of_instruction_and_skips_the_rest() {
         "apps/agentty/src/app/template/nested/more.md",
         "crates/ag-session/src/agents/planner/agent.md",
         "crates/ag-harness/src/harness_test/builtin_definitions.json",
+        "crates/ag-harness/src/harness_test/delegate_definition.json",
         "skills/validate/SKILL.md",
         "crates/ag-protocol/AGENTS.md",
     ];

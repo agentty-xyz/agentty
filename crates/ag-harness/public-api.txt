@@ -858,6 +858,9 @@ pub ag_harness::event::RunEventKind::ApprovalRequested::request: ag_harness::app
 pub ag_harness::event::RunEventKind::Compacted(ag_harness::event::CompactionReport)
 pub ag_harness::event::RunEventKind::Completed(ag_harness::event::RunSummary)
 pub ag_harness::event::RunEventKind::ContextReduced(ag_harness::turn::ContextActivity)
+#[non_exhaustive] pub ag_harness::event::RunEventKind::DelegateToolCall
+pub ag_harness::event::RunEventKind::DelegateToolCall::activity: ag_harness::event::DelegateToolActivity
+pub ag_harness::event::RunEventKind::DelegateToolCall::call_id: alloc::string::String
 #[non_exhaustive] pub ag_harness::event::RunEventKind::ItemCompleted
 pub ag_harness::event::RunEventKind::ItemCompleted::id: ag_harness::event::ItemId
 pub ag_harness::event::RunEventKind::ItemCompleted::item: ag_harness::event::Item
@@ -869,6 +872,7 @@ pub ag_harness::event::RunEventKind::ItemStarted::id: ag_harness::event::ItemId
 pub ag_harness::event::RunEventKind::ItemStarted::item_kind: ag_harness::event::ItemKind
 #[non_exhaustive] pub ag_harness::event::RunEventKind::ModelRequestCompleted
 pub ag_harness::event::RunEventKind::ModelRequestCompleted::cost: core::option::Option<ag_harness::Cost>
+pub ag_harness::event::RunEventKind::ModelRequestCompleted::delegate_call_id: core::option::Option<alloc::string::String>
 pub ag_harness::event::RunEventKind::ModelRequestCompleted::model: core::option::Option<ag_harness::catalog::ModelId>
 pub ag_harness::event::RunEventKind::ModelRequestCompleted::usage: ag_harness::Usage
 #[non_exhaustive] pub ag_harness::event::RunEventKind::Retrying
@@ -973,6 +977,28 @@ impl serde_core::ser::Serialize for ag_harness::event::CompactionReport
 pub fn ag_harness::event::CompactionReport::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::event::CompactionReport
 pub fn ag_harness::event::CompactionReport::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+#[non_exhaustive] pub struct ag_harness::event::DelegateToolActivity
+pub ag_harness::event::DelegateToolActivity::duration_ms: u64
+pub ag_harness::event::DelegateToolActivity::name: alloc::string::String
+pub ag_harness::event::DelegateToolActivity::status: ag_harness::event::ToolCallStatus
+pub ag_harness::event::DelegateToolActivity::summary: alloc::string::String
+impl core::clone::Clone for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::event::DelegateToolActivity
+impl core::cmp::PartialEq for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::event::DelegateToolActivity
+impl schemars::JsonSchema for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::inline_schema() -> bool
+pub fn ag_harness::event::DelegateToolActivity::json_schema(&mut schemars::generate::SchemaGenerator) -> schemars::schema::Schema
+pub fn ag_harness::event::DelegateToolActivity::schema_id() -> alloc::borrow::Cow<'static, str>
+pub fn ag_harness::event::DelegateToolActivity::schema_name() -> alloc::borrow::Cow<'static, str>
+impl serde_core::ser::Serialize for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::event::DelegateToolActivity
+pub fn ag_harness::event::DelegateToolActivity::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub struct ag_harness::event::EventStream
 impl ag_harness::event::EventStream
 pub fn ag_harness::event::EventStream::run_id(&self) -> &ag_harness::event::RunId
@@ -1239,6 +1265,7 @@ pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::model_call_id
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::retry_wait: core::option::Option<core::time::Duration>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestFailed::turn_id: core::option::Option<ag_harness::lifecycle::LifecycleId>
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted
+pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::delegate_call_id: core::option::Option<alloc::string::String>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::model: core::option::Option<ag_harness::model::ModelMetadata>
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::model_call_id: ag_harness::lifecycle::LifecycleId
 pub ag_harness::lifecycle::LifecycleEventKind::ModelRequestStarted::request_index: u64
@@ -1270,6 +1297,7 @@ pub ag_harness::lifecycle::LifecycleEventKind::ToolFailed::error_type: ag_harnes
 pub ag_harness::lifecycle::LifecycleEventKind::ToolFailed::tool_call_id: ag_harness::lifecycle::LifecycleId
 pub ag_harness::lifecycle::LifecycleEventKind::ToolFailed::turn_id: ag_harness::lifecycle::LifecycleId
 #[non_exhaustive] pub ag_harness::lifecycle::LifecycleEventKind::ToolRequested
+pub ag_harness::lifecycle::LifecycleEventKind::ToolRequested::delegate_call_id: core::option::Option<alloc::string::String>
 pub ag_harness::lifecycle::LifecycleEventKind::ToolRequested::provider_call_id: alloc::string::String
 pub ag_harness::lifecycle::LifecycleEventKind::ToolRequested::tool_call_id: ag_harness::lifecycle::LifecycleId
 pub ag_harness::lifecycle::LifecycleEventKind::ToolRequested::tool_name: alloc::string::String
@@ -3263,6 +3291,29 @@ pub fn ag_harness::transcript::TurnRecord::serialize<__S>(&self, __S) -> core::r
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::transcript::TurnRecord
 pub fn ag_harness::transcript::TurnRecord::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 pub mod ag_harness::turn
+#[non_exhaustive] pub enum ag_harness::turn::DelegateOutcome
+pub ag_harness::turn::DelegateOutcome::Answered
+pub ag_harness::turn::DelegateOutcome::Failed
+pub ag_harness::turn::DelegateOutcome::InvalidArguments
+pub ag_harness::turn::DelegateOutcome::LimitReached
+pub ag_harness::turn::DelegateOutcome::NoAnswer
+impl ag_harness::turn::DelegateOutcome
+pub const fn ag_harness::turn::DelegateOutcome::as_str(self) -> &'static str
+impl core::clone::Clone for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::turn::DelegateOutcome
+impl core::cmp::PartialEq for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ag_harness::turn::DelegateOutcome
+impl core::marker::StructuralPartialEq for ag_harness::turn::DelegateOutcome
+impl serde_core::ser::Serialize for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for ag_harness::turn::DelegateOutcome
+pub fn ag_harness::turn::DelegateOutcome::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub enum ag_harness::turn::HostToolOutcome
 pub ag_harness::turn::HostToolOutcome::Completed
 pub ag_harness::turn::HostToolOutcome::Denied
@@ -3287,6 +3338,7 @@ pub fn ag_harness::turn::HostToolOutcome::deserialize<__D>(__D) -> core::result:
 #[non_exhaustive] pub enum ag_harness::turn::ModelRequestPurpose
 pub ag_harness::turn::ModelRequestPurpose::Compaction
 pub ag_harness::turn::ModelRequestPurpose::ContextSummary
+pub ag_harness::turn::ModelRequestPurpose::Delegated
 pub ag_harness::turn::ModelRequestPurpose::Turn
 impl core::clone::Clone for ag_harness::turn::ModelRequestPurpose
 pub fn ag_harness::turn::ModelRequestPurpose::clone(&self) -> Self
@@ -3343,6 +3395,11 @@ pub ag_harness::turn::ToolActivity::Bash::exit: ag_harness::bash::CommandExit
 #[non_exhaustive] pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial
 pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::BashLikelySandboxDenial::exit: ag_harness::bash::CommandExit
+#[non_exhaustive] pub ag_harness::turn::ToolActivity::Delegate
+pub ag_harness::turn::ToolActivity::Delegate::duration: core::time::Duration
+pub ag_harness::turn::ToolActivity::Delegate::model_requests: u64
+pub ag_harness::turn::ToolActivity::Delegate::outcome: ag_harness::turn::DelegateOutcome
+pub ag_harness::turn::ToolActivity::Delegate::tool_calls: usize
 #[non_exhaustive] pub ag_harness::turn::ToolActivity::Host
 pub ag_harness::turn::ToolActivity::Host::duration: core::time::Duration
 pub ag_harness::turn::ToolActivity::Host::outcome: ag_harness::turn::HostToolOutcome
@@ -3536,6 +3593,7 @@ pub fn ag_harness::turn::ModelRequestActivity::calibrated_weight(&self) -> core:
 pub fn ag_harness::turn::ModelRequestActivity::completion(&self) -> core::option::Option<&ag_router::model::CompletionMetadata>
 pub fn ag_harness::turn::ModelRequestActivity::context(&self) -> ag_harness::turn::ContextActivity
 pub fn ag_harness::turn::ModelRequestActivity::cost(&self) -> core::option::Option<ag_harness::Cost>
+pub fn ag_harness::turn::ModelRequestActivity::delegate_call_id(&self) -> core::option::Option<&str>
 pub fn ag_harness::turn::ModelRequestActivity::duration(&self) -> core::time::Duration
 pub fn ag_harness::turn::ModelRequestActivity::estimated_weight(&self) -> u64
 pub fn ag_harness::turn::ModelRequestActivity::model(&self) -> core::option::Option<&ag_harness::catalog::ModelId>
@@ -3634,6 +3692,7 @@ pub struct ag_harness::turn::TurnOptions
 impl ag_harness::turn::TurnOptions
 pub fn ag_harness::turn::TurnOptions::bash(&self) -> core::option::Option<&ag_harness::bash::BashConfig>
 pub fn ag_harness::turn::TurnOptions::comparison_base(&self) -> core::option::Option<&ag_harness::ComparisonBase>
+pub fn ag_harness::turn::TurnOptions::delegation(&self) -> core::option::Option<ag_harness::Delegation>
 pub fn ag_harness::turn::TurnOptions::from_output(impl core::convert::Into<ag_harness::OutputMode>) -> Self
 pub fn ag_harness::turn::TurnOptions::generation(&self) -> ag_harness::GenerationParams
 pub fn ag_harness::turn::TurnOptions::instructions(&self) -> core::option::Option<&str>
@@ -3642,6 +3701,7 @@ pub fn ag_harness::turn::TurnOptions::schema(&self) -> core::option::Option<&ag_
 pub fn ag_harness::turn::TurnOptions::tools(&self) -> &ag_harness::ToolSet
 pub fn ag_harness::turn::TurnOptions::with_bash(self, ag_harness::bash::BashConfig) -> Self
 pub fn ag_harness::turn::TurnOptions::with_comparison_base(self, ag_harness::ComparisonBase) -> Self
+pub fn ag_harness::turn::TurnOptions::with_delegation(self, ag_harness::Delegation) -> Self
 pub fn ag_harness::turn::TurnOptions::with_generation(self, ag_harness::GenerationParams) -> Self
 pub fn ag_harness::turn::TurnOptions::with_instructions(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::turn::TurnOptions::with_tools(self, ag_harness::ToolSet) -> Self
@@ -3996,6 +4056,9 @@ pub ag_harness::RunEventKind::ApprovalRequested::request: ag_harness::approval::
 pub ag_harness::RunEventKind::Compacted(ag_harness::event::CompactionReport)
 pub ag_harness::RunEventKind::Completed(ag_harness::event::RunSummary)
 pub ag_harness::RunEventKind::ContextReduced(ag_harness::turn::ContextActivity)
+#[non_exhaustive] pub ag_harness::RunEventKind::DelegateToolCall
+pub ag_harness::RunEventKind::DelegateToolCall::activity: ag_harness::event::DelegateToolActivity
+pub ag_harness::RunEventKind::DelegateToolCall::call_id: alloc::string::String
 #[non_exhaustive] pub ag_harness::RunEventKind::ItemCompleted
 pub ag_harness::RunEventKind::ItemCompleted::id: ag_harness::event::ItemId
 pub ag_harness::RunEventKind::ItemCompleted::item: ag_harness::event::Item
@@ -4007,6 +4070,7 @@ pub ag_harness::RunEventKind::ItemStarted::id: ag_harness::event::ItemId
 pub ag_harness::RunEventKind::ItemStarted::item_kind: ag_harness::event::ItemKind
 #[non_exhaustive] pub ag_harness::RunEventKind::ModelRequestCompleted
 pub ag_harness::RunEventKind::ModelRequestCompleted::cost: core::option::Option<ag_harness::Cost>
+pub ag_harness::RunEventKind::ModelRequestCompleted::delegate_call_id: core::option::Option<alloc::string::String>
 pub ag_harness::RunEventKind::ModelRequestCompleted::model: core::option::Option<ag_harness::catalog::ModelId>
 pub ag_harness::RunEventKind::ModelRequestCompleted::usage: ag_harness::Usage
 #[non_exhaustive] pub ag_harness::RunEventKind::Retrying
@@ -4365,6 +4429,24 @@ impl serde_core::ser::Serialize for ag_harness::Cost
 pub fn ag_harness::Cost::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::Cost
 pub fn ag_harness::Cost::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+#[non_exhaustive] pub struct ag_harness::Delegation
+impl ag_harness::Delegation
+pub fn ag_harness::Delegation::max_answer_bytes(&self) -> core::num::nonzero::NonZeroUsize
+pub fn ag_harness::Delegation::max_model_requests(&self) -> core::num::nonzero::NonZeroU32
+pub fn ag_harness::Delegation::new() -> Self
+pub fn ag_harness::Delegation::with_max_answer_bytes(self, core::num::nonzero::NonZeroUsize) -> Self
+pub fn ag_harness::Delegation::with_max_model_requests(self, core::num::nonzero::NonZeroU32) -> Self
+impl core::clone::Clone for ag_harness::Delegation
+pub fn ag_harness::Delegation::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::Delegation
+impl core::cmp::PartialEq for ag_harness::Delegation
+pub fn ag_harness::Delegation::eq(&self, &Self) -> bool
+impl core::default::Default for ag_harness::Delegation
+pub fn ag_harness::Delegation::default() -> Self
+impl core::fmt::Debug for ag_harness::Delegation
+pub fn ag_harness::Delegation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::Delegation
+impl core::marker::StructuralPartialEq for ag_harness::Delegation
 #[non_exhaustive] pub struct ag_harness::EventStream
 impl ag_harness::event::EventStream
 pub fn ag_harness::event::EventStream::run_id(&self) -> &ag_harness::event::RunId
@@ -4679,6 +4761,7 @@ impl ag_harness::RunRequest
 pub fn ag_harness::RunRequest::bash(self, ag_harness::bash::BashConfig) -> Self
 pub fn ag_harness::RunRequest::budget(self, alloc::rcs::arc::Arc<dyn ag_harness::budget::BudgetLedger>) -> Self
 pub fn ag_harness::RunRequest::comparison_base(self, ag_harness::ComparisonBase) -> Self
+pub fn ag_harness::RunRequest::delegation(self, ag_harness::Delegation) -> Self
 pub fn ag_harness::RunRequest::generation(self, ag_harness::GenerationParams) -> Self
 pub fn ag_harness::RunRequest::host_id(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::RunRequest::instructions(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -4781,6 +4864,7 @@ pub struct ag_harness::TurnOptions
 impl ag_harness::turn::TurnOptions
 pub fn ag_harness::turn::TurnOptions::bash(&self) -> core::option::Option<&ag_harness::bash::BashConfig>
 pub fn ag_harness::turn::TurnOptions::comparison_base(&self) -> core::option::Option<&ag_harness::ComparisonBase>
+pub fn ag_harness::turn::TurnOptions::delegation(&self) -> core::option::Option<ag_harness::Delegation>
 pub fn ag_harness::turn::TurnOptions::from_output(impl core::convert::Into<ag_harness::OutputMode>) -> Self
 pub fn ag_harness::turn::TurnOptions::generation(&self) -> ag_harness::GenerationParams
 pub fn ag_harness::turn::TurnOptions::instructions(&self) -> core::option::Option<&str>
@@ -4789,6 +4873,7 @@ pub fn ag_harness::turn::TurnOptions::schema(&self) -> core::option::Option<&ag_
 pub fn ag_harness::turn::TurnOptions::tools(&self) -> &ag_harness::ToolSet
 pub fn ag_harness::turn::TurnOptions::with_bash(self, ag_harness::bash::BashConfig) -> Self
 pub fn ag_harness::turn::TurnOptions::with_comparison_base(self, ag_harness::ComparisonBase) -> Self
+pub fn ag_harness::turn::TurnOptions::with_delegation(self, ag_harness::Delegation) -> Self
 pub fn ag_harness::turn::TurnOptions::with_generation(self, ag_harness::GenerationParams) -> Self
 pub fn ag_harness::turn::TurnOptions::with_instructions(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ag_harness::turn::TurnOptions::with_tools(self, ag_harness::ToolSet) -> Self
