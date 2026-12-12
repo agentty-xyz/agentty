@@ -3000,8 +3000,9 @@ impl SupersessionCause {
             Self::Write => {
                 "This earlier read result was cleared from the context because a later write, \
                  named in superseded_by, changed the file it showed, so its content is not \
-                 current. If you still need the file, read it again, narrowed with offset/limit, \
-                 before using it."
+                 current. That write's result shows the changed lines as they are now in its \
+                 `current`; use them while shown. If you need other lines, or that result was \
+                 cleared too, read the file again, narrowed with offset/limit, before using it."
             }
         }
     }

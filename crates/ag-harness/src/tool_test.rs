@@ -614,7 +614,8 @@ fn write_definition_exposes_native_function_contract() {
             "not match at its `@@` line applies only where it matches exactly one place, so add ",
             "context when lines repeat. A hunk with only `+` lines needs a `-N,0` header to ",
             "insert after line N. To create an empty file, send only `--- /dev/null` and ",
-            "`+++ b/<path>` headers."
+            "`+++ b/<path>` headers. An applied write returns `current`: the changed lines and ",
+            "their context as they are now, so the file need not be read again."
         )
     );
     assert!(validator.is_valid(&json!({
@@ -1575,7 +1576,9 @@ fn built_in_definitions_stay_within_their_size_budgets() {
             ToolDefinition::read_with_comparison_base(Some(&base)),
             1_550,
         ),
-        ("write", ToolDefinition::write(), 650),
+        // Raised for `current`, the written lines that spare a confirming
+        // re-read, which models were observed to make after a write.
+        ("write", ToolDefinition::write(), 760),
         ("bash", ToolDefinition::bash(Enforcement::None), 400),
         (
             "bash in a filesystem sandbox",

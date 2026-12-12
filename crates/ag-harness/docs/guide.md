@@ -677,10 +677,15 @@ recounts hunk line counts from the hunk body, like `git apply --recount`. A hunk
 at its header line when it matches there exactly or ignoring trailing whitespace;
 otherwise it applies only at its single exact match in the file as already changed by
 earlier hunks, or failing that its single match ignoring trailing whitespace. The
-result's `adjusted_hunks` reports each relocated or whitespace-tolerant hunk. Ambiguous
-or unmatched hunks reject the whole patch, and insertion-only hunks still need an exact
-`-N,0` anchor. A `read` `list` or `search` path that matches no repository file returns
-a corrective tool error rather than an empty result.
+result's `adjusted_hunks` reports each relocated or whitespace-tolerant hunk, and its
+`current` shows the written file's lines around each change, with three lines of
+context, as `start_line`/`end_line`/`content` windows numbered like a `read` result,
+beside the file's `total_lines`. A new file shows its head, and a removal the lines
+around it. The windows hold at most 60 lines and 8 KiB together; past that, `omitted`
+names the lines left out and the `offset` to read them from. Ambiguous or unmatched
+hunks reject the whole patch, and insertion-only hunks still need an exact `-N,0`
+anchor. A `read` `list` or `search` path that matches no repository file returns a
+corrective tool error rather than an empty result.
 
 A call is journaled and replayed with the arguments the model sent: the same keys, in
 the same order, with the same values, as compact JSON (`ToolCall::arguments_json`). Only

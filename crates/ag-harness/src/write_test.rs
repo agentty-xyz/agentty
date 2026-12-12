@@ -14,8 +14,8 @@ use serde_json::json;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
-    LineMatch, MAX_FILE_BYTES, WriteError, WriteTool, apply_unified_diff, header_target,
-    parse_unified_diff,
+    LineMatch, MAX_FILE_BYTES, MAX_RESULT_BYTES, MAX_RESULT_LINES, WriteError, WriteTool,
+    apply_unified_diff, header_target, parse_unified_diff,
 };
 use crate::effect::Effects;
 use crate::fault_store_test::{Fault, FaultStore};
@@ -403,6 +403,122 @@ fn numbered_lines(count: usize, replacements: &[(usize, &str)]) -> String {
     text
 }
 
+/// Returns the shown-lines fields of the result of applying `patch` to
+/// `current` at `file.txt`.
+fn written_lines(current: Option<&str>, patch: &str) -> serde_json::Value {
+    let patched = apply_unified_diff("file.txt", current.map(str::as_bytes), patch)
+        .expect("patch should apply");
+
+    serde_json::to_value(&patched.shown).expect("shown lines should encode")
+}
+
+#[test]
+fn shows_written_lines_around_each_change() {
+    // Arrange
+    let current = numbered_lines(40, &[]);
+    let separate = "@@ -5 +5 @@\n-line-5\n+five\n@@ -30 +30 @@\n-line-30\n+thirty\n";
+    let nearby = "@@ -5 +5 @@\n-line-5\n+five\n@@ -9 +9 @@\n-line-9\n+nine\n";
+    let removal = "@@ -20,2 +19,0 @@\n-line-20\n-line-21\n";
+    let at_end = "@@ -39,2 +39,1 @@\n line-39\n-line-40\n";
+
+    // Act
+    let separate = written_lines(Some(&current), separate);
+    let nearby = written_lines(Some(&current), nearby);
+    let removal = written_lines(Some(&current), removal);
+    let at_end = written_lines(Some(&current), at_end);
+
+    // Assert
+    assert_eq!(
+        separate,
+        json!({
+            "total_lines": 40,
+            "current": [
+                { "start_line": 2, "end_line": 8, "content": "line-2\nline-3\nline-4\nfive\nline-6\nline-7\nline-8" },
+                { "start_line": 27, "end_line": 33, "content": "line-27\nline-28\nline-29\nthirty\nline-31\nline-32\nline-33" }
+            ]
+        })
+    );
+    assert_eq!(
+        nearby,
+        json!({
+            "total_lines": 40,
+            "current": [{
+                "start_line": 2,
+                "end_line": 12,
+                "content": "line-2\nline-3\nline-4\nfive\nline-6\nline-7\nline-8\nnine\nline-10\nline-11\nline-12"
+            }]
+        })
+    );
+    assert_eq!(
+        removal,
+        json!({
+            "total_lines": 38,
+            "current": [{
+                "start_line": 17,
+                "end_line": 22,
+                "content": "line-17\nline-18\nline-19\nline-22\nline-23\nline-24"
+            }]
+        })
+    );
+    assert_eq!(
+        at_end,
+        json!({
+            "total_lines": 39,
+            "current": [{ "start_line": 37, "end_line": 39, "content": "line-37\nline-38\nline-39" }]
+        })
+    );
+}
+
+#[test]
+fn bounds_the_written_lines_it_shows() {
+    // Arrange
+    let mut create = "--- /dev/null\n+++ b/file.txt\n@@ -0,0 +1,100 @@\n".to_string();
+    for number in 1..=100 {
+        writeln!(create, "+line-{number}").expect("string write should succeed");
+    }
+    let long_line = "x".repeat(MAX_RESULT_BYTES);
+    let long = format!("@@ -2 +2 @@\n-line-2\n+{long_line}\n");
+    let current = numbered_lines(200, &[]);
+    let mut rewrite = format!("@@ -1,{MAX_RESULT_LINES} +1,{MAX_RESULT_LINES} @@\n");
+    for number in 1..=MAX_RESULT_LINES {
+        writeln!(rewrite, "-line-{number}\n+new-{number}").expect("string write should succeed");
+    }
+    rewrite.push_str("@@ -150 +150 @@\n-line-150\n+changed\n");
+
+    // Act
+    let create = written_lines(None, &create);
+    let long = written_lines(Some(&numbered_lines(3, &[])), &long);
+    let rewrite = written_lines(Some(&current), &rewrite);
+    let emptied = written_lines(Some("only\n"), "@@ -1 +0,0 @@\n-only\n");
+
+    // Assert
+    assert_eq!(create["total_lines"], 100);
+    assert_eq!(create["current"][0]["start_line"], 1);
+    assert_eq!(create["current"][0]["end_line"], MAX_RESULT_LINES);
+    assert_eq!(
+        create["omitted"],
+        "The result is cut to fit: lines 61-100 around the changes are not shown; read them with \
+         offset=61 if you need them."
+    );
+    assert_eq!(
+        long,
+        json!({
+            "total_lines": 3,
+            "omitted": "The result is cut to fit: lines 2-3 around the changes are not shown; \
+                        read them with offset=2 if you need them.",
+            "current": [{ "start_line": 1, "end_line": 1, "content": "line-1" }]
+        })
+    );
+    assert_eq!(rewrite["current"].as_array().map(Vec::len), Some(1));
+    assert_eq!(rewrite["current"][0]["end_line"], MAX_RESULT_LINES);
+    assert_eq!(
+        rewrite["omitted"],
+        "The result is cut to fit: lines 61-153 around the changes are not shown; read them with \
+         offset=61 if you need them."
+    );
+    assert_eq!(emptied, json!({ "total_lines": 0 }));
+}
+
 #[test]
 fn recounts_hunk_line_counts_from_the_body() {
     // Arrange
@@ -720,7 +836,13 @@ async fn write_tool_applies_patch_through_file_system_boundary() {
             &output.to_tool_result().expect("result should encode")
         )
         .expect("result should be JSON"),
-        json!({ "bytes_written": 4, "path": "file.txt", "status": "applied" })
+        json!({
+            "bytes_written": 4,
+            "current": [{ "content": "new", "end_line": 1, "start_line": 1 }],
+            "path": "file.txt",
+            "status": "applied",
+            "total_lines": 1
+        })
     );
 }
 
@@ -866,8 +988,10 @@ async fn write_tool_reports_relocated_hunks_in_its_result() {
                 { "applied_line": 2, "header_line": 7, "hunk": 1, "match": "exact" }
             ],
             "bytes_written": 10,
+            "current": [{ "content": "first\nnew", "end_line": 2, "start_line": 1 }],
             "path": "file.txt",
-            "status": "applied"
+            "status": "applied",
+            "total_lines": 2
         })
     );
 }

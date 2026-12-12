@@ -356,16 +356,19 @@ errors.
   validation, and a search that matches nothing returns a hint on what to search for.
 - `write` — applies one bounded git-style unified diff atomically. Hunks may be
   relocated only to a unique match; ambiguous or unmatched hunks reject the patch, and
-  the result reports every adjusted hunk. A hunk that matches nowhere returns the file's
-  current lines where it most nearly matches, so the model can retry without reading the
-  file again. The tool also accepts patch forms models trained on other harnesses send:
-  a diff without file headers or with blank context lines, a diff inside Codex's
-  `*** Begin Patch` envelope, and Codex's `apply_patch` format for one added or updated
-  file. Codex hunks carry no line numbers: one after an `@@` line applies at the first
-  match after it, as in Codex, and any other must match exactly one place after the
-  previous hunk. A missing `path` is taken from the patch headers. The activity counts
-  the applied hunks' added and removed lines, in every patch form. `bash` likewise
-  accepts and ignores a `timeout` or `timeout_ms` argument; the host sets the deadline.
+  the result reports every adjusted hunk. An applied write also returns the written
+  lines around each change, numbered like a `read` result and bounded in lines and
+  bytes, so the model need not read the file again to check it. A hunk that matches
+  nowhere returns the file's current lines where it most nearly matches, so the model
+  can retry without reading the file again. The tool also accepts patch forms models
+  trained on other harnesses send: a diff without file headers or with blank context
+  lines, a diff inside Codex's `*** Begin Patch` envelope, and Codex's `apply_patch`
+  format for one added or updated file. Codex hunks carry no line numbers: one after an
+  `@@` line applies at the first match after it, as in Codex, and any other must match
+  exactly one place after the previous hunk. A missing `path` is taken from the patch
+  headers. The activity counts the applied hunks' added and removed lines, in every
+  patch form. `bash` likewise accepts and ignores a `timeout` or `timeout_ms` argument;
+  the host sets the deadline.
 - Comparisons (`diff`, `show(base)`) additionally require a host-pinned `ComparisonBase`
   commit; no base is ever chosen implicitly.
 - `bash` — requires an explicit per-turn `BashConfig` naming an executor: the native
