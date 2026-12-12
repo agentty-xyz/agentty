@@ -170,7 +170,7 @@ impl Approval {
             Decision::Allow => Ok(Approved::Run(request.arguments)),
             Decision::AllowUnsandboxed => Ok(Approved::RunUnsandboxed(request.arguments)),
             Decision::AllowWith(arguments) => {
-                OutputSchema::new(definition.parameters().clone())
+                OutputSchema::new(definition.validation_parameters().clone())
                     .map_err(|error| error.to_string())
                     .and_then(|schema| {
                         schema

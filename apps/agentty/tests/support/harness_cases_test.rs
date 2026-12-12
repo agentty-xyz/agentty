@@ -1406,7 +1406,7 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
     // request has room for the turn but not for the reasoning note.
     let first = format!(
         "Remember the code word amber. {} Reply with the single word `noted`.",
-        "filler words here. ".repeat(120)
+        "filler words here. ".repeat(136)
     );
 
     // Act

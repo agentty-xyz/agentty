@@ -412,8 +412,8 @@ fn read_definition_exposes_native_function_contract() {
 fn read_definition_rejects_invalid_arguments() {
     // Arrange
     let definition = ToolDefinition::read();
-    let validator =
-        Validator::new(definition.parameters()).expect("read argument schema should compile");
+    let validator = Validator::new(definition.validation_parameters())
+        .expect("read argument schema should compile");
     let offset_above_maximum = serde_json::from_str(
         r#"{"action":"file","path":"Cargo.toml","offset":18446744073709551616}"#,
     )
@@ -546,8 +546,8 @@ fn read_arguments_reject_schema_invalid_input() {
         json!({ "action": "unknown" }),
     ];
     let definition = ToolDefinition::read();
-    let validator =
-        Validator::new(definition.parameters()).expect("read argument schema should compile");
+    let validator = Validator::new(definition.validation_parameters())
+        .expect("read argument schema should compile");
 
     // Act
     let errors = values
@@ -661,14 +661,19 @@ fn bash_offers_an_outside_sandbox_reason_only_where_requests_are_honoured() {
     let unenforced = ToolDefinition::bash_for(&unenforced);
 
     // Assert
+    let description = "Why the command must run outside the sandbox, shown to the user. Omit it \
+                       for commands that work inside the sandbox.";
     assert_eq!(
         granted.parameters()["properties"]["outside_sandbox_reason"],
+        json!({ "type": "string", "description": description })
+    );
+    assert_eq!(
+        granted.validation_parameters()["properties"]["outside_sandbox_reason"],
         json!({
             "type": "string",
             "minLength": 1,
             "maxLength": 1000,
-            "description": "Why the command must run outside the sandbox, shown to the user. \
-                            Omit it for commands that work inside the sandbox."
+            "description": description
         })
     );
     assert_eq!(granted.parameters()["required"], json!(["command"]));
@@ -715,8 +720,8 @@ impl BashExecutor for IsolatingExecutor {
 fn write_definition_and_arguments_reject_invalid_input() {
     // Arrange
     let definition = ToolDefinition::write();
-    let validator =
-        Validator::new(definition.parameters()).expect("write argument schema should compile");
+    let validator = Validator::new(definition.validation_parameters())
+        .expect("write argument schema should compile");
     let values = [
         json!({}),
         json!({ "path": "src/lib.rs" }),
@@ -1165,6 +1170,164 @@ fn malformed_arguments_keep_the_decoding_failure() {
 }
 
 #[test]
+fn arguments_the_advertised_schema_allows_are_still_rejected_by_the_full_rules() {
+    // Arrange
+    let calls = [
+        ("write", r#"{"path":"../lib.rs","patch":"+a"}"#),
+        ("write", r#"{"path":"nested/.GIT/index","patch":"+a"}"#),
+        ("write", r#"{"path":"src/lib.rs","patch":""}"#),
+        ("read", r#"{"action":"file","path":"a.rs","offset":0}"#),
+        (
+            "read",
+            r#"{"action":"file","path":"a.rs","limit":18446744073709551616}"#,
+        ),
+        ("read", r#"{"action":"search","query":"a\u0000b"}"#),
+        ("bash", r#"{"command":""}"#),
+    ];
+
+    // Act
+    let reasons = calls.map(|(name, arguments)| {
+        let call = ToolCall::from_json("call-id".to_string(), name, arguments, None)
+            .expect("kept as malformed");
+
+        call.malformed_arguments()
+            .map(|malformed| malformed.reason().to_string())
+    });
+
+    // Assert
+    assert_eq!(
+        reasons,
+        [
+            Some(
+                "path must not contain empty, current-directory, or parent-directory components"
+                    .to_string()
+            ),
+            Some("path must not access Git administrative state".to_string()),
+            Some("patch must not be empty at line 1 column 32".to_string()),
+            Some(
+                "number must be an integer from 1 through u64::MAX at line 1 column 42".to_string()
+            ),
+            Some(
+                "number must be an integer from 1 through u64::MAX at line 1 column 60".to_string()
+            ),
+            Some("query must not contain NUL at line 1 column 38".to_string()),
+            Some("invalid Bash arguments".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn built_in_definitions_advertise_no_validation_keywords() {
+    // Arrange
+    let base = ComparisonBase::fixture("repo");
+    let sandboxed = BashConfig::for_executor(
+        Arc::new(IsolatingExecutor),
+        "/bin/bash".into(),
+        "revision".into(),
+        Duration::from_secs(1),
+        1024,
+    )
+    .expect("configuration")
+    .with_unsandboxed_requests();
+    let definitions = [
+        ToolDefinition::read_with_comparison_base(None),
+        ToolDefinition::read_with_comparison_base(Some(&base)),
+        ToolDefinition::write(),
+        ToolDefinition::bash(Enforcement::None),
+        ToolDefinition::bash_for(&sandboxed),
+    ];
+
+    // Act
+    let advertised = definitions
+        .iter()
+        .map(|definition| definition.parameters().to_string())
+        .collect::<Vec<_>>();
+
+    // Assert
+    for (definition, advertised) in definitions.iter().zip(&advertised) {
+        for keyword in super::VALIDATION_KEYWORDS {
+            assert!(
+                !advertised.contains(&format!("\"{keyword}\":")),
+                "{} advertises `{keyword}`",
+                definition.name()
+            );
+        }
+        // The full schema, which repairs and validates arguments, keeps them.
+        assert!(
+            definition
+                .validation_parameters()
+                .to_string()
+                .contains("\"minLength\":")
+        );
+        assert_eq!(
+            definition.parameters(),
+            &super::advertised_schema(definition.validation_parameters())
+        );
+    }
+}
+
+#[test]
+fn advertised_schemas_keep_everything_but_validation_keywords() {
+    // Arrange
+    let schema = json!({
+        "type": "object",
+        "description": "Arguments.",
+        "properties": {
+            "pattern": {"type": "string", "pattern": "^a$", "description": "A glob."},
+            "tags": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["a", "b"], "maxLength": 1},
+                "maxItems": 3
+            },
+            "anything": true
+        },
+        "required": ["pattern"],
+        "additionalProperties": false,
+        "not": {"required": ["tags"]}
+    });
+
+    // Act
+    let advertised = super::advertised_schema(&schema);
+
+    // Assert
+    assert_eq!(
+        advertised,
+        json!({
+            "type": "object",
+            "description": "Arguments.",
+            "properties": {
+                "pattern": {"type": "string", "description": "A glob."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["a", "b"]},
+                    "maxItems": 3
+                },
+                "anything": true
+            },
+            "required": ["pattern"],
+            "additionalProperties": false
+        })
+    );
+}
+
+#[test]
+fn host_definitions_are_advertised_and_validated_as_given() {
+    // Arrange
+    let parameters = json!({
+        "type": "object",
+        "properties": {"url": {"type": "string", "minLength": 1, "pattern": "^https://"}}
+    });
+
+    // Act
+    let definition =
+        ToolDefinition::new("fetch", "Fetch a URL.", parameters.clone()).expect("definition");
+
+    // Assert
+    assert_eq!(definition.parameters(), &parameters);
+    assert_eq!(definition.validation_parameters(), &parameters);
+}
+
+#[test]
 fn keeps_bounded_assistant_text_and_drops_blank_text() {
     // Arrange
     let call =
@@ -1369,29 +1532,29 @@ fn built_in_definitions_stay_within_their_size_budgets() {
         (
             "read",
             ToolDefinition::read_with_comparison_base(None),
-            1_700,
+            1_400,
         ),
         (
             "read with a comparison base",
             ToolDefinition::read_with_comparison_base(Some(&base)),
-            1_850,
+            1_550,
         ),
-        ("write", ToolDefinition::write(), 1_000),
-        ("bash", ToolDefinition::bash(Enforcement::None), 450),
+        ("write", ToolDefinition::write(), 650),
+        ("bash", ToolDefinition::bash(Enforcement::None), 400),
         (
             "bash in a filesystem sandbox",
             ToolDefinition::bash(Enforcement::FileSystem),
-            800,
+            750,
         ),
         (
             "bash in a full sandbox",
             ToolDefinition::bash(Enforcement::FileSystemAndNetwork),
-            780,
+            750,
         ),
         (
             "bash with a temporary directory and sandbox-exit requests",
             ToolDefinition::bash_for(&sandboxed),
-            1_300,
+            1_200,
         ),
     ];
 
