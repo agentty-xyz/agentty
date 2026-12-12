@@ -10,7 +10,9 @@
 //! proposal the project could not apply, the idea is `failed`. A
 //! proposal is never applied: the owner's accept does that. It logs an idea's
 //! identifier, an outcome, and counts, never an idea's text, a proposal, or a
-//! failure's reason.
+//! failure's reason. An outcome the store refused, because a recovery ended the
+//! run, is neither counted nor logged as planned: the run logs that it lost the
+//! idea.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -206,11 +208,12 @@ impl Worker {
                 Err(failure) => break failure,
             }
         };
-        self.store
+        let stored = self
+            .store
             .fail_idea(&access, &id, run_ms, &failure.reason, self.clock.now_ms())
             .await?;
-        round.failed += 1;
-        tracing::info!(idea = id.as_str(), outcome = "failed", "idea planned");
+        round.failed += u64::from(stored);
+        report(&id, "failed", stored);
 
         Ok(())
     }
@@ -244,10 +247,11 @@ impl Worker {
                     .propose_idea(access, id, run_ms, proposal, now_ms)
                     .await?;
                 round.proposed += u64::from(stored);
-                tracing::info!(idea = id.as_str(), outcome = "proposed", "idea planned");
+                report(id, "proposed", stored);
             }
             Err(refusal) => {
-                self.store
+                let stored = self
+                    .store
                     .fail_idea(
                         access,
                         id,
@@ -256,12 +260,23 @@ impl Worker {
                         now_ms,
                     )
                     .await?;
-                round.invalid += 1;
-                tracing::info!(idea = id.as_str(), outcome = "invalid", "idea planned");
+                round.invalid += u64::from(stored);
+                report(id, "invalid", stored);
             }
         }
 
         Ok(())
+    }
+}
+
+/// Logs the `outcome` of the idea `id` when the store kept it. A store
+/// refuses it when a recovery ended the run, so the run logs that it lost the
+/// idea instead.
+fn report(id: &IdeaId, outcome: &'static str, stored: bool) {
+    if stored {
+        tracing::info!(idea = id.as_str(), outcome, "idea planned");
+    } else {
+        tracing::warn!(idea = id.as_str(), outcome, "planner run lost its idea");
     }
 }
 
