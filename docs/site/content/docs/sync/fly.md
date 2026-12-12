@@ -1,7 +1,7 @@
 +++
 title = "Deploy Sync to Fly.io"
 description = "Build the ag-sync self-host image on Fly.io, keep its record in SQLite on a volume or in Managed Postgres, check the health probe, create the first token, and connect an agent."
-weight = 9
+weight = 1
 +++
 
 <a id="sync-fly"></a> This guide deploys the `ag-sync` self-host image to
@@ -25,6 +25,9 @@ You need:
 git clone https://github.com/agentty-xyz/agentty.git
 cd agentty
 ```
+
+The notes on cost and on a volume's ownership follow Fly.io's documentation, which
+changes: check its current documentation before you rely on them.
 
 Run every command below in that checkout. The one file you create, `fly.toml`, holds no
 secret, but belongs to your deployment: do not commit it to the repository.

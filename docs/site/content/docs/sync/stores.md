@@ -1,7 +1,7 @@
 +++
 title = "Stores"
 description = "Where Sync keeps its record: SQLite for one machine, Postgres for a shared database, or memory for a trial run, and what each one needs."
-weight = 6
+weight = 7
 +++
 
 <a id="sync-stores"></a> Sync keeps everything in one store behind one interface: the

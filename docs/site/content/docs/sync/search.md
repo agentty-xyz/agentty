@@ -1,7 +1,7 @@
 +++
 title = "Search and Embeddings"
 description = "How Sync finds tasks by words and by meaning, how its duplicate guard refuses a task that repeats open work, and which embedding models it can use."
-weight = 4
+weight = 5
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs"]

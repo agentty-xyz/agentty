@@ -1,7 +1,7 @@
 +++
 title = "Ideas and the Planner"
 description = "How a member's free-form idea becomes a proposed milestone and tasks that the project owner accepts or rejects, and how to run and limit the planner model."
-weight = 5
+weight = 6
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/planner/worker.rs"]

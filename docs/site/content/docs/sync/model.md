@@ -1,7 +1,7 @@
 +++
 title = "Projects, Milestones, and Tasks"
 description = "The model Sync keeps: projects, members, repositories, milestones, tasks, checkpoints, claims, and the event log, with the rules that apply to each."
-weight = 1
+weight = 2
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/token.rs"]
