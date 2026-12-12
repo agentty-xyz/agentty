@@ -1,10 +1,110 @@
 //! Chat Completions chunk stream accumulation tests.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use serde_json::json;
 
-use crate::chat_completion::ChunkStream;
-use crate::http::{SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::chat_completion::{ChatCompletionBackend, ChunkStream};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
+
+#[tokio::test]
+async fn a_stream_of_only_empty_deltas_fails_once_its_progress_timeout_passes() {
+    // Arrange
+    let progress_timeout = Duration::from_millis(300);
+    let spec = ProviderSpec::new("custom", WireProtocol::ChatCompletions, "http://localhost");
+    let http = HttpTransport::streaming(progress_timeout * 20, progress_timeout)
+        .expect("HTTP client builds");
+    let backend = ChatCompletionBackend::new(
+        &spec,
+        "model".to_string(),
+        reqwest::header::HeaderMap::new(),
+        Arc::new(http),
+        None,
+        None,
+    );
+    let empty = json!({"id": "c1", "choices": [{"index": 0, "finish_reason": null,
+        "delta": {"role": "assistant", "content": ""}}]});
+    // Empty deltas arrive well within the progress timeout, for twice its
+    // length.
+    let frames = vec![format!("data: {empty}\n\n"); 12];
+    let (mut response, server) = stream_events(&backend.http, frames, progress_timeout / 6).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut ChunkStream::new(false),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a stream of only empty deltas must fail");
+    assert!(is_stalled(&error), "expected a stall, got {error}");
+}
+
+#[test]
+fn every_chunk_but_one_of_only_empty_or_role_only_choices_makes_progress() {
+    // Arrange
+    let cases = [
+        (json!({"id": "c1"}), false),
+        (json!({"choices": [], "usage": null}), false),
+        (json!({"choices": null}), false),
+        (json!({"choices": [null]}), false),
+        (
+            json!({"choices": [{"index": 0, "delta": null, "logprobs": null}]}),
+            false,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": null}}]}),
+            false,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"content": "a"}}]}),
+            true,
+        ),
+        (
+            json!({"choices": [{"index": 0, "finish_reason": "stop"}]}),
+            true,
+        ),
+        (json!({"choices": [], "usage": {"prompt_tokens": 1}}), true),
+        (json!({"error": {"message": "overloaded"}}), true),
+        // Reasoning under a field or in a shape this reader does not know
+        // still makes progress.
+        (
+            json!({"choices": [{"index": 0, "delta": {"reasoning_details": [{"text": "a"}]}}]}),
+            true,
+        ),
+        (
+            json!({"choices": [{"index": 0, "delta": {"reasoning": {"text": "a"}}}]}),
+            true,
+        ),
+        (json!({"choices": [{"index": 0, "delta": "a"}]}), true),
+        (
+            json!({"choices": [{"index": 0, "seq": 1, "flag": true}]}),
+            true,
+        ),
+        (json!({"choices": [7]}), true),
+        (json!({"choices": "a"}), true),
+    ];
+
+    for (chunk, progresses) in cases {
+        let mut chunks = ChunkStream::new(false);
+
+        // Act
+        // A chunk of a shape the reader cannot decode still counts.
+        let _ = chunks.push(format!("data: {chunk}\n\n").as_bytes());
+
+        // Assert
+        assert_eq!(chunks.progress > 0, progresses, "{chunk}");
+    }
+}
 
 #[test]
 fn reads_a_trailing_chunk_and_keeps_only_the_first_choice() {

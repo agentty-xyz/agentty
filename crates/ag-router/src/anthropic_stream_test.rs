@@ -1,11 +1,109 @@
 //! Messages event stream accumulation and cache breakpoint tests; the
 //! conformance suite compares whole streamed responses with unstreamed ones.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use super::{MessagePayload, MessageStream, mark_cache_breakpoints};
-use crate::http::{SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use super::{AnthropicBackend, MessagePayload, MessageStream, mark_cache_breakpoints};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
+
+#[tokio::test]
+async fn a_stream_of_only_pings_and_empty_deltas_fails_once_its_progress_timeout_passes() {
+    // Arrange
+    let progress_timeout = Duration::from_millis(300);
+    let spec = ProviderSpec::new(
+        "custom",
+        WireProtocol::AnthropicMessages,
+        "http://localhost",
+    );
+    let http = HttpTransport::streaming(progress_timeout * 20, progress_timeout)
+        .expect("HTTP client builds");
+    let backend = AnthropicBackend::new(
+        &spec,
+        "claude".to_string(),
+        reqwest::header::HeaderMap::new(),
+        Arc::new(http),
+        None,
+        None,
+    );
+    let message = json!({"type": "message_start", "message": {"id": "msg_1"}});
+    let keepalives = [
+        event(&json!({"type": "ping"})),
+        thought(0, ""),
+        delta(0, &json!({"type": "signature_delta"})),
+    ];
+    // Keepalives arrive well within the progress timeout, for twice its
+    // length, while a thinking block runs.
+    let frames = [event(&message), start(0, &json!({"type": "thinking"}))]
+        .into_iter()
+        .chain(keepalives.iter().cycle().take(12).cloned())
+        .collect();
+    let (mut response, server) = stream_events(&backend.http, frames, progress_timeout / 6).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut MessageStream::new(false, false),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a stream of only keepalives must fail");
+    assert!(is_stalled(&error), "expected a stall, got {error}");
+}
+
+#[test]
+fn every_event_but_a_ping_or_an_empty_delta_makes_progress() {
+    // Arrange
+    let text = json!({"type": "text"});
+    let cases = [
+        (event(&json!({"type": "ping"})), false),
+        (delta(0, &json!({"type": "text_delta", "text": ""})), false),
+        (delta(0, &json!({"type": "input_json_delta"})), false),
+        (delta(0, &json!({"type": "text_delta", "text": "a"})), true),
+        (
+            event(&json!({"type": "content_block_stop", "index": 0})),
+            true,
+        ),
+        // Events and deltas this reader does not know still make progress,
+        // as does a delta of a block that never started.
+        (event(&json!({"type": "future_event"})), true),
+        (
+            delta(0, &json!({"type": "citations_delta", "citation": {}})),
+            true,
+        ),
+        (
+            event(&json!({"type": "content_block_delta", "index": 0})),
+            true,
+        ),
+        (thought(7, "hidden"), true),
+    ];
+
+    for (event, progresses) in cases {
+        let mut stream = MessageStream::new(false, false);
+        stream
+            .push(start(0, &text).as_bytes())
+            .expect("the block should start");
+        let before = stream.progress;
+
+        // Act
+        stream
+            .push(event.as_bytes())
+            .expect("the event should read");
+
+        // Assert
+        assert_eq!(stream.progress > before, progresses, "{event}");
+    }
+}
 
 /// Returns the server-sent event carrying `event`.
 fn event(event: &Value) -> String {

@@ -16,7 +16,7 @@ use thiserror::Error;
 
 use crate::exchange::{Exchange, ExchangeRecorder};
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
-use crate::stream::StreamClosed;
+use crate::stream::{ProgressWatch, StreamClosed};
 use crate::{model, rate_limit, schema as schema_contract};
 
 pub(crate) const ERROR_BODY_LIMIT_BYTES: usize = 4 * 1024;
@@ -194,7 +194,22 @@ pub(crate) struct HttpTransport {
     clock: RetryClock,
     /// Recorder each exchange is written to, when recording is on.
     recorder: Option<Arc<ExchangeRecorder>>,
-    request_timeout: Duration,
+    bound: RequestBound,
+}
+
+/// How an [`HttpTransport`] bounds the time one request may take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RequestBound {
+    /// The whole request, body included, of an unstreamed response.
+    Whole(Duration),
+    /// Only silence and the absence of progress, for a streamed response:
+    /// see [`HttpTransport::streaming`].
+    Progress {
+        /// Longest silence on the connection.
+        idle: Duration,
+        /// Longest time without model progress.
+        progress: Duration,
+    },
 }
 
 impl HttpTransport {
@@ -205,30 +220,38 @@ impl HttpTransport {
             client: self.client.clone(),
             clock: self.clock,
             recorder: Some(recorder),
-            request_timeout: self.request_timeout,
+            bound: self.bound,
         }
     }
 
-    /// Creates a transport for streamed responses: the whole request may run
-    /// for `request_timeout`, but the stream fails once it stays silent for
-    /// `idle_timeout`.
+    /// Creates a transport for streamed responses, which no wall-clock time
+    /// bounds: a response that keeps making progress is read to its end,
+    /// however long it runs. A request fails when no response arrives within
+    /// `idle_timeout` of sending, or when the body stays silent for
+    /// `idle_timeout` between chunks; a stream reader watching it through
+    /// [`Self::progress_watch`] also fails it once `progress_timeout` passes
+    /// without model progress, so keepalives alone do not hold a stalled
+    /// stream open forever.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
     pub(crate) fn streaming(
         idle_timeout: Duration,
-        request_timeout: Duration,
+        progress_timeout: Duration,
     ) -> Result<Self, HttpClientError> {
-        Self::with_builder(
-            reqwest::Client::builder().read_timeout(idle_timeout),
-            request_timeout,
+        Self::build(
+            reqwest::Client::builder(),
+            RequestBound::Progress {
+                idle: idle_timeout,
+                progress: progress_timeout,
+            },
         )
     }
 
-    /// Creates a transport whose requests each time out after
-    /// `request_timeout`, waiting out retries on the system clock, and
-    /// whose client `builder` builds, with the redirect policy of
-    /// [`Self::client`].
+    /// Creates a transport for unstreamed responses, whose requests each
+    /// time out after `request_timeout`, body included, waiting out retries
+    /// on the system clock, and whose client `builder` builds, with the
+    /// redirect policy of [`Self::client`].
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
@@ -236,14 +259,73 @@ impl HttpTransport {
         builder: reqwest::ClientBuilder,
         request_timeout: Duration,
     ) -> Result<Self, HttpClientError> {
+        Self::build(builder, RequestBound::Whole(request_timeout))
+    }
+
+    /// Creates a transport whose requests `bound` bounds and whose client
+    /// `builder` builds, reading each response under the idle timeout of a
+    /// streaming bound.
+    fn build(
+        mut builder: reqwest::ClientBuilder,
+        bound: RequestBound,
+    ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
+        if let RequestBound::Progress { idle, .. } = bound {
+            builder = builder.read_timeout(idle);
+        }
 
         Ok(Self {
             client: Self::client(builder)?,
             clock: RetryClock::system(),
             recorder: None,
-            request_timeout,
+            bound,
         })
+    }
+
+    /// Returns the watch a stream reader reads its chunks through, which
+    /// fails the stream once it makes no progress for the progress timeout
+    /// of a streaming transport; under a whole-request bound it never fires.
+    pub(crate) fn progress_watch(&self) -> ProgressWatch {
+        let progress_timeout = match self.bound {
+            RequestBound::Progress { progress, .. } => Some(progress),
+            RequestBound::Whole(_) => None,
+        };
+
+        ProgressWatch::new(progress_timeout)
+    }
+
+    /// Reads the bounded body of a successful `response` that did not
+    /// stream, such as the one JSON body of a server that ignored `stream`,
+    /// and decodes it. Through a streaming transport, whose idle timeout a
+    /// server trickling bytes keeps from firing, the whole read must finish
+    /// within the progress timeout, the time a stream may go without
+    /// progress; a whole-request bound already covers it otherwise.
+    ///
+    /// # Errors
+    /// Returns a transport, size, decoding, or timeout failure.
+    pub(crate) async fn decode_body<Response: DeserializeOwned>(
+        &self,
+        response: &mut ProviderResponse,
+    ) -> Result<Response, TransportError> {
+        let RequestBound::Progress { progress, .. } = self.bound else {
+            return decode_success_body(response).await;
+        };
+
+        tokio::time::timeout(progress, decode_success_body(response))
+            .await
+            .unwrap_or_else(|_| Err(TransportError::transport(BodyTimedOut(progress))))
+    }
+
+    /// Returns the time an error body read through a streaming transport
+    /// may take in total: its idle timeout, shorter than the progress
+    /// timeout, since an error body is small and bounded to
+    /// [`ERROR_BODY_LIMIT_BYTES`]. A whole-request bound already covers the
+    /// read otherwise.
+    fn error_body_bound(&self) -> Option<Duration> {
+        match self.bound {
+            RequestBound::Progress { idle, .. } => Some(idle),
+            RequestBound::Whole(_) => None,
+        }
     }
 
     /// Builds a client that follows no redirect, so authentication and
@@ -266,8 +348,8 @@ impl HttpTransport {
     /// `retries` counts the call's retries so far, so a stream sent again
     /// after [`Self::retry_stream`] keeps spending one budget, and keeps
     /// when the latest attempt was sent, which
-    /// [`Self::mark_output`] measures from. A timed-out
-    /// request is reported without a retry, since a reasoning model that ran
+    /// [`Self::mark_output`] measures from. A request that timed out, whole
+    /// or idle, is reported without a retry, since a reasoning model that ran
     /// out the bound would likely run it out again. Dropping the returned
     /// future, as cancellation does, stops a pending wait.
     ///
@@ -290,11 +372,14 @@ impl HttpTransport {
                     request.payload(),
                 )
             });
-            let response = self
+            let mut builder = self
                 .client
                 .post(request.endpoint())
-                .headers(request.headers().clone())
-                .timeout(self.request_timeout)
+                .headers(request.headers().clone());
+            if let RequestBound::Whole(request_timeout) = self.bound {
+                builder = builder.timeout(request_timeout);
+            }
+            let response = builder
                 .json(request.payload())
                 .send()
                 .await
@@ -318,7 +403,7 @@ impl HttpTransport {
                 let status = response.status();
                 let now = (self.clock.now)();
                 let headers = std::mem::take(response.response.headers_mut());
-                let body = error_body_summary(&mut response).await;
+                let body = error_body_summary(&mut response, self.error_body_bound()).await;
                 drop(response);
                 let retry_after = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                     rate_limit::reset(&headers, &body, now)
@@ -720,14 +805,26 @@ fn is_dropped_stream(source: &(dyn Error + Send + Sync + 'static)) -> bool {
         .is_some_and(|error| !error.is_timeout())
 }
 
-async fn error_body_summary(response: &mut ProviderResponse) -> String {
+/// Reads the bounded error body of `response` into one line, giving up on
+/// the rest once `bound`, when given, passes, so a server trickling bytes
+/// cannot hold the request open.
+async fn error_body_summary(response: &mut ProviderResponse, bound: Option<Duration>) -> String {
     let mut body = Vec::new();
     let mut is_truncated = false;
+    let mut deadline = bound.map(|bound| (bound, Box::pin(tokio::time::sleep(bound))));
     let read_error = loop {
-        let chunk = match response.chunk().await {
+        let next = match &mut deadline {
+            Some((bound, deadline)) => tokio::select! {
+                biased;
+                next = response.chunk() => next,
+                () = deadline => break Some(BodyTimedOut(*bound).to_string()),
+            },
+            None => response.chunk().await,
+        };
+        let chunk = match next {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break None,
-            Err(error) => break Some(error.without_url()),
+            Err(error) => break Some(error.without_url().to_string()),
         };
 
         let remaining = ERROR_BODY_LIMIT_BYTES.saturating_sub(body.len());
@@ -758,6 +855,12 @@ async fn error_body_summary(response: &mut ProviderResponse) -> String {
 
     summary
 }
+
+/// A whole body read through a streaming transport, which no whole-request
+/// timeout bounds, did not finish in time.
+#[derive(Debug, Error)]
+#[error("the response body did not finish within {0:?}")]
+pub(crate) struct BodyTimedOut(pub(crate) Duration);
 
 /// Reads the bounded body of a successful `response` and decodes it.
 ///
@@ -1096,4 +1199,4 @@ mod delivery_tests;
 
 #[cfg(test)]
 #[path = "http_support_test.rs"]
-mod test_support;
+pub(crate) mod test_support;

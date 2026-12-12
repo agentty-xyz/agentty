@@ -708,8 +708,10 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
                 (finished.map(Ok), streamed)
             } else {
-                let response =
-                    http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
+                let response = self
+                    .http
+                    .decode_body::<ChatCompletionResponse>(&mut response)
+                    .await?;
                 let finished =
                     response.into_completion(reported_cost, &self.policy.overflow_markers);
 
@@ -740,16 +742,17 @@ impl<'spec> ChatCompletionBackend<'spec> {
         retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
         let mut grace = None;
+        let mut watch = self.http.progress_watch();
         loop {
             let next = match &mut grace {
                 Some(grace) => tokio::select! {
                     biased;
-                    next = response.chunk() => next,
+                    next = watch.chunk(response) => next,
                     () = grace => return Ok(()),
                 },
-                None => response.chunk().await,
+                None => watch.chunk(response).await,
             };
-            let Some(chunk) = next.map_err(TransportError::reqwest)? else {
+            let Some(chunk) = next? else {
                 break;
             };
             let done = chunks.push(&chunk)?;
@@ -761,6 +764,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 return Ok(());
             }
             self.report(chunks).await;
+            watch.observe(chunks.progress);
             if chunks.failed() && grace.is_none() {
                 grace = Some(Box::pin(self.http.stream_failure_grace()));
             }
@@ -903,6 +907,50 @@ fn reasoning_enabled(reasoning_effort: model::ReasoningEffort) -> bool {
     reasoning_effort != model::ReasoningEffort::Low
 }
 
+/// Returns whether the stream chunk `chunk` only keeps its stream open: it
+/// reports no usage or failure, and each of its choices, if any, carries an
+/// empty delta, or one with only a role, and nothing else but its index.
+/// Any other field, such as reasoning under a name this reader does not
+/// know, makes the chunk progress.
+fn is_keepalive_chunk(chunk: &Value) -> bool {
+    let choices_keep_alive = match chunk.get("choices") {
+        Some(Value::Array(choices)) => choices.iter().all(|choice| {
+            let Value::Object(fields) = choice else {
+                return is_blank(choice);
+            };
+            fields.iter().all(|(name, value)| match name.as_str() {
+                "index" => true,
+                "delta" => match value {
+                    Value::Object(delta) => delta
+                        .iter()
+                        .all(|(name, value)| name == "role" || is_blank(value)),
+                    other => is_blank(other),
+                },
+                _ => is_blank(value),
+            })
+        }),
+        Some(other) => is_blank(other),
+        None => true,
+    };
+
+    choices_keep_alive
+        && ["error", "usage"]
+            .iter()
+            .all(|name| chunk.get(name).is_none_or(is_blank))
+}
+
+/// Returns whether `value` carries nothing: `null`, or an empty string,
+/// array, or object.
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 /// Returns the reasoning one delta or message reports: its
 /// `reasoning_content`, or without text there the `reasoning` some gateways
 /// send instead, so a response carrying the same text in both fields is read
@@ -1013,6 +1061,9 @@ struct ChunkStream {
     observed: bool,
     /// Characters of content, reasoning, and call arguments read so far.
     output_chars: u64,
+    /// Chunks read so far that made progress: every chunk but a keepalive,
+    /// as [`is_keepalive_chunk`] decides.
+    progress: u64,
     /// Whether a call to [`OUTPUT_TOOL_NAME`] is the answer, so its
     /// arguments are answer text.
     output_tool: bool,
@@ -1221,7 +1272,11 @@ impl EventReader for ChunkStream {
         if data == "[DONE]" {
             return Ok(true);
         }
-        let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
+        let value = serde_json::from_str::<Value>(data).map_err(TransportError::InvalidResponse)?;
+        if !is_keepalive_chunk(&value) {
+            self.progress += 1;
+        }
+        let chunk = serde_json::from_value::<ChatCompletionChunk>(value)
             .map_err(TransportError::InvalidResponse)?;
         if let Some(error) = chunk.error.and_then(ChunkError::reported) {
             self.failure.get_or_insert(error);

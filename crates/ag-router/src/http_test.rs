@@ -9,11 +9,11 @@ use std::time::Duration;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
 
-use super::test_support::PostJson as _;
+use super::test_support::{PostJson as _, serve_chunked, serve_chunked_status};
 use super::{
-    ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RetryClock, SUCCESS_BODY_LIMIT_BYTES,
-    TransportError, append_success_chunk, has_context_overflow_marker, is_quota_exceeded,
-    stream_failure_status,
+    BodyTimedOut, ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RequestBound, RetryClock,
+    RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError, append_success_chunk,
+    has_context_overflow_marker, is_quota_exceeded, stream_failure_status,
 };
 use crate::model;
 use crate::retry::RetryPolicy;
@@ -517,14 +517,185 @@ fn a_client_that_cannot_be_built_is_an_error_naming_why_instead_of_a_panic() {
     assert!(message.contains("TLS"), "{message}");
 }
 
-#[test]
-fn streaming_transport_keeps_the_whole_request_bound() {
-    // Arrange / Act
-    let transport = HttpTransport::streaming(Duration::from_secs(7), Duration::from_secs(70))
-        .expect("HTTP client builds");
+/// Pause between the chunks of a body that keeps streaming.
+const STREAM_CHUNK_GAP: Duration = Duration::from_millis(100);
+/// Chunks of a body that keeps streaming: ten gaps run for about a second.
+const STREAM_CHUNKS: usize = 10;
+
+/// Serves one chunked JSON array of `chunks` zeros to the first request on
+/// a local listener, each of its chunks after `gap`.
+fn serve_streamed_body(
+    chunks: usize,
+    gap: Duration,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let elements = (0..chunks).map(|index| if index == 0 { "0" } else { ",0" });
+    let frames = std::iter::once("[")
+        .chain(elements)
+        .chain(["]"])
+        .map(str::to_string)
+        .collect();
+
+    serve_chunked("application/json", frames, gap)
+}
+
+/// Returns whether `error` is a timed-out read or request.
+fn is_timeout(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::Transport(source)
+            if source
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout)
+    )
+}
+
+#[tokio::test]
+async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time() {
+    // Arrange
+    let idle_timeout = STREAM_CHUNK_GAP * 4;
+    let streaming =
+        HttpTransport::streaming(idle_timeout, idle_timeout).expect("HTTP client builds");
+    let bounded = HttpTransport::with_builder(
+        reqwest::Client::builder().read_timeout(idle_timeout),
+        idle_timeout,
+    )
+    .expect("HTTP client builds");
+    let (streamed_address, streamed_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
+    let (bounded_address, bounded_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
+
+    let (streamed_request, bounded_request) = (request(streamed_address), request(bounded_address));
+
+    // Act
+    let (streamed, cut_off) = tokio::join!(
+        streaming.post_json::<Vec<u8>>(&streamed_request),
+        bounded.post_json::<Vec<u8>>(&bounded_request),
+    );
+    streamed_server.await.expect("stream server should finish");
+    bounded_server.await.expect("bounded server should finish");
 
     // Assert
-    assert_eq!(transport.request_timeout, Duration::from_secs(70));
+    assert_eq!(
+        streaming.bound,
+        RequestBound::Progress {
+            idle: idle_timeout,
+            progress: idle_timeout
+        }
+    );
+    assert_eq!(
+        streamed.expect("a body that keeps streaming must be read to its end"),
+        vec![0; STREAM_CHUNKS]
+    );
+    let error = cut_off.expect_err("a whole-request bound cuts the same body off");
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
+}
+
+#[tokio::test]
+async fn a_streamed_response_silent_past_its_idle_timeout_fails_as_timed_out() {
+    // Arrange
+    // Silence alone fails it, long before the progress timeout.
+    let streaming = HttpTransport::streaming(STREAM_CHUNK_GAP, Duration::from_mins(30))
+        .expect("HTTP client builds");
+    let (address, server) = serve_streamed_body(1, STREAM_CHUNK_GAP * 5);
+
+    // Act
+    let result = streaming.post_json::<Vec<u8>>(&request(address)).await;
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a silent stream must fail");
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
+}
+
+/// Window the whole-body tests bound a trickled body with.
+const BODY_WINDOW: Duration = Duration::from_millis(300);
+
+/// Returns `frames` bytes of whitespace, the way a gateway keeps a slow
+/// body's connection busy, followed by `tail`.
+fn trickle(frames: usize, tail: &str) -> Vec<String> {
+    std::iter::repeat_n(" ".to_string(), frames)
+        .chain([tail.to_string()])
+        .collect()
+}
+
+#[tokio::test]
+async fn a_whole_body_read_through_a_streaming_transport_ends_at_its_progress_timeout() {
+    // Arrange
+    let streaming =
+        HttpTransport::streaming(BODY_WINDOW * 20, BODY_WINDOW).expect("HTTP client builds");
+    let bounded = transport(REQUEST_TIMEOUT);
+    // Whitespace arrives well within the idle timeout, for twice the window.
+    let (trickled, trickled_server) =
+        serve_chunked("application/json", trickle(12, "[0]"), BODY_WINDOW / 6);
+    let (quick, quick_server) =
+        serve_chunked("application/json", trickle(0, "[1]"), Duration::ZERO);
+    let (whole, whole_server) =
+        serve_chunked("application/json", trickle(0, "[2]"), Duration::ZERO);
+    let mut retries = RetryCount::default();
+
+    // Act
+    // The trickled body is read right after it starts, so no other request
+    // eats into its window.
+    let mut trickled = streaming
+        .send(&request(trickled), &mut retries)
+        .await
+        .map_err(|error| error.to_string())
+        .expect("the trickled body should start");
+    let cut_off = streaming.decode_body::<Vec<u8>>(&mut trickled).await;
+    let mut quick = streaming
+        .send(&request(quick), &mut retries)
+        .await
+        .map_err(|error| error.to_string())
+        .expect("the quick body should start");
+    let mut whole = bounded
+        .send(&request(whole), &mut retries)
+        .await
+        .map_err(|error| error.to_string())
+        .expect("the bounded body should start");
+    let read = streaming.decode_body::<Vec<u8>>(&mut quick).await;
+    let bounded_read = bounded.decode_body::<Vec<u8>>(&mut whole).await;
+    drop((trickled, quick, whole));
+    for server in [trickled_server, quick_server, whole_server] {
+        server.await.expect("body server should finish");
+    }
+
+    // Assert
+    let error = cut_off.expect_err("a trickled body must not be read forever");
+    assert!(
+        matches!(&error, TransportError::Transport(source) if source.is::<BodyTimedOut>()),
+        "expected a body timeout, got {error}"
+    );
+    assert_eq!(read.expect("a quick body should decode"), vec![1]);
+    assert_eq!(bounded_read.expect("a bounded body should decode"), vec![2]);
+}
+
+#[tokio::test]
+async fn an_error_body_read_through_a_streaming_transport_ends_at_its_idle_timeout() {
+    // Arrange
+    let streaming =
+        HttpTransport::streaming(BODY_WINDOW, Duration::from_mins(30)).expect("HTTP client builds");
+    // Bytes arrive well within the idle timeout, for twice its length.
+    let frames = vec!["x ".to_string(); 12];
+    let (address, server) =
+        serve_chunked_status("400 Bad Request", "text/plain", frames, BODY_WINDOW / 6);
+
+    // Act
+    let result = streaming
+        .send(&request(address), &mut RetryCount::default())
+        .await;
+    server.await.expect("error server should finish");
+
+    // Assert
+    let error = result.err().expect("an error status must fail");
+    assert!(
+        matches!(
+            &error,
+            TransportError::Http { body, status, .. }
+                if *status == reqwest::StatusCode::BAD_REQUEST
+                    && body.starts_with("x x")
+                    && body.ends_with("[error body read failed: the response body did not finish within 300ms]")
+        ),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -621,16 +792,7 @@ async fn timed_out_request_is_reported_without_a_retry() {
     let connections = server.await.expect("timeout server should finish");
 
     // Assert
-    assert!(
-        matches!(
-            &error,
-            TransportError::Transport(source)
-                if source
-                    .downcast_ref::<reqwest::Error>()
-                    .is_some_and(reqwest::Error::is_timeout)
-        ),
-        "expected a timeout, got {error}"
-    );
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
     assert!(!error_chain(&error).contains("query-secret"));
     assert_eq!(connections, 1, "a timeout must not be retried");
 }

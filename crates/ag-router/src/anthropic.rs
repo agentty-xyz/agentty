@@ -51,7 +51,7 @@ use serde_json::{Value, json};
 use crate::call_id::{CallIdRule, SentCallIds};
 use crate::chat_completion::TURN_INSTRUCTIONS_HEADING;
 use crate::http::{
-    self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
     TransportError, deserialize_optional,
 };
 use crate::model::{GeneratedResponse, ModelErrorType};
@@ -366,7 +366,7 @@ impl<'spec> AnthropicBackend<'spec> {
         loop {
             let mut response = self.http.send(request, retries).await?;
             if !stream::is_event_stream(&response) {
-                return http::decode_success_body(&mut response).await;
+                return self.http.decode_body(&mut response).await;
             }
             let mut events = MessageStream::new(self.deltas.is_some(), output_tool);
             let read = self.read(&mut response, &mut events, retries).await;
@@ -391,7 +391,8 @@ impl<'spec> AnthropicBackend<'spec> {
         events: &mut MessageStream,
         retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
-        while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
+        let mut watch = self.http.progress_watch();
+        while let Some(chunk) = watch.chunk(response).await? {
             // A chunk that fails the stream may start its output first.
             let done = events.push(&chunk);
             self.http.mark_output(retries, !events.blocks.is_empty());
@@ -400,6 +401,7 @@ impl<'spec> AnthropicBackend<'spec> {
             if done {
                 return Ok(());
             }
+            watch.observe(events.progress);
         }
         events.close()?;
         self.http.mark_output(retries, !events.blocks.is_empty());
@@ -957,6 +959,9 @@ struct MessageStream {
     output_chars: u64,
     /// Read a call to [`OUTPUT_TOOL_NAME`] as the answer.
     output_tool: bool,
+    /// Events read so far that made progress: every event but a `ping` or
+    /// a `content_block_delta` whose fragment is empty.
+    progress: u64,
     /// Watches the answer text, or the input of a call read as the answer,
     /// for a degenerate loop.
     repetition: RepetitionGuard,
@@ -1101,10 +1106,19 @@ impl EventReader for MessageStream {
     }
 
     /// Reads one event, returning whether it is `message_stop`. Unknown
-    /// events, such as `ping`, are skipped.
+    /// events, such as `ping`, are skipped; every event but a `ping` or an
+    /// empty delta makes progress, so does an event this reader skips.
     fn dispatch(&mut self, data: &str) -> Result<bool, TransportError> {
         let event =
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
+        let keepalive = match event.kind.as_str() {
+            "ping" => true,
+            "content_block_delta" => event.delta.as_ref().is_some_and(EventDelta::is_empty),
+            _ => false,
+        };
+        if !keepalive {
+            self.progress += 1;
+        }
         match event.kind.as_str() {
             "message_start" => {
                 let message = event.message.unwrap_or_default();
@@ -1255,6 +1269,22 @@ struct EventDelta {
     text: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     thinking: Option<String>,
+}
+
+impl EventDelta {
+    /// Returns whether this is a delta of a known kind whose fragment is
+    /// empty or missing; a delta of an unknown kind is never empty.
+    fn is_empty(&self) -> bool {
+        let fragment = match self.kind.as_str() {
+            "input_json_delta" => &self.partial_json,
+            "signature_delta" => &self.signature,
+            "text_delta" => &self.text,
+            "thinking_delta" => &self.thinking,
+            _ => return false,
+        };
+
+        fragment.as_deref().is_none_or(str::is_empty)
+    }
 }
 
 /// The failure an `error` event reports.

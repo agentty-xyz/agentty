@@ -7,7 +7,8 @@ use reqwest::header::HeaderMap;
 use serde_json::json;
 
 use super::{EventStream, ResponsesBackend, replayed_reasoning};
-use crate::http::{HttpTransport, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
 use crate::model::{ModelMessage, ModelRequest};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::reasoning::{ReasoningView, reasoning_view};
@@ -313,4 +314,133 @@ fn reasoning_view_reads_summaries_of_exactly_the_replayed_items() {
     assert_eq!(reasoning_view(&mixed), ReasoningView::Text(&mixed));
     assert_eq!(reasoning_view("[]"), ReasoningView::Text("[]"));
     assert_eq!(reasoning_view("plain"), ReasoningView::Text("plain"));
+}
+
+/// Progress timeout of the streams the progress tests read.
+const PROGRESS_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Returns a backend reading streams through a transport that fails one
+/// after [`PROGRESS_TIMEOUT`] without progress, and only after far longer
+/// silence.
+fn streaming_backend(spec: &ProviderSpec) -> ResponsesBackend<'_> {
+    let http = HttpTransport::streaming(PROGRESS_TIMEOUT * 20, PROGRESS_TIMEOUT)
+        .expect("HTTP client builds");
+
+    ResponsesBackend::new(
+        spec,
+        "gpt-6-luna".to_string(),
+        HeaderMap::new(),
+        Arc::new(http),
+        None,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn a_stream_of_only_keepalives_fails_once_its_progress_timeout_passes() {
+    let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
+    let keepalives = [
+        ": ping\n\n".to_string(),
+        format!("data: {}\n\n", json!({"type": "keepalive"})),
+        format!("data: {}\n\n", json!({"type": "ping"})),
+        format!(
+            "data: {}\n\n",
+            json!({"type": "response.output_text.delta", "delta": ""})
+        ),
+    ];
+    for keepalive in keepalives {
+        // Arrange
+        let backend = streaming_backend(&spec);
+        // Keepalives arrive well within the timeout, for twice its length.
+        let frames = vec![keepalive.clone(); 12];
+        let (mut response, server) =
+            stream_events(&backend.http, frames, PROGRESS_TIMEOUT / 6).await;
+
+        // Act
+        let result = backend
+            .read(
+                &mut response,
+                &mut EventStream::default(),
+                &mut RetryCount::default(),
+            )
+            .await;
+        drop(response);
+        server.await.expect("stream server should finish");
+
+        // Assert
+        let error = result.err().expect("a stream of only keepalives must fail");
+        assert!(
+            is_stalled(&error),
+            "{keepalive:?}: expected a stall, got {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stream_whose_deltas_keep_coming_within_its_progress_timeout_is_read_to_its_end() {
+    // Arrange
+    let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
+    let backend = streaming_backend(&spec);
+    let delta = json!({"type": "response.output_text.delta", "delta": "a"});
+    let completed = json!({"type": "response.completed", "response": {"status": "completed"}});
+    // Deltas arrive within the progress timeout, for twice its length.
+    let frames = std::iter::repeat_n(format!("data: {delta}\n\n"), 6)
+        .chain([format!("data: {completed}\n\n")])
+        .collect();
+    let (mut response, server) = stream_events(&backend.http, frames, PROGRESS_TIMEOUT / 3).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut EventStream::default(),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    assert!(result.is_ok(), "a stream making progress must complete");
+}
+
+#[test]
+fn every_event_but_a_keepalive_or_an_empty_decoded_delta_makes_progress() {
+    // Arrange
+    let cases = [
+        (json!({"type": "ping"}), false),
+        (json!({"type": "keepalive"}), false),
+        (
+            json!({"type": "response.output_text.delta", "delta": ""}),
+            false,
+        ),
+        (
+            json!({"type": "response.function_call_arguments.delta"}),
+            false,
+        ),
+        (
+            json!({"type": "response.output_text.delta", "delta": "a"}),
+            true,
+        ),
+        (json!({"type": "response.in_progress"}), true),
+        // A delta this reader does not decode makes progress whatever its
+        // payload, even one it reads as no text.
+        (
+            json!({"type": "response.audio.delta", "delta": {"bytes": "AAAA"}}),
+            true,
+        ),
+        (json!({"type": "response.future.delta"}), true),
+    ];
+
+    for (event, progresses) in cases {
+        let mut events = EventStream::default();
+
+        // Act
+        events
+            .push(format!("data: {event}\n\n").as_bytes())
+            .expect("the event should read");
+
+        // Assert
+        assert_eq!(events.progress > 0, progresses, "{event}");
+    }
 }
