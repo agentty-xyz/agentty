@@ -35,26 +35,27 @@ const NEARBY_LINES: u64 = 5;
 const CUT_MARK: &str = "…";
 
 /// Hint of an unverified answer.
-const UNVERIFIED_HINT: &str = "The harness could not confirm this answer against the worktree. A \
-                               location with `\"verified\": false` does not match its file, and \
-                               an answer without locations cites nothing. Check the cited places \
-                               yourself before relying on them.";
+const UNVERIFIED_HINT: &str =
+    without_final_newline(include_str!("template/delegate_unverified_hint.txt"));
 
 /// Hint of an answer that found nothing.
-const NOT_FOUND_HINT: &str = "The helper reports that it found nothing, and nothing in the \
-                              worktree was confirmed. Treat any claim in the summary as unchecked.";
+const NOT_FOUND_HINT: &str =
+    without_final_newline(include_str!("template/delegate_not_found_hint.txt"));
 
 /// Mismatch of an answer that says it found something and cites nothing.
-const UNCITED: &str = "The answer has `found` set to true and cites no location.";
+const UNCITED: &str = without_final_newline(include_str!("template/delegate_uncited_mismatch.txt"));
 
 /// Why a location with too short a quote does not verify.
-const QUOTE_TOO_SHORT: &str = "the quote is too short; quote at least 8 non-whitespace characters";
+const QUOTE_TOO_SHORT: &str =
+    without_final_newline(include_str!("template/delegate_quote_too_short_reason.txt"));
 
 /// Why a location whose quote is on none of the lines read does not verify.
-const TEXT_NOT_FOUND: &str = "the quoted text is not at or near that line";
+const TEXT_NOT_FOUND: &str =
+    without_final_newline(include_str!("template/delegate_text_not_found_reason.txt"));
 
 /// Why a location with a path the `read` tool rejects does not verify.
-const INVALID_PATH: &str = "the path is not a file path inside the repository";
+const INVALID_PATH: &str =
+    without_final_newline(include_str!("template/delegate_invalid_path_reason.txt"));
 
 /// The answer of a delegated child, as its output schema
 /// ([`crate::schema_contract::delegate_answer_schema`]) shapes it.
