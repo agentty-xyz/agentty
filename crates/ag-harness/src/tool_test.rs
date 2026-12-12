@@ -211,6 +211,40 @@ fn tool_call_from_json_bounds_arguments_and_reasoning() {
 }
 
 #[test]
+fn reasoning_details_are_kept_whole_or_rejected_when_oversized() {
+    // Arrange
+    let call = || {
+        ToolCall::from_json("call-id".to_string(), "read", r#"{"path":"a.txt"}"#, None)
+            .expect("valid call")
+    };
+    let details = |value: Value| {
+        ag_router::ReasoningDetails::new("openrouter", "google/gemini-3-flash", "0a1b2c", value)
+    };
+    // The text is under the content limit, but the array as JSON is not.
+    let text = "x".repeat(ag_router::RESPONSE_CONTENT_LIMIT_BYTES - 1);
+    let bounded = details(json!([{"type": "reasoning.encrypted", "data": "enc"}]));
+
+    // Act
+    let oversized = call().with_reasoning_details(Some(details(json!([text]))));
+    let kept = call().with_reasoning_details(Some(bounded.clone()));
+    let empty = call().with_reasoning_details(Some(details(json!([]))));
+
+    // Assert
+    assert!(matches!(
+        oversized,
+        Err(model::ModelError::ResponseContentTooLarge)
+    ));
+    assert_eq!(
+        kept.expect("bounded reasoning state").reasoning_details(),
+        Some(&bounded)
+    );
+    assert_eq!(
+        empty.expect("empty reasoning state").reasoning_details(),
+        None
+    );
+}
+
+#[test]
 fn tool_call_from_json_retains_correctable_read_action_errors() {
     // Arrange
     let arguments = r#"{"action":"search"}"#;
