@@ -22,7 +22,7 @@ use ag_git::GitClient;
 use crate::app::session::SessionError;
 use crate::domain::agent::AgentKind;
 use crate::domain::transcript_notice::TranscriptNotice;
-use crate::infra::db::AppRepositories;
+use crate::infra::db::{AppRepositories, DbError};
 
 /// The session and repository whose base branch a turn must leave in place.
 pub(super) struct BaseBranchScope<'a> {
@@ -44,22 +44,30 @@ impl BaseBranchScope<'_> {
     /// themselves, and when the base cannot be read or shares no history
     /// with the session: the turn then runs without diffs.
     pub(super) async fn fork_point(&self, agent: AgentKind) -> Option<BaseCommit> {
-        if agent != AgentKind::Harness {
-            return None;
-        }
-        let reference = self
-            .db
-            .sessions()
-            .get_session_base_branch(self.session_id)
-            .await
-            .ok()
-            .flatten()?;
+        let reference = self.harness_base_branch(agent).await.ok().flatten()?;
 
         self.git_client
             .merge_base(self.folder.to_path_buf(), "HEAD".to_string(), reference)
             .await
             .ok()
             .map(BaseCommit::new)
+    }
+
+    /// Reads the session's recorded base branch for a turn by `agent`:
+    /// `None` for agents other than Harness, which Agentty does not guard,
+    /// and for a session without a recorded base.
+    ///
+    /// # Errors
+    /// Returns an error when the session's base cannot be read.
+    async fn harness_base_branch(&self, agent: AgentKind) -> Result<Option<String>, DbError> {
+        if agent != AgentKind::Harness {
+            return Ok(None);
+        }
+
+        self.db
+            .sessions()
+            .get_session_base_branch(self.session_id)
+            .await
     }
 }
 
@@ -83,15 +91,7 @@ impl BaseBranchSnapshot {
         scope: &BaseBranchScope<'_>,
         agent: AgentKind,
     ) -> Result<Option<Self>, SessionError> {
-        if agent != AgentKind::Harness {
-            return Ok(None);
-        }
-        let reference = scope
-            .db
-            .sessions()
-            .get_session_base_branch(scope.session_id)
-            .await?;
-        let Some(reference) = reference else {
+        let Some(reference) = scope.harness_base_branch(agent).await? else {
             return Ok(None);
         };
         let commit = scope

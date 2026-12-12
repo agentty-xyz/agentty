@@ -419,6 +419,10 @@ pub trait GitClient: Send + Sync {
     /// `second`, each a branch, tag, or commit-ish, such as the commit a
     /// session branch forked from its base.
     ///
+    /// The default body runs Git, so implementors added before this method
+    /// keep compiling and resolve the fork point the way [`RealGitClient`]
+    /// does.
+    ///
     /// # Errors
     /// Returns an error when either reference does not resolve or the two
     /// share no history.
@@ -427,7 +431,9 @@ pub trait GitClient: Send + Sync {
         repo_path: PathBuf,
         first: String,
         second: String,
-    ) -> GitFuture<Result<String, GitError>>;
+    ) -> GitFuture<Result<String, GitError>> {
+        Box::pin(async move { merge_base(repo_path, first, second).await })
+    }
 
     /// Returns the full `HEAD` commit message for `repo_path`, or `None` when
     /// no commits exist.
@@ -1255,15 +1261,6 @@ impl GitClient for RealGitClient {
         reference: String,
     ) -> GitFuture<Result<String, GitError>> {
         Box::pin(async move { ref_hash(repo_path, reference).await })
-    }
-
-    fn merge_base(
-        &self,
-        repo_path: PathBuf,
-        first: String,
-        second: String,
-    ) -> GitFuture<Result<String, GitError>> {
-        Box::pin(async move { merge_base(repo_path, first, second).await })
     }
 
     fn head_commit_message(
