@@ -10,10 +10,12 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use ag_contracts::{TranscriptItem, TranscriptToolCall, TranscriptTurn, TranscriptTurnStatus};
+use ag_contracts::{
+    TranscriptItem, TranscriptToolCall, TranscriptTurn, TranscriptTurnStatus, TranscriptUsage,
+};
 use serde_json::Value;
 
-use crate::domain::session_usage::NOT_RECORDED_TEXT;
+use crate::domain::session_usage::{LOWER_BOUND_MARK, NOT_RECORDED_TEXT, UNREPORTED_TEXT};
 
 /// Argument fields that name what a tool call acted on, most specific
 /// first.
@@ -144,8 +146,81 @@ pub struct TurnStats {
     pub duration: Duration,
     /// How the turn ended.
     pub status: TranscriptTurnStatus,
-    /// Input and output tokens, when known.
-    pub tokens: Option<u64>,
+    /// Input and output tokens, or `None` when the turn recorded no usage.
+    pub tokens: Option<TokenTotal>,
+}
+
+/// Input and output tokens of one or more turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TokenTotal {
+    /// Tokens the requests reported, a lower bound when some request
+    /// reported none.
+    Known {
+        /// Tokens reported.
+        count: u64,
+        /// Whether some request reported no input or output count.
+        is_lower_bound: bool,
+    },
+    /// No request reported its input or output count.
+    Unreported,
+}
+
+impl TokenTotal {
+    /// Returns the input and output tokens of turn usage `usage`.
+    fn of(usage: TranscriptUsage) -> Self {
+        if usage.is_unreported() {
+            return Self::Unreported;
+        }
+
+        Self::Known {
+            count: usage.input.saturating_add(usage.output),
+            is_lower_bound: usage.unreported_requests > 0,
+        }
+    }
+
+    /// Adds `other`: the sum stays unknown only while both are unknown, and
+    /// is a lower bound once either side is one or unknown.
+    #[must_use]
+    fn add(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unreported, Self::Unreported) => Self::Unreported,
+            (Self::Known { count, .. }, Self::Unreported)
+            | (Self::Unreported, Self::Known { count, .. }) => Self::Known {
+                count,
+                is_lower_bound: true,
+            },
+            (
+                Self::Known {
+                    count,
+                    is_lower_bound,
+                },
+                Self::Known {
+                    count: other_count,
+                    is_lower_bound: other_is_lower_bound,
+                },
+            ) => Self::Known {
+                count: count.saturating_add(other_count),
+                is_lower_bound: is_lower_bound || other_is_lower_bound,
+            },
+        }
+    }
+
+    /// Returns how a view writes this total, with `format_count` spelling a
+    /// known count: `?` when unknown and `≥` before a lower bound, as the
+    /// usage panel writes them.
+    pub fn label(self, format_count: fn(u64) -> String) -> String {
+        match self {
+            Self::Known {
+                count,
+                is_lower_bound: false,
+            } => format_count(count),
+            Self::Known {
+                count,
+                is_lower_bound: true,
+            } => format!("{LOWER_BOUND_MARK}{}", format_count(count)),
+            Self::Unreported => UNREPORTED_TEXT.to_string(),
+        }
+    }
 }
 
 /// Everything an inspector shows for one node.
@@ -304,18 +379,26 @@ impl Trajectory {
                 .duration_since(record.started_at)
                 .unwrap_or_default(),
             status: record.status,
-            tokens: record.usage.map(|usage| usage.input + usage.output),
+            tokens: record.usage.map(TokenTotal::of),
         }
     }
 
-    /// Returns the tool calls and known tokens of every turn.
-    pub fn totals(&self) -> (usize, u64) {
-        self.turns.iter().fold((0, 0), |(calls, tokens), record| {
-            (
-                calls + tool_call_count(record),
-                tokens + record.usage.map_or(0, |usage| usage.input + usage.output),
-            )
-        })
+    /// Returns the tool calls and tokens of every turn. A turn that recorded
+    /// no usage counts as unreported, so the total is unknown when no turn
+    /// recorded any and a lower bound when some did not.
+    pub fn totals(&self) -> (usize, TokenTotal) {
+        let calls = self.turns.iter().map(tool_call_count).sum();
+        let tokens = self
+            .turns
+            .iter()
+            .map(|record| record.usage.map_or(TokenTotal::Unreported, TokenTotal::of))
+            .reduce(TokenTotal::add)
+            .unwrap_or(TokenTotal::Known {
+                count: 0,
+                is_lower_bound: false,
+            });
+
+        (calls, tokens)
     }
 
     /// Returns everything an inspector shows for `node`.
@@ -501,18 +584,7 @@ impl Trajectory {
             ("Items", record.items.len().to_string()),
         ];
         if let Some(usage) = record.usage {
-            facts.extend([
-                ("Input tokens", usage.input.to_string()),
-                ("Cached tokens", usage.cache_read.to_string()),
-                ("Output tokens", usage.output.to_string()),
-                (
-                    "Reasoning tokens",
-                    usage.reasoning.map_or_else(
-                        || NOT_RECORDED_TEXT.to_string(),
-                        |tokens| tokens.to_string(),
-                    ),
-                ),
-            ]);
+            facts.extend(usage_facts(usage));
         }
         if let Some(failure) = &record.failure {
             facts.push(("Failure", failure.clone()));
@@ -578,6 +650,41 @@ fn tool_call_count(record: &TranscriptTurn) -> usize {
         .iter()
         .filter(|item| matches!(item, TranscriptItem::ToolCall(_)))
         .count()
+}
+
+/// Returns the token facts of turn usage `usage`, spelled as the usage
+/// panel spells the same record: every count `?` when no request reported
+/// tokens; input and output `≥` lower bounds, and cached and reasoning
+/// counts `—`, when some request did not; otherwise the counts, with `—`
+/// for an unreported reasoning count.
+fn usage_facts(usage: TranscriptUsage) -> [(&'static str, String); 4] {
+    let [input, cached, output, reasoning] = if usage.is_unreported() {
+        std::array::from_fn(|_| UNREPORTED_TEXT.to_string())
+    } else if usage.unreported_requests > 0 {
+        [
+            format!("{LOWER_BOUND_MARK}{}", usage.input),
+            NOT_RECORDED_TEXT.to_string(),
+            format!("{LOWER_BOUND_MARK}{}", usage.output),
+            NOT_RECORDED_TEXT.to_string(),
+        ]
+    } else {
+        [
+            usage.input.to_string(),
+            usage.cache_read.to_string(),
+            usage.output.to_string(),
+            usage.reasoning.map_or_else(
+                || NOT_RECORDED_TEXT.to_string(),
+                |tokens| tokens.to_string(),
+            ),
+        ]
+    };
+
+    [
+        ("Input tokens", input),
+        ("Cached tokens", cached),
+        ("Output tokens", output),
+        ("Reasoning tokens", reasoning),
+    ]
 }
 
 /// Splits an input block into the instruction envelope Agentty's protocol

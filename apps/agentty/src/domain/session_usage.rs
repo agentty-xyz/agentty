@@ -14,6 +14,14 @@ use crate::domain::session::SessionId;
 /// same on both, never as zero.
 pub const NOT_RECORDED_TEXT: &str = "—";
 
+/// Spelling of a token count no request reported, shared by the usage
+/// panel and the trajectory inspector.
+pub const UNREPORTED_TEXT: &str = "?";
+
+/// Prefix of a figure that is a lower bound, shared by the usage panel and
+/// the trajectory inspector.
+pub const LOWER_BOUND_MARK: &str = "≥";
+
 /// Usage of one model under one purpose, accumulated over invocations the
 /// way the store accumulates its rows.
 #[derive(Clone, Debug, Eq, PartialEq)]

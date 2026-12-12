@@ -20,12 +20,10 @@ use ratatui::style::Color;
 
 use crate::domain::session::SessionId;
 use crate::domain::session_usage::{
-    ContextNow, LiveUsageKey, LiveUsageRun, NOT_RECORDED_TEXT, SessionUsage, UsageRecord,
+    ContextNow, LOWER_BOUND_MARK, LiveUsageKey, LiveUsageRun, NOT_RECORDED_TEXT, SessionUsage,
+    UNREPORTED_TEXT, UsageRecord,
 };
 use crate::ui::style::palette;
-
-/// Prefix of a figure that is a lower bound.
-const LOWER_BOUND_MARK: &str = "≥";
 
 /// Prefix of a charge that is an upper bound.
 const UPPER_BOUND_MARK: &str = "≤";
@@ -41,9 +39,6 @@ const CLAUDE_LOGIN: &str = "Claude subscription";
 
 /// Title label of a `ChatGPT` plan login.
 const CHATGPT_LOGIN: &str = "ChatGPT subscription";
-
-/// Panel spelling of a figure no request reported.
-const UNREPORTED_TEXT: &str = "?";
 
 /// Panel spelling of a cost without a price.
 const UNPRICED_TEXT: &str = "unknown";

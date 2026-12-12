@@ -125,6 +125,37 @@ fn reasoning_count_is_unknown_only_when_a_request_did_not_report_it() {
 }
 
 #[test]
+fn turn_usage_keeps_its_requests_without_token_counts() {
+    // Arrange
+    let record = record(&json!({
+        "cost": null,
+        "error": null,
+        "finished_at": 0,
+        "input": [],
+        "instructions": null,
+        "items": [],
+        "started_at": 0,
+        "status": "completed",
+        "turn": 0,
+        "usage": {
+            "input": 30,
+            "output": 0,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 2,
+            "reasoning_unreported_requests": 2
+        }
+    }));
+
+    // Act
+    let usage = turn(record).usage.expect("turn usage");
+
+    // Assert
+    assert_eq!((usage.input, usage.unreported_requests), (30, 2));
+}
+
+#[test]
 fn stopped_turns_keep_their_status_failure_with_its_limit_and_unanswered_calls() {
     // Arrange
     let stopped = |status: &str, error: Value| {
