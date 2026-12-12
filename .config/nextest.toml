@@ -66,7 +66,7 @@ not (
   or (package(=ag-sqlite) and binary(=postgres_smoke))
   or (package(=ag-sync) and test(/^store::postgres::tests::adapter_test::/))
   or (package(=ag-sync) and test(/^store::postgres::tests::contract_test::/))
-  or (package(=ag-sync) and test(/^store::postgres::tests::migration_test::/))
+  or (package(=ag-sync) and test(/^store::postgres::tests::schema_test::/))
   or (package(=ag-sync) and test(=store::postgres::tests::applied_test::a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps_its_data))
   or (package(=ag-sync-server) and binary(=process))
 )

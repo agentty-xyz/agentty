@@ -1,13 +1,17 @@
 //! Check that SQL migration files in each migration directory follow the
 //! `NNN_description.sql` pattern with unique prefixes and that migrations
-//! existing at the branch fork point stay unchanged.
+//! existing at the branch fork point stay unchanged. A crate that has never
+//! been released has no database that applied its migrations, so it may delete
+//! or replace them before its first release.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::cargo_environment;
 use crate::file_system::{FileSystem, RealFileSystem};
+use crate::semver_check::Baseline;
 
 /// Revision whose fork point bounds migration edits by default.
 const DEFAULT_BASE: &str = "origin/main";
@@ -20,12 +24,13 @@ const BASE_ENVIRONMENT: &str = "AGENTTY_MIGRATION_BASE";
 const MIGRATION_PATHSPEC: &str = ":(top,glob)crates/*/migrations/*.sql";
 
 /// Validates workspace migration numbering and history using the host
-/// filesystem and Git adapters.
+/// filesystem, Git, and crates.io adapters.
 ///
 /// # Errors
 /// Returns an error for unreadable directories, misnamed migrations, duplicate
-/// migration prefixes, an unresolvable base revision, or an edited existing
-/// migration.
+/// migration prefixes, an unresolvable base revision, an unreadable crate
+/// manifest or failed registry lookup for a crate with a deleted migration, or
+/// an edited existing migration.
 pub(crate) fn run() -> Result<(), String> {
     let base = std::env::var(BASE_ENVIRONMENT).unwrap_or_else(|_| DEFAULT_BASE.to_string());
 
@@ -33,6 +38,9 @@ pub(crate) fn run() -> Result<(), String> {
         file_system: &RealFileSystem,
         git: &RealGit {
             git: OsString::from("git"),
+        },
+        registry: &RealRegistry {
+            cargo: OsString::from("cargo"),
         },
     }
     .run(Path::new("crates"), &base)
@@ -45,10 +53,46 @@ trait Git {
     fn output(&self, arguments: &[String]) -> Result<String, String>;
 }
 
-/// Migration validation policy, independent of the host filesystem and Git.
+/// Registry query that tells whether a crate has ever been released.
+#[cfg_attr(test, mockall::automock)]
+trait Registry {
+    /// Returns whether crates.io lists a release of the package `name`.
+    fn is_released(&self, name: &str) -> Result<bool, String>;
+}
+
+/// One migration that differs from the fork point.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Edit {
+    /// Root-relative path of the migration; edits sort by it.
+    path: String,
+    /// How Git reports the change: `D`, `M`, `T`, and so on, never `A`.
+    status: char,
+}
+
+impl Edit {
+    /// Returns the crate directory under `crates/` that holds the migration.
+    fn crate_directory(&self) -> Option<&str> {
+        self.path.strip_prefix("crates/")?.split('/').next()
+    }
+
+    /// Returns the report line for this edit.
+    fn describe(&self) -> String {
+        let change = match self.status {
+            'D' => "deleted or renamed",
+            'M' => "modified",
+            _ => "changed",
+        };
+
+        format!("  {} ({change})", self.path)
+    }
+}
+
+/// Migration validation policy, independent of the host filesystem, Git, and
+/// registry.
 struct MigrationCheck<'host> {
     file_system: &'host dyn FileSystem,
     git: &'host dyn Git,
+    registry: &'host dyn Registry,
 }
 
 impl MigrationCheck<'_> {
@@ -61,7 +105,10 @@ impl MigrationCheck<'_> {
     }
 
     /// Rejects migrations that exist at the fork point from `base` and are
-    /// modified, deleted, or renamed in the index or working tree.
+    /// modified, deleted, or renamed in the index or working tree. A deletion
+    /// or rename in a crate that has never been released is accepted, because
+    /// no database has applied its migrations; any other change in such a
+    /// crate is still rejected.
     fn check_history(&self, base: &str) -> Result<(), String> {
         let fork = self
             .git_output(&["merge-base", "HEAD", base])
@@ -73,7 +120,7 @@ impl MigrationCheck<'_> {
                 )
             })?;
         let fork = fork.trim();
-        let mut edited = BTreeSet::new();
+        let mut edited: BTreeSet<Edit> = BTreeSet::new();
         for staged in [false, true] {
             let mut arguments = vec![
                 "diff",
@@ -86,8 +133,9 @@ impl MigrationCheck<'_> {
                 arguments.push("--cached");
             }
             arguments.extend([fork, "--", MIGRATION_PATHSPEC]);
-            edited.extend(Self::edited_paths(&self.git_output(&arguments)?));
+            edited.extend(Self::edits(&self.git_output(&arguments)?));
         }
+        let edited = self.without_unreleased_deletions(edited, fork)?;
 
         if edited.is_empty() {
             return Ok(());
@@ -96,8 +144,82 @@ impl MigrationCheck<'_> {
         Err(format!(
             "Existing migrations must not change, because databases that already applied them \
              reject a changed checksum. Restore them and add a new numbered migration instead:\n{}",
-            edited.into_iter().collect::<Vec<_>>().join("\n")
+            edited
+                .iter()
+                .map(Edit::describe)
+                .collect::<Vec<_>>()
+                .join("\n")
         ))
+    }
+
+    /// Drops the deletions of crates that have never been released.
+    fn without_unreleased_deletions(
+        &self,
+        edited: BTreeSet<Edit>,
+        fork: &str,
+    ) -> Result<BTreeSet<Edit>, String> {
+        let mut released: BTreeMap<String, bool> = BTreeMap::new();
+        let mut kept = BTreeSet::new();
+        for edit in edited {
+            let Some(directory) = edit.crate_directory().filter(|_| edit.status == 'D') else {
+                kept.insert(edit);
+
+                continue;
+            };
+            let is_released = if let Some(is_released) = released.get(directory) {
+                *is_released
+            } else {
+                let is_released = self.is_released(directory, fork)?;
+                released.insert(directory.to_string(), is_released);
+
+                is_released
+            };
+            if is_released {
+                kept.insert(edit);
+            }
+        }
+
+        Ok(kept)
+    }
+
+    /// Returns whether the crate in `crates/<directory>` may have been
+    /// released, judged by its manifest at the fork point so that a change
+    /// of the manifest in the same branch cannot loosen the check: crates.io
+    /// lists its package, or its manifest does not rule publishing there out.
+    ///
+    /// A crate that cannot reach crates.io, with `publish = false`, another
+    /// registry only, or a `publish` value this check does not understand,
+    /// could still have been released elsewhere, so the check applies fully.
+    fn is_released(&self, directory: &str, fork: &str) -> Result<bool, String> {
+        let manifest = format!("crates/{directory}/Cargo.toml");
+        let text = self
+            .git_output(&["show", &format!("{fork}:{manifest}")])
+            .map_err(|error| format!("Failed to read {manifest} at the fork point: {error}"))?;
+        let value = text
+            .parse::<toml::Table>()
+            .map_err(|error| format!("Failed to parse {manifest}: {error}"))?;
+        let package = value
+            .get("package")
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| format!("{manifest} has no `[package]` table"))?;
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| format!("{manifest} names no package"))?;
+        let is_publishable = match package.get("publish") {
+            None => true,
+            Some(toml::Value::Boolean(allowed)) => *allowed,
+            Some(toml::Value::Array(registries)) => registries
+                .iter()
+                .any(|registry| registry.as_str() == Some("crates-io")),
+            Some(_) => false,
+        };
+
+        if !is_publishable {
+            return Ok(true);
+        }
+
+        self.registry.is_released(name)
     }
 
     fn git_output(&self, arguments: &[&str]) -> Result<String, String> {
@@ -110,8 +232,8 @@ impl MigrationCheck<'_> {
     }
 
     /// Returns each non-added path in NUL-separated `--name-status` output,
-    /// labeled with how it changed.
-    fn edited_paths(name_status: &str) -> Vec<String> {
+    /// with how it changed.
+    fn edits(name_status: &str) -> Vec<Edit> {
         let fields = name_status
             .split('\0')
             .filter(|field| !field.is_empty())
@@ -120,15 +242,10 @@ impl MigrationCheck<'_> {
         fields
             .chunks(2)
             .filter_map(|entry| match entry {
-                [status, path] if !status.starts_with('A') => {
-                    let change = match status.chars().next() {
-                        Some('D') => "deleted or renamed",
-                        Some('M') => "modified",
-                        _ => "changed",
-                    };
-
-                    Some(format!("  {path} ({change})"))
-                }
+                [status, path] if !status.starts_with('A') => Some(Edit {
+                    status: status.chars().next().unwrap_or('?'),
+                    path: (*path).to_string(),
+                }),
                 _ => None,
             })
             .collect()
@@ -240,6 +357,23 @@ impl Git for RealGit {
         }
 
         String::from_utf8(output.stdout).map_err(|error| format!("Invalid UTF-8 from git: {error}"))
+    }
+}
+
+/// Host crates.io adapter, which asks Cargo; the policy stays in
+/// `MigrationCheck`.
+struct RealRegistry {
+    cargo: OsString,
+}
+
+impl Registry for RealRegistry {
+    fn is_released(&self, name: &str) -> Result<bool, String> {
+        let lookup = cargo_environment::command(&self.cargo.to_string_lossy())
+            .args(["info", "--registry", "crates-io", name])
+            .output()
+            .map_err(|error| format!("Failed to run cargo: {error}"))?;
+
+        Ok(Baseline::from_lookup(name, &lookup)? == Baseline::Published)
     }
 }
 

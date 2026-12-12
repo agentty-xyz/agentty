@@ -89,3 +89,42 @@ fn cli_validates_migrations_and_reports_duplicate_misnamed_edited_and_unreadable
 
     Ok(())
 }
+
+#[test]
+fn cli_rejects_a_deleted_migration_of_a_crate_that_cannot_be_published()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let directory = tempdir()?;
+    let root = directory.path();
+    let migrations = root.join("crates/example/migrations");
+    fs::create_dir_all(&migrations)?;
+    fs::write(
+        root.join("crates/example/Cargo.toml"),
+        "[package]\nname = \"example\"\npublish = false\n",
+    )?;
+    fs::write(
+        migrations.join("001_first.sql"),
+        "CREATE TABLE first (id INTEGER);",
+    )?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "."])?;
+    git(root, &["commit", "-q", "-m", "Add first migration"])?;
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+
+    // Act
+    fs::remove_file(migrations.join("001_first.sql"))?;
+    fs::write(
+        migrations.join("001_baseline.sql"),
+        "CREATE TABLE first (id INTEGER);",
+    )?;
+    let deleted = check_migrations(root)?;
+
+    // Assert
+    assert!(!deleted.status.success());
+    assert!(
+        String::from_utf8_lossy(&deleted.stdout)
+            .contains("crates/example/migrations/001_first.sql (deleted or renamed)")
+    );
+
+    Ok(())
+}
