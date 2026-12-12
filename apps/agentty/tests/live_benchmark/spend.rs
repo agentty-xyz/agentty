@@ -93,6 +93,9 @@ pub(crate) struct PlannedRun<T> {
     pub(crate) case: &'static str,
     pub(crate) input: T,
     pub(crate) provider: &'static str,
+    /// Whether the run's summary lists every model request it completed,
+    /// as a harness run's does; an agent CLI's lists none.
+    pub(crate) reports_requests: bool,
 }
 
 /// What a benchmark invocation ran, and why it stopped early when it did.
@@ -130,9 +133,9 @@ impl fmt::Display for SpendStop {
 /// invocation stopped early, if it did.
 ///
 /// A run whose record holds neither a charge nor an API-equivalent price
-/// has an unknown cost, never zero, unless its summary shows it did no
-/// model work: it is counted, warned about, and, while a limit is set,
-/// starts no further run.
+/// has an unknown cost, never zero, unless it is a harness run whose
+/// summary shows it failed before any model work: it is counted, warned
+/// about, and, while a limit is set, starts no further run.
 ///
 /// # Errors
 /// Returns the error of a run or of writing a record or a line.
@@ -170,7 +173,7 @@ pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
         tally.record(planned.provider, planned.case, record["passed"] == true);
         writeln!(results, "{record}")?;
         writeln!(output, "RESULT {record}")?;
-        if !spend.record(&record) {
+        if !spend.record(&record, planned.reports_requests) {
             let effect = if limit.micro_usd.is_some() {
                 "the spend limit starts no further run"
             } else {
@@ -222,15 +225,21 @@ impl Spend {
     /// Adds the cost in a finished run's `record`: its metered charge plus
     /// the API price of work a subscription paid for, or nothing for a run
     /// whose summary shows it did no model work. Returns `false` when the
-    /// record holds neither price for a run that did model work or wrote no
-    /// summary, so its cost is unknown.
-    fn record(&mut self, record: &Value) -> bool {
+    /// record holds neither price for any other run, including one that
+    /// wrote no summary, so its cost is unknown.
+    ///
+    /// `reports_requests` tells whether the summary lists every completed
+    /// model request, without which no summary shows that a run did no
+    /// model work.
+    fn record(&mut self, record: &Value, reports_requests: bool) -> bool {
         let cost = &record["cost"];
         let prices = [
             cost["charge_micro_usd"].as_u64(),
             cost["api_equivalent_micro_usd"].as_u64(),
         ];
-        if prices.iter().all(Option::is_none) && !Self::did_no_model_work(record) {
+        if prices.iter().all(Option::is_none)
+            && !(reports_requests && Self::did_no_model_work(record))
+        {
             self.unknown_runs += 1;
 
             return false;
@@ -242,14 +251,16 @@ impl Spend {
         true
     }
 
-    /// Returns whether a run's `record` holds a summary showing no model
-    /// work: no input or output tokens, no request without reported usage,
-    /// and no listed request, such as a run whose provider failed before
-    /// its first request.
+    /// Returns whether a harness run's `record` holds a summary showing no
+    /// model work: a `failed` outcome, no input or output tokens, no request
+    /// without reported usage, and no listed request, such as a run whose
+    /// provider failed before its first request. A cut-off turn's requests
+    /// go unlisted, so an `incomplete` outcome never qualifies.
     fn did_no_model_work(record: &Value) -> bool {
         let tokens = &record["tokens"];
 
         record["cost"].is_object()
+            && record["outcome"] == "failed"
             && tokens["input"].as_u64() == Some(0)
             && tokens["output"].as_u64() == Some(0)
             && record["cost"]["unreported_requests"].as_u64() == Some(0)

@@ -9,9 +9,11 @@ use crate::spend::{Outcome, PlannedRun, SpendLimit, SpendStop, run_within_limit}
 
 /// Runs one planned run for each of `records` under `limit`, each returning
 /// its record, and returns the outcome with the lines written to the results
-/// file and to the output.
+/// file and to the output. `reports_requests` tells whether the runs are on
+/// the harness rather than an agent CLI.
 async fn run_records(
     limit: SpendLimit,
+    reports_requests: bool,
     records: Vec<Value>,
 ) -> Result<(Outcome, Vec<String>, Vec<String>), io::Error> {
     let runs = records
@@ -20,6 +22,7 @@ async fn run_records(
             case: "code_search",
             input: record,
             provider: "muse",
+            reports_requests,
         })
         .collect::<Vec<_>>();
     let mut results = Vec::new();
@@ -108,7 +111,7 @@ async fn runs_every_planned_run_under_the_limit() -> Result<(), Box<dyn std::err
     let records = vec![priced(1_200_000), priced(3_120)];
 
     // Act
-    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, records).await?;
+    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, true, records).await?;
 
     // Assert
     assert_eq!(outcome.stop, None);
@@ -133,7 +136,7 @@ async fn stops_between_sessions_once_the_limit_is_reached_and_keeps_the_results(
     let records = vec![priced(600_000), priced(400_000), priced(1), priced(1)];
 
     // Act
-    let (outcome, results, output) = run_records(limit("1")?, records).await?;
+    let (outcome, results, output) = run_records(limit("1")?, true, records).await?;
 
     // Assert
     assert_eq!(outcome.stop, Some(SpendStop::LimitReached));
@@ -178,7 +181,7 @@ async fn stops_after_a_run_without_a_reported_cost() -> Result<(), Box<dyn std::
     let records = vec![priced(1_000), unpriced, priced(1_000)];
 
     // Act
-    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, records).await?;
+    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, true, records).await?;
 
     // Assert
     assert_eq!(outcome.stop, Some(SpendStop::UnknownCost));
@@ -206,7 +209,7 @@ async fn counts_unknown_costs_without_stopping_when_the_limit_is_none()
     let records = vec![json!({"passed": false}), priced(20_000_000)];
 
     // Act
-    let (outcome, results, output) = run_records(limit("none")?, records).await?;
+    let (outcome, results, output) = run_records(limit("none")?, true, records).await?;
 
     // Assert
     assert_eq!(outcome.stop, None);
@@ -227,14 +230,15 @@ async fn counts_unknown_costs_without_stopping_when_the_limit_is_none()
 
 #[tokio::test]
 async fn counts_a_run_without_model_work_as_free() -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange: a summary of a run whose provider failed before its first
-    // request.
+    // Arrange: a summary of a harness run whose provider failed before its
+    // first request.
     let idle = json!({
         "cost": {
             "api_equivalent_micro_usd": null,
             "charge_micro_usd": null,
             "unreported_requests": 0,
         },
+        "outcome": "failed",
         "passed": false,
         "requests": [],
         "tokens": {"input": 0, "output": 0},
@@ -242,7 +246,7 @@ async fn counts_a_run_without_model_work_as_free() -> Result<(), Box<dyn std::er
 
     // Act
     let (outcome, results, output) =
-        run_records(SpendLimit::parse(None)?, vec![idle.clone(), idle]).await?;
+        run_records(SpendLimit::parse(None)?, true, vec![idle.clone(), idle]).await?;
 
     // Assert
     assert_eq!(outcome.stop, None);
@@ -262,33 +266,58 @@ async fn counts_a_run_without_model_work_as_free() -> Result<(), Box<dyn std::er
 #[tokio::test]
 async fn counts_a_run_with_any_sign_of_model_work_as_unknown()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange: each summary differs from one without model work in one
-    // figure.
-    let summary = |tokens: Value, unreported_requests: u64, requests: Value| {
+    // Arrange: each run differs from a harness run without model work in
+    // one respect.
+    let summary = |outcome: &str, tokens: Value, unreported_requests: u64, requests: Value| {
         json!({
             "cost": {
                 "api_equivalent_micro_usd": null,
                 "charge_micro_usd": null,
                 "unreported_requests": unreported_requests,
             },
-            "passed": true,
+            "outcome": outcome,
+            "passed": false,
             "requests": requests,
             "tokens": tokens,
         })
     };
     let idle_tokens = json!({"input": 0, "output": 0});
-    let records = [
-        summary(json!({"input": 5, "output": 0}), 0, json!([])),
-        summary(json!({"input": 0, "output": 5}), 0, json!([])),
-        summary(idle_tokens.clone(), 1, json!([])),
-        summary(idle_tokens.clone(), 0, json!([{"cost_micro_usd": null}])),
-        summary(idle_tokens, 0, Value::Null),
+    let idle = summary("failed", idle_tokens.clone(), 0, json!([]));
+    let runs = [
+        (
+            true,
+            summary("failed", json!({"input": 5, "output": 0}), 0, json!([])),
+        ),
+        (
+            true,
+            summary("failed", json!({"input": 0, "output": 5}), 0, json!([])),
+        ),
+        (true, summary("failed", idle_tokens.clone(), 1, json!([]))),
+        (
+            true,
+            summary(
+                "failed",
+                idle_tokens.clone(),
+                0,
+                json!([{"cost_micro_usd": null}]),
+            ),
+        ),
+        (true, summary("failed", idle_tokens.clone(), 0, Value::Null)),
+        // A cut-off harness turn leaves its requests unlisted.
+        (true, summary("incomplete", idle_tokens, 0, json!([]))),
+        // An agent CLI lists no requests and may report usage only at its
+        // end.
+        (false, idle),
     ];
 
-    for record in records {
+    for (reports_requests, record) in runs {
         // Act
-        let (outcome, _, _) =
-            run_records(SpendLimit::parse(None)?, vec![record.clone(), priced(1)]).await?;
+        let (outcome, _, _) = run_records(
+            SpendLimit::parse(None)?,
+            reports_requests,
+            vec![record.clone(), priced(1)],
+        )
+        .await?;
 
         // Assert
         assert_eq!(outcome.stop, Some(SpendStop::UnknownCost), "{record}");
@@ -315,8 +344,12 @@ async fn counts_subscription_prices_and_lower_bounds() -> Result<(), Box<dyn std
     });
 
     // Act
-    let (outcome, _, output) =
-        run_records(limit("2.5")?, vec![subscription, incomplete, priced(1)]).await?;
+    let (outcome, _, output) = run_records(
+        limit("2.5")?,
+        true,
+        vec![subscription, incomplete, priced(1)],
+    )
+    .await?;
 
     // Assert
     assert_eq!(outcome.stop, Some(SpendStop::LimitReached));

@@ -59,6 +59,7 @@ async fn main() -> Result<(), DynError> {
                     case: case.name,
                     input: (provider, case, repetition),
                     provider: provider.as_str(),
+                    reports_requests: provider.agent() == AgentKind::Harness,
                 });
             }
         }
