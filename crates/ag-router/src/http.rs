@@ -294,6 +294,40 @@ impl HttpTransport {
         ProgressWatch::new(progress_timeout)
     }
 
+    /// Reads the bounded body of a successful `response` that did not
+    /// stream, such as the one JSON body of a server that ignored `stream`,
+    /// and decodes it. Through a streaming transport, whose idle timeout a
+    /// server trickling bytes keeps from firing, the whole read must finish
+    /// within the progress timeout, the time a stream may go without
+    /// progress; a whole-request bound already covers it otherwise.
+    ///
+    /// # Errors
+    /// Returns a transport, size, decoding, or timeout failure.
+    pub(crate) async fn decode_body<Response: DeserializeOwned>(
+        &self,
+        response: &mut ProviderResponse,
+    ) -> Result<Response, TransportError> {
+        let RequestBound::Progress { progress, .. } = self.bound else {
+            return decode_success_body(response).await;
+        };
+
+        tokio::time::timeout(progress, decode_success_body(response))
+            .await
+            .unwrap_or_else(|_| Err(TransportError::transport(BodyTimedOut(progress))))
+    }
+
+    /// Returns the time an error body read through a streaming transport
+    /// may take in total: its idle timeout, shorter than the progress
+    /// timeout, since an error body is small and bounded to
+    /// [`ERROR_BODY_LIMIT_BYTES`]. A whole-request bound already covers the
+    /// read otherwise.
+    fn error_body_bound(&self) -> Option<Duration> {
+        match self.bound {
+            RequestBound::Progress { idle, .. } => Some(idle),
+            RequestBound::Whole(_) => None,
+        }
+    }
+
     /// Builds a client that follows no redirect, so authentication and
     /// extra headers, which may carry keys, never reach another host; a
     /// `3xx` fails as an HTTP error.
@@ -369,7 +403,7 @@ impl HttpTransport {
                 let status = response.status();
                 let now = (self.clock.now)();
                 let headers = std::mem::take(response.response.headers_mut());
-                let body = error_body_summary(&mut response).await;
+                let body = error_body_summary(&mut response, self.error_body_bound()).await;
                 drop(response);
                 let retry_after = if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                     rate_limit::reset(&headers, &body, now)
@@ -771,14 +805,26 @@ fn is_dropped_stream(source: &(dyn Error + Send + Sync + 'static)) -> bool {
         .is_some_and(|error| !error.is_timeout())
 }
 
-async fn error_body_summary(response: &mut ProviderResponse) -> String {
+/// Reads the bounded error body of `response` into one line, giving up on
+/// the rest once `bound`, when given, passes, so a server trickling bytes
+/// cannot hold the request open.
+async fn error_body_summary(response: &mut ProviderResponse, bound: Option<Duration>) -> String {
     let mut body = Vec::new();
     let mut is_truncated = false;
+    let mut deadline = bound.map(|bound| (bound, Box::pin(tokio::time::sleep(bound))));
     let read_error = loop {
-        let chunk = match response.chunk().await {
+        let next = match &mut deadline {
+            Some((bound, deadline)) => tokio::select! {
+                biased;
+                next = response.chunk() => next,
+                () = deadline => break Some(BodyTimedOut(*bound).to_string()),
+            },
+            None => response.chunk().await,
+        };
+        let chunk = match next {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break None,
-            Err(error) => break Some(error.without_url()),
+            Err(error) => break Some(error.without_url().to_string()),
         };
 
         let remaining = ERROR_BODY_LIMIT_BYTES.saturating_sub(body.len());
@@ -809,6 +855,12 @@ async fn error_body_summary(response: &mut ProviderResponse) -> String {
 
     summary
 }
+
+/// A whole body read through a streaming transport, which no whole-request
+/// timeout bounds, did not finish in time.
+#[derive(Debug, Error)]
+#[error("the response body did not finish within {0:?}")]
+pub(crate) struct BodyTimedOut(pub(crate) Duration);
 
 /// Reads the bounded body of a successful `response` and decodes it.
 ///

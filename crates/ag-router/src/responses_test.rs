@@ -403,3 +403,44 @@ async fn a_stream_whose_deltas_keep_coming_within_its_progress_timeout_is_read_t
     // Assert
     assert!(result.is_ok(), "a stream making progress must complete");
 }
+
+#[test]
+fn every_event_but_a_keepalive_or_an_empty_decoded_delta_makes_progress() {
+    // Arrange
+    let cases = [
+        (json!({"type": "ping"}), false),
+        (json!({"type": "keepalive"}), false),
+        (
+            json!({"type": "response.output_text.delta", "delta": ""}),
+            false,
+        ),
+        (
+            json!({"type": "response.function_call_arguments.delta"}),
+            false,
+        ),
+        (
+            json!({"type": "response.output_text.delta", "delta": "a"}),
+            true,
+        ),
+        (json!({"type": "response.in_progress"}), true),
+        // A delta this reader does not decode makes progress whatever its
+        // payload, even one it reads as no text.
+        (
+            json!({"type": "response.audio.delta", "delta": {"bytes": "AAAA"}}),
+            true,
+        ),
+        (json!({"type": "response.future.delta"}), true),
+    ];
+
+    for (event, progresses) in cases {
+        let mut events = EventStream::default();
+
+        // Act
+        events
+            .push(format!("data: {event}\n\n").as_bytes())
+            .expect("the event should read");
+
+        // Assert
+        assert_eq!(events.progress > 0, progresses, "{event}");
+    }
+}

@@ -37,6 +37,15 @@ use crate::{input, model, schema as schema_contract, tool};
 
 /// Stream events that only keep a connection open, which make no progress.
 const KEEPALIVE_EVENTS: [&str; 2] = ["keepalive", "ping"];
+/// Delta events this reader decodes as text in their `delta`, which make no
+/// progress when that text is empty; a delta of any other kind, whose
+/// payload this reader does not read, always makes progress.
+const DECODED_DELTA_EVENTS: [&str; 4] = [
+    "response.function_call_arguments.delta",
+    "response.output_text.delta",
+    "response.reasoning_summary_text.delta",
+    "response.reasoning_text.delta",
+];
 /// Stream events announcing a response before any of its output; any other
 /// event counts as output, so a stream that dropped after it is not sent
 /// again.
@@ -678,7 +687,8 @@ impl EventStream {
             self.output_started = true;
         }
         let is_delta = event.kind.rsplit('.').next() == Some("delta");
-        let empty_delta = is_delta && event.delta.as_deref().is_none_or(str::is_empty);
+        let empty_delta = DECODED_DELTA_EVENTS.contains(&event.kind.as_str())
+            && event.delta.as_deref().is_none_or(str::is_empty);
         if !empty_delta && !KEEPALIVE_EVENTS.contains(&event.kind.as_str()) {
             self.progress += 1;
         }

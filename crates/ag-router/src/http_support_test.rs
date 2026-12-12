@@ -22,6 +22,17 @@ pub(crate) fn serve_chunked(
     frames: Vec<String>,
     gap: Duration,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    serve_chunked_status("200 OK", content_type, frames, gap)
+}
+
+/// Serves `frames` as [`serve_chunked`] does, under the HTTP `status`, such
+/// as `400 Bad Request`.
+pub(crate) fn serve_chunked_status(
+    status: &'static str,
+    content_type: &'static str,
+    frames: Vec<String>,
+    gap: Duration,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
     let address = listener
         .local_addr()
@@ -30,7 +41,7 @@ pub(crate) fn serve_chunked(
         let (mut stream, _) = listener.accept().expect("server should accept a request");
         read_request(&mut stream).expect("server should read request");
         let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: \
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nTransfer-Encoding: \
              chunked\r\nConnection: close\r\n\r\n"
         );
         let mut chunks = frames

@@ -51,7 +51,7 @@ use serde_json::{Value, json};
 use crate::call_id::{CallIdRule, SentCallIds};
 use crate::chat_completion::TURN_INSTRUCTIONS_HEADING;
 use crate::http::{
-    self, HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
+    HttpTransport, ProviderRequest, ProviderResponse, RetryCount, SUCCESS_BODY_LIMIT_BYTES,
     TransportError, deserialize_optional,
 };
 use crate::model::{GeneratedResponse, ModelErrorType};
@@ -366,7 +366,7 @@ impl<'spec> AnthropicBackend<'spec> {
         loop {
             let mut response = self.http.send(request, retries).await?;
             if !stream::is_event_stream(&response) {
-                return http::decode_success_body(&mut response).await;
+                return self.http.decode_body(&mut response).await;
             }
             let mut events = MessageStream::new(self.deltas.is_some(), output_tool);
             let read = self.read(&mut response, &mut events, retries).await;

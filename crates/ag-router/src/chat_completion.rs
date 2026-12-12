@@ -688,8 +688,10 @@ impl<'spec> ChatCompletionBackend<'spec> {
 
                 (finished.map(Ok), streamed)
             } else {
-                let response =
-                    http::decode_success_body::<ChatCompletionResponse>(&mut response).await?;
+                let response = self
+                    .http
+                    .decode_body::<ChatCompletionResponse>(&mut response)
+                    .await?;
                 let finished =
                     response.into_completion(reported_cost, &self.policy.overflow_markers);
 
