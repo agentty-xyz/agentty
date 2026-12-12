@@ -1842,14 +1842,7 @@ async fn spawn_review_assist_task_with_client_emits_completed_review() {
                 ..
             }
         ));
-        let verifying = app_event_rx.recv().await.expect("verification progress");
-        assert!(matches!(
-            verifying,
-            AppEvent::ReviewProgressUpdated {
-                progress: crate::app::review::ReviewProgress::Reducing,
-                ..
-            }
-        ));
+        // A single batch without candidates settles without a reduce request.
         app_event_rx.recv().await.expect("completed review")
     })
     .await

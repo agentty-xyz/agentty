@@ -562,10 +562,35 @@ pub(super) async fn cross_file_review(
     })
 }
 
+/// Settles a single-batch review without candidate findings in code. Both
+/// phases then describe the whole diff, so only one phase's impact is kept:
+/// the cross-file pass's final whole-diff view, else discovery's. Returns
+/// `None` when consolidation still needs a provider to reconcile findings or
+/// the impact of several fragments.
+pub(super) fn settled_review(
+    candidates: &FocusedReview,
+    cross_file: &FocusedReview,
+    batches: usize,
+) -> Option<FocusedReview> {
+    if batches != 1 || !candidates.suggestions.is_empty() {
+        return None;
+    }
+    let impact = if cross_file.project_impact.is_empty() {
+        candidates
+    } else {
+        cross_file
+    };
+
+    Some(merged([FocusedReview {
+        candidate_decisions: Vec::new(),
+        project_impact: impact.project_impact.clone(),
+        suggestions: Vec::new(),
+    }]))
+}
+
 /// Reconciles every candidate into the final review. Never summarize or
 /// truncate candidates: an oversized prompt fails safely to the unreconciled
-/// findings. Without candidate suggestions there is nothing to verify, so the
-/// project impact merges in code without a provider call.
+/// findings.
 pub(super) async fn reduce_review(
     client: &dyn RunClient,
     request: &OneShotRequest,
@@ -575,9 +600,6 @@ pub(super) async fn reduce_review(
     render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
-    if review.suggestions.is_empty() {
-        return Ok(merged([review.clone()]));
-    }
     let mut headers =
         diff_prompt::summarize(client, request, &file_headers(diff), 4_000, budget).await?;
     let mut candidates = review.clone();

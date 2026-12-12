@@ -1446,11 +1446,7 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
     let review = FocusedReview {
         candidate_decisions: Vec::new(),
         project_impact: Vec::new(),
-        suggestions: vec![FocusedReviewSuggestion {
-            details: "Candidate finding.".into(),
-            evidence: None,
-            severity: FocusedReviewSeverity::High,
-        }],
+        suggestions: Vec::new(),
     };
 
     // Act
@@ -1470,88 +1466,80 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
     assert_eq!(error.to_string(), "render failed");
 }
 
-#[tokio::test]
-async fn reduction_without_candidates_merges_project_impact_without_a_request() {
-    // Arrange
-    let mut client = MockRunClient::new();
-    client.expect_submit().never();
-    let review = FocusedReview {
-        candidate_decisions: Vec::new(),
-        project_impact: vec![
-            "Adds a retry path.".into(),
-            "Adds a retry path.".into(),
-            "Changes the cache key.".into(),
-        ],
-        suggestions: Vec::new(),
-    };
+/// Discovery's wording of the effect every candidate-free fixture describes.
+const DISCOVERY_IMPACT: &str = "Adds a retry path to request sending.";
 
-    // Act
-    let reduced = reduce_review(
-        &client,
-        &request(),
-        &review,
-        "original diff",
-        &mut String::new(),
-        &|_, _, _| Err(OneShotError::new("render must not run")),
-        &ProviderCallBudget::new(1),
-    )
-    .await
-    .expect("deterministic reduction");
-
-    // Assert
-    assert_eq!(
-        reduced,
-        FocusedReview {
-            candidate_decisions: Vec::new(),
-            project_impact: vec!["Adds a retry path.".into(), "Changes the cache key.".into()],
-            suggestions: Vec::new(),
-        }
-    );
-}
-
-#[tokio::test]
-async fn review_without_candidates_skips_the_reduce_request() {
-    // Arrange
+/// Reviews `diff` through the graph without candidate findings. Discovery
+/// and the cross-file pass word the same effect differently, the cross-file
+/// pass replies with `cross_file_impact`, and reduce consolidates both.
+/// Returns the review text, the review prompts sent, and the progress shown.
+async fn review_without_candidates(
+    diff: &str,
+    cross_file_impact: &'static str,
+) -> (String, Vec<String>, Vec<ReviewProgress>) {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let recorded = prompts.clone();
     let mut client = MockRunClient::new();
-    client.expect_submit().times(2).returning(move |request| {
-        let impact = if request.prompt.starts_with("Cross-file review:") {
-            "Cross-file impact."
+    client.expect_submit().returning(move |request| {
+        if request.request_kind == AgentRequestKind::UtilityPrompt {
+            return Ok(OneShotSubmission {
+                response: AgentResponse::plain("Every fragment changes request sending."),
+                usage: TurnUsage::default(),
+            });
+        }
+        let impact = if request.prompt.starts_with("Reduce review:") {
+            r#"["Consolidated retry impact."]"#.to_string()
+        } else if request.prompt.starts_with("Cross-file review:") {
+            cross_file_impact.to_string()
         } else {
-            "Discovery impact."
+            format!(r#"["{DISCOVERY_IMPACT}"]"#)
         };
-        recorded.lock().expect("prompts lock").push(request.prompt);
+        recorded.lock().expect("prompts").push(request.prompt);
         Ok(OneShotSubmission {
             response: AgentResponse::plain(format!(
-                r#"{{"project_impact":["{impact}"],"suggestions":[]}}"#
+                r#"{{"project_impact":{impact},"suggestions":[]}}"#
             )),
             usage: TurnUsage::default(),
         })
     });
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let observed = progress.clone();
 
-    // Act
     let text = submit(
         client,
         request(),
-        "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
+        diff,
         "",
         |diff, history, _| Ok(render(diff, history)),
-        |_| {},
+        move |update| observed.lock().expect("progress").push(update),
     )
     .await
     .expect("complete review");
+    let prompts = prompts.lock().expect("prompts").clone();
+    let progress = progress.lock().expect("progress").clone();
+
+    (text, prompts, progress)
+}
+
+#[tokio::test]
+async fn single_batch_without_candidates_keeps_only_the_cross_file_impact() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+
+    // Act
+    let (text, prompts, progress) =
+        review_without_candidates(diff, r#"["Introduces retries for failed requests."]"#).await;
 
     // Assert
-    let prompts = prompts.lock().expect("prompts lock");
+    assert_eq!(prompts.len(), 2);
     assert!(
         prompts
             .iter()
             .all(|prompt| !prompt.starts_with("Reduce review:"))
     );
-    let discovery = text.find("Discovery impact.").expect("discovery impact");
-    let cross_file = text.find("Cross-file impact.").expect("cross-file impact");
-    assert!(discovery < cross_file);
+    assert!(!progress.contains(&ReviewProgress::Reducing));
+    assert!(text.contains("Introduces retries for failed requests."));
+    assert!(!text.contains(DISCOVERY_IMPACT));
     assert_eq!(
         FocusedReviewStatus::for_text(&text),
         FocusedReviewStatus::Ready
@@ -1559,39 +1547,50 @@ async fn review_without_candidates_skips_the_reduce_request() {
 }
 
 #[tokio::test]
-async fn review_with_candidates_still_sends_the_reduce_request() {
+async fn single_batch_without_candidates_falls_back_to_discovery_impact() {
     // Arrange
-    let prompts = Arc::new(Mutex::new(Vec::new()));
-    let recorded = prompts.clone();
-    let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(move |request| {
-        recorded
-            .lock()
-            .expect("prompts lock")
-            .push(request.prompt.clone());
-        Ok(accounted(&request, response()))
-    });
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
 
     // Act
-    let text = submit(
-        client,
-        request(),
-        "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
-        "",
-        |diff, history, _| Ok(render(diff, history)),
-        |_| {},
-    )
-    .await
-    .expect("complete review");
+    let (text, prompts, _) = review_without_candidates(diff, "[]").await;
 
     // Assert
-    let prompts = prompts.lock().expect("prompts lock");
+    assert_eq!(prompts.len(), 2);
+    assert!(text.contains(DISCOVERY_IMPACT));
+    assert_eq!(
+        FocusedReviewStatus::for_text(&text),
+        FocusedReviewStatus::Ready
+    );
+}
+
+#[tokio::test]
+async fn several_fragments_without_candidates_still_consolidate_impact() {
+    // Arrange
+    let mut diff = String::new();
+    for index in 0..2 {
+        write!(
+            diff,
+            "diff --git a/file-{index}.rs b/file-{index}.rs\n--- a/file-{index}.rs\n+++ \
+             b/file-{index}.rs\n@@ -0,0 +1,5000 @@\n{}",
+            "+change\n".repeat(5000)
+        )
+        .expect("fixture diff");
+    }
+
+    // Act
+    let (text, prompts, progress) =
+        review_without_candidates(&diff, r#"["Introduces retries for failed requests."]"#).await;
+
+    // Assert
     assert!(
         prompts
             .last()
-            .is_some_and(|prompt| prompt.starts_with("Reduce review: 1 candidates."))
+            .is_some_and(|prompt| prompt.starts_with("Reduce review: 0 candidates."))
     );
-    assert!(text.contains("Preserved finding."));
+    assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
+    assert!(text.contains("Consolidated retry impact."));
+    assert!(!text.contains(DISCOVERY_IMPACT));
+    assert!(!text.contains("Introduces retries for failed requests."));
 }
 
 #[tokio::test]
