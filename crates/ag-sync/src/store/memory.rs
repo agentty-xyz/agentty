@@ -43,6 +43,7 @@ use crate::domain::notice::{
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::Embedded;
+use crate::domain::roster::{self, RosterMember};
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{
@@ -2066,6 +2067,59 @@ impl Store for MemoryStore {
             project_key: token.project_key.clone(),
         }))
     }
+
+    async fn add_roster_member(&self, login: &str, now_ms: u64) -> Result<RosterMember, SyncError> {
+        let mut state = self.state();
+        if state
+            .roster
+            .values()
+            .any(|member| roster::same_login(&member.login, login))
+        {
+            return Err(roster::login_taken().into());
+        }
+        state.roster_issued += 1;
+        let member = RosterMember {
+            added_at_ms: now_ms,
+            id: state.roster_issued,
+            login: login.to_owned(),
+        };
+        state.roster.insert(member.id, member.clone());
+
+        Ok(member)
+    }
+
+    async fn roster(&self) -> Result<Vec<RosterMember>, SyncError> {
+        Ok(self.state().roster.values().cloned().collect())
+    }
+
+    async fn remove_roster_member(&self, id: u64) -> Result<(), SyncError> {
+        let mut state = self.state();
+        if !state.roster.contains_key(&id) {
+            return Err(Refusal::MemberNotFound.into());
+        }
+        if state.joined(id).next().is_some() {
+            return Err(roster::still_in_a_project().into());
+        }
+        state.roster.remove(&id);
+        state
+            .tokens
+            .retain(|_, token| token.account.github_id != id);
+
+        Ok(())
+    }
+
+    async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError> {
+        let listed = self
+            .state()
+            .roster
+            .get(&token.token.account.github_id)
+            .is_some_and(|member| member.login == token.token.account.github_login);
+        if !listed {
+            return Err(Refusal::MemberNotFound.into());
+        }
+
+        self.create_token(token).await
+    }
 }
 
 /// Everything the store holds.
@@ -2073,6 +2127,11 @@ impl Store for MemoryStore {
 pub(super) struct State {
     /// Every project, by key and then owner.
     pub(super) projects: BTreeMap<ProjectId, Ledger>,
+    /// The roster's members, by identifier.
+    pub(super) roster: BTreeMap<u64, RosterMember>,
+    /// The highest identifier the roster issued, so a removed member's is
+    /// never issued again.
+    pub(super) roster_issued: u64,
     /// Live tokens by the hash of their secret.
     pub(super) tokens: HashMap<SecretHash, Token>,
 }

@@ -1,4 +1,5 @@
-//! Which rows an operation reads: the projects and tokens it concerns.
+//! Which rows an operation reads: the projects, tokens, and roster it
+//! concerns.
 
 use std::collections::HashMap;
 
@@ -14,6 +15,8 @@ use crate::store::memory::State;
 pub(super) struct Scope {
     /// The projects, whole.
     projects: Projects,
+    /// Whether the roster is read.
+    roster: bool,
     /// The tokens.
     tokens: Tokens,
 }
@@ -74,6 +77,36 @@ impl Scope {
     pub(super) fn account(github_id: u64) -> Self {
         Self {
             projects: Projects::None,
+            roster: false,
+            tokens: Tokens::Account(github_id),
+        }
+    }
+
+    /// Returns the scope of the roster alone.
+    pub(super) fn roster() -> Self {
+        Self {
+            projects: Projects::None,
+            roster: true,
+            tokens: Tokens::None,
+        }
+    }
+
+    /// Returns the scope of the roster, the projects the roster member `id`
+    /// belongs to, and its tokens.
+    pub(super) fn roster_member(id: u64) -> Self {
+        Self {
+            projects: Projects::Member(id),
+            roster: true,
+            tokens: Tokens::Account(id),
+        }
+    }
+
+    /// Returns the scope of the roster and the tokens of the account
+    /// `github_id`.
+    pub(super) fn roster_account(github_id: u64) -> Self {
+        Self {
+            projects: Projects::None,
+            roster: true,
             tokens: Tokens::Account(github_id),
         }
     }
@@ -82,6 +115,7 @@ impl Scope {
     pub(super) fn token(hash: &SecretHash) -> Self {
         Self {
             projects: Projects::None,
+            roster: false,
             tokens: Tokens::Hash(*hash),
         }
     }
@@ -90,6 +124,7 @@ impl Scope {
     fn of(projects: Projects) -> Self {
         Self {
             projects,
+            roster: false,
             tokens: Tokens::None,
         }
     }
@@ -128,6 +163,9 @@ impl Scope {
             }
             Tokens::None => HashMap::default(),
         };
+        if self.roster {
+            (state.roster, state.roster_issued) = ledger::load_roster(connection).await?;
+        }
 
         Ok(state)
     }

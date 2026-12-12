@@ -44,6 +44,71 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
+    /// Manages the members who may use this service.
+    Member {
+        /// Where the members are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: MemberCommand,
+    },
+    /// Manages the access tokens of the members.
+    Token {
+        /// Where the tokens are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
+}
+
+/// What `ag-sync member` does. A member has a login, which names it to the
+/// other commands, and an identifier the store issues.
+#[derive(Subcommand)]
+pub(crate) enum MemberCommand {
+    /// Adds a member. Its login is 1 to 100 ASCII letters, digits, hyphens,
+    /// underscores, or dots, and no other member holds it in any letter case.
+    Add {
+        /// The new member's login.
+        login: String,
+    },
+    /// Lists the members, the earliest added first.
+    List,
+    /// Removes a member and revokes every token it holds, unless it belongs
+    /// to a project.
+    Remove {
+        /// The login of the member to remove.
+        login: String,
+    },
+}
+
+/// What `ag-sync token` does. A token is what a member's agent sends as its
+/// bearer credential; it maps to exactly one member.
+#[derive(Subcommand)]
+pub(crate) enum TokenCommand {
+    /// Creates a token for a member and prints it on standard output. It is
+    /// shown only now: the store keeps its hash alone.
+    Create {
+        /// The login of the member the token acts for.
+        login: String,
+        /// What the token is called, to tell it from the member's others.
+        #[arg(long, value_name = "NAME", default_value = "token")]
+        name: String,
+    },
+    /// Lists a member's live tokens, newest first, without their secrets.
+    List {
+        /// The login of the member.
+        login: String,
+    },
+    /// Revokes a token of a member, which stops working at once.
+    Revoke {
+        /// The login of the member.
+        login: String,
+        /// The identifier `token list` shows, which starts with `tok_`.
+        id: String,
+    },
 }
 
 /// What `ag-sync model` does.
@@ -89,6 +154,46 @@ pub(crate) struct Fetch {
     pub(crate) source: String,
 }
 
+/// The persistent stores, of which a command that keeps anything names one.
+#[derive(Args)]
+pub(crate) struct Storage {
+    /// Postgres URL of the database Sync keeps everything in. It holds the
+    /// database's password: prefer the environment variable, because a flag
+    /// is visible to every process on the host. It is never logged or
+    /// printed; one that does not parse fails at startup without being
+    /// named.
+    #[arg(
+        long,
+        env = "SYNC_DATABASE_URL",
+        value_name = "URL",
+        hide_env_values = true,
+        global = true
+    )]
+    pub(crate) database_url: Option<String>,
+    /// `SQLite` file Sync keeps everything in, created with its directory
+    /// when it is missing.
+    #[arg(long, env = "SYNC_SQLITE", value_name = "FILE", global = true)]
+    pub(crate) sqlite: Option<PathBuf>,
+}
+
+impl Storage {
+    /// Returns the persistent store the settings name, for a command that
+    /// has nothing to do with a store that forgets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidStore::Unnamed`] when none is set and
+    /// [`InvalidStore::Several`] when both are.
+    pub(crate) fn persistent(&self) -> Result<StoreChoice, InvalidStore> {
+        match (&self.database_url, &self.sqlite) {
+            (Some(url), None) => Ok(StoreChoice::Postgres(DatabaseUrl::new(url.clone()))),
+            (None, Some(file)) => Ok(StoreChoice::Sqlite(file.clone())),
+            (None, None) => Err(InvalidStore::Unnamed),
+            (Some(_), Some(_)) => Err(InvalidStore::Several),
+        }
+    }
+}
+
 /// Settings of `ag-sync serve`. Exactly one of the three stores is chosen.
 #[derive(Args)]
 pub(crate) struct Serve {
@@ -100,22 +205,9 @@ pub(crate) struct Serve {
         default_value = "127.0.0.1:8788"
     )]
     pub(crate) listen: SocketAddr,
-    /// Postgres URL of the database Sync keeps everything in. It holds the
-    /// database's password: prefer the environment variable, because a flag
-    /// is visible to every process on the host. It is never logged or
-    /// printed; one that does not parse fails at startup without being
-    /// named.
-    #[arg(
-        long,
-        env = "SYNC_DATABASE_URL",
-        value_name = "URL",
-        hide_env_values = true
-    )]
-    pub(crate) database_url: Option<String>,
-    /// `SQLite` file Sync keeps everything in, created with its directory
-    /// when it is missing.
-    #[arg(long, env = "SYNC_SQLITE", value_name = "FILE")]
-    pub(crate) sqlite: Option<PathBuf>,
+    /// Where Sync keeps everything.
+    #[command(flatten)]
+    pub(crate) storage: Storage,
     /// Keeps everything in this process's memory instead, lost when it
     /// stops: for trying Sync out only. Without a store, the service refuses
     /// to start, so that a deployment that lost its database setting cannot
@@ -206,11 +298,10 @@ impl Serve {
     ///
     /// Returns [`InvalidStore`] when none or more than one is set.
     fn store(&self) -> Result<StoreChoice, InvalidStore> {
-        match (&self.database_url, &self.sqlite, self.in_memory) {
-            (Some(url), None, false) => Ok(StoreChoice::Postgres(DatabaseUrl::new(url.clone()))),
-            (None, Some(file), false) => Ok(StoreChoice::Sqlite(file.clone())),
-            (None, None, true) => Ok(StoreChoice::InMemory),
-            (None, None, false) => Err(InvalidStore::Missing),
+        match (self.storage.persistent(), self.in_memory) {
+            (Ok(choice), false) => Ok(choice),
+            (Err(InvalidStore::Unnamed), true) => Ok(StoreChoice::InMemory),
+            (Err(InvalidStore::Unnamed), false) => Err(InvalidStore::Missing),
             _ => Err(InvalidStore::Several),
         }
     }
@@ -310,6 +401,13 @@ impl Serve {
 /// The configuration names no store, or several.
 #[derive(Debug, Eq, Error, PartialEq)]
 pub(crate) enum InvalidStore {
+    /// Neither a database nor a file is set, for a command that keeps
+    /// something and so cannot use a store that forgets.
+    #[error(
+        "no store is configured: set SYNC_DATABASE_URL for the Postgres database, or SYNC_SQLITE \
+         for the file, that the service keeps everything in"
+    )]
+    Unnamed,
     /// None of the three is set.
     #[error(
         "no store is configured: set SYNC_DATABASE_URL to keep everything in Postgres, \

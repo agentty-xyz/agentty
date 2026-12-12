@@ -24,8 +24,8 @@ use crate::store::contract::{
     follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
     idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
     milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, ownership_test,
-    project_test, repository_test, roadmap_test, scenarios, status_test, task_test, token_test,
-    work_test, work_time_test,
+    project_test, repository_test, roadmap_test, roster_test, scenarios, status_test, task_test,
+    token_test, work_test, work_time_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -200,7 +200,30 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 1);
+    assert_eq!(migrations, 2);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_roster_and_the_identifiers_it_issued_outlive_the_store_over_a_file() -> TestResult {
+    // Arrange
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    let alice = store.add_roster_member("alice", 10).await?;
+    let bob = store.add_roster_member("bob", 20).await?;
+    store.remove_roster_member(bob.id).await?;
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let roster = reopened.roster().await?;
+    let carol = reopened.add_roster_member("carol", 30).await?;
+
+    // Assert
+    assert_eq!(roster, vec![alice]);
+    assert!(carol.id > bob.id);
 
     Ok(())
 }

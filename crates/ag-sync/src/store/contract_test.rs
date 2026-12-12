@@ -60,6 +60,8 @@ pub(crate) mod project_test;
 pub(crate) mod repository_test;
 #[path = "contract_test/roadmap_test.rs"]
 pub(crate) mod roadmap_test;
+#[path = "contract_test/roster_test.rs"]
+pub(crate) mod roster_test;
 #[path = "contract_test/status_test.rs"]
 pub(crate) mod status_test;
 #[path = "contract_test/support_test.rs"]
@@ -220,6 +222,11 @@ macro_rules! scenarios {
             token_test::revoking_all_stops_every_token_of_the_account_and_no_other,
             token_test::authenticating_records_the_last_use_at_most_once_a_minute,
             token_test::ephemeral_tokens_are_hidden_scoped_pruned_and_revoked,
+            roster_test::members_get_ascending_identifiers_and_a_login_is_held_once_in_any_case,
+            roster_test::a_removed_members_identifier_is_never_issued_again,
+            roster_test::a_roster_token_acts_as_its_member_until_the_member_is_removed,
+            roster_test::a_roster_token_needs_the_account_of_a_member_of_the_roster,
+            roster_test::a_member_of_a_project_stays_on_the_roster,
             work_test::a_start_creates_its_task_once_a_milestone_fits_it,
             work_test::a_start_finds_no_project_the_account_is_not_a_member_of,
             work_test::a_start_with_no_close_open_milestone_is_refused_and_creates_nothing,

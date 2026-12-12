@@ -31,6 +31,7 @@ use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
+use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{
@@ -1771,4 +1772,35 @@ pub trait Store: Send + Sync {
         hash: SecretHash,
         now_ms: u64,
     ) -> Result<Option<AuthenticatedToken>, SyncError>;
+
+    /// Adds a member to the roster at `now_ms` under the next identifier,
+    /// which no member has held before, unless a member holds `login`
+    /// already, whatever its letter case. `login` is valid as
+    /// [`crate::domain::roster::login`] decides.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `Invalid` naming `login` for one that is taken.
+    async fn add_roster_member(&self, login: &str, now_ms: u64) -> Result<RosterMember, SyncError>;
+
+    /// Returns the roster, the earliest added first.
+    async fn roster(&self) -> Result<Vec<RosterMember>, SyncError>;
+
+    /// Removes the roster member `id` and revokes every token it holds, in
+    /// one step, unless it still belongs to a project.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `MemberNotFound` for an identifier the roster lacks, and
+    /// with `Invalid` for a member of a project.
+    async fn remove_roster_member(&self, id: u64) -> Result<(), SyncError>;
+
+    /// Stores `token`, as [`Store::create_token`] does, for the account of a
+    /// roster member, which the roster must hold with the same identifier
+    /// and login at that moment.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `MemberNotFound` for an account the roster lacks.
+    async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError>;
 }

@@ -20,6 +20,7 @@ use crate::domain::member::{Invitation, InvitationId, Member};
 use crate::domain::milestone::Milestone;
 use crate::domain::notice::{self, Notice, NoticeKey, NoticeStatus};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
+use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Hold, Task, TaskStatus};
 use crate::domain::token::Token;
@@ -268,6 +269,22 @@ static TOKEN: Table = Table {
     order: "hash",
 };
 
+/// The members of the roster.
+static ROSTER: Table = Table {
+    columns: &[("id", Int), ("added_at_ms", Int), ("login", Text)],
+    key: 1,
+    name: "roster",
+    order: "id",
+};
+
+/// The one row that keeps the highest identifier the roster issued.
+static ROSTER_COUNTER: Table = Table {
+    columns: &[("singleton", Int), ("issued", Int)],
+    key: 1,
+    name: "roster_counter",
+    order: "singleton",
+};
+
 /// Returns the key of every project, in key order.
 ///
 /// # Errors
@@ -477,6 +494,60 @@ pub(super) fn dump_token(hash: &SecretHash, token: &Token, snapshot: &mut Snapsh
             .text(&token.name)
             .opt_text(token.project_key.as_ref().map(ProjectKey::as_str)),
     );
+}
+
+/// Returns the roster's members and the highest identifier it issued.
+///
+/// # Errors
+///
+/// Returns an error when the database fails or a row is malformed.
+pub(super) async fn load_roster(
+    connection: &mut SqliteConnection,
+) -> Result<(BTreeMap<u64, RosterMember>, u64), SqliteError> {
+    let mut roster = BTreeMap::new();
+    for row in ROSTER.select(connection, None).await? {
+        let mut cells = row.cells();
+        let id = cells.int()?;
+        let added_at_ms = cells.int()?;
+        let login = cells.text()?;
+        roster.insert(
+            id,
+            RosterMember {
+                added_at_ms,
+                id,
+                login,
+            },
+        );
+    }
+    let mut issued = 0;
+    for row in ROSTER_COUNTER.select(connection, None).await? {
+        let mut cells = row.cells();
+        cells.int()?;
+        issued = cells.int()?;
+    }
+
+    Ok((roster, issued))
+}
+
+/// Adds the rows of the roster to `snapshot`: its members, and the counter
+/// once an identifier was issued.
+pub(super) fn dump_roster(
+    roster: &BTreeMap<u64, RosterMember>,
+    issued: u64,
+    snapshot: &mut Snapshot,
+) {
+    for member in roster.values() {
+        snapshot.insert(
+            &ROSTER,
+            Row::new()
+                .int(member.id)
+                .int(member.added_at_ms)
+                .text(&member.login),
+        );
+    }
+    if issued > 0 {
+        snapshot.insert(&ROSTER_COUNTER, Row::new().int(1).int(issued));
+    }
 }
 
 /// Returns the row of `project`.

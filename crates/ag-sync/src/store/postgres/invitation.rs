@@ -100,7 +100,10 @@ async fn pending(
 /// Takes the transaction-scoped advisory lock of the account `github_id`,
 /// which inviting it takes before any project's row, so the invitations it
 /// holds change one at a time.
-async fn lock_account(connection: &mut PgConnection, github_id: u64) -> Result<(), SyncError> {
+pub(super) async fn lock_account(
+    connection: &mut PgConnection,
+    github_id: u64,
+) -> Result<(), SyncError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('sync.account', $1))")
         .bind(record::bound(github_id))
         .execute(connection)

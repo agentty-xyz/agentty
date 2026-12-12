@@ -12,6 +12,7 @@ pub mod failure;
 mod invitation;
 mod ledger;
 mod record;
+mod roster;
 mod store;
 
 pub use store::PostgresStore;

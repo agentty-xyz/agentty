@@ -20,6 +20,7 @@ pub mod notice;
 pub mod notifier;
 pub mod planner;
 pub mod question_notices;
+pub mod roster;
 pub mod service;
 pub mod store;
 

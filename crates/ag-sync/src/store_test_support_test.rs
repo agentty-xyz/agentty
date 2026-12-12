@@ -27,6 +27,7 @@ use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
+use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
@@ -671,5 +672,25 @@ impl Store for FailingStore {
             })
             .map(Some)
             .ok_or_else(unavailable)
+    }
+
+    async fn add_roster_member(
+        &self,
+        _login: &str,
+        _now_ms: u64,
+    ) -> Result<RosterMember, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn roster(&self) -> Result<Vec<RosterMember>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn remove_roster_member(&self, _id: u64) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn create_roster_token(&self, _token: NewToken) -> Result<Token, SyncError> {
+        Err(unavailable())
     }
 }

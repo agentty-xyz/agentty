@@ -13,8 +13,8 @@ use crate::store::contract::{
     follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
     idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
     milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, ownership_test,
-    project_test, repository_test, roadmap_test, scenarios, status_test, task_test, token_test,
-    work_test, work_time_test,
+    project_test, repository_test, roadmap_test, roster_test, scenarios, status_test, task_test,
+    token_test, work_test, work_time_test,
 };
 use crate::store::memory::MemoryStore;
 
