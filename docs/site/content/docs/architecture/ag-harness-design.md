@@ -714,18 +714,33 @@ time than a turn that does the work itself.
 
 The case to measure first is code search. A turn that searches a repository keeps every
 search result in its history and sends that history again with each later request, so a
-search-heavy turn pays for its searches many times. A subagent searches in a context of
-its own and hands back only its conclusion.
+search-heavy turn carries every result in its context and pays for it again, at the
+cached price, with each request. A subagent searches in a context of its own and hands
+back only its conclusion.
+
+The second case is reading one large file or document in the worktree for a few facts.
+The parent would pay to write the whole text into its context and to carry it from then
+on; a child reads it once, on a smaller model at that model's price, and the parent
+carries only the answer.
 
 - **Tool.** The model calls one delegation tool with a question. The harness runs a
   child agent loop in the same process, on the same worktree, and returns the child's
   answer as the tool result.
-- **Child.** It gets only the turn's read-only tools, such as `read`, so it runs no
-  commands; a short task prompt; and a context window of its own. It does not get the
-  parent's history. Its answer is bounded text that names files and lines. It cannot
-  write, ask the user, or delegate again.
-- **Model.** The child runs on the parent's model unless the application names another,
-  such as a faster one.
+- **Child.** It gets only read-only tools: the turn's `read`, whose comparisons keep
+  using the host-pinned base, and Git history and blame lookups through a fixed set of
+  subcommands. It runs no other commands. It gets a short task prompt and a context
+  window of its own, not the parent's history. It cannot write, ask the user, or
+  delegate again.
+- **Answer.** A bounded summary plus locations in worktree files, each a path, a line,
+  and the text quoted from that line. The harness checks each quote against the worktree
+  before the parent sees the answer. A child whose quotes do not match gets one
+  correction; if they still do not match, the answer goes back marked unverified and the
+  parent does the search itself.
+- **Model.** The child runs on the parent's model unless the application names another.
+  The first alternative to measure is a smaller model from the parent's own provider; a
+  child never runs on a provider the user did not choose.
+- **Caching.** A child's prompt is meant to be identical across children, so provider
+  prompt caches can reuse it; see the open question on instruction files.
 - **Limits.** A child is bounded by its request count and answer size, not by time. It
   is cancelled with its turn. Calls the model sends together may run at the same time,
   up to a small cap.
@@ -736,14 +751,17 @@ its own and hands back only its conclusion.
   every other session behaves as it does today.
 
 Agentty's live benchmark, which runs real sessions through `agentty run`, compares the
-same tasks with the tool on and off, per model: input and output tokens of the parent
-and in total, cost, wall time, request count, and pass rate. The experiment succeeds if
-search-heavy tasks cost less in total without passing less often; it is dropped if the
-child's own prompt and requests cost more than they save.
+same tasks three ways per model: the tool off, on with the parent's model, and on with a
+smaller model. It records input and output tokens of the parent and in total, cost, wall
+time, request count, and pass rate, over enough repeated runs to tell a difference from
+run-to-run variation. The experiment succeeds if search-heavy tasks cost less in total
+without passing less often; it is dropped if the child's own prompt and requests cost
+more than they save. A parent's repeated history is mostly read from the provider's
+cache at a reduced price, so the saving has to come from the first read of large results
+and from a smaller parent context.
 
 Open questions:
 
-- Whether the child's answer is free text or a small schema of locations and a summary.
 - Whether the child reads repository instruction files or only the tool rules. Leaving
   them out keeps its prompt small and its prefix the same for every child, which helps
   provider prompt caching.
