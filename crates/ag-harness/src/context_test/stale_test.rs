@@ -193,7 +193,7 @@ fn stale_results_are_cleared_within_the_budget_once_they_are_a_quarter_of_the_re
         notice["context_cleared"]
             .as_str()
             .expect("notice text")
-            .contains("a later write, named in superseded_by, changed the file it showed")
+            .contains("a later write, named in superseded_by, changed a file it showed")
     );
     assert_eq!(fitted.messages()[3..], request.messages()[3..7]);
     assert_eq!(activity.superseded_results(), 1);
@@ -558,7 +558,13 @@ fn a_later_write_to_the_same_file_supersedes_earlier_writes_and_reads() {
     record(
         &mut request,
         &write_call("w2", "@@ -1 +1 @@\n-b\n+c\n"),
-        json!({"path": "src/lib.rs", "status": "rejected"}).to_string(),
+        json!({
+            "current": {"content": "b\n".repeat(500), "end_line": 500, "start_line": 1},
+            "error": "invalid patch: hunk 1 context and removed lines do not match",
+            "path": "src/lib.rs",
+            "status": "rejected",
+        })
+        .to_string(),
     );
     record(
         &mut request,
@@ -573,15 +579,22 @@ fn a_later_write_to_the_same_file_supersedes_earlier_writes_and_reads() {
 
     // Act
     let superseded = superseded(request.messages());
+    let rewrite = Supersession {
+        by: "w4",
+        cause: SupersessionCause::Rewrite,
+    };
     let notice = elided_result(
         &request.messages()[4],
         &CallRecords::default(),
-        Some(&Supersession {
-            by: "w4",
-            cause: SupersessionCause::Rewrite,
-        }),
+        Some(&rewrite),
     )
     .expect("notice");
+    let rejected_notice = elided_result(
+        &request.messages()[6],
+        &CallRecords::default(),
+        Some(&rewrite),
+    )
+    .expect("rejected notice");
 
     // Assert
     assert_eq!(
@@ -598,6 +611,21 @@ fn a_later_write_to_the_same_file_supersedes_earlier_writes_and_reads() {
     assert_eq!(notice["status"], json!("applied"));
     assert_eq!(notice["superseded_by"], json!("w4"));
     assert_eq!(notice.get("current"), None);
+    assert!(
+        notice["context_cleared"]
+            .as_str()
+            .expect("notice text")
+            .contains("may no longer be current. The call already ran")
+    );
+    let rejected_notice = result_json(&rejected_notice);
+    assert_eq!(rejected_notice["status"], json!("rejected"));
+    assert_eq!(rejected_notice.get("current"), None);
+    assert_eq!(
+        rejected_notice["context_cleared"],
+        "This earlier write result was cleared from the context because a later write, named in \
+         superseded_by, changed the same file. This write was rejected and changed nothing; the \
+         file has since changed, so check its current lines before retrying the edit."
+    );
 }
 
 #[test]
@@ -646,7 +674,7 @@ fn superseded_notices_name_the_cause_and_keep_command_outcomes() {
         write_notice["context_cleared"]
             .as_str()
             .expect("notice text")
-            .contains("changed the file")
+            .contains("changed a file it showed, so its content may no longer be current")
     );
     assert_eq!(note, None);
 }

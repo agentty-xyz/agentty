@@ -611,8 +611,8 @@ fn shows_written_lines_up_to_the_bounds_and_merges_changes_seven_lines_apart() {
     assert_eq!(sixty.get("omitted"), None);
     assert_eq!(
         one_more["omitted"],
-        "The result is cut to fit: lines 61 around the changes are not shown; read them with \
-         offset=61 if you need them."
+        "The result is cut to fit: line 61 around the changes is not shown; read it with \
+         offset=61 if you need it."
     );
     assert_eq!(full["current"][0]["content"], full_line);
     assert_eq!(full.get("omitted"), None);

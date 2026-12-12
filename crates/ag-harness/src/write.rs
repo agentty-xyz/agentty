@@ -570,17 +570,20 @@ impl ShownLines {
 /// Describes the line ranges, each `left_out` as zero-based indexes, that a
 /// cut result does not show, and the `offset` to read from.
 fn omitted_note(offset: usize, left_out: impl Iterator<Item = Range<usize>>) -> String {
-    let ranges = left_out
+    let ranges: Vec<String> = left_out
         .map(|range| match range.len() {
             1 => range.end.to_string(),
             _ => format!("{}-{}", range.start + 1, range.end),
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect();
+    let (lines, are, them) = match ranges.as_slice() {
+        [only] if !only.contains('-') => (format!("line {only}"), "is", "it"),
+        _ => (format!("lines {}", ranges.join(", ")), "are", "them"),
+    };
 
     format!(
-        "The result is cut to fit: lines {ranges} around the changes are not shown; read them \
-         with offset={offset} if you need them."
+        "The result is cut to fit: {lines} around the changes {are} not shown; read {them} with \
+         offset={offset} if you need {them}."
     )
 }
 

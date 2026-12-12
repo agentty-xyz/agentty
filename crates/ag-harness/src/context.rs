@@ -3002,21 +3002,29 @@ impl SupersessionCause {
             }
             Self::Write => {
                 "This earlier read result was cleared from the context because a later write, \
-                 named in superseded_by, changed the file it showed, so its content is not \
-                 current. The `current` of the latest applied write to the file shows the lines it \
-                 changed, as written; use them while shown. If you need other lines, or that \
-                 result was cleared too, read the file again, narrowed with offset/limit, before \
-                 using it."
+                 named in superseded_by, changed a file it showed, so its content may no longer be \
+                 current. That write is the latest applied write to a file this read showed; its \
+                 `current` shows the lines it changed, as written; use them while shown. If you \
+                 need other lines, or that result was cleared too, read the file again, narrowed \
+                 with offset/limit, before using it."
             }
             Self::Rewrite => {
                 "This earlier write result was cleared from the context because a later write, \
-                 named in superseded_by, changed the same file again, so the lines it showed are \
-                 not current. The call already ran with the outcome recorded here; do NOT repeat \
-                 it."
+                 named in superseded_by, changed the same file again, so the lines it showed may \
+                 no longer be current. The call already ran with the outcome recorded here; do NOT \
+                 repeat it."
             }
         }
     }
 }
+
+/// Notice for a rejected write's result that a later applied write to the
+/// same file superseded: the rejected edit never happened, so it may still
+/// be needed, but against the file as it is now.
+const REJECTED_REWRITE_NOTICE: &str =
+    "This earlier write result was cleared from the context because a later write, named in \
+     superseded_by, changed the same file. This write was rejected and changed nothing; the file \
+     has since changed, so check its current lines before retrying the edit.";
 
 /// Earlier tool rounds of the current turn left out of the request, the
 /// notes that stand in for them, and any summary of what they established.
@@ -3637,7 +3645,14 @@ fn cleared_result_notice(
     superseded: Option<&Supersession<'_>>,
 ) -> String {
     let is_read = name == "read";
+    let rejected = || {
+        serde_json::from_str::<Value>(content)
+            .is_ok_and(|result| result.get("status") == Some(&Value::from("rejected")))
+    };
     let text = match superseded {
+        Some(supersession) if supersession.cause == SupersessionCause::Rewrite && rejected() => {
+            REJECTED_REWRITE_NOTICE
+        }
         Some(supersession) => supersession.cause.notice(),
         None if is_read => {
             "This earlier read result was cleared to fit the context window, so its content is not \
