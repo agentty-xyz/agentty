@@ -9,10 +9,15 @@ and change through tasks filed under milestones.
   run the same scenarios.
 - **MCP.** The tools, prompts, and instructions an agent's client receives, served over
   stateless Streamable HTTP behind access tokens.
-- **Ports.** Delivery of notices, planning of ideas, embedding of text, and verification
-  of extra credentials are supplied by the program that embeds the crate. A port left
-  out switches its feature off and changes no rule. `planner::model::ModelPlanner` plans
-  ideas on any `provider/model` through `ag-harness`.
+- **Ports.** Delivery of notices, planning of ideas, embedding of text, snapshots of a
+  project's repositories, and verification of extra credentials are supplied by the
+  program that embeds the crate. A port left out switches its feature off and changes no
+  rule. `planner::model::ModelPlanner` plans ideas on any `provider/model` through
+  `ag-harness`.
+- **Repository snapshots.** `snapshot::RepositorySnapshots` answers a read-only tree of
+  one `owner/name` and its commit, or why it cannot. `snapshot::LocalCheckouts` serves
+  configured directories, and `snapshot::tool` reads a snapshot with `list_files`,
+  `read_file`, and `search_text`, which stay inside its root.
 
 The crate reads no configuration, environment, or process state. To run Sync as a
 server, install the [`ag-sync-server`](https://crates.io/crates/ag-sync-server) binary

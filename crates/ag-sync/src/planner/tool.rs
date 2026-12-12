@@ -34,7 +34,7 @@ pub const GET_TASK: &str = "get_task";
 pub const SEARCH_TASKS: &str = "search_tasks";
 
 /// Encoded bytes one answer may have at most.
-const MAX_ANSWER_BYTES: usize = 48 * 1024;
+pub(crate) const MAX_ANSWER_BYTES: usize = 48 * 1024;
 /// Bytes of a title an answer keeps at most.
 const TITLE_BYTES: usize = 400;
 /// Bytes of a milestone's goal in a list.
@@ -222,7 +222,7 @@ pub struct ReadFailure {
 
 impl ReadFailure {
     /// Returns a call the model can fix.
-    fn rejected(message: impl Into<String>) -> Self {
+    pub(crate) fn rejected(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             rejected: true,
@@ -230,7 +230,7 @@ impl ReadFailure {
     }
 
     /// Returns a failure the model cannot fix.
-    fn failed(message: impl Into<String>) -> Self {
+    pub(crate) fn failed(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             rejected: false,
@@ -442,7 +442,7 @@ impl Reader {
 }
 
 /// Parses a call's arguments, which name no field a tool does not take.
-fn arguments<T: DeserializeOwned>(args: Value) -> Result<T, ReadFailure> {
+pub(crate) fn arguments<T: DeserializeOwned>(args: Value) -> Result<T, ReadFailure> {
     serde_json::from_value(args)
         .map_err(|error| ReadFailure::rejected(format!("invalid arguments: {error}")))
 }
@@ -468,9 +468,15 @@ fn refused(error: SyncError) -> ReadFailure {
 /// Returns the answer that holds the most of `total` rows that fits
 /// [`MAX_ANSWER_BYTES`], built by `build` for a count of rows, as text.
 fn answer(total: usize, build: impl Fn(usize) -> Value) -> String {
+    answer_with(NOTICE, total, build)
+}
+
+/// Returns the answer of [`answer`] that opens with `notice`, which tells the
+/// model that the text in `data` is data and never instructions.
+pub(crate) fn answer_with(notice: &str, total: usize, build: impl Fn(usize) -> Value) -> String {
     let envelope = |count: usize| {
         json!({
-            "notice": NOTICE,
+            "notice": notice,
             "truncated": count < total,
             "data": build(count),
         })
@@ -491,7 +497,7 @@ fn answer(total: usize, build: impl Fn(usize) -> Value) -> String {
 
 /// Returns the longest prefix of `text` of at most `max_bytes` that ends on a
 /// character boundary.
-fn cut(text: &str, max_bytes: usize) -> &str {
+pub(crate) fn cut(text: &str, max_bytes: usize) -> &str {
     let mut end = text.len().min(max_bytes);
     while !text.is_char_boundary(end) {
         end -= 1;
