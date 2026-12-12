@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use ag_sync::domain::roster::FIRST_ID as FIRST;
 use sqlx::Connection;
 use tempfile::TempDir;
 
@@ -88,13 +89,13 @@ async fn members_are_added_listed_and_removed() {
     let after = fixture.member(MemberCommand::List).await;
 
     // Assert
-    assert_eq!(added, Ok(("1\talice\n".to_owned(), String::new())));
+    assert_eq!(added, Ok((format!("{FIRST}\talice\n"), String::new())));
     assert_eq!(
         listed.map(|(out, _)| out),
-        Ok("1\talice\n2\tbob\n".to_owned())
+        Ok(format!("{FIRST}\talice\n{}\tbob\n", FIRST + 1))
     );
     assert_eq!(removed, Ok((String::new(), String::new())));
-    assert_eq!(after.map(|(out, _)| out), Ok("1\talice\n".to_owned()));
+    assert_eq!(after.map(|(out, _)| out), Ok(format!("{FIRST}\talice\n")));
 }
 
 #[tokio::test]

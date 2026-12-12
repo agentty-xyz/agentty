@@ -8,6 +8,11 @@ use ag_sync_types::limit::LOGIN_MAX_CHARS;
 use crate::domain::account::Account;
 use crate::domain::refusal::Refusal;
 
+/// The first identifier the roster issues: above every identifier GitHub
+/// gives an account, so a member never acts as an account that a store kept
+/// before the roster existed.
+pub const FIRST_ID: u64 = 1 << 40;
+
 /// A member of the roster.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RosterMember {

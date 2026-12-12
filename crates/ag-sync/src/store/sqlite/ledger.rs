@@ -277,7 +277,7 @@ static ROSTER: Table = Table {
     order: "id",
 };
 
-/// The one row that keeps the highest identifier the roster issued.
+/// The one row that keeps how many identifiers the roster issued.
 static ROSTER_COUNTER: Table = Table {
     columns: &[("singleton", Int), ("issued", Int)],
     key: 1,
@@ -496,7 +496,7 @@ pub(super) fn dump_token(hash: &SecretHash, token: &Token, snapshot: &mut Snapsh
     );
 }
 
-/// Returns the roster's members and the highest identifier it issued.
+/// Returns the roster's members and how many identifiers it issued.
 ///
 /// # Errors
 ///

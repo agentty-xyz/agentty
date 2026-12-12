@@ -1662,16 +1662,7 @@ impl Store for MemoryStore {
     }
 
     async fn create_token(&self, token: NewToken) -> Result<Token, SyncError> {
-        let mut state = self.state();
-        let github_id = token.token.account.github_id;
-        let now_ms = token.token.created_at_ms;
-        state.tokens.retain(|_, existing| {
-            existing.account.github_id != github_id
-                || existing.expires_at_ms.is_none_or(|exp| exp > now_ms)
-        });
-        state.tokens.insert(token.hash, token.token.clone());
-
-        Ok(token.token)
+        Ok(self.state().store_token(token))
     }
 
     async fn list_tokens(&self, github_id: u64) -> Result<Vec<Token>, SyncError> {
@@ -2077,12 +2068,12 @@ impl Store for MemoryStore {
         {
             return Err(roster::login_taken().into());
         }
-        state.roster_issued += 1;
         let member = RosterMember {
             added_at_ms: now_ms,
-            id: state.roster_issued,
+            id: roster::FIRST_ID + state.roster_issued,
             login: login.to_owned(),
         };
+        state.roster_issued += 1;
         state.roster.insert(member.id, member.clone());
 
         Ok(member)
@@ -2109,8 +2100,8 @@ impl Store for MemoryStore {
     }
 
     async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError> {
-        let listed = self
-            .state()
+        let mut state = self.state();
+        let listed = state
             .roster
             .get(&token.token.account.github_id)
             .is_some_and(|member| member.login == token.token.account.github_login);
@@ -2118,7 +2109,7 @@ impl Store for MemoryStore {
             return Err(Refusal::MemberNotFound.into());
         }
 
-        self.create_token(token).await
+        Ok(state.store_token(token))
     }
 }
 
@@ -2129,7 +2120,7 @@ pub(super) struct State {
     pub(super) projects: BTreeMap<ProjectId, Ledger>,
     /// The roster's members, by identifier.
     pub(super) roster: BTreeMap<u64, RosterMember>,
-    /// The highest identifier the roster issued, so a removed member's is
+    /// How many identifiers the roster issued, so a removed member's is
     /// never issued again.
     pub(super) roster_issued: u64,
     /// Live tokens by the hash of their secret.
@@ -2137,6 +2128,20 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Stores `token`, after dropping the expired ephemeral tokens of its
+    /// account.
+    fn store_token(&mut self, token: NewToken) -> Token {
+        let github_id = token.token.account.github_id;
+        let now_ms = token.token.created_at_ms;
+        self.tokens.retain(|_, existing| {
+            existing.account.github_id != github_id
+                || existing.expires_at_ms.is_none_or(|exp| exp > now_ms)
+        });
+        self.tokens.insert(token.hash, token.token.clone());
+
+        token.token
+    }
+
     /// Stores `project` with its owner as its only member and seeds `seed`
     /// in the same step.
     ///

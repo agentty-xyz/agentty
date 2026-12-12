@@ -1,7 +1,8 @@
 -- The roster of a self-hosted Sync: the members an operator names, each with
--- the identifier the store issued. A removed member's row goes, and
--- `roster_counter` keeps the highest identifier issued, so no identifier is
--- issued twice. A member's tokens are rows of `token` whose `github_id` is
+-- the identifier the store issued: 2^40 plus the number of identifiers issued
+-- before it, above every identifier GitHub gives an account. A removed
+-- member's row goes, and `roster_counter` keeps that number, so no identifier
+-- is issued twice. A member's tokens are rows of `token` whose `github_id` is
 -- its identifier.
 
 CREATE TABLE roster (

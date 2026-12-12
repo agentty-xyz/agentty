@@ -4,10 +4,13 @@
 use super::support_test::{TestResult, project};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::roster::RosterMember;
+use crate::domain::roster::{FIRST_ID, RosterMember};
 use crate::domain::secret::SecretHash;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::store::{Seed, Store};
+
+/// How many times the race is run.
+const RACES: usize = 20;
 
 /// Returns whether `outcome` is the refusal `refusal`.
 fn refused<Value>(outcome: &Result<Value, SyncError>, refusal: &Refusal) -> bool {
@@ -35,7 +38,7 @@ pub(crate) async fn members_get_ascending_identifiers_and_a_login_is_held_once_i
     let roster = store.roster().await?;
 
     // Assert
-    assert!(first.id >= 1 && second.id > first.id);
+    assert!(first.id >= FIRST_ID && second.id > first.id);
     assert_eq!(first.login, "alice");
     assert_eq!(first.added_at_ms, 10);
     assert!(matches!(same, Err(SyncError::Refused(Refusal::Invalid(_)))));
@@ -171,6 +174,34 @@ pub(crate) async fn a_member_of_a_project_stays_on_the_roster(store: &dyn Store)
     ));
     assert_eq!(store.roster().await?, vec![alice]);
     assert!(admitted.is_some());
+
+    Ok(())
+}
+
+pub(crate) async fn simultaneous_token_creation_and_removal_leave_no_token_of_a_removed_member(
+    store: &dyn Store,
+) -> TestResult {
+    for round in 0..RACES {
+        // Arrange
+        let member = store
+            .add_roster_member(&format!("racer{round}"), 10)
+            .await?;
+        let secret = format!("ags_race{round}");
+
+        // Act
+        let (created, removed) = futures_util::future::join(
+            store.create_roster_token(token_of(&member, &format!("tok_{round}"), &secret)?),
+            store.remove_roster_member(member.id),
+        )
+        .await;
+        let admitted = store.authenticate(SecretHash::of(&secret), 50).await?;
+
+        // Assert
+        removed?;
+        assert!(created.is_ok() || refused(&created, &Refusal::MemberNotFound));
+        assert_eq!(admitted, None, "round {round}");
+        assert_eq!(store.list_tokens(member.id).await?, Vec::new());
+    }
 
     Ok(())
 }

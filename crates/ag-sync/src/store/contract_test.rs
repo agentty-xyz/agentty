@@ -227,6 +227,7 @@ macro_rules! scenarios {
             roster_test::a_roster_token_acts_as_its_member_until_the_member_is_removed,
             roster_test::a_roster_token_needs_the_account_of_a_member_of_the_roster,
             roster_test::a_member_of_a_project_stays_on_the_roster,
+            roster_test::simultaneous_token_creation_and_removal_leave_no_token_of_a_removed_member,
             work_test::a_start_creates_its_task_once_a_milestone_fits_it,
             work_test::a_start_finds_no_project_the_account_is_not_a_member_of,
             work_test::a_start_with_no_close_open_milestone_is_refused_and_creates_nothing,

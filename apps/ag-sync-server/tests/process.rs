@@ -10,6 +10,7 @@ mod support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
+use ag_sync::domain::roster;
 use ag_sync::store::Store;
 use ag_sync::store::postgres::PostgresStore;
 use ag_sync::store::sqlite::SqliteStore;
@@ -631,7 +632,10 @@ fn a_member_command_needs_a_store_and_refuses_a_login_that_breaks_the_rules() ->
         unknown.1
     );
     assert_eq!(environment.status.code(), Some(0));
-    assert_eq!(String::from_utf8(environment.stdout)?, "1\tdave\n");
+    assert_eq!(
+        String::from_utf8(environment.stdout)?,
+        format!("{}\tdave\n", roster::FIRST_ID)
+    );
 
     Ok(())
 }
