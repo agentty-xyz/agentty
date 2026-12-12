@@ -25,8 +25,8 @@ const REASONING: &str = "The user wants a notes file; write it, then confirm.";
 const NOTES_ANSWER: &str = "Created notes.txt with the word harness.";
 /// Answer the scripted provider returns to the follow-up turn.
 const SUMMARY_ANSWER: &str = "The notes file holds one line: harness.";
-/// Inspector fact of a turn whose provider reported no reasoning count, as
-/// the padded label column writes it.
+/// Inspector fact of a turn with a request that reported no usage, which
+/// leaves its reasoning count unknown, as the padded label column writes it.
 const UNKNOWN_REASONING_FACT: &str = "Reasoning tokens  —";
 /// Inspector fact of a turn whose provider reported zero reasoning tokens.
 const ZERO_REASONING_FACT: &str = "Reasoning tokens  0";
@@ -172,12 +172,15 @@ async fn test_trajectory_inspector() -> E2eResult {
                     .wait_for_text("Trajectory", 5000)
                     .wait_for_text("2 turns", 5000)
                     // Expand every turn and inspect the first turn, whose
-                    // provider reported no reasoning count.
+                    // tool-call request reported no usage.
                     .write_text("L")
                     .press_key("g")
                     .step(common::wait_for_frame_text(&[UNKNOWN_REASONING_FACT], &[]))
                     .wait_for_stable_frame(300, 3000)
-                    .capture_labeled("unknown_reasoning", "Turn 1 usage, reasoning unknown")
+                    .capture_labeled(
+                        "partly_unreported_usage",
+                        "Turn 1 usage, one request unreported",
+                    )
                     // Select the first turn's assistant message.
                     .press_key("j")
                     .press_key("j")
@@ -232,10 +235,10 @@ async fn test_trajectory_inspector() -> E2eResult {
 /// documents.
 fn assert_trajectory_captures(report: &ProofReport) {
     let text = |index: usize| common::frame_from_capture(&report.captures[index]).all_text();
-    let unknown = text(0);
-    assert_eq!(fact(&unknown, "Input tokens"), Some("≥30"), "{unknown}");
-    assert_eq!(fact(&unknown, "Output tokens"), Some("≥7"), "{unknown}");
-    assert_eq!(fact(&unknown, "Reasoning tokens"), Some("—"), "{unknown}");
+    let partial = text(0);
+    assert_eq!(fact(&partial, "Input tokens"), Some("≥30"), "{partial}");
+    assert_eq!(fact(&partial, "Output tokens"), Some("≥7"), "{partial}");
+    assert_eq!(fact(&partial, "Reasoning tokens"), Some("—"), "{partial}");
     let message = text(1);
     for expected in [
         "Turn 1",

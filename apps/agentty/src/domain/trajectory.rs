@@ -383,14 +383,15 @@ impl Trajectory {
         }
     }
 
-    /// Returns the tool calls and tokens of every turn; turns that recorded
-    /// no usage add no tokens.
+    /// Returns the tool calls and tokens of every turn. A turn that recorded
+    /// no usage counts as unreported, so the total is unknown when no turn
+    /// recorded any and a lower bound when some did not.
     pub fn totals(&self) -> (usize, TokenTotal) {
         let calls = self.turns.iter().map(tool_call_count).sum();
         let tokens = self
             .turns
             .iter()
-            .filter_map(|record| record.usage.map(TokenTotal::of))
+            .map(|record| record.usage.map_or(TokenTotal::Unreported, TokenTotal::of))
             .reduce(TokenTotal::add)
             .unwrap_or(TokenTotal::Known {
                 count: 0,

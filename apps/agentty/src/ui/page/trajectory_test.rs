@@ -126,7 +126,7 @@ fn wide_page_shows_totals_tree_and_inspector_side_by_side() {
 
     // Assert
     assert!(
-        rows[0].starts_with("Trajectory  Add notes  ·  3 turns · 2 calls · 3.0k tok"),
+        rows[0].starts_with("Trajectory  Add notes  ·  3 turns · 2 calls · ≥3.0k tok"),
         "{page}"
     );
     for text in [

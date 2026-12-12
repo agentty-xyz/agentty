@@ -483,6 +483,25 @@ fn token_totals_mark_unreported_requests_as_the_usage_panel_does() {
 }
 
 #[test]
+fn token_totals_are_unknown_when_no_turn_recorded_usage() {
+    // Arrange
+    let without_usage = |index| {
+        let mut turn = turn(index, &["Create notes"], None, Vec::new());
+        turn.usage = None;
+
+        turn
+    };
+    let trajectory = Trajectory::new(vec![without_usage(0), without_usage(1)]);
+
+    // Act
+    let (_, tokens) = trajectory.totals();
+
+    // Assert
+    assert_eq!(tokens, TokenTotal::Unreported);
+    assert_eq!(Trajectory::new(Vec::new()).totals(), (0, known(0)));
+}
+
+#[test]
 fn token_total_labels_spell_unknown_and_lower_bounds_as_the_usage_panel_does() {
     // Arrange
     let cases = [
@@ -550,7 +569,7 @@ fn turn_stats_and_totals_count_calls_tokens_and_duration() {
     );
     assert_eq!(second.status, TranscriptTurnStatus::Failed);
     assert_eq!(second.tokens, None);
-    assert_eq!(trajectory.totals(), (2, known(120)));
+    assert_eq!(trajectory.totals(), (2, lower_bound(120)));
     assert_eq!(trajectory.turn_count(), 2);
     assert!(!trajectory.is_empty());
     assert!(Trajectory::new(Vec::new()).is_empty());
