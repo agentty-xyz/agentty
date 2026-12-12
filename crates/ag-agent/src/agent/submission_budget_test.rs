@@ -32,6 +32,7 @@ fn request(limit: usize) -> OneShotRequest {
         prompt: "Summarize changes".into(),
         provider_call_budget: Some(ProviderCallBudget::new(limit)),
         request_kind: AgentRequestKind::UtilityPrompt,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         reasoning_level: ReasoningLevel::default(),
         speed_mode: SpeedMode::Normal,
     }

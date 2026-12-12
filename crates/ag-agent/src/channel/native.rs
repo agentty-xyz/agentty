@@ -32,7 +32,7 @@ use ag_harness::{
     Repository, Run, RunError, RunEventKind, RunOutcome, RunOutput, RunRequest, Session,
     SessionError, TurnRange, TurnRecord, TurnReport, Unsettled,
 };
-use ag_protocol::{AgentResponse, ProtocolRequestProfile};
+use ag_protocol::{AgentResponse, ProtocolRequestProfile, SessionTurnKind};
 use ag_session::AgentKind;
 use ag_telemetry::{Context, FutureExt as _};
 use futures_core::Stream as _;
@@ -175,6 +175,7 @@ async fn run_session_turn(
         repository: &repository,
         running_model,
         session_id: &session_id,
+        session_turn_kind: req.session_turn_kind,
         summary_model: summary_model.as_ref(),
     };
     let (session, history) = opener.open(&selection).await?;
@@ -431,10 +432,10 @@ async fn session_run_options(
     if let Some(notice) = sandbox.notice() {
         let _ = events.send(TurnEvent::Notice(notice));
     }
-    let profile = req.request_kind.protocol_profile();
+    let schema = output_schema(req.request_kind.protocol_profile(), req.session_turn_kind)?;
 
     let mut options = RunOptions::new(
-        profile,
+        schema,
         req.permission_mode,
         environment,
         &req.tool_environment,
@@ -768,6 +769,9 @@ struct SessionOpener<'a> {
     repository: &'a Repository,
     running_model: Option<RunningModel>,
     session_id: &'a str,
+    /// Kind whose answer schema a newly created session stores; each turn
+    /// still sends its own.
+    session_turn_kind: SessionTurnKind,
     summary_model: Option<&'a ModelSelection>,
 }
 
@@ -798,7 +802,10 @@ impl SessionOpener<'_> {
                     )(error));
                 }
                 let session = harness
-                    .session(self.session_id, output_schema(self.profile)?)
+                    .session(
+                        self.session_id,
+                        output_schema(self.profile, self.session_turn_kind)?,
+                    )
                     .system_prompt(system_prompt())
                     .create()
                     .await

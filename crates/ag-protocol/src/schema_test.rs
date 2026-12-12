@@ -4,12 +4,13 @@
 
 use serde_json::Value;
 
-use crate::model::{ProtocolRequestProfile, questions_field_description};
+use crate::model::{ProtocolRequestProfile, SessionTurnKind, questions_field_description};
 use crate::schema::{
     SchemaRequiredPolicy, agent_response_json_schema, agent_response_output_schema,
     bounded_protocol_output_schema, focused_review_json_schema, inject_additional_properties_false,
-    inject_dynamic_schema_guidance, inject_minimum_required_protocol_key,
+    inject_dynamic_schema_guidance, inject_minimum_required_protocol_key, keep_session_turn_fields,
     normalize_required_for_codex, protocol_json_schema_json, protocol_output_schema,
+    remove_unreferenced_definitions,
 };
 
 /// Directory of the committed schemas, relative to the repository root.
@@ -83,7 +84,11 @@ fn session_notes_are_a_plain_string_array_on_every_transport() {
         (SchemaRequiredPolicy::MinimumProtocolKeys, false),
     ] {
         // Act
-        let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, policy);
+        let schema = protocol_output_schema(
+            ProtocolRequestProfile::SessionTurn,
+            SessionTurnKind::GraphNode,
+            policy,
+        );
         let notes = &schema["properties"]["notes"];
         let required = schema["required"].as_array().expect("required keys");
 
@@ -107,7 +112,8 @@ fn bounded_schema_adds_only_the_question_bounds_to_the_transport_schema() {
     ] {
         // Arrange
         let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
-        let mut expected = protocol_output_schema(profile, policy);
+        let kind = SessionTurnKind::Chat;
+        let mut expected = protocol_output_schema(profile, kind, policy);
         let question = &mut expected["$defs"]["QuestionItem"]["properties"];
         question["text"]["minLength"] = serde_json::json!(1);
         question["text"]["maxLength"] = serde_json::json!(2000);
@@ -116,12 +122,142 @@ fn bounded_schema_adds_only_the_question_bounds_to_the_transport_schema() {
         question["options"]["items"]["maxLength"] = serde_json::json!(300);
 
         // Act
-        let bounded = bounded_protocol_output_schema(profile, policy);
+        let bounded = bounded_protocol_output_schema(profile, kind, policy);
 
         // Assert
         assert_eq!(bounded, expected);
-        assert_ne!(bounded, protocol_output_schema(profile, policy));
+        assert_ne!(bounded, protocol_output_schema(profile, kind, policy));
     }
+}
+
+#[test]
+/// Each session-turn kind is offered `answer`, `questions`, and only the
+/// optional field its prompt uses, with only the definitions its fields
+/// reference, on every transport.
+fn session_turn_kinds_offer_only_the_optional_field_they_use() {
+    // Arrange
+    let expected = [
+        (
+            SessionTurnKind::Chat,
+            vec!["answer", "questions"],
+            vec!["QuestionItem"],
+        ),
+        (
+            SessionTurnKind::GraphNode,
+            vec!["answer", "notes", "questions"],
+            vec!["QuestionItem"],
+        ),
+        (
+            SessionTurnKind::Orchestrator,
+            vec!["answer", "graph_directives", "questions"],
+            vec![
+                "GraphDirective",
+                "GraphDirectiveKind",
+                "GraphDirectiveNode",
+                "QuestionItem",
+            ],
+        ),
+        (
+            SessionTurnKind::ReviewComments,
+            vec!["answer", "questions", "review_comment_outcomes"],
+            vec![
+                "QuestionItem",
+                "ReviewCommentOutcome",
+                "ReviewCommentResolution",
+            ],
+        ),
+    ];
+
+    for (kind, fields, definitions) in expected {
+        for policy in [
+            SchemaRequiredPolicy::AllProperties,
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ] {
+            // Act
+            let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, kind, policy);
+
+            // Assert
+            let keys = |pointer: &str| -> Vec<&str> {
+                schema[pointer]
+                    .as_object()
+                    .expect("object")
+                    .keys()
+                    .map(String::as_str)
+                    .collect()
+            };
+            assert_eq!(keys("properties"), fields, "{kind:?} {policy:?}");
+            assert_eq!(keys("$defs"), definitions, "{kind:?} {policy:?}");
+        }
+    }
+}
+
+#[test]
+/// A profile other than the session turn is given the same schema whatever
+/// the kind.
+fn other_profiles_ignore_the_session_turn_kind() {
+    for profile in [
+        ProtocolRequestProfile::FocusedReview,
+        ProtocolRequestProfile::GraphProposal,
+        ProtocolRequestProfile::ReviewMetadata,
+        ProtocolRequestProfile::UtilityPrompt,
+    ] {
+        // Arrange
+        let policy = SchemaRequiredPolicy::AllProperties;
+
+        // Act
+        let chat = protocol_output_schema(profile, SessionTurnKind::Chat, policy);
+        let orchestrator = protocol_output_schema(profile, SessionTurnKind::Orchestrator, policy);
+
+        // Assert
+        assert_eq!(chat, orchestrator, "{profile:?}");
+    }
+}
+
+#[test]
+/// Pruning keeps a definition that another kept definition references,
+/// leaves references outside `$defs` alone, and drops definitions that
+/// nothing reaches.
+fn unreferenced_definitions_are_removed_transitively() {
+    // Arrange
+    let mut schema = serde_json::json!({
+        "properties": {
+            "kept": {"$ref": "#/$defs/Outer"},
+            "again": {"$ref": "#/$defs/Inner"},
+            "missing": {"$ref": "#/$defs/Missing"},
+            "external": {"$ref": "other.json#/Thing"},
+            "tagged": {"$ref": 1}
+        },
+        "$defs": {
+            "Outer": {"items": [{"$ref": "#/$defs/Inner"}]},
+            "Inner": {"type": "string"},
+            "Orphan": {"$ref": "#/$defs/Inner"}
+        }
+    });
+
+    // Act
+    remove_unreferenced_definitions(&mut schema);
+
+    // Assert
+    assert_eq!(
+        schema["$defs"],
+        serde_json::json!({
+            "Outer": {"items": [{"$ref": "#/$defs/Inner"}]},
+            "Inner": {"type": "string"}
+        })
+    );
+}
+
+#[test]
+/// A schema with neither properties nor definitions has nothing to drop.
+fn a_schema_without_properties_or_definitions_keeps_its_shape() {
+    // Arrange
+    let mut schema = serde_json::json!({"type": "object"});
+
+    // Act
+    keep_session_turn_fields(&mut schema, SessionTurnKind::Chat);
+
+    // Assert
+    assert_eq!(schema, serde_json::json!({"type": "object"}));
 }
 
 #[test]
@@ -134,12 +270,13 @@ fn bounded_schema_leaves_a_profile_without_questions_unchanged() {
     ] {
         // Arrange
         let policy = SchemaRequiredPolicy::MinimumProtocolKeys;
+        let kind = SessionTurnKind::Chat;
 
         // Act
-        let bounded = bounded_protocol_output_schema(profile, policy);
+        let bounded = bounded_protocol_output_schema(profile, kind, policy);
 
         // Assert
-        assert_eq!(bounded, protocol_output_schema(profile, policy));
+        assert_eq!(bounded, protocol_output_schema(profile, kind, policy));
     }
 }
 
@@ -150,6 +287,7 @@ fn bounded_schema_accepts_usable_questions_and_rejects_degenerate_ones() {
     // Arrange
     let schema = bounded_protocol_output_schema(
         ProtocolRequestProfile::SessionTurn,
+        SessionTurnKind::Chat,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     );
     let validator = jsonschema::validator_for(&schema).expect("valid schema");
@@ -445,6 +583,7 @@ fn focused_review_output_schema_is_transport_compatible() {
     // Arrange / Act
     let schema = protocol_output_schema(
         ProtocolRequestProfile::FocusedReview,
+        SessionTurnKind::Chat,
         SchemaRequiredPolicy::AllProperties,
     );
 
@@ -525,26 +664,35 @@ fn session_turn_schema_describes_only_its_fields() {
 
 #[test]
 /// The schema sent with every request of a turn stays within a byte budget
-/// on each profile, for the native harness, whose prompted providers read
-/// it as system-prompt text, and for the transports that list every key as
-/// required. A description that grows past its budget is a prompt change:
-/// shorten it, or raise the budget and evaluate it as
-/// `skills/evaluate-prompts/SKILL.md` describes.
+/// on each profile and session-turn kind, for the native harness, whose
+/// prompted providers read it as system-prompt text, and for the transports
+/// that list every key as required. A description that grows past its
+/// budget is a prompt change: shorten it, or raise the budget and evaluate
+/// it as `skills/evaluate-prompts/SKILL.md` describes.
 fn compact_schemas_stay_within_their_byte_budgets() {
     // Arrange
+    let session_turn = ProtocolRequestProfile::SessionTurn;
+    let chat = SessionTurnKind::Chat;
     let budgets = [
-        (ProtocolRequestProfile::SessionTurn, 3_100, 3_100),
-        (ProtocolRequestProfile::GraphProposal, 10_400, 10_400),
-        (ProtocolRequestProfile::FocusedReview, 4_300, 4_300),
-        (ProtocolRequestProfile::ReviewMetadata, 600, 600),
-        (ProtocolRequestProfile::UtilityPrompt, 300, 300),
+        (session_turn, chat, 1_200, 1_200),
+        (session_turn, SessionTurnKind::GraphNode, 1_400, 1_300),
+        (session_turn, SessionTurnKind::Orchestrator, 2_500, 2_400),
+        (session_turn, SessionTurnKind::ReviewComments, 1_800, 1_700),
+        (ProtocolRequestProfile::GraphProposal, chat, 10_400, 10_400),
+        (ProtocolRequestProfile::FocusedReview, chat, 4_300, 4_300),
+        (ProtocolRequestProfile::ReviewMetadata, chat, 600, 600),
+        (ProtocolRequestProfile::UtilityPrompt, chat, 300, 300),
     ];
 
     // Act
-    let sizes = budgets.map(|(profile, ..)| {
-        let native =
-            bounded_protocol_output_schema(profile, SchemaRequiredPolicy::MinimumProtocolKeys);
-        let all_properties = protocol_output_schema(profile, SchemaRequiredPolicy::AllProperties);
+    let sizes = budgets.map(|(profile, kind, ..)| {
+        let native = bounded_protocol_output_schema(
+            profile,
+            kind,
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        );
+        let all_properties =
+            protocol_output_schema(profile, kind, SchemaRequiredPolicy::AllProperties);
 
         (native.to_string().len(), all_properties.to_string().len())
     });
@@ -553,15 +701,15 @@ fn compact_schemas_stay_within_their_byte_budgets() {
         .into_iter()
         .zip(sizes)
         .filter(
-            |((_, native_budget, all_properties_budget), (native, all_properties))| {
+            |((.., native_budget, all_properties_budget), (native, all_properties))| {
                 native > native_budget || all_properties > all_properties_budget
             },
         )
         .map(
-            |((profile, native_budget, all_properties_budget), (native, all_properties))| {
+            |((profile, kind, native_budget, all_properties_budget), (native, all_properties))| {
                 format!(
-                    "{profile:?}: the native schema is {native} of {native_budget} bytes and the \
-                     all-properties schema {all_properties} of {all_properties_budget}"
+                    "{profile:?} {kind:?}: the native schema is {native} of {native_budget} bytes \
+                     and the all-properties schema {all_properties} of {all_properties_budget}"
                 )
             },
         )
@@ -727,7 +875,7 @@ fn utility_schemas_require_only_task_fields_on_every_transport() {
             ),
         ] {
             // Act
-            let schema = crate::protocol_output_schema(profile, policy);
+            let schema = crate::protocol_output_schema(profile, SessionTurnKind::Chat, policy);
             let properties = schema["properties"].as_object().expect("properties");
 
             // Assert
@@ -802,10 +950,10 @@ impl CommittedSchema {
     fn transport(
         name: &'static str,
         committed: &'static str,
-        profile: ProtocolRequestProfile,
+        (profile, kind): (ProtocolRequestProfile, SessionTurnKind),
         policy: SchemaRequiredPolicy,
     ) -> Self {
-        let schema = protocol_output_schema(profile, policy);
+        let schema = protocol_output_schema(profile, kind, policy);
         let generated = format!(
             "{}\n",
             serde_json::to_string_pretty(&schema).expect("the schema should encode")
@@ -839,9 +987,9 @@ impl CommittedSchema {
 }
 
 /// Returns every committed schema beside its current text: the transport
-/// schema of the session turn, which user chat turns and graph task nodes
-/// share, and of the graph proposal under each [`SchemaRequiredPolicy`],
-/// and the session turn's prompt-facing schema.
+/// schema of each session-turn kind and of the graph proposal under each
+/// [`SchemaRequiredPolicy`], and the session turn's prompt-facing schema,
+/// which offers every kind's fields.
 ///
 /// Not covered: Anthropic's native JSON mode sends `ag-router`'s
 /// `wire_schema` of the transport schema, which moves unsupported keywords
@@ -856,18 +1004,57 @@ impl CommittedSchema {
 /// This list is the only inventory of [`COMMITTED_DIRECTORY`]: readers name
 /// these files, never every file in the directory, so a file dropped from
 /// the list is not read as current.
-fn committed_schemas() -> [CommittedSchema; 5] {
+fn committed_schemas() -> [CommittedSchema; 11] {
+    let session_turn = |kind| (ProtocolRequestProfile::SessionTurn, kind);
+    let graph_proposal = (ProtocolRequestProfile::GraphProposal, SessionTurnKind::Chat);
+
     [
         CommittedSchema::transport(
-            "session_turn.all_properties.json",
-            include_str!("../schema/session_turn.all_properties.json"),
-            ProtocolRequestProfile::SessionTurn,
+            "session_turn.chat.all_properties.json",
+            include_str!("../schema/session_turn.chat.all_properties.json"),
+            session_turn(SessionTurnKind::Chat),
             SchemaRequiredPolicy::AllProperties,
         ),
         CommittedSchema::transport(
-            "session_turn.minimum_protocol_keys.json",
-            include_str!("../schema/session_turn.minimum_protocol_keys.json"),
-            ProtocolRequestProfile::SessionTurn,
+            "session_turn.chat.minimum_protocol_keys.json",
+            include_str!("../schema/session_turn.chat.minimum_protocol_keys.json"),
+            session_turn(SessionTurnKind::Chat),
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ),
+        CommittedSchema::transport(
+            "session_turn.graph_node.all_properties.json",
+            include_str!("../schema/session_turn.graph_node.all_properties.json"),
+            session_turn(SessionTurnKind::GraphNode),
+            SchemaRequiredPolicy::AllProperties,
+        ),
+        CommittedSchema::transport(
+            "session_turn.graph_node.minimum_protocol_keys.json",
+            include_str!("../schema/session_turn.graph_node.minimum_protocol_keys.json"),
+            session_turn(SessionTurnKind::GraphNode),
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ),
+        CommittedSchema::transport(
+            "session_turn.orchestrator.all_properties.json",
+            include_str!("../schema/session_turn.orchestrator.all_properties.json"),
+            session_turn(SessionTurnKind::Orchestrator),
+            SchemaRequiredPolicy::AllProperties,
+        ),
+        CommittedSchema::transport(
+            "session_turn.orchestrator.minimum_protocol_keys.json",
+            include_str!("../schema/session_turn.orchestrator.minimum_protocol_keys.json"),
+            session_turn(SessionTurnKind::Orchestrator),
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        ),
+        CommittedSchema::transport(
+            "session_turn.review_comments.all_properties.json",
+            include_str!("../schema/session_turn.review_comments.all_properties.json"),
+            session_turn(SessionTurnKind::ReviewComments),
+            SchemaRequiredPolicy::AllProperties,
+        ),
+        CommittedSchema::transport(
+            "session_turn.review_comments.minimum_protocol_keys.json",
+            include_str!("../schema/session_turn.review_comments.minimum_protocol_keys.json"),
+            session_turn(SessionTurnKind::ReviewComments),
             SchemaRequiredPolicy::MinimumProtocolKeys,
         ),
         CommittedSchema::prompt(
@@ -878,13 +1065,13 @@ fn committed_schemas() -> [CommittedSchema; 5] {
         CommittedSchema::transport(
             "graph_proposal.all_properties.json",
             include_str!("../schema/graph_proposal.all_properties.json"),
-            ProtocolRequestProfile::GraphProposal,
+            graph_proposal,
             SchemaRequiredPolicy::AllProperties,
         ),
         CommittedSchema::transport(
             "graph_proposal.minimum_protocol_keys.json",
             include_str!("../schema/graph_proposal.minimum_protocol_keys.json"),
-            ProtocolRequestProfile::GraphProposal,
+            graph_proposal,
             SchemaRequiredPolicy::MinimumProtocolKeys,
         ),
     ]

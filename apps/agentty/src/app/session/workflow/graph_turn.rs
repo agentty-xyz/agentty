@@ -9,7 +9,7 @@ use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, BaseCommit, OneShotError, SandboxEscapes,
     ToolEnvironment, TurnContinuation, TurnRequest,
 };
-use ag_protocol::parse_protocol_response_strict;
+use ag_protocol::{SessionTurnKind, parse_protocol_response_strict};
 use ag_session::{
     AgentKind, EnvId, GraphExecutionRef, GraphPostProcessing, GraphWorkspaceAccess, ResolvedEnv,
     SessionDocumentAuthor, TaskWorktreeId, TranscriptNotice, node_question_notice,
@@ -767,6 +767,9 @@ async fn prepare(
         response_style: turn::load_session_response_style(&context.db, &context.session_id).await,
         // Graph answers carry no approval, so graph turns cannot ask.
         sandbox_escapes: SandboxEscapes::Unavailable,
+        // The node's prompt invites notes, also when it runs without the
+        // session document, so every attempt keeps one schema.
+        session_turn_kind: SessionTurnKind::GraphNode,
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,

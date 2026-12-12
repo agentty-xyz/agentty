@@ -1179,6 +1179,35 @@ async fn the_worker_decides_as_a_turn_starts_whether_it_runs_read_only_and_recor
     );
 }
 
+#[test]
+fn a_turn_kind_follows_its_read_only_decision_then_its_review_threads() {
+    // Arrange
+    let threads = vec!["thread-1".to_string()];
+    let chat = default_turn_metadata();
+    let review = TurnMetadata {
+        review_comment_thread_ids: threads.clone(),
+        ..default_turn_metadata()
+    };
+    let orchestrating = TurnMetadata {
+        reads_only: true,
+        review_comment_thread_ids: threads,
+        ..default_turn_metadata()
+    };
+
+    // Act
+    let kinds = [&chat, &review, &orchestrating].map(TurnMetadata::session_turn_kind);
+
+    // Assert
+    assert_eq!(
+        kinds,
+        [
+            ag_protocol::SessionTurnKind::Chat,
+            ag_protocol::SessionTurnKind::ReviewComments,
+            ag_protocol::SessionTurnKind::Orchestrator,
+        ]
+    );
+}
+
 /// A session whose graph `writers` has the node `api` writing in its
 /// session worktree, and which builds no brief.
 struct WritingNode;

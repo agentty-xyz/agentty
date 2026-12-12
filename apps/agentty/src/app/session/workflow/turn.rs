@@ -554,6 +554,7 @@ async fn prepare_turn_request(
                     request_kind,
                     response_style: settings.response_style,
                     sandbox_escapes,
+                    session_turn_kind: turn_metadata.session_turn_kind(),
                     speed_mode: settings.speed_mode,
                     sync_mcp,
                     task_context: settings.task_context,

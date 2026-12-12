@@ -30,6 +30,43 @@ pub enum ProtocolRequestProfile {
     UtilityPrompt,
 }
 
+/// Kind of a [`ProtocolRequestProfile::SessionTurn`] request, which selects
+/// the optional fields its answer schema offers beside `answer` and
+/// `questions`.
+///
+/// The host chooses it from how the turn is set up, never from what its
+/// prompt says, so every turn of one kind in a session is given the same
+/// schema and the provider's prompt cache keeps it. Responses are parsed
+/// the same way for every kind: a field the schema leaves out reads as
+/// empty. Other profiles ignore it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SessionTurnKind {
+    /// An ordinary chat turn, offered `answer` and `questions` only.
+    #[default]
+    Chat,
+    /// A graph task node's turn, whose prompt invites session `notes`.
+    GraphNode,
+    /// A read-only orchestrator turn, whose prompt holds the
+    /// `orchestrator-status` block, offered `graph_directives`.
+    Orchestrator,
+    /// A turn whose prompt supplies forge review-thread IDs, offered
+    /// `review_comment_outcomes`.
+    ReviewComments,
+}
+
+impl SessionTurnKind {
+    /// Returns the optional `AgentResponse` field this kind offers, if any.
+    pub(crate) fn optional_field(self) -> Option<&'static str> {
+        match self {
+            Self::Chat => None,
+            Self::GraphNode => Some("notes"),
+            Self::Orchestrator => Some("graph_directives"),
+            Self::ReviewComments => Some("review_comment_outcomes"),
+        }
+    }
+}
+
 /// Minimal wire response for isolated text generation tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

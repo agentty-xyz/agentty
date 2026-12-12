@@ -705,6 +705,7 @@ pub(crate) fn cases() -> Vec<Case> {
             request_kind: AgentRequestKind::UtilityPrompt,
             required: rule.required.to_vec(),
             review_expectations: Vec::new(),
+            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         })
         .collect()
 }

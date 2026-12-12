@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use ag_protocol::SessionTurnKind;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
@@ -81,6 +82,7 @@ fn request() -> OneShotRequest {
         provider_call_budget: None,
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::UtilityPrompt,
+        session_turn_kind: SessionTurnKind::Chat,
         speed_mode: SpeedMode::Normal,
     }
 }

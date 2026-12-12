@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use ag_contracts::{PermissionMode, ReasoningLevel, SpeedMode};
-use ag_protocol::{ProtocolRequestProfile, TurnPrompt, TurnPromptAttachment, TurnPromptTextSource};
+use ag_protocol::{
+    ProtocolRequestProfile, SessionTurnKind, TurnPrompt, TurnPromptAttachment, TurnPromptTextSource,
+};
 use ag_session::test_support as model_fixture;
 use serde_json::Value;
 
@@ -124,12 +126,19 @@ fn build_turn_start_payload_uses_full_access_for_auto_edit() {
         prompt: "Update the repository instructions".into(),
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::Medium,
+        session_turn_kind: SessionTurnKind::Orchestrator,
         speed_mode: SpeedMode::default(),
         thread_id: "thread-1",
         turn_start_id: "turn-start-1",
     });
 
     // Assert
+    let schema_properties = payload
+        .pointer("/params/outputSchema/properties")
+        .and_then(Value::as_object)
+        .expect("turn/start should carry the turn kind's output schema");
+    assert!(schema_properties.contains_key("graph_directives"));
+    assert!(!schema_properties.contains_key("review_comment_outcomes"));
     let sandbox_policy = payload
         .pointer("/params/sandboxPolicy")
         .expect("turn/start sandbox policy should be present");
@@ -173,6 +182,7 @@ fn read_only_payloads_allow_network_and_deny_writes_and_pre_action_requests() {
         prompt: "Inspect the architecture".into(),
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         reasoning_level: ReasoningLevel::Medium,
+        session_turn_kind: SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
         thread_id: "thread-1",
         turn_start_id: "turn-start-1",
@@ -239,6 +249,7 @@ fn offline_payloads_disable_web_search_and_network_and_stay_read_only() {
             prompt: "Direct the graphs".into(),
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             reasoning_level: ReasoningLevel::Medium,
+            session_turn_kind: SessionTurnKind::Orchestrator,
             speed_mode: SpeedMode::default(),
             thread_id: "thread-1",
             turn_start_id: "turn-start-1",

@@ -736,21 +736,12 @@ async fn shutdown_deadline_forces_stuck_harnesses_and_all_background_tasks() {
         ));
         app.services.run_client = app.services.run_worker.clone();
         let client = app.services.run_client();
-        let request = OneShotRequest {
-            activity_tx: None,
-            attachments: Vec::new(),
-            execution_policy: ag_contracts::ExecutionPolicy::default(),
-            child_pid: None,
-            folder: directory.path().into(),
-            harness: "codex".into(),
-            model: "model".into(),
-            permission_mode: PermissionMode::AutoEdit,
-            prompt: "utility".into(),
-            provider_call_budget: None,
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: AgentRequestKind::UtilityPrompt,
-            speed_mode: SpeedMode::default(),
-        };
+        let request = codex_one_shot_request(
+            directory.path(),
+            PermissionMode::AutoEdit,
+            "utility",
+            AgentRequestKind::UtilityPrompt,
+        );
         let late = request.clone();
         let caller = tokio::spawn(async move { client.submit(request).await });
         started.cancelled().await;
@@ -797,6 +788,32 @@ async fn shutdown_deadline_forces_stuck_harnesses_and_all_background_tasks() {
             .await
             .expect("recovered run");
         assert_eq!(status, "failed");
+    }
+}
+
+/// Returns a Codex one-shot request of `request_kind` for `prompt` in
+/// `folder`.
+fn codex_one_shot_request(
+    folder: &std::path::Path,
+    permission_mode: PermissionMode,
+    prompt: &str,
+    request_kind: AgentRequestKind,
+) -> OneShotRequest {
+    OneShotRequest {
+        activity_tx: None,
+        attachments: Vec::new(),
+        execution_policy: ag_contracts::ExecutionPolicy::default(),
+        child_pid: None,
+        folder: folder.into(),
+        harness: "codex".into(),
+        model: "model".into(),
+        permission_mode,
+        prompt: prompt.into(),
+        provider_call_budget: None,
+        reasoning_level: ReasoningLevel::default(),
+        request_kind,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+        speed_mode: SpeedMode::default(),
     }
 }
 
@@ -1200,21 +1217,12 @@ async fn production_worker_reuses_isolated_review_runtime_and_closes_it() {
     let clients =
         crate::test_support::test_app_clients().with_app_server_client_override(Arc::new(provider));
     let (app, directory) = crate::test_support::new_test_app_with_clients(clients).await;
-    let request = OneShotRequest {
-        activity_tx: None,
-        attachments: Vec::new(),
-        execution_policy: ag_contracts::ExecutionPolicy::default(),
-        child_pid: None,
-        folder: directory.path().into(),
-        harness: "codex".into(),
-        model: "model".into(),
-        permission_mode: PermissionMode::ReadOnly,
-        prompt: "review".into(),
-        provider_call_budget: None,
-        reasoning_level: ReasoningLevel::default(),
-        request_kind: AgentRequestKind::FocusedReview,
-        speed_mode: SpeedMode::default(),
-    };
+    let request = codex_one_shot_request(
+        directory.path(),
+        PermissionMode::ReadOnly,
+        "review",
+        AgentRequestKind::FocusedReview,
+    );
     // Act
     app.services
         .run_client()

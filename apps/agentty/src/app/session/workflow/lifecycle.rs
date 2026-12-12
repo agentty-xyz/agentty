@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ag_contracts::{AgentRequestKind, UsagePurpose};
 use ag_forge as forge;
 use ag_git as git;
-use ag_protocol::{AgentResponse, parse_agent_response_strict};
+use ag_protocol::{AgentResponse, SessionTurnKind, parse_agent_response_strict};
 use ag_telemetry::FutureExt as _;
 use ag_worker::RunClient;
 use askama::Template;
@@ -3266,6 +3266,7 @@ impl SessionManager {
                     prompt: prompt.to_string(),
                     request_kind: AgentRequestKind::TextGeneration,
                     reasoning_level,
+                    session_turn_kind: SessionTurnKind::Chat,
                     speed_mode,
                 })
                 .await;

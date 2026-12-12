@@ -2,7 +2,7 @@
 
 use ag_protocol::{
     FocusedReview, FocusedReviewDecision, ProtocolRequestProfile, SchemaRequiredPolicy,
-    parse_protocol_response_strict, protocol_output_schema,
+    SessionTurnKind, parse_protocol_response_strict, protocol_output_schema,
 };
 
 #[test]
@@ -25,6 +25,7 @@ fn consolidation_decisions_round_trip_and_account_for_retention_merges_and_rejec
     let review: FocusedReview = serde_json::from_str(&response.answer).expect("review");
     let schema = protocol_output_schema(
         ProtocolRequestProfile::FocusedReview,
+        SessionTurnKind::Chat,
         SchemaRequiredPolicy::AllProperties,
     );
 
@@ -165,7 +166,11 @@ fn consolidation_requires_an_explicit_nullable_disposition_in_every_schema_and_p
         SchemaRequiredPolicy::AllProperties,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ] {
-        let schema = protocol_output_schema(ProtocolRequestProfile::FocusedReview, policy);
+        let schema = protocol_output_schema(
+            ProtocolRequestProfile::FocusedReview,
+            SessionTurnKind::Chat,
+            policy,
+        );
         let decision = &schema["$defs"]["FocusedReviewDecision"];
         assert!(
             decision["required"]
@@ -214,6 +219,7 @@ fn public_review_contract_accepts_typed_evidence_and_preserves_saved_location_fr
     review.suggestions[0].resolve_evidence_range(8, 8);
     let schema = protocol_output_schema(
         ProtocolRequestProfile::FocusedReview,
+        SessionTurnKind::Chat,
         SchemaRequiredPolicy::AllProperties,
     );
 

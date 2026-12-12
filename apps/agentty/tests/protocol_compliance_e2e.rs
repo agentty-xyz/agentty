@@ -297,6 +297,7 @@ fn build_turn_request(folder: PathBuf, model: AgentModel) -> TurnRequest {
         response_style: ag_contracts::ResponseStyle::default(),
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: ag_contracts::SpeedMode::default(),
         sync_mcp: None,
         orchestrator_brief: None,

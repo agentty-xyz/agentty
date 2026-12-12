@@ -4,7 +4,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use ag_contracts::{ReasoningLevel, SpeedMode, TurnUsage};
-use ag_protocol::{ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt};
+use ag_protocol::{
+    ProtocolRequestProfile, ProtocolSchemaInstructionMode, SessionTurnKind, TurnPrompt,
+};
 use tokio::sync::mpsc;
 
 use crate::app_server::{
@@ -56,12 +58,23 @@ pub(crate) trait RuntimeClientProvider: Send + Sync + 'static {
     fn run_turn<'scope>(
         runtime: &'scope mut Self::Runtime,
         prompt: &'scope TurnPrompt,
-        protocol_profile: ProtocolRequestProfile,
-        reasoning_level: ReasoningLevel,
-        speed_mode: SpeedMode,
+        options: RuntimeTurnOptions,
         stream_tx: mpsc::UnboundedSender<AppServerStreamEvent>,
         steering: Option<Arc<TurnSteeringInbox>>,
     ) -> BorrowedAppServerFuture<'scope, Result<(String, TurnUsage), AppServerError>>;
+}
+
+/// Request settings one provider turn runs with.
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeTurnOptions {
+    /// Response profile whose schema the turn answers in.
+    pub(crate) protocol_profile: ProtocolRequestProfile,
+    /// Reasoning effort requested for the turn.
+    pub(crate) reasoning_level: ReasoningLevel,
+    /// Kind of session turn, which picks the optional fields of its schema.
+    pub(crate) session_turn_kind: SessionTurnKind,
+    /// Service speed requested for the turn.
+    pub(crate) speed_mode: SpeedMode,
 }
 
 /// Runtime query and shutdown hooks shared by provider clients.
@@ -106,9 +119,13 @@ impl<Provider: RuntimeClientProvider> ProviderRuntimeClient<Provider> {
     ) -> Result<AppServerTurnResponse, AppServerError> {
         let stream_tx = stream_tx.clone();
         let shutdown_stream_tx = stream_tx.clone();
-        let reasoning_level = request.reasoning_level;
         let protocol_profile = request.request_kind.protocol_profile();
-        let speed_mode = request.speed_mode;
+        let options = RuntimeTurnOptions {
+            protocol_profile,
+            reasoning_level: request.reasoning_level,
+            session_turn_kind: request.session_turn_kind,
+            speed_mode: request.speed_mode,
+        };
         // The registration closes the inbox when this request settles.
         let steering = (Provider::supports_steering()
             && protocol_profile == ProtocolRequestProfile::SessionTurn)
@@ -135,15 +152,7 @@ impl<Provider: RuntimeClientProvider> ProviderRuntimeClient<Provider> {
                 let stream_tx = stream_tx.clone();
                 let _ = stream_tx.send(AppServerStreamEvent::PidUpdate(runtime.pid()));
 
-                Provider::run_turn(
-                    runtime,
-                    prompt,
-                    protocol_profile,
-                    reasoning_level,
-                    speed_mode,
-                    stream_tx,
-                    steering_inbox.clone(),
-                )
+                Provider::run_turn(runtime, prompt, options, stream_tx, steering_inbox.clone())
             },
             move |runtime| Self::shutdown_runtime(runtime, &shutdown_stream_tx),
         )

@@ -433,8 +433,13 @@ append to the session document only for graph task nodes, and `graph_directives`
 utilities, reviews, and graph proposals use narrower request-specific schemas. Every
 request of a turn carries the session-turn schema, so it describes each field in one
 sentence, which also says when to leave the field empty, and leaves the items of
-`review_comment_outcomes` to the prompt that supplies the thread IDs. A test pins the
-byte budget of each profile's schema.
+`review_comment_outcomes` to the prompt that supplies the thread IDs. The transport
+schema offers each of the three optional fields only to the `SessionTurnKind` that uses
+it: `graph_directives` to a read-only orchestrator turn, `review_comment_outcomes` to a
+turn that targets review threads, and `notes` to a graph node. The host picks the kind
+from the turn's setup, never from its content, so every turn of one kind sends the same
+schema bytes and keeps the prompt cache, and the parser still accepts and defaults every
+field. A test pins the byte budget of each profile and kind's schema.
 
 `graph_directives` are actions on the session's execution graphs that only a turn
 orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,
@@ -447,8 +452,8 @@ from a stored response. The parser reads each entry on its own, so a malformed e
 never fails the parse or makes the parser ask for a repair: it becomes one invalid item
 that keeps only why and how long it was. A backend that validates output against the
 schema may still ask the model to correct such an entry first. The directive schema
-carries no field descriptions and no list bound, which the host enforces, so other turns
-pay only for its shape. The session worker sets a brief on user chat turns of
+carries no field descriptions and no list bound, which the host enforces. The session
+worker sets a brief on user chat turns of
 [orchestrated sessions](@/docs/core-components/execution-components/orchestrator.md).
 
 Policy is delivered separately from user input and evidence. Workspace paths, history,

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use ag_protocol::{AgentResponse, OrchestratorBrief, ProtocolRequestProfile, TurnPrompt};
+use ag_protocol::{
+    AgentResponse, OrchestratorBrief, ProtocolRequestProfile, SessionTurnKind, TurnPrompt,
+};
 use tokio::sync::mpsc;
 
 use crate::{PermissionMode, ReasoningLevel, ResponseStyle, SpeedMode};
@@ -415,6 +417,14 @@ pub struct TurnRequest {
     /// commands outside the native sandbox, and which exact commands the
     /// user approved. Other agents ignore it.
     pub sandbox_escapes: crate::SandboxEscapes,
+    /// Kind of an interactive session turn, which selects the optional
+    /// fields its answer schema offers: `Orchestrator` for a turn that
+    /// orchestrates the session's graphs, `ReviewComments` for one whose
+    /// prompt supplies forge thread IDs, `GraphNode` for a graph task node,
+    /// and `Chat` otherwise. The host chooses it from how the turn is set
+    /// up, so turns of one kind keep one schema. Other request kinds ignore
+    /// it.
+    pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for the turn.
     pub speed_mode: SpeedMode,
     /// Optional session-scoped loopback Sync MCP server configuration.

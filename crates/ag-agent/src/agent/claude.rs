@@ -42,6 +42,7 @@ impl AgentBackend for ClaudeBackend {
             prompt: _prompt,
             replay_transcript: _replay_transcript,
             reasoning_level,
+            session_turn_kind,
             speed_mode,
             sync_mcp_config_path,
             sync_mcp_name,
@@ -96,6 +97,7 @@ impl AgentBackend for ClaudeBackend {
         command.arg("--json-schema").arg(
             protocol_output_schema(
                 request_kind.protocol_profile(),
+                session_turn_kind,
                 SchemaRequiredPolicy::MinimumProtocolKeys,
             )
             .to_string(),

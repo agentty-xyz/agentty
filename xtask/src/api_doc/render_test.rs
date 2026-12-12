@@ -10,9 +10,16 @@ fn render(renderer: &str, schema: &Value, target: Option<&str>) -> Result<String
     render_omitting(renderer, schema, target, &[])
 }
 
-/// Session-turn transport schema a Claude or native harness turn is given.
-const SESSION_TURN: &str =
-    include_str!("../../../crates/ag-protocol/schema/session_turn.minimum_protocol_keys.json");
+/// Orchestrator session-turn transport schema a Claude or native harness
+/// turn is given.
+const ORCHESTRATOR_TURN: &str = include_str!(
+    "../../../crates/ag-protocol/schema/session_turn.orchestrator.minimum_protocol_keys.json"
+);
+/// Graph-node session-turn transport schema a Claude or native harness turn
+/// is given.
+const GRAPH_NODE_TURN: &str = include_str!(
+    "../../../crates/ag-protocol/schema/session_turn.graph_node.minimum_protocol_keys.json"
+);
 /// Graph proposal transport schema a Claude or native harness turn is given.
 const GRAPH_PROPOSAL: &str =
     include_str!("../../../crates/ag-protocol/schema/graph_proposal.minimum_protocol_keys.json");
@@ -116,7 +123,7 @@ fn committed_schemas_render_directive_proposal_and_remote_value_sets() {
     // Arrange
     let parse = |text: &str| serde_json::from_str::<Value>(text).expect("committed schema");
     let (session_turn, proposal, remote) = (
-        parse(SESSION_TURN),
+        parse(ORCHESTRATOR_TURN),
         parse(GRAPH_PROPOSAL),
         parse(REMOTE_PROTOCOL),
     );
@@ -347,12 +354,13 @@ fn shapes_a_cell_cannot_show_fail_instead_of_rendering_a_guess() {
 #[test]
 fn committed_schemas_render_directive_and_response_fields() {
     // Arrange
-    let session_turn = serde_json::from_str::<Value>(SESSION_TURN).expect("committed schema");
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("committed schema");
+    let (orchestrator_turn, graph_node_turn) = (parse(ORCHESTRATOR_TURN), parse(GRAPH_NODE_TURN));
 
     // Act
-    let directive =
-        render("fields", &session_turn, Some("GraphDirective")).expect("directive fields render");
-    let response = render("fields", &session_turn, None).expect("response fields render");
+    let directive = render("fields", &orchestrator_turn, Some("GraphDirective"))
+        .expect("directive fields render");
+    let response = render("fields", &graph_node_turn, None).expect("response fields render");
 
     // Assert
     let row = |table: &str, field: &str| -> Vec<String> {

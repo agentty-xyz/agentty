@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use ag_contracts::{AgentRequestKind, OneShotError, OneShotRequest, ReasoningLevel, SpeedMode};
-use ag_protocol::TurnPrompt;
+use ag_protocol::{SessionTurnKind, TurnPrompt};
 use ag_session::{GraphContext, GraphNode, GraphPostProcessing};
 use async_trait::async_trait;
 
@@ -91,6 +91,8 @@ impl GraphNodeRunner for GraphUtilityRunner {
                     provider_call_budget: request.provider_call_budget,
                     reasoning_level: Self::REASONING_LEVEL,
                     request_kind,
+                    // Utility nodes never run session turns.
+                    session_turn_kind: SessionTurnKind::Chat,
                     speed_mode: SpeedMode::default(),
                 },
                 RunInfo {

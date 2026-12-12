@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use ag_contracts::{PermissionMode, ReasoningLevel, TurnUsage};
-use ag_protocol::{ProtocolRequestProfile, TurnPrompt};
+use ag_protocol::{ProtocolRequestProfile, SessionTurnKind, TurnPrompt};
 use ag_session::AgentKind;
 use tokio::sync::mpsc;
 
@@ -31,6 +31,8 @@ pub(super) struct AntigravityRuntimeState {
     protocol_profile: ProtocolRequestProfile,
     reasoning_level: ReasoningLevel,
     restored_context: bool,
+    /// Session-turn kind whose answer schema the process started with.
+    session_turn_kind: SessionTurnKind,
     sync_mcp: Option<ag_contracts::SessionMcpServer>,
     /// Tool environment the process started with, which its commands keep.
     tool_environment: ag_contracts::ToolEnvironment,
@@ -53,6 +55,7 @@ impl AntigravityRuntimeState {
             protocol_profile: request.request_kind.protocol_profile(),
             reasoning_level: request.reasoning_level,
             restored_context: request.provider_conversation_id.is_some(),
+            session_turn_kind: request.session_turn_kind,
             sync_mcp: agent::sync_mcp::effective_sync_mcp(
                 request.sync_mcp.as_ref(),
                 &request.execution_policy,
@@ -72,6 +75,7 @@ impl AntigravityRuntimeState {
             && self.model == request.model
             && self.permission_mode == request.permission_mode
             && self.protocol_profile == request.request_kind.protocol_profile()
+            && self.session_turn_kind == request.session_turn_kind
             && self.reasoning_level == request.reasoning_level
             && self.sync_mcp.as_ref()
                 == agent::sync_mcp::effective_sync_mcp(
@@ -144,6 +148,7 @@ fn build_antigravity_command(
         prompt: &prompt_text,
         reasoning_level: request.reasoning_level,
         request_kind: &request.request_kind,
+        session_turn_kind: request.session_turn_kind,
         speed_mode: request.speed_mode,
         sync_mcp_config_path: sync_mcp_dir.as_ref().map(tempfile::TempDir::path),
         sync_mcp_name: request.sync_mcp.as_ref().map(|server| server.name.as_str()),

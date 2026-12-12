@@ -9,7 +9,7 @@ use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, LiveTranscript, PermissionMode, ReasoningLevel,
     SpeedMode, TurnUsage,
 };
-use ag_protocol::TurnPrompt;
+use ag_protocol::{SessionTurnKind, TurnPrompt};
 use tokio::sync::mpsc;
 
 use crate::app_server::AppServerError;
@@ -95,6 +95,9 @@ pub struct AppServerTurnRequest {
     pub request_kind: AgentRequestKind,
     /// Stable agentty session id.
     pub session_id: String,
+    /// Kind of a session turn, which selects the optional fields of its
+    /// answer schema.
+    pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
     /// Optional session-scoped loopback Sync MCP server configuration.

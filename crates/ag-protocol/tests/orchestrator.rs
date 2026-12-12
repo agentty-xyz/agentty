@@ -5,8 +5,9 @@ use std::path::Path;
 use ag_protocol::{
     AgentResponse, GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,
     InvalidGraphDirective, InvalidGraphDirectiveReason, ProtocolRequestProfile,
-    ProtocolSchemaInstructionMode, SchemaRequiredPolicy, parse_agent_response_strict,
-    prepend_protocol_instructions, prepend_protocol_refresh_reminder, protocol_output_schema,
+    ProtocolSchemaInstructionMode, SchemaRequiredPolicy, SessionTurnKind,
+    parse_agent_response_strict, prepend_protocol_instructions, prepend_protocol_refresh_reminder,
+    protocol_output_schema,
 };
 use serde_json::{Value, json};
 
@@ -247,12 +248,13 @@ fn directive_schemas_require_every_key_on_every_transport() {
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ] {
         // Arrange
-        let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, policy);
+        let schema = protocol_output_schema(
+            ProtocolRequestProfile::SessionTurn,
+            SessionTurnKind::Orchestrator,
+            policy,
+        );
         let validator = jsonschema::validator_for(&schema).expect("valid schema");
-        let response = |directives: Value| {
-            json!({"answer": "a", "graph_directives": directives, "notes": [], "questions": [],
-                "review_comment_outcomes": []})
-        };
+        let response = |directives: Value| json!({"answer": "a", "graph_directives": directives, "questions": []});
         let mut omitted = response(json!([]));
         omitted
             .as_object_mut()
@@ -304,6 +306,7 @@ fn directive_schemas_carry_only_their_shape_and_no_list_bound() {
     // Arrange
     let schema = protocol_output_schema(
         ProtocolRequestProfile::SessionTurn,
+        SessionTurnKind::Orchestrator,
         SchemaRequiredPolicy::AllProperties,
     );
     let definitions = &schema["$defs"];
@@ -369,7 +372,11 @@ fn session_turn_instructions_limit_directives_to_turns_with_a_status_block() {
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ]
     .map(|policy| {
-        let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, policy);
+        let schema = protocol_output_schema(
+            ProtocolRequestProfile::SessionTurn,
+            SessionTurnKind::Orchestrator,
+            policy,
+        );
 
         schema["properties"]["graph_directives"]["description"]
             .as_str()
@@ -390,5 +397,32 @@ fn session_turn_instructions_limit_directives_to_turns_with_a_status_block() {
         );
     }
     let refresh = refresh.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(refresh.contains("`notes`, and `graph_directives` fields"));
+    assert!(refresh.contains("with only the fields of this turn's response schema"));
+}
+
+#[test]
+fn only_an_orchestrator_turn_is_offered_directives() {
+    for kind in [
+        SessionTurnKind::Chat,
+        SessionTurnKind::GraphNode,
+        SessionTurnKind::ReviewComments,
+    ] {
+        // Arrange
+        let schema = protocol_output_schema(
+            ProtocolRequestProfile::SessionTurn,
+            kind,
+            SchemaRequiredPolicy::MinimumProtocolKeys,
+        );
+        let validator = jsonschema::validator_for(&schema).expect("valid schema");
+        let directed = json!({"answer": "a", "graph_directives": [extend_budget()]});
+
+        // Act
+        let parsed = parse_agent_response_strict(&directed.to_string()).expect("parsed response");
+
+        // Assert: the schema refuses the field, and the parser still reads
+        // it, so the run worker can drop it.
+        assert!(!validator.is_valid(&directed), "{kind:?}");
+        assert!(!schema.to_string().contains("GraphDirective"), "{kind:?}");
+        assert_eq!(parsed.graph_directives.len(), 1);
+    }
 }

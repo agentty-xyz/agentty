@@ -11,7 +11,9 @@ use crate::agent::app_server::antigravity::client::{
     AntigravityRuntimeProvider, AntigravitySessionRuntime,
 };
 use crate::agent::app_server::antigravity::lifecycle::AntigravityRuntimeState;
-use crate::agent::app_server::client::{RuntimeClientProvider, RuntimeClientRuntime};
+use crate::agent::app_server::client::{
+    RuntimeClientProvider, RuntimeClientRuntime, RuntimeTurnOptions,
+};
 use crate::agent::app_server::stdio_transport::AppServerStdioTransport;
 use crate::app_server::{AppServerError, AppServerTurnRequest};
 use crate::app_server_transport;
@@ -33,6 +35,7 @@ fn request(folder: PathBuf) -> AppServerTurnRequest {
         replay_transcript: None,
         request_kind: ag_contracts::AgentRequestKind::SessionResume,
         session_id: "session-1".to_string(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
@@ -50,10 +53,14 @@ fn runtime_matching_includes_reasoning_and_attachment_access() {
     let matching = state.matches_request(&request);
     request.reasoning_level = ReasoningLevel::Low;
     let different_reasoning = state.matches_request(&request);
+    request.reasoning_level = ReasoningLevel::High;
+    request.session_turn_kind = ag_protocol::SessionTurnKind::Orchestrator;
+    let different_turn_kind = state.matches_request(&request);
 
     // Assert
     assert!(matching);
     assert!(!different_reasoning);
+    assert!(!different_turn_kind);
 }
 
 #[test]
@@ -115,9 +122,12 @@ async fn provider_turn_surfaces_closed_transport_failure() {
     let result = AntigravityRuntimeProvider::run_turn(
         &mut runtime,
         &request.prompt,
-        ProtocolRequestProfile::SessionTurn,
-        ReasoningLevel::Low,
-        SpeedMode::Fast,
+        RuntimeTurnOptions {
+            protocol_profile: ProtocolRequestProfile::SessionTurn,
+            reasoning_level: ReasoningLevel::Low,
+            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+            speed_mode: SpeedMode::Fast,
+        },
         stream_tx,
         None,
     )

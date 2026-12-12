@@ -1,7 +1,7 @@
 //! Antigravity backend command construction and CLI validation unit tests.
 
 use ag_contracts::{AgentRequestKind, ReasoningLevel};
-use ag_protocol::TurnPromptAttachment;
+use ag_protocol::{SessionTurnKind, TurnPromptAttachment};
 use ag_session::AgentModel;
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
@@ -59,6 +59,7 @@ fn test_antigravity_build_command_sets_the_tool_environment() {
             prompt: "Build the project",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -99,6 +100,7 @@ fn test_antigravity_build_command_uses_stream_input_mode_with_sandbox() {
             prompt: "Write tests",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -186,6 +188,7 @@ fn test_antigravity_read_only_mode_denies_commands_and_writes() {
                 prompt: "Inspect the architecture",
                 reasoning_level: ReasoningLevel::default(),
                 request_kind: &session_start_request_kind(),
+                session_turn_kind: SessionTurnKind::Chat,
                 speed_mode: ag_contracts::SpeedMode::default(),
                 sync_mcp_config_path: None,
                 sync_mcp_name: None,
@@ -248,6 +251,7 @@ fn test_antigravity_build_command_passes_supported_effort() {
                 prompt: "Write tests",
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
+                session_turn_kind: SessionTurnKind::Chat,
                 speed_mode: ag_contracts::SpeedMode::default(),
                 sync_mcp_config_path: None,
                 sync_mcp_name: None,
@@ -296,6 +300,7 @@ fn test_antigravity_build_command_omits_effort_for_orchestrator() {
             prompt: "Write tests",
             reasoning_level: ReasoningLevel::Max,
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -347,6 +352,7 @@ fn test_antigravity_build_command_uses_hidden_session_folder_directly() {
             prompt: "Write tests",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -428,6 +434,7 @@ fn test_antigravity_build_command_rejects_cached_cli_error() {
             prompt: "Write tests",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -473,6 +480,7 @@ fn test_antigravity_build_command_adds_workspace_directories() {
             prompt: "Review [Image #1]",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -551,6 +559,7 @@ fn test_antigravity_adds_mcp_dir_except_when_offline() {
             prompt: "Run",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(mcp_directory.path()),
             sync_mcp_name: Some("agentty-sync"),
@@ -573,6 +582,7 @@ fn test_antigravity_adds_mcp_dir_except_when_offline() {
             prompt: "Run",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: SessionTurnKind::Chat,
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(mcp_directory.path()),
             sync_mcp_name: Some("agentty-sync"),

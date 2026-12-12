@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use ag_contracts::{PermissionMode, ReasoningLevel, SpeedMode, TurnUsage};
 use ag_protocol::{
-    ProtocolRequestProfile, SchemaRequiredPolicy, TurnPrompt, TurnPromptContentPart,
-    protocol_output_schema,
+    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, TurnPrompt,
+    TurnPromptContentPart, protocol_output_schema,
 };
 use ag_session::AgentKind;
 use ag_telemetry::{Context, FutureExt as _};
@@ -449,6 +449,8 @@ pub(super) struct CodexTurnOptions<'a> {
     pub(super) protocol_profile: ProtocolRequestProfile,
     /// Reasoning level sent to the runtime.
     pub(super) reasoning_level: ReasoningLevel,
+    /// Session-turn kind that selects the optional answer fields.
+    pub(super) session_turn_kind: SessionTurnKind,
     /// Response-speed preference sent to Codex.
     pub(super) speed_mode: SpeedMode,
     /// Inbox of user prompts delivered through `turn/steer`, when the turn
@@ -467,6 +469,7 @@ pub(super) async fn run_turn_with_runtime<Transport: AppServerRuntimeTransport>(
     let CodexTurnOptions {
         protocol_profile,
         reasoning_level,
+        session_turn_kind,
         speed_mode,
         steering,
     } = options;
@@ -503,6 +506,7 @@ pub(super) async fn run_turn_with_runtime<Transport: AppServerRuntimeTransport>(
             prompt: attempt_prompt(),
             protocol_profile,
             reasoning_level,
+            session_turn_kind,
             speed_mode,
             steering,
             stream_tx: stream_tx.clone(),
@@ -542,6 +546,7 @@ pub(super) async fn run_turn_with_runtime<Transport: AppServerRuntimeTransport>(
                     prompt: attempt_prompt(),
                     protocol_profile,
                     reasoning_level,
+                    session_turn_kind,
                     speed_mode,
                     steering,
                     stream_tx,
@@ -676,6 +681,8 @@ pub(super) struct CodexTurnEventLoopInput<'a> {
     pub(super) protocol_profile: ProtocolRequestProfile,
     /// Reasoning level sent to the runtime.
     pub(super) reasoning_level: ReasoningLevel,
+    /// Session-turn kind that selects the optional answer fields.
+    pub(super) session_turn_kind: SessionTurnKind,
     /// Response-speed preference sent to Codex.
     pub(super) speed_mode: SpeedMode,
     /// Inbox of user prompts delivered through `turn/steer`, when the turn
@@ -1079,6 +1086,7 @@ async fn write_turn_start_request<Transport: AppServerRuntimeTransport>(
         prompt: input.prompt.clone(),
         protocol_profile: input.protocol_profile,
         reasoning_level: input.reasoning_level,
+        session_turn_kind: input.session_turn_kind,
         speed_mode: input.speed_mode,
         thread_id: input.thread_id,
         turn_start_id: &turn_start_id,
@@ -1102,6 +1110,8 @@ pub(super) struct CodexTurnStartPayloadInput<'a> {
     pub(super) protocol_profile: ProtocolRequestProfile,
     /// Requested Codex reasoning effort.
     pub(super) reasoning_level: ReasoningLevel,
+    /// Session-turn kind that selects the optional answer fields.
+    pub(super) session_turn_kind: SessionTurnKind,
     /// Requested Codex service speed.
     pub(super) speed_mode: SpeedMode,
     /// Active provider thread identifier.
@@ -1128,6 +1138,7 @@ pub(super) fn build_turn_start_payload(input: &CodexTurnStartPayloadInput<'_>) -
             "agent_profile": Value::Null,
             "outputSchema": protocol_output_schema(
                 input.protocol_profile,
+                input.session_turn_kind,
                 SchemaRequiredPolicy::AllProperties,
             )
         }

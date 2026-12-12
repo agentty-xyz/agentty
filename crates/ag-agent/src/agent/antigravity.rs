@@ -66,6 +66,7 @@ impl AgentBackend for AntigravityBackend {
             request_kind,
             replay_transcript: _replay_transcript,
             reasoning_level,
+            session_turn_kind,
             sync_mcp_config_path,
             ..
         } = request;
@@ -107,6 +108,7 @@ impl AgentBackend for AntigravityBackend {
             .arg(
                 protocol_output_schema(
                     request_kind.protocol_profile(),
+                    session_turn_kind,
                     SchemaRequiredPolicy::MinimumProtocolKeys,
                 )
                 .to_string(),

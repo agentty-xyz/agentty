@@ -256,6 +256,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::Concise,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
@@ -278,6 +279,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         provider_call_budget: None,
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::UtilityPrompt,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::Normal,
     };
 

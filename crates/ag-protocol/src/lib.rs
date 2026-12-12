@@ -31,7 +31,7 @@ pub use graph_proposal::{
 };
 pub use model::{
     AgentResponse, AgentResponseParseError, ProtocolRequestProfile, ReviewCommentOutcome,
-    ReviewCommentResolution, ReviewMetadata, UtilityResponse,
+    ReviewCommentResolution, ReviewMetadata, SessionTurnKind, UtilityResponse,
 };
 pub use orchestrator::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,

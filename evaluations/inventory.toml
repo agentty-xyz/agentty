@@ -578,7 +578,7 @@ id = "protocol_refresh_session_turn_instruction"
 kind = "template"
 source = "crates/ag-protocol/src/template/protocol_refresh_session_turn_instruction.md"
 owner = "ag-protocol"
-sha256 = "7714ffcd414732f0d101f2300fcaabbfe705c38d5a0d814e39f678a90ac7207b"
+sha256 = "f97fc3658fa8531dbe45195e62b955815ce431ee0d103bd7657fcc07e82657bf"
 cases = [
     "protocol-refresh-keeps-paths-relative",
     "protocol-refresh-keeps-git-read-only",

@@ -125,6 +125,7 @@ async fn effect_children_preserve_local_budgets_beneath_the_shared_graph_limit()
                 provider_call_budget: local_budget.clone(),
                 reasoning_level: ReasoningLevel::default(),
                 request_kind: AgentRequestKind::UtilityPrompt,
+                session_turn_kind: ag_protocol::SessionTurnKind::Chat,
                 speed_mode: SpeedMode::default(),
             })
             .await

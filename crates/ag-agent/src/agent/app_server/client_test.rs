@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ag_contracts::test_support::token_usage;
 use ag_contracts::{AgentRequestKind, ReasoningLevel, SpeedMode, TurnUsage};
-use ag_protocol::{ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt};
+use ag_protocol::{ProtocolSchemaInstructionMode, SessionTurnKind, TurnPrompt};
 use tokio::sync::{Mutex, MutexGuard, mpsc};
 
 use crate::agent::app_server::client::{
-    ProviderRuntimeClient, RuntimeClientProvider, RuntimeClientRuntime,
+    ProviderRuntimeClient, RuntimeClientProvider, RuntimeClientRuntime, RuntimeTurnOptions,
 };
 use crate::app_server;
 use crate::app_server::{
@@ -75,9 +75,7 @@ impl RuntimeClientProvider for TestProvider {
     fn run_turn<'scope>(
         _runtime: &'scope mut Self::Runtime,
         _prompt: &'scope TurnPrompt,
-        _protocol_profile: ProtocolRequestProfile,
-        _reasoning_level: ReasoningLevel,
-        _speed_mode: SpeedMode,
+        _options: RuntimeTurnOptions,
         _stream_tx: mpsc::UnboundedSender<AppServerStreamEvent>,
         _steering: Option<Arc<TurnSteeringInbox>>,
     ) -> BorrowedAppServerFuture<'scope, Result<(String, TurnUsage), AppServerError>> {
@@ -141,6 +139,7 @@ fn make_request() -> AppServerTurnRequest {
         request_kind: AgentRequestKind::SessionStart,
         replay_transcript: None,
         session_id: "session-1".to_string(),
+        session_turn_kind: SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
@@ -357,13 +356,11 @@ impl RuntimeClientProvider for ResetProvider {
     fn run_turn<'scope>(
         runtime: &'scope mut Self::Runtime,
         prompt: &'scope TurnPrompt,
-        profile: ProtocolRequestProfile,
-        reasoning: ReasoningLevel,
-        speed: SpeedMode,
+        options: RuntimeTurnOptions,
         stream: mpsc::UnboundedSender<AppServerStreamEvent>,
         steering: Option<Arc<TurnSteeringInbox>>,
     ) -> BorrowedAppServerFuture<'scope, Result<(String, TurnUsage), AppServerError>> {
-        TestProvider::run_turn(runtime, prompt, profile, reasoning, speed, stream, steering)
+        TestProvider::run_turn(runtime, prompt, options, stream, steering)
     }
 }
 
@@ -424,9 +421,7 @@ impl RuntimeClientProvider for SteeringProvider {
     fn run_turn<'scope>(
         _runtime: &'scope mut Self::Runtime,
         prompt: &'scope TurnPrompt,
-        _profile: ProtocolRequestProfile,
-        _reasoning: ReasoningLevel,
-        _speed: SpeedMode,
+        _options: RuntimeTurnOptions,
         _stream: mpsc::UnboundedSender<AppServerStreamEvent>,
         steering: Option<Arc<TurnSteeringInbox>>,
     ) -> BorrowedAppServerFuture<'scope, Result<(String, TurnUsage), AppServerError>> {

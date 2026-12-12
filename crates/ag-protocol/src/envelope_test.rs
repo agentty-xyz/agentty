@@ -11,7 +11,7 @@ use crate::envelope::{
     build_protocol_repair_prompt, prepend_protocol_instructions, prepend_protocol_refresh_reminder,
     prepend_response_contract, render_template, workspace_instructions,
 };
-use crate::model::ProtocolRequestProfile;
+use crate::model::{ProtocolRequestProfile, SessionTurnKind};
 use crate::schema::{SchemaRequiredPolicy, protocol_output_schema};
 
 /// Returns the workspace root used by envelope rendering tests.
@@ -256,22 +256,31 @@ fn session_turn_schema_states_the_conditions_the_instructions_defer_to() {
     // Condition phrases, not whole sentences, so a rewording of a
     // description that keeps its condition does not fail here.
     let conditions = [
-        ("review_comment_outcomes", "thread ID"),
-        ("notes", "invites"),
-        ("graph_directives", "`orchestrator-status`"),
-        ("questions", "empty when no input"),
-        ("answer", "`questions`"),
+        (
+            SessionTurnKind::ReviewComments,
+            "review_comment_outcomes",
+            "thread ID",
+        ),
+        (SessionTurnKind::GraphNode, "notes", "invites"),
+        (
+            SessionTurnKind::Orchestrator,
+            "graph_directives",
+            "`orchestrator-status`",
+        ),
+        (SessionTurnKind::Chat, "questions", "empty when no input"),
+        (SessionTurnKind::Chat, "answer", "`questions`"),
     ];
 
     for required_policy in [
         SchemaRequiredPolicy::AllProperties,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ] {
-        // Act
-        let schema = protocol_output_schema(ProtocolRequestProfile::SessionTurn, required_policy);
+        for (kind, field, condition) in conditions {
+            // Act
+            let schema =
+                protocol_output_schema(ProtocolRequestProfile::SessionTurn, kind, required_policy);
 
-        // Assert
-        for (field, condition) in conditions {
+            // Assert
             let description = schema["properties"][field]["description"]
                 .as_str()
                 .map_or_default(normalize_prompt);

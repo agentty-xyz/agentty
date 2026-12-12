@@ -22,6 +22,7 @@ pub(super) fn make_turn_request(folder: PathBuf) -> TurnRequest {
         request_kind: AgentRequestKind::SessionStart,
         response_style: ag_contracts::ResponseStyle::default(),
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
         sync_mcp: None,

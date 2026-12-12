@@ -143,6 +143,7 @@ fn session_turn(
         request_kind: case.request_kind.clone(),
         response_style: ag_contracts::ResponseStyle::default(),
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
+        session_turn_kind: case.session_turn_kind,
         speed_mode: SpeedMode::Normal,
         sync_mcp: None,
         orchestrator_brief: None,
@@ -339,6 +340,7 @@ fn case(
         request_kind: AgentRequestKind::UtilityPrompt,
         required,
         review_expectations: Vec::new(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
     }
 }
 

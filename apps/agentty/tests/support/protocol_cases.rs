@@ -140,6 +140,7 @@ fn case(
         request_kind,
         required,
         review_expectations: Vec::new(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
     }
 }
 

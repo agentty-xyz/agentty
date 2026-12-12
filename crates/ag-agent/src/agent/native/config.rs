@@ -33,7 +33,9 @@ use ag_harness::{
     ApprovalHandler, ComparisonBase, Harness, HarnessError, InstructionFiles, Model, ModelError,
     OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
-use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, bounded_protocol_output_schema};
+use ag_protocol::{
+    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_protocol_output_schema,
+};
 use ag_session::{
     AgentKind, AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus,
     MINIMUM_RUNNING_CONTEXT_WINDOW, ModelCost, ServedModel,
@@ -1387,16 +1389,20 @@ pub(crate) fn system_prompt() -> &'static str {
     include_str!("../template/harness_system_prompt.txt").trim_end_matches('\n')
 }
 
-/// Returns the protocol output schema for one request profile, with the
-/// bounds of a usable clarification question declared: the harness
-/// validates every final answer against it, so a question that breaks them
-/// is corrected rather than delivered.
+/// Returns the protocol output schema for one request profile and, for a
+/// session turn, its kind, with the bounds of a usable clarification
+/// question declared: the harness validates every final answer against it,
+/// so a question that breaks them is corrected rather than delivered.
 ///
 /// # Errors
 /// Returns an error when the harness rejects the protocol schema.
-pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSchema, String> {
+pub(crate) fn output_schema(
+    profile: ProtocolRequestProfile,
+    session_turn_kind: SessionTurnKind,
+) -> Result<OutputSchema, String> {
     OutputSchema::new(bounded_protocol_output_schema(
         profile,
+        session_turn_kind,
         SchemaRequiredPolicy::MinimumProtocolKeys,
     ))
     .map_err(failure("The harness rejected the protocol schema"))
@@ -1414,22 +1420,22 @@ pub(crate) struct RunOptions {
 }
 
 impl RunOptions {
-    /// Builds the options for one turn: `read` always, plus `write` and
-    /// `bash` in `sandbox` outside read-only mode, whose sandboxed commands
-    /// also receive `tool_environment` and whose model may ask to run
-    /// commands outside the sandbox when `unsandboxed_requests` is set.
+    /// Builds the options for one turn answering in `output`: `read`
+    /// always, plus `write` and `bash` in `sandbox` outside read-only mode,
+    /// whose sandboxed commands also receive `tool_environment` and whose
+    /// model may ask to run commands outside the sandbox when
+    /// `unsandboxed_requests` is set.
     ///
     /// # Errors
-    /// Returns an error when the schema or `bash` policy is rejected.
+    /// Returns an error when the `bash` policy is rejected.
     pub(crate) fn new(
-        profile: ProtocolRequestProfile,
+        output: OutputSchema,
         permission_mode: PermissionMode,
         environment: &BTreeMap<String, String>,
         tool_environment: &ToolEnvironment,
         sandbox: &CommandSandbox,
         unsandboxed_requests: bool,
     ) -> Result<Self, String> {
-        let output = output_schema(profile)?;
         // Every mode is decided here, so a new one cannot get `bash`.
         match permission_mode {
             PermissionMode::ReadOnly | PermissionMode::ReadOnlyOffline => {
@@ -1465,19 +1471,16 @@ impl RunOptions {
         })
     }
 
-    /// Builds the options for a run answered from its prompt alone, which
-    /// offers no tools.
-    ///
-    /// # Errors
-    /// Returns an error when the schema is rejected.
-    pub(crate) fn without_tools(profile: ProtocolRequestProfile) -> Result<Self, String> {
-        Ok(Self {
+    /// Builds the options for a run answered in `output` from its prompt
+    /// alone, which offers no tools.
+    pub(crate) fn without_tools(output: OutputSchema) -> Self {
+        Self {
             bash: None,
             comparison_base: None,
             cost_cap: None,
-            output: output_schema(profile)?,
+            output,
             tools: ToolSet::empty(),
-        })
+        }
     }
 
     /// Pins the commit the run's `read` diffs compare against, or offers no

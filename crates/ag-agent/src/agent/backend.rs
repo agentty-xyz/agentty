@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, SpeedMode, ToolEnvironment};
-use ag_protocol::TurnPromptAttachment;
+use ag_protocol::{SessionTurnKind, TurnPromptAttachment};
 
 /// Transport runtime used to execute turns for one backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +78,9 @@ pub struct BuildCommandRequest<'a> {
     pub replay_transcript: Option<&'a str>,
     /// Canonical request kind that drives execution and protocol semantics.
     pub request_kind: &'a AgentRequestKind,
+    /// Kind of a session turn, which selects the optional fields of its
+    /// answer schema.
+    pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
     /// Temporary MCP config file (Claude) or directory (Antigravity) path.

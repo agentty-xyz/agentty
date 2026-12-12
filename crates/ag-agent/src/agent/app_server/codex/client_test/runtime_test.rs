@@ -16,7 +16,9 @@ use super::support::{
     build_stopped_session_runtime, expect_commentary_then_completed_final_turn,
     expect_user_input_request_turn, remember_request_id,
 };
-use crate::agent::app_server::client::{RuntimeClientProvider, RuntimeClientRuntime};
+use crate::agent::app_server::client::{
+    RuntimeClientProvider, RuntimeClientRuntime, RuntimeTurnOptions,
+};
 use crate::agent::app_server::codex::client::{CodexRuntimeProvider, CodexSessionRuntime};
 use crate::agent::app_server::codex::{lifecycle, stream_parser, usage};
 use crate::agent::app_server::stdio_transport::{
@@ -167,9 +169,12 @@ async fn run_turn_forwards_speed_mode_and_surfaces_transport_failures() {
     let result = CodexRuntimeProvider::run_turn(
         &mut runtime,
         &prompt,
-        ProtocolRequestProfile::SessionTurn,
-        ReasoningLevel::default(),
-        SpeedMode::Fast,
+        RuntimeTurnOptions {
+            protocol_profile: ProtocolRequestProfile::SessionTurn,
+            reasoning_level: ReasoningLevel::default(),
+            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
+            speed_mode: SpeedMode::Fast,
+        },
         stream_tx,
         None,
     )
@@ -378,6 +383,7 @@ async fn execute_turn_event_loop_answers_user_input_request_without_blocking() {
             prompt: "Implement the task".into(),
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             reasoning_level: ReasoningLevel::default(),
+            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
             speed_mode: SpeedMode::default(),
             steering: None,
             stream_tx,
@@ -427,6 +433,7 @@ async fn execute_turn_event_loop_prefers_completed_final_message_over_commentary
             prompt: "Review the current diff".into(),
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             reasoning_level: ReasoningLevel::default(),
+            session_turn_kind: ag_protocol::SessionTurnKind::Chat,
             speed_mode: SpeedMode::default(),
             steering: None,
             stream_tx,
@@ -480,6 +487,7 @@ fn runtime_request(runtime: &CodexSessionRuntime) -> AppServerTurnRequest {
         replay_transcript: None,
         request_kind: ag_contracts::AgentRequestKind::SessionResume,
         session_id: "session-1".to_string(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
