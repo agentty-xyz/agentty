@@ -142,11 +142,11 @@ mode and repetition, so one case on one commit compares:
 
 A smaller model must be a current entry of the provider's harness catalog that makes
 tool calls and costs less by list price than the provider's default model; a test in
-`ag-agent` checks the table in `model.rs` against the catalog. `muse`, `kimi`, and
-`openai-compatible` have no such model (Kimi's `kimi-k2.6` is retired by the end of
-2026), a run whose model already is the smaller one has none either, and an agent CLI
-never delegates; each prints `SKIP` for the modes it cannot run and still runs the
-others.
+`ag-agent` checks the table in `crates/ag-agent/tests/support/benchmark_models.rs`
+against the catalog. `muse`, `kimi`, and `openai-compatible` have no such model (Kimi's
+`kimi-k2.6` is retired by the end of 2026), a run whose model already is the smaller one
+has none either, and an agent CLI never delegates; each prints `SKIP` for the modes it
+cannot run and still runs the others.
 
 With the variable unset, the output and the records are as without delegation. With it
 set, each `RUN` line ends with `delegation=<mode>`, and each record holds the mode as

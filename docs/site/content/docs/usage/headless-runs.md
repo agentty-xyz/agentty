@@ -81,7 +81,7 @@ later.
 The [JSON summary](#json-summary) lets runs with and without delegation be compared.
 `delegation` holds the `mode` (`off` or `on`) and the `model` the run named. Each entry
 of `requests` says whether a helper sent it (`delegated`) and names the `model` that
-answered, as the harness catalog id `provider/model`. `turn_usage` sums the entries of
+answered, as the harness catalog id `provider/model`. `turn_usage` covers the entries of
 `requests`, which leave out utility work such as titles and reviews: `lead` covers the
 session's own requests and `total` adds the helpers', each with `requests`, `tokens`,
 and `cost_micro_usd`, which is `null` when the harness left a request unpriced. Its
