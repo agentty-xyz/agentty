@@ -86,17 +86,17 @@ impl Exclusion {
 
     /// Returns the source file of the binary's root module.
     fn root(&self, crates: &Path) -> Result<PathBuf, Box<dyn Error>> {
-        let member = crates.join(&self.package);
-        let app = crates.with_file_name("apps").join(&self.package);
-        // Binaries are in `apps`, and repository tooling is a sibling of
-        // `crates`, not a member of it.
-        let package = if member.is_dir() {
-            member
-        } else if app.is_dir() {
-            app
-        } else {
-            crates.with_file_name(&self.package)
-        };
+        // Binaries are in `apps` and libraries in `crates`, each in a
+        // directory that need not match its package name, and repository
+        // tooling is a sibling of `crates`, not a member of it.
+        let package = [crates.to_path_buf(), crates.with_file_name("apps")]
+            .iter()
+            .filter_map(|group| fs::read_dir(group).ok())
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|directory| package_name(directory).as_deref() == Some(self.package.as_str()))
+            .unwrap_or_else(|| crates.with_file_name(&self.package));
         let candidates = match &self.binary {
             Some(binary) => vec![
                 package.join("tests").join(format!("{binary}.rs")),
@@ -110,6 +110,19 @@ impl Exclusion {
             .find(|path| path.is_file())
             .ok_or_else(|| format!("{} has no such test binary", self.package).into())
     }
+}
+
+/// Returns the package name that the manifest in `directory` declares, or
+/// `None` when it has no manifest.
+fn package_name(directory: &Path) -> Option<String> {
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(directory.join("Cargo.toml")).ok()?).ok()?;
+
+    manifest
+        .get("package")?
+        .get("name")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Returns the lines of the `local-sandbox` default filter, which must be
