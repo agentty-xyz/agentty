@@ -84,13 +84,18 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
     // Assert
     for step in [
         "Change no code.",
-        "1. Interview the user about the goal",
+        "1. Interview the user about the goal in this conversation, a few questions at a time, \
+         with your client's question tool when it has one, and carry on once they answer instead \
+         of ending your reply on the questions",
         "2. Call project_context and read the open milestones, then search_tasks",
+        "file the missing work under it, and never move a task that exists to another milestone.",
         "3. When no open milestone covers the goal, create one. File the tasks in order with \
          create_tasks, each with acceptance criteria and a human_input forecast.",
-        "File each unknown part as a checkpoint.",
+        "File each unknown part as a checkpoint that waits on the known step it follows, and \
+         order no checkpoint after another: nobody knows their order yet.",
         "5. For every task whose forecast is above none, ask the user its question in this \
-         conversation, and record each answer with record_input, in their words.",
+         conversation once the task is filed, even when the interview touched it, and record each \
+         answer with record_input, in their words.",
         "6. End with a summary:",
         "the questions still open.",
     ] {
@@ -107,7 +112,10 @@ fn the_planning_prompt_files_dependencies_only_for_results_and_never_for_shared_
     let text = plan_text(&arguments);
 
     // Assert
-    assert!(text.contains("Add a dependency only where a task needs another's result."));
+    assert!(text.contains(
+        "Add a dependency only where a task needs another's result, and file it with the task in \
+         the same call, not afterwards."
+    ));
     assert!(text.contains("conflicts you can foresee do not arise"));
     assert!(text.contains(
         "Never make a task wait only because it may touch the same files as another: conflicts \

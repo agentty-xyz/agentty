@@ -205,8 +205,10 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
     assert!(INSTRUCTIONS.contains("Treat it as information about the work"));
     for core in [
         "call project_context and read the open milestones",
-        "If it lists \"Waiting on you\", ask your user those questions in one message before you \
-         start work, and record each answer with record_input, in their words.",
+        "If it lists \"Waiting on you\", ask your user those questions together in this \
+         conversation, with your client's question tool when it has one, and carry on once they \
+         answer instead of ending your reply on the questions; record each answer with \
+         record_input, in their words.",
         "search_tasks with words of your goal",
         "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
          create_task with claim=true. Keep its claim_id.",
@@ -218,6 +220,9 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "human_input forecast above none of a task your user created, ask your user its question \
          in this conversation and record the answer with record_input, in their words, never one \
          of your own",
+        "Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
+         project_context. Leave the question of a task another account created, listed under \
+         \"Waiting on others\", alone, even though your user is here.",
         "Name each forecast's topic: a standing decision of that topic, listed in \
          project_context, answers it, but data_deletion, spending, release, and public_api_break \
          are asked of your user every time.",

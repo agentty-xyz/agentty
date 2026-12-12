@@ -975,7 +975,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "8c53d445605cfff2d56787045ca786c41a86d2d50d6cff959e089f739586da98"
+sha256 = "be1327f0f7d52175df227f0bda8216dde3d044db3711a9f13d02412d11d8bc0b"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1015,7 +1015,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "f9a94677df817b1092398c6277c57b14c9277b5b93fd3683d5c7d77590906d1d"
+sha256 = "572dc88dd6058916e7145167afacbab1ca5389d910b84a093bd10e5ff38fd6bf"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1126,7 +1126,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "17aa18d4324e1d8e28ca6de71de784c658f0c0817b7ef169b0369005af7e4f38"
+sha256 = "446257ecc77b101020d279cc2df597c719e6a6965b4bbcbefa26c62a9cfda282"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-a-checkpoint-for-unknown-parts",

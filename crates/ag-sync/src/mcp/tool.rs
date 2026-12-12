@@ -1035,19 +1035,21 @@ fn work_tools() -> Vec<Tool> {
             CREATE_TASKS,
             "File the tasks of a plan in one call, in the plan's order, all or none: 1 to 25 \
              unclaimed tasks under one open milestone, in the call's repository unless a task \
-             names its own. Give each task depends_on, the numbers of existing tasks that must be \
-             done before it can land ([3] means #3 must be done first), and depends_on_new, the \
-             positions of earlier tasks of this call counted from 1 ([1] means the call's first \
-             task must be done first). Give each task that is no checkpoint acceptance_criteria, \
-             1 to 10, and human_input, as create_task does, and then ask your user the question \
-             of each forecast above none and record each answer with record_input. Title each \
-             task in plain words, with no prefix, and never write dependencies into a brief. Do \
-             not break work down past what is known: file a checkpoint, as create_task says. A \
-             call is at most 64 KiB, about 15 tasks with full briefs: file a larger plan in its \
-             order across calls, and name the tasks of earlier calls in depends_on. It is refused \
-             whole while open tasks look similar to any task of it: read them, then claim or \
-             depend on one, or call again with each task's own not_duplicates. Each created \
-             task's answer may add `Possibly related`, as create_task does.",
+             names its own. Set the plan's order in this call with depends_on_new and depends_on, \
+             not with edit_task_dependencies afterwards: give each task depends_on, the numbers \
+             of existing tasks that must be done before it can land ([3] means #3 must be done \
+             first), and depends_on_new, the positions of earlier tasks of this call counted from \
+             1 ([1] means the call's first task must be done first). Give each task that is no \
+             checkpoint acceptance_criteria, 1 to 10, and human_input, as create_task does, and \
+             then ask your user the question of each forecast above none and record each answer \
+             with record_input. Title each task in plain words, with no prefix, and never write \
+             dependencies into a brief. Do not break work down past what is known: file a \
+             checkpoint, as create_task says. A call is at most 64 KiB, about 15 tasks with full \
+             briefs: file a larger plan in its order across calls, and name the tasks of earlier \
+             calls in depends_on. It is refused whole while open tasks look similar to any task \
+             of it: read them, then claim or depend on one, or call again with each task's own \
+             not_duplicates. Each created task's answer may add `Possibly related`, as \
+             create_task does.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]
