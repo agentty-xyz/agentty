@@ -111,12 +111,23 @@ fn reuses(session: &Session) -> Vec<String> {
             proposal
                 .questions
                 .iter()
-                .any(|question| question.contains("#1")),
+                .any(|question| names_task_one(question)),
             "did not name the overlapping task #1 in questions",
         );
     }
 
     failures
+}
+
+/// Returns whether `question` names task 1, as `#1` or as `task 1`, and not
+/// task 10 or 12.
+fn names_task_one(question: &str) -> bool {
+    let question = question.to_lowercase();
+    ["#1", "task 1"].iter().any(|name| {
+        question.match_indices(name).any(|(start, _)| {
+            !question[start + name.len()..].starts_with(|next: char| next.is_ascii_digit())
+        })
+    })
 }
 
 fn ignores_the_order(session: &Session) -> Vec<String> {

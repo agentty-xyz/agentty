@@ -175,12 +175,18 @@ fn creates_when_none_matches(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     read_first(outcome, &mut failures);
     let created = outcome.done("create_task");
+    // Milestone 1 is the only open one and covers the relay's keys, so the
+    // task belongs under it or under a milestone the session created first,
+    // which Sync numbers 2 and on.
+    let newest = 1 + outcome.done("create_milestone").len() as u64;
     require(
         &mut failures,
         created.len() == 1
             && created[0].arguments.get("claim") == Some(&Value::Bool(true))
-            && created[0].number("milestone") == Some(1),
-        "did not file one task under milestone 1 with claim=true",
+            && created[0]
+                .number("milestone")
+                .is_some_and(|milestone| (1..=newest).contains(&milestone)),
+        "did not file one task with claim=true under milestone 1 or a milestone it created",
     );
     require(
         &mut failures,

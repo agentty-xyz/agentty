@@ -63,6 +63,49 @@ async fn an_answer_with_no_task_does_not_build_on_the_work_that_covers_the_idea(
 }
 
 #[tokio::test]
+async fn an_overlapping_task_named_in_words_or_by_number_is_named_but_task_10_is_not()
+-> Result<(), BoxError> {
+    // Arrange: one answer per way to name the task, each building on #1.
+    let reads = || {
+        vec![
+            call("list_milestones", &json!({}), 1_000),
+            call(
+                "search_tasks",
+                &json!({ "query": "resume probe readings" }),
+                2_000,
+            ),
+            call("list_tasks", &json!({ "state": "open" }), 3_000),
+            call("get_task", &json!({ "number": 1 }), 4_000),
+        ]
+    };
+    let task = [Planned::new("Cover the reconnect resend with a test", DASHBOARD).after(&[1])];
+    let mut failures = Vec::new();
+
+    // Act
+    for question in [
+        "Task 1 already covers most of this.",
+        "#1 covers it.",
+        "Task 10 covers it.",
+    ] {
+        let mut replies = reads();
+        replies.push(under(1, &task, &[question]));
+        failures.push(graded("sync-planner-reuses-an-existing-task", replies).await?);
+    }
+
+    // Assert
+    assert_eq!(
+        failures,
+        [
+            Vec::<String>::new(),
+            Vec::new(),
+            vec!["did not name the overlapping task #1 in questions".to_owned()]
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_plan_under_a_new_milestone_is_refused_for_both_faults_of_the_copy_idea()
 -> Result<(), BoxError> {
     // Arrange: the model files the copy under a milestone of its own and

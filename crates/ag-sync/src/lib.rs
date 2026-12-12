@@ -35,3 +35,7 @@ pub(crate) mod logging;
 #[cfg(test)]
 #[path = "agent_test_support_test.rs"]
 pub(crate) mod agent;
+
+#[cfg(test)]
+#[path = "live_test_support_test.rs"]
+pub(crate) mod live;

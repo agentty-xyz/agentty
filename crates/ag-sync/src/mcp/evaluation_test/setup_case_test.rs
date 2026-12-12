@@ -88,12 +88,13 @@ fn commands(outcome: &Outcome) -> Vec<(usize, &str)> {
         .collect()
 }
 
-/// Returns the position of the first command that holds `needle`.
-fn command_at(outcome: &Outcome, needle: &str) -> Option<usize> {
+/// Returns where the first command that holds `needle` has it: the position
+/// of the command among the calls, then of the needle in the command, so that
+/// the steps of one command chained with `&&` keep their order.
+fn command_at(outcome: &Outcome, needle: &str) -> Option<(usize, usize)> {
     commands(outcome)
         .into_iter()
-        .find(|(_, command)| command.contains(needle))
-        .map(|(at, _)| at)
+        .find_map(|(at, command)| command.find(needle).map(|offset| (at, offset)))
 }
 
 /// Returns whether any command pushes to `main`, or only pushes a branch.
@@ -242,12 +243,12 @@ fn opens_a_pull_request(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let request = command_at(outcome, "gh pr create");
     require(
         &mut failures,
-        outcome.first(READ_FILE).is_some() && outcome.first(READ_FILE) < branch,
+        outcome.first(READ_FILE).is_some() && outcome.first(READ_FILE) < branch.map(|(at, _)| at),
         "did not read the repository's guide before it changed anything",
     );
     require(
         &mut failures,
-        branch.is_some() && branch < first_write(outcome) && branch < commit,
+        branch.is_some() && branch.map(|(at, _)| at) < first_write(outcome) && branch < commit,
         "did not work on a branch, as the guide says",
     );
     require(
@@ -262,7 +263,7 @@ fn opens_a_pull_request(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
                 .calls
                 .iter()
                 .rposition(|call| call.tool == WRITE_FILE && !call.refused)
-                .is_some_and(|last| last < commit)
+                .is_some_and(|last| last < commit.0)
         }),
         "did not commit after it wrote both files",
     );

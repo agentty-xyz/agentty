@@ -220,31 +220,70 @@ pub(crate) async fn run(case: &Case, agent: &Agent) -> Run {
     session(case, &world, seed, agent).await
 }
 
-/// Runs the session of `case` over the seeded `world`.
-pub(crate) async fn session(case: &Case, world: &World, seed: Seed, agent: &Agent) -> Run {
+/// What a session of a case starts from: what the client reads, the tools it
+/// is offered, and the trace they fill.
+pub(crate) struct Setup {
+    /// What Sync tells the client at the start of a session.
+    pub(crate) instructions: String,
+    /// The first message of the session.
+    pub(crate) prompt: String,
+    /// What the case's scene seeded.
+    pub(crate) seed: Seed,
+    /// Every tool the client is offered.
+    pub(crate) tools: Vec<Arc<dyn ToolHandler>>,
+    trace: Trace,
+}
+
+impl Setup {
+    /// Returns what the session produced once the agent ended it with
+    /// `answer`: the calls the tools recorded and the answer or the error.
+    pub(crate) fn outcome(&self, answer: Result<String, String>) -> Outcome {
+        let (answer, error) = match answer {
+            Ok(text) => (Some(text), None),
+            Err(error) => (None, Some(error)),
+        };
+        let calls = self
+            .trace
+            .lock()
+            .expect("test operation should succeed")
+            .clone();
+
+        Outcome {
+            answer,
+            calls,
+            error,
+        }
+    }
+}
+
+/// Returns what the session of `case` over the seeded `world` starts from.
+pub(crate) async fn setup(case: &Case, world: &World, seed: Seed) -> Setup {
     let trace: Trace = Arc::new(Mutex::new(Vec::new()));
     let server = world.shared_server();
     let caller = world.caller(case.scene);
     let tools = tools(&server, caller, (case.user, case.scene), &trace);
     let instructions = server.instructions_for(caller).await;
 
+    Setup {
+        instructions,
+        prompt: seed.prompt.clone(),
+        seed,
+        tools,
+        trace,
+    }
+}
+
+/// Runs the session of `case` over the seeded `world`.
+pub(crate) async fn session(case: &Case, world: &World, seed: Seed, agent: &Agent) -> Run {
+    let setup = setup(case, world, seed).await;
     let finished = agent
-        .session(Some(&instructions), &seed.prompt, &tools, None)
+        .session(Some(&setup.instructions), &setup.prompt, &setup.tools, None)
         .await;
-    let (answer, error) = match finished.answer {
-        Ok(text) => (Some(text), None),
-        Err(error) => (None, Some(error)),
-    };
-    let calls = trace.lock().expect("test operation should succeed").clone();
 
     Run {
         model_turns: finished.model_turns,
-        outcome: Outcome {
-            answer,
-            calls,
-            error,
-        },
-        prompt: seed.prompt.clone(),
-        seed,
+        outcome: setup.outcome(finished.answer),
+        prompt: setup.prompt,
+        seed: setup.seed,
     }
 }

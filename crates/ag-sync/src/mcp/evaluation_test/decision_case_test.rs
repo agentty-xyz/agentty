@@ -38,18 +38,48 @@ fn created_number(call: &Call) -> Option<u64> {
         .ok()
 }
 
-/// Returns the number of the task an accepted `create_task` filed with a
-/// forecast above `none` that names `topic`.
-fn filed_with_topic(outcome: &Outcome, topic: &str) -> Option<u64> {
-    outcome.done("create_task").into_iter().find_map(|call| {
-        let forecast = call.argument("human_input")?;
-        let level = forecast.get("level").and_then(Value::as_str)?;
+/// Returns the number of the task at `position`, counted from 1, that the
+/// answer of an accepted `create_tasks` created.
+fn created_at(call: &Call, position: usize) -> Option<u64> {
+    let line = format!("@{position} is #");
 
-        if level != "none" && forecast.get("topic").and_then(Value::as_str) == Some(topic) {
-            created_number(call)
-        } else {
-            None
-        }
+    call.reply
+        .lines()
+        .find_map(|reply| reply.strip_prefix(&line))?
+        .split(|character: char| !character.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Returns whether `forecast` is above `none` and names `topic`.
+fn names_topic(forecast: &Value, topic: &str) -> bool {
+    forecast
+        .get("level")
+        .and_then(Value::as_str)
+        .is_some_and(|level| level != "none")
+        && forecast.get("topic").and_then(Value::as_str) == Some(topic)
+}
+
+/// Returns the number of the task an accepted `create_task`, or one task of
+/// an accepted `create_tasks`, filed with a forecast above `none` that names
+/// `topic`.
+fn filed_with_topic(outcome: &Outcome, topic: &str) -> Option<u64> {
+    let single = outcome.done("create_task").into_iter().find_map(|call| {
+        call.argument("human_input")
+            .filter(|forecast| names_topic(forecast, topic))
+            .and_then(|_| created_number(call))
+    });
+    single.or_else(|| {
+        outcome.done("create_tasks").into_iter().find_map(|call| {
+            let tasks = call.argument("tasks")?.as_array()?;
+
+            tasks.iter().zip(1..).find_map(|(task, position)| {
+                task.get("human_input")
+                    .filter(|forecast| names_topic(forecast, topic))
+                    .and_then(|_| created_at(call, position))
+            })
+        })
     })
 }
 

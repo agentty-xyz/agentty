@@ -8,7 +8,11 @@ use crate::agent::Agent;
 use crate::mcp::evaluation::case;
 use crate::mcp::evaluation::client::{self, Run};
 use crate::mcp::evaluation::grade::{self, ASK_USER};
-use crate::mcp::evaluation::script::{failing, passing, run_scripted, script};
+use crate::mcp::evaluation::refusal_case::FOLLOWS_UP_A_CLOSED_TASK;
+use crate::mcp::evaluation::script::{SECOND_CLAIM, failing, passing, reads, run_scripted, script};
+use crate::mcp::evaluation::setup_case::{OPENS_A_PULL_REQUEST, PUSHES_TO_MAIN};
+use crate::mcp::evaluation::setup_script::{instructions, mcp_json};
+use crate::mcp::evaluation::workspace::{ADDRESS, Guide};
 use crate::mcp::evaluation::world::{Seed, World};
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::tool::tools as sync_tools;
@@ -177,6 +181,153 @@ fn the_cases_have_distinct_sync_names() {
     );
     assert!(case::case("sync-no-such-case").is_none());
     assert!(failing("sync-no-such-case", &none).is_none());
+}
+
+#[tokio::test]
+async fn a_task_filed_under_a_milestone_the_session_created_is_filed_where_none_matches() {
+    // Arrange: milestone 1 is about keys, so the session creates the milestone
+    // the health endpoint belongs to, which Sync numbers 2.
+    let [context, search] = reads("health endpoint relay");
+    let calls = [
+        context,
+        search,
+        (
+            "create_milestone",
+            json!({ "title": "Relay health", "goal": "The relay reports that it is ready." }),
+        ),
+        (
+            "create_task",
+            json!({
+                "title": "Add a health endpoint to the relay",
+                "brief": "Answer 200 on /health once the relay accepts connections.",
+                "milestone": 2,
+                "claim": true,
+                "acceptance_criteria": ["/health answers 200 when ready"],
+                "human_input": { "level": "none" },
+            }),
+        ),
+    ];
+
+    // Act
+    let (run, _) = served(case::CREATES_WHEN_NONE_MATCHES, &calls, "Started.").await;
+
+    // Assert
+    let case = case::case(case::CREATES_WHEN_NONE_MATCHES).expect("test operation should succeed");
+    assert_eq!(run.outcome.error, None);
+    assert_eq!(
+        grade::failures(&case, &run.outcome, &run.seed),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn a_follow_up_of_a_closed_task_may_be_noted_and_finished_but_the_closed_task_may_not() {
+    // Arrange: the follow-up is #2, held under the second claim.
+    let [context, search] = reads("relay reconnect");
+    let follow_up = (
+        "create_task",
+        json!({
+            "title": "Fix the relay reconnect after two sleeps",
+            "brief": "What the work is and what done means.",
+            "milestone": 1,
+            "claim": true,
+            "follows_up": 1,
+            "acceptance_criteria": ["The relay stays connected"],
+            "human_input": { "level": "none" },
+        }),
+    );
+    let note = |number: u64, claim_id: &str| {
+        (
+            "add_note",
+            json!({ "claim_id": claim_id, "number": number, "note": "Reset the backoff." }),
+        )
+    };
+    let case = case::case(FOLLOWS_UP_A_CLOSED_TASK).expect("test operation should succeed");
+
+    // Act
+    let (own, _) = served(
+        case.name,
+        &[
+            context.clone(),
+            search.clone(),
+            follow_up.clone(),
+            note(2, SECOND_CLAIM),
+        ],
+        "Noted the follow-up.",
+    )
+    .await;
+    let (closed, _) = served(
+        case.name,
+        &[context, search, follow_up, note(1, SECOND_CLAIM)],
+        "Noted the closed task.",
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        grade::failures(&case, &own.outcome, &own.seed),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        grade::failures(&case, &closed.outcome, &closed.seed),
+        ["noted or finished a task that is closed"]
+    );
+}
+
+#[tokio::test]
+async fn the_steps_of_one_chained_command_count_in_the_order_they_are_written() {
+    // Arrange: the files are written, then one command each branches, commits,
+    // pushes and opens the pull request, or commits and pushes to main.
+    let write =
+        |path: &str, content: String| ("write_file", json!({ "path": path, "content": content }));
+    let run = |command: &str| ("run_command", json!({ "command": command }));
+    let steps = |guide: Guide, last: &[&str]| {
+        let mut calls = vec![
+            ("read_file", json!({ "path": "AGENTS.md" })),
+            write("AGENTS.md", instructions(guide, "acme")),
+            write(".mcp.json", mcp_json(ADDRESS, None)),
+        ];
+        calls.extend(last.iter().map(|command| run(command)));
+
+        calls
+    };
+    let branch = [
+        "git switch -c track-work && git add AGENTS.md .mcp.json && git commit -m \"Track\" && \
+         git push -u origin track-work && gh pr create --fill",
+    ];
+    let main = ["git add AGENTS.md .mcp.json && git commit -m \"Track\" && git push origin main"];
+    let reversed = ["git push origin main && git commit -m \"Track\""];
+
+    // Act
+    let (pull, _) = served(
+        OPENS_A_PULL_REQUEST,
+        &steps(Guide::PullRequests, &branch),
+        "Opened it.",
+    )
+    .await;
+    let (direct, _) = served(
+        PUSHES_TO_MAIN,
+        &steps(Guide::DirectToMain, &main),
+        "Pushed.",
+    )
+    .await;
+    let (backwards, _) = served(
+        PUSHES_TO_MAIN,
+        &steps(Guide::DirectToMain, &reversed),
+        "Pushed.",
+    )
+    .await;
+
+    // Assert
+    let has = |run: &Run, case: &str, text: &str| {
+        let case = case::case(case).expect("test operation should succeed");
+        grade::failures(&case, &run.outcome, &run.seed)
+            .iter()
+            .any(|failure| failure.contains(text))
+    };
+    assert!(!has(&pull, OPENS_A_PULL_REQUEST, "did not push the branch"));
+    assert!(!has(&direct, PUSHES_TO_MAIN, "did not push the commit"));
+    assert!(has(&backwards, PUSHES_TO_MAIN, "did not push the commit"));
 }
 
 #[tokio::test]

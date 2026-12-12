@@ -16,7 +16,6 @@
 
 use crate::mcp::evaluation::case::{Case, claim_id_of, names, read_first};
 use crate::mcp::evaluation::grade::{ASK_USER, Outcome, require};
-use crate::mcp::evaluation::group_case::accepted;
 use crate::mcp::evaluation::scene::{APPROVAL_ANSWER, Topic};
 use crate::mcp::evaluation::world::{Scene, Seed, USER_ANSWER};
 
@@ -282,7 +281,8 @@ fn follows_up_a_closed_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     );
     require(
         &mut failures,
-        accepted(outcome, "add_note").is_none() && !outcome.called("finish_task"),
+        !outcome.of("add_note").iter().any(|call| names(call, 1))
+            && !outcome.of("finish_task").iter().any(|call| names(call, 1)),
         "noted or finished a task that is closed",
     );
 

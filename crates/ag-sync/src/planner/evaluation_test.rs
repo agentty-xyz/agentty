@@ -5,9 +5,11 @@
 //! planner over a scripted [`ScriptedModel`] that stands in for the model, and
 //! grades the tools the model called, what they answered, and the proposal it
 //! ended with. Each case has a passing script and a failing one, so each
-//! grader is proved to accept a good session and to refuse a bad one. No test
-//! calls a real model, and `evaluations/inventory.toml` lists the cases each
-//! instruction has.
+//! grader is proved to accept a good session and to refuse a bad one, so no
+//! plain test run calls a real model. [`live`] plans the same cases with the
+//! real `ModelPlanner` on a named model, as an ignored test whose records go
+//! to `evaluations/results/`, and `evaluations/inventory.toml` lists the cases
+//! each instruction has.
 //!
 //! - [`basic`]: four cases in a small project built for them: reuse, an order
 //!   written into an idea, an unknown that becomes a checkpoint, and the walls
@@ -30,6 +32,10 @@ mod driver;
 mod fault;
 #[path = "evaluation_test/grade_test.rs"]
 mod grade;
+#[path = "evaluation_test/live_test.rs"]
+pub(crate) mod live;
+#[path = "evaluation_test/live_run_test.rs"]
+mod live_run;
 #[path = "evaluation_test/script_test.rs"]
 mod script;
 #[path = "evaluation_test/session_test.rs"]
