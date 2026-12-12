@@ -154,5 +154,5 @@ admission, and returns no turns for a session that never ran a harness turn. Ope
 database can apply pending migrations, and the read first settles turns whose lease
 expired as interrupted, so it may write and wait on the database; hosts run it off their
 foreground task. A turn that failed on a model request carries the request's attempts
-and the time it waited between them, when the harness recorded them; hosts build
-`TranscriptTurn` values with `TranscriptTurn::new`.
+and the time it waited between them, when the harness recorded them. Implementations and
+test doubles build `TranscriptTurn` values with `TranscriptTurn::new`.
