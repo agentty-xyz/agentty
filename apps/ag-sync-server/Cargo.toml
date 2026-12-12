@@ -1,0 +1,41 @@
+[package]
+name = "ag-sync-server"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Self-hosted Sync server: the record of the work happening in a project, served to agents over MCP"
+repository.workspace = true
+# Not released yet: the release packaging is decided separately.
+publish = false
+
+[[bin]]
+name = "ag-sync"
+path = "src/main.rs"
+
+[dependencies]
+ag-router = { workspace = true, features = ["local-onnx"] }
+ag-sync.workspace = true
+axum.workspace = true
+clap = { workspace = true, features = ["env"] }
+hex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["json"] }
+
+[dev-dependencies]
+ag-router = { workspace = true, features = ["local-onnx", "test-utils"] }
+ag-sync-types.workspace = true
+prost.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
+tract-onnx.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

@@ -42,6 +42,7 @@ jobs:
         test-ag-session-src
         test-ag-store-src
         test-ag-sync-src
+        test-ag-sync-server-src
         test-ag-sync-types-src
         test-ag-tui-text-src
         test-agentty-src

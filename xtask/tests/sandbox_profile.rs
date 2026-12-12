@@ -87,9 +87,13 @@ impl Exclusion {
     /// Returns the source file of the binary's root module.
     fn root(&self, crates: &Path) -> Result<PathBuf, Box<dyn Error>> {
         let member = crates.join(&self.package);
-        // Repository tooling is a sibling of `crates`, not a member of it.
+        let app = crates.with_file_name("apps").join(&self.package);
+        // Binaries are in `apps`, and repository tooling is a sibling of
+        // `crates`, not a member of it.
         let package = if member.is_dir() {
             member
+        } else if app.is_dir() {
+            app
         } else {
             crates.with_file_name(&self.package)
         };
