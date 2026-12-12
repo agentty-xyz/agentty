@@ -562,6 +562,7 @@ pub enum ContextCompaction {
 /// Whether a turn may hand questions about the repository to read-only
 /// child loops through the experimental `delegate` tool.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Delegation {
     /// The turn offers no `delegate` tool.
     #[default]
