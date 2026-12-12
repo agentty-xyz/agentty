@@ -20,16 +20,17 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ag_contracts::{
-    AgentChannel, AgentError, AgentFuture, ContextCompaction, ReasoningLevel, SandboxEscapes,
-    SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest, TurnResult, TurnUsage,
+    AgentChannel, AgentError, AgentFuture, ContextCompaction, LiveTranscript, ReasoningLevel,
+    SandboxEscapes, SessionRef, StartSessionRequest, TurnEvent, TurnNotice, TurnRequest,
+    TurnResult, TurnUsage,
 };
 use ag_harness::provider::{RunningModel, chatgpt_is_signed_in};
 use ag_harness::recovery::HostTurnStatus;
 use ag_harness::transcript::TranscriptInput;
 use ag_harness::{
-    ApprovalHandler, CancelToken, ErrorKind, EventStream, Harness, HarnessError, Repository, Run,
-    RunError, RunEventKind, RunOutcome, RunOutput, RunRequest, Session, SessionError, TurnRange,
-    TurnRecord, TurnReport, Unsettled,
+    ApprovalHandler, CancelToken, ComparisonBase, ErrorKind, EventStream, Harness, HarnessError,
+    Repository, Run, RunError, RunEventKind, RunOutcome, RunOutput, RunRequest, Session,
+    SessionError, TurnRange, TurnRecord, TurnReport, Unsettled,
 };
 use ag_protocol::{AgentResponse, ProtocolRequestProfile};
 use ag_session::AgentKind;
@@ -151,16 +152,14 @@ async fn run_session_turn(
     reject_attachments(&req.prompt.attachments)?;
     let (options, escape_approvals) =
         session_run_options(config, &session_id, &req, &environment, &events).await?;
+    let options = options.with_comparison_base(comparison_base(&repository, &req).await);
     let prompt_text = session_turn_prompt(&req)
         .map_err(failure("Failed to apply the session turn context"))?
         .agent_text();
     let host_request_id = req.continuation.host_request_id().map(str::to_string);
     let continuation = req.continuation.into_parts();
-    let replay_transcript = continuation.replay_transcript.or_else(|| {
-        continuation
-            .live_transcript
-            .and_then(|transcript| transcript.replay_text())
-    });
+    let replay_transcript =
+        replay_text(continuation.replay_transcript, continuation.live_transcript);
     let bootstrap = BootstrapMarker::parse(continuation.provider_conversation_id.as_deref());
     settle_previous_turn(active, &session_id).await?;
     let running_model = running_model(&selection, &environment).await?;
@@ -456,6 +455,32 @@ async fn session_run_options(
     }
 
     Ok((options, escape_approvals))
+}
+
+/// Validates `req`'s [`TurnRequest::base_commit`] as the commit the turn's
+/// `read` diffs compare against in `repository`, so they stay pinned to the
+/// session's base however its branch moves.
+///
+/// A base that names no commit there leaves the turn without diffs rather
+/// than failing it: the turn's other tools still work, and the session's
+/// next turn carries the base again.
+async fn comparison_base(repository: &Repository, req: &TurnRequest) -> Option<ComparisonBase> {
+    let base_commit = req.base_commit.as_ref()?;
+
+    ComparisonBase::validate(repository, base_commit.oid())
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "harness turn runs without its base commit"))
+        .ok()
+}
+
+/// Returns the transcript a session without harness history restarts from:
+/// the host's stored `replay_transcript`, or else the text of its
+/// `live_transcript`.
+fn replay_text(
+    replay_transcript: Option<String>,
+    live_transcript: Option<Arc<dyn LiveTranscript>>,
+) -> Option<String> {
+    replay_transcript.or_else(|| live_transcript.and_then(|transcript| transcript.replay_text()))
 }
 
 /// Returns whether the session compacts its earlier turns automatically, and

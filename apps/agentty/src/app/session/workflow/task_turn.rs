@@ -280,7 +280,11 @@ async fn prepare(
     let sync_mcp = context
         .session_sync_mcp(session_project_id, permission_mode)
         .await;
+    let base_commit = turn::base_branch_scope(context)
+        .fork_point(assignment.agent.kind())
+        .await;
     let prepared = TurnRequest {
+        base_commit,
         // Task agents run bounded assignments, and no transcript shows their
         // compaction notices.
         context_compaction: ag_contracts::ContextCompaction::Off,

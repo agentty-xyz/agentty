@@ -1224,6 +1224,7 @@ fn git(directory: &Path, arguments: &[&str]) -> TestResult {
 /// project whose main checkout is `main_checkout`.
 fn turn_request(folder: &Path, main_checkout: Option<&Path>, prompt: &str) -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ContextCompaction::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),

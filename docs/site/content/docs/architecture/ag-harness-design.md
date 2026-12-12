@@ -666,12 +666,16 @@ sessions start on a harness model only once its provider is configured.
   variable no longer matches it; and a turn that carried the full session contract is
   sent again without it once Agentty stored that turn's conversation marker. Utility
   runs keep no session and carry no ID.
+- Session chat turns, task agents, and graph nodes pin the `ComparisonBase` to the
+  session's base commit, which `TurnRequest::base_commit` carries: where the session
+  branch forked from its base branch, or the commit a task worktree recorded when it
+  started. New commits on the base branch leave it in place, so `read` diffs show only
+  the session's changes, as Agentty's review diff does. A base that does not name a
+  commit in the worktree leaves the turn without comparisons. Rebase-assist and utility
+  runs carry no base.
 - Deterministic `FeatureTest` coverage uses a scripted provider.
 
 ## Next iterations
-
-Planned: Agentty pinning the harness's comparison base to the session's base commit. The
-harness already provides the comparison base; Agentty does not use it yet.
 
 ### Proposed: Agentty as the meta-harness
 

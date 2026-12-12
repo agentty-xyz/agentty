@@ -1166,31 +1166,14 @@ impl SessionWorkerRebaseAssistClient {
         let turn_cancel_token = self.turn_cancel_token()?;
         let reasoning_level = turn::load_session_reasoning_level(&self.db, &self.session_id).await;
         let speed_mode = turn::load_session_speed_mode(&self.db, &self.session_id).await;
-        let provider_conversation_id = self
-            .db
-            .sessions()
-            .get_session_provider_conversation_id(&self.session_id)
-            .await
-            .ok()
-            .flatten();
-        let persisted_instruction_conversation_id = self
-            .db
-            .sessions()
-            .get_session_instruction_conversation_id(&self.session_id)
-            .await
-            .ok()
-            .flatten();
         let req = TurnRequest {
+            // A rebase in progress has no settled base to compare against.
+            base_commit: None,
             // Assist turns resolve conflicts in a few short turns.
             context_compaction: ag_contracts::ContextCompaction::Off,
             provider_call_budget: None,
             execution_policy: ag_contracts::ExecutionPolicy::default(),
-            continuation: TurnContinuation::provider(
-                Some(LiveReplay::Full.source(&self.transcript)),
-                persisted_instruction_conversation_id,
-                provider_conversation_id,
-                None,
-            ),
+            continuation: self.assist_continuation().await,
             folder: self.folder.clone(),
             main_checkout_root: self.main_checkout_root.clone(),
             model: self.session_agent.model().provider_model_str().to_string(),
@@ -1280,6 +1263,29 @@ impl SessionWorkerRebaseAssistClient {
             .map_err(|_| SessionError::Workflow("cancel token lock poisoned".to_string()))?;
 
         Ok(guard.clone())
+    }
+
+    /// Continues the session's provider conversation in an assist turn,
+    /// replaying its full transcript when the provider lost it.
+    async fn assist_continuation(&self) -> TurnContinuation {
+        let sessions = self.db.sessions();
+        let provider_conversation_id = sessions
+            .get_session_provider_conversation_id(&self.session_id)
+            .await
+            .ok()
+            .flatten();
+        let persisted_instruction_conversation_id = sessions
+            .get_session_instruction_conversation_id(&self.session_id)
+            .await
+            .ok()
+            .flatten();
+
+        TurnContinuation::provider(
+            Some(LiveReplay::Full.source(&self.transcript)),
+            persisted_instruction_conversation_id,
+            provider_conversation_id,
+            None,
+        )
     }
 
     /// Runs the provider turn while honoring the shared cancellation token.

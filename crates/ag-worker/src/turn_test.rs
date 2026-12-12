@@ -85,6 +85,7 @@ async fn configured_session_policy_replaces_request_policy_and_survives_repair()
 
 fn request() -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),

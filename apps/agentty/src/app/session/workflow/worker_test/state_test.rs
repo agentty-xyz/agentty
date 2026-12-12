@@ -997,6 +997,9 @@ async fn run_turn_with_cargo_cache(
         .expect_ref_hash()
         .returning(|_, _| Box::pin(async { Ok("base-commit".to_string()) }));
     mock_git_client
+        .expect_merge_base()
+        .returning(|_, _, _| Box::pin(async { Ok("base-commit".to_string()) }));
+    mock_git_client
         .expect_diff_stats()
         .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
     mock_git_client

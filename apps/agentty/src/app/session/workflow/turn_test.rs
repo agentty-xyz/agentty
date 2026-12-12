@@ -8,8 +8,8 @@ use std::time::SystemTime;
 
 use ag_contracts::{
     ActivityEvent, ActivityKind, ActivityStatus, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, MockAgentChannel, SandboxEscapeScope, SandboxEscapes, TurnEvent, TurnNotice,
-    TurnResult, TurnUsage, UsageCheckpoint, UsagePurpose, test_support,
+    AgentRequestKind, BaseCommit, MockAgentChannel, SandboxEscapeScope, SandboxEscapes, TurnEvent,
+    TurnNotice, TurnResult, TurnUsage, UsageCheckpoint, UsagePurpose, test_support,
 };
 use ag_git::{DiffStats, GitError, MockGitClient};
 use ag_protocol::AgentResponse;
@@ -202,6 +202,7 @@ async fn harness_session_turns_take_the_commands_approved_to_leave_the_sandbox()
     // Arrange
     let (mut context, _) = persisted_turn_test_context().await;
     context.session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3);
+    context.git_client = forked_git_client();
     let escapes = context.db.sandbox_escapes();
     escapes
         .approve_sandbox_escape("worker", "podman ps", SandboxEscapeScope::NextTurn)
@@ -241,6 +242,23 @@ async fn harness_session_turns_take_the_commands_approved_to_leave_the_sandbox()
         approved(&["podman ps", "prek run"])
     );
     assert_eq!(second.request.sandbox_escapes, approved(&["prek run"]));
+    // Every Harness turn compares its diffs against the session's fork point.
+    assert_eq!(first.request.base_commit, Some(BaseCommit::new(FORK_POINT)));
+    assert_eq!(second.request.base_commit, first.request.base_commit);
+}
+
+/// Commit the session branch of [`forked_git_client`] forked from.
+const FORK_POINT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Returns a Git boundary whose session branch forked from its base at
+/// [`FORK_POINT`].
+fn forked_git_client() -> Arc<MockGitClient> {
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_merge_base()
+        .returning(|_, _, _| Box::pin(async { Ok(FORK_POINT.to_string()) }));
+
+    Arc::new(git_client)
 }
 
 #[tokio::test]
@@ -1200,6 +1218,7 @@ async fn prepare_turn_request_scopes_sync_mcp_for_readonly_and_automatic_turns()
     let sync_access_slot: SyncAccessSlot = Arc::new(Mutex::new(Some(test_sync_access("agp_one"))));
     let mut context = turn_test_context(db);
     context.sync_mcp = SessionSyncMcp::new(sync_access_slot);
+    context.git_client = forked_git_client();
     let env = resolved_turn_test_env();
     let prompt = TurnPrompt::from("test");
 

@@ -30,8 +30,8 @@ use ag_harness::provider::{
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
 use ag_harness::{
-    ApprovalHandler, Harness, HarnessError, InstructionFiles, Model, ModelError, OutputSchema,
-    Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
+    ApprovalHandler, ComparisonBase, Harness, HarnessError, InstructionFiles, Model, ModelError,
+    OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
 };
 use ag_protocol::{ProtocolRequestProfile, SchemaRequiredPolicy, bounded_protocol_output_schema};
 use ag_session::{
@@ -1379,9 +1379,11 @@ pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSch
     .map_err(failure("The harness rejected the protocol schema"))
 }
 
-/// Explicit output schema and tools of one harness turn or run.
+/// Explicit output schema, tools, and comparison base of one harness turn or
+/// run.
 pub(crate) struct RunOptions {
     bash: Option<BashConfig>,
+    comparison_base: Option<ComparisonBase>,
     output: OutputSchema,
     tools: ToolSet,
 }
@@ -1408,6 +1410,7 @@ impl RunOptions {
             PermissionMode::ReadOnly | PermissionMode::ReadOnlyOffline => {
                 return Ok(Self {
                     bash: None,
+                    comparison_base: None,
                     output,
                     tools: ToolSet::empty().with_read(),
                 });
@@ -1429,6 +1432,7 @@ impl RunOptions {
             } else {
                 bash
             }),
+            comparison_base: None,
             output,
             tools: ToolSet::builtins(),
         })
@@ -1442,9 +1446,19 @@ impl RunOptions {
     pub(crate) fn without_tools(profile: ProtocolRequestProfile) -> Result<Self, String> {
         Ok(Self {
             bash: None,
+            comparison_base: None,
             output: output_schema(profile)?,
             tools: ToolSet::empty(),
         })
+    }
+
+    /// Pins the commit the run's `read` diffs compare against, or offers no
+    /// comparison when `base` is `None`.
+    #[must_use]
+    pub(crate) fn with_comparison_base(mut self, base: Option<ComparisonBase>) -> Self {
+        self.comparison_base = base;
+
+        self
     }
 
     /// Returns whether the run offers `bash`, which the native sandbox runs.
@@ -1454,10 +1468,13 @@ impl RunOptions {
 
     /// Returns a run request for `input` with these options.
     pub(crate) fn request(self, input: String) -> RunRequest {
-        let request = RunRequest::new(input).output(self.output).tools(self.tools);
+        let mut request = RunRequest::new(input).output(self.output).tools(self.tools);
+        if let Some(bash) = self.bash {
+            request = request.bash(bash);
+        }
 
-        match self.bash {
-            Some(bash) => request.bash(bash),
+        match self.comparison_base {
+            Some(base) => request.comparison_base(base),
             None => request,
         }
     }

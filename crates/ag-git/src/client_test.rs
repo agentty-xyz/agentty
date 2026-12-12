@@ -740,6 +740,43 @@ async fn test_ref_hash_resolves_branch_head() {
 }
 
 #[tokio::test]
+async fn test_merge_base_stays_at_the_fork_point_when_both_branches_move() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    setup_test_git_repo(dir.path());
+    let fork_point = run_git_command_stdout(dir.path(), &["rev-parse", "HEAD"]);
+    run_git_command(dir.path(), &["switch", "-c", "session"]);
+    fs::write(dir.path().join("session.txt"), "session").expect("failed to write file");
+    run_git_command(dir.path(), &["add", "session.txt"]);
+    run_git_command(dir.path(), &["commit", "-m", "Session change"]);
+    run_git_command(dir.path(), &["switch", "main"]);
+    fs::write(dir.path().join("main.txt"), "main").expect("failed to write file");
+    run_git_command(dir.path(), &["add", "main.txt"]);
+    run_git_command(dir.path(), &["commit", "-m", "Base moves on"]);
+
+    // Act
+    let resolved = RealGitClient
+        .merge_base(
+            dir.path().to_path_buf(),
+            "session".to_string(),
+            "main".to_string(),
+        )
+        .await
+        .expect("failed to find the merge base");
+    let missing = RealGitClient
+        .merge_base(
+            dir.path().to_path_buf(),
+            "session".to_string(),
+            "missing".to_string(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(resolved, fork_point);
+    assert!(missing.is_err());
+}
+
+#[tokio::test]
 async fn test_pull_rebase_returns_error_without_a_reachable_remote() {
     // Arrange
     let dir = tempdir().expect("failed to create temp dir");

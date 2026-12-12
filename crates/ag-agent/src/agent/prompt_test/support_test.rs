@@ -29,6 +29,7 @@ pub(super) fn session_request(
 ) -> TurnRequest {
     TurnRequest {
         agent_profile: AgentDefinitionPrompt::default(),
+        base_commit: None,
         context_compaction: ContextCompaction::Off,
         continuation: TurnContinuation::fresh(),
         execution_policy: ExecutionPolicy::default(),

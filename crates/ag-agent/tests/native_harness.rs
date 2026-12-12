@@ -12,7 +12,7 @@ use ag_agent::{
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
+    AgentRequestKind, BaseCommit, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
     OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
     SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
@@ -82,6 +82,7 @@ fn config(data_root: &Path, mut environment: BTreeMap<String, String>) -> Native
 /// Builds a session turn request for `folder`.
 fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ContextCompaction::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),
@@ -1372,6 +1373,150 @@ async fn image_attachments_are_rejected_before_any_provider_call() {
     );
     assert_eq!(request_bodies(&server).await, Vec::<String>::new());
     assert!(!data_root.path().join("session-image").exists());
+}
+
+/// Fixture setup result.
+type SetupResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// Runs `git` with a fixed identity in `directory` and returns its trimmed
+/// standard output.
+fn git(directory: &Path, arguments: &[&str]) -> SetupResult<String> {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(arguments)
+        .current_dir(directory)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "git {arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// A repository whose session worktree committed `session.txt` on top of
+/// the commit it started from, after which the base branch moved on with
+/// `moved.txt`.
+struct ForkedSession {
+    fork_point: String,
+    _repository: tempfile::TempDir,
+    worktree: std::path::PathBuf,
+    _worktrees: tempfile::TempDir,
+}
+
+impl ForkedSession {
+    /// Creates the repository, the session's commit, and the base's later
+    /// commit.
+    fn new() -> SetupResult<Self> {
+        let repository = tempfile::tempdir()?;
+        let worktrees = tempfile::tempdir()?;
+        let worktree = worktrees.path().join("session");
+        git(repository.path(), &["init", "-q", "-b", "main"])?;
+        std::fs::write(repository.path().join("README.md"), "base\n")?;
+        git(repository.path(), &["add", "README.md"])?;
+        git(repository.path(), &["commit", "-qm", "Base"])?;
+        let fork_point = git(repository.path(), &["rev-parse", "HEAD"])?;
+        let worktree_path = worktree.display().to_string();
+        git(
+            repository.path(),
+            &["worktree", "add", "-q", "-b", "wt/session", &worktree_path],
+        )?;
+        std::fs::write(worktree.join("session.txt"), "session change\n")?;
+        git(&worktree, &["add", "session.txt"])?;
+        git(&worktree, &["commit", "-qm", "Session change"])?;
+        std::fs::write(repository.path().join("moved.txt"), "base moved on\n")?;
+        git(repository.path(), &["add", "moved.txt"])?;
+        git(repository.path(), &["commit", "-qm", "Base moves on"])?;
+
+        Ok(Self {
+            fork_point,
+            _repository: repository,
+            worktree,
+            _worktrees: worktrees,
+        })
+    }
+}
+
+#[tokio::test]
+async fn session_diff_stays_pinned_to_its_base_commit_when_the_base_branch_moves() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-diff""#,
+        answer("Diffed"),
+        1,
+    )
+    .await;
+    respond(
+        &server,
+        "Show the session diff",
+        tool_call("call-diff", "read", &json!({"action": "diff"})),
+        2,
+    )
+    .await;
+    let session = ForkedSession::new().expect("forked session");
+    let data_root = tempfile::tempdir().expect("data root");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let request = TurnRequest {
+        base_commit: Some(BaseCommit::new(session.fork_point.clone())),
+        permission_mode: PermissionMode::ReadOnly,
+        ..turn_request(&session.worktree, MUSE_MODEL, "Show the session diff")
+    };
+
+    // Act
+    let (result, _) = run_turn(&channel, "session-diff", request).await;
+
+    // Assert
+    assert_eq!(
+        result
+            .expect("turn should succeed")
+            .assistant_message
+            .answer,
+        "Diffed"
+    );
+    let bodies = request_bodies(&server).await;
+    assert!(bodies[0].contains(&format!("Comparison base OID: {}.", session.fork_point)));
+    let diff = bodies
+        .iter()
+        .find(|body| body.contains(r#""tool_call_id":"call-diff""#))
+        .expect("the diff should reach the model");
+    assert!(diff.contains("session change"));
+    assert!(!diff.contains("moved.txt"));
+}
+
+#[tokio::test]
+async fn session_turn_with_a_base_commit_missing_from_its_repository_runs_without_diffs() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Answer without a diff", answer("No diff"), 1).await;
+    let session = ForkedSession::new().expect("forked session");
+    let data_root = tempfile::tempdir().expect("data root");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let request = TurnRequest {
+        base_commit: Some(BaseCommit::new("0".repeat(40))),
+        permission_mode: PermissionMode::ReadOnly,
+        ..turn_request(&session.worktree, MUSE_MODEL, "Answer without a diff")
+    };
+
+    // Act
+    let (result, _) = run_turn(&channel, "session-no-diff", request).await;
+
+    // Assert
+    assert_eq!(
+        result
+            .expect("turn should succeed")
+            .assistant_message
+            .answer,
+        "No diff"
+    );
+    let bodies = request_bodies(&server).await;
+    assert!(!bodies[0].contains("Comparison base OID"));
 }
 
 #[tokio::test]

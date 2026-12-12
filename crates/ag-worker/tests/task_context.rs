@@ -110,6 +110,7 @@ async fn task_runtime_keys_are_stable_and_separate_from_ordinary_chat() {
 
 fn request() -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),

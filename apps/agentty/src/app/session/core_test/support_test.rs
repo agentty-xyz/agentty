@@ -543,6 +543,9 @@ pub(super) fn setup_mock_commit_and_branch_expectations(mock: &mut git::MockGitC
     mock.expect_ref_hash()
         .times(0..)
         .returning(|_, _| Box::pin(async { Ok("head-commit".to_string()) }));
+    mock.expect_merge_base()
+        .times(0..)
+        .returning(|_, _, _| Box::pin(async { Ok("head-commit".to_string()) }));
     mock.expect_delete_branch()
         .times(0..)
         .returning(|_, _| Box::pin(async { Ok(()) }));

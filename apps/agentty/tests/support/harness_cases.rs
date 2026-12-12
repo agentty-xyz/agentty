@@ -111,6 +111,7 @@ fn session_turn(
 ) -> ag_contracts::TurnRequest {
     ag_contracts::TurnRequest {
         agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Automatic {
             summary_model: None,
         },

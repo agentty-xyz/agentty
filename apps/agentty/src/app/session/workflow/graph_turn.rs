@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, OneShotError, SandboxEscapes, ToolEnvironment,
-    TurnContinuation, TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, BaseCommit, OneShotError, SandboxEscapes,
+    ToolEnvironment, TurnContinuation, TurnRequest,
 };
 use ag_protocol::parse_protocol_response_strict;
 use ag_session::{
@@ -731,8 +731,22 @@ async fn prepare(
     let sync_mcp = context
         .session_sync_mcp(session_project_id, request.permission_mode)
         .await;
+    // A task worktree recorded the commit it started from; the session
+    // worktree forked from its base branch.
+    let base_commit = match task.task_worktree() {
+        Some(worktree) => task_worktree_base_commit(context, worktree)
+            .await
+            .ok()
+            .map(BaseCommit::new),
+        None => {
+            turn::base_branch_scope(context)
+                .fork_point(node.agent.kind())
+                .await
+        }
+    };
     let turn = TurnRequest {
         agent_profile: AgentDefinitionPrompt::active(node.definition.prompt.clone(), true),
+        base_commit,
         // Graph nodes run bounded work whose results their graph keeps, and
         // no transcript shows their compaction notices.
         context_compaction: ag_contracts::ContextCompaction::Off,
