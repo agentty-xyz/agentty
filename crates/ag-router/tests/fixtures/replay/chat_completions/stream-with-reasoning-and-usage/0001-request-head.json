@@ -1,4 +1,3 @@
 {
-  "route": "chat/completions",
-  "body_sha256": null
+  "route": "chat/completions"
 }

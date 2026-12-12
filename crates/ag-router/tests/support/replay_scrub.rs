@@ -2,24 +2,45 @@
 //! `AG_HARNESS_EXCHANGE_DIR` or `Router::with_exchange_recording` wrote,
 //! into a replay fixture that is safe to commit.
 //!
-//! Of each request only its route and the SHA-256 of its body are kept. Of
-//! each response head only the status and content type are kept. Response
-//! bodies keep every byte except these JSON string values, the same value
-//! the same placeholder across the whole recording:
+//! Of each request only its route is kept, and of each response head only
+//! the status and content type. Response bodies keep every byte except:
 //!
-//! - identifiers, under `id` or a key ending in `_id`, become their prefix,
-//!   such as `resp_`, `msg_`, `rs_`, `chatcmpl-`, or `toolu_`, and a number;
-//! - encrypted reasoning and thinking or thought signatures become a marker
-//!   such as `<opaque 412 bytes>`, still a JSON string.
+//! - the request a Responses API `response` object echoes: its instructions,
+//!   tools, metadata, user, prompt cache key, and safety identifier are
+//!   dropped, and an event that held them is written again as one compact
+//!   `data:` line;
+//! - identifiers, under `id` or a key ending in `_id`, which become their
+//!   prefix, such as `resp_`, `msg_`, `rs_`, `chatcmpl-`, or `toolu_`, and a
+//!   number;
+//! - encrypted reasoning and thinking or thought signatures, which become a
+//!   marker such as `<opaque 412 bytes>`, still a JSON string.
+//!
+//! Identifiers and opaque values are replaced wherever the same JSON string
+//! appears in the recording, so only values of at least
+//! [`MIN_SCRUBBED_LENGTH`] characters are replaced: a short one could
+//! equal unrelated text and is no secret.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
-use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
+use serde_json::{Map, Value, json};
+
+/// Shortest identifier or opaque value replaced.
+const MIN_SCRUBBED_LENGTH: usize = 8;
+
+/// Request fields a Responses API `response` object echoes.
+const ECHOED_FIELDS: [&str; 6] = [
+    "instructions",
+    "metadata",
+    "prompt_cache_key",
+    "safety_identifier",
+    "tools",
+    "user",
+];
 
 /// Keys whose string value is opaque provider data replayed verbatim.
 const OPAQUE_KEYS: [&str; 4] = [
@@ -46,41 +67,33 @@ const CREDENTIAL_MARKERS: [&str; 6] = [
 const KEY_PREFIXES: [&str; 6] = ["AIza", "ghp_", "github_pat_", "sk-", "sk_", "xoxb-"];
 
 /// Scrubs the recording in `capture` into the fixture directory `fixture`,
-/// creating it, and returns how many exchanges it wrote.
+/// which must be missing or empty, and returns how many exchanges it wrote.
 ///
 /// # Errors
 ///
-/// Fails when `capture` holds no exchange, a file cannot be read or
-/// written, or a scrubbed file still holds a key-shaped string; nothing is
-/// written then.
+/// Fails when `fixture` holds a file, `capture` holds no exchange, a file
+/// cannot be read or is not UTF-8, a file cannot be written, or a scrubbed
+/// file still holds a key-shaped string; nothing is written then.
 pub(crate) fn scrub_capture(capture: &Path, fixture: &Path) -> Result<usize, Box<dyn Error>> {
+    if fixture.exists() && fs::read_dir(fixture)?.next().is_some() {
+        return Err(format!("{} is not empty", fixture.display()).into());
+    }
     let mut files = BTreeMap::new();
     let mut bodies = Vec::new();
     let mut exchanges = 0;
     for number in 1.. {
         let prefix = format!("{number:04}");
-        let request_head = capture.join(format!("{prefix}-request-head.json"));
-        if !request_head.exists() {
+        let Some(request) = read_text(&capture.join(format!("{prefix}-request-head.json")))? else {
             break;
-        }
-        let request: Value = serde_json::from_str(&fs::read_to_string(request_head)?)?;
-        let request_body = fs::read(capture.join(format!("{prefix}-request.json")))
-            .map(|body| {
-                Sha256::digest(body)
-                    .iter()
-                    .fold(String::new(), |mut hex, byte| {
-                        let _ = write!(hex, "{byte:02x}");
-                        hex
-                    })
-            })
-            .ok();
+        };
+        let request: Value = serde_json::from_str(&request)?;
         files.insert(
             format!("{prefix}-request-head.json"),
-            pretty(&json!({"route": request["route"], "body_sha256": request_body}))?,
+            pretty(&json!({"route": request["route"]}))?,
         );
-        let response: Value = serde_json::from_str(&fs::read_to_string(
-            capture.join(format!("{prefix}-response-head.json")),
-        )?)?;
+        let response = read_text(&capture.join(format!("{prefix}-response-head.json")))?
+            .ok_or(format!("{prefix}: the response head is missing"))?;
+        let response: Value = serde_json::from_str(&response)?;
         let head = if response.get("error").is_some() {
             json!({"error": "unanswered"})
         } else {
@@ -90,33 +103,31 @@ pub(crate) fn scrub_capture(capture: &Path, fixture: &Path) -> Result<usize, Box
             })
         };
         files.insert(format!("{prefix}-response-head.json"), pretty(&head)?);
-        exchanges += 1;
         for extension in ["sse", "json", "txt"] {
             let name = format!("{prefix}-response.{extension}");
-            if let Ok(body) = fs::read_to_string(capture.join(&name)) {
-                bodies.push((name, body));
+            if let Some(body) = read_text(&capture.join(&name))? {
+                bodies.push((name, extension, without_echo(extension, &body)?));
             }
         }
+        exchanges += 1;
     }
     if exchanges == 0 {
         return Err(format!("{} holds no exchange", capture.display()).into());
     }
 
     let mut placeholders = Placeholders::default();
-    for (_, body) in &bodies {
-        for line in body.lines() {
-            let json = line.strip_prefix("data:").unwrap_or(line).trim();
-            if let Ok(value) = serde_json::from_str::<Value>(json) {
-                placeholders.collect(&value);
-            }
+    for (_, extension, body) in &bodies {
+        for value in json_values(extension, body) {
+            placeholders.collect(&value);
         }
     }
-    for (name, body) in bodies {
-        files.insert(name, placeholders.apply(&body));
+    for (name, _, body) in bodies {
+        let scrubbed = placeholders.apply(&body);
+        files.insert(name, scrubbed);
     }
     for (name, text) in &files {
-        if let Some(marker) = key_shaped(text) {
-            return Err(format!("scrubbed `{name}` still holds `{marker}`").into());
+        if let Some((line, marker)) = key_shaped(text) {
+            return Err(format!("scrubbed `{name}` line {line} still holds `{marker}`").into());
         }
     }
 
@@ -128,36 +139,182 @@ pub(crate) fn scrub_capture(capture: &Path, fixture: &Path) -> Result<usize, Box
     Ok(exchanges)
 }
 
-/// Returns the first credential marker or key prefix `text` holds, if any.
-/// A key prefix counts only where a word starts and something follows it.
-pub(crate) fn key_shaped(text: &str) -> Option<&'static str> {
-    let lowercase = text.to_lowercase();
-    if let Some(marker) = CREDENTIAL_MARKERS
-        .into_iter()
-        .find(|marker| lowercase.contains(marker))
-    {
-        return Some(marker);
-    }
+/// Returns the first line of `text`, counted from 1, that holds a
+/// credential marker or key prefix, with the marker. A key prefix counts
+/// only where a word starts and something follows it.
+pub(crate) fn key_shaped(text: &str) -> Option<(usize, &'static str)> {
+    text.lines().enumerate().find_map(|(index, line)| {
+        let lowercase = line.to_lowercase();
+        let credential = CREDENTIAL_MARKERS
+            .into_iter()
+            .find(|marker| lowercase.contains(marker));
+        let key = || {
+            KEY_PREFIXES.into_iter().find(|prefix| {
+                line.match_indices(prefix).any(|(at, _)| {
+                    let starts_word = line[..at]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|before| !before.is_alphanumeric());
+                    let continues = line[at + prefix.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(|after| after.is_alphanumeric() || after == '-');
 
-    KEY_PREFIXES.into_iter().find(|prefix| {
-        text.match_indices(prefix).any(|(at, _)| {
-            let starts_word = text[..at]
-                .chars()
-                .next_back()
-                .is_none_or(|before| !before.is_alphanumeric());
-            let continues = text[at + prefix.len()..]
-                .chars()
-                .next()
-                .is_some_and(|after| after.is_alphanumeric() || after == '-');
+                    starts_word && continues
+                })
+            })
+        };
 
-            starts_word && continues
-        })
+        credential.or_else(key).map(|marker| (index + 1, marker))
     })
+}
+
+/// Returns the text of the file at `path`, or `None` when there is none.
+fn read_text(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(
+            String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8", path.display()))?,
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
+    }
 }
 
 /// Returns `value` as pretty JSON ending in a newline.
 fn pretty(value: &Value) -> Result<String, serde_json::Error> {
     Ok(format!("{}\n", serde_json::to_string_pretty(value)?))
+}
+
+/// Returns a response body of `extension` without the request fields its
+/// `response` objects echo; a body or event that echoes none is kept
+/// byte for byte.
+fn without_echo(extension: &str, body: &str) -> Result<String, serde_json::Error> {
+    if extension != "sse" {
+        let Ok(mut value) = serde_json::from_str::<Value>(body) else {
+            return Ok(body.to_string());
+        };
+        if !drop_echo(&mut value, true) {
+            return Ok(body.to_string());
+        }
+        let text = if body.trim_end().contains('\n') {
+            serde_json::to_string_pretty(&value)?
+        } else {
+            serde_json::to_string(&value)?
+        };
+        let ending = if body.ends_with('\n') { "\n" } else { "" };
+
+        return Ok(format!("{text}{ending}"));
+    }
+
+    let mut scrubbed = String::with_capacity(body.len());
+    let mut event: Vec<&str> = Vec::new();
+    for line in body.split_inclusive('\n') {
+        event.push(line);
+        if line.trim_end_matches(['\n', '\r']).is_empty() {
+            scrubbed.push_str(&event_without_echo(&event)?);
+            event.clear();
+        }
+    }
+    scrubbed.push_str(&event_without_echo(&event)?);
+
+    Ok(scrubbed)
+}
+
+/// Returns the lines of one event, with its `data:` lines replaced by one
+/// compact line when its data echoes request fields.
+fn event_without_echo(lines: &[&str]) -> Result<String, serde_json::Error> {
+    let data = event_data(lines.iter().copied());
+    let echoed = serde_json::from_str::<Value>(&data)
+        .ok()
+        .and_then(|mut value| drop_echo(&mut value, false).then_some(value));
+    let Some(value) = echoed else {
+        return Ok(lines.concat());
+    };
+    let mut rewritten = String::new();
+    let mut is_written = false;
+    for line in lines {
+        if !line.starts_with("data:") {
+            rewritten.push_str(line);
+        } else if !is_written {
+            let _ = writeln!(rewritten, "data: {}", serde_json::to_string(&value)?);
+            is_written = true;
+        }
+    }
+
+    Ok(rewritten)
+}
+
+/// Returns the data of one event's `lines`, joined as a client joins them.
+fn event_data<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+    lines
+        .filter_map(|line| {
+            let data = line.trim_end_matches(['\n', '\r']).strip_prefix("data:")?;
+
+            Some(data.strip_prefix(' ').unwrap_or(data))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Drops the echoed request fields of every `response` object in `value`,
+/// and of `value` itself when `is_body` and it is a response, and returns
+/// whether any was dropped.
+fn drop_echo(value: &mut Value, is_body: bool) -> bool {
+    let mut dropped = false;
+    if let Value::Object(object) = value {
+        if is_body && object.get("object").and_then(Value::as_str) == Some("response") {
+            dropped |= drop_fields(object);
+        }
+        if let Some(Value::Object(response)) = object.get_mut("response") {
+            dropped |= drop_fields(response);
+        }
+    }
+    match value {
+        Value::Object(object) => {
+            for field in object.values_mut() {
+                dropped |= drop_echo(field, false);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                dropped |= drop_echo(item, false);
+            }
+        }
+        _ => {}
+    }
+
+    dropped
+}
+
+/// Drops the [`ECHOED_FIELDS`] of `response` and returns whether it held
+/// any.
+fn drop_fields(response: &mut Map<String, Value>) -> bool {
+    let dropped = ECHOED_FIELDS
+        .iter()
+        .filter(|field| response.shift_remove(**field).is_some())
+        .count();
+
+    dropped > 0
+}
+
+/// Returns the JSON values in a response body of `extension`: a `json` or
+/// `txt` body read whole, or the data of each event of an `sse` body.
+fn json_values(extension: &str, body: &str) -> Vec<Value> {
+    if extension != "sse" {
+        return serde_json::from_str(body).into_iter().collect();
+    }
+    let mut values = Vec::new();
+    let mut event = Vec::new();
+    for line in body.lines() {
+        if line.is_empty() {
+            values.extend(serde_json::from_str(&event_data(event.drain(..))).ok());
+        } else {
+            event.push(line);
+        }
+    }
+    values.extend(serde_json::from_str(&event_data(event.into_iter())).ok());
+
+    values
 }
 
 /// The placeholder of each scrubbed string value of one recording.
@@ -180,7 +337,7 @@ impl Placeholders {
                     .is_some_and(|kind| OPAQUE_DATA_TYPES.contains(&kind));
                 for (key, field) in object {
                     match field.as_str() {
-                        Some("") => {}
+                        Some(text) if text.chars().count() < MIN_SCRUBBED_LENGTH => {}
                         Some(text)
                             if OPAQUE_KEYS.contains(&key.as_str())
                                 || (opaque_data && key == "data") =>
@@ -218,7 +375,8 @@ impl Placeholders {
     }
 
     /// Returns `body` with every JSON string literal that holds a scrubbed
-    /// value replaced by its placeholder, and every other byte kept.
+    /// value replaced by its placeholder, and every other byte kept. JSON
+    /// strings never span lines, so a quote left open ends at its line.
     fn apply(&self, body: &str) -> String {
         let mut scrubbed = String::with_capacity(body.len());
         let mut rest = body;

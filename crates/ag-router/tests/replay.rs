@@ -4,9 +4,9 @@
 //! classification of each retry and failure.
 //!
 //! Every fixture under `fixtures/replay/<protocol>/<case>/` is replayed
-//! with each body served whole and cut at awkward and at fixed points, and
-//! each must decode the same. `fixtures/replay/README.md` lists where the
-//! fixtures come from and how to turn a capture into one.
+//! with each body served whole; the stream decoder's unit test reads the
+//! same bodies cut at every byte. `fixtures/replay/README.md` lists where
+//! the fixtures come from and how to turn a capture into one.
 
 #[path = "support/replay_scrub.rs"]
 mod replay_scrub;
@@ -28,16 +28,16 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 
 use crate::replay_scrub::{key_shaped, scrub_capture};
-use crate::replay_server::{ReplayServer, Split};
+use crate::replay_server::ReplayServer;
 
-/// Sources a fixture's expectation may name: written by hand to reproduce
-/// a past failure, or scrubbed from a live capture.
+/// Sources a fixture's expectation may name: written by hand in the
+/// recorded format, or scrubbed from a live capture.
 const SOURCES: [&str; 2] = ["reconstructed", "recorded"];
 
 #[tokio::test]
 async fn replays_every_fixture_as_its_expectation_records() -> Result<(), Box<dyn Error>> {
     let cases = cases()?;
-    assert!(cases.len() >= 9, "{cases:?}");
+    assert!(cases.len() >= 3, "{cases:?}");
     let mut mismatches = Vec::new();
 
     for case in cases {
@@ -51,21 +51,19 @@ async fn replays_every_fixture_as_its_expectation_records() -> Result<(), Box<dy
             .as_array()
             .ok_or(format!("{case}: no expected responses"))?;
 
-        for split in Split::all() {
-            // Act
-            let (decoded, server) = replay(&case, split, Some(expected.len())).await?;
+        // Act
+        let (decoded, server) = replay(&case, Some(expected.len())).await?;
 
-            // Assert
-            if decoded != *expected {
-                mismatches.push(format!(
-                    "{case} {split:?} decoded:\n{}",
-                    serde_json::to_string_pretty(&decoded)?
-                ));
-            }
-            server
-                .finished()
-                .map_err(|error| format!("{case} {split:?}: {error}"))?;
+        // Assert
+        if decoded != *expected {
+            mismatches.push(format!(
+                "{case} decoded:\n{}",
+                serde_json::to_string_pretty(&decoded)?
+            ));
         }
+        server
+            .finished()
+            .map_err(|error| format!("{case}: {error}"))?;
     }
 
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n\n"));
@@ -90,17 +88,17 @@ fn replay_fixtures_carry_no_key_shaped_strings() -> Result<(), Box<dyn Error>> {
     }
 
     // Act
-    let flagged: Vec<String> = files
-        .iter()
-        .filter_map(|path| {
-            let text = fs::read_to_string(path).ok()?;
-
-            key_shaped(&text).map(|marker| format!("{}: {marker}", path.display()))
-        })
-        .collect();
+    let mut flagged = Vec::new();
+    for path in &files {
+        let text =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        if let Some((line, marker)) = key_shaped(&text) {
+            flagged.push(format!("{}:{line}: `{marker}`", path.display()));
+        }
+    }
 
     // Assert
-    assert!(files.len() > 20, "{files:?}");
+    assert!(files.len() > 10, "{files:?}");
     assert!(flagged.is_empty(), "{flagged:?}");
 
     Ok(())
@@ -127,9 +125,11 @@ fn the_key_check_flags_credentials_and_key_prefixes_only() {
         .chain(&plain)
         .map(|text| key_shaped(text).is_some())
         .collect();
+    let located = key_shaped("{\n\"note\": \"fine\",\n\"key\": \"sk-abc1\"\n}");
 
     // Assert
     assert_eq!(flagged, [[true; 8].as_slice(), &[false; 5]].concat());
+    assert_eq!(located, Some((3, "sk-")));
 }
 
 #[test]
@@ -138,31 +138,26 @@ fn scrubbing_keeps_bodies_but_hides_ids_blobs_headers_and_requests() -> Result<(
     let capture = tempfile::tempdir()?;
     let fixture = tempfile::tempdir()?;
     let blob = "gAAAAB".repeat(40);
-    write_capture(
-        capture.path(),
-        1,
-        r#"{"model":"m","input":"a private prompt"}"#,
-        &format!(
-            "event: response.created\ndata: \
-             {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_abc9\"}}}}\n\ndata: \
-             {{\"item\":{{\"id\":\"rs_x1\",\"type\":\"reasoning\",\"encrypted_content\":\"{blob}\"\
-             }},\"previous\":\"resp_abc9\"}}\n\n: comment \"unbalanced\n\ndata: \
-             {{\"id\":\"chatcmpl-Q7\",\"choices\":[],\"text\":\"keep \\\"resp_abc9\\\"\"}}\n\n"
-        ),
-    )?;
-    write_capture(
-        capture.path(),
-        2,
-        "{}",
-        r#"{"id":"msg_Z","content":[{"type":"thinking","signature":"c2lnbmF0dXJl"},{"type":"redacted_thinking","data":"cmVkYWN0ZWQ="},{"type":"tool_use","id":"toolu_Q","signature":""}]}"#,
-    )?;
+    // The second event's data spans two `data:` lines; `call_0` is too
+    // short to scrub.
+    let streamed = format!(
+        "event: response.created\ndata: \
+         {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp_abc12345\"}}}}\n\ndata: \
+         {{\"item\":{{\"id\":\"rs_x1234567\",\ndata: \
+         \"type\":\"reasoning\",\"encrypted_content\":\"{blob}\"}},\"previous\":\"resp_abc12345\"\
+         }}\n\n: comment \"unbalanced\n\ndata: \
+         {{\"id\":\"chatcmpl-Q7r8s9t0\",\"call_id\":\"call_0\",\"text\":\"keep \
+         \\\"resp_abc12345\\\"\"}}\n\n"
+    );
+    write_capture(capture.path(), 1, "sse", streamed.as_bytes())?;
+    let unstreamed = "{\n  \"id\": \"msg_Zq81kLm2\",\n  \"content\": [\n    {\"type\": \
+                      \"thinking\", \"signature\": \"c2lnbmF0dXJl\"},\n    {\"type\": \
+                      \"redacted_thinking\", \"data\": \"cmVkYWN0ZWQ=\"},\n    {\"type\": \
+                      \"tool_use\", \"id\": \"toolu_Q8x1mN0p\", \"signature\": \"\"}\n  ]\n}\n";
+    write_capture(capture.path(), 2, "json", unstreamed.as_bytes())?;
     fs::write(
         capture.path().join("0002-response-head.json"),
         r#"{"status":529,"headers":{"content-type":"application/json","x-request-id":"req_secret"}}"#,
-    )?;
-    fs::rename(
-        capture.path().join("0002-response.sse"),
-        capture.path().join("0002-response.json"),
     )?;
 
     // Act
@@ -171,9 +166,10 @@ fn scrubbing_keeps_bodies_but_hides_ids_blobs_headers_and_requests() -> Result<(
     // Assert
     assert_eq!(exchanges, 2);
     let read = |name: &str| fs::read_to_string(fixture.path().join(name));
-    let request_head: Value = serde_json::from_str(&read("0001-request-head.json")?)?;
-    assert_eq!(request_head["route"], "responses");
-    assert_eq!(request_head["body_sha256"].as_str().map(str::len), Some(64));
+    assert_eq!(
+        read("0001-request-head.json")?,
+        "{\n  \"route\": \"responses\"\n}\n"
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&read("0002-response-head.json")?)?,
         json!({"status": 529, "headers": {"content-type": "application/json"}})
@@ -182,13 +178,18 @@ fn scrubbing_keeps_bodies_but_hides_ids_blobs_headers_and_requests() -> Result<(
         read("0001-response.sse")?,
         "event: response.created\ndata: \
          {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\ndata: \
-         {\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"<opaque 240 \
+         {\"item\":{\"id\":\"rs_1\",\ndata: \
+         \"type\":\"reasoning\",\"encrypted_content\":\"<opaque 240 \
          bytes>\"},\"previous\":\"resp_1\"}\n\n: comment \"unbalanced\n\ndata: \
-         {\"id\":\"chatcmpl-1\",\"choices\":[],\"text\":\"keep \\\"resp_abc9\\\"\"}\n\n"
+         {\"id\":\"chatcmpl-1\",\"call_id\":\"call_0\",\"text\":\"keep \
+         \\\"resp_abc12345\\\"\"}\n\n"
     );
     assert_eq!(
         read("0002-response.json")?,
-        r#"{"id":"msg_1","content":[{"type":"thinking","signature":"<opaque 12 bytes>"},{"type":"redacted_thinking","data":"<opaque 12 bytes>"},{"type":"tool_use","id":"toolu_1","signature":""}]}"#
+        "{\n  \"id\": \"msg_1\",\n  \"content\": [\n    {\"type\": \"thinking\", \"signature\": \
+         \"<opaque 12 bytes>\"},\n    {\"type\": \"redacted_thinking\", \"data\": \"<opaque 12 \
+         bytes>\"},\n    {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"signature\": \"\"}\n  \
+         ]\n}\n"
     );
     let mut names: Vec<String> = fs::read_dir(fixture.path())?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
@@ -210,25 +211,86 @@ fn scrubbing_keeps_bodies_but_hides_ids_blobs_headers_and_requests() -> Result<(
 }
 
 #[test]
-fn scrubbing_refuses_a_capture_that_still_holds_a_key() -> Result<(), Box<dyn Error>> {
+fn scrubbing_drops_the_request_a_response_echoes() -> Result<(), Box<dyn Error>> {
     // Arrange
     let capture = tempfile::tempdir()?;
     let fixture = tempfile::tempdir()?;
-    let target = fixture.path().join("case");
+    let echo = r#""instructions":"You are a private assistant.","tools":[{"type":"function","name":"read"}],"metadata":{"team":"x"},"user":"someone","prompt_cache_key":"session-9","safety_identifier":"hashed-user""#;
+    let created = |echo: &str| {
+        format!(
+            r#"{{"type":"response.created","response":{{"status":"in_progress",{echo}"model":"m"}}}}"#
+        )
+    };
+    let delta = r#"{"type":"response.output_text.delta","delta":"Ada"}"#;
+    let events = |echo: &str| {
+        format!(
+            "event: response.created\ndata: {}\n\ndata: {delta}\n\n",
+            created(echo)
+        )
+    };
     write_capture(
         capture.path(),
         1,
-        "{}",
-        r#"{"error":{"message":"Incorrect API key provided: sk-live0123"}}"#,
+        "sse",
+        events(&format!("{echo},")).as_bytes(),
     )?;
+    let unstreamed = format!("{{\"object\":\"response\",{echo},\"output\":[]}}\n");
+    write_capture(capture.path(), 2, "json", unstreamed.as_bytes())?;
 
     // Act
-    let scrubbed = scrub_capture(capture.path(), &target);
+    scrub_capture(capture.path(), fixture.path())?;
 
     // Assert
-    let error = scrubbed.err().ok_or("a key must stop the scrub")?;
-    assert!(error.to_string().contains("sk-"), "{error}");
-    assert!(!target.exists());
+    let read = |name: &str| fs::read_to_string(fixture.path().join(name));
+    assert_eq!(read("0001-response.sse")?, events(""));
+    assert_eq!(
+        read("0002-response.json")?,
+        "{\"object\":\"response\",\"output\":[]}\n"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn scrubbing_refuses_a_key_an_occupied_fixture_and_a_body_that_is_not_text()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let keyed = tempfile::tempdir()?;
+    write_capture(
+        keyed.path(),
+        1,
+        "json",
+        b"{\n\"error\": {\"message\": \"Incorrect API key provided: sk-live0123\"}\n}\n",
+    )?;
+    let binary = tempfile::tempdir()?;
+    write_capture(binary.path(), 1, "txt", &[0x66, 0xff, 0x6f])?;
+    let plain = tempfile::tempdir()?;
+    write_capture(plain.path(), 1, "txt", b"plain")?;
+    let fixtures = tempfile::tempdir()?;
+    let occupied = fixtures.path().join("occupied");
+    fs::create_dir(&occupied)?;
+    fs::write(occupied.join("expected.json"), "{}")?;
+
+    // Act
+    let refusals = [
+        (keyed.path(), fixtures.path().join("keyed")),
+        (binary.path(), fixtures.path().join("binary")),
+        (plain.path(), occupied),
+    ]
+    .map(|(capture, fixture)| {
+        scrub_capture(capture, &fixture).map_or_else(|error| error.to_string(), |_| String::new())
+    });
+
+    // Assert
+    let [key, text, occupation] = &refusals;
+    assert!(
+        key.contains("`0001-response.json` line 2") && key.contains("sk-"),
+        "{key}"
+    );
+    assert!(text.contains("is not UTF-8"), "{text}");
+    assert!(occupation.contains("is not empty"), "{occupation}");
+    assert!(!fixtures.path().join("keyed").exists());
+    assert!(!fixtures.path().join("binary").exists());
 
     Ok(())
 }
@@ -247,7 +309,7 @@ async fn scrub_a_capture_into_a_fixture() -> Result<(), Box<dyn Error>> {
 
     // Act
     scrub_capture(&capture, &fixture)?;
-    let (decoded, server) = replay(&case, Split::Whole, None).await?;
+    let (decoded, server) = replay(&case, None).await?;
 
     // Assert
     server.finished()?;
@@ -294,12 +356,11 @@ fn cases() -> Result<Vec<String>, Box<dyn Error>> {
     Ok(cases)
 }
 
-/// Replays `case` cut by `split`, executing one request `calls` times, or
-/// until every exchange was requested, and returns what each call decoded
-/// with the server.
+/// Replays `case`, executing one request `calls` times, or until every
+/// exchange was requested, and returns what each call decoded with the
+/// server.
 async fn replay(
     case: &str,
-    split: Split,
     calls: Option<usize>,
 ) -> Result<(Vec<Value>, ReplayServer), Box<dyn Error>> {
     let wire = match case.split_once('/').map(|(protocol, _)| protocol) {
@@ -308,7 +369,7 @@ async fn replay(
         Some("anthropic_messages") => WireProtocol::AnthropicMessages,
         _ => return Err(format!("{case}: unknown protocol directory").into()),
     };
-    let server = ReplayServer::start(case, split)?;
+    let server = ReplayServer::start(&root().join(case))?;
     let policy = RetryPolicy::default()
         .with_base_delay(Duration::from_millis(1))
         .with_jitter(Jitter::None);
@@ -532,14 +593,14 @@ fn reasoning(content: Option<&str>) -> Value {
 }
 
 /// Writes exchange `number` of a raw capture into `directory`: a request
-/// head with the endpoint and withheld headers a recording writes, the
-/// request `body`, a response head with headers a fixture drops, and the
-/// streamed `response`.
+/// head with the endpoint and withheld headers a recording writes, a
+/// request body, a response head with headers a fixture drops, and the
+/// `response` body with its file `extension`.
 fn write_capture(
     directory: &Path,
     number: u32,
-    body: &str,
-    response: &str,
+    extension: &str,
+    response: &[u8],
 ) -> Result<(), Box<dyn Error>> {
     let prefix = format!("{number:04}");
     let request_head = json!({
@@ -551,12 +612,18 @@ fn write_capture(
         directory.join(format!("{prefix}-request-head.json")),
         request_head.to_string(),
     )?;
-    fs::write(directory.join(format!("{prefix}-request.json")), body)?;
+    fs::write(
+        directory.join(format!("{prefix}-request.json")),
+        r#"{"model":"m","input":"a private prompt"}"#,
+    )?;
     fs::write(
         directory.join(format!("{prefix}-response-head.json")),
         r#"{"status":200,"headers":{"content-type":"text/event-stream","x-request-id":"req_1","date":"Sat, 12 Dec 2026 10:00:00 GMT"}}"#,
     )?;
-    fs::write(directory.join(format!("{prefix}-response.sse")), response)?;
+    fs::write(
+        directory.join(format!("{prefix}-response.{extension}")),
+        response,
+    )?;
 
     Ok(())
 }

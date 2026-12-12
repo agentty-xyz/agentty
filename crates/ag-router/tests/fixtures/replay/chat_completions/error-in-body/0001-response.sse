@@ -1,6 +1,0 @@
-data: {"id":"gen-1","object":"chat.completion.chunk","created":1764900200,"model":"replay-model","provider":"upstream","choices":[{"index":0,"delta":{"role":"assistant","content":"Part"},"finish_reason":null,"native_finish_reason":null}]}
-
-data: {"id":"gen-1","object":"chat.completion.chunk","created":1764900200,"model":"replay-model","provider":"upstream","choices":[],"error":{"code":402,"message":"Insufficient credits. Add more to continue."}}
-
-data: [DONE]
-

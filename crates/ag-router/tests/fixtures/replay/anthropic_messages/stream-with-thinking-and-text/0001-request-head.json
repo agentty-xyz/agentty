@@ -1,4 +1,3 @@
 {
-  "route": "messages",
-  "body_sha256": null
+  "route": "messages"
 }

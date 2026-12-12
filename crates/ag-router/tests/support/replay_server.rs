@@ -1,71 +1,20 @@
 //! A server that replays the provider exchanges of a fixture under
-//! `crates/ag-router/tests/fixtures/replay/`, shared by the router's replay
-//! suite and the harness's replay case.
+//! `crates/ag-router/tests/fixtures/replay/`.
 //!
 //! Each connection is answered with the next exchange: its recorded status
-//! and content type, and its body byte for byte, written in the pieces a
-//! [`Split`] cuts so that a response is read across the boundaries a
-//! network can put anywhere. An exchange recorded without a response is
-//! answered by closing the connection.
+//! and content type, and its body byte for byte. An exchange recorded
+//! without a response is answered by closing the connection. How a body
+//! cut at any byte reads is the stream decoder's own unit test.
 
 use std::error::Error;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 use std::{fs, thread};
 
 use serde_json::Value;
-
-/// Pause after each written piece, so the client reads most pieces apart.
-const PIECE_PAUSE: Duration = Duration::from_micros(200);
-
-/// Where a response body is cut into the pieces written apart.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Split {
-    /// One piece.
-    Whole,
-    /// Inside every blank line that ends an event and inside every
-    /// multi-byte character.
-    Awkward,
-    /// Every this many bytes.
-    Every(usize),
-}
-
-impl Split {
-    /// Returns every split a replay runs under.
-    pub(crate) fn all() -> [Self; 3] {
-        [Self::Whole, Self::Awkward, Self::Every(7)]
-    }
-
-    /// Returns `body` cut into pieces.
-    fn pieces(self, body: &[u8]) -> Vec<&[u8]> {
-        let cuts: Vec<usize> = match self {
-            Self::Whole => Vec::new(),
-            Self::Awkward => (1..body.len())
-                .filter(|&at| {
-                    let (before, after) = (body[at - 1], body[at]);
-                    let inside_blank_line = before == b'\n' && matches!(after, b'\n' | b'\r');
-                    let inside_character = before >= 0xC0;
-
-                    inside_blank_line || inside_character
-                })
-                .collect(),
-            Self::Every(size) => (size..body.len()).step_by(size.max(1)).collect(),
-        };
-        let mut pieces = Vec::with_capacity(cuts.len() + 1);
-        let mut start = 0;
-        for cut in cuts {
-            pieces.push(&body[start..cut]);
-            start = cut;
-        }
-        pieces.push(&body[start..]);
-
-        pieces
-    }
-}
 
 /// A local server answering each connection with the next exchange of one
 /// fixture, then refusing every later one.
@@ -80,11 +29,9 @@ pub(crate) struct ReplayServer {
 }
 
 impl ReplayServer {
-    /// Starts a server replaying the fixture `case`, such as
-    /// `responses/encrypted-reasoning-tool-turn`, with each body cut by
-    /// `split`.
-    pub(crate) fn start(case: &str, split: Split) -> Result<Self, Box<dyn Error>> {
-        let exchanges = Exchange::load(&fixture(case))?;
+    /// Starts a server replaying the fixture directory `case`.
+    pub(crate) fn start(case: &Path) -> Result<Self, Box<dyn Error>> {
+        let exchanges = Exchange::load(case)?;
         let routes = exchanges
             .iter()
             .map(|exchange| exchange.route.clone())
@@ -109,7 +56,7 @@ impl ReplayServer {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(path);
-                let _ = exchange.answer(stream, split);
+                let _ = exchange.answer(stream);
             }
         });
 
@@ -210,13 +157,12 @@ impl Exchange {
         Ok(exchanges)
     }
 
-    /// Writes this exchange's response to `stream` in the pieces `split`
-    /// cuts, or closes `stream` for an exchange left unanswered.
-    fn answer(&self, mut stream: TcpStream, split: Split) -> io::Result<()> {
+    /// Writes this exchange's response to `stream`, or closes `stream` for
+    /// an exchange left unanswered.
+    fn answer(&self, mut stream: TcpStream) -> io::Result<()> {
         let Some(status) = self.status else {
             return Ok(());
         };
-        stream.set_nodelay(true)?;
         write!(
             stream,
             "HTTP/1.1 {status} Replay\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: \
@@ -224,23 +170,10 @@ impl Exchange {
             self.content_type,
             self.body.len()
         )?;
-        stream.flush()?;
-        for piece in split.pieces(&self.body) {
-            stream.write_all(piece)?;
-            stream.flush()?;
-            thread::sleep(PIECE_PAUSE);
-        }
+        stream.write_all(&self.body)?;
 
-        Ok(())
+        stream.flush()
     }
-}
-
-/// Returns the fixture directory of `case`, from either crate that replays
-/// it.
-fn fixture(case: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ag-router/tests/fixtures/replay")
-        .join(case)
 }
 
 /// Reads one request from `stream` and returns its path with the stream.
