@@ -103,8 +103,10 @@ async fn completes_write_tool_round_trip() {
                     && serde_json::from_str::<Value>(content).is_ok_and(|value| {
                         value == json!({
                             "bytes_written": 4,
+                            "current": [{ "content": "new", "end_line": 1, "start_line": 1 }],
                             "path": "src/lib.rs",
-                            "status": "applied"
+                            "status": "applied",
+                            "total_lines": 1
                         })
                     })
         ));

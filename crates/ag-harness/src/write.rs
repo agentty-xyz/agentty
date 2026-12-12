@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,8 +30,17 @@ const MAX_LOCATE_COMPARISONS: usize = 8 * 1024 * 1024;
 /// Candidate line numbers named when a hunk matches several places.
 const MAX_REPORTED_CANDIDATES: usize = 8;
 /// Lines of the target shown before and after the place a hunk that
-/// matches nowhere most nearly matches.
+/// matches nowhere most nearly matches, and of the written file before and
+/// after each change an applied write shows.
 const SHOWN_CONTEXT_LINES: usize = 3;
+/// Most lines of the written file an applied write shows around its
+/// changes.
+const MAX_RESULT_LINES: usize = 60;
+/// Most bytes of the written file an applied write shows around its
+/// changes. It counts the shown lines' own bytes, with `\n` line endings,
+/// not the serialized result, whose JSON escaping and line numbers add to
+/// it.
+const MAX_RESULT_BYTES: usize = 8 * 1024;
 /// Most lines of the target shown with a hunk that matches nowhere.
 const MAX_SHOWN_LINES: usize = 40;
 /// Most bytes of the target shown with a hunk that matches nowhere.
@@ -49,7 +59,10 @@ const CODEX_UPDATE_FILE: &str = "*** Update File: ";
 ///
 /// The model-facing result lists `adjusted_hunks` only when a hunk applied
 /// away from its header line or only after ignoring trailing whitespace, so
-/// the model can correct its line numbers.
+/// the model can correct its line numbers. It also shows the written file's
+/// lines around each change, numbered as a `read` result numbers them and
+/// bounded in lines and bytes, so the model need not read the file again to
+/// confirm the write.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct WriteOutput {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -60,6 +73,8 @@ pub struct WriteOutput {
     line_changes: LineChanges,
     path: String,
     status: &'static str,
+    #[serde(flatten)]
+    shown: ShownLines,
 }
 
 impl WriteOutput {
@@ -88,18 +103,14 @@ impl WriteOutput {
         serde_json::to_string(self)
     }
 
-    fn new(
-        path: String,
-        bytes_written: usize,
-        line_changes: LineChanges,
-        adjusted_hunks: Vec<HunkAdjustment>,
-    ) -> Self {
+    fn new(path: String, bytes_written: usize, patched: PatchedText) -> Self {
         Self {
-            adjusted_hunks,
+            adjusted_hunks: patched.adjusted_hunks,
             bytes_written,
-            line_changes,
+            line_changes: patched.line_changes,
             path,
             status: "applied",
+            shown: patched.shown,
         }
     }
 }
@@ -214,16 +225,9 @@ impl WriteError {
 
     pub(crate) fn to_tool_result(&self, path: &str) -> Result<String, serde_json::Error> {
         #[derive(Serialize)]
-        struct CurrentLines<'a> {
-            content: &'a str,
-            end_line: usize,
-            start_line: usize,
-        }
-
-        #[derive(Serialize)]
         struct RejectedWrite<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
-            current: Option<CurrentLines<'a>>,
+            current: Option<LineWindow<'a>>,
             error: String,
             path: &'a str,
             status: &'static str,
@@ -239,8 +243,8 @@ impl WriteError {
                 let end_line = start_line + content.split_inclusive('\n').count() - 1;
 
                 (
-                    Some(CurrentLines {
-                        content,
+                    Some(LineWindow {
+                        content: Cow::Borrowed(content),
                         end_line,
                         start_line: *start_line,
                     }),
@@ -293,11 +297,9 @@ impl WriteTool {
                 source,
             })?;
         let current = self.read_current(&root, arguments.path()).await?;
-        let PatchedText {
-            adjusted_hunks,
-            content: result,
-            line_changes,
-        } = apply_unified_diff(arguments.path(), current.as_deref(), arguments.patch())?;
+        let mut patched =
+            apply_unified_diff(arguments.path(), current.as_deref(), arguments.patch())?;
+        let result = std::mem::take(&mut patched.content);
         if result.len() > MAX_FILE_BYTES {
             return Err(WriteError::TargetTooLarge {
                 limit: MAX_FILE_BYTES,
@@ -359,12 +361,7 @@ impl WriteTool {
                 source,
             })?;
 
-            Ok(WriteOutput::new(
-                path,
-                bytes_written,
-                line_changes,
-                adjusted_hunks,
-            ))
+            Ok(WriteOutput::new(path, bytes_written, patched))
         };
         // Retain the tool context even after cancellation ends its lifecycle
         // span.
@@ -485,13 +482,121 @@ impl LineMatch {
     }
 }
 
-/// Patched file bytes plus the hunks that needed relocation and the lines
-/// the patch added and removed.
+/// Patched file bytes plus the hunks that needed relocation, the lines the
+/// patch added and removed, and the written lines shown around them.
 #[derive(Debug)]
 struct PatchedText {
     adjusted_hunks: Vec<HunkAdjustment>,
     content: Vec<u8>,
     line_changes: LineChanges,
+    shown: ShownLines,
+}
+
+/// Lines of the written file around its changes, as an applied write's
+/// result shows them: `current` holds one window per group of nearby
+/// changes, each with [`SHOWN_CONTEXT_LINES`] of unchanged context, at most
+/// [`MAX_RESULT_LINES`] lines and [`MAX_RESULT_BYTES`] bytes in all, and
+/// `omitted` names the lines left out once that bound is reached. A write
+/// that leaves the file empty shows no window.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+struct ShownLines {
+    total_lines: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    omitted: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    current: Vec<LineWindow<'static>>,
+}
+
+impl ShownLines {
+    /// Returns the windows of `lines`, the written file's lines with their
+    /// line endings, around the `changed` line ranges, which are ascending
+    /// indexes into `lines` and empty where lines were only removed.
+    fn around(lines: &[&str], changed: &[Range<usize>]) -> Self {
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        for range in changed {
+            let start = range.start.saturating_sub(SHOWN_CONTEXT_LINES);
+            let end = (range.end + SHOWN_CONTEXT_LINES).min(lines.len());
+            match spans.last_mut() {
+                Some(last) if start <= last.end => last.end = last.end.max(end),
+                _ => spans.push(start..end),
+            }
+        }
+        let mut shown = Self {
+            total_lines: lines.len(),
+            ..Self::default()
+        };
+        let (mut line_count, mut byte_count) = (0, 0);
+        for (index, span) in spans.iter().enumerate() {
+            let mut end = span.start;
+            while end < span.end {
+                let line = lines[end];
+                if line_count == MAX_RESULT_LINES || byte_count + line.len() > MAX_RESULT_BYTES {
+                    break;
+                }
+                line_count += 1;
+                byte_count += line.len();
+                end += 1;
+            }
+            shown.push_window(lines, span.start..end);
+            if end < span.end {
+                let left_out =
+                    std::iter::once(end..span.end).chain(spans[index + 1..].iter().cloned());
+                shown.omitted = Some(omitted_note(end + 1, left_out));
+
+                break;
+            }
+        }
+
+        shown
+    }
+
+    /// Adds the window of `lines` in `range` unless it is empty.
+    fn push_window(&mut self, lines: &[&str], range: Range<usize>) {
+        if range.is_empty() {
+            return;
+        }
+        let mut content = lines[range.clone()].concat();
+        if content.ends_with('\n') {
+            content.pop();
+        }
+        self.current.push(LineWindow {
+            content: Cow::Owned(content),
+            end_line: range.end,
+            start_line: range.start + 1,
+        });
+    }
+}
+
+/// Describes the line ranges, each `left_out` as zero-based indexes, that a
+/// cut result does not show, and the `offset` to read from.
+fn omitted_note(offset: usize, left_out: impl Iterator<Item = Range<usize>>) -> String {
+    let ranges: Vec<String> = left_out
+        .map(|range| match range.len() {
+            1 => range.end.to_string(),
+            _ => format!("{}-{}", range.start + 1, range.end),
+        })
+        .collect();
+    let (lines, are, them) = match ranges.as_slice() {
+        [only] if !only.contains('-') => (format!("line {only}"), "is", "it"),
+        _ => (format!("lines {}", ranges.join(", ")), "are", "them"),
+    };
+
+    format!(
+        "The result is cut to fit: {lines} around the changes {are} not shown; read {them} with \
+         offset={offset} if you need {them}."
+    )
+}
+
+/// One-based, inclusive window of a file's lines under a write result's
+/// `current`. An applied write's windows hold the written lines with line
+/// endings normalized to `\n` and without the last line's ending, as a
+/// `read` result shows them; a rejected write's window holds the target's
+/// lines, each with its line ending.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct LineWindow<'a> {
+    content: Cow<'a, str>,
+    end_line: usize,
+    start_line: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -621,6 +726,9 @@ impl PatchTermination {
 /// hunk leaves the file untouched.
 struct HunkApplier<'a> {
     adjusted_hunks: Vec<HunkAdjustment>,
+    /// Output line ranges each applied hunk added, from its first to its
+    /// last added or removed line; empty where it only removed lines.
+    changed: Vec<Range<usize>>,
     comparisons_left: usize,
     new_side_terminated: bool,
     output: Vec<Cow<'a, str>>,
@@ -632,6 +740,7 @@ impl<'a> HunkApplier<'a> {
     fn new(current: &'a str) -> Self {
         Self {
             adjusted_hunks: Vec::new(),
+            changed: Vec::new(),
             comparisons_left: MAX_LOCATE_COMPARISONS,
             new_side_terminated: false,
             output: Vec::new(),
@@ -648,9 +757,15 @@ impl<'a> HunkApplier<'a> {
             self.locate(number, hunk, &original)?
         };
         self.copy_source_until(start)?;
+        let mut changed: Option<Range<usize>> = None;
         for line in &hunk.lines {
+            let before = self.output.len();
             self.apply_line(line);
+            if line.kind != PatchLineKind::Context {
+                changed.get_or_insert(before..before).end = self.output.len();
+            }
         }
+        self.changed.extend(changed);
 
         Ok(())
     }
@@ -665,13 +780,14 @@ impl<'a> HunkApplier<'a> {
                 "newline marker must terminate its affected file side",
             ));
         }
-        let mut output = String::new();
-        for line in self
+        let lines: Vec<&str> = self
             .output
             .iter()
             .map(AsRef::as_ref)
             .chain(self.source_lines[self.source_index..].iter().copied())
-        {
+            .collect();
+        let mut output = String::new();
+        for line in &lines {
             match line.strip_suffix('\n') {
                 Some(content) => {
                     output.push_str(content);
@@ -685,6 +801,7 @@ impl<'a> HunkApplier<'a> {
             adjusted_hunks: self.adjusted_hunks,
             content: output.into_bytes(),
             line_changes,
+            shown: ShownLines::around(&lines, &self.changed),
         })
     }
 

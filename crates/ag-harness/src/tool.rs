@@ -132,7 +132,9 @@ const WRITE_DESCRIPTION: &str = concat!(
     "from the hunk body. Copy context and removed lines exactly: a hunk that does not match at ",
     "its `@@` line applies only where it matches exactly one place, so add context when lines ",
     "repeat. A hunk with only `+` lines needs a `-N,0` header to insert after line N. To create ",
-    "an empty file, send only `--- /dev/null` and `+++ b/<path>` headers."
+    "an empty file, send only `--- /dev/null` and `+++ b/<path>` headers. An applied write ",
+    "returns `current`: the changed lines and their context as they are now, so the file need ",
+    "not be read again."
 );
 const WRITE_NAME: &str = "write";
 
