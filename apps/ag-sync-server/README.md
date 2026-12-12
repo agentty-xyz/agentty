@@ -34,6 +34,15 @@ in `model.sha256` and keeps files that already check out:
 ag-sync model fetch
 ```
 
+## Idea planner
+
+The planner turns a submitted idea into a proposal on a model you choose. It is off
+unless both `SYNC_PLANNER_MODEL` (`provider/model`) and `SYNC_PLANNER_API_KEY` are set;
+setting only one refuses to start. `SYNC_PLANNER_BASE_URL` names the API when the
+provider has no endpoint of its own, and a local server that needs no key takes any
+placeholder key. An idea's text and the project's tasks go to the chosen model's
+provider.
+
 Run `ag-sync --help` and `ag-sync serve --help` for every flag, each of which has an
 environment variable of the same name.
 

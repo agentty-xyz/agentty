@@ -114,7 +114,10 @@ impl ExecutionBoundaryCheck<'_> {
             "ag-worker" => matches!(owner, "agentty" | "ag-store"),
             "ag-agent" => owner == "ag-runtime",
             "ag-runtime" => owner == "ag-worker",
-            "ag-harness" => matches!(owner, "ag-harness-cli" | "ag-agent"),
+            // `ag-sync` plans ideas on a model without a CLI agent: its planner
+            // is a read-only tool loop over a project, not Agentty-managed
+            // session work.
+            "ag-harness" => matches!(owner, "ag-harness-cli" | "ag-agent" | "ag-sync"),
             _ => owner != "ag-contracts" || !target.starts_with("ag-") || target == "ag-protocol",
         }
     }
