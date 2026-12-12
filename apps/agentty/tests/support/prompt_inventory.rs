@@ -2,9 +2,9 @@
 //!
 //! An instruction is a text a model reads: a file in a crate's `template`
 //! directory, a bundled agent definition, a contributor guide, a skill, or the
-//! recorded definitions of the Harness built-in tools. The built-in tool
-//! descriptions are Rust constants, so the golden file that a Harness test
-//! compares with the definitions it sends stands in for them.
+//! recorded definitions of the Harness built-in tools and of its `delegate`
+//! tool. Those tool descriptions are Rust constants, so the golden files that
+//! Harness tests compare with the definitions they send stand in for them.
 
 use std::io;
 use std::path::{Component, Path};
@@ -14,6 +14,10 @@ use ignore::WalkBuilder;
 
 /// Golden file of the definitions the Harness advertises for its built-ins.
 const BUILTIN_DEFINITIONS: &str = "crates/ag-harness/src/harness_test/builtin_definitions.json";
+
+/// Golden file of the definition the Harness advertises for its experimental
+/// `delegate` tool.
+const DELEGATE_DEFINITION: &str = "crates/ag-harness/src/harness_test/delegate_definition.json";
 
 /// Text that marks a note the Harness or the router writes to a model. Such a
 /// note belongs in a template file, so no line of Rust code may hold one.
@@ -35,6 +39,7 @@ pub(crate) fn is_instruction(path: &Path) -> bool {
 
     *name == "AGENTS.md"
         || path == Path::new(BUILTIN_DEFINITIONS)
+        || path == Path::new(DELEGATE_DEFINITION)
         || matches!(parts.as_slice(), ["skills", _, "SKILL.md"])
         || matches!(
             parts.as_slice(),
