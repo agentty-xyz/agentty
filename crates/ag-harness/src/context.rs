@@ -2981,6 +2981,9 @@ enum SupersessionCause {
     Rerun,
     /// A later applied write changed the file the read showed.
     Write,
+    /// A later applied write changed the file an earlier write showed
+    /// lines of.
+    Rewrite,
 }
 
 impl SupersessionCause {
@@ -3000,9 +3003,16 @@ impl SupersessionCause {
             Self::Write => {
                 "This earlier read result was cleared from the context because a later write, \
                  named in superseded_by, changed the file it showed, so its content is not \
-                 current. That write's result shows the changed lines as they are now in its \
-                 `current`; use them while shown. If you need other lines, or that result was \
-                 cleared too, read the file again, narrowed with offset/limit, before using it."
+                 current. The `current` of the latest applied write to the file shows the lines it \
+                 changed, as written; use them while shown. If you need other lines, or that \
+                 result was cleared too, read the file again, narrowed with offset/limit, before \
+                 using it."
+            }
+            Self::Rewrite => {
+                "This earlier write result was cleared from the context because a later write, \
+                 named in superseded_by, changed the same file again, so the lines it showed are \
+                 not current. The call already ran with the outcome recorded here; do NOT repeat \
+                 it."
             }
         }
     }
@@ -3226,8 +3236,10 @@ fn carries_reasoning(message: &ModelMessage) -> bool {
 
 /// Returns, oldest first, each tool result whose index lies in `range`, not
 /// yet elided, that a later call of `messages` superseded, with the nearest
-/// such call. A repeat or deferred `read` result neither supersedes nor is
-/// superseded.
+/// such call, or the latest when writes to its file superseded it. A repeat
+/// or deferred `read` result neither supersedes nor is superseded; an
+/// earlier write's result is superseded by a later applied write to the
+/// same path.
 /// Results pair with the latest earlier call of their identifier, so
 /// identifiers reused across turns stay distinct.
 fn find_superseded<'a>(
@@ -3261,20 +3273,30 @@ fn find_superseded<'a>(
                     && cached[*result].changes & Reduction::ElideResult.flag() == 0
                     && !is_contentless_read(&messages[*result])
             })?;
-            let supersession = calls[position + 1..]
-                .iter()
-                .find_map(|(later, later_result)| {
-                    let later_result = (*later_result)?;
-                    let cause = supersession_cause(
-                        (call, &cached[result]),
-                        (later, &messages[later_result], &cached[later_result]),
-                    )?;
+            let mut supersessions =
+                calls[position + 1..]
+                    .iter()
+                    .filter_map(|(later, later_result)| {
+                        let later_result = (*later_result)?;
+                        let cause = supersession_cause(
+                            (call, &cached[result]),
+                            (later, &messages[later_result], &cached[later_result]),
+                        )?;
 
-                    Some(Supersession {
-                        by: later.id(),
-                        cause,
-                    })
-                })?;
+                        Some(Supersession {
+                            by: later.id(),
+                            cause,
+                        })
+                    });
+            let nearest = supersessions.next()?;
+            // A write's notice points to the latest write to the file, whose
+            // result shows its lines as they are now.
+            let supersession = match nearest.cause {
+                SupersessionCause::Write | SupersessionCause::Rewrite => supersessions
+                    .rfind(|later| later.cause == nearest.cause)
+                    .unwrap_or(nearest),
+                SupersessionCause::Reread | SupersessionCause::Rerun => nearest,
+            };
 
             Some((result, supersession))
         })
@@ -3299,6 +3321,12 @@ fn supersession_cause(
                 && write_outcome(later_result).is_some_and(|(_, status)| status == "applied") =>
         {
             Some(SupersessionCause::Write)
+        }
+        (ToolCallArguments::Write(earlier), ToolCallArguments::Write(later))
+            if earlier.path() == later.path()
+                && write_outcome(later_result).is_some_and(|(_, status)| status == "applied") =>
+        {
+            Some(SupersessionCause::Rewrite)
         }
         (ToolCallArguments::Bash(earlier), ToolCallArguments::Bash(later))
             if earlier.command() == later.command() =>

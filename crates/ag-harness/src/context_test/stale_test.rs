@@ -533,6 +533,74 @@ fn later_rereads_writes_and_reruns_supersede_history_and_current_results() {
 }
 
 #[test]
+fn a_later_write_to_the_same_file_supersedes_earlier_writes_and_reads() {
+    // Arrange
+    let applied = |current: &str| {
+        json!({
+            "path": "src/lib.rs",
+            "status": "applied",
+            "total_lines": 1,
+            "current": [{"start_line": 1, "end_line": 1, "content": current.repeat(500)}],
+        })
+        .to_string()
+    };
+    let mut request = request(Vec::new(), Vec::new(), "edit");
+    record(
+        &mut request,
+        &read_call_of("r1", "src/lib.rs"),
+        file_result("src/lib.rs", 1, 1),
+    );
+    record(
+        &mut request,
+        &write_call("w1", "@@ -1 +1 @@\n-a\n+b\n"),
+        applied("b"),
+    );
+    record(
+        &mut request,
+        &write_call("w2", "@@ -1 +1 @@\n-b\n+c\n"),
+        json!({"path": "src/lib.rs", "status": "rejected"}).to_string(),
+    );
+    record(
+        &mut request,
+        &write_call("w3", "@@ -1 +1 @@\n-b\n+c\n"),
+        applied("c"),
+    );
+    record(
+        &mut request,
+        &write_call("w4", "@@ -1 +1 @@\n-c\n+d\n"),
+        applied("d"),
+    );
+
+    // Act
+    let superseded = superseded(request.messages());
+    let notice = elided_result(
+        &request.messages()[4],
+        &CallRecords::default(),
+        Some(&Supersession {
+            by: "w4",
+            cause: SupersessionCause::Rewrite,
+        }),
+    )
+    .expect("notice");
+
+    // Assert
+    assert_eq!(
+        superseded,
+        [
+            (2, "w4".to_string(), SupersessionCause::Write),
+            (4, "w4".to_string(), SupersessionCause::Rewrite),
+            (6, "w4".to_string(), SupersessionCause::Rewrite),
+            (8, "w4".to_string(), SupersessionCause::Rewrite),
+        ]
+    );
+    let notice = result_json(&notice);
+    assert_eq!(notice["path"], json!("src/lib.rs"));
+    assert_eq!(notice["status"], json!("applied"));
+    assert_eq!(notice["superseded_by"], json!("w4"));
+    assert_eq!(notice.get("current"), None);
+}
+
+#[test]
 fn superseded_notices_name_the_cause_and_keep_command_outcomes() {
     // Arrange
     let result = tool_result(

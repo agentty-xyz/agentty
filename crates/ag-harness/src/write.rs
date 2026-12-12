@@ -37,7 +37,9 @@ const SHOWN_CONTEXT_LINES: usize = 3;
 /// changes.
 const MAX_RESULT_LINES: usize = 60;
 /// Most bytes of the written file an applied write shows around its
-/// changes.
+/// changes. It counts the shown lines' own bytes, with `\n` line endings,
+/// not the serialized result, whose JSON escaping and line numbers add to
+/// it.
 const MAX_RESULT_BYTES: usize = 8 * 1024;
 /// Most lines of the target shown with a hunk that matches nowhere.
 const MAX_SHOWN_LINES: usize = 40;
@@ -223,16 +225,9 @@ impl WriteError {
 
     pub(crate) fn to_tool_result(&self, path: &str) -> Result<String, serde_json::Error> {
         #[derive(Serialize)]
-        struct CurrentLines<'a> {
-            content: &'a str,
-            end_line: usize,
-            start_line: usize,
-        }
-
-        #[derive(Serialize)]
         struct RejectedWrite<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
-            current: Option<CurrentLines<'a>>,
+            current: Option<LineWindow<'a>>,
             error: String,
             path: &'a str,
             status: &'static str,
@@ -248,8 +243,8 @@ impl WriteError {
                 let end_line = start_line + content.split_inclusive('\n').count() - 1;
 
                 (
-                    Some(CurrentLines {
-                        content,
+                    Some(LineWindow {
+                        content: Cow::Borrowed(content),
                         end_line,
                         start_line: *start_line,
                     }),
@@ -509,7 +504,7 @@ struct ShownLines {
     #[serde(skip_serializing_if = "Option::is_none")]
     omitted: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    current: Vec<LineWindow>,
+    current: Vec<LineWindow<'static>>,
 }
 
 impl ShownLines {
@@ -531,7 +526,7 @@ impl ShownLines {
             ..Self::default()
         };
         let (mut line_count, mut byte_count) = (0, 0);
-        for span in &spans {
+        for (index, span) in spans.iter().enumerate() {
             let mut end = span.start;
             while end < span.end {
                 let line = lines[end];
@@ -544,12 +539,9 @@ impl ShownLines {
             }
             shown.push_window(lines, span.start..end);
             if end < span.end {
-                let first = end + 1;
-                let last = spans.last().map_or(span.end, |last| last.end);
-                shown.omitted = Some(format!(
-                    "The result is cut to fit: lines {first}-{last} around the changes are not \
-                     shown; read them with offset={first} if you need them."
-                ));
+                let left_out =
+                    std::iter::once(end..span.end).chain(spans[index + 1..].iter().cloned());
+                shown.omitted = Some(omitted_note(end + 1, left_out));
 
                 break;
             }
@@ -563,24 +555,45 @@ impl ShownLines {
         if range.is_empty() {
             return;
         }
-        let content = lines[range.clone()].concat();
-        let content = content.strip_suffix('\n').unwrap_or(&content).to_string();
+        let mut content = lines[range.clone()].concat();
+        if content.ends_with('\n') {
+            content.pop();
+        }
         self.current.push(LineWindow {
-            content,
+            content: Cow::Owned(content),
             end_line: range.end,
             start_line: range.start + 1,
         });
     }
 }
 
-/// One-based, inclusive window of the written file's lines, with line
+/// Describes the line ranges, each `left_out` as zero-based indexes, that a
+/// cut result does not show, and the `offset` to read from.
+fn omitted_note(offset: usize, left_out: impl Iterator<Item = Range<usize>>) -> String {
+    let ranges = left_out
+        .map(|range| match range.len() {
+            1 => range.end.to_string(),
+            _ => format!("{}-{}", range.start + 1, range.end),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    format!(
+        "The result is cut to fit: lines {ranges} around the changes are not shown; read them \
+         with offset={offset} if you need them."
+    )
+}
+
+/// One-based, inclusive window of a file's lines under a write result's
+/// `current`. An applied write's windows hold the written lines with line
 /// endings normalized to `\n` and without the last line's ending, as a
-/// `read` result shows them.
+/// `read` result shows them; a rejected write's window holds the target's
+/// lines, each with its line ending.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-struct LineWindow {
-    start_line: usize,
+struct LineWindow<'a> {
+    content: Cow<'a, str>,
     end_line: usize,
-    content: String,
+    start_line: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

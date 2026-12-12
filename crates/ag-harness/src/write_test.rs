@@ -513,10 +513,122 @@ fn bounds_the_written_lines_it_shows() {
     assert_eq!(rewrite["current"][0]["end_line"], MAX_RESULT_LINES);
     assert_eq!(
         rewrite["omitted"],
-        "The result is cut to fit: lines 61-153 around the changes are not shown; read them with \
-         offset=61 if you need them."
+        "The result is cut to fit: lines 61-63, 147-153 around the changes are not shown; read \
+         them with offset=61 if you need them."
     );
     assert_eq!(emptied, json!({ "total_lines": 0 }));
+}
+
+#[test]
+fn shows_the_written_text_of_every_patch_form() {
+    // Arrange
+    let window = |content: &str, end_line: usize| {
+        json!({
+            "total_lines": end_line,
+            "current": [{ "content": content, "end_line": end_line, "start_line": 1 }]
+        })
+    };
+    let cases = [
+        (
+            "crlf",
+            "a\r\nb\r\nc\r\n",
+            "@@ -2 +2 @@\n-b\n+B\n",
+            window("a\nB\nc", 3),
+        ),
+        (
+            "no final newline",
+            "a\nb",
+            "@@ -2 +2 @@\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n",
+            window("a\nB", 2),
+        ),
+        (
+            "final newline only",
+            "a\nb",
+            "@@ -2 +2 @@\n-b\n\\ No newline at end of file\n+b\n",
+            window("a\nb", 2),
+        ),
+        (
+            "insertion",
+            "a\nb\nc\n",
+            "@@ -1,0 +2 @@\n+x\n",
+            window("a\nx\nb\nc", 4),
+        ),
+        (
+            "trailing whitespace",
+            "a  \nb\nc\n",
+            "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+            window("a  \nB\nc", 3),
+        ),
+        (
+            "codex",
+            "a\nb\nc\n",
+            "*** Begin Patch\n*** Update File: file.txt\n@@\n a\n-b\n+B\n*** End Patch\n",
+            window("a\nB\nc", 3),
+        ),
+    ];
+
+    // Act
+    let shown: Vec<_> = cases
+        .iter()
+        .map(|(name, current, patch, _)| (*name, written_lines(Some(current), patch)))
+        .collect();
+
+    // Assert
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(name, _, _, expected)| (*name, expected.clone()))
+        .collect();
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn shows_written_lines_up_to_the_bounds_and_merges_changes_seven_lines_apart() {
+    // Arrange
+    let create = |count: usize| {
+        let mut patch = format!("--- /dev/null\n+++ b/file.txt\n@@ -0,0 +1,{count} @@\n");
+        for number in 1..=count {
+            writeln!(patch, "+line-{number}").expect("string write should succeed");
+        }
+
+        patch
+    };
+    let full_line = "x".repeat(MAX_RESULT_BYTES - 1);
+    let full = format!("@@ -1 +1 @@\n-a\n+{full_line}\n");
+    let current = numbered_lines(40, &[]);
+    let apart = |second: usize| {
+        format!("@@ -5 +5 @@\n-line-5\n+five\n@@ -{second} +{second} @@\n-line-{second}\n+x\n")
+    };
+
+    // Act
+    let sixty = written_lines(None, &create(MAX_RESULT_LINES));
+    let one_more = written_lines(None, &create(MAX_RESULT_LINES + 1));
+    let full = written_lines(Some("a\n"), &full);
+    let seven = written_lines(Some(&current), &apart(12));
+    let eight = written_lines(Some(&current), &apart(13));
+
+    // Assert
+    assert_eq!(sixty["current"][0]["end_line"], MAX_RESULT_LINES);
+    assert_eq!(sixty.get("omitted"), None);
+    assert_eq!(
+        one_more["omitted"],
+        "The result is cut to fit: lines 61 around the changes are not shown; read them with \
+         offset=61 if you need them."
+    );
+    assert_eq!(full["current"][0]["content"], full_line);
+    assert_eq!(full.get("omitted"), None);
+    let windows = |shown: &serde_json::Value| {
+        shown["current"]
+            .as_array()
+            .expect("windows")
+            .iter()
+            .map(|window| (window["start_line"].clone(), window["end_line"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(windows(&seven), [(json!(2), json!(15))]);
+    assert_eq!(
+        windows(&eight),
+        [(json!(2), json!(8)), (json!(10), json!(16))]
+    );
 }
 
 #[test]

@@ -152,10 +152,10 @@ keep the original content.
   messages, so provider prompt caches reuse the shared prefix. An over-budget request is
   reduced, and then deeply, so several later rounds append again before the next
   reduction. A request within budget is reduced only to drop stale tool results: once
-  the results later calls superseded (a file read before the model rewrote it, a
-  repeated read, a rerun command) would save a quarter of the request once cleared, they
-  all become notices naming the newer call, so the model stops acting on outdated text.
-  A reduced message is never rewritten twice.
+  the results later calls superseded (a file read or write result before the model
+  rewrote the file, a repeated read, a rerun command) would save a quarter of the
+  request once cleared, they all become notices naming the newer call, so the model
+  stops acting on outdated text. A reduced message is never rewritten twice.
 - **Reduction order.** Superseded tool results are cleared first, then the latest
   round's oversized results are cut, then older results become tool-aware notices and
   older assistant messages lose reasoning and patches. Recent rounds and their reasoning
