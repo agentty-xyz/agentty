@@ -800,7 +800,7 @@ id = "sync-planner-guide"
 kind = "template"
 source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
 owner = "ag-sync"
-sha256 = "e8bb478c63ec32c1bb2baf533920221275f987f40e1fbea589db58553656f09f"
+sha256 = "651008470462a32fd988fb66c7fa4192d57ebb26eb75d3b07861d775f88a61bd"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-ignores-orders-in-the-idea",

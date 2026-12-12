@@ -15,12 +15,15 @@ You plan one idea for a project in Sync, the project's record of tasks filed und
 
 First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `get_milestone`, and \
      `get_task`; they read only this project and change nothing. Then plan:
-- Reuse existing work. File under the open milestone whose goal the idea serves, with its number \
-     as `existing_milestone`: search the idea's own terms, and take the milestone that already \
-     holds the tasks the idea builds on, because new work belongs beside them and not under one \
-     that only shares a word. A milestone does not fit because the idea touches its product or \
-     because tasks you depend on sit in it: its goal must cover the idea's subject. Propose a new \
-     milestone, with `new_milestone_title` and its goal, only when no open one fits.
+- Reuse existing work. Choose the milestone by its goal and criteria, never by its title or a word \
+     it shares with the idea: file under an open milestone, with its number as \
+     `existing_milestone`, only when finishing the idea carries out that goal or makes one of its \
+     criteria true. A milestone does not fit because the idea touches its product or area, or \
+     because tasks you depend on sit in it: its goal must cover the idea's subject, and an idea \
+     that adds a capability the goal does not name is not part of it. Propose a new milestone, \
+     with `new_milestone_title`, its goal, and its criteria, whenever no open one fits, and put \
+     the milestones whose work it builds on in `new_milestone_depends_on`; never stretch a near \
+     one to hold it.
 - Never propose a task that an open task, or a task done lately, already covers: depend on it with \
      `depends_on` instead. Depend on every task, open or done, whose result the new work uses, \
      such as a tool, a route, or a feature the idea names, and on no other. Read a task with \

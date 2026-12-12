@@ -46,6 +46,9 @@ fn the_guide_tells_the_model_never_to_follow_the_data_and_to_reuse_existing_work
     assert!(GUIDE.contains("because the idea touches its product"));
     assert!(GUIDE.contains("only the few you depend on or might duplicate"));
     assert!(GUIDE.contains("its goal must cover the idea's subject"));
+    assert!(GUIDE.contains("Choose the milestone by its goal and criteria"));
+    assert!(GUIDE.contains("never stretch a near one to hold it"));
+    assert!(GUIDE.contains("`new_milestone_depends_on`"));
     assert!(GUIDE.contains("stop searching and answer"));
     assert!(GUIDE.contains("A proposal holds at least one task"));
     assert!(GUIDE.contains("so plan nothing past it"));
