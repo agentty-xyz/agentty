@@ -832,7 +832,7 @@ async fn a_childs_answer_cut_short_at_the_output_limit_is_marked_or_counts_as_no
     );
     assert_eq!(
         delegate_result(&partial_events).0,
-        format!("part of it{INCOMPLETE_ANSWER_NOTE}")
+        format!("part of it\n{INCOMPLETE_ANSWER_NOTE}")
     );
     assert_eq!(
         delegate_outcomes(&blank_outcome),
