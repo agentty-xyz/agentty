@@ -2927,9 +2927,11 @@ const COMPACTION_NOTICE: &str = "[Context] Summarized earlier turns with";
 ///
 /// A long answer is sized so that two of them stay below the small window's
 /// compaction threshold and three exceed it, so the session compacts once,
-/// before turn 4. That holds from about 437 through 795 filler repeats of 12
+/// before turn 4. That holds from 432 through 794 filler repeats of 12
 /// bytes; 580 leaves about 5,100 bytes of history on either side of the
-/// threshold (three long answers above it, two below it). Crossing on a
+/// threshold (three long answers above it, two below it). A few counts in
+/// that range, such as 480, fail only because the terminal wraps the
+/// marker. Crossing on a
 /// whole long turn, not on a short one, keeps the
 /// scenario independent of the exact size of the tool definitions and system
 /// prompt, which differ between platforms and change with them.

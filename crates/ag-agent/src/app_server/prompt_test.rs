@@ -185,6 +185,16 @@ fn turn_prompt_for_runtime_includes_protocol_preamble() {
     assert!(turn_prompt.text.contains("fix the bug"));
     assert!(turn_prompt.text.contains("Structured response protocol:"));
     assert!(normalized_prompt.contains("project files only inside this workspace root"));
+    // App-server backends keep the full policy, never the Harness one.
+    for heading in [
+        "File path output requirements:",
+        "Workspace isolation requirements:",
+        "Quality check requirements:",
+        "Instruction boundaries:",
+    ] {
+        assert!(turn_prompt.text.contains(heading), "{heading}");
+    }
+    assert!(!turn_prompt.text.contains("Workspace policy:"));
 }
 
 #[test]

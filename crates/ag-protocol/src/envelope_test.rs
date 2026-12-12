@@ -175,7 +175,7 @@ fn session_turn_wrapper_stays_within_its_size_budget() {
                 profile,
                 ProtocolSchemaInstructionMode::TransportSchema,
             ),
-            2_200,
+            2_350,
         ),
         (
             "refresh of a continued conversation",
@@ -258,8 +258,8 @@ fn safety_rules_survive_every_full_policy_channel() {
 }
 
 #[test]
-/// Ensures the Harness policy keeps every rule that its system prompt, tool
-/// descriptions, and sandbox do not state or enforce, with or without the
+/// Ensures the Harness policy keeps every rule that its tool descriptions
+/// and sandbox do not state or enforce in every run, with or without the
 /// prompt-side schema.
 fn harness_policy_keeps_the_rules_only_the_prompt_states() {
     for mode in [
@@ -279,10 +279,15 @@ fn harness_policy_keeps_the_rules_only_the_prompt_states() {
             // Reported paths.
             "repository-root-relative POSIX `path`",
             "never absolute paths",
+            // Offered tools, which runs without a system prompt state
+            // nowhere else.
+            "Call only the tools offered",
+            "without a shell tool, run no shell or Git commands",
             // Isolation and Git, which an unavailable sandbox leaves
-            // unenforced.
+            // unenforced, with the support state outside it allowed.
             "only inside this worktree, never other projects or host files",
-            "run only read-only Git commands",
+            "tool-managed caches and temporary files outside it are fine",
+            "Run only read-only Git commands",
             "without a sandbox and for delegated agents",
             // Accurate reporting of checks.
             "never claim verification that did not run",

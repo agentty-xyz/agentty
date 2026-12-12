@@ -62,10 +62,10 @@ pub fn prepend_protocol_instructions(
 /// native Harness.
 ///
 /// Renders the envelope of [`prepend_protocol_instructions`] with a shorter
-/// workspace policy: the Harness system prompt, tool descriptions, and
-/// sandbox already state or enforce the offered tools, read-only Git
-/// metadata, and the workspace boundary, so the policy keeps only the rules
-/// that nothing else states and names no workspace root. The text depends
+/// workspace policy: the Harness tool descriptions and sandbox already
+/// state or enforce read-only Git metadata and the workspace boundary, so
+/// the policy restates each rule in one line, for runs without a sandbox
+/// or a system prompt, and names no workspace root. The text depends
 /// on no turn input, so every turn of a session receives the same policy.
 #[must_use]
 pub fn prepend_harness_protocol_instructions(

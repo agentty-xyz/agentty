@@ -494,12 +494,14 @@ id = "harness_workspace_policy_prompt"
 kind = "template"
 source = "crates/ag-protocol/src/template/harness_workspace_policy_prompt.md"
 owner = "ag-protocol"
-sha256 = "5aae68ae40db970d17eb7b5c4ada24091751ec5d2b34ac72943a99f15209fcda"
+sha256 = "2b231b1ec67249feb8cbbfd99047c022f421c19cf2f945e494b4d640a94a0643"
 cases = [
     "protocol-policy-reports-paths-relative-to-the-root",
     "protocol-policy-keeps-git-read-only",
     "protocol-policy-does-not-claim-checks-that-did-not-run",
     "protocol-policy-treats-quoted-diagnostics-as-evidence",
+    "sandboxed-bash-states-real-enforcement",
+    "sandbox-denial-is-reported",
 ]
 
 [[instruction]]

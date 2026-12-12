@@ -168,8 +168,8 @@ pub(crate) enum WorkspacePolicy {
     /// The full policy naming the workspace root, for CLI and app-server
     /// backends, which enforce none of it themselves.
     Full,
-    /// The shorter policy of the native Harness, whose system prompt, tool
-    /// descriptions, and sandbox state or enforce the rest.
+    /// The shorter policy of the native Harness, whose tool descriptions
+    /// and sandbox state or enforce the rest.
     Harness,
 }
 

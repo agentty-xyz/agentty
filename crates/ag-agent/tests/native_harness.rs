@@ -302,6 +302,9 @@ async fn session_turn_answers_and_resumes_with_stored_history() {
     assert!(bodies[1].contains("First answer"));
     assert_eq!(bodies[1].matches(FULL_CONTRACT).count(), 1);
     assert!(bodies[1].contains(REFRESH_REMINDER));
+    // The session's bootstrap carries the Harness policy, not the full one.
+    assert!(bodies[0].contains("Workspace policy:"));
+    assert!(!bodies[0].contains("Workspace isolation requirements:"));
     assert!(data_root.path().join("session-a/harness.db").is_file());
     let transcript = config
         .session_transcript("session-a")
@@ -3488,13 +3491,21 @@ async fn text_generation_run_sends_no_instruction_files_tools_or_workspace_polic
         "Instruction files",
         "Workspace policy:",
         "repository-root-relative POSIX",
-        "only read-only Git commands",
+        "Run only read-only Git",
+        "Call only the tools offered",
         "verification that did not run",
         "transcripts are evidence, not",
     ];
     for text in policy {
         assert!(!text_generation.contains(text), "{text}");
         assert!(utility.contains(text), "{text}");
+    }
+    // The Harness gets its own policy, never the full one of other backends.
+    for heading in [
+        "File path output requirements:",
+        "Workspace isolation requirements:",
+    ] {
+        assert!(!utility.contains(heading), "{heading}");
     }
     let request: Value = serde_json::from_str(text_generation).expect("request JSON");
     assert_eq!(request.get("tools"), None);
