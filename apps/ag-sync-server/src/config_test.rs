@@ -400,6 +400,22 @@ fn a_base_url_is_an_http_url_without_credentials_query_or_fragment() {
 }
 
 #[test]
+fn the_planner_base_url_help_names_the_provider_that_needs_it_and_the_default() {
+    // Arrange
+    let serve_help = help(&["ag-sync", "serve", "--help"]);
+    let flat_help = serve_help.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    // Assert
+    assert!(
+        flat_help.contains(
+            "Only `qwen` needs it, since it has no endpoint of its own; `openai-compatible` \
+             defaults to Ollama's `http://127.0.0.1:11434/v1`."
+        ),
+        "{serve_help}"
+    );
+}
+
+#[test]
 fn every_flag_documents_its_environment_variable_in_the_help() {
     // Arrange
     let serve_help = help(&["ag-sync", "serve", "--help"]);

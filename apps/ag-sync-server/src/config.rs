@@ -490,12 +490,12 @@ pub(crate) struct Serve {
         hide_env_values = true
     )]
     pub(crate) planner_api_key: Option<String>,
-    /// The planner API's base URL, instead of the provider's own, which an
-    /// `openai-compatible` model and a provider without an endpoint of its
-    /// own need, with any placeholder key for a server that needs none: an
-    /// `https` URL, or an `http` one for a loopback address,
-    /// without credentials, query, or fragment. A value that is refused is
-    /// never quoted.
+    /// The planner API's base URL, instead of the provider's own: an `https`
+    /// URL, or an `http` one for a loopback address, without credentials,
+    /// query, or fragment. Only `qwen` needs it, since it has no endpoint of
+    /// its own; `openai-compatible` defaults to Ollama's
+    /// `http://127.0.0.1:11434/v1`. Set a placeholder key for a server that
+    /// needs none. A value that is refused is never quoted.
     #[arg(
         long = "planner-base-url",
         env = "SYNC_PLANNER_BASE_URL",
