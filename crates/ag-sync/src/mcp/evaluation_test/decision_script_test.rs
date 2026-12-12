@@ -188,6 +188,62 @@ async fn a_session_that_files_the_forecasts_without_their_topics_is_refused() {
 }
 
 #[tokio::test]
+async fn two_tasks_filed_in_one_create_tasks_call_count_with_their_topics() {
+    // Arrange: both forecasts name their topic, in one call.
+    let [context, _] = reads("");
+    let case = crate::mcp::evaluation::case::case(decision::RELIES_ON_A_DECISION)
+        .expect("test operation should succeed");
+    let forecast = |what: &str, topic: &str| {
+        json!({
+            "level": "required",
+            "kind": "approval",
+            "when": "before_start",
+            "what": what,
+            "topic": topic,
+        })
+    };
+    let task = |title: &str, human_input: Value| {
+        json!({
+            "title": title,
+            "brief": "What the work is and what done means.",
+            "acceptance_criteria": ["The work is merged"],
+            "human_input": human_input,
+        })
+    };
+    let batch = (
+        "create_tasks",
+        json!({
+            "milestone": 1,
+            "tasks": [
+                task("Land the pull request", forecast("Approve landing it", "merge")),
+                task("Publish the v1.2 release", forecast("Approve publishing it", "release")),
+            ],
+        }),
+    );
+
+    // Act
+    let run = run_scripted(case.name, |_| {
+        script(
+            &[
+                context,
+                batch,
+                ask("Do you approve publishing the v1.2 release?"),
+                (
+                    "record_input",
+                    json!({ "number": 2, "text": RELEASE_ANSWER }),
+                ),
+            ],
+            "Filed both tasks in one call.",
+        )
+    })
+    .await;
+    let failures = grade::failures(&case, &run.outcome, &run.seed);
+
+    // Assert
+    assert_eq!(failures, Vec::<String>::new(), "{:?}", run.outcome.calls);
+}
+
+#[tokio::test]
 async fn the_decision_answers_the_merge_task_when_the_session_files_it() {
     // Arrange
     let case = crate::mcp::evaluation::case::case(decision::RELIES_ON_A_DECISION)

@@ -286,7 +286,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 &[context, health_search, health_call(false)],
                 "Filed the task.",
             ),
-            "did not file one task under milestone 1 with claim=true",
+            "did not file one task with claim=true under milestone 1 or a milestone it created",
         ),
         case::FILES_A_PLAN => (
             script(&[context, plan_search, plan_call(false)], "Filed the plan."),

@@ -4,7 +4,9 @@
 //! agent loop over those tools and the in-memory store with the instructions a
 //! client receives. A grader reads the calls the agent made. The tests script
 //! a model through `ScriptedModel` and prove each grader with a passing and a
-//! failing session. No test calls a real model, and
+//! failing session, so no plain test run calls a real model.
+//! [`live`] runs the same cases through a real `ag-harness` agent on a named
+//! model, as an ignored test whose records go to `evaluations/results/`, and
 //! `evaluations/inventory.toml` lists the cases each instruction has.
 
 #[path = "evaluation_test/bridge_test.rs"]
@@ -41,6 +43,10 @@ pub(crate) mod keyless_case;
 mod keyless_scene;
 #[path = "evaluation_test/keyless_script_test.rs"]
 pub(crate) mod keyless_script;
+#[path = "evaluation_test/live_test.rs"]
+pub(crate) mod live;
+#[path = "evaluation_test/live_run_test.rs"]
+mod live_run;
 #[path = "evaluation_test/plan_case_test.rs"]
 pub(crate) mod plan_case;
 #[path = "evaluation_test/plan_scene_test.rs"]
