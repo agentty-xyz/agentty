@@ -33,8 +33,9 @@ pub(crate) struct SpendLimit {
 
 impl SpendLimit {
     /// Reads the limit from the value of [`SPEND_LIMIT_VARIABLE`]: $10 when
-    /// unset, no limit for `none`, or a dollar amount above zero with at
-    /// most six decimal places, such as `10` or `2.50`.
+    /// unset, no limit for `none` in any case, or a dollar amount above zero
+    /// with at most six decimal places, such as `10` or `2.50`. Surrounding
+    /// whitespace is ignored.
     ///
     /// # Errors
     /// Returns the reason when `value` is neither `none` nor such an amount.
@@ -44,11 +45,12 @@ impl SpendLimit {
                 micro_usd: Some(DEFAULT_LIMIT_MICRO_USD),
             });
         };
-        if value == "none" {
+        let amount = value.trim();
+        if amount.eq_ignore_ascii_case("none") {
             return Ok(Self { micro_usd: None });
         }
 
-        Self::micro_usd(value)
+        Self::micro_usd(amount)
             .filter(|micro_usd| *micro_usd > 0)
             .map(|micro_usd| Self {
                 micro_usd: Some(micro_usd),
@@ -128,8 +130,9 @@ impl fmt::Display for SpendStop {
 /// invocation stopped early, if it did.
 ///
 /// A run whose record holds neither a charge nor an API-equivalent price
-/// has an unknown cost, never zero: it is counted, warned about, and, while
-/// a limit is set, starts no further run.
+/// has an unknown cost, never zero, unless its summary shows it did no
+/// model work: it is counted, warned about, and, while a limit is set,
+/// starts no further run.
 ///
 /// # Errors
 /// Returns the error of a run or of writing a record or a line.
@@ -217,15 +220,17 @@ impl Spend {
     }
 
     /// Adds the cost in a finished run's `record`: its metered charge plus
-    /// the API price of work a subscription paid for. Returns `false` when
-    /// the record holds neither, so its cost is unknown.
+    /// the API price of work a subscription paid for, or nothing for a run
+    /// whose summary shows it did no model work. Returns `false` when the
+    /// record holds neither price for a run that did model work or wrote no
+    /// summary, so its cost is unknown.
     fn record(&mut self, record: &Value) -> bool {
         let cost = &record["cost"];
         let prices = [
             cost["charge_micro_usd"].as_u64(),
             cost["api_equivalent_micro_usd"].as_u64(),
         ];
-        if prices.iter().all(Option::is_none) {
+        if prices.iter().all(Option::is_none) && !Self::did_no_model_work(record) {
             self.unknown_runs += 1;
 
             return false;
@@ -237,8 +242,24 @@ impl Spend {
         true
     }
 
+    /// Returns whether a run's `record` holds a summary showing no model
+    /// work: no input or output tokens, no request without reported usage,
+    /// and no listed request, such as a run whose provider failed before
+    /// its first request.
+    fn did_no_model_work(record: &Value) -> bool {
+        let tokens = &record["tokens"];
+
+        record["cost"].is_object()
+            && tokens["input"].as_u64() == Some(0)
+            && tokens["output"].as_u64() == Some(0)
+            && record["cost"]["unreported_requests"].as_u64() == Some(0)
+            && record["requests"].as_array().is_some_and(Vec::is_empty)
+    }
+
     /// Returns the `SUMMARY` line of the spend, the limit, and why the
-    /// invocation stopped early with how many runs it did not start.
+    /// invocation stopped early with how many runs it did not start. The
+    /// spend is a lower bound when a run reported only part of its usage or
+    /// none of its cost.
     fn line(&self, stop: Option<SpendStop>, not_run: usize) -> String {
         let limit = self.limit.micro_usd.map_or_else(|| "none".to_string(), usd);
         let stopped = stop.map_or_else(|| "none".to_string(), |stop| stop.to_string());
@@ -248,7 +269,7 @@ impl Spend {
              stopped={stopped} not_run={not_run}",
             usd(self.spent_micro_usd),
             self.unknown_runs,
-            self.lower_bound,
+            self.lower_bound || self.unknown_runs > 0,
         )
     }
 }

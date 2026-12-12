@@ -74,18 +74,23 @@ fn limit_reads_dollar_amounts_and_none() -> Result<(), String> {
     assert_eq!(limit("2.5")?, limit("2.500000")?);
     assert_eq!(limit(".5")?, limit("0.50")?);
     assert_eq!(limit("3.")?, limit("3")?);
+    assert_eq!(limit(" 1\t")?, limit("1")?);
+    assert_eq!(limit("NONE")?, limit("none")?);
+    assert_eq!(limit(" None ")?, limit("none")?);
     assert_ne!(limit("0.000001")?, limit("none")?);
     for invalid in [
         "",
+        "  ",
         ".",
         "0",
         "0.0",
         "-1",
         "$10",
         "ten",
+        "nothing",
         "1.2345678",
         "1,5",
-        " 1",
+        "1 0",
         "1e3",
     ] {
         let error = limit(invalid).err().ok_or(format!("`{invalid}` parsed"))?;
@@ -159,10 +164,16 @@ async fn stops_between_sessions_once_the_limit_is_reached_and_keeps_the_results(
 
 #[tokio::test]
 async fn stops_after_a_run_without_a_reported_cost() -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange
+    // Arrange: a run that sent requests to a model without prices.
     let unpriced = json!({
-        "cost": {"api_equivalent_micro_usd": null, "charge_micro_usd": null},
+        "cost": {
+            "api_equivalent_micro_usd": null,
+            "charge_micro_usd": null,
+            "unreported_requests": 0,
+        },
         "passed": false,
+        "requests": [{"cost_micro_usd": null}],
+        "tokens": {"input": 1_200, "output": 80},
     });
     let records = vec![priced(1_000), unpriced, priced(1_000)];
 
@@ -180,7 +191,7 @@ async fn stops_after_a_run_without_a_reported_cost() -> Result<(), Box<dyn std::
     assert_eq!(
         output.last().map(String::as_str),
         Some(
-            "SUMMARY spent_usd=0.001 limit_usd=10.00 unknown_cost_runs=1 lower_bound=false \
+            "SUMMARY spent_usd=0.001 limit_usd=10.00 unknown_cost_runs=1 lower_bound=true \
              stopped=unknown_cost not_run=1"
         )
     );
@@ -206,10 +217,83 @@ async fn counts_unknown_costs_without_stopping_when_the_limit_is_none()
     assert_eq!(
         output.last().map(String::as_str),
         Some(
-            "SUMMARY spent_usd=20.00 limit_usd=none unknown_cost_runs=1 lower_bound=false \
+            "SUMMARY spent_usd=20.00 limit_usd=none unknown_cost_runs=1 lower_bound=true \
              stopped=none not_run=0"
         )
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_a_run_without_model_work_as_free() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: a summary of a run whose provider failed before its first
+    // request.
+    let idle = json!({
+        "cost": {
+            "api_equivalent_micro_usd": null,
+            "charge_micro_usd": null,
+            "unreported_requests": 0,
+        },
+        "passed": false,
+        "requests": [],
+        "tokens": {"input": 0, "output": 0},
+    });
+
+    // Act
+    let (outcome, results, output) =
+        run_records(SpendLimit::parse(None)?, vec![idle.clone(), idle]).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, None);
+    assert_eq!(results.len(), 2);
+    assert!(!output.iter().any(|line| line.starts_with("WARN ")));
+    assert_eq!(
+        output.last().map(String::as_str),
+        Some(
+            "SUMMARY spent_usd=0.00 limit_usd=10.00 unknown_cost_runs=0 lower_bound=false \
+             stopped=none not_run=0"
+        )
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_a_run_with_any_sign_of_model_work_as_unknown()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: each summary differs from one without model work in one
+    // figure.
+    let summary = |tokens: Value, unreported_requests: u64, requests: Value| {
+        json!({
+            "cost": {
+                "api_equivalent_micro_usd": null,
+                "charge_micro_usd": null,
+                "unreported_requests": unreported_requests,
+            },
+            "passed": true,
+            "requests": requests,
+            "tokens": tokens,
+        })
+    };
+    let idle_tokens = json!({"input": 0, "output": 0});
+    let records = [
+        summary(json!({"input": 5, "output": 0}), 0, json!([])),
+        summary(json!({"input": 0, "output": 5}), 0, json!([])),
+        summary(idle_tokens.clone(), 1, json!([])),
+        summary(idle_tokens.clone(), 0, json!([{"cost_micro_usd": null}])),
+        summary(idle_tokens, 0, Value::Null),
+    ];
+
+    for record in records {
+        // Act
+        let (outcome, _, _) =
+            run_records(SpendLimit::parse(None)?, vec![record.clone(), priced(1)]).await?;
+
+        // Assert
+        assert_eq!(outcome.stop, Some(SpendStop::UnknownCost), "{record}");
+        assert_eq!(outcome.not_run, 1, "{record}");
+    }
 
     Ok(())
 }

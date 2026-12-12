@@ -136,7 +136,10 @@ never zero. It prints `WARN` and, while a limit is set, the benchmark starts no 
 run either: an unknown cost could be any amount, and stopping costs only a rerun, while
 going on could spend past the limit unseen. A provider that never reports prices, such
 as a local server, therefore stops the benchmark after its first run unless the limit is
-`none`. A total that holds a run whose usage went partly unreported is a lower bound.
+`none`. A run whose summary shows no model work, with no `requests`, no input or output
+`tokens`, and no `unreported_requests`, such as one whose provider failed before its
+first request, costs nothing. The total is a lower bound when a run's cost is unknown or
+its usage went partly unreported.
 
 ## Results
 
