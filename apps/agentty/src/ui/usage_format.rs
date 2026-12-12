@@ -19,7 +19,7 @@ use ratatui::style::Color;
 
 use crate::domain::session::SessionId;
 use crate::domain::session_usage::{
-    ContextNow, LiveUsageKey, LiveUsageRun, SessionUsage, UsageRecord,
+    ContextNow, LiveUsageKey, LiveUsageRun, NOT_RECORDED_TEXT, SessionUsage, UsageRecord,
 };
 use crate::ui::style::palette;
 
@@ -43,9 +43,6 @@ const CHATGPT_LOGIN: &str = "ChatGPT subscription";
 
 /// Panel spelling of a figure no request reported.
 const UNREPORTED_TEXT: &str = "?";
-
-/// Panel spelling of a detail the backend did not record.
-const NOT_RECORDED_TEXT: &str = "—";
 
 /// Panel spelling of a cost without a price.
 const UNPRICED_TEXT: &str = "unknown";

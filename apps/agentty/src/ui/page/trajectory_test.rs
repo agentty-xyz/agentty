@@ -25,12 +25,9 @@ fn turn(index: u64, status: TranscriptTurnStatus, items: Vec<TranscriptItem>) ->
     turn.input = vec!["Create notes".to_string()];
     turn.instructions = Some("Stay in the repository.".to_string());
     turn.items = items;
-    turn.usage = Some(TranscriptUsage {
-        cache_read: 0,
-        input: 1_000,
-        output: 500,
-        reasoning: 0,
-    });
+    let mut usage = TranscriptUsage::new(1_000, 500);
+    usage.reasoning = Some(0);
+    turn.usage = Some(usage);
 
     turn
 }
