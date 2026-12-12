@@ -28,7 +28,15 @@ values, limits, and pure rules every store and reader computes alike live in
   for it.
 - `src/store/memory.rs` is the in-memory store. `src/store/contract_test` holds the
   scenarios every adapter runs against a fresh store of its own, so the adapters cannot
-  drift apart: add a scenario there before adding behavior to a store.
+  drift apart: add a scenario there before adding behavior to a store. The in-memory,
+  SQLite, and Postgres stores each run all of them.
+- `src/store/sqlite` is the SQLite store, everything Sync keeps in one file on one
+  machine. Each port method is one transaction that reads the rows it concerns, runs
+  unchanged on the in-memory store over them, and writes back the rows that changed. A
+  new thing the in-memory store keeps needs its column or table here and a new numbered
+  file in `migrations/sqlite`, embedded with `sqlx::migrate!` and applied by
+  `SqliteStore::open`; a row the tables lack is dropped on the next write. Vectors are
+  blobs compared in Rust, with no index.
 - `src/store/postgres.rs` is the Postgres store. Its schema is the numbered files of
   `migrations/`, embedded with `sqlx::migrate!` and applied when the store connects; the
   first, `001_baseline.sql`, creates every table a new installation starts with. Never
@@ -39,6 +47,15 @@ values, limits, and pure rules every store and reader computes alike live in
   published there. `src/store/postgres_test/schema_test.rs` checks the baseline against
   the schema snapshot in `schema_catalog.txt`. Queries are checked at run time, never
   with `query!`, and a database error keeps only its `SQLSTATE`.
+- `src/roster.rs` holds the roster's use cases, with its rules in
+  `src/domain/roster.rs`: the members a self-hosted Sync names and the static tokens
+  each holds. A member has no GitHub account, so the store issues its identifier from
+  2^40 (`FIRST_ID`, above every GitHub identifier) and never issues it again; its tokens
+  act as the account that identifier fills. Only an operator manages the roster, so no
+  MCP tool or route reaches it, and a token is answered once, when it is created,
+  because the store keeps its hash. A login is unique whatever its letter case, and
+  removing a member who belongs to a project is refused. `migrations/002_roster.sql` and
+  `migrations/sqlite/002_roster.sql` only add its tables.
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's
@@ -56,10 +73,18 @@ values, limits, and pure rules every store and reader computes alike live in
   `embedding::routed::Routed` embeds through any `ag-router` embedding provider. The
   planner's guide, read-only tools, and answer schema are instructions a model reads:
   list each in `evaluations/inventory.toml`, which `src/planner/inventory_test.rs`
-  compares. A host supplies the `Planner` that runs them: `planner::model::ModelPlanner`
-  runs them on any `provider/model` through `ag-harness`, the crate's only use of it,
-  which the execution-boundary check allows. It adds the harness's types around the
-  read-only tools and nothing else; the tools and the answer check stay harness-free.
+  compares. `planner::worker::Worker` takes the oldest `submitted` idea and runs the
+  `Planner` on it for up to `MAX_ATTEMPTS`, backing off between attempts after a
+  retryable failure; an idea left `planning` past its lease, which `Timing::lease`
+  derives from the time limits and backoffs, is returned to `submitted` or, once
+  `idea::MAX_RUNS` runs have taken it, `failed`. A final failure, or a proposal the
+  project cannot apply, fails the idea at once. A proposal is never applied: the owner's
+  accept does that. The worker logs identifiers and counts, never an idea's text, a
+  proposal, or a failure's reason. A host supplies the `Planner` that runs them:
+  `planner::model::ModelPlanner` runs them on any `provider/model` through `ag-harness`,
+  the crate's only use of it, which the execution-boundary check allows. It adds the
+  harness's types around the read-only tools and nothing else; the tools and the answer
+  check stay harness-free.
 - A failure the store reports as `SyncError::Internal` is only logged, so it never
   carries task text, a token, or a credential.
 - Keep fixtures synthetic: invented projects, people, and repositories. The Postgres
@@ -68,6 +93,14 @@ values, limits, and pure rules every store and reader computes alike live in
 
 ## Integration
 
+- `apps/ag-sync-server` builds the `ag-sync` binary, the self-hosted program that
+  composes this crate. It holds no rule: it reads flags and `SYNC_*` variables, picks
+  the store (Postgres, SQLite, or in memory), the embedding model, and the planner (off
+  when neither `SYNC_PLANNER_MODEL` nor `SYNC_PLANNER_API_KEY` is set; setting only one
+  refuses to start), starts the workers, and serves the router. Its `member`, `token`,
+  `project`, `idea`, and `decision` commands are the operator's, each calling a use case
+  of this crate and printing the answer; a rule they need goes here first.
+  `ag-sync model fetch` downloads the local embedding model.
 - Consult `crates/ag-sync/src/lib.rs` for the module list. `body` holds what the use
   cases take and answer, `notice` what a notifier delivers, and `ag-sync-types` the
   values they carry.
