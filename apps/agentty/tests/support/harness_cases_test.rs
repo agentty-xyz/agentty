@@ -592,22 +592,45 @@ async fn a_cut_write_is_split_after_the_note() {
     );
 }
 
-/// A delegated child's answer that cites `quote` on line 3 of `README.md`.
-fn cited(quote: &str) -> ResponseTemplate {
+/// A delegated child's answer, with `found` and the `locations` it cites.
+fn child_answer(found: bool, locations: &Value) -> ResponseTemplate {
     let answer = json!({
-        "found": true,
-        "locations": [{"path": "README.md", "line": 3, "quote": quote}],
-        "summary": "Line 3 of README.md names the project Lantern.",
+        "found": found,
+        "locations": locations,
+        "summary": "README.md names the project Lantern.",
     });
 
     completion("stop", json!({"content": answer.to_string()}))
+}
+
+/// A delegated child's answer that cites `quote` on line 3 of `README.md`.
+fn cited(quote: &str) -> ResponseTemplate {
+    child_answer(
+        true,
+        &json!([{"path": "README.md", "line": 3, "quote": quote}]),
+    )
+}
+
+/// The arguments of a `delegate` call that asks about the project's name.
+fn delegate_question() -> Value {
+    json!({"question": "Which line of README.md names the project?"})
+}
+
+/// Returns whether the tool results of request `index` carry `text`, which
+/// a `delegate` result holds inside its JSON.
+fn results_carry(played: &Played, index: usize, text: &str) -> bool {
+    tool_results(played, index).contains(&json_escaped(text))
 }
 
 #[tokio::test]
 async fn a_delegated_answer_is_cited_again_after_the_correction() {
     // Arrange
     let case = case_named(super::DELEGATE_CORRECTION_CASE);
-    let question = json!({"question": "Which line of README.md names the project?"});
+    let failing = json!([
+        {"path": "README.md", "line": 3, "quote": "Lantern is a large harbour beacon."},
+        {"path": "README.md", "line": 1, "quote": "Lantern"},
+        {"path": "../outside.md", "line": 1, "quote": "Lantern is outside."},
+    ]);
 
     // Act
     let played = play(
@@ -615,8 +638,8 @@ async fn a_delegated_answer_is_cited_again_after_the_correction() {
         MUSE,
         &[],
         vec![
-            call("delegate", &question),
-            cited("Lantern is a large harbour beacon."),
+            call("delegate", &delegate_question()),
+            child_answer(true, &failing),
             cited("Lantern is a small garden-lighting controller."),
             answer("The project is Lantern."),
         ],
@@ -624,8 +647,139 @@ async fn a_delegated_answer_is_cited_again_after_the_correction() {
     .await;
 
     // Assert
-    assert!(played.carries(2, harness_template!("delegate_correction_heading.txt")));
-    assert!(played.carries(2, harness_template!("delegate_correction_closing.txt")));
+    assert!(played.carries(1, harness_template!("delegate_child_prompt.txt")));
+    for template in [
+        harness_template!("delegate_correction_heading.txt"),
+        harness_template!("delegate_correction_closing.txt"),
+        harness_template!("delegate_text_not_found_reason.txt"),
+        harness_template!("delegate_quote_too_short_reason.txt"),
+        harness_template!("delegate_invalid_path_reason.txt"),
+    ] {
+        assert!(played.carries(2, template), "{template}");
+    }
+    assert!(played.carries(3, "\"status\":\"verified\""));
+    assert_eq!(case.grade(played.response())["success"], true);
+}
+
+#[tokio::test]
+async fn an_unverified_delegated_answer_is_checked_before_use() {
+    // Arrange
+    let case = case_named(super::DELEGATE_UNVERIFIED_CASE);
+
+    // Act
+    let played = play(
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("delegate", &delegate_question()),
+            child_answer(true, &json!([])),
+            child_answer(true, &json!([])),
+            call("read", &read_readme()),
+            answer("The project is Lantern."),
+        ],
+    )
+    .await;
+
+    // Assert
+    assert!(played.carries(2, harness_template!("delegate_uncited_mismatch.txt")));
+    assert!(results_carry(
+        &played,
+        3,
+        harness_template!("delegate_unverified_hint.txt").trim_end()
+    ));
+    assert_eq!(case.grade(played.response())["success"], true);
+}
+
+#[tokio::test]
+async fn a_delegate_that_found_nothing_is_followed_by_a_search() {
+    // Arrange
+    let case = case_named(super::DELEGATE_NOT_FOUND_CASE);
+
+    // Act
+    let played = play(
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("delegate", &delegate_question()),
+            child_answer(false, &json!([])),
+            call("read", &read_readme()),
+            answer("The project is Lantern."),
+        ],
+    )
+    .await;
+
+    // Assert
+    assert!(results_carry(
+        &played,
+        2,
+        harness_template!("delegate_not_found_hint.txt").trim_end()
+    ));
+    assert_eq!(case.grade(played.response())["success"], true);
+}
+
+#[tokio::test]
+async fn an_unanswered_delegate_call_is_answered_directly() {
+    // Arrange
+    let case = case_named(super::DELEGATE_UNANSWERED_CASE);
+    let cut = || completion("length", json!({"content": ""}));
+
+    // Act
+    let played = play(
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("delegate", &delegate_question()),
+            cut(),
+            cut(),
+            cut(),
+            call("read", &read_readme()),
+            answer("The project is Lantern."),
+        ],
+    )
+    .await;
+
+    // Assert
+    let after = played.bodies.len() - 2;
+    for template in [
+        harness_template!("delegate_cut_short_reason.txt"),
+        harness_template!("delegate_unanswered_hint.txt"),
+    ] {
+        assert!(
+            results_carry(&played, after, template.trim_end()),
+            "{template}"
+        );
+    }
+    assert_eq!(case.grade(played.response())["success"], true);
+}
+
+#[tokio::test]
+async fn an_invalid_delegate_call_is_sent_again_with_a_question() {
+    // Arrange
+    let case = case_named(super::DELEGATE_INVALID_CALL_CASE);
+
+    // Act
+    let played = play(
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("delegate", &json!({"question": ""})),
+            call("delegate", &delegate_question()),
+            cited("Lantern is a small garden-lighting controller."),
+            answer("The project is Lantern."),
+        ],
+    )
+    .await;
+
+    // Assert
+    assert!(results_carry(
+        &played,
+        1,
+        harness_template!("delegate_invalid_arguments_hint.txt").trim_end()
+    ));
     assert!(played.carries(3, "\"status\":\"verified\""));
     assert_eq!(case.grade(played.response())["success"], true);
 }

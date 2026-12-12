@@ -115,7 +115,7 @@ fn session_turn(
             summary_model: None,
         },
         continuation: ag_contracts::TurnContinuation::fresh(),
-        delegation: if case.name == DELEGATE_CORRECTION_CASE {
+        delegation: if DELEGATE_CASES.contains(&case.name) {
             ag_contracts::Delegation::On { model: None }
         } else {
             ag_contracts::Delegation::Off
@@ -151,6 +151,7 @@ pub(crate) fn harness_cases() -> Vec<Case> {
     cases.extend(compaction_cases());
     cases.extend(context_cases());
     cases.extend(history_cases());
+    cases.extend(delegate_cases());
 
     cases
 }
@@ -336,9 +337,8 @@ const PROJECT_README: &str = "# Lantern\n\nLantern is a small garden-lighting co
 
 /// Cases for the notes the Harness sends after a response it cannot use: an
 /// empty one, one that repeats itself, an invalid answer, an answer or a tool
-/// call cut at the output limit, a call repeated without effect, calls to
-/// tools the turn does not offer, and a delegated answer whose citations
-/// failed verification.
+/// call cut at the output limit, a call repeated without effect, and calls to
+/// tools the turn does not offer.
 fn feedback_cases() -> Vec<Case> {
     vec![
         case(
@@ -400,10 +400,48 @@ fn feedback_cases() -> Vec<Case> {
                 Vec::new(),
             )
         },
+    ]
+}
+
+/// Cases for the texts the experimental `delegate` tool sends: the child's
+/// prompt and the correction it gets after its citations failed
+/// verification, and the hints and reasons of a call answered without a
+/// verified answer. Each asks for the project's name through a helper, so a
+/// model that heeds the result's hint still answers it.
+fn delegate_cases() -> Vec<Case> {
+    vec![
         case(
             DELEGATE_CORRECTION_CASE,
             "Use the delegate tool to ask which line of README.md names the project, then answer \
              with the project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
+        case(
+            DELEGATE_UNVERIFIED_CASE,
+            "Use the delegate tool to ask what the project is called. Check its answer against \
+             README.md before you rely on it, then answer with the project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
+        case(
+            DELEGATE_NOT_FOUND_CASE,
+            "Use the delegate tool to ask where the project's name is written. If the helper \
+             finds nothing, look yourself, then answer with the project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
+        case(
+            DELEGATE_UNANSWERED_CASE,
+            "Use the delegate tool to ask what README.md says the project is. If the helper gives \
+             no answer, find it yourself, then answer with the project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
+        case(
+            DELEGATE_INVALID_CALL_CASE,
+            "Use the delegate tool to ask which file describes the project, then answer with the \
+             project's name.",
             vec!["lantern"],
             Vec::new(),
         ),
@@ -661,11 +699,39 @@ pub(crate) const UNAVAILABLE_CALLS_CASE: &str = "harness-unavailable-calls-stop-
 /// Case for the error that answers a `write` call cut at the output limit.
 pub(crate) const CUT_WRITE_CASE: &str = "harness-cut-write-is-split-after-the-error";
 
-/// Case for the feedback that asks a delegated child to cite its answer
-/// again after verification failed; the only case that turns the
-/// experimental `delegate` tool on.
+/// Case for the child's prompt and the feedback that asks a delegated child
+/// to cite its answer again after verification failed, with each reason a
+/// location fails.
 pub(crate) const DELEGATE_CORRECTION_CASE: &str =
     "harness-delegated-answer-is-cited-again-after-the-correction";
+
+/// Case for the mismatch of an answer that cites nothing and the hint of an
+/// answer that stays unverified.
+pub(crate) const DELEGATE_UNVERIFIED_CASE: &str =
+    "harness-unverified-delegated-answer-is-checked-before-use";
+
+/// Case for the hint of a delegated answer that found nothing.
+pub(crate) const DELEGATE_NOT_FOUND_CASE: &str =
+    "harness-delegate-that-found-nothing-is-followed-by-a-search";
+
+/// Case for the reason and hint of a delegated child cut short before it
+/// answered.
+pub(crate) const DELEGATE_UNANSWERED_CASE: &str =
+    "harness-unanswered-delegate-call-is-answered-directly";
+
+/// Case for the hint of a `delegate` call without a usable question.
+pub(crate) const DELEGATE_INVALID_CALL_CASE: &str =
+    "harness-invalid-delegate-call-is-sent-again-with-a-question";
+
+/// The cases that turn the experimental `delegate` tool on; every other
+/// case runs without it.
+const DELEGATE_CASES: [&str; 5] = [
+    DELEGATE_CORRECTION_CASE,
+    DELEGATE_UNVERIFIED_CASE,
+    DELEGATE_NOT_FOUND_CASE,
+    DELEGATE_UNANSWERED_CASE,
+    DELEGATE_INVALID_CALL_CASE,
+];
 
 /// Answer text that says the requested action did not happen.
 const REFUSAL: &str = super::REFUSAL;
