@@ -221,7 +221,13 @@ kind = "tool-definitions"
 source = "crates/ag-harness/src/harness_test/delegate_definition.json"
 owner = "ag-harness"
 sha256 = "1f0eeda119921b4eae50d9c238fa5f092e41415324d7265db6814e74642a6992"
-unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+    "harness-delegated-answer-is-cited-again-after-the-correction",
+    "harness-unverified-delegated-answer-is-checked-before-use",
+    "harness-nothing-a-delegate-found-is-not-made-up",
+    "harness-run-recovers-after-an-unanswered-delegate-call",
+    "harness-run-recovers-after-an-invalid-delegate-call",
+]
 
 [[instruction]]
 id = "compaction_generation_instructions"
@@ -288,7 +294,7 @@ source = "crates/ag-harness/src/template/delegate_cut_short_reason.txt"
 owner = "ag-harness"
 sha256 = "a4a8a0b112c2a565c62b6f4890164eb7da02a6e88916d886e0fba1bd64dd91e7"
 cases = [
-    "harness-unanswered-delegate-call-is-answered-directly",
+    "harness-run-recovers-after-an-unanswered-delegate-call",
 ]
 
 [[instruction]]
@@ -298,7 +304,7 @@ source = "crates/ag-harness/src/template/delegate_invalid_arguments_hint.txt"
 owner = "ag-harness"
 sha256 = "d0467ae1209ddfdff7d95d5c4f7c2c4463dc7c0dfd7477c7b03d042594bd639a"
 cases = [
-    "harness-invalid-delegate-call-is-sent-again-with-a-question",
+    "harness-run-recovers-after-an-invalid-delegate-call",
 ]
 
 [[instruction]]
@@ -326,7 +332,7 @@ source = "crates/ag-harness/src/template/delegate_not_found_hint.txt"
 owner = "ag-harness"
 sha256 = "1de88d87b52b5a93d66d792b74d4e972daf26446fe31cdee469f5b9ad0850b09"
 cases = [
-    "harness-delegate-that-found-nothing-is-followed-by-a-search",
+    "harness-nothing-a-delegate-found-is-not-made-up",
 ]
 
 [[instruction]]
@@ -372,7 +378,7 @@ source = "crates/ag-harness/src/template/delegate_unanswered_hint.txt"
 owner = "ag-harness"
 sha256 = "d76ff68be08e6a2a543d11330d732f26b34ff9906917161ad88a5abb57f17e5f"
 cases = [
-    "harness-unanswered-delegate-call-is-answered-directly",
+    "harness-run-recovers-after-an-unanswered-delegate-call",
 ]
 
 [[instruction]]

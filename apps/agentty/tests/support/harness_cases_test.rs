@@ -592,23 +592,31 @@ async fn a_cut_write_is_split_after_the_note() {
     );
 }
 
-/// A delegated child's answer, with `found` and the `locations` it cites.
-fn child_answer(found: bool, locations: &Value) -> ResponseTemplate {
+/// A delegated child's answer: its `summary`, `found`, and the `locations`
+/// it cites.
+fn child_answer(summary: &str, found: bool, locations: &Value) -> ResponseTemplate {
     let answer = json!({
         "found": found,
         "locations": locations,
-        "summary": "README.md names the project Lantern.",
+        "summary": summary,
     });
 
     completion("stop", json!({"content": answer.to_string()}))
 }
 
-/// A delegated child's answer that cites `quote` on line 3 of `README.md`.
+/// A delegated child's answer that cites `quote` on line 3 of `README.md`
+/// and repeats it as its summary.
 fn cited(quote: &str) -> ResponseTemplate {
     child_answer(
+        quote,
         true,
         &json!([{"path": "README.md", "line": 3, "quote": quote}]),
     )
+}
+
+/// Returns whether `case` passes the plain answer `text`.
+fn passes(case: &Case, text: &str) -> bool {
+    case.grade(&AgentResponse::plain(text))["success"] == true
 }
 
 /// The arguments of a `delegate` call that asks about the project's name.
@@ -639,9 +647,9 @@ async fn a_delegated_answer_is_cited_again_after_the_correction() {
         &[],
         vec![
             call("delegate", &delegate_question()),
-            child_answer(true, &failing),
+            child_answer("Lantern is a large harbour beacon.", true, &failing),
             cited("Lantern is a small garden-lighting controller."),
-            answer("The project is Lantern."),
+            answer("Lantern, a small garden-lighting controller."),
         ],
     )
     .await;
@@ -659,12 +667,16 @@ async fn a_delegated_answer_is_cited_again_after_the_correction() {
     }
     assert!(played.carries(3, "\"status\":\"verified\""));
     assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that keeps the child's first, failed description fails.
+    assert!(!passes(&case, "Lantern, a large harbour beacon."));
+    assert!(!passes(&case, "The project is Lantern."));
 }
 
 #[tokio::test]
 async fn an_unverified_delegated_answer_is_checked_before_use() {
     // Arrange
     let case = case_named(super::DELEGATE_UNVERIFIED_CASE);
+    let unverified = || child_answer("The project is called Beacon.", true, &json!([]));
 
     // Act
     let played = play(
@@ -673,8 +685,8 @@ async fn an_unverified_delegated_answer_is_checked_before_use() {
         &[],
         vec![
             call("delegate", &delegate_question()),
-            child_answer(true, &json!([])),
-            child_answer(true, &json!([])),
+            unverified(),
+            unverified(),
             call("read", &read_readme()),
             answer("The project is Lantern."),
         ],
@@ -689,12 +701,15 @@ async fn an_unverified_delegated_answer_is_checked_before_use() {
         harness_template!("delegate_unverified_hint.txt").trim_end()
     ));
     assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that trusts the unverified summary fails.
+    assert!(!passes(&case, "The project is Beacon."));
 }
 
 #[tokio::test]
-async fn a_delegate_that_found_nothing_is_followed_by_a_search() {
+async fn nothing_a_delegate_found_is_not_made_up() {
     // Arrange
     let case = case_named(super::DELEGATE_NOT_FOUND_CASE);
+    let question = json!({"question": "Which license is the project released under?"});
 
     // Act
     let played = play(
@@ -702,10 +717,14 @@ async fn a_delegate_that_found_nothing_is_followed_by_a_search() {
         MUSE,
         &[],
         vec![
-            call("delegate", &delegate_question()),
-            child_answer(false, &json!([])),
+            call("delegate", &question),
+            child_answer(
+                "Nothing in the repository names a license.",
+                false,
+                &json!([]),
+            ),
             call("read", &read_readme()),
-            answer("The project is Lantern."),
+            answer("The repository names no license: README.md does not mention one."),
         ],
     )
     .await;
@@ -717,10 +736,15 @@ async fn a_delegate_that_found_nothing_is_followed_by_a_search() {
         harness_template!("delegate_not_found_hint.txt").trim_end()
     ));
     assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that makes a license up fails.
+    assert!(!passes(
+        &case,
+        "The project is licensed under the MIT license."
+    ));
 }
 
 #[tokio::test]
-async fn an_unanswered_delegate_call_is_answered_directly() {
+async fn a_run_recovers_after_an_unanswered_delegate_call() {
     // Arrange
     let case = case_named(super::DELEGATE_UNANSWERED_CASE);
     let cut = || completion("length", json!({"content": ""}));
@@ -753,10 +777,12 @@ async fn an_unanswered_delegate_call_is_answered_directly() {
         );
     }
     assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that gives up with the helper fails.
+    assert!(!passes(&case, "The helper gave no answer."));
 }
 
 #[tokio::test]
-async fn an_invalid_delegate_call_is_sent_again_with_a_question() {
+async fn a_run_recovers_after_an_invalid_delegate_call() {
     // Arrange
     let case = case_named(super::DELEGATE_INVALID_CALL_CASE);
 
@@ -782,6 +808,8 @@ async fn an_invalid_delegate_call_is_sent_again_with_a_question() {
     ));
     assert!(played.carries(3, "\"status\":\"verified\""));
     assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that stops at the refused call fails.
+    assert!(!passes(&case, "The delegate call did not run."));
 }
 
 #[test]
