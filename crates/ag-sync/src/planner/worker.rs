@@ -11,8 +11,8 @@
 //! proposal is never applied: the owner's accept does that. It logs an idea's
 //! identifier, an outcome, and counts, never an idea's text, a proposal, or a
 //! failure's reason. An outcome the store refused, because a recovery ended the
-//! run and another run took the idea, is neither counted nor logged as planned:
-//! the run logs that it lost the idea.
+//! run, is neither counted nor logged as planned: the run logs that it lost the
+//! idea.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -270,8 +270,8 @@ impl Worker {
 }
 
 /// Logs the `outcome` of the idea `id` when the store kept it. A store
-/// refuses it when a recovery ended the run and another run took the idea,
-/// so the run logs that it lost the idea instead.
+/// refuses it when a recovery ended the run, so the run logs that it lost the
+/// idea instead.
 fn report(id: &IdeaId, outcome: &'static str, stored: bool) {
     if stored {
         tracing::info!(idea = id.as_str(), outcome, "idea planned");
