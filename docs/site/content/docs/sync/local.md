@@ -167,7 +167,9 @@ a hosted model, set `SYNC_PLANNER_MODEL` to `<provider>/<model>` and
 a file or a command; the providers are listed under
 [Planner](@/docs/sync/configuration.md#sync-config-planner). The server logs which model
 it plans with. The idea's text and what the planner reads of the project go to the
-model's provider.
+model's provider. To let the planner read your local checkouts too, set
+`SYNC_PLANNER_CHECKOUTS` to `owner/name=directory` pairs, as
+[Planner](@/docs/sync/configuration.md#sync-config-planner) describes.
 
 Have an agent call `submit_idea`, then list and read the idea as the project's owner:
 

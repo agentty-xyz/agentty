@@ -21,6 +21,7 @@ use ag_sync::planner::choice::ModelChoice;
 use ag_sync::planner::model::{Limits, ModelPlanner};
 use ag_sync::planner::worker::{Timing, Worker as PlanningWorker};
 use ag_sync::service::SyncService;
+use ag_sync::snapshot::LocalCheckouts;
 use ag_sync::store::Store;
 use ag_sync::store::memory::MemoryStore;
 use ag_sync::store::postgres::PostgresStore;
@@ -96,6 +97,9 @@ pub(crate) struct PlannerSettings {
     pub(crate) api_key: ApiKey,
     /// The API's base URL, or none for the provider's own.
     pub(crate) base_url: Option<String>,
+    /// The repositories the planner may read, each with the directory of its
+    /// working tree, or none when it reads no repository.
+    pub(crate) checkouts: Vec<(String, PathBuf)>,
     /// The model.
     pub(crate) choice: ModelChoice,
     /// What one run may use.
@@ -249,16 +253,26 @@ fn start_planning(
     let PlannerSettings {
         api_key,
         base_url,
+        checkouts,
         choice,
         limits,
     } = planner;
-    let model = ModelPlanner::new(
+    let mut model = ModelPlanner::new(
         api_key.0,
         base_url.as_deref(),
         &choice,
         Arc::clone(service),
         limits,
     )?;
+    if !checkouts.is_empty() {
+        tracing::info!(count = checkouts.len(), "the planner reads local checkouts");
+        let adapter = checkouts
+            .into_iter()
+            .fold(LocalCheckouts::new(), |adapter, (repository, directory)| {
+                adapter.with_checkout(&repository, directory)
+            });
+        model = model.with_snapshots(Arc::new(adapter));
+    }
     tracing::info!(model = %choice, "planning ideas");
     if !model.has_cost_cap() {
         tracing::warn!("the planner model has no list price: its runs are not capped by cost");
