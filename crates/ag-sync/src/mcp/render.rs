@@ -1315,8 +1315,10 @@ fn tasks(count: u64) -> String {
 
 /// What follows the questions waiting on the asking account: its session
 /// asks its user at the start, while they are present.
-const ASK_NOW: &str = "Ask your user these questions now, all in one message, before you start \
-                       work, then record each answer with record_input, in their words.";
+const ASK_NOW: &str = "Ask your user these questions now, together in this conversation, before \
+                       you start work, through your client's question tool, and carry on once \
+                       they answer; when it has none, ask in your reply and wait for the answer. \
+                       Record each answer with record_input, in their words.";
 
 /// Which side of the owner queue a group lists.
 #[derive(Clone, Copy, Eq, PartialEq)]

@@ -975,7 +975,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "be1327f0f7d52175df227f0bda8216dde3d044db3711a9f13d02412d11d8bc0b"
+sha256 = "fc4ba4c75cfc6ffef719ec2965c1844cc7f651b5f044a840532037c006af3d7c"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1373,7 +1373,7 @@ id = "sync-tool-record_input"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#record_input"
 owner = "ag-sync"
-sha256 = "f0621efd1adb11f127de77336d524c03f90e35e529081547ce666506f180536e"
+sha256 = "48c50dd43c6a4e62e1016234591e96579327f7efa2f227203f8397c9ded3710f"
 cases = [
     "sync-asks-the-user-and-records-the-answer",
     "sync-forecasts-a-question-for-a-person",
@@ -1396,7 +1396,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "840b52f91e4f37dba8cf2d3b2cc1c4e8baeb79eadb60eb9d0f31ab70cb784810"
+sha256 = "2658605473cb4dca4305644d4e5aba51a66ed1b931c877659a4efa01e8dc01e0"
 cases = [
     "sync-names-the-tasks-it-judged-different",
     "sync-claims-the-task-a-duplicate-refusal-names",
