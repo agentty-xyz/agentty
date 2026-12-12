@@ -292,6 +292,71 @@ fn provider_replay_keeps_workflow_notices_but_not_context_sandbox_or_notes_notic
 }
 
 #[test]
+fn test_session_transcript_provider_resume_text_is_absent_before_the_first_turn() {
+    // Arrange
+    let first_turn = SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "fix the parser"),
+        SessionMessage::new(
+            1,
+            SessionMessageKind::WorkflowNotice,
+            "[Auto Address] Agentty applies focused-review suggestions automatically.\n",
+        ),
+    ]);
+    let notices_only = SessionTranscript::new(vec![SessionMessage::new(
+        0,
+        SessionMessageKind::WorkflowNotice,
+        "[Start Error] failed\n",
+    )]);
+
+    // Act
+    let first_turn_text = first_turn.provider_resume_text("fix the parser\n");
+    let notices_only_text = notices_only.provider_resume_text("fix the parser");
+
+    // Assert
+    assert_eq!(first_turn_text, None);
+    assert_eq!(notices_only_text, None);
+}
+
+#[test]
+fn test_session_transcript_provider_resume_text_replays_earlier_turns() {
+    // Arrange
+    let restarted = SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "fix the parser"),
+        SessionMessage::conversation(1, SessionMessageKind::AssistantAnswer, "fixed"),
+        SessionMessage::conversation(2, SessionMessageKind::UserPrompt, "add a test"),
+    ]);
+    let answered = SessionTranscript::new(vec![SessionMessage::conversation(
+        0,
+        SessionMessageKind::AssistantAnswer,
+        "partial answer",
+    )]);
+    let failed_first_turn = SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "fix the parser"),
+        SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] failed\n"),
+    ]);
+
+    // Act
+    let restarted_text = restarted.provider_resume_text("add a test");
+    let answered_text = answered.provider_resume_text("add a test");
+    let failed_first_turn_text = failed_first_turn.provider_resume_text("add a test");
+
+    // Assert
+    assert_eq!(
+        failed_first_turn_text,
+        failed_first_turn.provider_replay_text()
+    );
+    assert!(failed_first_turn_text.is_some());
+    assert_eq!(restarted_text, restarted.provider_replay_text());
+    assert!(
+        restarted_text
+            .as_deref()
+            .is_some_and(|text| text.contains("fix the parser") && text.contains("add a test"))
+    );
+    assert_eq!(answered_text, answered.provider_replay_text());
+    assert!(answered_text.is_some());
+}
+
+#[test]
 fn test_session_transcript_replay_text_is_absent_without_content() {
     // Arrange
     let transcript = SessionTranscript::new(Vec::new());

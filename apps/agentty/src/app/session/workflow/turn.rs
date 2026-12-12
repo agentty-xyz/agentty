@@ -88,28 +88,48 @@ impl RequestTitleInput {
     }
 }
 
+/// What a live transcript source replays for the turn it serves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum LiveReplay {
+    /// Replays nothing when the transcript's only conversation message is
+    /// this pending prompt, in its transcript text, which the turn sends
+    /// anyway; any other content replays in full.
+    ExcludesPendingPrompt(String),
+    /// Replays every earlier message, as for an assist turn whose prompt
+    /// stays out of the transcript.
+    Full,
+}
+
 /// Live transcript source exposed to provider transports for replay.
 #[derive(Debug)]
 struct LiveSessionTranscript {
+    mode: LiveReplay,
     transcript: Arc<Mutex<SessionTranscript>>,
 }
 
 impl LiveTranscript for LiveSessionTranscript {
     fn replay_text(&self) -> Option<String> {
-        self.transcript
-            .lock()
-            .ok()
-            .and_then(|transcript| transcript.provider_replay_text())
+        let transcript = self.transcript.lock().ok()?;
+
+        match &self.mode {
+            LiveReplay::ExcludesPendingPrompt(pending) => transcript.provider_resume_text(pending),
+            LiveReplay::Full => transcript.provider_replay_text(),
+        }
     }
 }
 
-/// Builds a replay source backed by the session's typed transcript handle.
-pub(super) fn live_transcript_source(
-    transcript: &Arc<Mutex<SessionTranscript>>,
-) -> Arc<dyn LiveTranscript> {
-    Arc::new(LiveSessionTranscript {
-        transcript: Arc::clone(transcript),
-    })
+impl LiveReplay {
+    /// Builds a replay source in this mode backed by the session's typed
+    /// transcript handle.
+    pub(super) fn source(
+        self,
+        transcript: &Arc<Mutex<SessionTranscript>>,
+    ) -> Arc<dyn LiveTranscript> {
+        Arc::new(LiveSessionTranscript {
+            mode: self,
+            transcript: Arc::clone(transcript),
+        })
+    }
 }
 
 /// Main-checkout tracked-file status captured before one provider turn.
@@ -430,7 +450,11 @@ struct ResolvedTurnContext {
 impl ResolvedTurnContext {
     /// Reads the existing sources in order without persisting a configuration
     /// snapshot. Loaders that fail retain their existing defaults.
-    async fn load(context: &SessionWorkerContext, replay_transcript: Option<String>) -> Self {
+    async fn load(
+        context: &SessionWorkerContext,
+        replay_transcript: Option<String>,
+        prompt: &TurnPrompt,
+    ) -> Self {
         let session_project_id = load_session_project_id(&context.db, &context.session_id).await;
         let reasoning_level = load_session_reasoning_level(&context.db, &context.session_id).await;
         let response_style = load_session_response_style(&context.db, &context.session_id).await;
@@ -439,7 +463,7 @@ impl ResolvedTurnContext {
             SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id).await;
         let (task_milestone, task_context) =
             platform_sync::load_task_context(&context.db, &context.session_id).await;
-        let continuation = load_turn_continuation(context, replay_transcript).await;
+        let continuation = load_turn_continuation(context, replay_transcript, prompt).await;
         let agent_profile = AgentDefinitionPrompt::cleared(
             continuation.persisted_instruction_conversation_id()
                 == Some(LEGACY_SESSION_AGENT_CLEAR_MARKER),
@@ -482,7 +506,7 @@ async fn prepare_turn_request(
                 continuation,
                 session_project_id,
                 settings,
-            } = ResolvedTurnContext::load(context, replay_transcript).await;
+            } = ResolvedTurnContext::load(context, replay_transcript, prompt).await;
             let model = turn_metadata.session_agent.model().provider_model_str();
             let context_compaction = setting::load_session_context_compaction(
                 &context.db,
@@ -789,10 +813,12 @@ async fn finalize_turn_setup_failure(
     result.map(|_| ())
 }
 
-/// Loads the durable provider context needed to continue one session turn.
+/// Loads the durable provider context needed to continue one session turn
+/// that sends `prompt`.
 async fn load_turn_continuation(
     context: &SessionWorkerContext,
     replay_transcript: Option<String>,
+    prompt: &TurnPrompt,
 ) -> TurnContinuation {
     let provider_conversation_id = context
         .db
@@ -817,7 +843,12 @@ async fn load_turn_continuation(
         .flatten();
 
     TurnContinuation::provider(
-        Some(live_transcript_source(&context.transcript)),
+        // Most session turns write their prompt before they run; a hidden
+        // durable message does not, so only this turn's own prompt is left
+        // out.
+        Some(
+            LiveReplay::ExcludesPendingPrompt(prompt.transcript_text()).source(&context.transcript),
+        ),
         instruction_conversation_id,
         provider_conversation_id,
         replay_transcript,

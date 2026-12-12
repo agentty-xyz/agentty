@@ -1875,7 +1875,11 @@ async fn missing_history_restarts_from_the_live_transcript() {
     result.expect("replayed turn should succeed");
     let bodies = request_bodies(&server).await;
     assert!(bodies[0].contains("Earlier we renamed parse_config"));
+    assert!(bodies[0].contains(RESUME_BLOCK));
 }
+
+/// Opening line of the block that resumes a session from its transcript.
+const RESUME_BLOCK: &str = "Continue from the supplied session context";
 
 #[tokio::test]
 async fn turn_failing_before_it_is_recorded_keeps_the_bootstrap_for_the_next_turn() {
