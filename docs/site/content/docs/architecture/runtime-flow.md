@@ -411,10 +411,11 @@ contracts. Composition selects the adapter; workers own its execution and cleanu
 <a id="architecture-provider-conversation-id-flow"></a> Successful turns persist the
 provider conversation identity and the applied instruction fingerprint. Matching
 continuations can send compact reminders; changed policy or lost context requires a full
-bootstrap or transcript replay. Replay does not require provider-native resume: each
-graph attempt starts a fresh provider conversation with only its node's history. Codex
-and Antigravity keep resident runtimes between turns; runtime cleanup owns their
-subprocesses and descendants.
+bootstrap or transcript replay. A session's first turn replays nothing, because its
+transcript holds only that turn's prompt and notices. Replay does not require
+provider-native resume: each graph attempt starts a fresh provider conversation with
+only its node's history. Codex and Antigravity keep resident runtimes between turns;
+runtime cleanup owns their subprocesses and descendants.
 
 <a id="architecture-session-isolation-guards"></a> Every turn validates its worktree and
 expected branch. Main-checkout status is compared before and after work, warning on new

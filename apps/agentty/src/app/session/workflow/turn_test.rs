@@ -456,6 +456,25 @@ fn live_transcript_source_replays_the_shared_transcript() {
     assert_eq!(replay, expected);
 }
 
+#[test]
+fn live_transcript_source_has_nothing_to_replay_before_the_first_turn() {
+    // Arrange
+    let transcript = Arc::new(Mutex::new(SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "first question"),
+        SessionMessage::new(
+            1,
+            SessionMessageKind::WorkflowNotice,
+            "[Auto Address] Agentty applies focused-review suggestions automatically.\n",
+        ),
+    ])));
+
+    // Act
+    let replay = live_transcript_source(&transcript).replay_text();
+
+    // Assert
+    assert_eq!(replay, None);
+}
+
 #[tokio::test]
 /// Verifies a failed main-checkout status check fails a turn whose backend
 /// succeeded and stores the result's usage and harness report, which no

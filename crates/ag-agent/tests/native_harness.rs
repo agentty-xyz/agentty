@@ -1875,6 +1875,45 @@ async fn missing_history_restarts_from_the_live_transcript() {
     result.expect("replayed turn should succeed");
     let bodies = request_bodies(&server).await;
     assert!(bodies[0].contains("Earlier we renamed parse_config"));
+    assert!(bodies[0].contains(RESUME_BLOCK));
+}
+
+/// Opening line of the block that resumes a session from its transcript.
+const RESUME_BLOCK: &str = "Continue from the supplied session context";
+
+/// Live transcript fixture holding nothing to replay, as before a session's
+/// first turn.
+#[derive(Debug)]
+struct NothingToReplay;
+
+impl LiveTranscript for NothingToReplay {
+    fn replay_text(&self) -> Option<String> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn first_turn_sends_no_resume_block_or_history() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Fix the parser", answer("Fixed"), 1).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let mut request = turn_request(worktree.path(), MUSE_MODEL, "Fix the parser");
+    request.continuation =
+        TurnContinuation::provider(Some(Arc::new(NothingToReplay)), None, None, None);
+
+    // Act
+    let (result, _) = run_turn(&channel, "session-first", request).await;
+
+    // Assert
+    result.expect("first turn should succeed");
+    let bodies = request_bodies(&server).await;
+    assert!(!bodies[0].contains(RESUME_BLOCK));
+    assert!(!bodies[0].contains("Historical transcript"));
+    assert_eq!(bodies[0].matches("Fix the parser").count(), 1);
 }
 
 #[tokio::test]
