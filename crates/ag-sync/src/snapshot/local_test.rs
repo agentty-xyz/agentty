@@ -132,8 +132,9 @@ async fn it_reads_a_commit_from_the_packed_refs() -> TestResult {
 #[tokio::test]
 async fn it_reports_an_unknown_commit_when_the_head_names_none() -> TestResult {
     // Arrange
-    let cases: [&[(&str, &str)]; 8] = [
+    let cases: [&[(&str, &str)]; 9] = [
         &[],
+        &[(".git/HEAD/inner", "text")],
         &[(".git/HEAD", "ref: refs/heads/main\n")],
         &[
             (".git/HEAD", "ref: refs/heads/main\n"),

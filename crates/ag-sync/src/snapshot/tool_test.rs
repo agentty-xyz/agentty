@@ -2,15 +2,15 @@
 //! root, refuses what leaves it, wraps repository text as data, and caps its
 //! answer.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use super::{
-    Contents, Kind, LIST_FILES, MAX_LISTED_ENTRIES, MAX_SEARCH_FILES, READ_FILE, Reader,
-    SEARCH_TEXT, definition, listed, read_text, readable, walk,
+    Contents, Kind, LIST_FILES, MAX_LISTED_ENTRIES, MAX_SEARCH_ENTRIES, MAX_SEARCH_FILES,
+    READ_FILE, Reader, SEARCH_TEXT, definition, listed, read_text, readable, walk,
 };
 use crate::planner::tool::MAX_ANSWER_BYTES;
 use crate::snapshot::Snapshot;
@@ -226,7 +226,7 @@ async fn a_range_of_lines_says_where_to_continue() -> TestResult {
     // Assert
     assert_eq!(middle["data"]["lines"], json!(["two", "three"]));
     assert_eq!(middle["data"]["first_line"], 2);
-    assert_eq!(middle["data"]["next_line"], 4);
+    assert_eq!(middle["data"]["next_line"], Value::Null);
     assert_eq!(tail["data"]["lines"], json!(["four"]));
     assert_eq!(tail["data"]["next_line"], Value::Null);
     assert_eq!(past_the_end["data"]["lines"], json!([]));
@@ -733,6 +733,77 @@ fn a_file_that_cannot_be_read_is_unreadable() -> TestResult {
     let failure = readable(Contents::Unreadable).expect_err("a failure");
     assert!(!failure.rejected);
     assert_eq!(failure.message, "the repository's files could not be read");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_that_ends_at_the_end_line_has_no_next_line() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    fixture.write("notes.txt", "one\ntwo\nthree\nfour\n")?;
+
+    // Act
+    let answer = call(
+        &fixture.reader(),
+        Kind::ReadFile,
+        json!({ "path": "notes.txt", "end_line": 3 }),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(answer["data"]["lines"], json!(["one", "two", "three"]));
+    assert_eq!(answer["data"]["next_line"], Value::Null);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn git_is_neither_listed_nor_searched_in_any_letter_case() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    fixture.write(".GIT/notes.txt", "needle\n")?;
+    fixture.write(".Git/notes.txt", "needle\n")?;
+    let reader = fixture.reader();
+
+    // Act
+    let listing = call(&reader, Kind::ListFiles, json!({ "depth": 2 })).await?;
+    let search = call(
+        &reader,
+        Kind::SearchText,
+        json!({ "pattern": "needle|secret" }),
+    )
+    .await?;
+
+    // Assert
+    assert!(
+        paths(&listing)
+            .iter()
+            .all(|path| !path.to_lowercase().contains(".git"))
+    );
+    assert_eq!(found(&search), Vec::<String>::new());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_search_stops_at_its_entry_budget() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    for number in 0..=MAX_SEARCH_ENTRIES {
+        fs::create_dir_all(fixture.path(&format!("dirs/{number:05}")))?;
+    }
+
+    // Act
+    let answer = call(
+        &fixture.reader(),
+        Kind::SearchText,
+        json!({ "pattern": "needle" }),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(answer["data"]["search_cut_short"], true);
 
     Ok(())
 }

@@ -12,9 +12,11 @@ use async_trait::async_trait;
 
 /// A read-only directory tree of one repository and the commit it holds.
 ///
-/// The tree stays valid and unchanged for as long as the value lives: an
-/// adapter that extracts files somewhere temporary hands over what removes
-/// them with [`Snapshot::keeping`], which is dropped with the snapshot.
+/// The tree stays in place for as long as the value lives: an adapter that
+/// extracts files somewhere temporary hands over what removes them with
+/// [`Snapshot::keeping`], which is dropped with the snapshot. An adapter that
+/// serves a directory that other programs change, such as a working tree,
+/// says so: its files may then differ from `commit` and between two reads.
 pub struct Snapshot {
     commit: String,
     keep: Option<Box<dyn Any + Send + Sync>>,

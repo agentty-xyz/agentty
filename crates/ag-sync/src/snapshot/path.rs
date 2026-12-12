@@ -23,7 +23,9 @@ pub(super) struct Resolved {
 }
 
 /// Returns the path `given` names below `root`, which must be canonical.
-/// `""` and `.` name the root, and one trailing `/` is ignored.
+/// `""` and `.` name the root, and one trailing `/` is ignored. `.git` is
+/// refused in any letter case, because a case-insensitive file system serves
+/// it under each of them.
 ///
 /// # Errors
 ///
@@ -48,7 +50,7 @@ pub(super) fn resolve(root: &Path, given: &str) -> Result<Resolved, ReadFailure>
                 "the path may hold only plain names: no `.`, `..`, empty name, backslash, or NUL",
             ));
         }
-        if *name == GIT_DIRECTORY {
+        if name.eq_ignore_ascii_case(GIT_DIRECTORY) {
             return Err(ReadFailure::rejected(
                 "`.git` is not one of the repository's files",
             ));

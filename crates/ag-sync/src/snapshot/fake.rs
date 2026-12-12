@@ -8,8 +8,8 @@ use async_trait::async_trait;
 
 use super::port::{RepositorySnapshots, Snapshot, Unavailable};
 
-/// An adapter that answers each repository from a script. A repository it was
-/// not given is not served.
+/// An adapter that answers each repository from a script, matched without
+/// regard to case. A repository it was not given is not served.
 #[derive(Default)]
 pub struct FakeSnapshots {
     answers: HashMap<String, Result<(PathBuf, String), Unavailable>>,
@@ -30,8 +30,10 @@ impl FakeSnapshots {
         root: impl Into<PathBuf>,
         commit: impl Into<String>,
     ) -> Self {
-        self.answers
-            .insert(repository.to_owned(), Ok((root.into(), commit.into())));
+        self.answers.insert(
+            repository.to_ascii_lowercase(),
+            Ok((root.into(), commit.into())),
+        );
 
         self
     }
@@ -39,7 +41,8 @@ impl FakeSnapshots {
     /// Answers `reason` for `repository`.
     #[must_use]
     pub fn refusing(mut self, repository: &str, reason: Unavailable) -> Self {
-        self.answers.insert(repository.to_owned(), Err(reason));
+        self.answers
+            .insert(repository.to_ascii_lowercase(), Err(reason));
 
         self
     }
@@ -48,7 +51,7 @@ impl FakeSnapshots {
 #[async_trait]
 impl RepositorySnapshots for FakeSnapshots {
     async fn snapshot(&self, repository: &str) -> Result<Snapshot, Unavailable> {
-        match self.answers.get(repository) {
+        match self.answers.get(&repository.to_ascii_lowercase()) {
             Some(Ok((root, commit))) => Ok(Snapshot::new(root, commit)),
             Some(Err(reason)) => Err(*reason),
             None => Err(Unavailable::NotServed),

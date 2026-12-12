@@ -38,3 +38,19 @@ async fn it_does_not_serve_a_repository_it_was_not_given() {
     // Assert
     assert_eq!(answer.err(), Some(Unavailable::NotServed));
 }
+
+#[tokio::test]
+async fn it_matches_a_repository_without_regard_to_case() {
+    // Arrange
+    let fake = FakeSnapshots::new()
+        .serving("Acme/Widgets", "/tree/widgets", "abc123")
+        .refusing("Acme/Gadgets", Unavailable::Unreadable);
+
+    // Act
+    let served = fake.snapshot("ACME/widgets").await;
+    let refused = fake.snapshot("acme/GADGETS").await;
+
+    // Assert
+    assert!(served.is_ok());
+    assert_eq!(refused.err(), Some(Unavailable::Unreadable));
+}

@@ -4,18 +4,28 @@
 //! file outside the tree it serves; the tools skip `.git`, and this adapter
 //! reads only `HEAD`, a loose ref, and `packed-refs` there, to name the
 //! commit.
+//!
+//! The adapter serves a live directory it trusts: every file below it except
+//! `.git`, ignored and untracked files included, so a host points it only at
+//! checkouts whose files a model may read, and no program untrusted by the
+//! host writes to.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 
 use super::port::{RepositorySnapshots, Snapshot, Unavailable};
 
-/// The commit of a checkout whose commit could not be read: its `HEAD` is
-/// missing, is not a plain ref or commit, or names a ref that holds none.
+/// The commit of a checkout whose commit could not be read: its `.git` is a
+/// file, as in a linked worktree, or its `HEAD` is missing, is not a plain ref
+/// or commit, or names a ref that holds none.
 pub const UNKNOWN_COMMIT: &str = "unknown";
+
+/// Bytes of a file in `.git` that is read at most.
+const MAX_GIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Hex digits of a SHA-1 and of a SHA-256 object name.
 const OBJECT_NAME_LENGTHS: [usize; 2] = [40, 64];
@@ -73,7 +83,7 @@ impl RepositorySnapshots for LocalCheckouts {
 /// [`UNKNOWN_COMMIT`].
 fn head_commit(directory: &Path) -> String {
     let git = directory.join(".git");
-    let head = fs::read_to_string(git.join("HEAD")).ok();
+    let head = read_git_file(&git.join("HEAD"));
     let commit = head.as_deref().map(str::trim).and_then(|head| {
         head.strip_prefix("ref: ")
             .map_or_else(|| Some(head.to_owned()), |name| read_ref(&git, name))
@@ -94,18 +104,30 @@ fn read_ref(git: &Path, name: &str) -> Option<String> {
     if !plain {
         return None;
     }
-    if let Ok(loose) = fs::read_to_string(git.join(name)) {
+    if let Some(loose) = read_git_file(&git.join(name)) {
         return Some(loose.trim().to_owned());
     }
 
-    fs::read_to_string(git.join("packed-refs"))
-        .ok()?
+    read_git_file(&git.join("packed-refs"))?
         .lines()
         .find_map(|line| {
             let (commit, packed) = line.split_once(' ')?;
 
             (packed == name).then(|| commit.to_owned())
         })
+}
+
+/// Returns the first [`MAX_GIT_FILE_BYTES`] of the file at `path` if they are
+/// text.
+fn read_git_file(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_GIT_FILE_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
+
+    Some(text)
 }
 
 /// Returns whether `text` is a full hexadecimal object name.

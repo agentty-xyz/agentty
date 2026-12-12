@@ -186,3 +186,19 @@ fn it_refuses_a_path_whose_canonical_form_leaves_the_root() -> TestResult {
 
     Ok(())
 }
+
+#[test]
+fn it_refuses_the_git_directory_in_any_letter_case() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+
+    for given in [".GIT", ".Git/HEAD", "src/.GiT", ".gIt/config"] {
+        // Act
+        let message = refusal(&fixture, given)?;
+
+        // Assert
+        assert_eq!(message, "`.git` is not one of the repository's files");
+    }
+
+    Ok(())
+}
