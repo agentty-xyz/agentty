@@ -72,6 +72,8 @@ credential for `http://127.0.0.1:8788/mcp`, as
 
 ## Where to Read Next
 
+- [Run Sync on Your Machine](@/docs/sync/local.md): a guide from install to an agent
+  calling the tools.
 - [Projects, Milestones, and Tasks](@/docs/sync/model.md): the record's model and rules.
 - [Human Input and Standing Decisions](@/docs/sync/human-input.md): how a task asks a
   person and how an owner answers in advance.
