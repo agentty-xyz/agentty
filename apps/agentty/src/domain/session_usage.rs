@@ -277,7 +277,8 @@ impl SessionUsage {
     }
 }
 
-/// Returns the display order of `purpose`: session turns first.
+/// Returns the display order of `purpose`: session turns first, and
+/// [`UsagePurpose::Other`], with any purpose this build does not name, last.
 fn purpose_rank(purpose: UsagePurpose) -> u8 {
     match purpose {
         UsagePurpose::Turn => 0,
@@ -285,7 +286,10 @@ fn purpose_rank(purpose: UsagePurpose) -> u8 {
         UsagePurpose::CommitAssist => 2,
         UsagePurpose::Review => 3,
         UsagePurpose::Rebase => 4,
-        UsagePurpose::Other => 5,
+        UsagePurpose::PullRequest => 5,
+        UsagePurpose::GraphDriver => 6,
+        UsagePurpose::GraphChat => 7,
+        _ => 8,
     }
 }
 

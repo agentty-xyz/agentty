@@ -949,8 +949,12 @@ impl SessionTaskService {
             body: String::new(),
             title: generated_title.to_string(),
         });
-        let submission = run_client
-            .submit(ag_contracts::OneShotRequest {
+        let submission = ag_worker::in_scope(
+            ag_worker::RunScope {
+                usage_purpose: Some(UsagePurpose::PullRequest),
+                ..ag_worker::RunScope::default()
+            },
+            run_client.submit(ag_contracts::OneShotRequest {
                 activity_tx: None,
                 attachments: Vec::new(),
                 execution_policy: ag_contracts::ExecutionPolicy::default(),
@@ -964,8 +968,9 @@ impl SessionTaskService {
                 request_kind: ag_contracts::AgentRequestKind::ReviewMetadata,
                 reasoning_level: crate::domain::agent::ReasoningLevel::default(),
                 speed_mode: crate::domain::agent::SpeedMode::Normal,
-            })
-            .await?;
+            }),
+        )
+        .await?;
         let answer_text = submission.response.to_answer_display_text();
         let evaluation = serde_json::from_str::<ag_protocol::ReviewMetadata>(answer_text.trim())
             .map_err(|error| {

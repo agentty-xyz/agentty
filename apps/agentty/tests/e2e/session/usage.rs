@@ -1,6 +1,7 @@
-//! The per-session usage panel, opened with `u` and `/usage`, its marks for
-//! upper bounds and plan-billed API equivalents, and the live usage readout
-//! in a running turn's status line.
+//! The per-session usage panel, opened with `u` and `/usage`, its purpose
+//! rows and the note on older `other` rows, its marks for upper bounds and
+//! plan-billed API equivalents, and the live usage readout in a running
+//! turn's status line.
 
 use std::io::Write as _;
 use std::net::{TcpListener, TcpStream};
@@ -167,6 +168,85 @@ async fn seed_session_with_recorded_usage(env: &BuilderEnv) -> E2eResult {
         };
         usage
             .upsert_session_usage(SEEDED_SESSION_ID, purpose, &TurnUsage::single(model_usage))
+            .await?;
+    }
+
+    Ok(())
+}
+
+/// Quiet note shown under the table when the panel lists an `other` row.
+const OTHER_ROWS_NOTE: &str = "other rows from earlier versions may also hold commit, title,";
+
+#[tokio::test]
+async fn test_usage_panel_lists_pull_request_and_graph_rows_with_the_other_note() -> E2eResult {
+    // Arrange, Act, Assert: recorded usage is seeded, so the rows do not
+    // depend on running a pull request or an execution graph.
+    FeatureTest::new("usage_panel_purposes")
+        .with_git()
+        .with_terminal_size(120, 40)
+        .setup(|env| {
+            Box::pin(async move {
+                seed_session_with_purpose_usage(
+                    env,
+                    &[
+                        UsagePurpose::Turn,
+                        UsagePurpose::PullRequest,
+                        UsagePurpose::GraphDriver,
+                        UsagePurpose::GraphChat,
+                        UsagePurpose::Other,
+                    ],
+                )
+                .await
+            })
+        })
+        .run(
+            |scenario| {
+                scenario
+                    .compose(&common::wait_for_agentty_startup())
+                    .compose(&common::switch_to_tab("Sessions"))
+                    .compose(&common::open_selected_session_view())
+                    .press_key("u")
+                    .wait_for_text(OTHER_ROWS_NOTE, 5000)
+            },
+            |frame, _report| {
+                Box::pin(async move {
+                    let full = Region::full(frame.cols(), frame.rows());
+                    for text in [
+                        "model-a pull request",
+                        "model-a graph chat",
+                        // Padding follows the driver's label, unlike the
+                        // chat row's single space.
+                        "model-a graph  ",
+                        "model-a other",
+                        OTHER_ROWS_NOTE,
+                        SESSION_TOTAL,
+                    ] {
+                        assertion::assert_text_in_region(frame, text, &full);
+                    }
+                })
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Seeds a review-ready session whose store records priced usage of one
+/// model under each of `purposes`.
+async fn seed_session_with_purpose_usage(env: &BuilderEnv, purposes: &[UsagePurpose]) -> E2eResult {
+    seed_review_ready_session(env).await?;
+    let database = common::open_database(env).await?;
+    for purpose in purposes {
+        let model_usage = ModelUsage {
+            cost: Some(CostEstimate::new(CostBasis::ListPrice, 12_000)),
+            input_tokens: 1_200,
+            output_tokens: 300,
+            requests: 1,
+            ..ModelUsage::new("model-a")
+        };
+        database
+            .usage()
+            .upsert_session_usage(SEEDED_SESSION_ID, *purpose, &TurnUsage::single(model_usage))
             .await?;
     }
 

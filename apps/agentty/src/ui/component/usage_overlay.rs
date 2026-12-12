@@ -170,8 +170,9 @@ fn body_lines(content: &UsagePanelContent, content_width: usize) -> Vec<Line<'st
     // explains it.
     lines.push(Line::default());
     for note in &content.notes {
-        // Inexact figures draw attention; the estimate disclaimer stays quiet.
-        let (mark_tone, text_tone) = if note.is_estimate {
+        // Inexact figures draw attention; background notes, such as the
+        // estimate disclaimer, stay quiet.
+        let (mark_tone, text_tone) = if note.is_quiet {
             (palette::text_muted(), palette::text_muted())
         } else {
             (palette::warning(), palette::text())

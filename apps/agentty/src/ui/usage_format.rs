@@ -9,7 +9,8 @@
 //! no request reported as `?`, a cost without a price as `unknown`, and a
 //! detail the backend did not record as `—`. Each state that appears gets
 //! one note naming its cause. API equivalents are never summed into a
-//! charged estimate.
+//! charged estimate. An `other` row gets a quiet note that earlier versions
+//! recorded more kinds of utility work there.
 
 use std::collections::HashMap;
 
@@ -50,6 +51,14 @@ const UNPRICED_TEXT: &str = "unknown";
 /// Money text of a lower-bound charge below half a cent: the true charge is
 /// at least what was counted, and one mark per figure is enough.
 const LOWER_BOUND_SUB_CENT_TEXT: &str = "$0.00";
+
+/// Purpose label of utility work under no named purpose.
+const OTHER_PURPOSE_LABEL: &str = "other";
+
+/// Note under the table when a [`UsagePurpose::Other`] row appears, which
+/// may hold work that earlier versions did not record under its own purpose.
+const OTHER_PURPOSE_NOTE: &str =
+    "rows from earlier versions may also hold commit, title, rebase, pull-request, and graph work.";
 
 /// Label of the bold totals row.
 const SESSION_TOTAL_LABEL: &str = "Session total";
@@ -372,15 +381,15 @@ pub(crate) struct UsageSummary {
     pub(crate) turns: String,
 }
 
-/// One note line explaining a mark shown in the panel.
+/// One note line explaining a mark or label shown in the panel.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct UsageNote {
-    /// Whether the note states that costs are estimates rather than
-    /// explaining an inexact figure.
-    pub(crate) is_estimate: bool,
-    /// Mark the note explains.
+    /// Whether the note is background shown quietly, such as the statement
+    /// that costs are estimates, rather than explaining an inexact figure.
+    pub(crate) is_quiet: bool,
+    /// Mark or label the note explains.
     pub(crate) mark: &'static str,
-    /// Cause of the mark.
+    /// Text that follows the mark.
     pub(crate) text: String,
 }
 
@@ -542,7 +551,8 @@ pub(crate) fn usage_panel_content(usage: &SessionUsage) -> UsagePanelContent {
     }
 }
 
-/// Returns the dimmed label shown after the model for `purpose`.
+/// Returns the dimmed label shown after the model for `purpose`; a purpose
+/// this build does not name reads as [`OTHER_PURPOSE_LABEL`].
 fn purpose_label(purpose: UsagePurpose) -> Option<&'static str> {
     match purpose {
         UsagePurpose::Turn => None,
@@ -550,7 +560,10 @@ fn purpose_label(purpose: UsagePurpose) -> Option<&'static str> {
         UsagePurpose::CommitAssist => Some("commit"),
         UsagePurpose::Review => Some("review"),
         UsagePurpose::Rebase => Some("rebase"),
-        UsagePurpose::Other => Some("other"),
+        UsagePurpose::PullRequest => Some("pull request"),
+        UsagePurpose::GraphDriver => Some("graph"),
+        UsagePurpose::GraphChat => Some("graph chat"),
+        _ => Some(OTHER_PURPOSE_LABEL),
     }
 }
 
@@ -1006,7 +1019,7 @@ fn usage_notes(
     let mut push_note = |mark: &'static str, label: &str, causes: Vec<String>| {
         if !causes.is_empty() {
             notes.push(UsageNote {
-                is_estimate: false,
+                is_quiet: false,
                 mark,
                 text: format!("{label}: {}.", causes.join("; ")),
             });
@@ -1047,9 +1060,21 @@ fn usage_notes(
     });
     if let Some(source) = source {
         notes.push(UsageNote {
-            is_estimate: true,
+            is_quiet: true,
             mark: "$",
             text: format!("Costs are estimated {source}; the provider bill is authoritative."),
+        });
+    }
+    // Earlier versions recorded this work under `other`, and stored rows are
+    // never relabeled.
+    if records
+        .iter()
+        .any(|record| record.purpose == UsagePurpose::Other)
+    {
+        notes.push(UsageNote {
+            is_quiet: true,
+            mark: OTHER_PURPOSE_LABEL,
+            text: OTHER_PURPOSE_NOTE.to_string(),
         });
     }
 

@@ -1430,7 +1430,7 @@ impl AppServices {
                     cancellation: Some(cancellation.clone()),
                     session_id: Some(graph.session_id.to_string()),
                     parent_id: Some(graph.id.clone()),
-                    usage_purpose: Some(ag_contracts::UsagePurpose::Other),
+                    usage_purpose: Some(ag_contracts::UsagePurpose::GraphDriver),
                     ..ag_worker::RunScope::default()
                 },
                 executor.run_ready_pass(

@@ -280,6 +280,9 @@ fn test_sort_records_orders_by_model_then_purpose() {
     // Arrange
     let purposes = [
         UsagePurpose::Other,
+        UsagePurpose::GraphChat,
+        UsagePurpose::GraphDriver,
+        UsagePurpose::PullRequest,
         UsagePurpose::Rebase,
         UsagePurpose::Review,
         UsagePurpose::CommitAssist,
@@ -311,6 +314,9 @@ fn test_sort_records_orders_by_model_then_purpose() {
             UsagePurpose::CommitAssist,
             UsagePurpose::Review,
             UsagePurpose::Rebase,
+            UsagePurpose::PullRequest,
+            UsagePurpose::GraphDriver,
+            UsagePurpose::GraphChat,
             UsagePurpose::Other,
         ]
     );

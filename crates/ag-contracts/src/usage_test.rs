@@ -30,6 +30,9 @@ fn labels_are_stable() {
         UsagePurpose::CommitAssist,
         UsagePurpose::Review,
         UsagePurpose::Rebase,
+        UsagePurpose::PullRequest,
+        UsagePurpose::GraphDriver,
+        UsagePurpose::GraphChat,
         UsagePurpose::Other,
     ]
     .map(UsagePurpose::as_str);
@@ -51,6 +54,9 @@ fn labels_are_stable() {
             "commit_assist",
             "review",
             "rebase",
+            "pull_request",
+            "graph_driver",
+            "graph_chat",
             "other"
         ]
     );
@@ -75,6 +81,9 @@ fn labels_parse_back_to_their_variants() {
         UsagePurpose::CommitAssist,
         UsagePurpose::Review,
         UsagePurpose::Rebase,
+        UsagePurpose::PullRequest,
+        UsagePurpose::GraphDriver,
+        UsagePurpose::GraphChat,
         UsagePurpose::Other,
     ];
     let bases = [
