@@ -2605,12 +2605,14 @@ impl Ledger {
             .map(|idea| (idea, self.runs.get(&idea.id).copied().unwrap_or_default()))
     }
 
-    /// Returns whether the run that took the idea `id` took it at `run_ms`:
-    /// a run that a recovery ended, and another run replaced, does not.
+    /// Returns whether the run that took the idea `id` took it at `run_ms`,
+    /// counted from the idea's submission when the run started before it,
+    /// as [`Store::take_idea`] begins it: a run that a recovery ended, and
+    /// another run replaced, does not.
     fn runs_since(&self, id: &IdeaId, run_ms: u64) -> bool {
-        self.runs
-            .get(id.as_str())
-            .is_some_and(|run| run.since_ms == run_ms)
+        self.idea(id)
+            .zip(self.runs.get(id.as_str()))
+            .is_some_and(|(idea, run)| run.since_ms == run_ms.max(idea.submitted_at_ms))
     }
 
     /// Recovers the `planning` idea `id` at `now_ms`, as

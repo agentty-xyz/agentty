@@ -532,6 +532,36 @@ pub(crate) async fn a_run_a_recovery_ended_cannot_end_the_run_that_replaced_it(
     Ok(())
 }
 
+pub(crate) async fn a_run_that_started_before_its_idea_was_submitted_ends_it(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed_project(store).await?;
+    let access = key()?;
+    submit(store, &access, 1, DAY + 20).await?;
+    submit(store, &access, 2, DAY + 30).await?;
+    let run = DAY + 10;
+    take_all(store, run).await?;
+
+    // Act
+    let proposed = store
+        .propose_idea(&access, &id(1)?, run, &proposal(), DAY + 40)
+        .await?;
+    let failed = store
+        .fail_idea(&access, &id(2)?, run, "Spent", DAY + 41)
+        .await?;
+    let first = store.idea(&access, &id(1)?).await?.state;
+    let second = store.idea(&access, &id(2)?).await?.state;
+
+    // Assert
+    assert!(proposed, "the run that took the idea proposes it");
+    assert!(failed, "the run that took the idea fails it");
+    assert_eq!(first, IdeaState::Proposed);
+    assert_eq!(second, IdeaState::Failed);
+
+    Ok(())
+}
+
 pub(crate) async fn an_idea_a_stopped_run_left_planning_waits_again_and_is_taken_again(
     store: &dyn Store,
 ) -> TestResult {
