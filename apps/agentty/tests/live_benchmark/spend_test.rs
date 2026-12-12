@@ -1,0 +1,248 @@
+//! Deterministic checks of the benchmark's spend limit, with recorded runs
+//! instead of live sessions.
+
+use std::io;
+
+use serde_json::{Value, json};
+
+use crate::spend::{Outcome, PlannedRun, SpendLimit, SpendStop, run_within_limit};
+
+/// Runs one planned run for each of `records` under `limit`, each returning
+/// its record, and returns the outcome with the lines written to the results
+/// file and to the output.
+async fn run_records(
+    limit: SpendLimit,
+    records: Vec<Value>,
+) -> Result<(Outcome, Vec<String>, Vec<String>), io::Error> {
+    let runs = records
+        .into_iter()
+        .map(|record| PlannedRun {
+            case: "code_search",
+            input: record,
+            provider: "muse",
+        })
+        .collect::<Vec<_>>();
+    let mut results = Vec::new();
+    let mut output = Vec::new();
+
+    let outcome = run_within_limit(
+        &runs,
+        limit,
+        &mut results,
+        &mut output,
+        async |record: &Value| Ok::<_, io::Error>(record.clone()),
+    )
+    .await?;
+    let lines = |bytes: Vec<u8>| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+
+    Ok((outcome, lines(results), lines(output)))
+}
+
+/// Returns a passing run's record whose summary priced it at `micro_usd`.
+fn priced(micro_usd: u64) -> Value {
+    json!({
+        "cost": {"api_equivalent_micro_usd": null, "charge_micro_usd": micro_usd},
+        "passed": true,
+    })
+}
+
+/// Returns a limit of `value` dollars.
+fn limit(value: &str) -> Result<SpendLimit, String> {
+    SpendLimit::parse(Some(value))
+}
+
+#[test]
+fn limit_defaults_to_ten_dollars() -> Result<(), String> {
+    // Arrange, Act
+    let default = SpendLimit::parse(None)?;
+
+    // Assert
+    assert_eq!(default, limit("10")?);
+    assert_eq!(default, limit("10.000000")?);
+
+    Ok(())
+}
+
+#[test]
+fn limit_reads_dollar_amounts_and_none() -> Result<(), String> {
+    // Arrange, Act, Assert
+    assert_eq!(limit("2.5")?, limit("2.500000")?);
+    assert_eq!(limit(".5")?, limit("0.50")?);
+    assert_eq!(limit("3.")?, limit("3")?);
+    assert_ne!(limit("0.000001")?, limit("none")?);
+    for invalid in [
+        "",
+        ".",
+        "0",
+        "0.0",
+        "-1",
+        "$10",
+        "ten",
+        "1.2345678",
+        "1,5",
+        " 1",
+        "1e3",
+    ] {
+        let error = limit(invalid).err().ok_or(format!("`{invalid}` parsed"))?;
+        assert!(error.contains("AGENTTY_BENCHMARK_SPEND_LIMIT"), "{error}");
+        assert!(error.contains(&format!("got `{invalid}`")), "{error}");
+    }
+    assert!(limit("18446744073709551615").is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn runs_every_planned_run_under_the_limit() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let records = vec![priced(1_200_000), priced(3_120)];
+
+    // Act
+    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, records).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, None);
+    assert_eq!(outcome.not_run, 0);
+    assert_eq!((outcome.tally.passed(), outcome.tally.total()), (2, 2));
+    assert_eq!(results.len(), 2);
+    assert_eq!(
+        output.last().map(String::as_str),
+        Some(
+            "SUMMARY spent_usd=1.20312 limit_usd=10.00 unknown_cost_runs=0 lower_bound=false \
+             stopped=none not_run=0"
+        )
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stops_between_sessions_once_the_limit_is_reached_and_keeps_the_results()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let records = vec![priced(600_000), priced(400_000), priced(1), priced(1)];
+
+    // Act
+    let (outcome, results, output) = run_records(limit("1")?, records).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, Some(SpendStop::LimitReached));
+    assert_eq!(outcome.not_run, 2);
+    assert_eq!((outcome.tally.passed(), outcome.tally.total()), (2, 2));
+    assert_eq!(
+        results,
+        [priced(600_000).to_string(), priced(400_000).to_string()]
+    );
+    assert_eq!(
+        output
+            .iter()
+            .filter(|line| line.starts_with("RUN "))
+            .count(),
+        2
+    );
+    assert_eq!(
+        output.iter().rev().take(2).rev().collect::<Vec<_>>(),
+        [
+            "SUMMARY provider=muse case=code_search passed=2 total=2",
+            "SUMMARY spent_usd=1.00 limit_usd=1.00 unknown_cost_runs=0 lower_bound=false \
+             stopped=spend_limit not_run=2",
+        ]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stops_after_a_run_without_a_reported_cost() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let unpriced = json!({
+        "cost": {"api_equivalent_micro_usd": null, "charge_micro_usd": null},
+        "passed": false,
+    });
+    let records = vec![priced(1_000), unpriced, priced(1_000)];
+
+    // Act
+    let (outcome, results, output) = run_records(SpendLimit::parse(None)?, records).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, Some(SpendStop::UnknownCost));
+    assert_eq!(outcome.not_run, 1);
+    assert_eq!((outcome.tally.passed(), outcome.tally.total()), (1, 2));
+    assert_eq!(results.len(), 2);
+    assert!(output.iter().any(|line| line
+        == "WARN provider=muse case=code_search reported no cost; it counts as unknown, not \
+            zero, and the spend limit starts no further run"));
+    assert_eq!(
+        output.last().map(String::as_str),
+        Some(
+            "SUMMARY spent_usd=0.001 limit_usd=10.00 unknown_cost_runs=1 lower_bound=false \
+             stopped=unknown_cost not_run=1"
+        )
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_unknown_costs_without_stopping_when_the_limit_is_none()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: a run that wrote no summary records no cost at all.
+    let records = vec![json!({"passed": false}), priced(20_000_000)];
+
+    // Act
+    let (outcome, results, output) = run_records(limit("none")?, records).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, None);
+    assert_eq!(results.len(), 2);
+    assert!(output.iter().any(|line| line
+        == "WARN provider=muse case=code_search reported no cost; it counts as unknown, not \
+            zero, and spent_usd leaves it out"));
+    assert_eq!(
+        output.last().map(String::as_str),
+        Some(
+            "SUMMARY spent_usd=20.00 limit_usd=none unknown_cost_runs=1 lower_bound=false \
+             stopped=none not_run=0"
+        )
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_subscription_prices_and_lower_bounds() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let subscription = json!({
+        "cost": {"api_equivalent_micro_usd": 2_000_000, "charge_micro_usd": null},
+        "passed": true,
+    });
+    let incomplete = json!({
+        "cost": {
+            "api_equivalent_micro_usd": null,
+            "charge_micro_usd": 500_000,
+            "incomplete": true,
+        },
+        "passed": true,
+    });
+
+    // Act
+    let (outcome, _, output) =
+        run_records(limit("2.5")?, vec![subscription, incomplete, priced(1)]).await?;
+
+    // Assert
+    assert_eq!(outcome.stop, Some(SpendStop::LimitReached));
+    assert_eq!(
+        output.last().map(String::as_str),
+        Some(
+            "SUMMARY spent_usd=2.50 limit_usd=2.50 unknown_cost_runs=0 lower_bound=true \
+             stopped=spend_limit not_run=1"
+        )
+    );
+
+    Ok(())
+}

@@ -119,6 +119,24 @@ Leave both unset to run every case on every configured harness provider. Other s
   open a kept session with `AGENTTY_ROOT=<scratch>/root agentty`.
 - `AGENTTY_BENCHMARK_RESULTS` (default `target/agentty-live-benchmark/results.jsonl`)
   names the results file.
+- `AGENTTY_BENCHMARK_SPEND_LIMIT` (default `10`) is the most one invocation spends, in
+  US dollars, such as `2.50`; `none` runs without a limit. See
+  [Spend limit](#spend-limit).
+
+### Spend limit
+
+Before it starts each run, the benchmark adds up the `cost` of the finished runs: the
+`charge_micro_usd` of metered work plus the `api_equivalent_micro_usd` of work an agent
+CLI's subscription paid for. Once that reaches the limit, it starts no further run, so
+the last run may take the total past it. `agentty run` reports cost only in its summary
+at the end, so a running session is never stopped for its cost.
+
+A run whose summary holds neither figure, or that wrote no summary, has an unknown cost,
+never zero. It prints `WARN` and, while a limit is set, the benchmark starts no further
+run either: an unknown cost could be any amount, and stopping costs only a rerun, while
+going on could spend past the limit unseen. A provider that never reports prices, such
+as a local server, therefore stops the benchmark after its first run unless the limit is
+`none`. A total that holds a run whose usage went partly unreported is a lower bound.
 
 ## Results
 
@@ -140,6 +158,10 @@ on an agent CLI, and `truncated_tool_call_responses` is `0`. A run that wrote no
 summary, such as one whose model is unavailable, records only the selection and fails.
 
 After the last run, the process prints one `SUMMARY` line for each provider and case
-with its `passed` and `total` runs across the repetitions, then one `SUMMARY` line with
-the overall `passed`, `total`, and `results` file. It exits with an error when any run
-failed.
+with its `passed` and `total` runs across the repetitions, one `SUMMARY` line with the
+spend, and one with the overall `passed`, `total`, and `results` file. The spend line
+holds `spent_usd`, `limit_usd`, `unknown_cost_runs`, `lower_bound`, `stopped`
+(`spend_limit` or `unknown_cost` when the limit stopped the benchmark early, else
+`none`), and `not_run`, the selected runs it did not start. The results file keeps every
+finished run's record. It exits with an error when any run failed or the spend limit
+stopped it.

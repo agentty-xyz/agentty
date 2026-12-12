@@ -9,6 +9,7 @@ mod answer;
 mod case;
 mod clone;
 mod provider;
+mod spend;
 mod summary;
 
 use std::env;
@@ -24,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::case::{CASES, Case, RunOutcome};
 use crate::clone::{BASE_BRANCH, DynError, UNPROTECTED_REVISION_VARIABLE, clone_repository, git};
 use crate::provider::Provider;
-use crate::summary::Tally;
+use crate::spend::{PlannedRun, SPEND_LIMIT_VARIABLE, SpendLimit, run_within_limit};
 
 /// Settings that pick the agent and model of work besides the session's own
 /// turns, such as the focused review, titles, and commit messages; each run
@@ -50,36 +51,44 @@ async fn main() -> Result<(), DynError> {
         .create(true)
         .append(true)
         .open(&config.results)?;
-    let mut tally = Tally::default();
-
+    let mut runs = Vec::new();
     for repetition in 1..=config.repetitions {
         for &provider in &config.providers {
-            for case in &config.cases {
-                writeln!(
-                    stdout,
-                    "RUN provider={} case={}",
-                    provider.as_str(),
-                    case.name
-                )?;
-                stdout.flush()?;
-                let record = run_case(&config, provider, case, repetition).await?;
-                tally.record(provider.as_str(), case.name, record["passed"] == true);
-                writeln!(results, "{record}")?;
-                writeln!(stdout, "RESULT {record}")?;
-                stdout.flush()?;
+            for &case in &config.cases {
+                runs.push(PlannedRun {
+                    case: case.name,
+                    input: (provider, case, repetition),
+                    provider: provider.as_str(),
+                });
             }
         }
     }
-    for line in tally.lines() {
-        writeln!(stdout, "{line}")?;
-    }
-    let passed = tally.passed();
-    let total = tally.total();
+
+    let outcome = run_within_limit(
+        &runs,
+        config.spend_limit,
+        &mut results,
+        &mut stdout,
+        async |&(provider, case, repetition): &(Provider, &Case, usize)| {
+            run_case(&config, provider, case, repetition).await
+        },
+    )
+    .await?;
+    let passed = outcome.tally.passed();
+    let total = outcome.tally.total();
     writeln!(
         stdout,
         "SUMMARY passed={passed} total={total} results={}",
         config.results.display()
     )?;
+    if let Some(stop) = outcome.stop {
+        return Err(format!(
+            "benchmark stopped ({stop}) with {} planned runs not started; {passed} of {total} \
+             runs passed",
+            outcome.not_run
+        )
+        .into());
+    }
     if passed != total {
         return Err(format!("benchmark failed: {passed} of {total} runs passed").into());
     }
@@ -109,6 +118,8 @@ struct Config {
     revision: String,
     /// Repository the scratch clones come from.
     source: PathBuf,
+    /// Most the invocation may spend before it starts no further run.
+    spend_limit: SpendLimit,
 }
 
 impl Config {
@@ -170,6 +181,7 @@ impl Config {
         if cases.is_empty() {
             return Err("AGENTTY_BENCHMARK_CASE names no case".into());
         }
+        let spend_limit = SpendLimit::parse(env::var(SPEND_LIMIT_VARIABLE).ok().as_deref())?;
         let revision = env::var("AGENTTY_BENCHMARK_REVISION").unwrap_or_else(|_| "HEAD".into());
         let revision = git(
             &source,
@@ -192,6 +204,7 @@ impl Config {
             output,
             revision,
             source,
+            spend_limit,
         })
     }
 }

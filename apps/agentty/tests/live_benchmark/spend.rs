@@ -1,0 +1,263 @@
+//! Spend limit of one benchmark invocation: the runs go in order until the
+//! cost of the finished ones reaches the limit, or until one reports no cost
+//! while a limit is set, and the rest are not started.
+//!
+//! A run's cost is read from its record once it finished: `agentty run`
+//! reports it only in its JSON summary, so a running session is never
+//! stopped for its cost.
+
+use std::fmt;
+use std::io::{self, Write};
+
+use serde_json::Value;
+
+use crate::summary::Tally;
+
+/// Variable that sets the spend limit in US dollars, or `none` to run
+/// without one.
+pub(crate) const SPEND_LIMIT_VARIABLE: &str = "AGENTTY_BENCHMARK_SPEND_LIMIT";
+
+/// Spend limit when [`SPEND_LIMIT_VARIABLE`] is unset: $10.
+const DEFAULT_LIMIT_MICRO_USD: u64 = 10 * MICRO_USD_PER_USD;
+/// Millionths of a US dollar in one dollar.
+const MICRO_USD_PER_USD: u64 = 1_000_000;
+/// Decimal places of a micro-USD amount written in dollars.
+const MICRO_USD_DIGITS: usize = 6;
+
+/// Most a benchmark invocation may spend, in millionths of a US dollar, or
+/// no limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SpendLimit {
+    micro_usd: Option<u64>,
+}
+
+impl SpendLimit {
+    /// Reads the limit from the value of [`SPEND_LIMIT_VARIABLE`]: $10 when
+    /// unset, no limit for `none`, or a dollar amount above zero with at
+    /// most six decimal places, such as `10` or `2.50`.
+    ///
+    /// # Errors
+    /// Returns the reason when `value` is neither `none` nor such an amount.
+    pub(crate) fn parse(value: Option<&str>) -> Result<Self, String> {
+        let Some(value) = value else {
+            return Ok(Self {
+                micro_usd: Some(DEFAULT_LIMIT_MICRO_USD),
+            });
+        };
+        if value == "none" {
+            return Ok(Self { micro_usd: None });
+        }
+
+        Self::micro_usd(value)
+            .filter(|micro_usd| *micro_usd > 0)
+            .map(|micro_usd| Self {
+                micro_usd: Some(micro_usd),
+            })
+            .ok_or_else(|| {
+                format!(
+                    "{SPEND_LIMIT_VARIABLE} must be a dollar amount above 0 with at most six \
+                     decimal places, such as `10` or `2.50`, or `none`; got `{value}`"
+                )
+            })
+    }
+
+    /// Reads a dollar amount such as `2.50` in millionths of a dollar.
+    fn micro_usd(value: &str) -> Option<u64> {
+        let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+        let is_digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+        if (whole.is_empty() && fraction.is_empty())
+            || !is_digits(whole)
+            || !is_digits(fraction)
+            || fraction.len() > MICRO_USD_DIGITS
+        {
+            return None;
+        }
+        let whole = if whole.is_empty() {
+            0
+        } else {
+            whole.parse::<u64>().ok()?
+        };
+        let fraction = format!("{fraction:0<MICRO_USD_DIGITS$}")
+            .parse::<u64>()
+            .ok()?;
+
+        whole.checked_mul(MICRO_USD_PER_USD)?.checked_add(fraction)
+    }
+}
+
+/// One run the benchmark plans: the provider and case it is tallied under,
+/// and the input that starts it.
+pub(crate) struct PlannedRun<T> {
+    pub(crate) case: &'static str,
+    pub(crate) input: T,
+    pub(crate) provider: &'static str,
+}
+
+/// What a benchmark invocation ran, and why it stopped early when it did.
+pub(crate) struct Outcome {
+    /// Planned runs that were not started because the run stopped.
+    pub(crate) not_run: usize,
+    /// Why the invocation stopped before its last planned run.
+    pub(crate) stop: Option<SpendStop>,
+    /// Pass counts of the runs that finished.
+    pub(crate) tally: Tally,
+}
+
+/// Why a benchmark invocation started no further run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SpendStop {
+    /// The finished runs cost the limit or more.
+    LimitReached,
+    /// A finished run reported no cost while a limit is set.
+    UnknownCost,
+}
+
+impl fmt::Display for SpendStop {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::LimitReached => "spend_limit",
+            Self::UnknownCost => "unknown_cost",
+        })
+    }
+}
+
+/// Runs `runs` in order with `run`, appending each record to `results` and
+/// printing it to `output`, until the spend of the finished runs stops the
+/// invocation under `limit`. Then prints one `SUMMARY` line for each
+/// provider and case and one with the spend, the limit, and why the
+/// invocation stopped early, if it did.
+///
+/// A run whose record holds neither a charge nor an API-equivalent price
+/// has an unknown cost, never zero: it is counted, warned about, and, while
+/// a limit is set, starts no further run.
+///
+/// # Errors
+/// Returns the error of a run or of writing a record or a line.
+pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
+    runs: &[PlannedRun<T>],
+    limit: SpendLimit,
+    results: &mut impl Write,
+    output: &mut impl Write,
+    mut run: impl AsyncFnMut(&T) -> Result<Value, E>,
+) -> Result<Outcome, E> {
+    let mut spend = Spend {
+        limit,
+        lower_bound: false,
+        spent_micro_usd: 0,
+        unknown_runs: 0,
+    };
+    let mut tally = Tally::default();
+    let mut stop = None;
+    let mut not_run = 0;
+
+    for (index, planned) in runs.iter().enumerate() {
+        stop = spend.stop();
+        if stop.is_some() {
+            not_run = runs.len() - index;
+
+            break;
+        }
+        writeln!(
+            output,
+            "RUN provider={} case={}",
+            planned.provider, planned.case
+        )?;
+        output.flush()?;
+        let record = run(&planned.input).await?;
+        tally.record(planned.provider, planned.case, record["passed"] == true);
+        writeln!(results, "{record}")?;
+        writeln!(output, "RESULT {record}")?;
+        if !spend.record(&record) {
+            let effect = if limit.micro_usd.is_some() {
+                "the spend limit starts no further run"
+            } else {
+                "spent_usd leaves it out"
+            };
+            writeln!(
+                output,
+                "WARN provider={} case={} reported no cost; it counts as unknown, not zero, and \
+                 {effect}",
+                planned.provider, planned.case
+            )?;
+        }
+        output.flush()?;
+    }
+    for line in tally.lines() {
+        writeln!(output, "{line}")?;
+    }
+    writeln!(output, "{}", spend.line(stop, not_run))?;
+
+    Ok(Outcome {
+        not_run,
+        stop,
+        tally,
+    })
+}
+
+/// Cost of the finished runs of one invocation under its limit.
+struct Spend {
+    limit: SpendLimit,
+    /// Whether `spent_micro_usd` is a lower bound because a run reported
+    /// only part of its usage.
+    lower_bound: bool,
+    spent_micro_usd: u64,
+    /// Finished runs that reported no cost.
+    unknown_runs: usize,
+}
+
+impl Spend {
+    /// Returns why no further run may start, if one may not.
+    fn stop(&self) -> Option<SpendStop> {
+        let limit = self.limit.micro_usd?;
+        if self.unknown_runs > 0 {
+            return Some(SpendStop::UnknownCost);
+        }
+
+        (self.spent_micro_usd >= limit).then_some(SpendStop::LimitReached)
+    }
+
+    /// Adds the cost in a finished run's `record`: its metered charge plus
+    /// the API price of work a subscription paid for. Returns `false` when
+    /// the record holds neither, so its cost is unknown.
+    fn record(&mut self, record: &Value) -> bool {
+        let cost = &record["cost"];
+        let prices = [
+            cost["charge_micro_usd"].as_u64(),
+            cost["api_equivalent_micro_usd"].as_u64(),
+        ];
+        if prices.iter().all(Option::is_none) {
+            self.unknown_runs += 1;
+
+            return false;
+        }
+        let run_micro_usd = prices.into_iter().flatten().fold(0, u64::saturating_add);
+        self.spent_micro_usd = self.spent_micro_usd.saturating_add(run_micro_usd);
+        self.lower_bound |= cost["incomplete"] == true;
+
+        true
+    }
+
+    /// Returns the `SUMMARY` line of the spend, the limit, and why the
+    /// invocation stopped early with how many runs it did not start.
+    fn line(&self, stop: Option<SpendStop>, not_run: usize) -> String {
+        let limit = self.limit.micro_usd.map_or_else(|| "none".to_string(), usd);
+        let stopped = stop.map_or_else(|| "none".to_string(), |stop| stop.to_string());
+
+        format!(
+            "SUMMARY spent_usd={} limit_usd={limit} unknown_cost_runs={} lower_bound={} \
+             stopped={stopped} not_run={not_run}",
+            usd(self.spent_micro_usd),
+            self.unknown_runs,
+            self.lower_bound,
+        )
+    }
+}
+
+/// Writes `micro_usd` in dollars with two to six decimal places, such as
+/// `1.20` or `0.00312`.
+fn usd(micro_usd: u64) -> String {
+    let fraction = format!("{:0MICRO_USD_DIGITS$}", micro_usd % MICRO_USD_PER_USD);
+    let fraction = fraction.trim_end_matches('0');
+
+    format!("{}.{fraction:0<2}", micro_usd / MICRO_USD_PER_USD)
+}
