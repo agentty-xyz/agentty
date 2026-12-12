@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 
 use ag_contracts::{AgentRequestKind, normalize_instruction_conversation_id};
 use ag_protocol::{
-    ProtocolRequestProfile, ProtocolSchemaInstructionMode, prepend_protocol_instructions,
-    prepend_protocol_refresh_reminder,
+    ProtocolRequestProfile, ProtocolSchemaInstructionMode, prepend_harness_protocol_instructions,
+    prepend_protocol_instructions, prepend_protocol_refresh_reminder,
 };
 
 /// Fingerprints every bootstrap template and task schema once per process.
@@ -41,6 +41,7 @@ fn instruction_fingerprint(templates: &[&str]) -> u64 {
         ] {
             prepend_protocol_instructions("", profile, mode, Path::new("WORKSPACE"))
                 .hash(&mut hasher);
+            prepend_harness_protocol_instructions("", profile, mode).hash(&mut hasher);
         }
         prepend_protocol_refresh_reminder("", profile, Path::new("WORKSPACE")).hash(&mut hasher);
     }

@@ -8,6 +8,7 @@ use ag_protocol::{
     GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
     ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt, TurnPromptAttachment,
     TurnPromptContentPart, escaped_json, escaped_json_string, is_hidden_character,
+    prepend_harness_protocol_instructions as protocol_prepend_harness_instructions,
     prepend_protocol_instructions as protocol_prepend_instructions,
     prepend_protocol_refresh_reminder as protocol_prepend_refresh_reminder,
     prepend_response_contract as protocol_prepend_response_contract, split_turn_prompt_content,
@@ -131,11 +132,45 @@ pub(crate) struct PromptPreparationRequest<'a> {
     /// Schema guidance mode selected from the provider's structured-output
     /// capability.
     pub schema_instruction_mode: ProtocolSchemaInstructionMode,
+    /// Workspace policy a full bootstrap carries, fixed by the backend so
+    /// every turn of a session gets the same one.
+    pub workspace_policy: WorkspacePolicy,
     /// Workspace folder rendered into the isolation contract as the root
     /// for project edits, with an exception for tool-managed support state.
     /// `None` for a request that does not use its workspace, such as text
     /// generation: its prompt carries the response contract alone.
     pub workspace_root: Option<&'a Path>,
+}
+
+impl PromptPreparationRequest<'_> {
+    /// Prepends the full instruction contract, with the workspace policy
+    /// this request selects, to `prompt`.
+    fn prepend_bootstrap(&self, prompt: &str, workspace_root: &Path) -> String {
+        match self.workspace_policy {
+            WorkspacePolicy::Full => protocol_prepend_instructions(
+                prompt,
+                self.protocol_profile,
+                self.schema_instruction_mode,
+                workspace_root,
+            ),
+            WorkspacePolicy::Harness => protocol_prepend_harness_instructions(
+                prompt,
+                self.protocol_profile,
+                self.schema_instruction_mode,
+            ),
+        }
+    }
+}
+
+/// Workspace policy carried by a full instruction bootstrap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkspacePolicy {
+    /// The full policy naming the workspace root, for CLI and app-server
+    /// backends, which enforce none of it themselves.
+    Full,
+    /// The shorter policy of the native Harness, whose tool descriptions
+    /// and sandbox state or enforce the rest.
+    Harness,
 }
 
 /// Controls which directories CLI prompt transports expose as filesystem access
@@ -181,12 +216,7 @@ pub(crate) fn prepare_prompt_text(
         InstructionDeliveryMode::BootstrapFull => {
             let prompt = prepend_agent_profile_prompt(request.prompt, agent_profile_prompt)?;
 
-            Ok(protocol_prepend_instructions(
-                &prompt,
-                request.protocol_profile,
-                request.schema_instruction_mode,
-                workspace_root,
-            ))
+            Ok(request.prepend_bootstrap(&prompt, workspace_root))
         }
         InstructionDeliveryMode::DeltaOnly => {
             let prompt =
@@ -202,12 +232,7 @@ pub(crate) fn prepare_prompt_text(
             let prompt = build_resume_prompt(request.prompt, request.replay_transcript)?;
             let prompt = prepend_agent_profile_prompt(&prompt, agent_profile_prompt)?;
 
-            Ok(protocol_prepend_instructions(
-                &prompt,
-                request.protocol_profile,
-                request.schema_instruction_mode,
-                workspace_root,
-            ))
+            Ok(request.prepend_bootstrap(&prompt, workspace_root))
         }
     }
 }
@@ -265,6 +290,7 @@ pub(crate) fn build_cli_prompt_text(
         protocol_profile: request.request_kind.protocol_profile(),
         replay_transcript: request.replay_transcript,
         schema_instruction_mode,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: request
             .request_kind
             .uses_workspace()

@@ -58,6 +58,29 @@ pub fn prepend_protocol_instructions(
     )
 }
 
+/// Prepends structured response protocol instructions to a prompt for the
+/// native Harness.
+///
+/// Renders the envelope of [`prepend_protocol_instructions`] with a shorter
+/// workspace policy: the Harness tool descriptions and sandbox already
+/// state or enforce read-only Git metadata and the workspace boundary, so
+/// the policy restates each rule in one line, for runs without a sandbox
+/// or a system prompt, and names no workspace root. The text depends
+/// on no turn input, so every turn of a session receives the same policy.
+#[must_use]
+pub fn prepend_harness_protocol_instructions(
+    prompt: &str,
+    profile: ProtocolRequestProfile,
+    schema_instruction_mode: ProtocolSchemaInstructionMode,
+) -> String {
+    let workspace_policy = render_template(
+        "harness_workspace_policy_prompt.md",
+        &HarnessWorkspacePolicyPromptTemplate,
+    );
+
+    render_protocol_instructions(prompt, profile, schema_instruction_mode, &workspace_policy)
+}
+
 /// Prepends only the structured response protocol to a prompt, without
 /// workspace policy.
 ///
@@ -125,6 +148,11 @@ pub fn workspace_instructions(workspace_root: &Path) -> String {
 struct WorkspacePolicyPromptTemplate<'a> {
     workspace_root: &'a str,
 }
+
+/// Askama view model for the native Harness workspace policy.
+#[derive(Template)]
+#[template(path = "harness_workspace_policy_prompt.md", escape = "none")]
+struct HarnessWorkspacePolicyPromptTemplate;
 
 /// Prepends a compact refresh reminder for providers that already received
 /// the full instruction contract in the active context.

@@ -23,8 +23,8 @@ use super::sandbox::UTILITY_SANDBOX;
 use super::turn_error::NativeTurnError;
 use super::usage::UsageMeter;
 use crate::agent::{
-    InstructionDeliveryMode, PromptPreparationRequest, execution_policy, parse_turn_response,
-    prepare_prompt_text,
+    InstructionDeliveryMode, PromptPreparationRequest, WorkspacePolicy, execution_policy,
+    parse_turn_response, prepare_prompt_text,
 };
 
 /// Failure of a utility run whose answer stayed cut off at the model's
@@ -66,6 +66,7 @@ impl NativePrompt<'_> {
             protocol_profile: self.protocol_profile,
             replay_transcript: self.replay_transcript,
             schema_instruction_mode: ProtocolSchemaInstructionMode::TransportSchema,
+            workspace_policy: WorkspacePolicy::Harness,
             workspace_root: self.workspace_root,
         })
         .map_err(failure("Failed to render the harness prompt"))

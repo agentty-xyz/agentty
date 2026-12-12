@@ -3,6 +3,7 @@
 use ag_contracts::AgentDefinitionPromptUpdate;
 use ag_protocol::{
     ProtocolRequestProfile, ProtocolSchemaInstructionMode,
+    prepend_harness_protocol_instructions as protocol_prepend_harness_instructions,
     prepend_protocol_instructions as protocol_prepend_instructions,
     prepend_protocol_refresh_reminder as protocol_prepend_refresh_reminder,
 };
@@ -10,7 +11,7 @@ use ag_protocol::{
 use super::support::{normalize_prompt, test_workspace_root};
 use crate::agent::instruction::InstructionDeliveryMode;
 use crate::agent::prompt::{
-    PromptPreparationRequest, cleared_agent_instructions, prepare_prompt_text,
+    PromptPreparationRequest, WorkspacePolicy, cleared_agent_instructions, prepare_prompt_text,
 };
 
 #[test]
@@ -39,6 +40,7 @@ fn repair_bootstrap_applies_schema_once_for_each_provider_and_profile() {
                 protocol_profile: profile,
                 replay_transcript: None,
                 schema_instruction_mode: schema_mode,
+                workspace_policy: WorkspacePolicy::Full,
                 workspace_root: Some(test_workspace_root()),
             })
             .expect("prepared repair");
@@ -197,6 +199,7 @@ fn test_prepare_prompt_text_applies_replay_and_protocol_instructions() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("previous transcript"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: Some(test_workspace_root()),
     };
 
@@ -223,6 +226,7 @@ fn prompt_without_a_workspace_carries_only_the_response_contract() {
         protocol_profile: ProtocolRequestProfile::UtilityPrompt,
         replay_transcript: Some("previous transcript"),
         schema_instruction_mode,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: None,
     };
 
@@ -281,6 +285,7 @@ fn test_prepare_prompt_text_bootstraps_agent_profile_before_user_prompt() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: None,
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: Some(test_workspace_root()),
     };
 
@@ -312,6 +317,7 @@ fn test_prepare_prompt_text_replays_with_current_agent_profile() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("assistant: prior work"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: Some(test_workspace_root()),
     };
 
@@ -372,6 +378,7 @@ fn test_prepare_prompt_text_uses_delta_only_refresh_mode() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: Some("previous transcript"),
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: Some(test_workspace_root()),
     };
 
@@ -396,6 +403,7 @@ fn test_prepare_prompt_text_delta_mode_sends_agent_profile_update_and_clear() {
         protocol_profile: ProtocolRequestProfile::SessionTurn,
         replay_transcript: None,
         schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+        workspace_policy: WorkspacePolicy::Full,
         workspace_root: Some(test_workspace_root()),
     };
     let cleared = PromptPreparationRequest {
@@ -448,6 +456,7 @@ fn clearing_legacy_instructions_survives_bootstrap_and_replay() {
             protocol_profile: ProtocolRequestProfile::SessionTurn,
             replay_transcript: Some("Earlier ordinary user messages"),
             schema_instruction_mode: ProtocolSchemaInstructionMode::PromptSchema,
+            workspace_policy: WorkspacePolicy::Full,
             workspace_root: Some(test_workspace_root()),
         };
 
@@ -465,4 +474,50 @@ fn clearing_legacy_instructions_survives_bootstrap_and_replay() {
             mode == InstructionDeliveryMode::BootstrapWithReplay
         );
     }
+}
+
+#[test]
+/// The Harness policy replaces the full one in every bootstrap, the same on
+/// each turn, while a continued conversation keeps the shared refresh.
+fn harness_policy_replaces_the_full_policy_in_every_bootstrap() {
+    // Arrange
+    let request = |instruction_delivery_mode, workspace_policy| PromptPreparationRequest {
+        instruction_delivery_mode,
+        agent_profile_prompt: None,
+        agent_profile_update: &AgentDefinitionPromptUpdate::Unchanged,
+        prompt: "Continue edits",
+        protocol_profile: ProtocolRequestProfile::SessionTurn,
+        replay_transcript: None,
+        schema_instruction_mode: ProtocolSchemaInstructionMode::TransportSchema,
+        workspace_policy,
+        workspace_root: Some(test_workspace_root()),
+    };
+    let prepare = |mode, policy| prepare_prompt_text(request(mode, policy)).expect("prompt");
+
+    for mode in [
+        InstructionDeliveryMode::BootstrapFull,
+        InstructionDeliveryMode::BootstrapWithReplay,
+    ] {
+        // Act
+        let full = prepare(mode, WorkspacePolicy::Full);
+        let harness = prepare(mode, WorkspacePolicy::Harness);
+
+        // Assert
+        assert_eq!(
+            harness,
+            protocol_prepend_harness_instructions(
+                "Continue edits",
+                ProtocolRequestProfile::SessionTurn,
+                ProtocolSchemaInstructionMode::TransportSchema,
+            )
+        );
+        assert_eq!(harness, prepare(mode, WorkspacePolicy::Harness));
+        assert!(harness.starts_with("Workspace policy:"), "{harness}");
+        assert!(full.starts_with("File path output requirements:"), "{full}");
+        assert!(harness.len() < full.len());
+    }
+    assert_eq!(
+        prepare(InstructionDeliveryMode::DeltaOnly, WorkspacePolicy::Harness),
+        prepare(InstructionDeliveryMode::DeltaOnly, WorkspacePolicy::Full)
+    );
 }

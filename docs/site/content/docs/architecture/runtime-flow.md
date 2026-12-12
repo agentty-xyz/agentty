@@ -455,7 +455,12 @@ Policy is delivered separately from user input and evidence. Workspace paths, hi
 malformed output, and diagnostics are encoded as data, so quoted instructions cannot
 override policy. Adapters prefer native schema enforcement and fail closed when output
 cannot be validated; bounded repair attempts keep the request's schema and permissions.
-Provider transport and parsing differences stay inside `ag-agent`.
+Provider transport and parsing differences stay inside `ag-agent`. The native Harness
+bootstrap carries a shorter workspace policy than the CLI and app-server backends: its
+tool descriptions and sandbox already state or enforce read-only Git metadata and the
+workspace boundary, so the policy restates the offered-tools, worktree, and Git rules in
+one line each for runs without a sandbox or a system prompt, keeps the path, check, and
+instruction-boundary rules, and names no workspace root.
 
 ## Clarification Question Loop
 
