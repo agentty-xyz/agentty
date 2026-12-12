@@ -1,7 +1,7 @@
 +++
 title = "Architecture"
 description = "Design and architecture references for Agentty internals."
-weight = 5
+weight = 6
 sort_by = "weight"
 +++
 

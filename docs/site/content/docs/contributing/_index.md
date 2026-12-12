@@ -1,7 +1,7 @@
 +++
 title = "Contributing"
 description = "Contribution and docs-maintenance guides for Agentty."
-weight = 6
+weight = 7
 sort_by = "weight"
 +++
 

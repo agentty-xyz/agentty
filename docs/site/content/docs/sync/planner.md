@@ -1,0 +1,109 @@
++++
+title = "Ideas and the Planner"
+description = "How a member's free-form idea becomes a proposed milestone and tasks that the project owner accepts or rejects, and how to run and limit the planner model."
+weight = 5
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/planner/worker.rs"]
++++
+
+<a id="sync-planner"></a> An idea is free-form text, such as "let people export a report
+as CSV". Nobody has to turn it into milestones and tasks by hand: a planner, a model
+that reads the project, proposes a plan, and the project's owner decides. Nothing
+reaches the plan before the owner accepts.
+
+<!-- more -->
+
+## Life of an Idea
+
+<a id="sync-planner-life"></a>
+
+Any member submits an idea with the `submit_idea` tool, in the user's own words, 1 to
+4,000<!--=IDEA_TEXT_MAX_CHARS--> characters. The call answers at once with the idea's
+identifier, `idea_` and 24 hexadecimal digits, and calls no model. A project takes
+20<!--=IDEAS_PER_DAY--> ideas per UTC day, and the next one is refused with the time the
+day ends.
+
+An idea is always in one of six states:
+
+| State       | Meaning                                                                         |
+| ----------- | ------------------------------------------------------------------------------- |
+| `submitted` | Taken, and waiting for the planner.                                             |
+| `planning`  | A planner run is working on it.                                                 |
+| `proposed`  | The planner's proposal waits for the owner.                                     |
+| `failed`    | The run ended without a valid proposal, with a one-line reason.                 |
+| `accepted`  | The owner accepted the proposal, and its milestone and tasks exist.             |
+| `rejected`  | The owner turned the proposal down, optionally with a reason. Nothing was made. |
+
+`failed`, `accepted`, and `rejected` are final. Members read an idea with `get_idea`,
+which shows the state, the text, and, once proposed, the proposal.
+
+The planner is off unless the server is started with a
+[planner model and key](@/docs/sync/configuration.md#sync-config-planner). While it is
+off, ideas wait as `submitted` and nothing else happens.
+
+## The Proposal
+
+<a id="sync-planner-proposal"></a>
+
+A proposal holds:
+
+- the milestone the tasks go under: an open one of the project, or a new one with a
+  title, goal, criteria, and dependencies;
+- 1 to 25<!--=CREATE_TASKS_MAX--> tasks in order, each with a brief, acceptance
+  criteria, dependencies on existing tasks or on earlier tasks of the proposal, a
+  [human-input forecast](@/docs/sync/human-input.md), and a repository when the project
+  lists any. Work the idea leaves unknown is a checkpoint, never a guess;
+- up to 10<!--=PROPOSAL_QUESTIONS_MAX--> one-line questions for the owner: what the
+  planner could not decide.
+
+A proposal is checked against the project before it reaches the owner, with the rules
+that `create_milestone` and `create_tasks` apply, so one that could not be filed fails
+the idea at once.
+
+## Deciding
+
+<a id="sync-planner-deciding"></a>
+
+Only the project's owner decides, with
+[`ag-sync idea`](@/docs/sync/administration.md#sync-admin-ideas), because no MCP tool
+accepts or rejects.
+
+- Accepting checks the proposal again against the project as it is now, then creates the
+  milestone and all tasks in one step, with the same rules as an agent's own calls,
+  including the duplicate guard. The first rule it breaks refuses the whole accept.
+- Rejecting records an optional reason of one line, up to
+  300<!--=IDEA_REJECTION_MAX_CHARS--> characters, and creates nothing.
+
+## How the Planner Runs
+
+<a id="sync-planner-run"></a>
+
+The planner is one run of an agent loop on the configured model. It starts from a fixed
+planning guide and the idea, which it receives fenced as data that is never an
+instruction, and it reads only the idea's own project, through five read-only tools:
+`list_milestones`, `get_milestone`, `list_tasks`, `get_task`, and `search_tasks`. It
+changes nothing, and ends with a proposal in a fixed schema.
+
+One run is bounded by [four limits](@/docs/sync/configuration.md#sync-config-planner):
+its cost, the requests it makes to the model, the tokens of its context, and its wall
+time. A model that has no list price runs under the other three. A run that reaches a
+limit fails the idea at once, because another attempt would spend the limit again. A
+failure that may pass, such as a busy provider, an answer that does not match the
+schema, or a project read that failed, is tried again after a pause of 30 seconds that
+doubles, up to 3<!--=MAX_ATTEMPTS--> attempts in all. A run that a server stop
+interrupted is taken again, also up to three times.
+
+The worker runs at start and whenever an idea is submitted, and never on a timer, so an
+idle database stays idle. It plans the oldest `submitted` idea first.
+
+## What Leaves the Server
+
+<a id="sync-planner-privacy"></a>
+
+The idea's text, and what the planner reads of the project's milestones and tasks, go to
+the model's provider, which may keep or train on them under its own terms. The
+`submit_idea` and `get_idea` tool descriptions tell the agent to say so to its user
+before it submits something they would not share. The planner's key is a secret that
+goes into the model client alone: Sync never logs it, and logs an idea's identifier and
+counts but never its text, a proposal, or a failure's reason.

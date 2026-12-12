@@ -1,0 +1,96 @@
++++
+title = "Human Input and Standing Decisions"
+description = "How a Sync task forecasts the person's input it needs, how a session records the answer, and how a project owner answers a topic in advance."
+weight = 2
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-sync-types/src/limit.rs"]
++++
+
+<a id="sync-human-input"></a> Some work cannot go on until a person decides, grants
+access, or approves. Sync makes that visible before a session starts: a task forecasts
+the input it needs, a session asks the person it works for and records the answer, and
+the owner can answer a whole class of questions once as a standing decision.
+
+<!-- more -->
+
+## Forecasts
+
+<a id="sync-human-input-forecast"></a>
+
+Every task and bug names a `human_input` forecast when it is filed. A checkpoint may
+leave it out. `{ "level": "none" }` says that no person's input is needed.
+
+| Field   | Values                                                                        |
+| ------- | ----------------------------------------------------------------------------- |
+| `level` | `none`, `likely`, `certain`, or `required`                                    |
+| `kind`  | `decision`, `access`, `manual_action`, or `approval`                          |
+| `when`  | `before_start`, `mid_work`, or `at_landing`                                   |
+| `what`  | One line of plain text, 1 to 200<!--=HUMAN_INPUT_WHAT_MAX_CHARS--> characters |
+| `topic` | Optional: one of the [topics](#sync-human-input-decisions) below              |
+
+Every level but `none` needs `kind`, `when`, and `what`, and `none` takes none of the
+four. A `required` forecast is due `before_start` or `at_landing`, never `mid_work`:
+forecast mid-work input as `certain`, or file it as a task of its own.
+
+A `required` forecast gates the task until an answer is recorded:
+
+- Due `before_start`, it refuses a claim, and `project_context` lists the task as
+  blocked on a person.
+- Due `at_landing`, it lets a session claim the task and refuses to finish it.
+
+A forecast of any other level never refuses anything: it tells the next session what to
+expect. `edit_task` corrects a forecast on an open task, but a session cannot change or
+clear a `required` forecast, so raising a forecast to `required` is one-way for it.
+
+## Recording an Answer
+
+<a id="sync-human-input-record"></a>
+
+A session asks its own user the question in the conversation, then calls `record_input`
+with the user's words, 1 to 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of
+Markdown. It never answers for the user, and a new answer replaces the one before. Any
+answer lifts the gate of a `required` forecast, whatever the forecast became afterwards.
+
+By default a session asks only the user who created the task. `project_context` splits
+the open questions into "Waiting on you", the tasks the caller's account created, and
+"Waiting on others", which it leaves to their creators unless its user says otherwise.
+`claim_task` and `get_task` show the recorded answer, and a session follows it.
+
+The server has no web pages, so `record_input` is the one way to answer. It is refused
+for a closed task and for a task whose forecast is `none` or unset.
+
+## Standing Decisions
+
+<a id="sync-human-input-decisions"></a>
+
+A standing decision is the owner's answer to every question of one topic in one project.
+A forecast names its topic with `topic`:
+
+| Topic              | The question is about                              | Standing decision |
+| ------------------ | -------------------------------------------------- | ----------------- |
+| `merge`            | A reviewed, green pull request lands               | Can be set        |
+| `takeover`         | A stale task is taken from its holder              | Can be set        |
+| `dependency_bump`  | A pin moves or a dependency updates                | Can be set        |
+| `data_deletion`    | Stored data is deleted                             | Never             |
+| `spending`         | Money is spent                                     | Never             |
+| `release`          | A release, or a deploy outside the normal pipeline | Never             |
+| `public_api_break` | A public interface changes incompatibly            | Never             |
+
+A person always answers the last four, so no decision may be set for them, and
+`project_context` says so.
+
+A decision holds Markdown text of up to 2,000<!--=STANDING_DECISION_TEXT_MAX_CHARS-->
+characters. It answers every open task whose forecast is above `none`, names the
+decision's topic, and has no answer yet, both those that exist when the decision is set
+and those filed afterwards. The recorded answer is the decision's text, given by the
+owner who set it, and the task's history says it came from the standing decision.
+
+- A person's answer, or another decision's, is never replaced.
+- Changing a decision re-records the new text on the tasks it answered.
+- Revoking a decision withdraws its answers, so a person is asked again.
+
+Only the project's owner sets or revokes a decision, with
+[`ag-sync decision`](@/docs/sync/administration.md#sync-admin-decisions).
+`project_context` lists the decisions, so a session names the topic of a forecast and
+leaves the question to the decision.

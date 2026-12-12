@@ -39,6 +39,11 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 
 - Use `getting-started/overview.md` only for concepts and first-run flow.
 - Update `agents/backends.md` for visible backend or model behavior.
+- Update the `sync/` pages for Sync's model, MCP tools and prompts, stores, search,
+  planner, tokens, or settings: `configuration.md` for each `ag-sync` flag and variable,
+  `administration.md` for operator commands, and `mcp.md` for tools. Write them from the
+  `ag-sync`, `ag-sync-types`, and `ag-sync-server` sources, and keep only what a
+  self-hosted operator or agent uses.
 - Update `usage/workflow.md` and `usage/keybindings.md` for UI flow and controls.
 - Update `architecture/module-map.md` for ownership, `architecture/runtime-flow.md` for
   orchestration or visibility, and `architecture/testability-boundaries.md` for external
