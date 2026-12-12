@@ -861,7 +861,6 @@ async fn lost_leader_ownership_disarms_group_cleanup() {
 }
 
 const INHERITED_POLICY: ag_contracts::ExecutionPolicy = ag_contracts::ExecutionPolicy {
-    cost_cap: None,
     max_concurrent_subagents: None,
     mcp: ag_contracts::McpPolicy::Inherit,
     tools: ag_contracts::ToolPolicy::Inherit,

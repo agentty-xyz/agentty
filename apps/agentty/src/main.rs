@@ -8,12 +8,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use ag_contracts::{CostCap, ReasoningLevel};
+use ag_contracts::ReasoningLevel;
 use ag_git::{GitClient, RealGitClient};
 use ag_telemetry::otlp::{
     ExportFailure, ExportFailureNotice, ExportRoutes, OtlpError, OtlpExport, Service,
 };
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
+use ag_worker::HarnessCostCap;
 use agentty::analytics::Analytics;
 use agentty::app::{App, AppError, platform_instance_name};
 use agentty::domain::agent::AgentKind;
@@ -110,7 +111,7 @@ impl Cli {
 
     /// Returns the cost cap of a headless run, which its Harness workers
     /// draw from, or `None` without one.
-    fn harness_cost_cap(&self) -> Option<CostCap> {
+    fn harness_cost_cap(&self) -> Option<HarnessCostCap> {
         match &self.command {
             Some(Command::Run(args)) => args.max_cost_usd.clone(),
             Some(Command::Auth(_) | Command::Itself(_)) | None => None,
@@ -250,7 +251,7 @@ struct RunArgs {
     /// Stops the run once its harness model requests would cost more than
     /// this many US dollars, such as `0.50`; needs `--agent harness`.
     #[arg(long, value_name = "USD", value_parser = headless::parse_max_cost_usd)]
-    max_cost_usd: Option<CostCap>,
+    max_cost_usd: Option<HarnessCostCap>,
     /// Id of a model the agent offers, such as `muse-spark-1.3`.
     #[arg(long, value_name = "ID")]
     model: String,

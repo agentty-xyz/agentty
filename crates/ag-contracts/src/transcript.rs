@@ -35,7 +35,8 @@ pub struct TranscriptTurn {
     /// them.
     pub attempts: Option<u32>,
     /// Why a failed or interrupted turn stopped, when the harness recorded
-    /// a reason.
+    /// a reason; a run limit or cost cap names what it reached after a
+    /// colon, such as `budget_exhausted:cost`.
     pub failure: Option<String>,
     /// When the turn settled.
     pub finished_at: SystemTime,

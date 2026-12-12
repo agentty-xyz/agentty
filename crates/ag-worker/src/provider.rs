@@ -60,6 +60,18 @@ impl RuntimeConfig {
         self
     }
 
+    /// Makes every in-process [`AgentKind::Harness`] session turn and
+    /// utility run of subsequently constructed workers draw its model
+    /// requests from `cost_cap`, whose clones share one account: the host
+    /// keeps a clone to read what they spent. Call it after
+    /// [`Self::with_native_harness`], without which it has no effect.
+    #[must_use]
+    pub fn with_harness_cost_cap(mut self, cost_cap: crate::HarnessCostCap) -> Self {
+        self.factory = self.factory.with_harness_cost_cap(cost_cap);
+
+        self
+    }
+
     /// Replaces one harness's execution policy for subsequently constructed
     /// session and utility workers. Existing workers retain their snapshot.
     #[must_use]
@@ -125,7 +137,6 @@ impl Default for RuntimeConfig {
                 (
                     AgentKind::Claude.to_string(),
                     ExecutionPolicy {
-                        cost_cap: None,
                         max_concurrent_subagents: subagents,
                         mcp: McpPolicy::Inherit,
                         tools: ToolPolicy::AutoApprove(

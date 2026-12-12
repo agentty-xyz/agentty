@@ -76,19 +76,26 @@ next message is sent.
 ### Cost Cap
 
 `--max-cost-usd` takes a US dollar amount above `0` with at most six decimal places,
-such as `5` or `0.25`. Every model request of the run's harness work draws from it:
-turns, focused reviews, titles, and commit messages. Before each request, the harness
-adds the request's estimated cost to what the run's requests cost so far, and sends it
-only while the sum stays within the cap. A request that would pass the cap is not sent:
-a turn stops with the `budget_exhausted` failure, and other work, such as a review,
-fails. The run then sends no later follow-up, writes a `[Cost Cap]` line with the cap
-and the spend, and exits with `6`, unless a turn failed for another reason first.
+such as `5`, `0.25`, `.5`, or `5.`. Every model request of the run's harness work draws
+from one shared budget: turns, focused reviews, titles, and commit messages, also when
+they run at the same time. Before each request is sent, it reserves its estimated cost;
+once it is answered, the reservation is replaced by what it cost. A request is sent only
+while what is spent, what other requests reserved, and its own estimate stay within the
+cap, and waits while only open reservations keep it out. A request whose estimate passes
+the cap beside what is spent is not sent: its turn stops with the
+`budget_exhausted:cost` failure, and other work, such as a review, fails.
 
-The cap bounds what the requests were estimated to cost, so the last request may cost
-more than its estimate and take the total past the cap. A model without prices is
-estimated at nothing: only an amount its endpoint reports it charged counts, so its
-requests are sent until that amount passes the cap. Utility work that runs on an agent
-CLI, such as a focused review the project sends to Claude Code, is not capped.
+When a turn stops that way, the run sends no later follow-up, writes a `[Cost Cap]` line
+with the cap, the spend, and what the refused request was estimated at, and exits with
+`6`. Work outside the turn that the cap refuses, such as its review, leaves the turn's
+own outcome.
+
+An estimate reserves the model's whole output limit, so a cap below one request's
+estimate refuses the first request, and the `[Cost Cap]` line names that estimate. Spend
+passes the cap only by what requests cost beyond their estimates. A model without prices
+reserves nothing: only an amount its endpoint reports it charged counts, so its requests
+are sent until that amount passes the cap. Utility work that runs on an agent CLI, such
+as a focused review the project sends to Claude Code, is not capped.
 
 The cap needs the native harness. An agent CLI reports what a turn cost only once the
 turn ended, so `--max-cost-usd` with `--agent claude`, `codex`, or `antigravity` is
@@ -114,7 +121,8 @@ unfinished work as failed the next time it starts.
 
 `--json-out` writes the session's id, `agent`, and model, the `outcome` (`review`,
 `failed`, `incomplete`, `question`, or `cost_cap`), the latest `answer`, open
-`questions`, the `failure` kind of the last turn, each turn's status, the
+`questions`, the `failure` kind of the last turn, with the limit a `budget_exhausted`
+failure reached after a colon, such as `budget_exhausted:cost`, each turn's status, the
 `focused_review`, token and cost totals, wall time, and the diff stat against the base
 branch. The `cost` holds the run's `--max-cost-usd` cap as `cap_micro_usd`, or `null`
 without one. `tokens` holds `input`, `output`, and, when the backend reports them,

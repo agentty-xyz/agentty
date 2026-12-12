@@ -15,8 +15,7 @@ use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 use ag_contracts::{
-    CostCap, ReasoningLevel, SandboxEscapeRequest, SandboxEscapeScope, TranscriptTurn,
-    TranscriptTurnStatus,
+    ReasoningLevel, SandboxEscapeRequest, SandboxEscapeScope, TranscriptTurn, TranscriptTurnStatus,
 };
 use ag_protocol::QuestionItem;
 use ag_session::{
@@ -24,6 +23,7 @@ use ag_session::{
     SessionFocusedReview, SessionId, SessionMessage, SessionMessageKind, SessionService,
     SessionSettingsChange, SessionStatus,
 };
+use ag_worker::HarnessCostCap;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -43,13 +43,16 @@ const STALL_CONFIRMATION: Duration = ag_worker::HEARTBEAT_INTERVAL.saturating_mu
 
 /// Harness failure kinds that stop a turn before it could finish rather
 /// than because it went wrong: a run limit, the context window, a repetition
-/// guard, or a cancellation.
+/// guard, or a cancellation. A failure names its kind before any `:`.
 const INCOMPLETE_FAILURES: [&str; 4] = [
     "budget_exhausted",
     "cancelled",
     "context_overflow",
     "repetition",
 ];
+
+/// Failure of a harness turn whose request the cost cap refused.
+const COST_CAP_FAILURE: &str = "budget_exhausted:cost";
 
 /// Start of the notice a CLI backend's turn leaves when it was stopped
 /// before it finished rather than because it went wrong.
@@ -73,7 +76,7 @@ pub struct HeadlessRequest {
     pub answer_questions: QuestionPolicy,
     /// Cap on the cost of the run's harness model requests, the same one
     /// the app's Harness workers draw from; `None` leaves the run uncapped.
-    pub cost_cap: Option<CostCap>,
+    pub cost_cap: Option<HarnessCostCap>,
     /// Reasoning level of the session's turns; `None` keeps the project's.
     pub effort: Option<ReasoningLevel>,
     /// Messages sent one after another once the previous turn reached
@@ -131,21 +134,10 @@ impl HeadlessOutcome {
         }
     }
 
-    /// Returns [`Self::CostCap`] in place of this outcome when `cost_cap`
-    /// refused a model request and the send did not fail for another
-    /// reason; a refused request leaves its turn cut off, or the turn's
-    /// follow-up work, such as its review, without a model.
-    fn capped_by(self, cost_cap: Option<&CostCap>) -> Self {
-        match self {
-            Self::Review | Self::Incomplete if cost_cap.is_some_and(CostCap::refused) => {
-                Self::CostCap
-            }
-            outcome => outcome,
-        }
-    }
-
     /// Returns the outcome of the turns a send started, from the last one,
-    /// or [`Self::Failed`] when the send started none.
+    /// or [`Self::Failed`] when the send started none. A turn the cost cap
+    /// stopped ends at [`Self::CostCap`]; a request the cap refused outside
+    /// the turn, such as its review's, leaves the turn's own outcome.
     fn of_turns(turns: &[TranscriptTurn]) -> Self {
         let Some(turn) = turns.last() else {
             return Self::Failed;
@@ -154,7 +146,10 @@ impl HeadlessOutcome {
         match (turn.status, turn.failure.as_deref()) {
             (TranscriptTurnStatus::Completed, _) => Self::Review,
             (TranscriptTurnStatus::Interrupted, _) => Self::Incomplete,
-            (TranscriptTurnStatus::Failed, Some(kind)) if INCOMPLETE_FAILURES.contains(&kind) => {
+            (TranscriptTurnStatus::Failed, Some(COST_CAP_FAILURE)) => Self::CostCap,
+            (TranscriptTurnStatus::Failed, Some(failure))
+                if INCOMPLETE_FAILURES.contains(&failure_kind(failure)) =>
+            {
                 Self::Incomplete
             }
             (TranscriptTurnStatus::Failed, _) => Self::Failed,
@@ -585,35 +580,37 @@ pub async fn run(
     report
 }
 
-/// Reads a `--max-cost-usd` value: a US dollar amount above zero, written
-/// as digits with at most six decimal places after a point, such as `5` or
-/// `0.25`.
+/// Reads a `--max-cost-usd` value into the cap the run's harness model
+/// requests draw from: a US dollar amount above zero, written as digits
+/// with at most six decimal places after a point, such as `5`, `0.25`,
+/// `.5`, or `5.`.
 ///
 /// # Errors
 /// Returns why `value` is no such amount.
-pub fn parse_max_cost_usd(value: &str) -> Result<CostCap, String> {
+pub fn parse_max_cost_usd(value: &str) -> Result<HarnessCostCap, String> {
     let invalid = || {
         format!(
             "expected a US dollar amount above 0 with at most {USD_DECIMAL_PLACES} decimal \
              places, such as `5` or `0.25`; got `{value}`"
         )
     };
-    let is_digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, "0"));
-    if !is_digits(whole) || !is_digits(fraction) || fraction.len() > USD_DECIMAL_PLACES {
+    let is_digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if whole.len() + fraction.len() == 0
+        || !is_digits(whole)
+        || !is_digits(fraction)
+        || fraction.len() > USD_DECIMAL_PLACES
+    {
         return Err(invalid());
     }
-    let fraction = format!("{fraction:0<USD_DECIMAL_PLACES$}");
-    let micro_usd = whole
-        .parse::<u64>()
-        .ok()
-        .and_then(|whole| whole.checked_mul(MICRO_USD_PER_USD))
-        .zip(fraction.parse::<u64>().ok())
-        .and_then(|(whole, fraction)| whole.checked_add(fraction));
+    // The fraction padded to six digits counts micro-USD after the whole
+    // dollars, so the digits together are the amount in micro-USD.
+    let micro_usd = format!("{whole}{fraction:0<USD_DECIMAL_PLACES$}").parse::<u64>();
 
     micro_usd
+        .ok()
         .and_then(NonZeroU64::new)
-        .map(CostCap::new)
+        .map(HarnessCostCap::new)
         .ok_or_else(invalid)
 }
 
@@ -825,7 +822,7 @@ struct HeadlessRun {
     /// Backend the session runs on.
     agent: AgentKind,
     /// Cap the session's harness model requests draw from, if any.
-    cost_cap: Option<CostCap>,
+    cost_cap: Option<HarnessCostCap>,
     /// Transcript position of the last message written to the output.
     printed_position: i64,
     /// Progress line last written to the output.
@@ -859,7 +856,7 @@ impl HeadlessRun {
                 let (settled, stall) = self.settle(app, output).await?;
                 let sent = self.send_outcome(app, &session, &settled).await?;
                 let (outcome, failure) = Stall::outcome(stall.as_ref(), sent, output);
-                let outcome = self.capped(outcome, output);
+                self.write_cost_cap(outcome, output);
                 session = settled;
                 if outcome != HeadlessOutcome::Review {
                     return Ok((outcome, failure, session));
@@ -889,22 +886,24 @@ impl HeadlessRun {
         Ok((HeadlessOutcome::Review, None, session))
     }
 
-    /// Returns how a send ended once the run's cost cap is taken into
-    /// account, writing to `output` what the cap stopped at when it ended
-    /// the run.
-    fn capped(&self, outcome: HeadlessOutcome, output: &mut dyn Write) -> HeadlessOutcome {
-        let capped = outcome.capped_by(self.cost_cap.as_ref());
-        if let (HeadlessOutcome::CostCap, Some(cap)) = (capped, &self.cost_cap) {
+    /// Writes to `output` what the run's cost cap stopped at when it ended
+    /// the send with `outcome`: the cap, what the harness model requests
+    /// cost, and what the refused request was estimated at.
+    fn write_cost_cap(&self, outcome: HeadlessOutcome, output: &mut dyn Write) {
+        if let (HeadlessOutcome::CostCap, Some(cap)) = (outcome, &self.cost_cap) {
+            let refused = cap
+                .refused_estimate_micro_usd()
+                .map_or_else(String::new, |estimate| {
+                    format!(" The next request was estimated at ${}.", usd(estimate))
+                });
             let _ = writeln!(
                 output,
                 "[Cost Cap] Stopped at the cost cap of ${}: the harness model requests cost ${} \
-                 so far.",
+                 so far.{refused}",
                 usd(cap.max_micro_usd()),
                 usd(cap.spent_micro_usd())
             );
         }
-
-        capped
     }
 
     /// Loads the session's current aggregate.
@@ -1077,7 +1076,7 @@ impl HeadlessRun {
             agent: self.agent.to_string(),
             answer,
             cost: CostSummary {
-                cap_micro_usd: self.cost_cap.as_ref().map(CostCap::max_micro_usd),
+                cap_micro_usd: self.cost_cap.as_ref().map(HarnessCostCap::max_micro_usd),
                 ..CostSummary::of(&usage_rows, &requests)
             },
             diff: DiffStat {
@@ -1357,6 +1356,14 @@ fn report_activity(reports: &[String]) -> (Vec<RequestSummary>, Vec<Value>, Vec<
 /// Returns a JSON string's text.
 fn text(value: &Value) -> Option<String> {
     value.as_str().map(str::to_string)
+}
+
+/// Returns the kind a harness turn `failure` names before any `:`, such as
+/// `budget_exhausted` for `budget_exhausted:tokens`.
+fn failure_kind(failure: &str) -> &str {
+    failure
+        .split_once(':')
+        .map_or(failure, |(kind, _limit)| kind)
 }
 
 /// Writes `micro_usd` in US dollars with two to six decimal places, such as
