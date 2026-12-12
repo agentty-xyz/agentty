@@ -5,6 +5,38 @@
 //! names, after both files match the SHA-256 checksums the host gives. The
 //! crate downloads nothing. Inference runs on tract's pure-Rust runtime on a
 //! thread of its own.
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use ag_router::{
+//!     EmbeddingProvider, EmbeddingRequest, EmbeddingRouter, LocalOnnxFiles, LocalOnnxProvider,
+//! };
+//!
+//! async fn embed() -> Result<(), Box<dyn std::error::Error>> {
+//!     let files = LocalOnnxFiles::new(
+//!         "/models/mxbai-embed-xsmall-v1",
+//!         "952f996d8cf46c311ee8654a750fa942b71c8b94aabe69d043dbb2bcaff5528e",
+//!         "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
+//!     );
+//!     let provider =
+//!         tokio::task::spawn_blocking(move || LocalOnnxProvider::mxbai_embed_xsmall_v1_int8(&files))
+//!             .await??;
+//!     println!("storing vectors as {}", provider.identifier());
+//!     let provider: Arc<dyn EmbeddingProvider> = Arc::new(provider);
+//!     let router = EmbeddingRouter::new([provider]);
+//!
+//!     let answer = router
+//!         .embed(&EmbeddingRequest::new(
+//!             "local/mxbai-embed-xsmall-v1-int8",
+//!             ["first text", "second"],
+//!         ))
+//!         .await?;
+//!     println!("{} vectors", answer.vectors().len());
+//!
+//!     Ok(())
+//! }
+//! ```
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
