@@ -10,7 +10,7 @@ authors = [
 ]
 edition = "2024"
 license = "Apache-2.0"
-description = "Agentty is an ADE (Agentic Development Environment) for structured, controllable AI-assisted software development."
+description = "Open-source tools for agentic development: an ADE, an agent harness, a model router, remote control, and a record of the work in a project."
 repository = "https://github.com/agentty-xyz/agentty"
 
 [workspace.dependencies]
@@ -197,7 +197,7 @@ homebrew-description = "Self-hosted record of the work in a project, served to a
 installers = ["shell", "homebrew", "binstall"]
 
 [workspace.metadata.release.apps.agentty]
-homebrew-description = "Agentic development environment for structured, controllable AI coding"
+homebrew-description = "Open-source tools for agentic development, led by a terminal ADE"
 
 [workspace.metadata.release.apps.testty]
 homebrew-description = "PTY-driven end-to-end testing framework and CLI for terminal UIs"

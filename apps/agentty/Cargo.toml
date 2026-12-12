@@ -4,7 +4,7 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description.workspace = true
+description = "Agentty is an ADE (Agentic Development Environment) for structured, controllable AI-assisted software development."
 repository.workspace = true
 
 # `cargo binstall agentty` installs the GitHub release archives; `xtask release`

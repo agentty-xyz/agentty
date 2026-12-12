@@ -1,6 +1,7 @@
 # Agentty
 
-Agentty is a Rust workspace for an agent-management TUI and reusable support crates.
+Agentty is a Rust workspace of open-source tools for agentic development: a terminal ADE
+(Agentic Development Environment) and the crates and apps around it.
 
 ## Start Here
 
