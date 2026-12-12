@@ -47,10 +47,12 @@ clear a `required` forecast, so raising a forecast to `required` is one-way for 
 
 <a id="sync-human-input-record"></a>
 
-A session asks its own user the question in the conversation, then calls `record_input`
-with the user's words, 1 to 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of
-Markdown. It never answers for the user, and a new answer replaces the one before. Any
-answer lifts the gate of a `required` forecast, whatever the forecast became afterwards.
+A session asks its own user the question in the conversation, through its client's
+question tool, and carries on once the user answers. When the client has no question
+tool, it asks in its reply and waits for the answer. It then calls `record_input` with
+the user's words, 1 to 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of Markdown.
+It never answers for the user, and a new answer replaces the one before. Any answer
+lifts the gate of a `required` forecast, whatever the forecast became afterwards.
 
 By default a session asks only the user who created the task. `project_context` splits
 the open questions into "Waiting on you", the tasks the caller's account created, and

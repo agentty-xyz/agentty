@@ -1257,11 +1257,12 @@ fn correcting_tools() -> Vec<Tool> {
             RECORD_INPUT,
             "Record your user's answer to an open task's human_input forecast, which is likely, \
              certain, or required, and lifts the gate of a required one. Ask your user in this \
-             conversation first and record what they say, in their words, as theirs; never answer \
-             for them or invent an answer. By default ask only the user who created the task: \
-             another account's task is left for its creator unless your user says otherwise, and \
-             the reply names the creator. A new answer replaces the one before. Works with or \
-             without a claim.",
+             conversation first, through your client's question tool, and carry on once they \
+             answer; when it has none, ask in your reply and wait for the answer. Record what \
+             they say, in their words, as theirs; never answer for them or invent an answer. By \
+             default ask only the user who created the task: another account's task is left for \
+             its creator unless your user says otherwise, and the reply names the creator. A new \
+             answer replaces the one before. Works with or without a claim.",
             schema_for_type::<RecordInputArguments>(),
         ),
         writing(

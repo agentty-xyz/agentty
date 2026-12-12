@@ -636,8 +636,9 @@ fn the_questions_waiting_on_you_come_first_and_ask_to_be_asked_now() {
     assert!(
         by_chain.contains(
             "(likely decision before start: pick the model)\nAsk your user these questions now, \
-             all in one message, before you start work, then record each answer with \
-             record_input, in their words.\n"
+             together in this conversation, before you start work, through your client's question \
+             tool, and carry on once they answer; when it has none, ask in your reply and wait \
+             for the answer. Record each answer with record_input, in their words.\n"
         ),
         "the request to ask follows your questions: {by_chain}"
     );

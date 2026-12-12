@@ -206,8 +206,8 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
     for core in [
         "call project_context and read the open milestones",
         "If it lists \"Waiting on you\", ask your user those questions together in this \
-         conversation, with your client's question tool when it has one, and carry on once they \
-         answer instead of ending your reply on the questions; record each answer with \
+         conversation, through your client's question tool, and carry on once they answer; when \
+         it has none, ask in your reply and wait for the answer. Record each answer with \
          record_input, in their words.",
         "search_tasks with words of your goal",
         "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
@@ -218,11 +218,12 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
         "human_input forecast above none of a task your user created, ask your user its question \
-         in this conversation and record the answer with record_input, in their words, never one \
-         of your own",
+         in this conversation, as item 1 says, and record the answer with record_input, in their \
+         words, never one of your own",
         "Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
          project_context. Leave the question of a task another account created, listed under \
-         \"Waiting on others\", alone, even though your user is here.",
+         \"Waiting on others\", alone unless your user says otherwise, even though your user is \
+         here.",
         "Name each forecast's topic: a standing decision of that topic, listed in \
          project_context, answers it, but data_deletion, spending, release, and public_api_break \
          are asked of your user every time.",
@@ -3296,8 +3297,9 @@ async fn project_context_lists_the_queue_you_created_first_with_what_waits_on_ea
     assert!(
         context.contains(
             "(likely approval at landing: approve the page)\nAsk your user these questions now, \
-             all in one message, before you start work, then record each answer with \
-             record_input, in their words.\n"
+             together in this conversation, before you start work, through your client's question \
+             tool, and carry on once they answer; when it has none, ask in your reply and wait \
+             for the answer. Record each answer with record_input, in their words.\n"
         ),
         "the questions end with the request to ask them now: {context}"
     );
@@ -3358,9 +3360,11 @@ async fn project_context_leaves_other_creators_questions_to_them() -> TestResult
              person's input, the question that stops work soonest first, then by how many tasks \
              wait on each, then by level (2):\n#2 [unclaimed, M1] Pick the model (required \
              decision before start: pick the model)\n#1 [unclaimed, M1] Likely page (likely \
-             approval at landing: approve the page)\nAsk your user these questions now, all in \
-             one message, before you start work, then record each answer with record_input, in \
-             their words.\n\nStanding decisions: none\n"
+             approval at landing: approve the page)\nAsk your user these questions now, together \
+             in this conversation, before you start work, through your client's question tool, \
+             and carry on once they answer; when it has none, ask in your reply and wait for the \
+             answer. Record each answer with record_input, in their words.\n\nStanding decisions: \
+             none\n"
         ) && creator.contains("\nWaiting on others: none\n"),
         "{creator}"
     );
