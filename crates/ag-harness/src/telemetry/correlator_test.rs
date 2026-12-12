@@ -198,6 +198,64 @@ fn is_empty_after_a_cancelled_lifecycle() {
 }
 
 #[test]
+fn only_the_turns_own_started_delegate_call_matches_a_delegate_call_id() {
+    // Arrange
+    let stream = CorrelatedStream::new();
+    let turn = stream.emitter.start_turn().expect("turn should start");
+    let turn_id = turn.id();
+    let child = stream.emitter.delegated("call_0");
+
+    // Act
+    let mut delegate = stream
+        .emitter
+        .request_tool("call_0".to_string(), "delegate".to_string(), Some(turn_id))
+        .expect("tool should be requested");
+    let before_start = started_delegate(&stream, turn_id, "call_0");
+    delegate.started();
+    // A server that numbers calls per response gives the child's first
+    // calls the same identifier as the parent's `delegate` call.
+    let mut child_read = child
+        .request_tool("call_0".to_string(), "read".to_string(), Some(turn_id))
+        .expect("tool should be requested");
+    child_read.started();
+    let mut child_delegate = child
+        .request_tool("call_1".to_string(), "delegate".to_string(), Some(turn_id))
+        .expect("tool should be requested");
+    child_delegate.started();
+    let mut read = stream
+        .emitter
+        .request_tool("call_1".to_string(), "read".to_string(), Some(turn_id))
+        .expect("tool should be requested");
+    read.started();
+    let found = started_delegate(&stream, turn_id, "call_0").map(|tool_call_id| {
+        let correlator = stream.correlator.lock().expect("correlator should lock");
+        let tool = &correlator.tools[&tool_call_id];
+
+        (tool.name.clone(), tool.delegate_call_id.clone())
+    });
+    let child_call = started_delegate(&stream, turn_id, "call_1");
+    drop((delegate, child_read, child_delegate, read, turn));
+
+    // Assert
+    assert_eq!(before_start, None);
+    assert_eq!(found, Some(("delegate".to_string(), None)));
+    assert_eq!(child_call, None);
+    stream.assert_empty();
+}
+
+fn started_delegate(
+    stream: &CorrelatedStream,
+    turn_id: crate::lifecycle::LifecycleId,
+    provider_call_id: &str,
+) -> Option<crate::lifecycle::LifecycleId> {
+    stream
+        .correlator
+        .lock()
+        .expect("correlator should lock")
+        .started_delegate(turn_id, provider_call_id)
+}
+
+#[test]
 fn a_turn_that_ends_first_takes_its_open_tool_calls_with_it() {
     // Arrange
     let stream = CorrelatedStream::new();
