@@ -388,13 +388,20 @@ errors.
   closed without a known home directory; writable roots kept out of home and system
   directories, since host tools would run what commands plant there, with host
   dependency caches as the one explicit, narrowly checked exception a host grants only
-  when the user accepts that risk; a per-path Unix-socket allowlist that only macOS
-  enforces (Linux reports it through the sandbox warning); and excluded programs whose
-  plain-word commands run without a shell, outside the sandbox, only when the
-  `ApprovalHandler` explicitly decides `Decision::AllowUnsandboxed` after seeing the
-  exact argument vector; a plain allow keeps them sandboxed. A host that grants
-  unsandboxed requests also lets the model ask to run any command outside the sandbox by
-  adding an `outside_sandbox_reason`: the approval shows the reason and the exact shell
+  when the user accepts that risk; a per-path Unix-socket allowlist that Seatbelt
+  enforces on macOS and Landlock on Linux 7.1 or later (ABI 9), which confines
+  connections to the granted paths and keeps abstract sockets outside the sandbox out of
+  reach, while seccomp opens only Unix-domain stream and sequenced-packet sockets, and
+  only without the network grant, whose shared network namespace would let commands
+  listen on abstract names host programs connect to (commands can also create and listen
+  on socket files in directories they may write to); older Linux kernels, and Linux
+  beside the network grant, keep every Unix-domain socket closed and report the grant
+  through the sandbox warning; and excluded programs whose plain-word commands run
+  without a shell, outside the sandbox, only when the `ApprovalHandler` explicitly
+  decides `Decision::AllowUnsandboxed` after seeing the exact argument vector; a plain
+  allow keeps them sandboxed. A host that grants unsandboxed requests also lets the
+  model ask to run any command outside the sandbox by adding an
+  `outside_sandbox_reason`: the approval shows the reason and the exact shell
   invocation, and only `Decision::AllowUnsandboxed` runs it, through the shell, with the
   excluded programs' minimal environment and no temporary directory. Hidden paths are
   the policy's only narrowing field, so host executors receive them only by declaring

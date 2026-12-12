@@ -47,7 +47,7 @@ fn kernel_filter_rejects_alternate_abis_network_keyrings_and_nested_namespaces()
         ("x86_64", 0xc000_003e, 56, 41, 250, 63),
         ("aarch64", 0xc000_00b7, 220, 198, 219, 160),
     ] {
-        let program = filter(true, false, architecture).expect("filter");
+        let program = filter(true, false, false, architecture).expect("filter");
 
         // Act / Assert
         assert_eq!(evaluate(&program, 0, 0, 0), 0x8000_0000);
@@ -69,7 +69,7 @@ fn kernel_filter_rejects_alternate_abis_network_keyrings_and_nested_namespaces()
         }
         assert_eq!(evaluate(&program, clone, arch, 17), 0x7fff_0000);
         assert_eq!(evaluate(&program, uname, arch, 0), 0x7fff_0000);
-        let restricted = filter(false, false, architecture).expect("restricted filter");
+        let restricted = filter(false, false, false, architecture).expect("restricted filter");
         assert_eq!(evaluate(&restricted, uname, arch, 0), 0x0005_0001);
     }
 }
@@ -81,7 +81,7 @@ fn network_grant_opens_only_ip_sockets_and_keeps_every_other_denial() {
         ("x86_64", 0xc000_003e, 56, 41, 53, 250),
         ("aarch64", 0xc000_00b7, 220, 198, 199, 219),
     ] {
-        let program = filter(true, true, architecture).expect("network filter");
+        let program = filter(true, true, false, architecture).expect("network filter");
 
         // Act / Assert
         for (family, expected) in [
@@ -111,7 +111,7 @@ fn only_connected_unix_socket_pairs_are_allowed_with_or_without_the_network_gran
         ("aarch64", 0xc000_00b7, 198, 199),
     ] {
         for network in [false, true] {
-            let program = filter(true, network, architecture).expect("filter");
+            let program = filter(true, network, false, architecture).expect("filter");
             let pair =
                 |family, kind| evaluate_arguments(&program, socketpair, arch, [family, kind]);
 
@@ -134,7 +134,52 @@ fn only_connected_unix_socket_pairs_are_allowed_with_or_without_the_network_gran
 }
 
 #[test]
+fn unix_socket_grants_open_only_unix_stream_and_sequenced_packet_sockets() {
+    // Arrange
+    for (architecture, arch, socket, socketpair, keyctl) in [
+        ("x86_64", 0xc000_003e, 41, 53, 250),
+        ("aarch64", 0xc000_00b7, 198, 199, 219),
+    ] {
+        let program = filter(true, false, true, architecture).expect("filter");
+        let open = |family, kind| evaluate_arguments(&program, socket, arch, [family, kind]);
+
+        // Act / Assert
+        // Stream, sequenced-packet, and stream with `SOCK_NONBLOCK` and
+        // `SOCK_CLOEXEC`.
+        for kind in [1, 5, 0x0008_0801] {
+            assert_eq!(open(1, kind), 0x7fff_0000);
+        }
+        // Datagram and raw sockets could address any socket.
+        for kind in [2, 3, 0x0008_0802] {
+            assert_eq!(open(1, kind), 0x0005_0001);
+        }
+        for family in [0, 2, 10, 16] {
+            assert_eq!(open(family, 1), 0x0005_0001);
+        }
+        assert_eq!(
+            evaluate_arguments(&program, socketpair, arch, [1, 1]),
+            0x7fff_0000
+        );
+        assert_eq!(
+            evaluate_arguments(&program, socketpair, arch, [1, 2]),
+            0x0005_0001
+        );
+        assert_eq!(evaluate(&program, keyctl, arch, 0), 0x0005_0001);
+        assert_eq!(evaluate(&program, 435, arch, 0), 0x0005_0026);
+        // Without Unix-socket grants, or beside the network grant, whose
+        // shared namespace exposes the host's abstract names, Unix-domain
+        // sockets stay closed while the network grant keeps IP sockets.
+        for (network, unix_sockets) in [(false, false), (true, false), (true, true)] {
+            let program = filter(true, network, unix_sockets, architecture).expect("filter");
+            let open = |family, kind| evaluate_arguments(&program, socket, arch, [family, kind]);
+            assert_eq!(open(1, 1), 0x0005_0001);
+            assert_eq!(open(2, 1), if network { 0x7fff_0000 } else { 0x0005_0001 });
+        }
+    }
+}
+
+#[test]
 fn unsupported_architecture_cannot_produce_a_filter() {
     // Arrange / Act / Assert
-    assert!(filter(true, false, "unknown").is_err());
+    assert!(filter(true, false, false, "unknown").is_err());
 }

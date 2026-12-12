@@ -360,3 +360,23 @@ fn seatbelt_patterns_match_paths_literally_in_any_letter_case() {
         "/[aA][.][bB][+]0[?][(]_[)]\\[-\\][{] [}][|][$]\\^\\\\[*]é"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn granted_sockets_mount_read_only_in_place_with_a_bind_that_skips_missing_sources() {
+    // Arrange
+    let socket = std::path::Path::new("/run/user/1000/agent.sock");
+
+    // Act
+    let mount = super::socket_mount(socket);
+
+    // Assert
+    assert_eq!(
+        mount,
+        [
+            std::ffi::OsStr::new("--ro-bind-try"),
+            socket.as_os_str(),
+            socket.as_os_str()
+        ]
+    );
+}

@@ -491,9 +491,12 @@ fn bubblewrap(configuration: &Launch) -> io::Result<()> {
         .as_ref()
         .ok_or_else(|| io::Error::other("Bubblewrap required"))?;
     let mut filter = std::fs::File::from(memfd_create("ag-harness-seccomp", MemfdFlags::CLOEXEC)?);
+    // Preparation passes Unix-socket grants only where Landlock confines
+    // them, which the namespace init requires before any command runs.
     filter.write_all(&super::seccomp::filter(
         configuration.host_information,
         configuration.network,
+        !configuration.unix_sockets.is_empty(),
         std::env::consts::ARCH,
     )?)?;
     filter.rewind()?;
@@ -547,6 +550,15 @@ fn bubblewrap(configuration: &Launch) -> io::Result<()> {
     for path in &hidden_directories {
         command.arg("--tmpfs").arg(path);
     }
+    // Granted sockets stay reachable inside hidden directories, as on
+    // macOS; Landlock confines connections to them.
+    command.args(
+        configuration
+            .unix_sockets
+            .iter()
+            .map(std::path::PathBuf::as_path)
+            .flat_map(socket_mount),
+    );
     for path in &configuration.writes {
         command.arg("--bind").arg(path).arg(path);
     }
@@ -578,6 +590,18 @@ fn bubblewrap(configuration: &Launch) -> io::Result<()> {
         .args([HELPER_ARGUMENT, "--namespace-init"]);
 
     Err(command.exec())
+}
+
+/// Returns the Bubblewrap arguments mounting the granted socket at `path`
+/// in place, read-only, which still allows connecting to it. A socket
+/// missing at launch is skipped and stays unreachable.
+#[cfg(target_os = "linux")]
+fn socket_mount(path: &std::path::Path) -> [&std::ffi::OsStr; 3] {
+    [
+        std::ffi::OsStr::new("--ro-bind-try"),
+        path.as_os_str(),
+        path.as_os_str(),
+    ]
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Landlock write enforcement for Linux write grants: workspace
-//! directories, the temporary directory, writable roots, and host caches.
+//! directories, the temporary directory, writable roots, and host caches;
+//! and confinement of Unix-socket grants.
 //!
 //! Bubblewrap mounts keep the workspace read-only and Git metadata that
 //! exists at launch immutable, and mount boundaries reject cross-mount hard
@@ -10,6 +11,18 @@
 //! scoped to each grant.
 //! Enforcement requires ABI 3 (Linux 6.2): earlier kernels cannot restrict
 //! `truncate`, so write grants fail closed there.
+//!
+//! Unix-socket grants require ABI 9 (Linux 7.1), whose
+//! `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` right limits `connect` and addressed
+//! `sendmsg` to the granted socket paths: mounts alone cannot, since
+//! connecting needs only write permission on the socket, which a read-only
+//! mount keeps. Sockets created inside the sandbox stay reachable. The
+//! `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` scope (ABI 6) also keeps abstract
+//! sockets created outside the sandbox unreachable, beside the private
+//! network namespace that already hides the host's. Socket grants exclude
+//! the network grant: in the host's network namespace commands could listen
+//! on abstract names host programs connect to, which no scope prevents.
+//! Older kernels leave Unix-domain sockets closed.
 //! The kernel API has no libc wrapper, so this module owns the workspace's
 //! only unsafe blocks: three raw syscalls on plain values and descriptors
 //! held in `OwnedFd`.
@@ -29,6 +42,9 @@ use super::wire::Launch;
 /// empty files it cannot otherwise write.
 const REQUIRED_ABI: i64 = 3;
 
+/// `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` joined the handled rights in ABI 9.
+const UNIX_SOCKET_ABI: i64 = 9;
+
 const ACCESS_WRITE_FILE: u64 = 1 << 1;
 const ACCESS_REMOVE_DIR: u64 = 1 << 4;
 const ACCESS_REMOVE_FILE: u64 = 1 << 5;
@@ -41,6 +57,13 @@ const ACCESS_MAKE_BLOCK: u64 = 1 << 11;
 const ACCESS_MAKE_SYM: u64 = 1 << 12;
 const ACCESS_REFER: u64 = 1 << 13;
 const ACCESS_TRUNCATE: u64 = 1 << 14;
+/// Connecting, or sending with an address, to a pathname Unix-domain socket
+/// created outside the sandbox.
+const ACCESS_RESOLVE_UNIX: u64 = 1 << 16;
+
+/// Connecting to an abstract Unix-domain socket created outside the
+/// sandbox.
+const SCOPE_ABSTRACT_UNIX_SOCKET: u64 = 1;
 
 /// Every write-type right up to the required ABI. Reads and execution stay
 /// governed by the launcher mounts.
@@ -80,16 +103,53 @@ pub(super) fn validate_write_grants(grants: usize, abi: i64) -> Result<(), Execu
     Ok(())
 }
 
+/// Returns whether a kernel with Landlock ABI `abi` confines Unix-socket
+/// grants to their paths, so the sandbox can open Unix-domain sockets.
+pub(super) fn confines_unix_sockets(abi: i64) -> bool {
+    abi >= UNIX_SOCKET_ABI
+}
+
 /// Restricts the calling launcher thread — and through inheritance the shell
-/// and all its descendants — to the granted write directories before any
-/// untrusted code runs. Without grants the mounts already enforce the
-/// read-only policy and no ruleset is installed.
+/// and all its descendants — to the granted write directories and Unix
+/// sockets before any untrusted code runs. Without grants the mounts
+/// already enforce the read-only policy, seccomp keeps Unix-domain sockets
+/// closed, and no ruleset is installed.
 #[cfg(target_os = "linux")]
 pub(super) fn confine(configuration: &Launch) -> io::Result<()> {
-    if configuration.writes.is_empty() && configuration.write_files.is_empty() {
+    let writes = !configuration.writes.is_empty() || !configuration.write_files.is_empty();
+    let sockets = !configuration.unix_sockets.is_empty();
+    if !writes && !sockets {
         return Ok(());
     }
-    let ruleset = ruleset(ruleset_access(abi())?)?;
+    // Preparation keeps socket grants apart from the network grant, whose
+    // shared network namespace would expose the host's abstract names to
+    // listeners.
+    if sockets && configuration.network {
+        return Err(io::Error::other(
+            "Unix-socket grants exclude the network grant",
+        ));
+    }
+    let mut rules = Vec::new();
+    for socket in &configuration.unix_sockets {
+        match rustix::fs::open(
+            socket,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(anchor) => {
+                // A rule on a directory would reach every socket beneath it.
+                let stat = rustix::fs::fstat(&anchor)?;
+                if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::Socket
+                {
+                    return Err(io::Error::other("socket grant is not a socket"));
+                }
+                rules.push((anchor, ACCESS_RESOLVE_UNIX));
+            }
+            // A socket missing at launch stays unreachable.
+            Err(rustix::io::Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     for (index, write) in configuration.writes.iter().enumerate() {
         let grant = directory(write)?;
         let stat = rustix::fs::fstat(&grant)?;
@@ -97,7 +157,7 @@ pub(super) fn confine(configuration: &Launch) -> io::Result<()> {
             configuration.write_nodes.get(index).copied(),
             (stat.st_dev, stat.st_ino),
         )?;
-        add_rule(&ruleset, &grant, GRANT_ACCESS)?;
+        rules.push((grant, GRANT_ACCESS));
     }
     for (index, write) in configuration.write_files.iter().enumerate() {
         let grant = rustix::fs::open(
@@ -110,10 +170,17 @@ pub(super) fn confine(configuration: &Launch) -> io::Result<()> {
             configuration.write_file_nodes.get(index).copied(),
             (stat.st_dev, stat.st_ino),
         )?;
-        add_rule(&ruleset, &grant, FILE_ACCESS)?;
+        rules.push((grant, FILE_ACCESS));
     }
-    let device = rustix::fs::open("/dev/null", OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
-    add_rule(&ruleset, &device, DEVICE_ACCESS)?;
+    if writes {
+        let device = rustix::fs::open("/dev/null", OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?;
+        rules.push((device, DEVICE_ACCESS));
+    }
+    let (handled_access_fs, scoped) = ruleset_access(abi(), writes, sockets)?;
+    let ruleset = ruleset(handled_access_fs, scoped)?;
+    for (anchor, access) in &rules {
+        add_rule(&ruleset, anchor, *access)?;
+    }
     rustix::thread::set_no_new_privs(true)?;
 
     restrict(&ruleset)
@@ -141,12 +208,27 @@ fn verify_grant_identity(expected: Option<(u64, u64)>, mounted: (u64, u64)) -> i
     Ok(())
 }
 
-fn ruleset_access(abi: i64) -> io::Result<u64> {
-    if !enforceable(abi) {
+/// Returns the handled file system rights and scopes of the ruleset for
+/// write grants (`writes`) and Unix-socket grants (`sockets`) on a kernel
+/// with Landlock ABI `abi`.
+///
+/// # Errors
+/// Returns an error when the kernel cannot enforce one of the grants.
+fn ruleset_access(abi: i64, writes: bool, sockets: bool) -> io::Result<(u64, u64)> {
+    if (writes && !enforceable(abi)) || (sockets && !confines_unix_sockets(abi)) {
         return Err(io::Error::other("Landlock enforcement unavailable"));
     }
+    let mut handled_access_fs = 0;
+    let mut scoped = 0;
+    if writes {
+        handled_access_fs |= GRANT_ACCESS;
+    }
+    if sockets {
+        handled_access_fs |= ACCESS_RESOLVE_UNIX;
+        scoped |= SCOPE_ABSTRACT_UNIX_SOCKET;
+    }
 
-    Ok(GRANT_ACCESS)
+    Ok((handled_access_fs, scoped))
 }
 
 fn enforceable(abi: i64) -> bool {
@@ -172,6 +254,11 @@ pub(super) fn abi() -> i64 {
 #[repr(C)]
 struct RulesetAttribute {
     handled_access_fs: u64,
+    /// Network rights (ABI 4), which mounts and seccomp govern instead.
+    handled_access_net: u64,
+    /// Scopes (ABI 6). Older kernels accept the larger attribute while the
+    /// fields they lack stay zero.
+    scoped: u64,
 }
 
 #[cfg(target_os = "linux")]
@@ -183,8 +270,12 @@ struct PathBeneathAttribute {
 
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "the Landlock kernel API has no libc wrapper")]
-fn ruleset(handled_access_fs: u64) -> io::Result<OwnedFd> {
-    let attribute = RulesetAttribute { handled_access_fs };
+fn ruleset(handled_access_fs: u64, scoped: u64) -> io::Result<OwnedFd> {
+    let attribute = RulesetAttribute {
+        handled_access_fs,
+        handled_access_net: 0,
+        scoped,
+    };
     // SAFETY: the attribute outlives the call and its exact size is passed.
     let fd = unsafe {
         libc::syscall(

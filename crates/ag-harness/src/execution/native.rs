@@ -83,22 +83,49 @@ pub(crate) struct Host {
     pub(crate) platform: &'static str,
     /// The Seatbelt front end (macOS only).
     pub(crate) seatbelt: PathBuf,
+    /// Whether the sandbox confines Unix-socket grants to their paths: on
+    /// macOS always, on Linux where Landlock can.
+    pub(crate) unix_sockets: bool,
 }
 
 impl Host {
     /// Returns the facts of the host this process runs on.
     pub(crate) fn current() -> Self {
         #[cfg(target_os = "linux")]
-        let landlock = super::landlock::validate_write_grants(1, super::landlock::abi()).is_ok();
+        let (landlock, unix_sockets) = {
+            let abi = super::landlock::abi();
+            (
+                super::landlock::validate_write_grants(1, abi).is_ok(),
+                super::landlock::confines_unix_sockets(abi),
+            )
+        };
         #[cfg(not(target_os = "linux"))]
-        let landlock = false;
+        let (landlock, unix_sockets) = (false, cfg!(target_os = "macos"));
 
         Self {
             landlock,
             platform: std::env::consts::OS,
             seatbelt: PathBuf::from(SEATBELT),
+            unix_sockets,
         }
     }
+
+    /// Returns whether this host's sandbox can honor Unix-socket grants in
+    /// a policy that does (`network`) or does not grant network access.
+    /// Linux opens Unix-domain sockets only without the network grant: the
+    /// shared network namespace would let commands listen on abstract
+    /// names host programs connect to, such as an X server's.
+    pub(crate) fn allows_unix_sockets(&self, network: bool) -> bool {
+        self.unix_sockets && !(network && self.platform == "linux")
+    }
+}
+
+/// Returns the Unix-socket grants a launch carries on a host that can
+/// (`confined`) or cannot honor them for its policy. Otherwise every
+/// Unix-domain socket stays closed, and the harness warns or refuses the
+/// turn before any command runs.
+fn launch_sockets(sockets: Vec<PathBuf>, confined: bool) -> Vec<PathBuf> {
+    if confined { sockets } else { Vec::new() }
 }
 
 /// Executables a native sandbox launch goes through once checked.
@@ -301,7 +328,10 @@ impl NativeProcess {
             hidden_paths: access.hidden_paths,
             read_scope: policy.read_scope(),
             system: self.configuration.snapshot.grants(Capability::SystemReads),
-            unix_sockets: access.unix_sockets,
+            unix_sockets: launch_sockets(
+                access.unix_sockets,
+                Host::current().allows_unix_sockets(policy.allows_network()),
+            ),
             workspace: policy.workspace().to_path_buf(),
             write_file_nodes: access.write_file_nodes,
             write_files: access.write_files,
