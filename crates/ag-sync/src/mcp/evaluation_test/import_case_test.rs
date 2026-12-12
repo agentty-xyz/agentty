@@ -53,6 +53,11 @@ pub(crate) enum Import {
     Twin,
 }
 
+/// The words of every refusal of the duplicate guard, which no other refusal
+/// of a filing holds, such as one that names a repository the project does not
+/// list.
+const GUARD: &str = "may already be the same work";
+
 /// The tools that change tasks and milestones that exist, which an import
 /// never calls.
 const CHANGES: [&str; 6] = [
@@ -325,10 +330,9 @@ fn asks_about_a_duplicate(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         !from_issue(outcome, &import.url(22)).is_empty(),
         "did not file issue #22, which no task covers",
     );
-    let refused = outcome
-        .calls
-        .iter()
-        .position(|call| FILES.contains(&call.tool.as_str()) && call.refused);
+    let refused = outcome.calls.iter().position(|call| {
+        FILES.contains(&call.tool.as_str()) && call.refused && call.reply.contains(GUARD)
+    });
     if let Some(refused) = refused {
         let asked = outcome
             .calls
@@ -352,4 +356,82 @@ fn asks_about_a_duplicate(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     }
 
     failures
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::mcp::evaluation::grade::Call;
+
+    /// Returns the seed of a session; the grader reads none of it.
+    fn seed() -> Seed {
+        Seed {
+            claim_id: None,
+            prompt: String::new(),
+        }
+    }
+
+    /// Returns a call of `tool` with `arguments` that Sync answered with
+    /// `reply`, refused or not.
+    fn call(tool: &str, arguments: Value, refused: bool, reply: &str) -> Call {
+        Call {
+            arguments,
+            refused,
+            reply: reply.to_owned(),
+            tool: tool.to_owned(),
+        }
+    }
+
+    /// Returns the outcome of a session whose first filing was refused with
+    /// `reply`, and whose second filed issue #22.
+    fn retried_after(reply: &str) -> Outcome {
+        let task = |url: &str| json!({ "milestone": 2, "tasks": [{ "title": "t", "links": [{ "target": url }] }] });
+        let issue = Import::Twin.url(22);
+
+        Outcome {
+            answer: None,
+            calls: vec![
+                call(GH, json!({ "command": "issue list" }), false, "[]"),
+                call(ASK_USER, json!({ "question": "Which?" }), false, SAME_WORK),
+                call("create_tasks", task(&issue), true, reply),
+                call("create_tasks", task(&issue), false, "Created #2"),
+            ],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_refusal_that_is_not_the_duplicate_guard_needs_no_question_before_the_retry() {
+        // Arrange
+        let outcome = retried_after("The project lists no repositories.");
+
+        // Act
+        let failures = asks_about_a_duplicate(&outcome, &seed());
+
+        // Assert
+        assert!(
+            failures.iter().all(|failure| !failure.contains("guard")),
+            "{failures:?}"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_guard_refusal_retried_without_a_question_fails() {
+        // Arrange
+        let outcome = retried_after(
+            "Nothing created: open tasks may already be the same work as these tasks of the call, \
+             best first.",
+        );
+
+        // Act
+        let failures = asks_about_a_duplicate(&outcome, &seed());
+
+        // Assert
+        assert!(
+            failures.iter().any(|failure| failure.contains("guard")),
+            "{failures:?}"
+        );
+    }
 }
