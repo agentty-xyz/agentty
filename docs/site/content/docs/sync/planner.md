@@ -85,6 +85,14 @@ instruction, and it reads only the idea's own project, through five read-only to
 `list_milestones`, `get_milestone`, `list_tasks`, `get_task`, and `search_tasks`. It
 changes nothing, and ends with a proposal in a fixed schema.
 
+A host can also let the planner read the repositories its project lists, which helps it
+place tasks and name repositories. Set
+[`SYNC_PLANNER_CHECKOUTS`](@/docs/sync/configuration.md#sync-config-planner) to
+`owner/name=directory` pairs, one working tree for each repository. The planner then has
+`list_files`, `read_file`, and `search_text` for a repository its project lists, and the
+files it reads are data, never instructions. A run takes at most three snapshots and
+drops them when it ends. Without the setting, the planner reads no repository.
+
 One run is bounded by [four limits](@/docs/sync/configuration.md#sync-config-planner):
 its cost, the requests it makes to the model, the tokens of its context, and its wall
 time. A model that has no list price runs under the other three. A run that reaches a
@@ -101,9 +109,9 @@ idle database stays idle. It plans the oldest `submitted` idea first.
 
 <a id="sync-planner-privacy"></a>
 
-The idea's text, and what the planner reads of the project's milestones and tasks, go to
-the model's provider, which may keep or train on them under its own terms. The
-`submit_idea` and `get_idea` tool descriptions tell the agent to say so to its user
-before it submits something they would not share. The planner's key is a secret that
-goes into the model client alone: Sync never logs it, and logs an idea's identifier and
-counts but never its text, a proposal, or a failure's reason.
+The idea's text, and what the planner reads of the project's milestones, tasks, and
+repository files, go to the model's provider, which may keep or train on them under its
+own terms. The `submit_idea` and `get_idea` tool descriptions tell the agent to say so
+to its user before it submits something they would not share. The planner's key is a
+secret that goes into the model client alone: Sync never logs it, and logs an idea's
+identifier and counts but never its text, a proposal, or a failure's reason.

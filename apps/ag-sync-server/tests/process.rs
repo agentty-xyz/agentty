@@ -743,6 +743,10 @@ async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_n
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0]["model"], "muse-spark-1.3-contributor");
+    assert!(
+        !requests[0].to_string().contains("list_files"),
+        "without a checkout, the planner has no repository tool"
+    );
     assert!(requests[0]["messages"].to_string().contains(IDEA));
     assert!(
         requests[1]
@@ -756,6 +760,64 @@ async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_n
         .iter()
         .any(|secret| logs.contains(secret));
     assert!(!logged, "the logs carry content that must not be logged");
+
+    Ok(())
+}
+
+// The scripted model is served by this test's runtime, which must keep running
+// while the test waits for the process's log lines.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_planner_with_a_checkout_reads_the_listed_repository_and_logs_no_file_name() -> TestResult
+{
+    // Arrange
+    let (model, base_url) = ScriptedModel::serve(vec![
+        ScriptedReply::tool_call("list_files", &json!({ "repository": "acme/app" }), 2_000, 0),
+        ScriptedReply::answer(&proposal(), 3_000, 2_000),
+    ])
+    .await?;
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let checkout = directory.path().join("app");
+    std::fs::create_dir(&checkout)?;
+    std::fs::write(checkout.join("quokka_notes.txt"), "synthetic")?;
+    let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+    let pairs = format!(
+        "other/repository={},acme/app={}",
+        directory.path().display(),
+        checkout.display()
+    );
+    let environment = [
+        ("SYNC_SQLITE", file.to_str().ok_or("a UTF-8 path")?),
+        ("SYNC_EMBEDDING_MODEL", "off"),
+        ("SYNC_PLANNER_MODEL", "muse/muse-spark-1.3-contributor"),
+        ("SYNC_PLANNER_BASE_URL", base_url.as_str()),
+        ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+        ("SYNC_PLANNER_CHECKOUTS", pairs.as_str()),
+    ];
+    let mut server = Server::start(&[], &environment)?;
+    let address = server.listening_address()?;
+
+    // Act
+    submit_idea(address, &token).await?;
+    let planned = server.log_line("idea planned")?;
+    let status = server.stop()?;
+
+    // Assert
+    assert!(status.success(), "exit status: {status}");
+    assert_eq!(planned["fields"]["outcome"], "proposed", "{planned}");
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0].to_string().contains("list_files"),
+        "the tool is offered"
+    );
+    assert!(
+        requests[1].to_string().contains("quokka_notes.txt"),
+        "the checkout's listing reached the model"
+    );
+    let logs = server.all_logs();
+    assert!(logs.contains("the planner reads local checkouts"), "{logs}");
+    assert!(!logs.contains("quokka_notes.txt"), "{logs}");
 
     Ok(())
 }
@@ -829,7 +891,7 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
 -> TestResult {
     // Arrange
     let url = format!("http://planner:{PLANNER_KEY}@mirror.example.invalid/v1");
-    let cases: [(&[(&str, &str)], &str); 6] = [
+    let cases: [(&[(&str, &str)], &str); 8] = [
         (
             &[("SYNC_PLANNER_MODEL", "openai/example-model")],
             "SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY",
@@ -863,6 +925,22 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
         ),
         (
             &[
+                ("SYNC_PLANNER_MODEL", "openai/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+                ("SYNC_PLANNER_CHECKOUTS", "acme/app=/nowhere/secret-place"),
+            ],
+            "SYNC_PLANNER_CHECKOUTS: the directory of acme/app does not exist or cannot be read",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "openai/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+                ("SYNC_PLANNER_CHECKOUTS", ""),
+            ],
+            "SYNC_PLANNER_CHECKOUTS takes owner/name=directory entries",
+        ),
+        (
+            &[
                 ("SYNC_PLANNER_MODEL", "qwen/example-model"),
                 ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
             ],
@@ -890,6 +968,7 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
             "{failure}"
         );
         assert!(!text.contains(PLANNER_KEY), "{text}");
+        assert!(!text.contains("secret-place"), "{text}");
     }
 
     Ok(())

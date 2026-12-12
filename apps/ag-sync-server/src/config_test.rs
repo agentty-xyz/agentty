@@ -1,6 +1,9 @@
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use tempfile::TempDir;
 
 use crate::config::{
     Cli, Command, DecisionCommand, Fetch, IdeaCommand, InvalidEmbedding, InvalidPlanner,
@@ -440,6 +443,7 @@ fn every_flag_documents_its_environment_variable_in_the_help() {
         "SYNC_PLANNER_MAX_TURNS",
         "SYNC_PLANNER_CONTEXT_TOKENS",
         "SYNC_PLANNER_TIME_LIMIT",
+        "SYNC_PLANNER_CHECKOUTS",
         "SYNC_MODEL_DIR",
     ] {
         assert!(serve_help.contains(variable), "{variable}: {serve_help}");
@@ -754,6 +758,187 @@ fn a_loopback_planner_may_be_reached_over_plain_http() {
     assert_eq!(
         planner.and_then(|planner| planner.base_url).as_deref(),
         Some("http://127.0.0.1:11434/v1")
+    );
+}
+
+/// The flags that start a planner, which the checkout tests add to.
+const PLANNER: [&str; 6] = [
+    "--in-memory",
+    "--planner-model",
+    "openai/example-model",
+    "--planner-api-key",
+    KEY,
+    "--planner-checkout",
+];
+
+/// Returns the settings error of a planner started with the checkout `entry`.
+fn checkout_refusal(entry: &str) -> Option<String> {
+    let mut line = PLANNER.to_vec();
+    line.push(entry);
+
+    serve(&line).settings().err().map(|error| error.to_string())
+}
+
+#[test]
+fn a_planner_reads_no_checkout_unless_one_is_set() {
+    // Arrange
+    let serve = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai/example-model",
+        "--planner-api-key",
+        KEY,
+    ]);
+
+    // Act
+    let planner = serve
+        .settings()
+        .expect("a planner without checkouts is valid")
+        .planner
+        .expect("the planner is on");
+
+    // Assert
+    assert_eq!(planner.checkouts, Vec::<(String, PathBuf)>::new());
+}
+
+#[test]
+fn each_checkout_flag_and_each_comma_separated_pair_names_a_directory_in_order() {
+    // Arrange
+    let app = TempDir::new().expect("a directory");
+    let docs = TempDir::new().expect("a directory");
+    let tools = TempDir::new().expect("a directory");
+    let (app, docs, tools) = (app.path(), docs.path(), tools.path());
+    let pairs = format!("Acme/App={},acme/docs={}", app.display(), docs.display());
+    let single = format!("acme/tools={}", tools.display());
+    let mut line = PLANNER.to_vec();
+    line.extend([pairs.as_str(), "--planner-checkout", single.as_str()]);
+
+    // Act
+    let planner = serve(&line)
+        .settings()
+        .expect("readable directories are valid")
+        .planner
+        .expect("the planner is on");
+
+    // Assert
+    assert_eq!(
+        planner.checkouts,
+        [
+            ("Acme/App".to_owned(), app.to_path_buf()),
+            ("acme/docs".to_owned(), docs.to_path_buf()),
+            ("acme/tools".to_owned(), tools.to_path_buf()),
+        ]
+    );
+}
+
+#[test]
+fn a_checkout_entry_that_is_not_a_repository_and_a_directory_is_refused_unquoted() {
+    // Arrange
+    let entries = [
+        "acme/app",
+        "acme/app=",
+        "=/srv/checkouts/app",
+        "app=/srv/checkouts/app",
+        "acme/app/extra=/srv/checkouts/app",
+        "../acme=/srv/checkouts/app",
+        "",
+    ];
+
+    for entry in entries {
+        // Act
+        let error = checkout_refusal(entry);
+
+        // Assert
+        assert_eq!(
+            error,
+            Some(InvalidPlanner::CheckoutEntry.to_string()),
+            "{entry}"
+        );
+    }
+}
+
+#[test]
+fn a_repository_listed_twice_in_any_letter_case_is_refused_by_name() {
+    // Arrange
+    let directory = TempDir::new().expect("a directory");
+    let path = directory.path().display();
+    let pairs = format!("acme/app={path},ACME/App={path}");
+
+    // Act
+    let error = checkout_refusal(&pairs);
+
+    // Assert
+    assert_eq!(
+        error,
+        Some(InvalidPlanner::CheckoutRepeated("ACME/App".to_owned()).to_string())
+    );
+    assert_eq!(
+        error.as_deref(),
+        Some("SYNC_PLANNER_CHECKOUTS lists ACME/App more than once")
+    );
+}
+
+#[test]
+fn a_missing_or_unlistable_directory_is_refused_naming_the_setting_and_the_repository_only() {
+    // Arrange
+    let directory = TempDir::new().expect("a directory");
+    let missing = directory.path().join("secret-missing-place");
+    let file = directory.path().join("secret-file.txt");
+    std::fs::write(&file, "secret contents").expect("a file");
+
+    for path in [&missing, &file] {
+        // Act
+        let error = checkout_refusal(&format!("acme/app={}", path.display()));
+
+        // Assert
+        let error = error.expect("the directory is refused");
+        assert_eq!(
+            error,
+            "SYNC_PLANNER_CHECKOUTS: the directory of acme/app does not exist or cannot be read"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_whose_entries_cannot_be_listed_is_refused() {
+    // Arrange
+    let directory = TempDir::new().expect("a directory");
+    let locked = directory.path().join("locked");
+    std::fs::create_dir(&locked).expect("a directory");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+        .expect("permissions change");
+    // A process that may read anything lists it, and then it is accepted.
+    let listable = std::fs::read_dir(&locked).is_ok();
+
+    // Act
+    let error = checkout_refusal(&format!("acme/app={}", locked.display()));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700))
+        .expect("permissions change back");
+
+    // Assert
+    assert_eq!(
+        error,
+        (!listable).then(|| InvalidPlanner::CheckoutDirectory("acme/app".to_owned()).to_string())
+    );
+}
+
+#[test]
+fn checkouts_without_a_planner_are_refused() {
+    // Arrange
+    let directory = TempDir::new().expect("a directory");
+    let entry = format!("acme/app={}", directory.path().display());
+
+    // Act
+    let error = serve(&["--in-memory", "--planner-checkout", &entry])
+        .settings()
+        .err()
+        .map(|error| error.to_string());
+
+    // Assert
+    assert_eq!(
+        error,
+        Some(InvalidPlanner::CheckoutsWithoutPlanner.to_string())
     );
 }
 

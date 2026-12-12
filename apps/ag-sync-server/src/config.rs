@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use ag_router::{ModelError, OpenAiEmbeddings};
 use ag_sync::BoxError;
 use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
 use ag_sync::planner::model::Limits;
+use ag_sync_types::repository;
 use axum::http::Uri;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;
@@ -544,6 +545,23 @@ pub(crate) struct Serve {
         value_parser = clap::value_parser!(u64).range(1..=3_600)
     )]
     pub(crate) planner_time_limit_seconds: u64,
+    /// The checkouts the planner may read, each as `owner/name=directory`:
+    /// the repository, spelled as a project lists it, and the directory of
+    /// its working tree on this host. Give the flag again for each further
+    /// one, or set the variable to the pairs separated by commas. A comma
+    /// always separates pairs, so a directory name holds none, and an empty
+    /// value is refused. The planner then reads the files of the
+    /// repositories a project lists, and only those, and sends what it reads
+    /// to the planner model's provider. Without it, the planner reads no
+    /// repository. A directory that does not exist or cannot be read is
+    /// refused at start.
+    #[arg(
+        long = "planner-checkout",
+        env = "SYNC_PLANNER_CHECKOUTS",
+        value_name = "REPOSITORY=DIRECTORY",
+        value_delimiter = ','
+    )]
+    pub(crate) planner_checkouts: Vec<String>,
     /// Where the local embedding model's files are.
     #[command(flatten)]
     pub(crate) files: ModelFiles,
@@ -579,7 +597,8 @@ impl Serve {
             self.planner_model.as_deref(),
             self.planner_api_key.as_deref(),
         ) {
-            (None, None) => return Ok(None),
+            (None, None) if self.planner_checkouts.is_empty() => return Ok(None),
+            (None, None) => return Err(InvalidPlanner::CheckoutsWithoutPlanner),
             (Some(_), None) => return Err(InvalidPlanner::MissingKey),
             (None, Some(_)) => return Err(InvalidPlanner::MissingModel),
             (Some(""), Some(_)) => return Err(InvalidPlanner::EmptyModel),
@@ -597,9 +616,12 @@ impl Serve {
                 UrlFault::Cleartext => InvalidPlanner::CleartextKey,
             })?;
 
+        let checkouts = self.checkouts()?;
+
         Ok(Some(PlannerSettings {
             api_key: ApiKey::new(key.to_owned()),
             base_url: base_url.map(str::to_owned),
+            checkouts,
             choice,
             limits: Limits {
                 context_tokens: NonZeroU64::new(self.planner_context_tokens)
@@ -609,6 +631,43 @@ impl Serve {
                 wall_time: Duration::from_secs(self.planner_time_limit_seconds),
             },
         }))
+    }
+
+    /// Returns the checkouts the planner may read, as the repository and the
+    /// directory of each.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidPlanner`] for an entry that is not
+    /// `owner/name=directory`, a repository listed twice in any letter case,
+    /// and a directory that cannot be listed.
+    fn checkouts(&self) -> Result<Vec<(String, PathBuf)>, InvalidPlanner> {
+        let mut checkouts: Vec<(String, PathBuf)> = Vec::new();
+        for entry in &self.planner_checkouts {
+            let (name, directory) = entry
+                .split_once('=')
+                .filter(|(_, directory)| !directory.is_empty())
+                .ok_or(InvalidPlanner::CheckoutEntry)?;
+            let name =
+                repository::check("repository", name).map_err(|_| InvalidPlanner::CheckoutEntry)?;
+            if checkouts
+                .iter()
+                .any(|(listed, _)| repository::same(listed, &name))
+            {
+                return Err(InvalidPlanner::CheckoutRepeated(name));
+            }
+            if !Self::is_readable_directory(Path::new(directory)) {
+                return Err(InvalidPlanner::CheckoutDirectory(name));
+            }
+            checkouts.push((name, PathBuf::from(directory)));
+        }
+
+        Ok(checkouts)
+    }
+
+    /// Returns whether `path` is a directory whose entries can be listed.
+    fn is_readable_directory(path: &Path) -> bool {
+        path.is_dir() && std::fs::read_dir(path).is_ok()
     }
 
     /// Returns the store to start with.
@@ -771,6 +830,27 @@ pub(crate) enum InvalidPlanner {
          address"
     )]
     CleartextKey,
+    /// `SYNC_PLANNER_CHECKOUTS` is set without a planner to use it.
+    #[error(
+        "SYNC_PLANNER_CHECKOUTS needs SYNC_PLANNER_MODEL and SYNC_PLANNER_API_KEY: set them, or \
+         unset the checkouts"
+    )]
+    CheckoutsWithoutPlanner,
+    /// An entry of `SYNC_PLANNER_CHECKOUTS` is not `owner/name=directory`.
+    /// It is never quoted.
+    #[error(
+        "SYNC_PLANNER_CHECKOUTS takes owner/name=directory entries, separated by commas: an entry \
+         is not one"
+    )]
+    CheckoutEntry,
+    /// `SYNC_PLANNER_CHECKOUTS` lists a repository more than once.
+    #[error("SYNC_PLANNER_CHECKOUTS lists {0} more than once")]
+    CheckoutRepeated(String),
+    /// The directory `SYNC_PLANNER_CHECKOUTS` gives a repository does not
+    /// exist or cannot be read. The directory and its contents are never
+    /// quoted.
+    #[error("SYNC_PLANNER_CHECKOUTS: the directory of {0} does not exist or cannot be read")]
+    CheckoutDirectory(String),
 }
 
 /// The configuration names no store, or several.
