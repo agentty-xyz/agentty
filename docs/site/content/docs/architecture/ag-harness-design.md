@@ -422,11 +422,13 @@ the containing worktree; the library never searches `PATH`.
 An experimental `delegate` tool exists beside these, off by default: no `ToolSet` holds
 it, and a turn offers it only when its options carry a `Delegation`. A call hands one
 question to a child loop in the same process, which runs the turn's model with a task
-prompt of its own and only `read`, and returns a bounded text answer as the tool result.
-The child's requests are recorded and charged under the turn that started it, and it is
-cancelled with that turn. It is the first step of the
-[subagent experiment](#proposed-experiment-subagents-in-one-runtime); the rest of that
-proposal is not built.
+prompt of its own and only `read`, and answers with a bounded summary and the lines that
+support it. The harness checks each quoted line against the worktree, asks the child for
+one correction when a quote does not match, and returns the answer as the tool result
+marked `verified`, `unverified`, or `not_found`. The child's requests are recorded and
+charged under the turn that started it, and it is cancelled with that turn. It is the
+first step of the [subagent experiment](#proposed-experiment-subagents-in-one-runtime);
+the rest of that proposal is not built.
 
 ### Instruction files
 

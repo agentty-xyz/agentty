@@ -706,13 +706,48 @@ loop in the same process:
 - **What the child gets.** The run's model, a short task prompt of its own, and the
   question; none of the run's history, system prompt, instructions, or repository
   instruction files. It is offered only the built-in `read`, on the run's `Repository`
-  and `ComparisonBase`, so the harness needs a repository. It cannot write, run
-  commands, ask for approval, or delegate again, and nothing of it is stored in the
-  session.
-- **What comes back.** The child's text answer is the call's result, cut to
-  `Delegation::with_max_answer_bytes` (8 KiB by default). The child's `read` results
-  never enter the run's context, so this is the only bound on what one call adds to it.
-  An answer still cut short at the child's output limit ends with a note saying so.
+  and `ComparisonBase`, so the harness needs a repository, and the model must accept the
+  answer's schema. It cannot write, run commands, ask for approval, or delegate again,
+  and nothing of it is stored in the session.
+- **What comes back.** The child answers in a fixed schema, through the turn's ordinary
+  structured output: a `summary`, a `found` flag, and up to 12 `locations`, each a
+  `path`, a one-based `line`, and a `quote` of at most 240 characters from that line.
+  The call's result is JSON:
+  `{"status": "verified" | "unverified" | "not_found", "summary", "locations": [{"path", "line", "quote"}]}`.
+  The status is `verified` only when the answer cites at least one location and every
+  location matched; `not_found` when the child says it found nothing and cites nothing,
+  with a `hint` that nothing in the worktree was confirmed; and `unverified` otherwise.
+  The child's `read` results never enter the run's context, so
+  `Delegation::with_max_answer_bytes` (8 KiB by default) is the only bound on what one
+  call adds to it. A result over the cap drops locations from the end, counted in
+  `omitted_locations`, and then cuts the summary; it stays valid JSON, so a cap below
+  its fixed fields, a few hundred bytes, is exceeded by them.
+- **Verification.** Before the model sees the answer, the harness reads every cited line
+  as `read` would: a repository-relative path, or an absolute one inside the repository,
+  opened without following symbolic links and decoded as UTF-8 without its line ending.
+  The quote and the line are trimmed of surrounding whitespace and then compared byte
+  for byte, so tabs, inner spaces, and letter case must match. The quote verifies when
+  it has at least 8 non-whitespace bytes and is the whole line or a contiguous part of
+  it; a shorter quote, such as a lone brace, or one that spans lines never does. A
+  `read` of a file numbers only the first line it returns, so a child may miscount: when
+  the cited line does not hold the quote, the harness reads the five lines on either
+  side of it once, and a quote found there verifies, with the result naming the nearest
+  line that holds it in place of the cited one. A path outside the repository, a missing
+  file, a directory, a symbolic link, lines past the end, a line longer than `read`
+  returns, and a line that is not UTF-8 are mismatches, never errors. These reads, at
+  most two per location, are not tool calls: they count toward no limit, emit no events,
+  and stop when the run is cancelled.
+- **Correction.** A child whose answer is `unverified` gets one correction: a second
+  loop that continues its conversation with the locations that did not match and why
+  each failed (no such file, a line past the end, text not at or near that line, a quote
+  too short), never with what a file holds, within what
+  `Delegation::with_max_model_requests` and the run's limits still leave. The corrected
+  answer replaces the first, unless it only withdraws what the first cited by saying
+  nothing was found; then, as when the correction gives no answer or no request is left
+  for it, the first answer stands. An answer that still fails has `status` `unverified`,
+  a `hint` to check the cited places before relying on them, and `"verified": false` on
+  each location that did not match, so the others need no recheck. Output that violates
+  the schema is re-requested by the loop itself and uses none of this correction.
 - **Limits.** `Delegation::with_max_model_requests` caps one child (20 by default). The
   child's requests draw on the run's `BudgetLedger`, and its requests, tokens, and tool
   calls count toward the run's `RunLimits`. A child never takes the run's last model
@@ -728,13 +763,16 @@ loop in the same process:
 - **Reporting.** The child's requests are listed in `TurnReport::model_requests` as
   `ModelRequestPurpose::Delegated` with `delegate_call_id`, as each completes, so the
   run's usage and cost include them, also when the run is cancelled. The call itself is
-  a `ToolActivity::Delegate` with a `DelegateOutcome`. A streamed run tags the child's
-  `RunEventKind::ModelRequestCompleted` events with `delegate_call_id` and emits a
-  `RunEventKind::DelegateToolCall` for each of the child's tool calls, which open no
-  items. Lifecycle `ModelRequestStarted` and `ToolRequested` events of the child carry
-  the same `delegate_call_id`; their later events share their identifiers.
-  `LifecycleTraceObserver` nests the child's `chat` and `execute_tool` spans under the
-  `execute_tool delegate` span and tags them `agentty.delegate.call_id`.
+  a `ToolActivity::Delegate` with a `DelegateOutcome`, whether its answer was `verified`
+  or `not_found` (neither for an unverified one), and the `corrections` it took; the
+  call's streamed item carries the last three as `ToolCallOutcome::Delegate` when the
+  child answered. A streamed run tags the child's `RunEventKind::ModelRequestCompleted`
+  events with `delegate_call_id` and emits a `RunEventKind::DelegateToolCall` for each
+  of the child's tool calls, which open no items. Lifecycle `ModelRequestStarted` and
+  `ToolRequested` events of the child carry the same `delegate_call_id`; their later
+  events share their identifiers. `LifecycleTraceObserver` nests the child's `chat` and
+  `execute_tool` spans under the `execute_tool delegate` span and tags them
+  `agentty.delegate.call_id`.
 
 ### Instruction files
 
