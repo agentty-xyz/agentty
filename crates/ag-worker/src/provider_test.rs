@@ -107,6 +107,7 @@ fn worker_defaults_preserve_provider_policy_and_overrides_are_isolated() {
     // Arrange
     let original = RuntimeConfig::default();
     let selected = ExecutionPolicy {
+        cost_cap: None,
         max_concurrent_subagents: NonZeroUsize::new(5),
         mcp: McpPolicy::Disabled,
         tools: ToolPolicy::AllowOnly(vec!["Read".into()]),

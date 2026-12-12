@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use ag_agent::{
 };
 use ag_contracts::{
     ActivityFailure, ActivityKind, ActivityStatus, AgentChannel, AgentDefinitionPrompt, AgentError,
-    AgentRequestKind, ContextCompaction, CostBasis, CostEstimate, ExecutionPolicy,
+    AgentRequestKind, ContextCompaction, CostBasis, CostCap, CostEstimate, ExecutionPolicy,
     HostCacheSharing, LiveTranscript, McpPolicy, OneShotClient, OneShotRequest, OutputEvent,
     OutputKind, PermissionMode, PricedCost, ProviderCallBudget, ReasoningLevel, ResponseStyle,
     SandboxEscapes, SpeedMode, TaskMilestone, ToolEnvironment, TurnContinuation, TurnEvent,
@@ -1192,6 +1193,51 @@ async fn session_provider_budget_is_enforced_by_the_native_harness() {
     result.expect("initial call succeeds");
     assert!(exhausted.is_err());
     assert_eq!(budget.remaining(), 0);
+    assert_eq!(request_bodies(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn session_and_utility_runs_draw_their_model_requests_from_the_policy_cost_cap() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Capped question", answer("Answer"), 1).await;
+    respond(
+        &server,
+        "Name this session",
+        utility_answer("Harness title"),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let config = config(data_root.path(), environment(&server));
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let client = RealOneShotClient::pooled(None).with_native_harness(config);
+    let roomy = CostCap::new(NonZeroU64::new(1_000_000).expect("one dollar"));
+    let spent = CostCap::new(NonZeroU64::MIN);
+    let capped_turn = |cap: &CostCap| {
+        let mut request = turn_request(worktree.path(), QWEN_MODEL, "Capped question");
+        request.execution_policy.cost_cap = Some(cap.clone());
+
+        request
+    };
+    let mut utility = utility_request(worktree.path(), None);
+    utility.model = QWEN_MODEL.to_string();
+    utility.execution_policy.cost_cap = Some(spent.clone());
+
+    // Act
+    let (within, _) = run_turn(&channel, "capped-session", capped_turn(&roomy)).await;
+    let (refused_turn, _) = run_turn(&channel, "refused-session", capped_turn(&spent)).await;
+    let refused_utility = client.submit(utility).await;
+
+    // Assert
+    within.expect("a turn within the cap answers");
+    assert!(roomy.spent_micro_usd() > 0);
+    assert!(!roomy.refused());
+    assert!(refused_turn.is_err());
+    assert!(refused_utility.is_err());
+    assert!(spent.refused());
+    assert_eq!(spent.spent_micro_usd(), 0);
     assert_eq!(request_bodies(&server).await.len(), 1);
 }
 

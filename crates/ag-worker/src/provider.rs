@@ -125,6 +125,7 @@ impl Default for RuntimeConfig {
                 (
                     AgentKind::Claude.to_string(),
                     ExecutionPolicy {
+                        cost_cap: None,
                         max_concurrent_subagents: subagents,
                         mcp: McpPolicy::Inherit,
                         tools: ToolPolicy::AutoApprove(

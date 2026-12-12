@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use ag_contracts::ReasoningLevel;
+use ag_contracts::{CostCap, ReasoningLevel};
 use ag_git::{GitClient, RealGitClient};
 use ag_telemetry::otlp::{
     ExportFailure, ExportFailureNotice, ExportRoutes, OtlpError, OtlpExport, Service,
@@ -30,7 +30,7 @@ use agentty::runtime::auth::{self, LoginRequest};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory as _, Parser, Subcommand};
 use tokio::sync::mpsc;
 
 /// Longest wait for connections still in use when the database closes at
@@ -79,6 +79,43 @@ impl Cli {
             Some(Command::Auth(_) | Command::Itself(_)) | None => None,
         }
     }
+
+    /// Builds the application a launch runs in `working_dir` with the data
+    /// under `agentty_root`: it updates itself automatically only for the
+    /// terminal UI without `--no-update`, and a headless run's Harness work
+    /// draws from its cost cap.
+    ///
+    /// # Errors
+    /// Returns the error that stopped the application's startup.
+    async fn app(
+        &self,
+        agentty_root: PathBuf,
+        working_dir: PathBuf,
+        git_branch: Option<String>,
+        db: Database,
+    ) -> Result<App, AppError> {
+        let auto_update = !self.no_update && self.headless_project().is_none();
+        let cost_cap = self.harness_cost_cap();
+
+        App::new(
+            auto_update,
+            agentty_root,
+            working_dir,
+            git_branch,
+            db,
+            cost_cap,
+        )
+        .await
+    }
+
+    /// Returns the cost cap of a headless run, which its Harness workers
+    /// draw from, or `None` without one.
+    fn harness_cost_cap(&self) -> Option<CostCap> {
+        match &self.command {
+            Some(Command::Run(args)) => args.max_cost_usd.clone(),
+            Some(Command::Auth(_) | Command::Itself(_)) | None => None,
+        }
+    }
 }
 
 /// Commands that run instead of the terminal UI.
@@ -91,8 +128,9 @@ enum Command {
     /// later.
     ///
     /// Exits 0 when the session reached review, 3 when a turn failed, 4 when
-    /// a turn was cut off before it finished, and 5 when the session asked a
-    /// question the run did not answer.
+    /// a turn was cut off before it finished, 5 when the session asked a
+    /// question the run did not answer, and 6 when `--max-cost-usd` stopped
+    /// the run.
     Run(RunArgs),
     /// Manages this installation of Agentty.
     #[command(name = "self")]
@@ -209,6 +247,10 @@ struct RunArgs {
     /// Writes a JSON summary of the run to this file.
     #[arg(long, value_name = "FILE")]
     json_out: Option<PathBuf>,
+    /// Stops the run once its harness model requests would cost more than
+    /// this many US dollars, such as `0.50`; needs `--agent harness`.
+    #[arg(long, value_name = "USD", value_parser = headless::parse_max_cost_usd)]
+    max_cost_usd: Option<CostCap>,
     /// Id of a model the agent offers, such as `muse-spark-1.3`.
     #[arg(long, value_name = "ID")]
     model: String,
@@ -229,6 +271,29 @@ struct RunArgs {
 }
 
 impl RunArgs {
+    /// Rejects `--max-cost-usd` on an agent CLI: it reports what a turn cost
+    /// only once the turn ended, so no cap could stop it on the way.
+    ///
+    /// # Errors
+    /// Returns the usage error `agentty run` exits with.
+    fn validate(&self) -> Result<(), clap::Error> {
+        if self.max_cost_usd.is_none() || self.agent == AgentKind::Harness {
+            return Ok(());
+        }
+        let mut command = Cli::command();
+        command.build();
+        let mut run = command.find_subcommand("run").cloned().unwrap_or(command);
+
+        Err(run.error(
+            clap::error::ErrorKind::ArgumentConflict,
+            format!(
+                "`--max-cost-usd` needs `--agent harness`: `{}` reports what a turn cost only \
+                 once the turn ended, so the cap could not stop it",
+                self.agent
+            ),
+        ))
+    }
+
     /// Returns what the run sends, reading `--prompt-file` when given.
     ///
     /// # Errors
@@ -248,6 +313,7 @@ impl RunArgs {
         Ok(HeadlessRequest {
             agent: self.agent,
             answer_questions: self.answer_questions,
+            cost_cap: self.max_cost_usd.clone(),
             effort: self.effort,
             follow_ups: self.follow_ups.clone(),
             model: self.model.clone(),
@@ -277,6 +343,11 @@ fn main() -> ExitCode {
 async fn application() -> Exit {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
+    if let Some(Command::Run(args)) = &cli.command
+        && let Err(error) = args.validate()
+    {
+        error.exit();
+    }
     let result = match &cli.command {
         Some(Command::Auth(auth)) => match &auth.command {
             AuthCommand::Login(args) => run_login(args, &cli.platform_url).await,
@@ -550,8 +621,8 @@ async fn run_application<Output>(
 
     let result = run_with_analytics(
         Box::pin(async {
-            let auto_update = !cli.no_update && !headless;
-            let app = App::new(auto_update, agentty_root, working_dir, git_branch, db)
+            let app = cli
+                .app(agentty_root, working_dir, git_branch, db)
                 .with_context(trace)
                 .await;
             startup.finish(app.as_ref().map_or(Outcome::Failed, |_| Outcome::Completed));

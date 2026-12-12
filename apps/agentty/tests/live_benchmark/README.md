@@ -127,20 +127,24 @@ Leave both unset to run every case on every configured harness provider. Other s
 
 Before it starts each run, the benchmark adds up the `cost` of the finished runs: the
 `charge_micro_usd` of metered work plus the `api_equivalent_micro_usd` of work an agent
-CLI's subscription paid for. Once that reaches the limit, it starts no further run, so
-the last run may take the total past it. `agentty run` reports cost only in its summary
-at the end, so a running session is never stopped for its cost.
+CLI's subscription paid for. Once that reaches the limit, it starts no further run.
+While a limit is set, each harness run gets what is left of it as its `--max-cost-usd`
+cap, so the harness stops the session before a model request that would pass the limit;
+a run stopped there (`outcome` `cost_cap`) also starts no further run. The last request
+may still cost more than the harness estimated and take the total past the limit. An
+agent CLI reports its cost only when the session ends, so it is never stopped for its
+cost, and its run may take the total past the limit.
 
 A run whose summary holds neither figure, or that wrote no summary, has an unknown cost,
 never zero. It prints `WARN` and, while a limit is set, the benchmark starts no further
 run either: an unknown cost could be any amount, and stopping costs only a rerun, while
 going on could spend past the limit unseen. A provider that never reports prices, such
 as a local server, therefore stops the benchmark after its first run unless the limit is
-`none`. A harness run that failed before its first request costs nothing: its summary's
-`outcome` is `failed`, with no `requests`, no input or output `tokens`, and no
-`unreported_requests`. An agent CLI run never counts as free this way, because its
-summary lists no requests. The total is a lower bound when a run's cost is unknown or
-its usage went partly unreported.
+`none`. A harness run that failed, or stopped at its cost cap, before its first request
+costs nothing: its summary's `outcome` is `failed` or `cost_cap`, with no `requests`, no
+input or output `tokens`, and no `unreported_requests`. An agent CLI run never counts as
+free this way, because its summary lists no requests. The total is a lower bound when a
+run's cost is unknown or its usage went partly unreported.
 
 ## Results
 

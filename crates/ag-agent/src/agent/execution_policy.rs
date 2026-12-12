@@ -8,7 +8,9 @@ use super::backend::AgentBackendError;
 
 /// Rejects requested controls that the selected adapter cannot enforce.
 pub(crate) fn validate(kind: AgentKind, policy: &ExecutionPolicy) -> Result<(), AgentBackendError> {
-    let unsupported = if policy.max_concurrent_subagents.is_some()
+    let unsupported = if policy.cost_cap.is_some() && kind != AgentKind::Harness {
+        Some("cost cap")
+    } else if policy.max_concurrent_subagents.is_some()
         && !matches!(kind, AgentKind::Claude | AgentKind::Codex)
     {
         Some("subagent concurrency")

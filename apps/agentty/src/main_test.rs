@@ -243,6 +243,63 @@ fn cli_rejects_the_standalone_remote_control_flags() {
 }
 
 #[test]
+fn cli_parses_a_cost_cap_only_for_a_harness_run() {
+    // Arrange
+    let run = [
+        "agentty",
+        "run",
+        "--project",
+        "/tmp/project",
+        "--model",
+        "muse-spark-1.3",
+        "--prompt",
+        "Hello",
+    ];
+
+    // Act
+    let capped = Cli::try_parse_from(run.into_iter().chain(["--max-cost-usd", "0.25"]))
+        .expect("a capped run should parse");
+    let uncapped = Cli::try_parse_from(run).expect("an uncapped run should parse");
+    let on_claude =
+        Cli::try_parse_from(
+            run.into_iter()
+                .chain(["--agent", "claude", "--max-cost-usd", "1"]),
+        )
+        .expect("a capped agent CLI run parses before it is validated");
+    let invalid = Cli::try_parse_from(run.into_iter().chain(["--max-cost-usd", "0"]))
+        .expect_err("a zero cap is invalid");
+
+    // Assert
+    let capped_args = run_args(&capped).expect("a run command");
+    assert!(capped_args.validate().is_ok());
+    let request = capped_args.request().expect("request");
+    let cap = request.cost_cap.expect("a cost cap");
+    assert_eq!(cap.max_micro_usd(), 250_000);
+    assert_eq!(capped.harness_cost_cap(), Some(cap));
+    assert_eq!(uncapped.harness_cost_cap(), None);
+    assert_eq!(
+        Cli::try_parse_from(["agentty"])
+            .expect("TUI")
+            .harness_cost_cap(),
+        None
+    );
+    let rejected = run_args(&on_claude)
+        .expect("a run command")
+        .validate()
+        .expect_err("a cap on an agent CLI is rejected");
+    assert_eq!(rejected.kind(), ErrorKind::ArgumentConflict);
+    assert_eq!(rejected.exit_code(), 2);
+    let message = rejected.to_string();
+    assert!(
+        message.contains("`--max-cost-usd` needs `--agent harness`: `claude` reports"),
+        "{message}"
+    );
+    assert!(message.contains("agentty run"), "{message}");
+    assert_eq!(invalid.kind(), ErrorKind::ValueValidation);
+    assert!(invalid.to_string().contains("got `0`"), "{invalid}");
+}
+
+#[test]
 fn cli_parses_a_headless_run_with_the_trace_flags_after_it() {
     // Arrange
     let run = [

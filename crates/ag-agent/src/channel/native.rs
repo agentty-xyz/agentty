@@ -455,7 +455,10 @@ async fn session_run_options(
         options = options.extend_tools(handlers)?;
     }
 
-    Ok((options, escape_approvals))
+    Ok((
+        options.with_cost_cap(req.execution_policy.cost_cap.clone()),
+        escape_approvals,
+    ))
 }
 
 /// Returns whether the session compacts its earlier turns automatically, and

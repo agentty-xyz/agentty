@@ -1232,6 +1232,134 @@ async fn a_run_on_a_gateway_model_without_a_list_price_reports_the_cost_its_endp
 }
 
 #[tokio::test]
+async fn a_run_that_passes_its_cost_cap_stops_before_its_next_request_and_exits_6() -> TestResult {
+    // Arrange
+    // A gateway charges $0.01 for the turn's first response, a tool call,
+    // which takes the run past its $0.005 cap before the request that
+    // would carry the tool's result.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    respond(
+        &server,
+        r#""tool_call_id":"call-read""#,
+        2,
+        answer("Never answered.", &json!([])),
+    )
+    .await;
+    respond(
+        &server,
+        "Read the notes",
+        3,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call-read",
+                        "type": "function",
+                        "function": {
+                            "name": "read",
+                            "arguments": json!({"path": "missing.txt"}).to_string()
+                        }
+                    }]
+                }
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12,
+                      "cost": 0.01}
+        })),
+    )
+    .await;
+    let json_out = fixture.file("summary.json");
+    let mut command = fixture.command(&server);
+    command
+        .env("OPENAI_COMPATIBLE_BASE_URL", server.uri())
+        .env("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "40960")
+        .env("OPENAI_COMPATIBLE_MODEL", "gateway-model")
+        .arg("--project")
+        .arg(&fixture.project)
+        .args(["--model", "openai-compatible/gateway-model"])
+        .args(["--prompt", "Read the notes", "--follow-up", "Never sent"])
+        .args(["--max-cost-usd", "0.005", "--json-out"])
+        .arg(&json_out);
+
+    // Act
+    let output = command.output().await?;
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!stdout.contains("> Never sent"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "[Cost Cap] Stopped at the cost cap of $0.005: the harness model requests cost $0.01 \
+             so far."
+        ),
+        "{stdout}"
+    );
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["outcome"], "cost_cap");
+    assert_eq!(summary["exit_code"], 6);
+    assert_eq!(summary["failure"], "budget_exhausted");
+    assert_eq!(
+        summary["turns"],
+        json!([{"failure": "budget_exhausted", "status": "failed"}])
+    );
+    assert_eq!(summary["cost"]["cap_micro_usd"], 5_000, "{summary}");
+    assert_eq!(summary["cost"]["charge_micro_usd"], 10_000, "{summary}");
+    let answered = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .any(|request| String::from_utf8_lossy(&request.body).contains("call-read\""));
+    assert!(!answered, "the request past the cap was sent");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cost_cap_on_an_agent_cli_is_rejected_before_the_run_starts() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?.with_claude()?;
+    let server = provider().await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run_on_claude(
+            &server,
+            &[
+                "--prompt",
+                "Create notes",
+                "--max-cost-usd",
+                "1",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("`--max-cost-usd` needs `--agent harness`: `claude` reports"),
+        "{stderr}"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(!json_out.exists());
+    assert!(std::fs::read_dir(&fixture.agentty_root)?.next().is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_response_cut_off_inside_its_stream_is_listed_and_leaves_the_cost_incomplete()
 -> TestResult {
     // Arrange: the turn's first response streams an answer that repeats
