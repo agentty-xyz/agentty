@@ -1,0 +1,35 @@
+{
+  "milestones": [
+    {
+      "label": 7,
+      "title": "Manage beds",
+      "goal": "A grower creates, renames, copies, and removes the beds of a greenhouse, and sees what changed in each.",
+      "criteria": ["Every change to a bed shows in its activity log"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 12,
+      "milestone": 7,
+      "title": "Rename and delete a bed",
+      "brief": "Add rename and delete to the bed page. A deleted bed keeps its readings for thirty days.",
+      "repository": "acme/dashboard",
+      "state": "done"
+    },
+    {
+      "label": 13,
+      "milestone": 7,
+      "title": "Keep an activity log of every change to a bed",
+      "brief": "Record who changed a bed, what changed, and when, and show the newest entries on the bed page. Other features write their entries through one function.",
+      "repository": "acme/dashboard",
+      "criteria": ["A change to a bed adds one entry to its log"]
+    },
+    {
+      "label": 14,
+      "milestone": 7,
+      "title": "Export a bed's readings as a CSV file",
+      "brief": "Add a download of a bed's readings for a chosen period as a CSV file.",
+      "repository": "acme/dashboard"
+    }
+  ]
+}

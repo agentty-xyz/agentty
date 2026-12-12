@@ -8,6 +8,7 @@ use ag_evaluation::inventory::{self, Discovered, Inventory};
 use serde_json::Value;
 
 use crate::planner::answer::proposal_schema_value;
+use crate::planner::evaluation::case_names;
 use crate::planner::prompt::GUIDE;
 use crate::planner::tool::{Kind, definition};
 
@@ -83,6 +84,7 @@ fn runtime_instructions() -> Vec<Discovered> {
 /// Returns what is wrong with the entries of `inventory` that name the
 /// planner's instructions, compared with `found`.
 fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
+    let names = case_names();
     let mine = Inventory {
         entries: inventory
             .entries
@@ -92,7 +94,7 @@ fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
             .collect(),
     };
 
-    inventory::check(&mine, found, &[]).problems
+    inventory::check(&mine, found, &names).problems
 }
 
 #[test]

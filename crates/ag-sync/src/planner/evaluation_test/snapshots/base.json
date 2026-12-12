@@ -1,0 +1,94 @@
+{
+  "milestones": [
+    {
+      "label": 1,
+      "title": "Reliable watering",
+      "goal": "Every zone is watered on its schedule, also after a power cut or a dropped network.",
+      "criteria": [
+        "A schedule survives a power cut",
+        "A failed valve command is retried before the zone is reported dry"
+      ]
+    },
+    {
+      "label": 2,
+      "title": "Sensor readings",
+      "goal": "Every zone reports its soil moisture at a steady rate, and the dashboard charts what it reports.",
+      "criteria": [
+        "A zone reports soil moisture once a minute",
+        "The dashboard charts the last seven days of a zone"
+      ]
+    },
+    {
+      "label": 3,
+      "title": "Quiet nights",
+      "goal": "Fans and pumps stay off between 22:00 and 06:00 unless a plant is at risk.",
+      "criteria": ["Quiet hours are part of a zone's schedule"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 1,
+      "milestone": 1,
+      "title": "Keep the watering schedule across power cuts",
+      "brief": "Write the schedule of each zone to flash when it changes, and load it at start-up, so a power cut never leaves a zone without its schedule.",
+      "repository": "acme/controller",
+      "state": "done",
+      "criteria": ["The schedule is the same after a power cut"]
+    },
+    {
+      "label": 2,
+      "milestone": 1,
+      "title": "Skip a watering when the soil is already wet",
+      "brief": "Compare the zone's moisture with its wet threshold before a cycle starts, and skip the cycle when the soil is above it.",
+      "repository": "acme/controller",
+      "state": "done",
+      "depends_on": [1]
+    },
+    {
+      "label": 3,
+      "milestone": 1,
+      "title": "Retry a failed valve command",
+      "brief": "When a valve does not confirm that it opened, send the command again twice before the zone is reported as failed.",
+      "repository": "acme/controller"
+    },
+    {
+      "label": 4,
+      "milestone": 2,
+      "title": "Read the soil moisture sensor of a zone",
+      "brief": "Sample the capacitive sensor of each zone once a minute and keep the last reading in memory.",
+      "repository": "acme/controller",
+      "state": "done"
+    },
+    {
+      "label": 5,
+      "milestone": 2,
+      "title": "Store seven days of readings",
+      "brief": "Keep a rolling seven days of readings per zone in flash, thinned to one reading every five minutes after the first day.",
+      "repository": "acme/controller",
+      "depends_on": [4]
+    },
+    {
+      "label": 6,
+      "milestone": 2,
+      "title": "Chart a zone's readings on the dashboard",
+      "brief": "Draw the stored readings of a zone as a line chart on its page, with the wet and dry thresholds as bands.",
+      "repository": "acme/dashboard",
+      "depends_on": [5]
+    },
+    {
+      "label": 7,
+      "milestone": 3,
+      "title": "Add quiet hours to the schedule",
+      "brief": "Let a zone's schedule name a quiet window, and keep fans and pumps off inside it unless a reading says the plant is at risk.",
+      "repository": "acme/controller"
+    },
+    {
+      "label": 8,
+      "milestone": 3,
+      "title": "Show quiet hours on the zone page",
+      "brief": "Show the quiet window of a zone next to its schedule, and let a grower edit it.",
+      "repository": "acme/dashboard",
+      "depends_on": [7]
+    }
+  ]
+}

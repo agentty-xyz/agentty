@@ -1,0 +1,20 @@
+{
+  "milestones": [
+    {
+      "label": 6,
+      "title": "First greenhouse in minutes",
+      "goal": "A grower with a new greenhouse pairs a controller and sees live moisture in a few minutes.",
+      "criteria": ["A new greenhouse shows its first reading in under ten minutes"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 11,
+      "milestone": 6,
+      "title": "Pair a controller with a greenhouse by a code",
+      "brief": "The controller shows a six-digit code at first start-up, and the dashboard attaches the controller that shows the code to the greenhouse.",
+      "repository": "acme/dashboard",
+      "state": "done"
+    }
+  ]
+}

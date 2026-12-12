@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::domain::project::ProjectKey;
+use crate::mcp::evaluation::case::case_names;
 use crate::mcp::prompt::{self, IMPORT_ISSUES, PLAN_GOAL, SETUP_REPOSITORY};
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::{render, tool};
@@ -164,6 +165,7 @@ const ANSWERS: &str = "crates/ag-sync/src/mcp/render.rs";
 /// Returns what is wrong with the entries of `inventory` that name this
 /// crate's runtime instructions, compared with `found`.
 fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
+    let names = case_names();
     let mine = Inventory {
         entries: inventory
             .entries
@@ -178,7 +180,7 @@ fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
         source: ANSWERS.to_owned(),
     });
 
-    inventory::check(&mine, &found, &[]).problems
+    inventory::check(&mine, &found, &names).problems
 }
 
 #[test]

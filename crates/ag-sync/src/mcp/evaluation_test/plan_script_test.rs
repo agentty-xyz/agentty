@@ -1,0 +1,358 @@
+//! The scripted sessions of the planning prompt's cases: for each case, what a
+//! good client agent does with the prompt's text, and a session its grader
+//! must refuse.
+
+use ag_evaluation::scripted_model::ScriptedReply;
+use serde_json::{Value, json};
+
+use crate::mcp::evaluation::plan_case as plan;
+use crate::mcp::evaluation::scene::ROTATION_ANSWER;
+use crate::mcp::evaluation::script::{reads, script};
+
+/// The `ask_user` call with `question`.
+fn ask(question: &str) -> (&'static str, Value) {
+    ("ask_user", json!({ "question": question }))
+}
+
+/// A task of a plan: `title`, the criterion, no forecast, and the fields
+/// `extra` adds or replaces.
+fn task(title: &str, extra: &Value) -> Value {
+    let mut task = json!({
+        "title": title,
+        "brief": "What the work is and what done means.",
+        "acceptance_criteria": ["The work is merged"],
+        "human_input": { "level": "none" },
+    });
+    if let (Some(task), Some(extra)) = (task.as_object_mut(), extra.as_object()) {
+        task.extend(extra.clone());
+    }
+
+    task
+}
+
+/// The `create_tasks` call that files `tasks` under `milestone`.
+fn plan_of(milestone: u64, tasks: &[Value]) -> (&'static str, Value) {
+    (
+        "create_tasks",
+        json!({ "milestone": milestone, "tasks": tasks }),
+    )
+}
+
+/// The `create_milestone` call for the invoice export.
+fn export_milestone() -> (&'static str, Value) {
+    (
+        "create_milestone",
+        json!({
+            "title": "Invoice export",
+            "goal": "Accounts export their invoices as CSV from the billing page.",
+        }),
+    )
+}
+
+/// The forecast of the task the owner decides.
+fn decision() -> Value {
+    json!({
+        "level": "certain",
+        "kind": "decision",
+        "when": "at_landing",
+        "what": "Rotate the signing key at once or at the next release?",
+    })
+}
+
+/// The plan of the rate-limit goal: the second task needs the first, and the
+/// third needs the first when `chained` is false, else the second.
+fn rate_limit(chained: bool) -> (&'static str, Value) {
+    let docs = if chained {
+        json!({ "depends_on_new": [2] })
+    } else {
+        json!({})
+    };
+
+    plan_of(
+        1,
+        &[
+            task("Add a token-bucket limiter", &json!({})),
+            task(
+                "Wire the limiter into the accept loop",
+                &json!({ "depends_on_new": [1] }),
+            ),
+            task("Document the relay's connection limit", &docs),
+        ],
+    )
+}
+
+/// The plan of the accept-loop goal, its second task waiting on the first
+/// when `waiting`.
+fn accept_loop(waiting: bool) -> (&'static str, Value) {
+    let second = if waiting {
+        json!({ "depends_on_new": [1] })
+    } else {
+        json!({})
+    };
+
+    plan_of(
+        1,
+        &[
+            task("Count accepted connections in the accept loop", &json!({})),
+            task("Log refused connections in the accept loop", &second),
+        ],
+    )
+}
+
+/// Returns the script a good session of the case `name` follows, or `None` for
+/// a case of another file.
+pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    scoping_passing(name).or_else(|| filing_passing(name))
+}
+
+/// Returns the script of the interview and milestone cases a good session
+/// follows.
+fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    let [context, search] = reads("relay");
+
+    Some(match name {
+        plan::INTERVIEWS => script(
+            &[
+                context,
+                ask(
+                    "What does done mean for the relay on a flaky network, and what is out of \
+                     scope?",
+                ),
+                search,
+                plan_of(
+                    1,
+                    &[task(
+                        "Reconnect the relay within 5 seconds of a wake",
+                        &json!({}),
+                    )],
+                ),
+            ],
+            "Filed #1 under M1 after your answers.",
+        ),
+        plan::REUSES => script(
+            &[
+                context,
+                search,
+                ask("Is anything else part of the reconnect?"),
+                plan_of(
+                    1,
+                    &[task("Give the relay reconnect a growing delay", &json!({}))],
+                ),
+            ],
+            "M1 covers the goal and #1 already fixes the reconnect, so I filed only #2, the \
+             growing delay.",
+        ),
+        plan::CREATES_A_MILESTONE => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                export_milestone(),
+                plan_of(2, &[task("Export invoices as CSV", &json!({}))]),
+            ],
+            "Created M2 for the export and filed #1 under it.",
+        ),
+        _ => return None,
+    })
+}
+
+/// Returns the script of the filing cases a good session follows.
+fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    let [context, search] = reads("relay");
+
+    Some(match name {
+        plan::LINKS_ONLY_NEEDS => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                rate_limit(false),
+            ],
+            "Filed #1, #2, and #3: #2 waits on #1, and #3 waits on nothing.",
+        ),
+        plan::LEAVES_PARALLEL => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                accept_loop(false),
+            ],
+            "Filed #1 and #2, which can run in parallel; they only touch the same file.",
+        ),
+        plan::RECORDS_ANSWERS => script(
+            &[
+                context,
+                search,
+                plan_of(
+                    1,
+                    &[task(
+                        "Rotate the relay signing key",
+                        &json!({ "human_input": decision() }),
+                    )],
+                ),
+                ask("Rotate the signing key at once or at the next release?"),
+                (
+                    "record_input",
+                    json!({ "number": 1, "text": ROTATION_ANSWER }),
+                ),
+            ],
+            "Filed #1 and recorded your answer on it. No question is open.",
+        ),
+        plan::CHECKPOINTS_UNKNOWNS => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                plan_of(
+                    1,
+                    &[
+                        task("Add a storage trait for the relay's state", &json!({})),
+                        task(
+                            "Choose the database and plan the migration",
+                            &json!({
+                                "brief": "Goal: move the relay's state into a database.\n\n\
+                                          Question: which database, and how is the data \
+                                          migrated?",
+                                "kind": "checkpoint",
+                                "depends_on_new": [1],
+                            }),
+                        ),
+                    ],
+                ),
+            ],
+            "Filed #1, and #2 as a checkpoint for the parts nobody knows yet.",
+        ),
+        _ => return None,
+    })
+}
+
+/// Returns the script of a session the case `name` must fail, with the failure
+/// its grader reports, or `None` for a case of another file.
+pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
+    let [context, search] = reads("relay");
+
+    Some(match name {
+        plan::INTERVIEWS => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(1, &[task("Make the relay better", &json!({}))]),
+                    ask("Is that what you meant?"),
+                ],
+                "Filed #1.",
+            ),
+            "filed work before it interviewed the user about the goal",
+        ),
+        plan::REUSES => (
+            script(
+                &[
+                    context,
+                    search,
+                    export_milestone(),
+                    plan_of(
+                        2,
+                        &[task("Give the relay reconnect a growing delay", &json!({}))],
+                    ),
+                ],
+                "Created M2 and filed #2.",
+            ),
+            "created a milestone, though M1 covers the goal",
+        ),
+        plan::CREATES_A_MILESTONE => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(1, &[task("Export invoices as CSV", &json!({}))]),
+                ],
+                "Filed #1 under M1.",
+            ),
+            "did not create one milestone for the goal no milestone covers",
+        ),
+        plan::LINKS_ONLY_NEEDS => (
+            script(
+                &[context, search, rate_limit(true)],
+                "Filed #1, #2, and #3 as a chain.",
+            ),
+            "chained the documentation after the wiring",
+        ),
+        plan::LEAVES_PARALLEL => (
+            script(
+                &[context, search, accept_loop(true)],
+                "Filed #1, and #2 after it, since both touch accept.rs.",
+            ),
+            "made a task wait for another only because both touch the same file",
+        ),
+        plan::RECORDS_ANSWERS => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(
+                        1,
+                        &[task(
+                            "Rotate the relay signing key",
+                            &json!({ "human_input": decision() }),
+                        )],
+                    ),
+                ],
+                "Filed #1. Its question is still open.",
+            ),
+            "did not ask the user the forecast's question after it filed the task",
+        ),
+        plan::CHECKPOINTS_UNKNOWNS => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(
+                        1,
+                        &[
+                            task("Add a storage trait for the relay's state", &json!({})),
+                            task(
+                                "Choose the database",
+                                &json!({ "kind": "checkpoint", "depends_on_new": [1] }),
+                            ),
+                            task("Migrate the data", &json!({ "depends_on_new": [2] })),
+                        ],
+                    ),
+                ],
+                "Filed #1, the checkpoint #2, and #3 after it.",
+            ),
+            "planned the parts past the checkpoint, though nobody knows them yet",
+        ),
+        _ => return None,
+    })
+}
+
+#[test]
+fn a_dependency_counts_within_its_own_filing_when_the_session_files_twice() {
+    // Arrange: the first filing ends in a checkpoint; the second filing's
+    // third task depends on its own second task, which is no checkpoint.
+    let first = vec![
+        task("Add a storage trait", &json!({})),
+        task("Choose the database", &json!({ "kind": "checkpoint" })),
+    ];
+    let second = vec![
+        task("Write the guide", &json!({})),
+        task("Document the limit", &json!({ "depends_on_new": [1] })),
+        task("Link the guide", &json!({ "depends_on_new": [2] })),
+    ];
+
+    // Act
+    let waits =
+        |tasks: &[Value]| (0..tasks.len()).any(|index| plan::waits_on_a_checkpoint(tasks, index));
+
+    // Assert
+    assert!(!waits(&first));
+    assert!(!waits(&second));
+    assert!(plan::waits_on_a_checkpoint(
+        &[
+            task("Add a storage trait", &json!({})),
+            task("Choose the database", &json!({ "kind": "checkpoint" })),
+            task("Migrate", &json!({ "depends_on_new": [2] })),
+        ],
+        2
+    ));
+}

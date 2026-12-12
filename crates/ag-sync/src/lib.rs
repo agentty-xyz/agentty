@@ -29,3 +29,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 #[cfg(test)]
 #[path = "logging_test_support_test.rs"]
 pub(crate) mod logging;
+
+#[cfg(test)]
+#[path = "agent_test_support_test.rs"]
+pub(crate) mod agent;

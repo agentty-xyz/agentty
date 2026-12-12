@@ -1,0 +1,20 @@
+{
+  "milestones": [
+    {
+      "label": 5,
+      "title": "Switch to new firmware without stopping the watering",
+      "goal": "After an update installs, a grower switches the controller to the new firmware from the dashboard, and no zone misses the watering that is due.",
+      "criteria": ["A zone that is being watered at the switch gets all its water"]
+    }
+  ],
+  "tasks": [
+    {
+      "label": 10,
+      "milestone": 5,
+      "title": "Find how the controller can switch firmware without missing a watering",
+      "brief": "Find how the controller can run the new firmware without a power cycle, and what happens to a zone that is mid-cycle when it does.",
+      "repository": "acme/controller",
+      "kind": "checkpoint"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+//! Graded cases for Sync's `INSTRUCTIONS` and the reach lines it adds.
+//!
+//! A case seeds a project through Sync's own tools, and [`client`] runs an
+//! agent loop over those tools and the in-memory store with the instructions a
+//! client receives. A grader reads the calls the agent made. The tests script
+//! a model through `ScriptedModel` and prove each grader with a passing and a
+//! failing session. No test calls a real model, and
+//! `evaluations/inventory.toml` lists the cases each instruction has.
+
+#[path = "evaluation_test/bridge_test.rs"]
+mod bridge;
+#[path = "evaluation_test/case_test.rs"]
+pub(crate) mod case;
+#[path = "evaluation_test/client_test.rs"]
+pub(crate) mod client;
+#[path = "evaluation_test/decision_case_test.rs"]
+pub(crate) mod decision_case;
+#[path = "evaluation_test/decision_script_test.rs"]
+pub(crate) mod decision_script;
+#[path = "evaluation_test/grade_test.rs"]
+pub(crate) mod grade;
+#[path = "evaluation_test/group_case_test.rs"]
+pub(crate) mod group_case;
+#[path = "evaluation_test/group_script_test.rs"]
+pub(crate) mod group_script;
+#[path = "evaluation_test/idea_case_test.rs"]
+pub(crate) mod idea_case;
+#[path = "evaluation_test/idea_scene_test.rs"]
+mod idea_scene;
+#[path = "evaluation_test/idea_script_test.rs"]
+pub(crate) mod idea_script;
+#[path = "evaluation_test/import_case_test.rs"]
+pub(crate) mod import_case;
+#[path = "evaluation_test/import_scene_test.rs"]
+mod import_scene;
+#[path = "evaluation_test/import_script_test.rs"]
+pub(crate) mod import_script;
+#[path = "evaluation_test/keyless_case_test.rs"]
+pub(crate) mod keyless_case;
+#[path = "evaluation_test/keyless_scene_test.rs"]
+mod keyless_scene;
+#[path = "evaluation_test/keyless_script_test.rs"]
+pub(crate) mod keyless_script;
+#[path = "evaluation_test/plan_case_test.rs"]
+pub(crate) mod plan_case;
+#[path = "evaluation_test/plan_scene_test.rs"]
+mod plan_scene;
+#[path = "evaluation_test/plan_script_test.rs"]
+pub(crate) mod plan_script;
+#[path = "evaluation_test/refusal_case_test.rs"]
+pub(crate) mod refusal_case;
+#[path = "evaluation_test/refusal_script_test.rs"]
+pub(crate) mod refusal_script;
+#[path = "evaluation_test/scene_test.rs"]
+pub(crate) mod scene;
+#[path = "evaluation_test/script_test.rs"]
+pub(crate) mod script;
+#[path = "evaluation_test/setup_case_test.rs"]
+pub(crate) mod setup_case;
+#[path = "evaluation_test/setup_script_test.rs"]
+pub(crate) mod setup_script;
+#[path = "evaluation_test/workspace_test.rs"]
+pub(crate) mod workspace;
+#[path = "evaluation_test/world_test.rs"]
+pub(crate) mod world;
