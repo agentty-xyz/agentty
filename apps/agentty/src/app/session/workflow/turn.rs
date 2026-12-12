@@ -534,6 +534,16 @@ async fn prepare_turn_request(
             let base_commit = base_branch_scope(context)
                 .fork_point(turn_metadata.session_agent.kind())
                 .await;
+            // A failed load offers no review outcomes, as a session without
+            // a review request; a turn that targets threads still gets them.
+            let has_review_request = matches!(
+                context
+                    .db
+                    .reviews()
+                    .load_session_review_request(&context.session_id)
+                    .await,
+                Ok(Some(_))
+            );
 
             PreparedTurnRequest {
                 request: TurnRequest {
@@ -554,7 +564,7 @@ async fn prepare_turn_request(
                     request_kind,
                     response_style: settings.response_style,
                     sandbox_escapes,
-                    session_turn_kind: turn_metadata.session_turn_kind(),
+                    session_turn_kind: turn_metadata.session_turn_kind(has_review_request),
                     speed_mode: settings.speed_mode,
                     sync_mcp,
                     task_context: settings.task_context,

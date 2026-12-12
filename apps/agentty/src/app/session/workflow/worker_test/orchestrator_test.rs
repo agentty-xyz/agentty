@@ -1180,7 +1180,7 @@ async fn the_worker_decides_as_a_turn_starts_whether_it_runs_read_only_and_recor
 }
 
 #[test]
-fn a_turn_kind_follows_its_read_only_decision_then_its_review_threads() {
+fn a_turn_kind_follows_its_read_only_decision_then_its_session_review_request() {
     // Arrange
     let threads = vec!["thread-1".to_string()];
     let chat = default_turn_metadata();
@@ -1195,13 +1195,19 @@ fn a_turn_kind_follows_its_read_only_decision_then_its_review_threads() {
     };
 
     // Act
-    let kinds = [&chat, &review, &orchestrating].map(TurnMetadata::session_turn_kind);
+    let kinds = [
+        chat.session_turn_kind(false),
+        chat.session_turn_kind(true),
+        review.session_turn_kind(false),
+        orchestrating.session_turn_kind(true),
+    ];
 
     // Assert
     assert_eq!(
         kinds,
         [
             ag_protocol::SessionTurnKind::Chat,
+            ag_protocol::SessionTurnKind::ReviewComments,
             ag_protocol::SessionTurnKind::ReviewComments,
             ag_protocol::SessionTurnKind::Orchestrator,
         ]

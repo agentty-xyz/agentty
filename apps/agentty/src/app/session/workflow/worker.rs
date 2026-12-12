@@ -163,12 +163,19 @@ impl TurnMetadata {
 
     /// The kind of session turn this is, which selects the optional fields
     /// of its answer schema: an orchestrator turn is offered graph
-    /// directives, whether or not its brief can be built, and a turn that
-    /// targets review threads is offered their outcomes.
-    pub(super) fn session_turn_kind(&self) -> SessionTurnKind {
+    /// directives, whether or not its brief can be built, and every other
+    /// turn of a session with a forge review request, the only sessions
+    /// whose turns can target review threads, is offered their outcomes.
+    ///
+    /// The review-comment kind follows the session rather than the turn,
+    /// so a session's ordinary turns and its review-comment turns send the
+    /// same schema and keep the provider's cached prefix: the kind changes
+    /// once, when the session gets its review request. A turn that targets
+    /// threads is offered their outcomes even without one.
+    pub(super) fn session_turn_kind(&self, has_review_request: bool) -> SessionTurnKind {
         if self.is_read_only_orchestrator_turn() {
             SessionTurnKind::Orchestrator
-        } else if !self.review_comment_thread_ids.is_empty() {
+        } else if has_review_request || !self.review_comment_thread_ids.is_empty() {
             SessionTurnKind::ReviewComments
         } else {
             SessionTurnKind::Chat

@@ -419,11 +419,13 @@ pub struct TurnRequest {
     pub sandbox_escapes: crate::SandboxEscapes,
     /// Kind of an interactive session turn, which selects the optional
     /// fields its answer schema offers: `Orchestrator` for a turn that
-    /// orchestrates the session's graphs, `ReviewComments` for one whose
-    /// prompt supplies forge thread IDs, `GraphNode` for a graph task node,
-    /// and `Chat` otherwise. The host chooses it from how the turn is set
-    /// up, so turns of one kind keep one schema. Other request kinds ignore
-    /// it.
+    /// orchestrates the session's graphs, `ReviewComments` for one that can
+    /// be given forge thread IDs, `GraphNode` for a graph task node, and
+    /// `Chat` otherwise. The host chooses it from how the turn is set up,
+    /// so turns of one kind keep one schema and the provider's prompt
+    /// cache; switching kind within one conversation costs the cached
+    /// prefix and, on Antigravity, a runtime restart. Other request kinds
+    /// ignore it.
     pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for the turn.
     pub speed_mode: SpeedMode,

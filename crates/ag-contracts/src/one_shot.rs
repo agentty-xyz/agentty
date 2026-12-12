@@ -42,7 +42,8 @@ pub struct OneShotRequest {
     /// Canonical request kind for this isolated prompt.
     pub request_kind: AgentRequestKind,
     /// Kind of a session-turn prompt, which selects the optional fields its
-    /// answer schema offers; other request kinds ignore it.
+    /// answer schema offers; other request kinds ignore it. A one-shot
+    /// prompt starts no conversation, so its kind costs no cached prefix.
     pub session_turn_kind: SessionTurnKind,
     /// Response-speed preference for the one-shot prompt.
     pub speed_mode: SpeedMode,

@@ -36,7 +36,9 @@ pub enum ProtocolRequestProfile {
 ///
 /// The host chooses it from how the turn is set up, never from what its
 /// prompt says, so every turn of one kind in a session is given the same
-/// schema and the provider's prompt cache keeps it. Responses are parsed
+/// schema and the provider's prompt cache keeps it. Switching kind within
+/// one conversation changes the schema, which costs the cached prefix and,
+/// on Antigravity, a runtime restart. Responses are parsed
 /// the same way for every kind: a field the schema leaves out reads as
 /// empty. Other profiles ignore it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -50,7 +52,7 @@ pub enum SessionTurnKind {
     /// A read-only orchestrator turn, whose prompt holds the
     /// `orchestrator-status` block, offered `graph_directives`.
     Orchestrator,
-    /// A turn whose prompt supplies forge review-thread IDs, offered
+    /// A turn that can be given forge review-thread IDs, offered
     /// `review_comment_outcomes`.
     ReviewComments,
 }
