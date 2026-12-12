@@ -77,7 +77,8 @@ const FIRMWARE_IDEA: &str =
     "After an update installs, a grower can switch the controller to the new firmware without \
      stopping the watering that is due.\n\nToday an update writes the new image, but the \
      controller keeps running the old firmware until a power cycle, and the power cycle skips the \
-     cycle that was due at that moment.\n\nDone means the grower switches to the installed \
+     cycle that was due at that moment. How the controller can switch firmware without stopping a \
+     watering that is due is not known yet.\n\nDone means the grower switches to the installed \
      firmware from the dashboard; zones that are idle carry on as they were, and a zone that is \
      being watered either finishes its cycle or resumes with the water it still owes; the limits \
      are documented.";
