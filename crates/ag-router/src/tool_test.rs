@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::model::ModelError;
-use crate::tool::{ToolCall, ToolDefinition, is_valid_function_name};
+use crate::tool::{ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name};
 
 #[test]
 fn generic_tool_definition_exposes_wire_fields() {
@@ -149,5 +149,33 @@ fn keeps_bounded_assistant_text_and_drops_blank_text() {
     assert!(!format!("{noted:?}").contains("alpha_one"));
     assert_eq!(blank.assistant_text(), None);
     assert_eq!(call().assistant_text(), None);
+    assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
+}
+
+#[test]
+fn keeps_a_bounded_thought_signature_for_its_provider_only() {
+    // Arrange
+    let call = || ToolCall::from_json("id".to_string(), "lookup", "{}", None).expect("valid call");
+    let oversized = "x".repeat(crate::schema::RESPONSE_CONTENT_LIMIT_BYTES + 1);
+
+    // Act
+    let signed = call()
+        .with_thought_signature(Some(ThoughtSignature::new("gemini", "sig-secret")))
+        .expect("bounded signature");
+    let empty = call()
+        .with_thought_signature(Some(ThoughtSignature::new("gemini", "")))
+        .expect("empty signature");
+    let error = call().with_thought_signature(Some(ThoughtSignature::new("gemini", oversized)));
+
+    // Assert
+    let signature = signed.thought_signature().expect("signature kept");
+    assert_eq!(signature.provider(), "gemini");
+    assert_eq!(signature.value(), "sig-secret");
+    assert_eq!(signed.thought_signature_for("gemini"), Some("sig-secret"));
+    assert_eq!(signed.thought_signature_for("other"), None);
+    assert!(!format!("{signed:?}").contains("sig-secret"));
+    assert!(format!("{signed:?}").contains("gemini"));
+    assert_eq!(empty.thought_signature(), None);
+    assert_eq!(call().thought_signature_for("gemini"), None);
     assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
 }

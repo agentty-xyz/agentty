@@ -978,6 +978,19 @@ impl core::fmt::Debug for ag_router::ThinkingOptions
 pub fn ag_router::ThinkingOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_router::ThinkingOptions
 impl core::marker::StructuralPartialEq for ag_router::ThinkingOptions
+pub struct ag_router::ThoughtSignature
+impl ag_router::ThoughtSignature
+pub fn ag_router::ThoughtSignature::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_router::ThoughtSignature::provider(&self) -> &str
+pub fn ag_router::ThoughtSignature::value(&self) -> &str
+impl core::clone::Clone for ag_router::ThoughtSignature
+pub fn ag_router::ThoughtSignature::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::ThoughtSignature
+impl core::cmp::PartialEq for ag_router::ThoughtSignature
+pub fn ag_router::ThoughtSignature::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_router::ThoughtSignature
+pub fn ag_router::ThoughtSignature::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_router::ThoughtSignature
 pub struct ag_router::ToolCall
 impl ag_router::ToolCall
 pub fn ag_router::ToolCall::arguments(&self) -> core::option::Option<&serde_json::value::Value>
@@ -988,7 +1001,9 @@ pub fn ag_router::ToolCall::id(&self) -> &str
 pub fn ag_router::ToolCall::malformed_reason(&self) -> core::option::Option<&str>
 pub fn ag_router::ToolCall::name(&self) -> &str
 pub fn ag_router::ToolCall::reasoning_content(&self) -> core::option::Option<&str>
+pub fn ag_router::ToolCall::thought_signature(&self) -> core::option::Option<&ag_router::ThoughtSignature>
 pub fn ag_router::ToolCall::with_assistant_text(self, core::option::Option<alloc::string::String>) -> core::result::Result<Self, ag_router::ModelError>
+pub fn ag_router::ToolCall::with_thought_signature(self, core::option::Option<ag_router::ThoughtSignature>) -> core::result::Result<Self, ag_router::ModelError>
 impl core::clone::Clone for ag_router::ToolCall
 pub fn ag_router::ToolCall::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::ToolCall

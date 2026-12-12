@@ -48,6 +48,53 @@ impl ToolDefinition {
 /// object under this key instead of verbatim.
 const MALFORMED_ARGUMENTS_KEY: &str = "malformed_arguments";
 
+/// Opaque signature a provider attached to one tool call, such as the
+/// thought signature Gemini's thinking models attach to their function calls,
+/// with the identifier of the provider specification that returned it.
+///
+/// The provider expects it back, unchanged, on the call it came with in every
+/// later request of the conversation. It is replayed only to the provider
+/// specification with the same identifier (see [`crate::ProviderSpec::id`]),
+/// and only over Chat Completions; every other request leaves it out. Its
+/// value is redacted from debug output.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ThoughtSignature {
+    provider: String,
+    value: String,
+}
+
+impl ThoughtSignature {
+    /// Creates the signature `value` that the provider specification
+    /// identified by `provider` returned.
+    pub fn new(provider: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Returns the identifier of the provider specification that returned
+    /// the signature.
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    /// Returns the signature exactly as the provider sent it.
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+}
+
+impl fmt::Debug for ThoughtSignature {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ThoughtSignature")
+            .field("provider", &self.provider)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// One model-requested function call. Execution belongs to the caller.
 ///
 /// A call whose arguments are not a JSON object is kept with its raw text and
@@ -61,6 +108,7 @@ pub struct ToolCall {
     id: String,
     name: String,
     reasoning_content: Option<String>,
+    thought_signature: Option<ThoughtSignature>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -85,6 +133,7 @@ impl fmt::Debug for ToolCall {
                 "reasoning_content",
                 &self.reasoning_content.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("thought_signature", &self.thought_signature)
             .finish()
     }
 }
@@ -139,6 +188,7 @@ impl ToolCall {
             id,
             name,
             reasoning_content,
+            thought_signature: None,
         })
     }
 
@@ -156,6 +206,25 @@ impl ToolCall {
             schema::ensure_content_size(text).map_err(ModelError::from)?;
         }
         self.assistant_text = text.filter(|text| !text.trim().is_empty());
+
+        Ok(self)
+    }
+
+    /// Attaches the signature the provider returned with this call, to be
+    /// replayed with it (see [`ThoughtSignature`]). A signature whose value
+    /// is empty is not kept.
+    ///
+    /// # Errors
+    /// Returns [`ModelError::ResponseContentTooLarge`] for an oversized
+    /// signature.
+    pub fn with_thought_signature(
+        mut self,
+        signature: Option<ThoughtSignature>,
+    ) -> Result<Self, ModelError> {
+        if let Some(signature) = &signature {
+            schema::ensure_content_size(signature.value()).map_err(ModelError::from)?;
+        }
+        self.thought_signature = signature.filter(|signature| !signature.value().is_empty());
 
         Ok(self)
     }
@@ -213,6 +282,21 @@ impl ToolCall {
     /// Returns the assistant text written beside this call, if any.
     pub fn assistant_text(&self) -> Option<&str> {
         self.assistant_text.as_deref()
+    }
+
+    /// Returns the signature the provider returned with this call, if any.
+    pub fn thought_signature(&self) -> Option<&ThoughtSignature> {
+        self.thought_signature.as_ref()
+    }
+
+    /// Returns the signature replayed with this call to the provider
+    /// specification identified by `provider`: its own signature, never one
+    /// another provider returned.
+    pub(crate) fn thought_signature_for(&self, provider: &str) -> Option<&str> {
+        self.thought_signature
+            .as_ref()
+            .filter(|signature| signature.provider == provider)
+            .map(ThoughtSignature::value)
     }
 }
 

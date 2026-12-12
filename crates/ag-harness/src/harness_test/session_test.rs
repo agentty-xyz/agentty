@@ -463,6 +463,78 @@ async fn assistant_text_beside_tool_calls_replays_after_reopen() {
 }
 
 #[tokio::test]
+async fn thought_signatures_of_tool_calls_replay_after_reopen() {
+    // Arrange
+    let signature = ag_router::ThoughtSignature::new("gemini", "sig-read");
+    let mut model = model();
+    let mut sequence = Sequence::new();
+    let returned = signature.clone();
+    model
+        .expect_complete()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(move |_| {
+            let call = read_call("call_read")
+                .with_thought_signature(Some(returned.clone()))
+                .expect("bounded signature");
+
+            Ok(response_without_metadata(ModelResponse::ToolCall(call)))
+        });
+    model
+        .expect_complete()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(|_| {
+            Ok(response_without_metadata(ModelResponse::Output(
+                json!({"summary": "workspace"}),
+            )))
+        });
+    let replayed = signature.clone();
+    model
+        .expect_complete()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .withf(move |request| {
+            matches!(
+                &request.messages()[1],
+                ModelMessage::AssistantToolCall(call)
+                    if call.id() == "call_read" && call.thought_signature() == Some(&replayed)
+            )
+        })
+        .returning(|_| {
+            Ok(response_without_metadata(ModelResponse::Output(
+                json!({"summary": "recalled"}),
+            )))
+        });
+    let directory = tempdir().expect("temporary directory should be created");
+    let harness =
+        read_harness(model, readable_file_system()).database(directory.path().join("harness.db"));
+    let mut session = harness
+        .session("session-a", object_schema())
+        .create()
+        .await
+        .expect("session should be created");
+    session
+        .send("inspect the manifest")
+        .await
+        .expect("first turn should succeed");
+    drop(session);
+
+    // Act
+    let mut resumed = harness
+        .resume("session-a")
+        .await
+        .expect("session should reopen");
+    let recalled = resumed
+        .send("what did you find?")
+        .await
+        .expect("replayed turn should succeed");
+
+    // Assert
+    assert_eq!(recalled.output(), &json!({"summary": "recalled"}));
+}
+
+#[tokio::test]
 async fn session_replays_a_failed_turn_with_its_stop_note() {
     // Arrange
     let mut model = model();

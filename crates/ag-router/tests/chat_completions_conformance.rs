@@ -1553,3 +1553,228 @@ async fn resends_an_unstreamed_response_that_finishes_for_an_unreported_error()
 
     Ok(())
 }
+
+/// Returns the `read` tool the thought-signature exchanges offer.
+fn read_tool() -> ag_router::ToolDefinition {
+    ag_router::ToolDefinition::new(
+        "read",
+        "Read one file.",
+        json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    )
+}
+
+/// Runs the second step of a tool exchange: replays `calls`, answered with
+/// their results, to `server` through `spec`, and returns the replayed
+/// assistant tool-call message the server received.
+async fn replay_calls(
+    server: &MockServer,
+    spec: ProviderSpec,
+    model: &str,
+    calls: Vec<ag_router::ToolCall>,
+) -> Result<Value, Box<dyn Error>> {
+    let mut history = vec![ag_router::ModelMessage::User("Read both.".to_string())];
+    let results = calls
+        .iter()
+        .map(|call| ag_router::ModelMessage::ToolResult {
+            call_id: call.id().to_string(),
+            content: "text".to_string(),
+            name: call.name().to_string(),
+        })
+        .collect::<Vec<_>>();
+    history.push(ag_router::ModelMessage::AssistantToolCalls(calls));
+    history.extend(results);
+    let request = ag_router::ModelRequest::text_chat(model, history, vec![read_tool()]);
+    let _ = Router::new([spec])?.execute(request).await;
+    let body: Value = serde_json::from_slice(&conformance::only_request(server).await?.body)?;
+
+    Ok(body["messages"][1].clone())
+}
+
+/// Returns the calls of `completion`, failing for any other completion.
+fn completed_calls(completion: Completion) -> Result<Vec<ag_router::ToolCall>, Box<dyn Error>> {
+    match completion {
+        Completion::ToolCalls { calls, .. } => Ok(calls),
+        other => Err(format!("expected tool calls, got {other:?}").into()),
+    }
+}
+
+/// Returns the signatures `calls` carry, as `(provider, value)` pairs.
+fn signatures(calls: &[ag_router::ToolCall]) -> Vec<Option<(String, String)>> {
+    calls
+        .iter()
+        .map(|call| {
+            call.thought_signature().map(|signature| {
+                (
+                    signature.provider().to_string(),
+                    signature.value().to_string(),
+                )
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn replays_the_thought_signature_of_an_unstreamed_call_to_its_provider()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    // Gemini signs only the first of parallel calls.
+    let first = server(
+        200,
+        &json!({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+                {"id": "call_a", "type": "function",
+                 "function": {"name": "read", "arguments": "{\"path\":\"a.txt\"}"},
+                 "extra_content": {"google": {"thought_signature": "sig-a"}}},
+                {"id": "call_b", "type": "function",
+                 "function": {"name": "read", "arguments": "{\"path\":\"b.txt\"}"}}
+            ]
+        }}]})
+        .to_string(),
+    )
+    .await;
+    let second = server(200, COMPLETION).await;
+    let request = ag_router::ModelRequest::text_chat(
+        "custom/gemini-3-flash",
+        vec![ag_router::ModelMessage::User("Read both.".to_string())],
+        vec![read_tool()],
+    );
+
+    // Act
+    let completion = Router::new([custom(&first)])?.execute(request).await?;
+    let calls = completed_calls(completion)?;
+    let read_signatures = signatures(&calls);
+    let replayed = replay_calls(&second, custom(&second), "custom/gemini-3-flash", calls).await?;
+
+    // Assert
+    assert_eq!(
+        read_signatures,
+        [Some(("custom".to_string(), "sig-a".to_string())), None]
+    );
+    assert_eq!(
+        replayed["tool_calls"][0]["extra_content"],
+        json!({"google": {"thought_signature": "sig-a"}})
+    );
+    assert_eq!(replayed["tool_calls"][1].get("extra_content"), None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn replays_the_thought_signatures_of_streamed_calls_to_their_provider()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let fragment = |fragment: Value| json!({"choices": [{"index": 0, "delta": {"tool_calls": [fragment]}, "finish_reason": null}]});
+    // A signature may come with a call's first fragment or a later one.
+    let first = stream_server(&[
+        fragment(json!({"index": 0, "id": "call_a", "type": "function",
+            "function": {"name": "read", "arguments": ""},
+            "extra_content": {"google": {"thought_signature": "sig-a"}}})),
+        fragment(json!({"index": 0, "function": {"arguments": "{\"path\":\"a.txt\"}"}})),
+        fragment(json!({"index": 1, "id": "call_b", "type": "function",
+            "function": {"name": "read", "arguments": "{\"path\":"}})),
+        fragment(json!({"index": 1, "function": {"arguments": "\"b.txt\"}"},
+            "extra_content": {"google": {"thought_signature": "sig-b"}}})),
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}),
+    ])
+    .await;
+    let second = server(200, COMPLETION).await;
+    let request = ag_router::ModelRequest::text_chat(
+        "custom/gemini-3-flash",
+        vec![ag_router::ModelMessage::User("Read both.".to_string())],
+        vec![read_tool()],
+    );
+
+    // Act
+    let completion = Router::new([custom(&first)])?.execute(request).await?;
+    let calls = completed_calls(completion)?;
+    let read_signatures = signatures(&calls);
+    let replayed = replay_calls(&second, custom(&second), "custom/gemini-3-flash", calls).await?;
+
+    // Assert
+    assert_eq!(
+        read_signatures,
+        [
+            Some(("custom".to_string(), "sig-a".to_string())),
+            Some(("custom".to_string(), "sig-b".to_string()))
+        ]
+    );
+    let replayed_signatures = replayed["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|call| call["extra_content"]["google"]["thought_signature"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(replayed_signatures, [json!("sig-a"), json!("sig-b")]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn never_sends_a_thought_signature_to_another_provider_or_protocol()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let signed = || -> Result<Vec<ag_router::ToolCall>, ModelError> {
+        Ok(vec![
+            ag_router::ToolCall::from_json("call_a".to_string(), "read", "{}", None)?
+                .with_thought_signature(Some(ag_router::ThoughtSignature::new(
+                    "custom", "sig-a",
+                )))?,
+        ])
+    };
+    let any_path = || async {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(mock::reply(400, "{}", "application/json"))
+            .mount(&server)
+            .await;
+        server
+    };
+    let other_chat = any_path().await;
+    let responses = any_path().await;
+    let anthropic = any_path().await;
+    let base_url = |server: &MockServer| format!("{}/v1", server.uri());
+    let cases = [
+        (
+            &other_chat,
+            ProviderSpec::new(
+                "other",
+                WireProtocol::ChatCompletions,
+                base_url(&other_chat),
+            ),
+            "other/gemini-3-flash",
+        ),
+        (
+            &responses,
+            ProviderSpec::new("custom", WireProtocol::Responses, base_url(&responses)),
+            "custom/gpt-5",
+        ),
+        (
+            &anthropic,
+            ProviderSpec::new(
+                "custom",
+                WireProtocol::AnthropicMessages,
+                base_url(&anthropic),
+            )
+            .with_auth(Auth::Header {
+                name: "x-api-key".to_string(),
+                value: "test-key".to_string(),
+            }),
+            "custom/claude",
+        ),
+    ];
+
+    for (server, spec, model) in cases {
+        // Act
+        let _ = replay_calls(server, spec, model, signed()?).await?;
+
+        // Assert
+        let body = String::from_utf8(conformance::only_request(server).await?.body)?;
+        assert!(body.contains("call_a"), "{model}: {body}");
+        assert!(!body.contains("sig-a"), "{model}: {body}");
+        assert!(!body.contains("thought_signature"), "{model}: {body}");
+    }
+
+    Ok(())
+}

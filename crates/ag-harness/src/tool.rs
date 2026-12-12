@@ -497,6 +497,9 @@ pub struct ToolCall {
     /// order, and their values, as compact JSON. `None` for arguments kept
     /// verbatim as malformed or unknown.
     sent: Option<String>,
+    /// The signature the provider returned with this call, replayed with it
+    /// to that provider only (see [`ag_router::ThoughtSignature`]).
+    thought_signature: Option<ag_router::ThoughtSignature>,
 }
 
 impl ToolCall {
@@ -558,6 +561,7 @@ impl ToolCall {
                     reasoning_content,
                     repairs: Vec::new(),
                     sent: None,
+                    thought_signature: None,
                 });
             }
             None => {
@@ -598,6 +602,7 @@ impl ToolCall {
             reasoning_content,
             repairs,
             sent,
+            thought_signature: None,
         })
     }
 
@@ -643,6 +648,31 @@ impl ToolCall {
         self.assistant_text = text.filter(|text| !text.trim().is_empty());
 
         Ok(self)
+    }
+
+    /// Attaches the signature the provider returned with this call. It is
+    /// stored with the call and replayed with it, and the router sends it
+    /// only to the provider that returned it. A signature whose value is
+    /// empty is not kept.
+    ///
+    /// # Errors
+    /// Returns [`crate::ModelError`] for an oversized signature.
+    pub(crate) fn with_thought_signature(
+        mut self,
+        signature: Option<ag_router::ThoughtSignature>,
+    ) -> Result<Self, model::ModelError> {
+        if let Some(signature) = &signature {
+            schema_contract::ensure_content_size(signature.value())
+                .map_err(model::ModelError::from_validation)?;
+        }
+        self.thought_signature = signature.filter(|signature| !signature.value().is_empty());
+
+        Ok(self)
+    }
+
+    /// Returns the signature the provider returned with this call, if any.
+    pub(crate) fn thought_signature(&self) -> Option<&ag_router::ThoughtSignature> {
+        self.thought_signature.as_ref()
     }
 
     /// Returns the typed arguments for this native tool call.
@@ -833,9 +863,9 @@ impl ToolCall {
         self.assistant_text.as_deref()
     }
 
-    /// Returns this call with its identifier and arguments, replayed with
-    /// `reasoning_content` and `assistant_text` instead of its own, as a
-    /// request to a model of another reasoning family replays it.
+    /// Returns this call with its identifier, arguments, and signature,
+    /// replayed with `reasoning_content` and `assistant_text` instead of its
+    /// own, as a request to a model of another reasoning family replays it.
     pub(crate) fn replayed_as(
         &self,
         reasoning_content: Option<String>,
@@ -848,6 +878,7 @@ impl ToolCall {
             reasoning_content,
             repairs: self.repairs.clone(),
             sent: self.sent.clone(),
+            thought_signature: self.thought_signature.clone(),
         }
     }
 }
@@ -869,6 +900,7 @@ impl fmt::Debug for ToolCall {
             )
             .field("repairs", &self.repairs)
             .field("sent", &self.sent.as_ref().map(|_| "[REDACTED]"))
+            .field("thought_signature", &self.thought_signature)
             .finish()
     }
 }

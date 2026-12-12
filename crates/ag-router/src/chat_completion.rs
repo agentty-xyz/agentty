@@ -7,7 +7,10 @@
 //! `stream` and answers with one JSON body is read as before. Reasoning is
 //! read from `reasoning_content`, or from the `reasoning` field some
 //! gateways send instead. A gateway reports a response its output limit
-//! ended inside a call as finished for its calls; it is read as cut off.
+//! ended inside a call as finished for its calls; it is read as cut off. A
+//! call's thought signature, sent under `extra_content` as Gemini's
+//! `OpenAI`-compatible endpoint does, is kept on the call and replayed only
+//! to the same provider specification.
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -286,7 +289,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
             if !calls.is_empty() {
                 // The answer came before the calls' results, so the model
                 // answers again once it has seen them.
-                return Self::decode_tool_call(
+                return self.decode_tool_call(
                     content.as_deref(),
                     reasoning_content.as_deref(),
                     calls,
@@ -319,13 +322,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 },
                 None => GeneratedResponse::failed(model::ModelError::InvalidResponse, metadata),
             },
-            "tool_calls" => Self::decode_tool_call(
+            "tool_calls" => self.decode_tool_call(
                 content.as_deref(),
                 reasoning_content.as_deref(),
                 tool_calls,
                 metadata,
             ),
-            LENGTH_FINISH_REASON => Self::decode_truncated(
+            LENGTH_FINISH_REASON => self.decode_truncated(
                 content.unwrap_or_default(),
                 reasoning_content,
                 tool_calls,
@@ -555,6 +558,9 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let tool_calls = calls
             .iter()
             .map(|call| ChatCompletionOutgoingToolCall {
+                extra_content: call
+                    .thought_signature_for(&self.policy.id)
+                    .map(ExtraContent::carrying),
                 function: ChatCompletionOutgoingFunctionCall {
                     arguments: call.wire_arguments(),
                     name: call.name().to_string(),
@@ -767,12 +773,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
     }
 
     fn decode_tool_call(
+        &self,
         content: Option<&str>,
         reasoning_content: Option<&str>,
         calls: Vec<ChatCompletionToolCall>,
         metadata: model::CompletionMetadata,
     ) -> GeneratedResponse {
-        match Self::decode_tool_call_parts(content, reasoning_content, calls) {
+        match self.decode_tool_call_parts(content, reasoning_content, calls) {
             Ok(calls) => GeneratedResponse::tool_calls(calls, metadata),
             Err(error) => GeneratedResponse::failed(error, metadata),
         }
@@ -784,6 +791,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
     /// when neither started, the limit cut the reasoning itself short and
     /// it is dropped.
     fn decode_truncated(
+        &self,
         content: String,
         reasoning_content: Option<String>,
         mut tool_calls: Vec<ChatCompletionToolCall>,
@@ -800,7 +808,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
         let calls = if tool_calls.is_empty() {
             Ok(Vec::new())
         } else {
-            Self::decode_tool_call_parts(Some(&content), reasoning_content.as_deref(), tool_calls)
+            self.decode_tool_call_parts(Some(&content), reasoning_content.as_deref(), tool_calls)
         };
 
         match calls {
@@ -815,6 +823,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
     }
 
     fn decode_tool_call_parts(
+        &self,
         content: Option<&str>,
         reasoning_content: Option<&str>,
         calls: Vec<ChatCompletionToolCall>,
@@ -829,7 +838,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
         for (index, call) in calls.into_iter().enumerate() {
             let first = index == 0;
             decoded.push(
-                Self::decode_one_tool_call(call, first.then_some(reasoning_content).flatten())?
+                self.decode_one_tool_call(call, first.then_some(reasoning_content).flatten())?
                     .with_assistant_text(first.then_some(content).flatten().map(str::to_string))?,
             );
         }
@@ -838,7 +847,10 @@ impl<'spec> ChatCompletionBackend<'spec> {
         Ok(decoded)
     }
 
+    /// Decodes one call, keeping the thought signature it carries as this
+    /// provider's.
     fn decode_one_tool_call(
+        &self,
         call: ChatCompletionToolCall,
         reasoning_content: Option<&str>,
     ) -> Result<tool::ToolCall, model::ModelError> {
@@ -851,12 +863,18 @@ impl<'spec> ChatCompletionBackend<'spec> {
             .map_err(|error| model::ModelError::InvalidToolArguments {
                 reason: schema_contract::bounded_diagnostic(error),
             })?;
+        let signature = call
+            .extra_content
+            .and_then(ExtraContent::thought_signature)
+            .map(|value| tool::ThoughtSignature::new(self.policy.id.clone(), value));
+
         tool::ToolCall::from_json(
             call.id,
             &function.name,
             &function.arguments,
             reasoning_content.map(str::to_string),
-        )
+        )?
+        .with_thought_signature(signature)
     }
 }
 
@@ -1109,11 +1127,15 @@ impl ChunkStream {
             self.calls.push(StreamedToolCall::default());
         }
         let function = fragment.function.unwrap_or_default();
+        let signature = fragment
+            .extra_content
+            .and_then(ExtraContent::thought_signature);
         let grown = [
             &fragment.id,
             &fragment.kind,
             &function.name,
             &function.arguments,
+            &signature,
         ]
         .into_iter()
         .flatten()
@@ -1124,6 +1146,7 @@ impl ChunkStream {
         call.id = call.id.take().or(fragment.id);
         call.kind = call.kind.take().or(fragment.kind);
         call.name = call.name.take().or(function.name);
+        call.thought_signature = call.thought_signature.take().or(signature);
         let Some(arguments) = function.arguments.filter(|arguments| !arguments.is_empty()) else {
             return Ok(());
         };
@@ -1245,11 +1268,13 @@ struct StreamedToolCall {
     id: Option<String>,
     kind: Option<String>,
     name: Option<String>,
+    thought_signature: Option<String>,
 }
 
 impl StreamedToolCall {
-    /// Returns the call as an unstreamed response carries it; a call that
-    /// never named its type reads as a function call.
+    /// Returns the call as an unstreamed response carries it, with the
+    /// thought signature one of its fragments carried; a call that never
+    /// named its type reads as a function call.
     fn into_tool_call(self) -> ChatCompletionToolCall {
         let mut function = serde_json::Map::new();
         function.insert("arguments".to_string(), Value::String(self.arguments));
@@ -1258,6 +1283,10 @@ impl StreamedToolCall {
         }
 
         ChatCompletionToolCall {
+            extra_content: self
+                .thought_signature
+                .as_deref()
+                .map(ExtraContent::carrying),
             function: Value::Object(function),
             id: self.id.unwrap_or_default(),
             kind: self.kind.unwrap_or_else(|| "function".to_string()),
@@ -1359,6 +1388,8 @@ struct ChatCompletionImageUrl {
 
 #[derive(Serialize)]
 struct ChatCompletionOutgoingToolCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extra_content: Option<ExtraContent>,
     function: ChatCompletionOutgoingFunctionCall,
     id: String,
     #[serde(rename = "type")]
@@ -1603,6 +1634,8 @@ struct ChunkDelta {
 #[derive(Deserialize)]
 struct ChunkToolCall {
     #[serde(default, deserialize_with = "deserialize_optional")]
+    extra_content: Option<ExtraContent>,
+    #[serde(default, deserialize_with = "deserialize_optional")]
     function: Option<ChunkFunction>,
     #[serde(default, deserialize_with = "deserialize_optional")]
     id: Option<String>,
@@ -1793,8 +1826,43 @@ struct PromptTokenDetails {
     cached_tokens: Option<u64>,
 }
 
+/// Provider fields a tool call carries beside the standard ones, as Gemini's
+/// `OpenAI`-compatible endpoint sends and takes back its thought signature:
+/// `"extra_content": {"google": {"thought_signature": "..."}}`, on a
+/// response's call, on a streamed call fragment, and on a replayed call.
+/// Fields of another shape read as absent.
+#[derive(Deserialize, Serialize)]
+struct ExtraContent {
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    google: Option<GoogleExtraContent>,
+}
+
+impl ExtraContent {
+    /// Returns the fields carrying the thought signature `value`.
+    fn carrying(value: &str) -> Self {
+        Self {
+            google: Some(GoogleExtraContent {
+                thought_signature: Some(value.to_string()),
+            }),
+        }
+    }
+
+    /// Returns the thought signature these fields carry, if any.
+    fn thought_signature(self) -> Option<String> {
+        self.google.and_then(|google| google.thought_signature)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct GoogleExtraContent {
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    thought_signature: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ChatCompletionToolCall {
+    #[serde(default, deserialize_with = "deserialize_optional")]
+    extra_content: Option<ExtraContent>,
     #[serde(default)]
     function: Value,
     id: String,

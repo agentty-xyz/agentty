@@ -842,3 +842,55 @@ fn persisted_calls_store_assistant_text_only_when_present() {
         Err(SessionError::InvalidData { .. })
     ));
 }
+
+#[test]
+fn persisted_calls_store_their_thought_signature_only_when_present() {
+    // Arrange
+    let legacy =
+        r#"{"arguments":{"command":"ls"},"id":"call","name":"bash","reasoning_content":null}"#;
+    let oversized = serde_json::json!({
+        "arguments": {"command": "ls"},
+        "id": "call",
+        "name": "bash",
+        "reasoning_content": null,
+        "thought_signature": {
+            "provider": "gemini",
+            "value": "x".repeat(ag_router::RESPONSE_CONTENT_LIMIT_BYTES + 1)
+        }
+    })
+    .to_string();
+    let signature = ag_router::ThoughtSignature::new("gemini", "sig-a");
+    let signed = ModelMessage::AssistantToolCalls(vec![
+        read_call("read-one")
+            .with_thought_signature(Some(signature))
+            .expect("bounded signature"),
+        read_call("read-two"),
+    ]);
+
+    // Act
+    let decoded_legacy = EncodedMessage::into_message("assistant_tool_call", legacy);
+    let encoded_signed = EncodedMessage::from_message(&signed).expect("encode");
+    let decoded_signed =
+        EncodedMessage::into_message(encoded_signed.kind, &encoded_signed.payload).expect("decode");
+    let decoded_oversized = EncodedMessage::into_message("assistant_tool_call", &oversized);
+
+    // Assert
+    assert!(matches!(
+        decoded_legacy,
+        Ok(ModelMessage::AssistantToolCall(call)) if call.thought_signature().is_none()
+    ));
+    assert!(
+        encoded_signed
+            .payload
+            .contains(r#""thought_signature":{"provider":"gemini","value":"sig-a"}"#)
+    );
+    assert_eq!(
+        encoded_signed.payload.matches("thought_signature").count(),
+        1
+    );
+    assert_eq!(decoded_signed, signed);
+    assert!(matches!(
+        decoded_oversized,
+        Err(SessionError::InvalidData { .. })
+    ));
+}

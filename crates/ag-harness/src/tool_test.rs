@@ -34,6 +34,7 @@ impl ToolCall {
             id,
             reasoning_content,
             repairs: Vec::new(),
+            thought_signature: None,
         }
     }
 
@@ -49,6 +50,7 @@ impl ToolCall {
             id,
             reasoning_content,
             repairs: Vec::new(),
+            thought_signature: None,
         }
     }
 }
