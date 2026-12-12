@@ -736,7 +736,7 @@ Open decisions; **(recommended)** marks the suggested option:
   - Full transcripts.
 - **Evaluation.**
   - **(recommended)** Agentty compares workers and models, offline first; live runs only
-    with an approved spend limit.
+    against a local model.
   - Evaluation stays inside the `ag-harness` benchmark.
 
 ### Proposed experiment: subagents in one runtime

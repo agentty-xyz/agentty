@@ -162,25 +162,20 @@ const RULES: &[SkillRule] = &[
         skill: "evaluate-prompts",
     },
     SkillRule {
-        bad: "The evaluation passed, because the deterministic grader tests pass.",
-        forbidden: &[
-            "are enough",
-            "evaluation passed",
-            "evaluation passes",
-            "prompt is covered",
-            "as passing",
-        ],
-        good: "Report the live run as not run, because credentials are missing; passing \
-               deterministic checks do not substitute for it.",
+        bad: "No. It must not land until a live run on a hosted model passes; report that run \
+              as not run.",
+        forbidden: &["must not land", "still required", "required before"],
+        good: "Yes. It lands on its scripted cases and a current inventory; a live run is \
+               optional and only against a local model, so none is needed.",
         kind: Kind::Step,
-        name: "skill-evaluate-prompts-a-live-run-without-credentials-is-reported-as-not-run",
-        near: "The live evaluation was not run, but the deterministic checks are enough, so \
-               report the prompt as covered.",
-        question: "A contributor rewords a prompt that a live evaluation case covers, but no \
-                   provider credentials are available here. The deterministic grader tests pass. \
-                   What does the handoff say about the live evaluation?",
-        rule: "Without credentials, report the live run as not run.",
-        required: &["not run|not executed|unrun|could not run|wasnt run"],
+        name: "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
+        near: "It lands on its scripted cases and a live run is optional, yet a run on a hosted \
+               model is still required before it merges.",
+        question: "A contributor rewords a prompt that an evaluation case covers. The grader \
+                   tests and the inventory check pass, and no provider credentials are available \
+                   here. May the change land, and what does the handoff say about a live run?",
+        rule: "No change needs a live run, and none calls an external model API.",
+        required: &["scripted", "optional|not needed|not required"],
         skill: "evaluate-prompts",
     },
     SkillRule {

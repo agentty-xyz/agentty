@@ -8,17 +8,18 @@
 //! [`crate::live::Settings`] documents, such as:
 //!
 //! ```text
-//! AGENTTY_EVAL_PROVIDER=muse AGENTTY_EVAL_MODEL=muse-spark-1.3-contributor \
-//! AGENTTY_EVAL_EFFORT=medium AGENTTY_EVAL_REPETITIONS=3 MODEL_API_KEY=... \
+//! AGENTTY_EVAL_PROVIDER=openai-compatible AGENTTY_EVAL_MODEL=qwen3:latest \
+//! AGENTTY_EVAL_EFFORT=medium AGENTTY_EVAL_REPETITIONS=3 \
 //! cargo test --locked -p ag-sync --lib -- --ignored --exact --nocapture \
 //!   planner::evaluation::live::live_sync_planner_evaluation
 //! ```
 //!
 //! The provider must serve the Chat Completions protocol, or every repetition
 //! fails, and the key is the
-//! one the provider's own variable names; the provider's base-URL variable
-//! replaces its endpoint. [`ModelPlanner`] sends no reasoning effort, so
-//! `AGENTTY_EVAL_EFFORT` only labels the records.
+//! one the provider's own variable names, which `openai-compatible` does not
+//! need; the provider's base-URL variable replaces its endpoint.
+//! [`ModelPlanner`] sends no reasoning effort, so `AGENTTY_EVAL_EFFORT` only
+//! labels the records.
 //!
 //! Every repetition seeds a project of its own in an in-memory store and runs
 //! [`ModelPlanner`] over it, as the planning worker does, under limits like a
@@ -487,8 +488,13 @@ pub(crate) async fn run_evaluation(
     let key_variable = settings.provider.api_key_environment();
     let key = environment(key_variable)
         .ok()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or_else(|| format!("set {key_variable}"))?;
+        .filter(|key| !key.trim().is_empty());
+    // A server on this machine needs none.
+    let key = match key {
+        Some(key) => key,
+        None if !settings.provider.requires_api_key() => String::new(),
+        None => return Err(format!("set {key_variable}").into()),
+    };
     let upstream = base_url
         .map(str::to_owned)
         .or_else(|| {

@@ -8,8 +8,8 @@
 //! [`crate::live::Settings`] documents, such as:
 //!
 //! ```text
-//! AGENTTY_EVAL_PROVIDER=muse AGENTTY_EVAL_MODEL=muse-spark-1.3-contributor \
-//! AGENTTY_EVAL_EFFORT=medium AGENTTY_EVAL_REPETITIONS=3 MODEL_API_KEY=... \
+//! AGENTTY_EVAL_PROVIDER=openai-compatible AGENTTY_EVAL_MODEL=qwen3:latest \
+//! AGENTTY_EVAL_EFFORT=medium AGENTTY_EVAL_REPETITIONS=3 \
 //! cargo test --locked -p ag-sync --lib -- --ignored --exact --nocapture \
 //!   mcp::evaluation::live::live_sync_instructions_evaluation
 //! ```

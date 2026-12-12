@@ -1,8 +1,8 @@
 # ag-evaluation
 
 Records, fingerprints, claim-aware phrase grading, baseline comparison, and the
-instruction inventory check for live prompt evaluations. Agentty's `prompt_evaluation`
-uses it, and so can any program that embeds `ag-harness` to evaluate its own prompts.
+instruction inventory check for prompt evaluations. Agentty's `prompt_evaluation` uses
+it, and so can any program that embeds `ag-harness` to evaluate its own prompts.
 
 ## Boundaries
 
@@ -26,5 +26,5 @@ uses it, and so can any program that embeds `ag-harness` to evaluate its own pro
 ## Integration
 
 - Consult `crates/ag-evaluation/src/lib.rs` for the record, fingerprint, and comparison
-  contract, and `skills/evaluate-prompts/SKILL.md` for when a live run is required and
-  where results go.
+  contract, and `skills/evaluate-prompts/SKILL.md` for what a changed instruction lands
+  on and how to run a live evaluation on a local model.

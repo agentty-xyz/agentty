@@ -164,9 +164,9 @@ mandatory worker path.
 
 Contract tests cover schemas, native policy delivery, evidence encoding, and
 continuation invalidation. Behavioral fixtures run through the production worker and
-runtime with an injected provider. Opt-in live evaluations use the same path and record
-responses, settings, usage, latency, and bounded grades. Grades are regression signals,
-not a proof of correctness.
+runtime with an injected provider. Opt-in live evaluations on a local model use the same
+path and record responses, settings, usage, latency, and bounded grades. Grades are
+regression signals, not a proof of correctness.
 
 See `skills/evaluate-prompts/SKILL.md` for the evaluation workflow and root `AGENTS.md`
 for required gates.

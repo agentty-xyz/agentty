@@ -338,6 +338,53 @@ async fn stops_before_any_model_call_without_the_providers_key() {
 }
 
 #[tokio::test]
+async fn runs_against_a_local_endpoint_named_by_the_environment_without_a_key() {
+    // Arrange: the endpoint is the one Ollama or another local server would
+    // serve, and no API key variable is set.
+    let name = case::READS_BEFORE_CLAIMING;
+    let (_model, base_url) = ScriptedModel::serve(twice(&[name]))
+        .await
+        .expect("test operation should succeed");
+    let all = [
+        ("AGENTTY_EVAL_PROVIDER", "openai-compatible"),
+        ("AGENTTY_EVAL_MODEL", "qwen3:latest"),
+        ("AGENTTY_EVAL_EFFORT", "low"),
+        ("AGENTTY_EVAL_REPETITIONS", "2"),
+        ("AGENTTY_EVAL_CASES", name),
+        ("OPENAI_COMPATIBLE_BASE_URL", base_url.as_str()),
+    ];
+    let directory = TempDir::new().expect("test operation should succeed");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+
+    // Act
+    let result = run_evaluation(
+        environment(&all),
+        None,
+        directory.path(),
+        "2026-12-12",
+        &mut out,
+        &mut err,
+    )
+    .await
+    .map_err(|error| error.to_string());
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let stored = read_records(
+        &directory
+            .path()
+            .join("2026-12-12-openai-compatible-qwen3:latest-low-sync-instructions.jsonl"),
+    )
+    .expect("test operation should succeed");
+    assert_eq!(stored.len(), 2);
+    for record in &stored {
+        assert!(record.passed(), "{record:?}");
+        assert_eq!(record.provider, "openai-compatible");
+        assert_eq!(record.model, "qwen3:latest");
+    }
+}
+
+#[tokio::test]
 async fn runs_a_session_again_that_stopped_at_its_wall_time_limit() {
     // Arrange: the first request of the first session hangs past the limit.
     let name = case::READS_BEFORE_CLAIMING;

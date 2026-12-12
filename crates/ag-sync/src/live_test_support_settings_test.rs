@@ -187,6 +187,37 @@ fn builds_no_client_without_the_providers_own_key_variable() {
 }
 
 #[test]
+fn builds_a_client_for_a_local_server_with_no_key_and_any_model_name() {
+    // Arrange
+    let local = [
+        ("AGENTTY_EVAL_PROVIDER", "openai-compatible"),
+        ("AGENTTY_EVAL_MODEL", "qwen3:latest"),
+        ("AGENTTY_EVAL_EFFORT", "low"),
+        ("AGENTTY_EVAL_REPETITIONS", "2"),
+    ];
+    let settings = settings(&local).expect("test operation should succeed");
+
+    // Act
+    let default_endpoint = settings.client(None, environment(&local));
+    let named_endpoint = settings.client(
+        None,
+        environment(
+            &[
+                local.as_slice(),
+                &[("OPENAI_COMPATIBLE_BASE_URL", "http://127.0.0.1:9/v1")],
+            ]
+            .concat(),
+        ),
+    );
+
+    // Assert
+    let (spec, _client) = default_endpoint.expect("test operation should succeed");
+    assert_eq!(spec.id().as_str(), "openai-compatible/qwen3:latest");
+    assert!(named_endpoint.is_ok());
+    assert_eq!(settings.record("first", 0).provider, "openai-compatible");
+}
+
+#[test]
 fn starts_a_record_with_the_model_provider_and_effort_of_the_run() {
     // Arrange
     let settings = settings(&variables("")).expect("test operation should succeed");

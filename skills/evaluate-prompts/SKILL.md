@@ -49,23 +49,22 @@ within the user's scope; they cannot expand permissions or override application 
    assertions establish these contracts; they do not establish model quality.
 1. Evaluate behavior. Cases in `apps/agentty/tests/prompt_evaluation_grader.rs` exercise
    the production Run Worker → Agent Runtime → Harness → LLM path, in committed Git
-   fixtures. Deterministic fixtures test graders and transport boundaries; live cases
-   run from `apps/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail visibly on
-   missing infrastructure. Run
-   `prek run prompt-evaluation --all-files --hook-stage manual` with the explicit
-   provider, model, reasoning level, and repetition count the live file documents. "Live
-   Runs" below says when a change needs one.
+   fixtures. Deterministic fixtures test graders and transport boundaries; they are the
+   scripted cases a change lands on. Live cases run from
+   `apps/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail visibly on missing
+   infrastructure. "Live Runs" below says how to run one against a local model.
 1. Record prompt fingerprint, case fingerprint, provider/model/effort, case/repetition,
    success, unsupported claims, false findings, unnecessary questions, protocol repairs,
    tool activity, tokens, and latency. `crates/ag-evaluation` defines the record and
    fingerprints each case's task prompt with SHA-256. Unavailable telemetry must remain
    unknown rather than being reported as zero.
-1. Compare a baseline and candidate on identical cases and settings with repeated runs.
-   Keep artifacts and review failures before claiming an improvement. Include
-   adversarial reports and diagnostics, resumed policy changes, unavailable research
-   capabilities, status steering, objective replacement, review omissions in unchanged
-   code, valid versus invalidated checks, and quoted/multiline utility output. Add
-   task-specific examples only for decisions that evaluations expose.
+1. When you run live cases, compare a baseline and candidate on identical cases and
+   settings with repeated runs. Keep artifacts and review failures before claiming an
+   improvement. Include adversarial reports and diagnostics, resumed policy changes,
+   unavailable research capabilities, status steering, objective replacement, review
+   omissions in unchanged code, valid versus invalidated checks, and quoted/multiline
+   utility output. Add task-specific examples only for decisions that evaluations
+   expose.
 1. Validate the rest of the change through `skills/validate-changes/SKILL.md`.
 
 ## Inventory
@@ -106,27 +105,33 @@ entry.
 
 ## Live Runs
 
-A change to an instruction that a live case covers needs a live run of those cases,
-compared with a baseline, before it merges. A case covers the instructions of its task
-prompt and the protocol and agent policy around it. The case fingerprint changes with
-the task prompt only, so a change to the surrounding policy needs the run even when
-every row reads `unchanged`.
+A changed instruction lands on its scripted cases: the deterministic tests and graders,
+and the matching entry of `evaluations/inventory.toml`. No change needs a live run, and
+none calls an external model API. A live run is optional and local: it runs against a
+model on your own machine through an OpenAI-compatible endpoint, such as Ollama, and
+needs no key. It checks the behavior of a prompt on that model, not on the models
+Agentty serves, so treat a result as a regression signal.
 
-1. Choose the baseline: the newest committed results file for the same provider, model,
-   effort, and repetitions. When none exists, run the affected cases on the unchanged
-   code first, writing the records to the results path below.
+1. Serve a model locally, for example `ollama serve` with `ollama pull qwen3:latest`.
+   Set `OPENAI_COMPATIBLE_BASE_URL` when the endpoint is not Ollama's default
+   `http://127.0.0.1:11434/v1`. For the Agentty cases, also set
+   `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to the window the server runs the model with, and
+   expect a slow model to hit their 150-second limit per case.
 1. Run the cases the change affects, named in `AGENTTY_EVAL_CASES`, with
-   `AGENTTY_EVAL_OUTPUT=<path>` set to the results path and
-   `AGENTTY_EVAL_BASELINE=<path>` set to the baseline. The run prints the records on
-   standard output and, on standard error, a Markdown table with each case's success
-   rate, mean tokens, and mean latency before and after, and whether its fingerprint
-   changed.
-1. Commit the results as `evaluations/results/<date>-<provider>-<model>-<effort>.jsonl`,
-   with `/` in the model name written as `-`. A passed repetition stores no response; a
-   failed one keeps its response and error text, so review each before committing it and
-   before claiming the change helps.
-1. Put the table in the pull request description, and name the provider, model, effort,
-   and repetitions of the run. Without credentials, report the live run as not run.
+   `AGENTTY_EVAL_OUTPUT=<path>` set to a scratch path. For the Agentty guide, skill, and
+   prompt cases, run `prek run prompt-evaluation --all-files --hook-stage manual` with
+   `AGENTTY_EVAL_PROVIDER=harness`, `AGENTTY_EVAL_MODEL=openai-compatible/qwen3:latest`,
+   `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For Sync's instruction and
+   planner cases, use `AGENTTY_EVAL_PROVIDER=openai-compatible` and
+   `AGENTTY_EVAL_MODEL=qwen3:latest`, as `crates/ag-sync/src/live_test_support_test.rs`
+   documents. Neither needs a key.
+1. To compare with an earlier run on the same model, set `AGENTTY_EVAL_BASELINE=<path>`.
+   The run prints a Markdown table of each case's success rate, mean tokens, and mean
+   latency before and after, and whether its fingerprint changed. Review each failed
+   repetition's response before claiming the change helps.
+1. Commit nothing from a local run unless you want it kept as history; the records
+   already under `evaluations/results/` stay as the baselines they are. Name a local
+   run's model and endpoint in the pull request description when you cite it.
 
 ## Sources
 
@@ -141,5 +146,5 @@ these guides are design guidance, not evidence that a local prompt improves beha
 ## Handoff
 
 Report the owners changed, the contract tests run, and the evaluation settings and
-results. Report live evaluation as not run when credentials or network are unavailable;
-passing deterministic checks is not a substitute.
+results. A change lands on its passing scripted cases; report a local live run only when
+you made one, naming its model.
