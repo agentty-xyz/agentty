@@ -73,6 +73,7 @@ pub mod ag_router::preset
 pub fn ag_router::preset::anthropic(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::chatgpt(impl core::convert::Into<alloc::string::String>, alloc::rcs::arc::Arc<dyn ag_router::CredentialSource>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::deepseek(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
+pub fn ag_router::preset::gemini(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::kimi(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::minimax(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec
 pub fn ag_router::preset::muse(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, &str) -> ag_router::ProviderSpec

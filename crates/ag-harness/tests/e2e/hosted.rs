@@ -88,6 +88,7 @@ impl Provider {
             | Self::Zai
             | Self::MiniMax
             | Self::Tencent
+            | Self::Gemini
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -103,6 +104,7 @@ impl Provider {
             | Self::Zai
             | Self::MiniMax
             | Self::Tencent
+            | Self::Gemini
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -120,6 +122,7 @@ impl Provider {
             | Self::Zai
             | Self::MiniMax
             | Self::Tencent
+            | Self::Gemini
             | Self::Local => unreachable!("not a hosted provider"),
         }
     }
@@ -139,6 +142,7 @@ impl Provider {
             | Self::Zai
             | Self::MiniMax
             | Self::Tencent
+            | Self::Gemini
             | Self::Local => lighter,
         }
     }

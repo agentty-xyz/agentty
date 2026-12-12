@@ -4,7 +4,7 @@
 //! the graded cases on a named model, and these variables describe the run:
 //!
 //! - `AGENTTY_EVAL_PROVIDER`: a provider of this crate's `ag-harness` build,
-//!   such as `muse`, `deepseek`, `kimi`, `qwen`, `tencent`, or `zai`;
+//!   such as `muse`, `deepseek`, `gemini`, `kimi`, `qwen`, `tencent`, or `zai`;
 //! - `AGENTTY_EVAL_MODEL`: one of the provider's cataloged models;
 //! - `AGENTTY_EVAL_EFFORT`: `low`, `medium`, `high`, `xhigh`, or `max`;
 //! - `AGENTTY_EVAL_REPETITIONS`: 2 to 20 repetitions of every case;

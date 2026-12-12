@@ -13,8 +13,8 @@ use ag_router::{LocalServer, RunningModel};
 use thiserror::Error;
 
 use super::{
-    anthropic, chatgpt, deepseek, kimi, minimax, muse, openai, openai_compatible, qwen, tencent,
-    zai,
+    anthropic, chatgpt, deepseek, gemini, kimi, minimax, muse, openai, openai_compatible, qwen,
+    tencent, zai,
 };
 use crate::catalog::{Capabilities, CostTier, ModelId, ModelSpec, Pricing, PricingSource};
 use crate::model::{ModelClient, ModelMetadataError, ModelProfile};
@@ -42,6 +42,9 @@ pub enum ModelProvider {
     ChatGpt,
     /// `DeepSeek`'s Chat Completions API.
     DeepSeek,
+    /// The Gemini API's OpenAI-compatible Chat Completions endpoint for
+    /// Google Gemini models, billed to a Google AI Studio key.
+    Gemini,
     /// Moonshot AI's Kimi API.
     Kimi,
     /// `MiniMax`'s Anthropic-compatible Messages API.
@@ -62,7 +65,7 @@ pub enum ModelProvider {
 }
 
 impl ModelProvider {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Muse,
         Self::Kimi,
         Self::Qwen,
@@ -70,6 +73,7 @@ impl ModelProvider {
         Self::Zai,
         Self::MiniMax,
         Self::Tencent,
+        Self::Gemini,
         Self::OpenAi,
         Self::ChatGpt,
         Self::Anthropic,
@@ -87,6 +91,7 @@ impl ModelProvider {
             Self::Anthropic => "anthropic",
             Self::ChatGpt => "chatgpt",
             Self::DeepSeek => "deepseek",
+            Self::Gemini => "gemini",
             Self::Kimi => "kimi",
             Self::MiniMax => "minimax",
             Self::Muse => "muse",
@@ -114,6 +119,8 @@ impl ModelProvider {
             telemetry::PROVIDER_MINIMAX => Some(Self::MiniMax),
             #[cfg(feature = "providers-compat")]
             telemetry::PROVIDER_DEEPSEEK => Some(Self::DeepSeek),
+            #[cfg(feature = "providers-compat")]
+            telemetry::PROVIDER_GEMINI => Some(Self::Gemini),
             #[cfg(feature = "providers-compat")]
             telemetry::PROVIDER_MOONSHOT_AI => Some(Self::Kimi),
             #[cfg(feature = "providers-compat")]
@@ -176,6 +183,7 @@ impl ModelProvider {
                 qwen::QWEN3_8_FLASH,
                 qwen::QWEN3_7_FLASH,
             ],
+            Self::Gemini => &[gemini::GEMINI_4_CARBON, gemini::GEMINI_4_NEON],
             Self::Tencent => &[tencent::HY4_FLASH],
             Self::Zai => &[zai::GLM_5_3, zai::GLM_5_3_FLASH],
         }
@@ -200,6 +208,7 @@ impl ModelProvider {
                 .then_some(CostTier::Plan),
             Self::Anthropic
             | Self::DeepSeek
+            | Self::Gemini
             | Self::Kimi
             | Self::MiniMax
             | Self::Muse
@@ -236,6 +245,7 @@ impl ModelProvider {
             Self::Anthropic
             | Self::ChatGpt
             | Self::DeepSeek
+            | Self::Gemini
             | Self::Kimi
             | Self::MiniMax
             | Self::Muse
@@ -314,6 +324,7 @@ impl ModelProvider {
             Self::Anthropic => anthropic::ANTHROPIC_API_KEY_ENV,
             Self::ChatGpt => chatgpt::CHATGPT_AUTH_FILE_ENV,
             Self::DeepSeek => deepseek::DEEPSEEK_API_KEY_ENV,
+            Self::Gemini => gemini::GEMINI_API_KEY_ENV,
             Self::Kimi => kimi::KIMI_API_KEY_ENV,
             Self::MiniMax => minimax::MINIMAX_API_KEY_ENV,
             Self::Muse => muse::MODEL_API_KEY_ENV,
@@ -348,6 +359,7 @@ impl ModelProvider {
             Self::Anthropic | Self::MiniMax => cfg!(feature = "providers-anthropic"),
             Self::ChatGpt | Self::OpenAi => cfg!(feature = "providers-openai"),
             Self::DeepSeek
+            | Self::Gemini
             | Self::Kimi
             | Self::Muse
             | Self::OpenAiCompatible
@@ -379,6 +391,7 @@ impl ModelProvider {
             Self::Anthropic => anthropic::ANTHROPIC_BASE_URL_ENV,
             Self::ChatGpt => chatgpt::CHATGPT_BASE_URL_ENV,
             Self::DeepSeek => deepseek::DEEPSEEK_BASE_URL_ENV,
+            Self::Gemini => gemini::GEMINI_BASE_URL_ENV,
             Self::Kimi => kimi::KIMI_BASE_URL_ENV,
             Self::MiniMax => minimax::MINIMAX_BASE_URL_ENV,
             Self::Muse => muse::MODEL_API_BASE_URL_ENV,
@@ -404,7 +417,10 @@ impl ModelProvider {
 
     /// Returns the built-in base URL used when the environment has no
     /// override: `https://api.anthropic.com/v1` for [`Self::Anthropic`],
-    /// `https://api.deepseek.com` for [`Self::DeepSeek`], Moonshot AI's
+    /// `https://api.deepseek.com` for [`Self::DeepSeek`], the Gemini API's
+    /// OpenAI-compatible
+    /// `https://generativelanguage.googleapis.com/v1beta/openai` for
+    /// [`Self::Gemini`], Moonshot AI's
     /// international `https://api.moonshot.ai/v1` for
     /// [`Self::Kimi`], `https://api.minimax.io/anthropic/v1` for
     /// [`Self::MiniMax`], `TokenHub`'s international
@@ -418,6 +434,7 @@ impl ModelProvider {
             Self::Anthropic => Some(anthropic::DEFAULT_ANTHROPIC_BASE_URL),
             Self::ChatGpt => Some(chatgpt::DEFAULT_BASE_URL),
             Self::DeepSeek => Some(deepseek::DEFAULT_BASE_URL),
+            Self::Gemini => Some(gemini::DEFAULT_BASE_URL),
             Self::Kimi => Some(kimi::DEFAULT_BASE_URL),
             Self::MiniMax => Some(minimax::DEFAULT_BASE_URL),
             Self::Muse => Some(muse::DEFAULT_BASE_URL),
@@ -439,9 +456,9 @@ impl ModelProvider {
     /// the documented window and output limit of each cataloged model, and
     /// [`Self::Qwen`] of its flash models, weighed by the default estimator
     /// under a 50% margin, and `None` for other models. [`Self::DeepSeek`],
-    /// [`Self::MiniMax`], [`Self::Tencent`], and [`Self::Zai`] declare the
-    /// same for each cataloged model: none has an estimator fitted to
-    /// benchmark data yet.
+    /// [`Self::Gemini`], [`Self::MiniMax`], [`Self::Tencent`], and
+    /// [`Self::Zai`] declare the same for each cataloged model: none has an
+    /// estimator fitted to benchmark data yet.
     /// [`Self::OpenAiCompatible`] serves
     /// models the harness cannot know, so its profile comes from
     /// `OPENAI_COMPATIBLE_CONTEXT_WINDOW` (default 32,768 tokens) and
@@ -463,6 +480,7 @@ impl ModelProvider {
             Self::Anthropic => Ok(anthropic::profile(model)),
             Self::ChatGpt => Ok(chatgpt::profile(model)),
             Self::DeepSeek => Ok(deepseek::profile(model)),
+            Self::Gemini => Ok(gemini::profile(model)),
             Self::Kimi => Ok(kimi::profile(model)),
             Self::MiniMax => Ok(minimax::profile(model)),
             Self::Muse => Ok(muse::profile(model)),
@@ -526,6 +544,7 @@ impl ModelProvider {
             Self::Anthropic
             | Self::ChatGpt
             | Self::DeepSeek
+            | Self::Gemini
             | Self::Kimi
             | Self::MiniMax
             | Self::Muse
@@ -557,6 +576,7 @@ impl ModelProvider {
             Self::Anthropic
             | Self::ChatGpt
             | Self::DeepSeek
+            | Self::Gemini
             | Self::Kimi
             | Self::MiniMax
             | Self::Muse
@@ -597,6 +617,12 @@ impl ModelProvider {
             }),
             #[cfg(feature = "providers-compat")]
             Self::DeepSeek => ModelClient::deepseek(deepseek::DeepSeekConfig {
+                api_key: api_key.unwrap_or_default(),
+                base_url,
+                model,
+            }),
+            #[cfg(feature = "providers-compat")]
+            Self::Gemini => ModelClient::gemini(gemini::GeminiConfig {
                 api_key: api_key.unwrap_or_default(),
                 base_url,
                 model,
@@ -680,6 +706,7 @@ impl ModelProvider {
             ),
             Self::ChatGpt => (chatgpt::profile(model), chatgpt::max_output_tokens(model)),
             Self::DeepSeek => (deepseek::profile(model), deepseek::max_output_tokens(model)),
+            Self::Gemini => (gemini::profile(model), gemini::max_output_tokens(model)),
             Self::Kimi => (kimi::profile(model), kimi::max_output_tokens(model)),
             Self::MiniMax => (minimax::profile(model), minimax::max_output_tokens(model)),
             Self::Muse => (muse::profile(model), muse::max_output_tokens(model)),
@@ -1042,7 +1069,10 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// 2026-12-05, and `MiniMax`'s on 2026-12-06. Tencent Hy4 flash prices are
 /// `TokenHub`'s list prices as published on 2026-12-04; a limited-time
 /// `TokenHub` notice settles Hy4 inference at half of them through 2026-12-31,
-/// which is not modeled, so recorded costs may be an upper bound.
+/// which is not modeled, so recorded costs may be an upper bound. Gemini 4
+/// prices are the Gemini API's Standard paid-tier prices as published on
+/// 2026-12-12, output including thinking tokens; its Batch, Flex, and
+/// Priority tiers are not modeled.
 ///
 /// Cached input bills at each provider's published cache-hit price.
 /// Claude models carry Anthropic's 5-minute cache-write price, the
@@ -1051,8 +1081,9 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// tokens they write. The other models bill cache writes at the input
 /// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, Z.ai, whose
 /// cache storage is free for a limited time, `MiniMax`'s automatic cache,
-/// and Tencent Hy4 flash, whose cache write `TokenHub` lists no price for,
-/// charge no separate write, and the 5-minute write of Kimi K3 and Kimi
+/// Tencent Hy4 flash, whose cache write `TokenHub` lists no price for, and
+/// Gemini 4's implicit cache, the only one it offers, charge no separate
+/// write, and the 5-minute write of Kimi K3 and Kimi
 /// K3.1 Pro costs its input price. Qwen applies its implicit cache's 20%
 /// rate to `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit
 /// price for `qwen3.8-max` and `qwen3.8-flash`, whose cached input
@@ -1192,6 +1223,22 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         model: tencent::HY4_FLASH,
         pricing: Some(Pricing::built_in_cached(70_000, 281_000, 3_000, None)),
         provider: ModelProvider::Tencent,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: gemini::GEMINI_4_CARBON,
+        pricing: Some(Pricing::built_in_cached(
+            4_000_000, 20_000_000, 200_000, None,
+        )),
+        provider: ModelProvider::Gemini,
+        supports: MULTIMODAL_REASONING,
+    },
+    CatalogedModel {
+        model: gemini::GEMINI_4_NEON,
+        pricing: Some(Pricing::built_in_cached(
+            3_000_000, 15_000_000, 150_000, None,
+        )),
+        provider: ModelProvider::Gemini,
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {
