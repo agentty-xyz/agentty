@@ -39,8 +39,11 @@ An idea is always in one of six states:
 which shows the state, the text, and, once proposed, the proposal.
 
 The planner is off unless the server is started with a
-[planner model and key](@/docs/sync/configuration.md#sync-config-planner). While it is
-off, ideas wait as `submitted` and nothing else happens.
+[planner model and key](@/docs/sync/configuration.md#sync-config-planner). A project
+plans only while a planner runs, and a host that embeds the library can name the
+projects it plans for. Where a project does not plan, `submit_idea` and `get_idea` are
+not listed on its MCP address and a call to either is refused as `planning_off`. A host
+that leaves a project out also has its waiting ideas fail at once, with no model run.
 
 ## The Proposal
 

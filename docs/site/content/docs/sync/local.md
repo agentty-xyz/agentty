@@ -148,10 +148,11 @@ needs.
 
 <a id="sync-local-planner"></a>
 
-Without a planner, an idea that a member submits waits as `submitted`. To turn ideas
-into proposed milestones and tasks, start the server with a model and a key for its API;
-setting one without the other stops the start. This runs a model served by Ollama or
-another local OpenAI-compatible server, which takes any placeholder key:
+Without a planner, the server takes no idea: `submit_idea` and `get_idea` are not
+listed. To turn ideas into proposed milestones and tasks, start the server with a model
+and a key for its API; setting one without the other stops the start. This runs a model
+served by Ollama or another local OpenAI-compatible server, which takes any placeholder
+key:
 
 ```bash
 export SYNC_PLANNER_MODEL=openai-compatible/<model>

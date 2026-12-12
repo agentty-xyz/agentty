@@ -24,21 +24,23 @@ use super::test_support::{
 };
 use super::{
     CONTEXT_CLOSED_TASKS, CONTEXT_GROUP_ROWS, CONTEXT_MILESTONES, MILESTONE_GROUP_ROWS,
-    PlannedRequest, ReadyOrder, TASK_EVENTS, TaskRequest, sort_ready,
+    PlannedRequest, ReadyOrder, SyncService, TASK_EVENTS, TaskRequest, sort_ready,
 };
 use crate::access::test_support::FakeAccessTokens;
 use crate::body::{
     AcceptIdea, CancelTask, CreateProject, CreateTask, CreateToken, FinishTask, RecordHumanInput,
-    RejectIdea, ReleaseClaim, ReportActivity, StartWork, TaskAction,
+    RejectIdea, ReleaseClaim, ReportActivity, StartWork, SubmitIdea, TaskAction,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::idea::IdeaId;
+use crate::domain::project::ProjectId;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::Scope;
 use crate::embedding::engine::Engine;
 use crate::embedding::query::{Queries, Unavailable};
 use crate::embedding::{EmbedError, Embedder};
+use crate::planner::EveryProject;
 use crate::store::Store;
 
 /// Result type of the suite.
@@ -3967,14 +3969,9 @@ async fn only_a_submitted_idea_wakes_the_planning_worker() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
     let wake = Arc::new(tokio::sync::Notify::new());
-    let service = super::SyncService::new(
-        harness.store.clone(),
-        Arc::new(harness.clock.clone()),
-        Arc::new(crate::entropy::test_support::CountingEntropy::default()),
-        STALE_AFTER_MS,
-        Arc::new(tokio::sync::Notify::new()),
-    )
-    .with_planner_wake(Some(Arc::clone(&wake)));
+    let service = harness
+        .unplanned_service()
+        .with_planner_wake(Some(Arc::clone(&wake)));
     let woken = || async {
         tokio::time::timeout(Duration::from_millis(50), wake.notified())
             .await
@@ -3986,20 +3983,90 @@ async fn only_a_submitted_idea_wakes_the_planning_worker() -> TestResult {
         .submit_idea(&harness.project, "  ", &octocat())
         .await;
     let after_a_refusal = woken().await;
-    let taken = service
+    service
         .submit_idea(&harness.project, "Add search", &octocat())
         .await?;
     let after_a_submission = woken().await;
-    let unwired = harness
-        .service
-        .submit_idea(&harness.project, "Add search again", &octocat())
-        .await?;
 
     // Assert
     assert!(refused.is_err());
     assert!(!after_a_refusal);
     assert!(after_a_submission);
-    assert_ne!(taken.id, unwired.id);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_project_plans_only_when_a_planner_runs_and_the_scope_allows_it() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let wake = || Some(Arc::new(tokio::sync::Notify::new()));
+    let off = harness.unplanned_service();
+    let everywhere = harness.unplanned_service().with_planner_wake(wake());
+    let listed = harness
+        .unplanned_service()
+        .with_planner_wake(wake())
+        .with_planning_scope(Arc::new(|id: &ProjectId| id.key.as_str() == PROJECT_KEY));
+    let left_out = harness
+        .unplanned_service()
+        .with_planner_wake(wake())
+        .with_planning_scope(Arc::new(|id: &ProjectId| id.key.as_str() != PROJECT_KEY));
+    let scope_alone = harness
+        .unplanned_service()
+        .with_planning_scope(Arc::new(EveryProject));
+
+    // Act
+    let plans = [&off, &everywhere, &listed, &left_out, &scope_alone]
+        .map(|service| service.plans(&harness.project));
+    let runs = [&off, &everywhere, &left_out].map(SyncService::planner_runs);
+
+    // Assert
+    assert_eq!(plans, [false, true, true, false, false]);
+    assert_eq!(runs, [false, true, true]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_idea_use_case_refuses_a_project_that_does_not_plan() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let no_planner = harness.unplanned_service();
+    let left_out = harness
+        .unplanned_service()
+        .with_planner_wake(Some(Arc::new(tokio::sync::Notify::new())))
+        .with_planning_scope(Arc::new(|_: &ProjectId| false));
+    let project = &harness.project;
+    let submission = SubmitIdea {
+        actor: actor(),
+        text: "Add search".to_owned(),
+    };
+
+    for service in [&no_planner, &left_out] {
+        // Act
+        let submitted = service.submit_idea(project, "Add search", &octocat()).await;
+        let submitted_for = service.submit_idea_for(project, &submission).await;
+        let read = service.idea(project, "not-an-idea").await;
+        let listed = service.ideas(project).await;
+        let accepted = service
+            .accept_idea_for(project, "not-an-idea", &accepting(None))
+            .await;
+        let rejected = service
+            .reject_idea_for(project, "not-an-idea", &rejecting("No"))
+            .await;
+
+        // Assert
+        assert!(refused_as(&submitted, &Refusal::PlanningOff));
+        assert!(refused_as(&submitted_for, &Refusal::PlanningOff));
+        assert!(refused_as(&read, &Refusal::PlanningOff));
+        assert!(refused_as(&listed, &Refusal::PlanningOff));
+        assert!(refused_as(&accepted, &Refusal::PlanningOff));
+        assert!(refused_as(&rejected, &Refusal::PlanningOff));
+    }
+    assert!(
+        harness.service.ideas(project).await?.ideas.is_empty(),
+        "the planning service is untouched"
+    );
 
     Ok(())
 }

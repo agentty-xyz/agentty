@@ -61,6 +61,7 @@ use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadm
 use crate::embedding::Source;
 use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailable};
 use crate::entropy::Entropy;
+use crate::planner::{EveryProject, PlanningScope};
 use crate::store::{
     Acceptance, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask, Overview,
     PlannedTask, Releaser, StatusLimits, Store, TaskView,
@@ -392,6 +393,9 @@ pub struct SyncService {
     /// Wakes the planning worker after an idea is submitted; none until
     /// [`Self::with_planner_wake`].
     planner_wake: Option<Arc<Notify>>,
+    /// Which projects plan when a planner runs; every project until
+    /// [`Self::with_planning_scope`].
+    planning_scope: Arc<dyn PlanningScope>,
     /// Embeds the query of a search; off until [`Self::with_queries`].
     queries: Arc<Queries>,
     stale_after_ms: u64,
@@ -417,6 +421,7 @@ impl SyncService {
             notice_wake: None,
             planner_model: DEFAULT_PLANNER_MODEL.to_owned(),
             planner_wake: None,
+            planning_scope: Arc::new(EveryProject),
             queries: Arc::new(Queries::off(QUERY_TIME_LIMIT)),
             stale_after_ms,
             store,
@@ -456,6 +461,41 @@ impl SyncService {
         Self {
             planner_wake,
             ..self
+        }
+    }
+
+    /// Returns the service whose projects plan only where `scope` allows it,
+    /// and only while a planner runs ([`Self::with_planner_wake`]). Give the
+    /// planning worker the same scope
+    /// ([`crate::planner::worker::Worker::with_scope`]).
+    #[must_use]
+    pub fn with_planning_scope(self, scope: Arc<dyn PlanningScope>) -> Self {
+        Self {
+            planning_scope: scope,
+            ..self
+        }
+    }
+
+    /// Returns whether a planner runs, which the address that names no
+    /// project answers by.
+    pub fn planner_runs(&self) -> bool {
+        self.planner_wake.is_some()
+    }
+
+    /// Returns whether the project `project` names plans its ideas: a planner
+    /// runs and the host's scope allows the project. A project that does not
+    /// plan takes no idea, shows none, and lists no idea tool.
+    pub fn plans(&self, project: &ProjectAccess) -> bool {
+        self.planner_runs() && self.planning_scope.plans(&project.project)
+    }
+
+    /// Refuses a project that does not plan, before anything about its ideas
+    /// is read or written.
+    fn require_planning(&self, project: &ProjectAccess) -> Result<(), Refusal> {
+        if self.plans(project) {
+            Ok(())
+        } else {
+            Err(Refusal::PlanningOff)
         }
     }
 
@@ -1280,22 +1320,22 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: [`Refusal::PlanningOff`] for a project that does
+    /// not plan, a refusal by the rules or the store, or an internal failure
+    /// of the store.
     pub async fn submit_idea(
         &self,
         project: &ProjectAccess,
         text: &str,
         submitter: &Account,
     ) -> Result<Idea, SyncError> {
+        self.require_planning(project)?;
         let id = IdeaId::issue(self.entropy.as_ref())?;
         let taken = self
             .store
             .submit_idea(project, &id, text, submitter, self.clock.now_ms())
             .await?;
-        if let Some(wake) = &self.planner_wake {
-            wake.notify_one();
-        }
+        self.planner_wake.iter().for_each(|wake| wake.notify_one());
 
         Ok(taken)
     }
@@ -1305,9 +1345,11 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: [`Refusal::PlanningOff`] for a project that does
+    /// not plan, a refusal by the rules or the store, or an internal failure
+    /// of the store.
     pub async fn idea(&self, project: &ProjectAccess, id: &str) -> Result<Idea, SyncError> {
+        self.require_planning(project)?;
         let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
 
         self.store.idea(project, &id).await
@@ -1319,8 +1361,9 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: [`Refusal::PlanningOff`] for a project that does
+    /// not plan, a refusal by the rules or the store, or an internal failure
+    /// of the store.
     pub async fn submit_idea_for(
         &self,
         project: &ProjectAccess,
@@ -1337,9 +1380,11 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: [`Refusal::PlanningOff`] for a project that does
+    /// not plan, a refusal by the rules or the store, or an internal failure
+    /// of the store.
     pub async fn ideas(&self, project: &ProjectAccess) -> Result<body::Ideas, SyncError> {
+        self.require_planning(project)?;
         Ok(body::Ideas {
             ideas: self.store.ideas(project, IDEAS_LISTED_MAX).await?,
         })
@@ -1356,8 +1401,9 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
-    /// project's owner, [`Refusal::IdeaNotFound`],
+    /// Refuses with [`Refusal::PlanningOff`] for a project that does not plan,
+    /// [`Refusal::NotOwner`] for a member that is not the project's owner,
+    /// [`Refusal::IdeaNotFound`],
     /// [`Refusal::IdeaNotProposed`], [`Refusal::Invalid`] with the first rule
     /// the proposal breaks, and every refusal of the creations, such as the
     /// duplicate guard's.
@@ -1367,6 +1413,7 @@ impl SyncService {
         id: &str,
         request: &body::AcceptIdea,
     ) -> Result<body::IdeaAccepted, SyncError> {
+        self.require_planning(project)?;
         Self::require_owner(project)?;
         let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
         let owner = Account::from_actor(&request.actor)?;
@@ -1426,8 +1473,9 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
-    /// project's owner, [`Refusal::IdeaNotFound`],
+    /// Refuses with [`Refusal::PlanningOff`] for a project that does not plan,
+    /// [`Refusal::NotOwner`] for a member that is not the project's owner,
+    /// [`Refusal::IdeaNotFound`],
     /// [`Refusal::IdeaNotProposed`], and [`Refusal::Invalid`] naming `reason`.
     pub async fn reject_idea_for(
         &self,
@@ -1435,6 +1483,7 @@ impl SyncService {
         id: &str,
         request: &body::RejectIdea,
     ) -> Result<Idea, SyncError> {
+        self.require_planning(project)?;
         Self::require_owner(project)?;
         let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
         let owner = Account::from_actor(&request.actor)?;

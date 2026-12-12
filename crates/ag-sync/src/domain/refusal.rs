@@ -118,6 +118,9 @@ pub enum Refusal {
     /// The idea is not `proposed`, so no proposal waits for the owner to
     /// accept or reject.
     IdeaNotProposed,
+    /// The project does not plan: no planner runs, or the host leaves the
+    /// project out, so it takes no idea and shows none.
+    PlanningOff,
 }
 
 /// The task that a `required` forecast gates, and what it waits for.

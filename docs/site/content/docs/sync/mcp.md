@@ -138,7 +138,7 @@ repeated below.
 | `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20 events.                                     |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                       |
 | `list_changes`    | The events after a `seq`, oldest first, 50 by default and at most 200 at a time.                                                                    |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text.                                                                                   |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                 |
 
 ### Filing Tasks
 
@@ -182,7 +182,7 @@ repeated below.
 | `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or as `canceled`.                         |
 | `reopen_milestone`            | Opens a closed milestone again.                                                              |
 | `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                  |
-| `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md).                           |
+| `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.           |
 
 A project's members do all of this except `edit_project_repositories`, which is the
 owner's. Every limit the arguments state, such as a title of 200 characters or a plan of

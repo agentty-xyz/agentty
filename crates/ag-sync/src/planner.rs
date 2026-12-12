@@ -13,7 +13,7 @@ pub mod repository;
 pub mod tool;
 pub mod worker;
 
-pub use port::{PlanFailure, Planner, PlanningInput};
+pub use port::{EveryProject, PlanFailure, Planner, PlanningInput, PlanningScope};
 
 #[cfg(test)]
 #[path = "planner/evaluation_test.rs"]

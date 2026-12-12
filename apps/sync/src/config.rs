@@ -472,9 +472,9 @@ pub(crate) struct Serve {
     /// The model that plans submitted ideas, as `provider/model` of a
     /// provider that takes an API key: anthropic, deepseek, gemini, kimi,
     /// minimax, muse, openai, openai-compatible, qwen, tencent, or zai. The
-    /// planner is off without it and without its key, and an idea then waits
-    /// `submitted`. An idea's text and the project's tasks go to this model's
-    /// provider. An empty value is refused.
+    /// planner is off without it and without its key, and the server then lists
+    /// no idea tool and refuses ideas. An idea's text and the project's tasks
+    /// go to this model's provider. An empty value is refused.
     #[arg(
         long = "planner-model",
         env = "SYNC_PLANNER_MODEL",

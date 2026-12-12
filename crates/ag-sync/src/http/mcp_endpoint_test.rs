@@ -323,6 +323,41 @@ async fn the_official_client_initializes_lists_and_calls_tools() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_official_client_lists_no_idea_tool_for_a_project_that_does_not_plan() -> TestResult {
+    // Arrange
+    let (harness, token) = with_token().await?;
+    let planning = serve(Arc::clone(&harness.service)).await?;
+    let without = serve(Arc::new(harness.unplanned_service())).await?;
+    let mut listed = Vec::new();
+
+    // Act
+    for url in [planning, without] {
+        let transport = StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token.clone()),
+        );
+        let client = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize).await?;
+        let tools = client.list_all_tools().await?;
+        let (failed, answer) =
+            call(&client, "submit_idea", json!({ "text": "Add search" })).await?;
+        client.cancel().await?;
+        listed.push((
+            tools
+                .iter()
+                .filter(|tool| matches!(&*tool.name, "submit_idea" | "get_idea"))
+                .count(),
+            tools.len(),
+            failed,
+            answer.starts_with("This project does not plan ideas"),
+        ));
+    }
+
+    // Assert
+    assert_eq!(listed, [(2, 30, false, false), (0, 28, true, true)]);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_official_client_lists_and_gets_the_planning_setup_and_import_prompts() -> TestResult {
     // Arrange
     let (harness, token) = with_token().await?;

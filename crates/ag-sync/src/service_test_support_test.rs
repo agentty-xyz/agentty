@@ -82,7 +82,8 @@ impl Harness {
             entropy,
             STALE_AFTER_MS,
             Arc::clone(&wake),
-        );
+        )
+        .with_planner_wake(Some(Arc::new(Notify::new())));
         if let Some(queries) = queries {
             service = service.with_queries(queries);
         }
@@ -126,6 +127,19 @@ impl Harness {
             store,
             wake,
         })
+    }
+
+    /// Returns a service over the same store and clock that no planner runs
+    /// for: chain `with_planner_wake` and `with_planning_scope` to choose
+    /// what plans.
+    pub(crate) fn unplanned_service(&self) -> SyncService {
+        SyncService::new(
+            Arc::clone(&self.store) as Arc<dyn Store>,
+            Arc::new(self.clock.clone()),
+            Arc::new(CountingEntropy::default()),
+            STALE_AFTER_MS,
+            Arc::new(Notify::new()),
+        )
     }
 }
 

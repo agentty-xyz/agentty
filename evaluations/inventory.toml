@@ -807,7 +807,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "c9316d729dd4c209db656979076962ee226fa45f0a76a58537269ab872b8b428"
+sha256 = "b739cc25ba37606fe156840210722c1a62548c0316dedddde244b6d51f9fbaba"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1413,7 +1413,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "2658605473cb4dca4305644d4e5aba51a66ed1b931c877659a4efa01e8dc01e0"
+sha256 = "1e635f5f69ae2d44a968f804d51b10d19d7949f641374608a233d0383d9332b6"
 cases = [
     "sync-names-the-tasks-it-judged-different",
     "sync-claims-the-task-a-duplicate-refusal-names",

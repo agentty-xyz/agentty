@@ -90,6 +90,10 @@ pub const ERROR_IDEA_LIMIT: &str = "idea_limit";
 /// `proposed` (`409`).
 pub const ERROR_IDEA_NOT_PROPOSED: &str = "idea_not_proposed";
 
+/// `error` code of an idea call for a project that does not plan: no
+/// planner runs, or the host leaves the project out (`409`).
+pub const ERROR_PLANNING_OFF: &str = "planning_off";
+
 /// `error` code of every other failure (`500`), which carries no detail.
 pub const ERROR_INTERNAL: &str = "internal";
 
