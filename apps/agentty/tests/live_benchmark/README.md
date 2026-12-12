@@ -22,6 +22,7 @@ under test, so every model call of a run goes to one provider.
 | `code_search`     | Find where a finished Harness turn fails because the base branch moved.   | Exit 0, no changed files, and the answer names the expected file and function.                                          |
 | `design_question` | Propose ways to cap a session's model spending, then ask which to pursue. | Exit 5 with `--answer-questions fail`, no changed files, and a question with two or more options.                       |
 | `edit_and_test`   | Add `ReasoningLevel::is_at_least` to `ag-contracts` with a unit test.     | Exit 0, both files contain the method, and `cargo test -p ag-contracts --lib reasoning` passes in the session worktree. |
+| `turn_trace`      | Name six items a Harness turn passes through, from worker to provider.    | Exit 0, no changed files, and the answer holds each item's name and file path; `detail` lists the missing ones.         |
 
 ### Expected answers
 
@@ -29,21 +30,33 @@ A session can read every file of its clone, so the text a case scores an answer 
 is written in one answers file only, by case name; `answer.rs` holds its location. The
 clone leaves that file out: its one commit is written without it and has no parent, so
 neither the checkout nor Git history holds it. The file names the current location of
-the `code_search` failure; update it when the code moves. A run is scored with the
-answers file of the revision it clones, so an older revision keeps its own answers.
+the `code_search` failure and of the `turn_trace` items; update it when the code moves.
+A run is scored with the answers file of the revision it clones, so an older revision
+keeps its own answers.
 
 Each entry lists its texts as `distinctive`, which occur in no other file of the
-repository, or `common`, such as an ordinary word. Keep distinctive text out of every
-other file, including this one and `case.rs`. The `live_benchmark_clone` test, which
-runs with the ordinary tests and calls no model, fails when another file contains one
-distinctive text or when no file contains a common one, and checks that a prepared clone
-holds no object of a left-out file. A case whose prompt already states what is scored,
-such as `edit_and_test`, needs no entry.
+repository, or `common`, such as an ordinary word. An entry may also list `items`,
+declarations the answer must name together with the file that holds each; an item's file
+counts as a distinctive text and its name as a common one. Keep distinctive text out of
+every other file, including this one and `case.rs`. The `live_benchmark_clone` test,
+which runs with the ordinary tests and calls no model, fails when another file contains
+one distinctive text or when no file contains a common one, and checks that a prepared
+clone holds no object of a left-out file. A case whose prompt already states what is
+scored, such as `edit_and_test`, needs no entry.
 
-This protects the clone only. A session may read files anywhere on the machine, so the
-source checkout, its Git history, and the answers of earlier runs in the results file
-stay within its reach. When a result matters, read the run's log for reads outside its
-clone.
+`turn_trace` is the search-heavy case: the items are declared in five crates, the trace
+also passes through `ag-runtime`, and each item is found from the one before it. A file
+path matches when the answer contains it relative to the repository, so an absolute path
+passes too. Before scoring an answer, the check looks for each item's declaration in the
+clone, and fails every run with `the case is stale` and the missing declarations when
+the revision has renamed or moved one. The `live_benchmark_case` test target runs the
+same check on the current checkout without a model, so CI fails when a change makes the
+case stale; update the case's `items` in the answers file then.
+
+Leaving the answers file out protects the clone only. A session may read files anywhere
+on the machine, so the source checkout, its Git history, and the answers of earlier runs
+in the results file stay within its reach. When a result matters, read the run's log for
+reads outside its clone.
 
 ## Providers
 
@@ -90,7 +103,8 @@ Leave both unset to run every case on every configured harness provider. Other s
 - `AGENTTY_BENCHMARK_MODEL` replaces the selected provider's default model; it requires
   `AGENTTY_BENCHMARK_PROVIDER`, because one model id belongs to one provider, such as
   `kimi-k3.1-pro` or `kimi-k2.6` for `kimi`.
-- `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection.
+- `AGENTTY_BENCHMARK_REPETITIONS` (default `1`) repeats the whole selection; each record
+  holds its `repetition`, starting at `1`.
 - `AGENTTY_BENCHMARK_REVISION` (default `HEAD`) selects the commit the clones check out.
 - `AGENTTY_BENCHMARK_UNPROTECTED_REVISION=1` allows a revision from before the expected
   answers were hidden, which otherwise fails: its clone spells them out, and today's
@@ -124,4 +138,8 @@ such as `outcome`, `answer`, `questions`, `failure`, `requests` with their
 `diff`; `requests`, `rejected_tool_calls`, `repaired_tool_calls`, and `turns` are empty
 on an agent CLI, and `truncated_tool_call_responses` is `0`. A run that wrote no
 summary, such as one whose model is unavailable, records only the selection and fails.
-The process prints `SUMMARY` and exits with an error when any run failed.
+
+After the last run, the process prints one `SUMMARY` line for each provider and case
+with its `passed` and `total` runs across the repetitions, then one `SUMMARY` line with
+the overall `passed`, `total`, and `results` file. It exits with an error when any run
+failed.

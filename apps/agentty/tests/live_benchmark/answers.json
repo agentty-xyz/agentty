@@ -2,5 +2,33 @@
   "code_search": {
     "distinctive": ["base_branch.rs"],
     "common": ["verify"]
+  },
+  "turn_trace": {
+    "items": [
+      {
+        "declaration": "struct SessionRunClient",
+        "file": "crates/ag-worker/src/turn.rs"
+      },
+      {
+        "declaration": "struct SessionAdmission",
+        "file": "crates/ag-scheduler/src/admission.rs"
+      },
+      {
+        "declaration": "fn create_agent_channel",
+        "file": "crates/ag-agent/src/channel/factory.rs"
+      },
+      {
+        "declaration": "struct NativeAgentChannel",
+        "file": "crates/ag-agent/src/channel/native.rs"
+      },
+      {
+        "declaration": "struct ModelClient",
+        "file": "crates/ag-harness/src/model.rs"
+      },
+      {
+        "declaration": "struct AnthropicBackend",
+        "file": "crates/ag-router/src/anthropic.rs"
+      }
+    ]
   }
 }

@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, DeclaredItem};
 
 /// One finished run a case scores.
 pub(crate) struct RunOutcome {
@@ -15,6 +15,9 @@ pub(crate) struct RunOutcome {
     pub(crate) answer: Option<Answer>,
     /// Exit code of `agentty run`.
     pub(crate) exit_code: Option<i32>,
+    /// The scratch clone's own checkout, which stays at the benchmarked
+    /// revision.
+    pub(crate) project: PathBuf,
     /// The run's JSON summary.
     pub(crate) summary: Value,
     /// The session's worktree, where its changes are.
@@ -32,7 +35,7 @@ pub(crate) struct Case {
 }
 
 /// Every case, in the order runs go through them.
-pub(crate) const CASES: [Case; 3] = [
+pub(crate) const CASES: [Case; 4] = [
     Case {
         name: "code_search",
         prompt: "Find where Agentty fails a finished Harness turn because the session's base \
@@ -57,6 +60,21 @@ pub(crate) const CASES: [Case; 3] = [
                  test for it to `crates/ag-contracts/src/reasoning_test.rs`. Change no other \
                  files.",
         score: score_edit_and_test,
+    },
+    Case {
+        name: "turn_trace",
+        prompt: "Trace one session turn that runs on Agentty's native Harness backend with an \
+                 Anthropic model, from the run worker down to the request sent to the provider. \
+                 Do not change any files. Answer with the exact Rust name of each of these six \
+                 items and the path of the file that declares it, relative to the repository \
+                 root: (1) the run worker's type whose `submit` method runs a session turn; (2) \
+                 the scheduler type that method waits on for a turn slot before the turn starts; \
+                 (3) the function the agent runtime calls to choose the adapter for the session's \
+                 agent kind; (4) the adapter type that function returns for the native Harness \
+                 backend; (5) the harness struct that converts a model request into the router's \
+                 request and sends it through the router; (6) the router's backend struct for the \
+                 Anthropic Messages wire protocol.",
+        score: score_turn_trace,
     },
 ];
 
@@ -120,6 +138,49 @@ fn score_edit_and_test(run: &RunOutcome) -> Result<(), String> {
     }
 
     cargo_test(worktree)
+}
+
+/// Passes a run that reached review without changes and whose answer holds
+/// the name and the repository-relative file path of every expected item,
+/// which only the answers file spells out, and fails every run as stale when
+/// the benchmarked revision no longer declares one of them.
+fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
+    let items = &run
+        .answer
+        .as_ref()
+        .ok_or("the cloned revision has no expected answer for `turn_trace`")?
+        .items;
+    let stale = items
+        .iter()
+        .filter(|item| !is_declared(item, &run.project))
+        .map(|item| format!("`{}` in {}", item.declaration, item.file))
+        .collect::<Vec<_>>();
+    if !stale.is_empty() {
+        return Err(format!(
+            "the case is stale: the benchmarked revision does not declare {}",
+            stale.join(", ")
+        ));
+    }
+    expect_outcome(run, 0, "review")?;
+    expect_unchanged(run)?;
+    let answer = run.summary["answer"].as_str().unwrap_or_default();
+    let missing = items
+        .iter()
+        .flat_map(|item| [item.name(), item.file.as_str()])
+        .filter(|expected| !answer.contains(expected))
+        .map(|expected| format!("`{expected}`"))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!("the answer does not name {}", missing.join(", ")));
+    }
+
+    Ok(())
+}
+
+/// Returns whether `project` still declares `item` in its file.
+fn is_declared(item: &DeclaredItem, project: &Path) -> bool {
+    std::fs::read_to_string(project.join(&item.file))
+        .is_ok_and(|contents| contents.contains(&item.declaration))
 }
 
 /// Fails a run whose exit code or outcome differs from the expected ones.
