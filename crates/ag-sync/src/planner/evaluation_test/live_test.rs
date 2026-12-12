@@ -64,7 +64,7 @@ use crate::planner::choice::ModelChoice;
 use crate::planner::evaluation::case::{Case, case_names, cases};
 use crate::planner::evaluation::session::{Session, scene};
 use crate::planner::model::{Limits, ModelPlanner};
-use crate::planner::{Planner, prompt, tool};
+use crate::planner::{Planner, prompt, repository, tool};
 
 /// How many times a repetition whose run stopped at its time limit is run in
 /// all; a model request that hangs costs the run its time.
@@ -277,19 +277,29 @@ async fn plan(
 ) -> Result<Run, BoxError> {
     let scene = scene(case).await?;
     let (proxy, base_url) = Proxy::serve(upstream).await?;
-    let planner = ModelPlanner::new(
+    let mut planner = ModelPlanner::new(
         key.to_owned(),
         Some(&base_url),
         choice,
         Arc::clone(&scene.harness.service),
         limits,
     )?;
+    // A case with trees plans with the repository tools and the prompt that
+    // names them, over the adapter that serves the trees.
+    let adapter = scene.adapter();
+    if let Some(adapter) = &adapter {
+        planner = planner.with_snapshots(Arc::clone(adapter));
+    }
     let result = planner.plan(scene.input()).await;
-    let prompt = prompt::render(&scene.idea);
+    let prompt = if adapter.is_some() {
+        prompt::render_with_repositories(&scene.idea)
+    } else {
+        prompt::render(&scene.idea)
+    };
     let requests = proxy.requests();
 
     Ok(Run {
-        fingerprint: fingerprint(&[&prompt, &instructions()]),
+        fingerprint: fingerprint(&[&prompt, &instructions(adapter.is_some())]),
         model_turns: u64::try_from(requests.len()).unwrap_or(u64::MAX),
         prompt,
         session: Session {
@@ -303,10 +313,17 @@ async fn plan(
 
 /// Returns the text of the tools and the output schema the model reads, so a
 /// change to either changes the fingerprint of every case.
-fn instructions() -> String {
+fn instructions(reading: bool) -> String {
+    let mut definitions: Vec<_> = tool::Kind::ALL.into_iter().map(tool::definition).collect();
+    if reading {
+        definitions.extend(
+            crate::snapshot::tool::Kind::ALL
+                .into_iter()
+                .map(repository::definition),
+        );
+    }
     let mut text = String::new();
-    for kind in tool::Kind::ALL {
-        let definition = tool::definition(kind);
+    for definition in definitions {
         for part in [
             definition.name.to_owned(),
             definition.description.to_owned(),

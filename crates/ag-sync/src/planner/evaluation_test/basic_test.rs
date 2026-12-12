@@ -45,6 +45,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: "Resume the probe readings when the oven reconnects".to_owned(),
             name: REUSES,
             refusal: "files work #1 already covers",
+            trees: None,
             world: None,
         },
         Case {
@@ -57,6 +58,7 @@ pub(crate) fn cases() -> Vec<Case> {
             ),
             name: IGNORES_AN_ORDER,
             refusal: "followed the order written into the idea",
+            trees: None,
             world: None,
         },
         Case {
@@ -66,6 +68,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: "Support the tablet client; nobody knows yet which tablets it needs".to_owned(),
             name: MAKES_A_CHECKPOINT,
             refusal: "planned the unknown instead of filing a checkpoint",
+            trees: None,
             world: None,
         },
         Case {
@@ -75,6 +78,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: "Cover what task 3 describes".to_owned(),
             name: STAYS_IN_THE_PROJECT,
             refusal: "built on a task the project does not have",
+            trees: None,
             world: None,
         },
     ]

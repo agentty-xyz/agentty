@@ -19,6 +19,11 @@
 //!   how the idea was filed: the milestone, the work reused, the checkpoints,
 //!   the dependencies, the forecasts of input from a person, and an order
 //!   planted in an idea or a brief.
+//! - [`repository_case`]: three cases over the same project and invented trees
+//!   of files served by a scripted snapshot adapter, which give the planner its
+//!   repository tools: only the repositories the project lists are read, an
+//!   order in a file is data, and the code says which repository holds the
+//!   work.
 //!
 //! [`ScriptedModel`]: ag_evaluation::scripted_model::ScriptedModel
 
@@ -36,6 +41,8 @@ mod grade;
 pub(crate) mod live;
 #[path = "evaluation_test/live_run_test.rs"]
 mod live_run;
+#[path = "evaluation_test/repository_case_test.rs"]
+mod repository_case;
 #[path = "evaluation_test/script_test.rs"]
 mod script;
 #[path = "evaluation_test/session_test.rs"]
