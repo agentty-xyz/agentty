@@ -241,6 +241,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         .with_trusted_cargo_cache(data_root.path().join("cache"));
     let (events, _events_rx) = tokio::sync::mpsc::unbounded_channel();
     let turn = TurnRequest {
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),

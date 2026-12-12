@@ -632,6 +632,9 @@ fn removable_git() -> ag_git::MockGitClient {
     git_client.expect_ref_hash().returning(|_, _| {
         Box::pin(async { Err(ag_git::GitError::OutputParse("no such branch".into())) })
     });
+    git_client.expect_merge_base().returning(|_, _, _| {
+        Box::pin(async { Err(ag_git::GitError::OutputParse("no such branch".into())) })
+    });
     git_client
         .expect_branch_checked_out_elsewhere()
         .returning(|_, _, _| Box::pin(async { Ok(false) }));

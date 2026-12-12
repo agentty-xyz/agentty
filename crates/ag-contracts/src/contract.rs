@@ -336,9 +336,36 @@ pub struct TurnContinuationParts {
     pub replay_transcript: Option<String>,
 }
 
+/// The commit a session's diff reads compare against: the commit its
+/// worktree started from, which stays fixed when the base branch moves on.
+///
+/// The host chooses it and the adapter validates it in the turn's
+/// repository. Its fields are private so later releases can carry more
+/// about the base without breaking callers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BaseCommit {
+    oid: String,
+}
+
+impl BaseCommit {
+    /// Names the commit with its full object ID.
+    pub fn new(oid: impl Into<String>) -> Self {
+        Self { oid: oid.into() }
+    }
+
+    /// Returns the commit's full object ID.
+    pub fn oid(&self) -> &str {
+        &self.oid
+    }
+}
+
 /// Input payload for one provider-agnostic agent turn.
 #[derive(Debug, Clone)]
 pub struct TurnRequest {
+    /// The commit the session's diff reads compare against, or `None` when
+    /// the host pins none. Only in-process harness turns read diffs from it;
+    /// other agents ignore it.
+    pub base_commit: Option<BaseCommit>,
     /// Whether the turn compacts the session's earlier turns once they nearly
     /// fill the model's context window. Only in-process harness turns
     /// compact; other agents manage their own context and ignore it.

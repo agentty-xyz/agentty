@@ -1374,6 +1374,9 @@ fn creating_task_worktree(worktree: &ag_session::TaskWorktreeId) -> (MockFsClien
     git_client
         .expect_prune_worktrees()
         .returning(|_| Box::pin(async { Ok(()) }));
+    git_client
+        .expect_merge_base()
+        .returning(|_, _, _| Box::pin(async { Ok("base-commit".to_string()) }));
     git_client.expect_ref_hash().returning(|_, reference| {
         Box::pin(async move {
             if reference == "main" {

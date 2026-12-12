@@ -104,6 +104,17 @@ counting against them, so a writer turn grants the same host variables as a chat
 value the harness rejects, such as one past the environment size bound, is skipped as a
 host value would be.
 
+## Comparison Base
+
+`TurnRequest::base_commit` names the commit an in-process `ag-harness` turn's `read`
+diffs compare against. Agentty sets it to the commit the session branch forked from its
+base branch, or, for a graph node in a task worktree, to the commit that worktree
+recorded when it started, so commits that land on the base branch later never show up in
+the session's diff. The adapter validates it in the turn's repository and pins it as the
+run's `ComparisonBase`; a base that names no commit there leaves the turn without
+comparisons instead of failing it. Rebase-assist turns, which run while the base is in
+flux, carry none, and external agents ignore it.
+
 ## Streamed Output
 
 `TurnEvent::Output` carries the model output an in-process `ag-harness` session turn

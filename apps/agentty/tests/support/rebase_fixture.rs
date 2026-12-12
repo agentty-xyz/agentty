@@ -298,7 +298,7 @@ fn commit(folder: &Path, message: &str) -> io::Result<()> {
 ///
 /// # Errors
 /// Returns an error when Git cannot start or fails.
-fn stdout(folder: &Path, arguments: &[&str]) -> io::Result<String> {
+pub(crate) fn stdout(folder: &Path, arguments: &[&str]) -> io::Result<String> {
     let output = git(folder, arguments)?;
     if !output.status.success() {
         return Err(io::Error::other(format!(

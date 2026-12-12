@@ -1,9 +1,10 @@
 //! Base branch snapshot tests covering capture, moved and deleted bases, the
-//! moved-base notice, and the sessions the check covers.
+//! moved-base notice, the sessions the check covers, and the fork point
+//! Harness diffs compare against.
 
 use std::path::Path;
 
-use ag_contracts::{AgentError, TurnResult};
+use ag_contracts::{AgentError, BaseCommit, TurnResult};
 use ag_git::{GitError, MockGitClient};
 use ag_protocol::AgentResponse;
 use ag_session::test_support as model_fixture;
@@ -117,6 +118,59 @@ async fn base_branch_snapshots_cover_only_harness_sessions_with_a_base() {
     // Assert
     assert_eq!(other_agent.expect("other agents pass"), None);
     assert_eq!(without_session.expect("no recorded base"), None);
+}
+
+#[tokio::test]
+async fn harness_turns_compare_against_where_the_session_forked_from_its_base() {
+    // Arrange
+    let db = session_database("main").await;
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_merge_base()
+        .withf(|folder, first, second| {
+            folder == Path::new("/project/worktree") && first == "HEAD" && second == "main"
+        })
+        .times(2)
+        .returning(|_, _, _| Box::pin(async { Ok("fork-point".to_string()) }));
+    let unrelated = unrelated_git();
+
+    // Act
+    let harness = scope(&db, &git_client, "worker")
+        .fork_point(AgentKind::Harness)
+        .await;
+    let other_agent = scope(&db, &git_client, "worker")
+        .fork_point(AgentKind::Codex)
+        .await;
+    let without_session = scope(&db, &git_client, "missing")
+        .fork_point(AgentKind::Harness)
+        .await;
+    let without_history = scope(&db, &unrelated, "worker")
+        .fork_point(AgentKind::Harness)
+        .await;
+    let repeated = scope(&db, &git_client, "worker")
+        .fork_point(AgentKind::Harness)
+        .await;
+
+    // Assert
+    assert_eq!(harness, Some(BaseCommit::new("fork-point")));
+    assert_eq!(other_agent, None);
+    assert_eq!(without_session, None);
+    assert_eq!(without_history, None);
+    assert_eq!(repeated, harness);
+}
+
+/// Returns a Git client whose session branch shares no history with its
+/// base.
+fn unrelated_git() -> MockGitClient {
+    let mut git_client = MockGitClient::new();
+    git_client
+        .expect_merge_base()
+        .times(1)
+        .returning(|_, _, _| {
+            Box::pin(async { Err(GitError::OutputParse("no merge base".into())) })
+        });
+
+    git_client
 }
 
 /// Returns a database with session `worker` recorded on `base_branch`.

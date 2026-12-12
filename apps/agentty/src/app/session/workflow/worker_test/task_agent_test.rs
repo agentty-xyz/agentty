@@ -1652,6 +1652,8 @@ fn execution_git_client_without_base(commit_failure: bool) -> MockGitClient {
     let mut git = MockGitClient::new();
     git.expect_detect_git_info()
         .returning(|_| Box::pin(async { Some("wt/sess".to_string()) }));
+    git.expect_merge_base()
+        .returning(|_, _, _| Box::pin(async { Ok("fork-point".to_string()) }));
     git.expect_main_checkout_working_tree()
         .returning(|_| Box::pin(async { Ok(None) }));
     git.expect_diff_stats()

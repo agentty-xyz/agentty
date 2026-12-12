@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 use crate::contract::{
     AgentChannel, AgentDefinitionPrompt, AgentDefinitionPromptUpdate, AgentError, AgentFuture,
-    AgentRequestKind, HostCacheSharing, SessionRef, StartSessionRequest, TaskContext,
+    AgentRequestKind, BaseCommit, HostCacheSharing, SessionRef, StartSessionRequest, TaskContext,
     TaskContextDependency, TaskContextHumanInput, TaskContextLink, TurnContinuation, TurnEvent,
     TurnRequest, TurnResult, normalize_instruction_conversation_id,
 };
@@ -45,6 +45,19 @@ fn test_agent_profile_prompt_tracks_active_change_and_clear_state() {
     assert_eq!(cleared.current(), None);
     assert_eq!(cleared.update(), &AgentDefinitionPromptUpdate::Clear);
     assert_eq!(empty.update(), &AgentDefinitionPromptUpdate::Unchanged);
+}
+
+#[test]
+fn test_base_commit_keeps_the_object_id_it_was_given() {
+    // Arrange
+    let oid = "0123456789abcdef0123456789abcdef01234567";
+
+    // Act
+    let base = BaseCommit::new(oid);
+
+    // Assert
+    assert_eq!(base.oid(), oid);
+    assert_eq!(base, BaseCommit::new(oid.to_string()));
 }
 
 #[test]

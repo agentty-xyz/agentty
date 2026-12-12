@@ -531,9 +531,13 @@ async fn prepare_turn_request(
             let sync_mcp = context
                 .session_sync_mcp(session_project_id, permission_mode)
                 .await;
+            let base_commit = base_branch_scope(context)
+                .fork_point(turn_metadata.session_agent.kind())
+                .await;
 
             PreparedTurnRequest {
                 request: TurnRequest {
+                    base_commit,
                     context_compaction,
                     provider_call_budget: None,
                     execution_policy: ag_contracts::ExecutionPolicy::default(),

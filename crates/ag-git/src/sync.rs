@@ -422,6 +422,33 @@ pub(crate) async fn ref_hash(repo_path: PathBuf, reference: String) -> Result<St
     parse_resolved_hash(&output, &error_context)
 }
 
+/// Returns the full hash of the best common ancestor of `first` and
+/// `second`, each a branch, tag, or commit-ish.
+///
+/// # Errors
+/// Returns a [`GitError`] when either reference does not resolve or the two
+/// share no history.
+pub(crate) async fn merge_base(
+    repo_path: PathBuf,
+    first: String,
+    second: String,
+) -> Result<String, GitError> {
+    let error_context = format!("Failed to find the merge base of `{first}` and `{second}`");
+    let output = run_history_git_command(
+        repo_path,
+        vec![
+            "merge-base".to_string(),
+            "--end-of-options".to_string(),
+            first,
+            second,
+        ],
+        error_context.clone(),
+    )
+    .await?;
+
+    parse_resolved_hash(&output, &error_context)
+}
+
 /// Returns the trimmed hash printed by `git rev-parse`, rejecting empty
 /// output with `error_context`.
 fn parse_resolved_hash(output: &str, error_context: &str) -> Result<String, GitError> {

@@ -69,9 +69,10 @@ pub(crate) async fn run_turns(
     );
     let mut last: Option<Result<TurnResult, AgentError>> = None;
     let mut earlier = ag_contracts::TurnUsage::default();
+    let base_commit = fixture_commit(folder);
     for (model, prompt) in turns {
         let (events, _received) = tokio::sync::mpsc::unbounded_channel();
-        let turn = session_turn(case, prompt, folder, model, effort);
+        let turn = session_turn(case, prompt, folder, base_commit.clone(), model, effort);
         if let Some(Ok(done)) = &last {
             earlier.merge(&done.usage);
         }
@@ -101,16 +102,31 @@ pub(crate) async fn run_turns(
     )
 }
 
-/// Returns the turn request that runs `case` in `folder`.
+/// Returns the commit the fixture repository in `folder` was tagged at, the
+/// commit a session started there forks from, which Agentty passes as the
+/// session's base commit so the `read` tool offers diffs; `None` for a
+/// folder without the tag.
+fn fixture_commit(folder: &Path) -> Option<ag_contracts::BaseCommit> {
+    let tag = format!("{}^{{commit}}", super::forge_cases::FIXTURE_TAG);
+
+    super::rebase_fixture::stdout(folder, &["rev-parse", "--verify", &tag])
+        .ok()
+        .map(ag_contracts::BaseCommit::new)
+}
+
+/// Returns the turn request that runs `case` in `folder`, whose diffs
+/// compare against `base_commit`.
 fn session_turn(
     case: &Case,
     prompt: &str,
     folder: &Path,
+    base_commit: Option<ag_contracts::BaseCommit>,
     model: &str,
     effort: ReasoningLevel,
 ) -> ag_contracts::TurnRequest {
     ag_contracts::TurnRequest {
         agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+        base_commit,
         context_compaction: ag_contracts::ContextCompaction::Automatic {
             summary_model: None,
         },

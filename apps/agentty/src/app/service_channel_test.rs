@@ -236,6 +236,7 @@ async fn offline_session_channel_allows_shutdown_without_polling_a_turn() {
 
 fn unexpected_turn_request() -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),

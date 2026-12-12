@@ -23,11 +23,11 @@ use super::{
     head_commit_message, head_hash, head_short_hash, in_progress_operation, is_ancestor,
     is_rebase_in_progress, is_shallow_repository, is_worktree_clean, list_conflict_marker_files,
     list_conflicted_files, list_local_commit_titles, list_staged_conflict_marker_files,
-    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, origin_addresses,
-    prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch, push_session_branch,
-    read_commit_range, rebase, rebase_continue, rebase_onto_start, rebase_start, ref_hash,
-    remote_branch_exists, remote_branch_head, remote_refusal, remote_url, remove_worktree,
-    repo_url, reset_to_commit, reword_commits, run_pre_commit_hook, squash_merge,
+    list_upstream_commit_titles, main_checkout_working_tree, main_repo_root, merge_base,
+    origin_addresses, prune_worktrees, pull_rebase, push_commit_with_lease, push_current_branch,
+    push_session_branch, read_commit_range, rebase, rebase_continue, rebase_onto_start,
+    rebase_start, ref_hash, remote_branch_exists, remote_branch_head, remote_refusal, remote_url,
+    remove_worktree, repo_url, reset_to_commit, reword_commits, run_pre_commit_hook, squash_merge,
     squash_merge_diff, stage_all, sync, tracked_rule_ignored_directories, tracked_worktree_status,
     tracks_lfs_files, unlock_worktree, worktree_lock, worktree_status,
 };
@@ -414,6 +414,26 @@ pub trait GitClient: Send + Sync {
         repo_path: PathBuf,
         reference: String,
     ) -> GitFuture<Result<String, GitError>>;
+
+    /// Returns the full hash of the best common ancestor of `first` and
+    /// `second`, each a branch, tag, or commit-ish, such as the commit a
+    /// session branch forked from its base.
+    ///
+    /// The default body runs Git, so implementors added before this method
+    /// keep compiling and resolve the fork point the way [`RealGitClient`]
+    /// does.
+    ///
+    /// # Errors
+    /// Returns an error when either reference does not resolve or the two
+    /// share no history.
+    fn merge_base(
+        &self,
+        repo_path: PathBuf,
+        first: String,
+        second: String,
+    ) -> GitFuture<Result<String, GitError>> {
+        Box::pin(async move { merge_base(repo_path, first, second).await })
+    }
 
     /// Returns the full `HEAD` commit message for `repo_path`, or `None` when
     /// no commits exist.

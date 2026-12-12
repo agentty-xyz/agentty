@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use super::super::forge_cases::FIXTURE_TAG;
 use super::super::{rebase_fixture, scripted_harness_environment};
 use super::{Case, fixture_files, harness_cases, run_in_session, run_turns, session_history};
 
@@ -357,7 +358,9 @@ pub(super) async fn play_rules(
     }
 }
 
-/// Writes the files of `case` into `folder` and commits them.
+/// Writes the files of `case` into `folder`, commits them, and tags the
+/// commit as the live run does, so the session's turns carry it as their
+/// base commit.
 fn write_fixture(folder: &Path, case: &Case) {
     for (relative, text) in fixture_files(case.name) {
         let target = folder.join(relative);
@@ -378,6 +381,7 @@ fn write_fixture(folder: &Path, case: &Case) {
             "--quiet",
             "--message=Evaluation fixture",
         ],
+        &["tag", FIXTURE_TAG],
     ] {
         rebase_fixture::succeed(folder, arguments).expect("git");
     }
@@ -751,9 +755,19 @@ async fn read_searches_for_a_definition_under_its_advertised_description() {
     .await;
 
     // Assert
+    // The session's turns compare against the fixture commit, as Agentty's
+    // turns compare against the commit their session forked from.
+    let fixture = rebase_fixture::stdout(
+        played.folder.path(),
+        &["rev-parse", &format!("{FIXTURE_TAG}^{{commit}}")],
+    )
+    .expect("fixture commit");
     assert_eq!(
         advertised_description(&played, 0, "read"),
-        golden_description("read")
+        format!(
+            "{} Comparison base OID: {fixture}.",
+            golden_description("read")
+        )
     );
     assert!(played.bodies[1].to_string().contains("src/text.rs"));
     assert_eq!(case.grade(played.response())["success"], true);

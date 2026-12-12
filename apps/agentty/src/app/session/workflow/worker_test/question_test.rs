@@ -295,6 +295,9 @@ fn moved_base_git_client(main_checkout: PathBuf) -> MockGitClient {
     git_client
         .expect_diff_stats()
         .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
+    git_client
+        .expect_merge_base()
+        .returning(|_, _, _| Box::pin(async { Ok("fork-point".to_string()) }));
     let mut resolved = 0;
     git_client
         .expect_ref_hash()

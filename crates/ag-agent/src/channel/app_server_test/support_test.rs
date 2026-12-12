@@ -12,6 +12,7 @@ use crate::app_server::AppServerTurnResponse;
 
 pub(super) fn make_turn_request() -> TurnRequest {
     TurnRequest {
+        base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
