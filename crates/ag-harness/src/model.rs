@@ -100,6 +100,28 @@ pub trait Model: Send + Sync {
         None
     }
 
+    /// Returns what identifies the server that answers this model's
+    /// requests, such as its base URL, or `None`, as by default, when the
+    /// implementation does not tell. Two models reach the same server only
+    /// when both return the same value, compared without trailing slashes.
+    /// The harness compares it to keep a model named for delegated children
+    /// ([`crate::HarnessBuilder::delegate_model_selector`]) on the session
+    /// model's server, and never sends or logs it.
+    fn endpoint(&self) -> Option<String> {
+        None
+    }
+
+    /// Returns whether the model's endpoint is known to report what it
+    /// charged for each request with its usage
+    /// ([`CompletionUsage::cost_micro_usd`]), which gives a model without
+    /// [`crate::catalog::Pricing`] its cost; `false` by default. The harness
+    /// accepts a model without prices for the delegated children of a
+    /// priced session model only when this holds, since otherwise a child's
+    /// requests would spend nothing against a cost cap.
+    fn reports_cost(&self) -> bool {
+        false
+    }
+
     /// Returns the context profile the implementation declares for its
     /// model, or `None`, as by default, when the host declares it.
     ///
@@ -1001,6 +1023,14 @@ impl ModelClient {
 impl Model for ModelClient {
     fn metadata(&self) -> Option<ModelMetadata> {
         Some(self.metadata.clone())
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        Some(self.spec.base_url().to_string())
+    }
+
+    fn reports_cost(&self) -> bool {
+        self.spec.reads_reported_cost()
     }
 
     fn profile(&self) -> Option<ModelProfile> {

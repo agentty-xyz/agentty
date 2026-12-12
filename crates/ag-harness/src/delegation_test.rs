@@ -8,35 +8,41 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_core::Stream;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 
 use super::{
-    CHILD_PROMPT, Delegation, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT, TURN_LIMIT_HINT,
-    UNANSWERED_HINT,
+    CHILD_PROMPT, DelegateModelWarning, Delegation, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT,
+    TURN_LIMIT_HINT, UNANSWERED_HINT,
 };
 use crate::budget::{BudgetLedger, Estimate, Reservation, SharedBudget, Unlimited};
-use crate::catalog::PricingSource;
+use crate::catalog::{
+    Capabilities, ModelCatalog, ModelHandle, ModelId, ModelSpec, Pricing, PricingSource, Role,
+};
 use crate::comparison::ComparisonBase;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::error::ErrorKind;
 use crate::event::{Item, RunEventKind, ToolCallOutcome, ToolCallStatus};
 use crate::file_system::MockFileSystem;
-use crate::harness::Harness;
+use crate::harness::{Harness, HarnessBuildError, HarnessBuilder};
 use crate::lifecycle::{LifecycleEvent, LifecycleEventKind};
 use crate::limit::{LimitKind, RunLimits};
 use crate::memory_store::MemoryStore;
 use crate::model::{
     CompletionMetadata, CompletionUsage, Model, ModelCompletion, ModelError, ModelMessage,
-    ModelRequest, ModelResponse, TruncatedResponse,
+    ModelMetadata, ModelRequest, ModelResponse, ReasoningEffort, TruncatedResponse,
 };
+use crate::model_profile::ModelProfile;
+use crate::model_registry::{ModelCapabilities, ModelRegistry};
+use crate::recovery::ExecutionIdentity;
 use crate::repository::Repository;
-use crate::run::{RunOutcome, RunOutput, RunRequest, Usage};
+use crate::request_option::GenerationParams;
+use crate::run::{Run, RunOutcome, RunOutput, RunRequest, Usage};
 use crate::schema_contract::{self, OutputSchema};
 use crate::tool::{
     ArgumentRepair, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
@@ -73,10 +79,18 @@ enum Step {
 struct ScriptedModel {
     cost_micro_usd: Option<u64>,
     hanging: Arc<Notify>,
+    /// Free permits recorded while the model answers each request.
+    permits: Option<PermitProbe>,
     /// Whether the model rejects a schema that asks for `locations`, as a
     /// delegated child's does.
     rejects_locations: bool,
+    /// Whether the model declares that its endpoint reports its cost.
+    reports_cost: bool,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
+    /// Provider and model name reported as metadata, if any.
+    served: Option<(&'static str, &'static str)>,
+    /// Whether the model reports no usage with its replies.
+    silent: bool,
     steps: Mutex<VecDeque<Step>>,
 }
 
@@ -85,17 +99,59 @@ impl ScriptedModel {
         Self {
             cost_micro_usd: None,
             hanging: Arc::new(Notify::new()),
+            permits: None,
             rejects_locations: false,
+            reports_cost: false,
             requests: Arc::new(Mutex::new(Vec::new())),
+            served: None,
+            silent: false,
             steps: Mutex::new(steps.into()),
         }
     }
+
+    /// Returns this model reporting `name` of `provider` as its metadata.
+    fn served(mut self, provider: &'static str, name: &'static str) -> Self {
+        self.served = Some((provider, name));
+
+        self
+    }
+}
+
+/// Free permits of the session and delegate models' concurrency caps, set
+/// once their catalog is built, which a model records while it answers
+/// each request.
+#[derive(Clone, Default)]
+struct PermitProbe {
+    caps: Arc<OnceLock<(Arc<Semaphore>, Arc<Semaphore>)>>,
+    observed: Arc<Mutex<Vec<(usize, usize)>>>,
 }
 
 #[async_trait]
 impl Model for ScriptedModel {
+    fn metadata(&self) -> Option<ModelMetadata> {
+        self.served
+            .map(|(provider, name)| ModelMetadata::new(provider, name).expect("metadata"))
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        self.served
+            .map(|(provider, _)| format!("https://{provider}.test"))
+    }
+
+    fn reports_cost(&self) -> bool {
+        self.reports_cost
+    }
+
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
         self.requests.lock().expect("requests lock").push(request);
+        if let Some(probe) = &self.permits {
+            let (session, delegate) = probe.caps.get().expect("caps set");
+            probe
+                .observed
+                .lock()
+                .expect("observed lock")
+                .push((session.available_permits(), delegate.available_permits()));
+        }
         let step = self
             .steps
             .lock()
@@ -117,7 +173,7 @@ impl Model for ScriptedModel {
                     .with_cost_micro_usd(self.cost_micro_usd);
 
                 Ok(ModelCompletion::new(
-                    CompletionMetadata::new("stop").with_usage(Some(usage)),
+                    CompletionMetadata::new("stop").with_usage((!self.silent).then_some(usage)),
                     response,
                 ))
             }
@@ -274,7 +330,12 @@ fn done() -> Step {
 
 /// Runs `request` on `harness` and returns its events and outcome.
 async fn run(harness: &Harness, request: RunRequest) -> (Vec<RunEventKind>, RunOutcome) {
-    let (mut stream, handle) = harness.run(request).into_parts();
+    drain(harness.run(request)).await
+}
+
+/// Returns the events and outcome of `run`.
+async fn drain(run: Run) -> (Vec<RunEventKind>, RunOutcome) {
+    let (mut stream, handle) = run.into_parts();
     let drain = async {
         let mut events = Vec::new();
         while let Some(event) = poll_fn(|context| Pin::new(&mut stream).poll_next(context)).await {
@@ -1413,4 +1474,713 @@ async fn cancelling_the_run_keeps_the_childs_completed_requests_and_charges_the_
         30 + in_flight.reserved_tokens,
         "{balance:?}"
     );
+}
+
+/// Catalog identifier of the session's model in [`models`].
+const SMART: &str = "host/smart";
+
+/// Catalog identifier of the model named for children in [`models`].
+const CHEAP: &str = "host/cheap";
+
+/// Prices of [`SMART`]: 55 micro-USD for each scripted reply.
+const SMART_PRICING: Pricing = Pricing::new(3_000_000, 5_000_000);
+
+/// Prices of [`CHEAP`]: 15 micro-USD for each scripted reply.
+const CHEAP_PRICING: Pricing = Pricing::new(1_000_000, 1_000_000);
+
+/// Most output tokens the delegating turn of [`named_run`] asks for.
+const TURN_MAX_OUTPUT: u32 = 64;
+
+/// Cataloged maximum output of [`CHEAP`].
+const CHEAP_MAX_OUTPUT: u64 = 777;
+
+/// Ledger that admits every model request and records its estimated output
+/// tokens and the micro-USD it was charged.
+#[derive(Default)]
+struct RecordingLedger {
+    charged: Mutex<Vec<Option<u64>>>,
+    estimated_output: Mutex<Vec<u64>>,
+}
+
+#[async_trait]
+impl BudgetLedger for RecordingLedger {
+    async fn reserve(&self, estimate: Estimate) -> Result<Reservation, LimitKind> {
+        self.estimated_output
+            .lock()
+            .expect("estimates lock")
+            .push(estimate.output_tokens);
+
+        Ok(Reservation::new(estimate, drop))
+    }
+
+    fn commit(&self, _reservation: Reservation, _actual: &Usage, cost: Option<Cost>) {
+        self.charged
+            .lock()
+            .expect("charged lock")
+            .push(cost.map(|cost| cost.micro_usd));
+    }
+}
+
+/// Returns the specification of the host model `id` that makes tool calls
+/// at `pricing`, one request in flight at a time.
+fn spec(id: &str, pricing: Pricing) -> ModelSpec {
+    ModelSpec::new(id)
+        .with_profile(ModelProfile::new(1_000_000))
+        .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+        .with_pricing(pricing)
+        .with_max_concurrency(NonZeroU32::MIN)
+}
+
+/// Returns a catalog of two models of the provider `host`: `smart` as
+/// [`SMART`] in the smart role, and `cheap` as [`CHEAP`] with a maximum
+/// output of [`CHEAP_MAX_OUTPUT`].
+fn models(smart: ScriptedModel, cheap: ScriptedModel) -> Arc<ModelCatalog> {
+    let cheap_spec = spec(CHEAP, CHEAP_PRICING).with_max_output(CHEAP_MAX_OUTPUT);
+
+    models_with(smart, cheap, cheap_spec)
+}
+
+/// Returns the catalog of [`models`] with [`CHEAP`] described by
+/// `cheap_spec`.
+fn models_with(
+    smart: ScriptedModel,
+    cheap: ScriptedModel,
+    cheap_spec: ModelSpec,
+) -> Arc<ModelCatalog> {
+    let catalog = ModelCatalog::builder()
+        .model(
+            spec(SMART, SMART_PRICING),
+            Arc::new(smart.served("host", "smart")),
+        )
+        .model(cheap_spec, Arc::new(cheap.served("host", "cheap")))
+        .assign(Role::SMART, [SMART])
+        .build()
+        .expect("catalog should build");
+
+    Arc::new(catalog)
+}
+
+/// Returns the entry `id` of `catalog`.
+fn entry(catalog: &ModelCatalog, id: &str) -> ModelHandle {
+    catalog
+        .resolve(&ModelId::new(id).into())
+        .expect("cataloged model")
+}
+
+/// Returns the builder of a harness on `catalog`'s smart model that offers
+/// `read` on the fixture repository and asks for high reasoning effort.
+fn cataloged(catalog: &Arc<ModelCatalog>) -> HarnessBuilder {
+    Harness::builder()
+        .catalog(Arc::clone(catalog))
+        .repository(Repository::fixture("repo"))
+        .tools(ToolSet::empty().with_read())
+        .file_system(files())
+        .model_reasoning_effort(ReasoningEffort::High)
+}
+
+/// Returns the answering model, cost in micro-USD, and `delegate` call of
+/// each model request `outcome` reports.
+fn answered_by(outcome: &RunOutcome) -> Vec<(Option<&str>, Option<u64>, Option<&str>)> {
+    outcome
+        .report
+        .model_requests()
+        .iter()
+        .map(|request| {
+            (
+                request.model().map(ModelId::as_str),
+                request.cost().map(|cost| cost.micro_usd),
+                request.delegate_call_id(),
+            )
+        })
+        .collect()
+}
+
+/// The reasoning effort and maximum output tokens a request asks for, and
+/// whether it carries a prompt-cache key.
+type Settings = (Option<ReasoningEffort>, Option<u32>, bool);
+
+/// Returns the settings of each of `requests`.
+fn settings(requests: &Mutex<Vec<ModelRequest>>) -> Vec<Settings> {
+    requests
+        .lock()
+        .expect("requests lock")
+        .iter()
+        .map(|request| {
+            (
+                request.model_reasoning_effort(),
+                request.generation().max_output_tokens.map(NonZeroU32::get),
+                request.cache_key().is_some(),
+            )
+        })
+        .collect()
+}
+
+/// What one run of [`named_run`] sent, charged, and returned.
+struct NamedRun {
+    /// Settings of the requests [`CHEAP`] answered.
+    cheap_settings: Vec<Settings>,
+    events: Vec<RunEventKind>,
+    harness: Harness,
+    ledger: Arc<RecordingLedger>,
+    outcome: RunOutcome,
+    /// Free permits of [`SMART`] and [`CHEAP`] during each request
+    /// [`CHEAP`] answered.
+    permits: Vec<(usize, usize)>,
+    /// Settings of the requests [`SMART`] answered.
+    smart_settings: Vec<Settings>,
+}
+
+/// Runs a turn of at most [`TURN_MAX_OUTPUT`] output tokens on [`SMART`]
+/// that delegates [`QUESTION`], scripted by `smart` and, for the requests
+/// that reach [`CHEAP`], by `cheap`, on a harness that names [`CHEAP`] for
+/// children when `named` is set.
+async fn named_run(smart: Vec<Step>, cheap: Vec<Step>, named: bool) -> NamedRun {
+    let smart = ScriptedModel::new(smart);
+    let mut cheap = ScriptedModel::new(cheap);
+    let probe = PermitProbe::default();
+    cheap.permits = Some(probe.clone());
+    let smart_requests = Arc::clone(&smart.requests);
+    let cheap_requests = Arc::clone(&cheap.requests);
+    let catalog = models(smart, cheap);
+    let cap = |id: &str| entry(&catalog, id).concurrency().expect("concurrency cap");
+    let _ = probe.caps.set((cap(SMART), cap(CHEAP)));
+    let ledger = Arc::new(RecordingLedger::default());
+    let builder = if named {
+        cataloged(&catalog).delegate_model_selector(ModelId::new(CHEAP))
+    } else {
+        cataloged(&catalog)
+    };
+    let harness = builder.build().expect("harness should build");
+    let max_output = NonZeroU32::new(TURN_MAX_OUTPUT).expect("nonzero output");
+    let request = delegating(Delegation::new())
+        .generation(GenerationParams::default().with_max_output_tokens(max_output))
+        .budget(Arc::clone(&ledger) as Arc<dyn BudgetLedger>);
+    let (events, outcome) = run(&harness, request).await;
+    let permits = probe.observed.lock().expect("observed lock").clone();
+
+    NamedRun {
+        cheap_settings: settings(&cheap_requests),
+        events,
+        harness,
+        ledger,
+        outcome,
+        permits,
+        smart_settings: settings(&smart_requests),
+    }
+}
+
+#[tokio::test]
+async fn a_child_on_a_named_model_is_answered_metered_and_priced_by_that_model() {
+    // Arrange
+    let smart = vec![ask(), done()];
+    let cheap = vec![read_file("read-1"), answers(ANSWER)];
+
+    // Act
+    let NamedRun {
+        cheap_settings,
+        events,
+        harness,
+        ledger,
+        outcome,
+        permits,
+        smart_settings,
+    } = named_run(smart, cheap, true).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(harness.delegate_model().map(ModelId::as_str), Some(CHEAP));
+    // The answer is checked against the worktree as on the turn's model.
+    assert_eq!(delegate_json(&events)["status"], "verified");
+    assert_eq!(delegate_check(&events), Some((0, true)));
+    assert_eq!(
+        answered_by(&outcome),
+        [
+            (Some(SMART), Some(55), None),
+            (Some(CHEAP), Some(15), Some(DELEGATE_CALL)),
+            (Some(CHEAP), Some(15), Some(DELEGATE_CALL)),
+            (Some(SMART), Some(55), None),
+        ]
+    );
+    assert_eq!(outcome.cost.map(|cost| cost.micro_usd), Some(140));
+    let streamed = events
+        .iter()
+        .filter_map(|kind| match kind {
+            RunEventKind::ModelRequestCompleted {
+                cost,
+                delegate_call_id: Some(_),
+                model,
+                ..
+            } => Some((
+                model.as_ref().map(ModelId::as_str),
+                cost.map(|cost| cost.micro_usd),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(streamed, [(Some(CHEAP), Some(15)); 2]);
+    // The run's ledger reserves the named model's own maximum output for
+    // the child's requests and is charged them at its prices.
+    assert_eq!(
+        *ledger.estimated_output.lock().expect("estimates lock"),
+        [
+            u64::from(TURN_MAX_OUTPUT),
+            CHEAP_MAX_OUTPUT,
+            CHEAP_MAX_OUTPUT,
+            u64::from(TURN_MAX_OUTPUT),
+        ]
+    );
+    assert_eq!(
+        *ledger.charged.lock().expect("charged lock"),
+        [Some(55), Some(15), Some(15), Some(55)]
+    );
+    // Each of the child's requests holds the named model's permit and
+    // leaves the session model's free.
+    assert_eq!(permits, [(1, 0), (1, 0)]);
+    // The child takes none of the settings chosen for the turn's model,
+    // nor the run's prompt-cache key.
+    let turn = (Some(ReasoningEffort::High), Some(TURN_MAX_OUTPUT), true);
+    assert_eq!(smart_settings, [turn, turn]);
+    assert_eq!(cheap_settings, [(None, None, false); 2]);
+}
+
+#[tokio::test]
+async fn without_a_named_model_a_child_runs_on_the_turns_model_with_its_settings() {
+    // Arrange
+    let smart = vec![ask(), read_file("read-1"), answers(ANSWER), done()];
+
+    // Act
+    let NamedRun {
+        cheap_settings,
+        harness,
+        ledger,
+        outcome,
+        smart_settings,
+        ..
+    } = named_run(smart, Vec::new(), false).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(harness.delegate_model(), None);
+    assert_eq!(
+        answered_by(&outcome),
+        [
+            (Some(SMART), Some(55), None),
+            (Some(SMART), Some(55), Some(DELEGATE_CALL)),
+            (Some(SMART), Some(55), Some(DELEGATE_CALL)),
+            (Some(SMART), Some(55), None),
+        ]
+    );
+    assert_eq!(*ledger.charged.lock().expect("charged lock"), [Some(55); 4]);
+    assert_eq!(cheap_settings, []);
+    let turn = (Some(ReasoningEffort::High), Some(TURN_MAX_OUTPUT), true);
+    let child = (Some(ReasoningEffort::High), Some(TURN_MAX_OUTPUT), false);
+    assert_eq!(smart_settings, [turn, child, child, turn]);
+}
+
+/// Returns the specification of [`CHEAP`] without prices.
+fn unpriced_cheap_spec() -> ModelSpec {
+    ModelSpec::new(CHEAP)
+        .with_profile(ModelProfile::new(1_000_000))
+        .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+}
+
+#[tokio::test]
+async fn a_child_on_an_unpriced_model_costs_only_what_its_endpoint_reports() {
+    // Arrange
+    let cases = [
+        (
+            "an endpoint that reports each request's cost",
+            Some(7),
+            [Some(55), Some(7), Some(7), Some(55)],
+            Some(124),
+        ),
+        (
+            "an endpoint that reported no cost",
+            None,
+            [Some(55), None, None, Some(55)],
+            None,
+        ),
+    ];
+
+    for (name, reported, costs, total) in cases {
+        let smart = ScriptedModel::new(vec![ask(), done()]);
+        let mut cheap = ScriptedModel::new(vec![read_file("read-1"), answers(ANSWER)]);
+        cheap.reports_cost = true;
+        cheap.cost_micro_usd = reported;
+        let ledger = Arc::new(RecordingLedger::default());
+        let harness = cataloged(&models_with(smart, cheap, unpriced_cheap_spec()))
+            .delegate_model_selector(ModelId::new(CHEAP))
+            .build()
+            .expect("harness should build");
+        let request =
+            delegating(Delegation::new()).budget(Arc::clone(&ledger) as Arc<dyn BudgetLedger>);
+
+        // Act
+        let (events, outcome) = run(&harness, request).await;
+
+        // Assert
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        let requested = answered_by(&outcome)
+            .into_iter()
+            .map(|(_, cost, _)| cost)
+            .collect::<Vec<_>>();
+        assert_eq!(requested, costs, "{name}");
+        let streamed = events
+            .iter()
+            .filter_map(|kind| match kind {
+                RunEventKind::ModelRequestCompleted { cost, .. } => {
+                    Some(cost.map(|cost| cost.micro_usd))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(streamed, costs, "{name}");
+        // A total needs a cost for every request of the turn.
+        assert_eq!(outcome.cost.map(|cost| cost.micro_usd), total, "{name}");
+        // The ledger is charged what each request cost, and nothing for a
+        // request without a cost.
+        assert_eq!(
+            *ledger.charged.lock().expect("charged lock"),
+            costs,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_unpriced_delegate_model_needs_a_reported_cost_under_a_priced_session_model() {
+    // Arrange
+    let catalog = models_with(
+        ScriptedModel::new(Vec::new()),
+        ScriptedModel::new(Vec::new()),
+        unpriced_cheap_spec(),
+    );
+    let mut harness = cataloged(&catalog).build().expect("harness should build");
+
+    // Act
+    let built = cataloged(&catalog)
+        .delegate_model_selector(ModelId::new(CHEAP))
+        .build()
+        .err()
+        .expect("an unpriced model that reports no cost");
+    let set = harness
+        .set_delegate_model(&entry(&catalog, CHEAP))
+        .expect_err("an unpriced model that reports no cost");
+
+    // Assert
+    for error in [&built, &set] {
+        assert!(matches!(
+            error.get_ref().downcast_ref::<HarnessBuildError>(),
+            Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == CHEAP
+        ));
+        assert!(
+            error
+                .get_ref()
+                .to_string()
+                .ends_with("it needs prices or an endpoint that reports its cost"),
+            "{error}"
+        );
+    }
+    assert_eq!(harness.delegate_model(), None);
+}
+
+#[tokio::test]
+async fn a_child_on_a_named_model_counts_toward_the_runs_limits() {
+    // Arrange
+    let three_requests =
+        RunLimits::default().with_max_model_requests(NonZeroU32::MIN.saturating_add(2));
+    let smart = ScriptedModel::new(vec![ask(), done()]);
+    let cheap = ScriptedModel::new(vec![read_file("read-1")]);
+    let harness = cataloged(&models(smart, cheap))
+        .delegate_model_selector(ModelId::new(CHEAP))
+        .build()
+        .expect("harness should build");
+
+    // Act
+    let (events, outcome) = run(
+        &harness,
+        delegating(Delegation::new()).limits(three_requests),
+    )
+    .await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(delegate_outcomes(&outcome), [DelegateOutcome::LimitReached]);
+    assert_eq!(delegate_hint(&events).as_deref(), Some(MODEL_REQUESTS_HINT));
+    assert_eq!(
+        answered_by(&outcome),
+        [
+            (Some(SMART), Some(55), None),
+            (Some(CHEAP), Some(15), Some(DELEGATE_CALL)),
+            (Some(SMART), Some(55), None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_named_model_and_the_turns_model_calibrate_only_their_own_estimates() {
+    // Arrange
+    let ask_again = || {
+        let arguments = json!({"question": "Where else is it declared?"}).to_string();
+        let call = ToolCall::from_json("delegate-2".to_string(), "delegate", &arguments, None)
+            .expect("delegate call");
+
+        Step::Reply(ModelResponse::ToolCall(call))
+    };
+    let cases = [
+        (
+            "only the named model reports usage",
+            (true, false),
+            [false, false, false, true, false],
+        ),
+        (
+            "only the turn's model reports usage",
+            (false, true),
+            [false, false, true, false, true],
+        ),
+    ];
+
+    for (name, (smart_silent, cheap_silent), calibrated) in cases {
+        let mut smart = ScriptedModel::new(vec![ask(), ask_again(), done()]);
+        smart.silent = smart_silent;
+        let mut cheap = ScriptedModel::new(vec![answers(ANSWER), answers(ANSWER)]);
+        cheap.silent = cheap_silent;
+        let harness = cataloged(&models(smart, cheap))
+            .delegate_model_selector(ModelId::new(CHEAP))
+            .build()
+            .expect("harness should build");
+
+        // Act
+        let (_, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+        // Assert
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        // The turn's requests and the two children's alternate; a request
+        // is calibrated once its own model reported usage before it.
+        let reported = outcome
+            .report
+            .model_requests()
+            .iter()
+            .map(|request| request.calibrated_weight().is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(reported, calibrated, "{name}");
+    }
+}
+
+/// A session on [`SMART`] that names [`CHEAP`] for children, with the
+/// models it can switch to.
+struct Switching {
+    catalog: Arc<ModelCatalog>,
+    cheap_requests: Arc<Mutex<Vec<ModelRequest>>>,
+    other_requests: Arc<Mutex<Vec<ModelRequest>>>,
+    /// Registers `host/next`, a catalog entry of the session's provider
+    /// and endpoint; `plain`, a model of that provider and endpoint
+    /// without a catalog entry; and `other`, a model of another provider.
+    registry: ModelRegistry,
+    session: crate::Session,
+}
+
+/// Returns a [`Switching`] session whose models answer with the scripted
+/// steps `cheap`, `next`, `plain`, and `other`.
+async fn switching(
+    cheap: Vec<Step>,
+    next: Vec<Step>,
+    plain: Vec<Step>,
+    other: Vec<Step>,
+) -> Switching {
+    let cheap = ScriptedModel::new(cheap);
+    let cheap_requests = Arc::clone(&cheap.requests);
+    let other = ScriptedModel::new(other).served("elsewhere", "other");
+    let other_requests = Arc::clone(&other.requests);
+    let catalog = models(ScriptedModel::new(Vec::new()), cheap);
+    let next = ScriptedModel::new(next).served("host", "next");
+    let next_catalog = ModelCatalog::builder()
+        .model(spec("host/next", SMART_PRICING), Arc::new(next))
+        .build()
+        .expect("catalog should build");
+    let capabilities = ModelCapabilities {
+        image_input: false,
+        profile: ModelProfile::new(1_000_000),
+        tool_calls: true,
+    };
+    let mut registry = ModelRegistry::new();
+    registry
+        .register_catalog_entry(&entry(&next_catalog, "host/next"), "1")
+        .expect("entry registers");
+    registry
+        .register(
+            ExecutionIdentity::new("plain", "1").expect("identity"),
+            ScriptedModel::new(plain).served("host", "plain"),
+            capabilities,
+        )
+        .expect("model registers");
+    registry
+        .register(
+            ExecutionIdentity::new("other", "1").expect("identity"),
+            other,
+            capabilities,
+        )
+        .expect("model registers");
+    let harness = cataloged(&catalog)
+        .delegate_model_selector(ModelId::new(CHEAP))
+        .store(Arc::new(MemoryStore::new()))
+        .build()
+        .expect("harness should build");
+    let session = harness
+        .session("switching", schema())
+        .create()
+        .await
+        .expect("session");
+
+    Switching {
+        catalog,
+        cheap_requests,
+        other_requests,
+        registry,
+        session,
+    }
+}
+
+/// Returns the warnings `events` carry that a delegate model was dropped.
+fn dropped_warnings(events: &[RunEventKind]) -> Vec<&DelegateModelWarning> {
+    events
+        .iter()
+        .filter_map(|kind| match kind {
+            RunEventKind::DelegateModelDropped(warning) => Some(warning),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn switching_the_sessions_model_keeps_a_named_model_only_on_its_server() {
+    // Arrange
+    let Switching {
+        catalog,
+        cheap_requests,
+        other_requests,
+        registry,
+        mut session,
+    } = switching(
+        vec![answers(ANSWER), answers(ANSWER)],
+        vec![ask(), done()],
+        vec![ask(), done()],
+        vec![ask(), answers(ANSWER), done()],
+    )
+    .await;
+    let delegate = |session: &crate::Session| drain(session.run(delegating(Delegation::new())));
+
+    // Act
+    session
+        .switch_model(&registry, "host/next")
+        .await
+        .expect("switch within the provider");
+    let kept = session.delegate_model().cloned();
+    let (_, within) = delegate(&session).await;
+    session
+        .switch_model(&registry, "plain")
+        .await
+        .expect("switch to a model without a catalog entry");
+    let kept_uncataloged = session.delegate_model().cloned();
+    let (uncataloged_events, uncataloged) = delegate(&session).await;
+    session
+        .switch_model(&registry, "other")
+        .await
+        .expect("switch to another provider");
+    let dropped = session.delegate_model().cloned();
+    let (_, across) = delegate(&session).await;
+    let renamed = session.set_delegate_model(&entry(&catalog, CHEAP));
+
+    // Assert
+    assert_eq!(kept, Some(ModelId::new(CHEAP)));
+    assert_eq!(
+        answered_by(&within),
+        [
+            (Some("host/next"), Some(55), None),
+            (Some(CHEAP), Some(15), Some(DELEGATE_CALL)),
+            (Some("host/next"), Some(55), None),
+        ]
+    );
+    // A model registered without a catalog entry is still known by its
+    // provider and endpoint, so the choice stays and nothing is reported.
+    // The session already holds the first run's `delegate` call, so this
+    // run's call, and the child's requests with it, take a renamed
+    // identifier.
+    assert_eq!(kept_uncataloged, Some(ModelId::new(CHEAP)));
+    let renamed_call = format!("{DELEGATE_CALL}-2");
+    assert_eq!(
+        answered_by(&uncataloged),
+        [
+            (None, None, None),
+            (Some(CHEAP), Some(15), Some(renamed_call.as_str())),
+            (None, None, None),
+        ]
+    );
+    assert_eq!(dropped_warnings(&uncataloged_events).len(), 0);
+    assert_eq!(uncataloged.report.delegate_model_warning(), None);
+    // After the switch to another provider, children run on the session's
+    // model, and the earlier choice is refused for it.
+    assert_eq!(dropped, None);
+    assert!(across.result.is_ok(), "{:?}", across.result);
+    assert_eq!(delegate_outcomes(&across), [DelegateOutcome::Answered]);
+    assert_eq!(other_requests.lock().expect("requests lock").len(), 3);
+    assert_eq!(cheap_requests.lock().expect("requests lock").len(), 2);
+    let renamed = renamed.expect_err("a model of another provider");
+    assert!(matches!(
+        renamed.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == CHEAP
+    ));
+    assert_eq!(session.delegate_model(), None);
+}
+
+#[tokio::test]
+async fn a_dropped_delegate_model_is_reported_once_by_the_next_turn() {
+    // Arrange
+    let turn = || RunRequest::new("continue").output(schema());
+    let mut dropped = switching(Vec::new(), Vec::new(), Vec::new(), vec![done(), done()]).await;
+    let mut renamed = switching(Vec::new(), vec![done()], Vec::new(), Vec::new()).await;
+
+    // Act
+    dropped
+        .session
+        .switch_model(&dropped.registry, "other")
+        .await
+        .expect("switch to another provider");
+    let (first_events, first) = drain(dropped.session.run(turn())).await;
+    let (second_events, second) = drain(dropped.session.run(turn())).await;
+    // A host that names a model again before the next turn is not warned.
+    renamed
+        .session
+        .switch_model(&renamed.registry, "other")
+        .await
+        .expect("switch to another provider");
+    renamed
+        .session
+        .switch_model(&renamed.registry, "host/next")
+        .await
+        .expect("switch back to the provider");
+    renamed
+        .session
+        .set_delegate_model(&entry(&renamed.catalog, CHEAP))
+        .expect("a model of the session's provider");
+    let (renamed_events, after_renaming) = drain(renamed.session.run(turn())).await;
+
+    // Assert
+    let warning = first
+        .report
+        .delegate_model_warning()
+        .expect("the first turn after the switch reports the drop");
+    assert_eq!(warning.model.as_str(), CHEAP);
+    assert_eq!(
+        warning.message,
+        "delegate model `host/cheap` was dropped: it does not qualify for the session's new \
+         model, by its provider, endpoint, or prices, so delegated children now run on the \
+         session's model"
+    );
+    assert_eq!(dropped_warnings(&first_events), [warning]);
+    assert!(second.result.is_ok(), "{:?}", second.result);
+    assert_eq!(second.report.delegate_model_warning(), None);
+    assert_eq!(dropped_warnings(&second_events).len(), 0);
+    assert_eq!(after_renaming.report.delegate_model_warning(), None);
+    assert_eq!(dropped_warnings(&renamed_events).len(), 0);
 }

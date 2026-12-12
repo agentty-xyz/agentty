@@ -1,22 +1,22 @@
-//! Summary model request tests.
+//! Auxiliary model request tests.
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::auxiliary_model::AuxiliaryModel;
 use crate::calibration::ContextCalibration;
 use crate::catalog::ModelId;
 use crate::context::{ContextBudget, HeuristicContextEstimator};
 use crate::model::{MockModel, ModelRequest, ReasoningEffort};
 use crate::request_option::StructuredOutputMode;
 use crate::schema_contract::OutputSchema;
-use crate::summary_model::SummaryModel;
 
 #[test]
 fn summary_requests_drop_the_turns_fallback_mode_and_reasoning_depth() {
     // Arrange
-    let summary = SummaryModel {
+    let summary = AuxiliaryModel {
         concurrency: None,
         context_budget: ContextBudget::new(NonZeroU64::new(1_000).expect("nonzero budget")),
         context_calibration: ContextCalibration::default(),

@@ -1569,6 +1569,23 @@ class RunEventKindSandboxUnavailable(TypedDict):
     type: Literal["sandbox_unavailable"]
 
 
+class RunEventKindDelegateModelDropped(TypedDict):
+    """The model named for delegated children was dropped when the
+    session's model was switched to one its server does not answer, so
+    children run on the session's model. It is emitted once, by the
+    first run after that switch, before its first turn request, as that
+    turn's [`crate::TurnReport::delegate_model_warning`] reports.
+    """
+
+    message: str
+    """What was dropped and where children run now."""
+
+    model: ModelId
+    """Catalog identifier of the dropped model."""
+
+    type: Literal["delegate_model_dropped"]
+
+
 class RunEventKindCompleted(TypedDict):
     """The run finished; always the last event. It follows the run's
     settlement, so once it arrives the session transcript holds the
@@ -1680,6 +1697,12 @@ type RunEventKind = (
     # [`crate::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported`]
     # the commands still run inside the sandbox, without the socket grants.
     | RunEventKindSandboxUnavailable
+    # The model named for delegated children was dropped when the
+    # session's model was switched to one its server does not answer, so
+    # children run on the session's model. It is emitted once, by the
+    # first run after that switch, before its first turn request, as that
+    # turn's [`crate::TurnReport::delegate_model_warning`] reports.
+    | RunEventKindDelegateModelDropped
     # The run finished; always the last event. It follows the run's
     # settlement, so once it arrives the session transcript holds the
     # turn of a run that emitted [`Self::Started`] with its terminal
@@ -2007,6 +2030,20 @@ class SandboxWarning(TypedDict):
 
     remedy: str
     """How to fix it, as [`SandboxUnavailableReason::remedy`] states it."""
+
+
+class DelegateModelWarning(TypedDict):
+    """Warning that the model a host named for delegated children
+    ([`crate::HarnessBuilder::delegate_model_selector`]) was dropped when
+    [`crate::Session::switch_model`] selected a model whose server does not
+    answer it, so children run on the session's model, at its prices.
+    """
+
+    message: str
+    """What was dropped and where children run now."""
+
+    model: ModelId
+    """Catalog identifier of the dropped model."""
 
 
 class RunSummary(TypedDict):

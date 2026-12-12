@@ -624,6 +624,18 @@ impl ProviderSpec {
         &self.id
     }
 
+    /// Returns the base URL requests are sent to, as it was configured. It
+    /// may carry a query, so treat it like a credential in output.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Returns whether a response's `usage.cost` is read as the amount the
+    /// endpoint charged ([`Self::with_reported_cost`]).
+    pub fn reads_reported_cost(&self) -> bool {
+        self.reported_cost == ReportedCost::Read
+    }
+
     /// Returns the one model this specification serves, or `None` when it
     /// serves every model under its identifier.
     pub fn model(&self) -> Option<&str> {
