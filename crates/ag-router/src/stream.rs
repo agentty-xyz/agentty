@@ -11,11 +11,10 @@ use crate::http::{
     HttpClientError, HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError,
 };
 
-/// Bound for one whole streamed response. Long reasoning at the highest
-/// efforts can run for many minutes, so silence is bounded separately.
-const REQUEST_TIMEOUT: Duration = Duration::from_mins(30);
 /// Longest silence tolerated on an open stream, matching Codex CLI's default
-/// stream idle timeout.
+/// stream idle timeout. It is the only bound on a streamed response: long
+/// reasoning at the highest efforts can run for any number of minutes, so a
+/// response that keeps streaming is never cut off by wall-clock time.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// One fragment of a response's content, reported to a [`DeltaObserver`]
@@ -61,9 +60,8 @@ pub trait DeltaObserver: Send + Sync {
     /// Reports `delta`; the stream is not read further until this call
     /// returns, and cancelling the request while it runs stops the call.
     ///
-    /// The request's whole-response bound keeps running meanwhile, and the
-    /// connection may fail as idle once reading resumes after a pause longer
-    /// than the stream's idle timeout, so return promptly.
+    /// The connection may fail as idle once reading resumes after a pause
+    /// longer than the stream's idle timeout, so return promptly.
     async fn delta(&self, delta: ResponseDelta);
 }
 
@@ -71,7 +69,7 @@ pub trait DeltaObserver: Send + Sync {
 /// shared by every router, so hosts that build a router per model do not
 /// build an HTTP client per router.
 static DEFAULT_TRANSPORT: LazyLock<Result<Arc<HttpTransport>, HttpClientError>> =
-    LazyLock::new(|| HttpTransport::streaming(STREAM_IDLE_TIMEOUT, REQUEST_TIMEOUT).map(Arc::new));
+    LazyLock::new(|| HttpTransport::streaming(STREAM_IDLE_TIMEOUT).map(Arc::new));
 
 /// Returns the shared production transport for streamed requests.
 ///

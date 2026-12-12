@@ -517,14 +517,108 @@ fn a_client_that_cannot_be_built_is_an_error_naming_why_instead_of_a_panic() {
     assert!(message.contains("TLS"), "{message}");
 }
 
-#[test]
-fn streaming_transport_keeps_the_whole_request_bound() {
-    // Arrange / Act
-    let transport = HttpTransport::streaming(Duration::from_secs(7), Duration::from_secs(70))
-        .expect("HTTP client builds");
+/// Pause between the chunks of a body that keeps streaming.
+const STREAM_CHUNK_GAP: Duration = Duration::from_millis(100);
+/// Chunks of a body that keeps streaming: ten gaps run for about a second.
+const STREAM_CHUNKS: usize = 10;
+
+/// Serves one chunked JSON array to the first request on a local listener:
+/// its opening chunk at once, then `chunks` elements each after `gap`, and
+/// its closing chunk after `gap` again.
+fn serve_streamed_body(
+    chunks: usize,
+    gap: Duration,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("stream listener should bind");
+    let address = listener
+        .local_addr()
+        .expect("stream listener should have an address");
+    let server = tokio::task::spawn_blocking(move || {
+        let (mut stream, _) = listener.accept().expect("server should accept a request");
+        super::test_support::read_request(&mut stream).expect("server should read request");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: \
+                    chunked\r\nConnection: close\r\n\r\n1\r\n[\r\n";
+        let elements = (0..chunks).map(|index| {
+            if index == 0 {
+                "1\r\n0\r\n"
+            } else {
+                "2\r\n,0\r\n"
+            }
+        });
+        let mut frames = std::iter::once(head)
+            .chain(elements)
+            .chain(std::iter::once("1\r\n]\r\n0\r\n\r\n"));
+        // Once the client gives up, writing fails, and the rest is not sent.
+        let _ = frames.try_for_each(|frame| {
+            if frame != head {
+                std::thread::sleep(gap);
+            }
+            stream
+                .write_all(frame.as_bytes())
+                .and_then(|()| stream.flush())
+        });
+    });
+
+    (address, server)
+}
+
+/// Returns whether `error` is a timed-out read or request.
+fn is_timeout(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::Transport(source)
+            if source
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout)
+    )
+}
+
+#[tokio::test]
+async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time() {
+    // Arrange
+    let idle_timeout = STREAM_CHUNK_GAP * 4;
+    let streaming = HttpTransport::streaming(idle_timeout).expect("HTTP client builds");
+    let bounded = HttpTransport::with_builder(
+        reqwest::Client::builder().read_timeout(idle_timeout),
+        idle_timeout,
+    )
+    .expect("HTTP client builds");
+    let (streamed_address, streamed_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
+    let (bounded_address, bounded_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
+
+    let (streamed_request, bounded_request) = (request(streamed_address), request(bounded_address));
+
+    // Act
+    let (streamed, cut_off) = tokio::join!(
+        streaming.post_json::<Vec<u8>>(&streamed_request),
+        bounded.post_json::<Vec<u8>>(&bounded_request),
+    );
+    streamed_server.await.expect("stream server should finish");
+    bounded_server.await.expect("bounded server should finish");
 
     // Assert
-    assert_eq!(transport.request_timeout, Duration::from_secs(70));
+    assert_eq!(streaming.request_timeout, None);
+    assert_eq!(
+        streamed.expect("a body that keeps streaming must be read to its end"),
+        vec![0; STREAM_CHUNKS]
+    );
+    let error = cut_off.expect_err("a whole-request bound cuts the same body off");
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
+}
+
+#[tokio::test]
+async fn a_streamed_response_silent_past_its_idle_timeout_fails_as_timed_out() {
+    // Arrange
+    let streaming = HttpTransport::streaming(STREAM_CHUNK_GAP).expect("HTTP client builds");
+    let (address, server) = serve_streamed_body(1, STREAM_CHUNK_GAP * 5);
+
+    // Act
+    let result = streaming.post_json::<Vec<u8>>(&request(address)).await;
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a silent stream must fail");
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
 }
 
 #[tokio::test]

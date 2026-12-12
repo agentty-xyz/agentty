@@ -194,7 +194,9 @@ pub(crate) struct HttpTransport {
     clock: RetryClock,
     /// Recorder each exchange is written to, when recording is on.
     recorder: Option<Arc<ExchangeRecorder>>,
-    request_timeout: Duration,
+    /// Bound for one whole request, body included, or `None` for a
+    /// streaming transport, whose responses only its idle timeout bounds.
+    request_timeout: Option<Duration>,
 }
 
 impl HttpTransport {
@@ -209,32 +211,37 @@ impl HttpTransport {
         }
     }
 
-    /// Creates a transport for streamed responses: the whole request may run
-    /// for `request_timeout`, but the stream fails once it stays silent for
-    /// `idle_timeout`.
+    /// Creates a transport for streamed responses, which no wall-clock time
+    /// bounds: a response that keeps streaming is read to its end, however
+    /// long it runs, but fails once the connection stays silent for
+    /// `idle_timeout`, while waiting for the response or between its chunks.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
-    pub(crate) fn streaming(
-        idle_timeout: Duration,
-        request_timeout: Duration,
-    ) -> Result<Self, HttpClientError> {
-        Self::with_builder(
-            reqwest::Client::builder().read_timeout(idle_timeout),
-            request_timeout,
-        )
+    pub(crate) fn streaming(idle_timeout: Duration) -> Result<Self, HttpClientError> {
+        Self::build(reqwest::Client::builder().read_timeout(idle_timeout), None)
     }
 
-    /// Creates a transport whose requests each time out after
-    /// `request_timeout`, waiting out retries on the system clock, and
-    /// whose client `builder` builds, with the redirect policy of
-    /// [`Self::client`].
+    /// Creates a transport for unstreamed responses, whose requests each
+    /// time out after `request_timeout`, body included, waiting out retries
+    /// on the system clock, and whose client `builder` builds, with the
+    /// redirect policy of [`Self::client`].
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
     pub(crate) fn with_builder(
         builder: reqwest::ClientBuilder,
         request_timeout: Duration,
+    ) -> Result<Self, HttpClientError> {
+        Self::build(builder, Some(request_timeout))
+    }
+
+    /// Creates a transport whose requests each time out after
+    /// `request_timeout`, when one is given, and whose client `builder`
+    /// builds.
+    fn build(
+        builder: reqwest::ClientBuilder,
+        request_timeout: Option<Duration>,
     ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -266,8 +273,8 @@ impl HttpTransport {
     /// `retries` counts the call's retries so far, so a stream sent again
     /// after [`Self::retry_stream`] keeps spending one budget, and keeps
     /// when the latest attempt was sent, which
-    /// [`Self::mark_output`] measures from. A timed-out
-    /// request is reported without a retry, since a reasoning model that ran
+    /// [`Self::mark_output`] measures from. A request that timed out, whole
+    /// or idle, is reported without a retry, since a reasoning model that ran
     /// out the bound would likely run it out again. Dropping the returned
     /// future, as cancellation does, stops a pending wait.
     ///
@@ -290,11 +297,14 @@ impl HttpTransport {
                     request.payload(),
                 )
             });
-            let response = self
+            let mut builder = self
                 .client
                 .post(request.endpoint())
-                .headers(request.headers().clone())
-                .timeout(self.request_timeout)
+                .headers(request.headers().clone());
+            if let Some(request_timeout) = self.request_timeout {
+                builder = builder.timeout(request_timeout);
+            }
+            let response = builder
                 .json(request.payload())
                 .send()
                 .await

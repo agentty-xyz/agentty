@@ -515,7 +515,7 @@ the time until the attempt that answered started streaming output; they travel i
 completion metadata, and `ModelRequestActivity` reports them. A request that failed
 without a response carries its attempts and waits on its error instead, which the
 `ModelRequestFailed` event repeats. Responses, Chat Completions, and Anthropic Messages
-requests stream under a 30-minute bound and a 5-minute idle timeout. For each turn
+requests stream with no wall-clock limit, under a 5-minute idle timeout. For each turn
 request the engine also scopes a per-response item tracker, so a built-in client reports
 the router's deltas as `ItemDelta` events. They are awaited sends under the stream's
 lossless backpressure, into reasoning, message, and tool-call items opened at their
