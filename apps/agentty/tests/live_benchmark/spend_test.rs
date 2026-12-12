@@ -5,7 +5,9 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use crate::spend::{Outcome, PlannedRun, SpendLimit, SpendStop, run_within_limit};
+use crate::spend::{
+    Outcome, PlannedRun, SpendLimit, SpendStop, cost_cap_arguments, run_within_limit,
+};
 
 /// Runs one planned run for each of `records` under `limit`, each returning
 /// its record, and returns the outcome with the lines written to the results
@@ -23,6 +25,7 @@ async fn run_records(
             input: record,
             provider: "muse",
             reports_requests,
+            takes_cost_cap: reports_requests,
         })
         .collect::<Vec<_>>();
     let mut results = Vec::new();
@@ -33,7 +36,7 @@ async fn run_records(
         limit,
         &mut results,
         &mut output,
-        async |record: &Value| Ok::<_, io::Error>(record.clone()),
+        async |record: &Value, _| Ok::<_, io::Error>(record.clone()),
     )
     .await?;
     let lines = |bytes: Vec<u8>| {
@@ -322,6 +325,115 @@ async fn counts_a_run_with_any_sign_of_model_work_as_unknown()
         // Assert
         assert_eq!(outcome.stop, Some(SpendStop::UnknownCost), "{record}");
         assert_eq!(outcome.not_run, 1, "{record}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn gives_each_harness_run_what_is_left_of_the_limit_as_its_cost_cap()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: two harness runs around an agent CLI run, under a limit and
+    // without one.
+    let plan = |records: [Value; 3]| {
+        records
+            .into_iter()
+            .zip([true, false, true])
+            .map(|(record, harness)| PlannedRun {
+                case: "code_search",
+                input: record,
+                provider: if harness { "muse" } else { "claude-cli" },
+                reports_requests: harness,
+                takes_cost_cap: harness,
+            })
+            .collect::<Vec<_>>()
+    };
+    let runs = plan([priced(600_000), priced(150_000), priced(50_000)]);
+
+    for (limit, expected) in [
+        (limit("1")?, [Some(1_000_000), None, Some(250_000)]),
+        (limit("none")?, [None, None, None]),
+    ] {
+        let mut caps = Vec::new();
+
+        // Act
+        let outcome = run_within_limit(
+            &runs,
+            limit,
+            &mut io::sink(),
+            &mut io::sink(),
+            async |record: &Value, cost_cap| {
+                caps.push(cost_cap);
+
+                Ok::<_, io::Error>(record.clone())
+            },
+        )
+        .await?;
+
+        // Assert
+        assert_eq!(caps, expected);
+        assert_eq!(outcome.stop, None);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_cost_cap_becomes_the_dollar_amount_agentty_run_reads() {
+    // Arrange, Act, Assert
+    assert_eq!(
+        cost_cap_arguments(Some(250_000)),
+        ["--max-cost-usd", "0.25"]
+    );
+    assert_eq!(
+        cost_cap_arguments(Some(1_000_001)),
+        ["--max-cost-usd", "1.000001"]
+    );
+    assert_eq!(cost_cap_arguments(None), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_run_stopped_at_its_cost_cap_starts_no_further_run()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange: one run stopped at its cap after model work, and one whose
+    // cap refused its first request, before it did any.
+    let capped = json!({
+        "cost": {"api_equivalent_micro_usd": null, "charge_micro_usd": 400_000},
+        "outcome": "cost_cap",
+        "passed": false,
+    });
+    let refused = json!({
+        "cost": {
+            "api_equivalent_micro_usd": null,
+            "charge_micro_usd": null,
+            "unreported_requests": 0,
+        },
+        "outcome": "cost_cap",
+        "passed": false,
+        "requests": [],
+        "tokens": {"input": 0, "output": 0},
+    });
+
+    for (record, spent) in [(capped, "0.40"), (refused, "0.00")] {
+        // Act
+        let (outcome, results, output) =
+            run_records(limit("1")?, true, vec![record, priced(1)]).await?;
+
+        // Assert
+        assert_eq!(outcome.stop, Some(SpendStop::LimitReached));
+        assert_eq!(outcome.not_run, 1);
+        assert_eq!(results.len(), 1);
+        assert!(!output.iter().any(|line| line.starts_with("WARN ")));
+        assert_eq!(
+            output.last().map(String::as_str),
+            Some(
+                format!(
+                    "SUMMARY spent_usd={spent} limit_usd=1.00 unknown_cost_runs=0 \
+                     lower_bound=false stopped=spend_limit not_run=1"
+                )
+                .as_str()
+            )
+        );
     }
 
     Ok(())

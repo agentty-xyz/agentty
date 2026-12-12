@@ -31,6 +31,7 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
 | `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                             |
 | `--effort LEVEL`                      | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`.                               |
 | `--answer-questions first\|fail`      | Answer each question with its first option, keeping the sandbox, or stop (default).         |
+| `--max-cost-usd USD`                  | Stop the run before its model work costs more; see [Cost Cap](#cost-cap).                   |
 | `--json-out FILE`                     | Write a JSON summary of the run.                                                            |
 | `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/workflow.md#telemetry). |
 
@@ -65,11 +66,33 @@ apply review suggestions automatically, before it sends the next message.
 | `3`  | A turn failed, or its work stopped reporting.                              |
 | `4`  | A turn was cut off: a run limit, the context window, or a repetition stop. |
 | `5`  | The session asked a question the run did not answer.                       |
+| `6`  | The run stopped at its `--max-cost-usd` cap.                               |
 
 A failed or cut-off turn ends the run without sending later follow-ups. On an agent CLI,
 a turn failed, or was cut off when it was stopped, only when it left its backend's
 error. A turn that completes without answer text or changes still counts as run, and the
 next message is sent.
+
+### Cost Cap
+
+`--max-cost-usd` takes a US dollar amount above `0` with at most six decimal places,
+such as `5` or `0.25`. Every model request of the run's harness work draws from it:
+turns, focused reviews, titles, and commit messages. Before each request, the harness
+adds the request's estimated cost to what the run's requests cost so far, and sends it
+only while the sum stays within the cap. A request that would pass the cap is not sent:
+a turn stops with the `budget_exhausted` failure, and other work, such as a review,
+fails. The run then sends no later follow-up, writes a `[Cost Cap]` line with the cap
+and the spend, and exits with `6`, unless a turn failed for another reason first.
+
+The cap bounds what the requests were estimated to cost, so the last request may cost
+more than its estimate and take the total past the cap. A model without prices is
+estimated at nothing: only an amount its endpoint reports it charged counts, so its
+requests are sent until that amount passes the cap. Utility work that runs on an agent
+CLI, such as a focused review the project sends to Claude Code, is not capped.
+
+The cap needs the native harness. An agent CLI reports what a turn cost only once the
+turn ended, so `--max-cost-usd` with `--agent claude`, `codex`, or `antigravity` is
+rejected as an invalid argument, exit code `2`, before the run starts.
 
 ### Stalled Work
 
@@ -89,10 +112,12 @@ unfinished work as failed the next time it starts.
 
 ## JSON Summary
 
-`--json-out` writes the session's id, `agent`, and model, the `outcome`, the latest
-`answer`, open `questions`, the `failure` kind of the last turn, each turn's status, the
+`--json-out` writes the session's id, `agent`, and model, the `outcome` (`review`,
+`failed`, `incomplete`, `question`, or `cost_cap`), the latest `answer`, open
+`questions`, the `failure` kind of the last turn, each turn's status, the
 `focused_review`, token and cost totals, wall time, and the diff stat against the base
-branch. `tokens` holds `input`, `output`, and, when the backend reports them,
+branch. The `cost` holds the run's `--max-cost-usd` cap as `cap_micro_usd`, or `null`
+without one. `tokens` holds `input`, `output`, and, when the backend reports them,
 `cache_read`, `cache_write`, and `reasoning`. `rejected_tool_calls` lists the tool calls
 the harness answered with an error instead of running. `repaired_tool_calls` lists the
 calls whose arguments the harness repaired before the tool read them, each with its

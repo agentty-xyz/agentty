@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{env, io};
 
 use ag_contracts::{
-    CommandScope, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
+    CommandScope, CostCap, HostCacheSharing, PermissionMode, ReasoningLevel, SessionCommandOutput,
     SessionCommandRequest, ToolEnvironment, TranscriptTurn,
 };
 use ag_harness::bash::{BashArguments, BashConfig};
@@ -42,6 +42,7 @@ use ag_telemetry::{Context, TraceContextExt as _};
 use async_trait::async_trait;
 
 use super::cargo_cache::TrustedCargoCache;
+use super::cost_cap::CostCapLedger;
 use super::sandbox::{
     CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX, command_output, sandbox_state,
 };
@@ -1381,11 +1382,13 @@ pub(crate) fn output_schema(profile: ProtocolRequestProfile) -> Result<OutputSch
     .map_err(failure("The harness rejected the protocol schema"))
 }
 
-/// Explicit output schema, tools, and comparison base of one harness turn or
-/// run.
+/// Explicit output schema, tools, comparison base, and cost cap of one
+/// harness turn or run.
 pub(crate) struct RunOptions {
     bash: Option<BashConfig>,
     comparison_base: Option<ComparisonBase>,
+    /// Cap the run's model requests draw from, if any.
+    cost_cap: Option<CostCap>,
     output: OutputSchema,
     tools: ToolSet,
 }
@@ -1413,6 +1416,7 @@ impl RunOptions {
                 return Ok(Self {
                     bash: None,
                     comparison_base: None,
+                    cost_cap: None,
                     output,
                     tools: ToolSet::empty().with_read(),
                 });
@@ -1435,6 +1439,7 @@ impl RunOptions {
                 bash
             }),
             comparison_base: None,
+            cost_cap: None,
             output,
             tools: ToolSet::builtins(),
         })
@@ -1449,6 +1454,7 @@ impl RunOptions {
         Ok(Self {
             bash: None,
             comparison_base: None,
+            cost_cap: None,
             output: output_schema(profile)?,
             tools: ToolSet::empty(),
         })
@@ -1463,6 +1469,14 @@ impl RunOptions {
         self
     }
 
+    /// Draws the run's model requests from `cost_cap`, or from no cap for
+    /// `None`.
+    pub(crate) fn with_cost_cap(mut self, cost_cap: Option<CostCap>) -> Self {
+        self.cost_cap = cost_cap;
+
+        self
+    }
+
     /// Returns whether the run offers `bash`, which the native sandbox runs.
     pub(crate) fn offers_bash(&self) -> bool {
         self.bash.is_some()
@@ -1470,7 +1484,10 @@ impl RunOptions {
 
     /// Returns a run request for `input` with these options.
     pub(crate) fn request(self, input: String) -> RunRequest {
-        let mut request = RunRequest::new(input).output(self.output).tools(self.tools);
+        let mut request = CostCapLedger::apply(
+            RunRequest::new(input).output(self.output).tools(self.tools),
+            self.cost_cap.as_ref(),
+        );
         if let Some(bash) = self.bash {
             request = request.bash(bash);
         }

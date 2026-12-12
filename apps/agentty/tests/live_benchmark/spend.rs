@@ -1,10 +1,13 @@
 //! Spend limit of one benchmark invocation: the runs go in order until the
 //! cost of the finished ones reaches the limit, or until one reports no cost
-//! while a limit is set, and the rest are not started.
+//! or stops at its cost cap while a limit is set, and the rest are not
+//! started.
 //!
 //! A run's cost is read from its record once it finished: `agentty run`
-//! reports it only in its JSON summary, so a running session is never
-//! stopped for its cost.
+//! reports it only in its JSON summary. A harness run is also given what is
+//! left of the limit as its `--max-cost-usd` cap, so the harness stops the
+//! session before a model request that would pass it; an agent CLI run
+//! reports its cost only when it ends, so it is never stopped for its cost.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -96,6 +99,9 @@ pub(crate) struct PlannedRun<T> {
     /// Whether the run's summary lists every model request it completed,
     /// as a harness run's does; an agent CLI's lists none.
     pub(crate) reports_requests: bool,
+    /// Whether the run takes what is left of the limit as its cost cap, as
+    /// a harness run does; an agent CLI cannot be stopped for its cost.
+    pub(crate) takes_cost_cap: bool,
 }
 
 /// What a benchmark invocation ran, and why it stopped early when it did.
@@ -111,7 +117,8 @@ pub(crate) struct Outcome {
 /// Why a benchmark invocation started no further run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SpendStop {
-    /// The finished runs cost the limit or more.
+    /// The finished runs cost the limit or more, or a run stopped at the
+    /// cost cap of what was left.
     LimitReached,
     /// A finished run reported no cost while a limit is set.
     UnknownCost,
@@ -132,10 +139,15 @@ impl fmt::Display for SpendStop {
 /// provider and case and one with the spend, the limit, and why the
 /// invocation stopped early, if it did.
 ///
+/// `run` gets each planned run's input and, while a limit is set and the
+/// run takes a cost cap, what is left of the limit in micro-USD, which is
+/// above zero. A run that stopped at that cap starts no further run.
+///
 /// A run whose record holds neither a charge nor an API-equivalent price
 /// has an unknown cost, never zero, unless it is a harness run whose
-/// summary shows it failed before any model work: it is counted, warned
-/// about, and, while a limit is set, starts no further run.
+/// summary shows it failed, or stopped at its cost cap, before any model
+/// work: it is counted, warned about, and, while a limit is set, starts no
+/// further run.
 ///
 /// # Errors
 /// Returns the error of a run or of writing a record or a line.
@@ -144,9 +156,10 @@ pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
     limit: SpendLimit,
     results: &mut impl Write,
     output: &mut impl Write,
-    mut run: impl AsyncFnMut(&T) -> Result<Value, E>,
+    mut run: impl AsyncFnMut(&T, Option<u64>) -> Result<Value, E>,
 ) -> Result<Outcome, E> {
     let mut spend = Spend {
+        capped: false,
         limit,
         lower_bound: false,
         spent_micro_usd: 0,
@@ -169,7 +182,8 @@ pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
             planned.provider, planned.case
         )?;
         output.flush()?;
-        let record = run(&planned.input).await?;
+        let cost_cap = spend.remaining().filter(|_| planned.takes_cost_cap);
+        let record = run(&planned.input, cost_cap).await?;
         tally.record(planned.provider, planned.case, record["passed"] == true);
         writeln!(results, "{record}")?;
         writeln!(output, "RESULT {record}")?;
@@ -200,8 +214,18 @@ pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
     })
 }
 
+/// Returns the `agentty run` arguments that cap a run's harness model
+/// requests at `cost_cap` micro-USD, or none without a cap.
+pub(crate) fn cost_cap_arguments(cost_cap: Option<u64>) -> Vec<String> {
+    cost_cap.map_or_else(Vec::new, |micro_usd| {
+        vec!["--max-cost-usd".to_string(), usd(micro_usd)]
+    })
+}
+
 /// Cost of the finished runs of one invocation under its limit.
 struct Spend {
+    /// Whether a finished run stopped at the cost cap it was given.
+    capped: bool,
     limit: SpendLimit,
     /// Whether `spent_micro_usd` is a lower bound because a run reported
     /// only part of its usage.
@@ -219,7 +243,14 @@ impl Spend {
             return Some(SpendStop::UnknownCost);
         }
 
-        (self.spent_micro_usd >= limit).then_some(SpendStop::LimitReached)
+        (self.capped || self.spent_micro_usd >= limit).then_some(SpendStop::LimitReached)
+    }
+
+    /// Returns what is left of the limit, or `None` without one.
+    fn remaining(&self) -> Option<u64> {
+        self.limit
+            .micro_usd
+            .map(|limit| limit.saturating_sub(self.spent_micro_usd))
     }
 
     /// Adds the cost in a finished run's `record`: its metered charge plus
@@ -232,6 +263,7 @@ impl Spend {
     /// model request, without which no summary shows that a run did no
     /// model work.
     fn record(&mut self, record: &Value, reports_requests: bool) -> bool {
+        self.capped |= record["outcome"] == "cost_cap";
         let cost = &record["cost"];
         let prices = [
             cost["charge_micro_usd"].as_u64(),
@@ -252,15 +284,16 @@ impl Spend {
     }
 
     /// Returns whether a harness run's `record` holds a summary showing no
-    /// model work: a `failed` outcome, no input or output tokens, no request
-    /// without reported usage, and no listed request, such as a run whose
-    /// provider failed before its first request. A cut-off turn's requests
-    /// go unlisted, so an `incomplete` outcome never qualifies.
+    /// model work: a `failed` or `cost_cap` outcome, no input or output
+    /// tokens, no request without reported usage, and no listed request,
+    /// such as a run whose provider failed before its first request, or
+    /// whose cap refused it. A cut-off turn's requests go unlisted, so an
+    /// `incomplete` outcome never qualifies.
     fn did_no_model_work(record: &Value) -> bool {
         let tokens = &record["tokens"];
 
         record["cost"].is_object()
-            && record["outcome"] == "failed"
+            && matches!(record["outcome"].as_str(), Some("failed" | "cost_cap"))
             && tokens["input"].as_u64() == Some(0)
             && tokens["output"].as_u64() == Some(0)
             && record["cost"]["unreported_requests"].as_u64() == Some(0)
@@ -286,7 +319,7 @@ impl Spend {
 }
 
 /// Writes `micro_usd` in dollars with two to six decimal places, such as
-/// `1.20` or `0.00312`.
+/// `1.20` or `0.00312`, as `--max-cost-usd` reads them.
 fn usd(micro_usd: u64) -> String {
     let fraction = format!("{:0MICRO_USD_DIGITS$}", micro_usd % MICRO_USD_PER_USD);
     let fraction = fraction.trim_end_matches('0');

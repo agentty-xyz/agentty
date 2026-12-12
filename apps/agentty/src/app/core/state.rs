@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use ag_contracts::{CostCap, ExecutionPolicy};
 use ag_forge::{RealReviewRequestClient, ReviewRequestClient};
 use ag_git::{GitClient, GitError, RealGitClient};
 use ag_session::AgentAvailabilityProbe;
@@ -255,6 +256,26 @@ impl AppClients {
         self.runtime_config = self
             .runtime_config
             .with_max_concurrent_subagents(limit.limit());
+        self.session_run_factory =
+            Arc::new(RealSessionRunFactory::new(self.runtime_config.clone()));
+
+        self
+    }
+
+    /// Draws every model request of the Harness session turns and utility
+    /// runs this bundle composes from `cap`; `None` leaves them uncapped.
+    #[must_use]
+    pub(crate) fn with_harness_cost_cap(mut self, cap: Option<CostCap>) -> Self {
+        let Some(cap) = cap else {
+            return self;
+        };
+        let policy = ExecutionPolicy {
+            cost_cap: Some(cap),
+            ..self.runtime_config.execution_policy(AgentKind::Harness)
+        };
+        self.runtime_config = self
+            .runtime_config
+            .with_execution_policy(AgentKind::Harness, policy);
         self.session_run_factory =
             Arc::new(RealSessionRunFactory::new(self.runtime_config.clone()));
 

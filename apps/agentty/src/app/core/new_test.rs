@@ -1,10 +1,12 @@
 //! `App` startup and version display unit tests.
 
 use std::fs;
+use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ag_contracts::CostCap;
 use ag_telemetry::{FutureExt as _, KeyValue, Outcome, Span, TraceContextExt as _};
 use opentelemetry::global;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
@@ -232,9 +234,16 @@ async fn test_new_uses_production_client_bundle() {
             .expect("failed to open in-memory database");
 
         // Act
-        let app = App::new(false, base_path.clone(), base_path, None, database)
-            .await
-            .expect("public constructor should build app");
+        let app = App::new(
+            false,
+            base_path.clone(),
+            base_path,
+            None,
+            database,
+            Some(CostCap::new(NonZeroU64::MIN)),
+        )
+        .await
+        .expect("public constructor should build app");
 
         // Assert
         assert!(app.selected_session().is_none());
@@ -303,7 +312,7 @@ async fn test_new_rejects_a_launch_without_cli_or_ready_harness_model() {
             .expect("failed to open in-memory database");
 
         // Act
-        let result = App::new(false, base_path.clone(), base_path, None, database).await;
+        let result = App::new(false, base_path.clone(), base_path, None, database, None).await;
 
         // Assert
         let error = result

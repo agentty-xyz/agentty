@@ -25,7 +25,9 @@ use serde_json::{Map, Value, json};
 use crate::case::{CASES, Case, RunOutcome};
 use crate::clone::{BASE_BRANCH, DynError, UNPROTECTED_REVISION_VARIABLE, clone_repository, git};
 use crate::provider::Provider;
-use crate::spend::{PlannedRun, SPEND_LIMIT_VARIABLE, SpendLimit, run_within_limit};
+use crate::spend::{
+    PlannedRun, SPEND_LIMIT_VARIABLE, SpendLimit, cost_cap_arguments, run_within_limit,
+};
 
 /// Settings that pick the agent and model of work besides the session's own
 /// turns, such as the focused review, titles, and commit messages; each run
@@ -60,6 +62,7 @@ async fn main() -> Result<(), DynError> {
                     input: (provider, case, repetition),
                     provider: provider.as_str(),
                     reports_requests: provider.agent() == AgentKind::Harness,
+                    takes_cost_cap: provider.agent() == AgentKind::Harness,
                 });
             }
         }
@@ -70,8 +73,8 @@ async fn main() -> Result<(), DynError> {
         config.spend_limit,
         &mut results,
         &mut stdout,
-        async |&(provider, case, repetition): &(Provider, &Case, usize)| {
-            run_case(&config, provider, case, repetition).await
+        async |&(provider, case, repetition): &(Provider, &Case, usize), cost_cap| {
+            run_case(&config, provider, case, repetition, cost_cap).await
         },
     )
     .await?;
@@ -210,14 +213,16 @@ impl Config {
     }
 }
 
-/// Runs `case` on `provider` in a fresh scratch clone and Agentty root and
-/// returns its record: the selection, pass/fail with the reason, and every
-/// field of the run's summary.
+/// Runs `case` on `provider` in a fresh scratch clone and Agentty root,
+/// capping its harness model requests at `cost_cap` micro-USD when given,
+/// and returns its record: the selection, pass/fail with the reason, and
+/// every field of the run's summary.
 async fn run_case(
     config: &Config,
     provider: Provider,
     case: &Case,
     repetition: usize,
+    cost_cap: Option<u64>,
 ) -> Result<Value, DynError> {
     let scratch = tempfile::Builder::new()
         .prefix("agentty-benchmark-")
@@ -256,6 +261,7 @@ async fn run_case(
         .arg(&project)
         .args(["--agent", &agent, "--model", &model])
         .args(["--prompt", case.prompt])
+        .args(cost_cap_arguments(cost_cap))
         .args(["--answer-questions", "fail", "--json-out"])
         .arg(&summary_path)
         .env("AGENTTY_ROOT", &agentty_root)

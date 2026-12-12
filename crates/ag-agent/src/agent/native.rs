@@ -6,6 +6,7 @@ mod cargo_cache;
 mod cargo_lockfile;
 mod command_exit;
 mod config;
+mod cost_cap;
 mod exchange_recording;
 mod mcp_tools;
 mod output;

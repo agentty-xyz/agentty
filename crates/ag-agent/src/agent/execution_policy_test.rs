@@ -1,9 +1,9 @@
 //! Execution policy validation and Claude tool policy unit tests.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::process::Command;
 
-use ag_contracts::{ExecutionPolicy, McpPolicy, PermissionMode, ToolPolicy};
+use ag_contracts::{CostCap, ExecutionPolicy, McpPolicy, PermissionMode, ToolPolicy};
 use ag_session::AgentKind;
 
 use crate::agent::execution_policy::{apply_claude_tools, validate};
@@ -24,13 +24,21 @@ fn unsupported_explicit_controls_fail_instead_of_becoming_hints() {
             mcp: McpPolicy::Disabled,
             ..ExecutionPolicy::default()
         },
+        ExecutionPolicy {
+            cost_cap: Some(CostCap::new(NonZeroU64::MIN)),
+            ..ExecutionPolicy::default()
+        },
     ];
     for kind in AgentKind::ALL {
         // Act / Assert
         assert!(validate(*kind, &ExecutionPolicy::default()).is_ok());
         for (index, policy) in policies.iter().enumerate() {
             let result = validate(*kind, policy);
-            let supported = *kind == AgentKind::Claude || (*kind == AgentKind::Codex && index == 0);
+            let supported = match index {
+                0 => matches!(kind, AgentKind::Claude | AgentKind::Codex),
+                3 => *kind == AgentKind::Harness,
+                _ => *kind == AgentKind::Claude,
+            };
             assert_eq!(result.is_ok(), supported, "{kind}: {policy:?}");
             if let Err(error) = result {
                 assert!(error.to_string().contains("does not support the requested"));
