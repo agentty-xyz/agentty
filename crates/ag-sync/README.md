@@ -11,7 +11,8 @@ and change through tasks filed under milestones.
   stateless Streamable HTTP behind access tokens.
 - **Ports.** Delivery of notices, planning of ideas, embedding of text, and verification
   of extra credentials are supplied by the program that embeds the crate. A port left
-  out switches its feature off and changes no rule.
+  out switches its feature off and changes no rule. `planner::model::ModelPlanner` plans
+  ideas on any `provider/model` through `ag-harness`.
 
 The crate reads no configuration, environment, or process state. To run Sync as a
 server, install the [`ag-sync-server`](https://crates.io/crates/ag-sync-server) binary

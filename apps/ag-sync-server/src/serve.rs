@@ -1,7 +1,8 @@
 //! The service's runtime: [`run`] joins the store, the clock, the random
-//! source, the embedding model, the worker that fills embeddings, the router,
-//! and the stop signals. A signal that arrives while the model loads stops the
-//! process at once, which loses nothing.
+//! source, the embedding model, the worker that fills embeddings, the planner
+//! and its worker when one is configured, the router, and the stop signals. A
+//! signal that arrives while the model loads stops the process at once, which
+//! loses nothing.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,9 @@ use ag_sync::embedding::routed::Routed;
 use ag_sync::embedding::worker::Worker;
 use ag_sync::embedding::{Embedder, FakeEmbedder, on_own_thread};
 use ag_sync::entropy::OsEntropy;
+use ag_sync::planner::choice::ModelChoice;
+use ag_sync::planner::model::{Limits, ModelPlanner};
+use ag_sync::planner::worker::{Timing, Worker as PlanningWorker};
 use ag_sync::service::SyncService;
 use ag_sync::store::Store;
 use ag_sync::store::memory::MemoryStore;
@@ -37,6 +41,14 @@ const EMBEDDING_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// How long the embedder waits for the model to embed one task before it
 /// counts the task as timed out and goes on.
 const EMBEDDING_TIME_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long the planning worker waits after a failed attempt of an idea, which
+/// doubles after each, and after a round the store interrupted.
+const PLANNING_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How much longer than a run's own time limit the planning worker waits for
+/// it, so that the run's own limit ends it first.
+const PLANNING_GRACE: Duration = Duration::from_secs(30);
 
 /// How long a stopping service waits for the requests in flight before it
 /// cuts them off.
@@ -63,6 +75,28 @@ impl DatabaseUrl {
     }
 }
 
+/// An API key, which has no `Debug` or `Display`.
+pub(crate) struct ApiKey(String);
+
+impl ApiKey {
+    /// Returns the key `key`.
+    pub(crate) fn new(key: String) -> Self {
+        Self(key)
+    }
+}
+
+/// The planner the service plans submitted ideas with.
+pub(crate) struct PlannerSettings {
+    /// The key of the model's API.
+    pub(crate) api_key: ApiKey,
+    /// The API's base URL, or none for the provider's own.
+    pub(crate) base_url: Option<String>,
+    /// The model.
+    pub(crate) choice: ModelChoice,
+    /// What one run may use.
+    pub(crate) limits: Limits,
+}
+
 /// The model the service embeds tasks with.
 pub(crate) enum EmbeddingChoice {
     /// None: nothing is embedded.
@@ -82,6 +116,8 @@ pub(crate) struct Settings {
     pub(crate) embedding: EmbeddingChoice,
     /// The address to listen on.
     pub(crate) listen: SocketAddr,
+    /// The planner, or none when ideas wait `submitted`.
+    pub(crate) planner: Option<PlannerSettings>,
     /// The stale threshold, in milliseconds.
     pub(crate) stale_after_ms: u64,
     /// The store.
@@ -110,6 +146,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     let Settings {
         embedding,
         listen,
+        planner,
         stale_after_ms,
         store,
     } = settings;
@@ -120,22 +157,35 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     tracing::info!(address = %listener.local_addr()?, "ag-sync listening");
     let wake = Arc::new(Notify::new());
     let queries = Arc::new(Queries::loading(QUERY_TIME_LIMIT));
-    let service = SyncService::new(
+    let planning = planner.map(|planner| (planner, Arc::new(Notify::new())));
+    let mut service = SyncService::new(
         Arc::clone(&opened.store),
         Arc::new(SystemClock),
         Arc::new(OsEntropy),
         stale_after_ms,
         Arc::clone(&wake),
     )
-    .with_queries(Arc::clone(&queries));
+    .with_queries(Arc::clone(&queries))
+    .with_planner_wake(planning.as_ref().map(|(_, wake)| Arc::clone(wake)));
+    if let Some((planner, _)) = &planning {
+        service = service.with_planner_model(planner.choice.to_string());
+    }
+    let service = Arc::new(service);
+    let planning = planning
+        .map(|(planner, wake)| start_planning(planner, &service, &opened.store, wake))
+        .transpose()?;
+    if planning.is_none() {
+        tracing::info!("planner is off: submitted ideas wait");
+    }
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
     serve(
         listener,
-        http::router(Arc::new(service), None),
+        http::router(service, None),
         stop.wait(),
         DRAIN_TIME,
     )
     .await?;
+    stop_task(planning).await;
     stop_task(worker).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;
@@ -175,6 +225,51 @@ pub(crate) async fn open(choice: StoreChoice) -> Result<Opened, BoxError> {
             store: Arc::new(MemoryStore::default()),
         }),
     }
+}
+
+/// Starts the worker that plans each submitted idea on `planner`'s model, and
+/// returns its task. The model's key goes into its client and nowhere else.
+///
+/// # Errors
+///
+/// Returns why the model's client cannot be built, which names no key.
+fn start_planning(
+    planner: PlannerSettings,
+    service: &Arc<SyncService>,
+    store: &Arc<dyn Store>,
+    wake: Arc<Notify>,
+) -> Result<JoinHandle<()>, BoxError> {
+    let PlannerSettings {
+        api_key,
+        base_url,
+        choice,
+        limits,
+    } = planner;
+    let model = ModelPlanner::new(
+        api_key.0,
+        base_url.as_deref(),
+        &choice,
+        Arc::clone(service),
+        limits,
+    )?;
+    tracing::info!(model = %choice, "planning ideas");
+    if !model.has_cost_cap() {
+        tracing::warn!("the planner model has no list price: its runs are not capped by cost");
+    }
+    let timing = Timing {
+        backoff: PLANNING_BACKOFF,
+        retry_after: PLANNING_BACKOFF,
+        time_limit: limits.wall_time.saturating_add(PLANNING_GRACE),
+    };
+
+    Ok(tokio::spawn(
+        PlanningWorker::new(
+            (Arc::clone(store), Arc::new(SystemClock), Arc::new(model)),
+            timing,
+            wake,
+        )
+        .run(),
+    ))
 }
 
 /// Starts what embeds tasks with `choice`, and returns its task, or none

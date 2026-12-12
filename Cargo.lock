@@ -395,6 +395,7 @@ name = "ag-sync"
 version = "0.25.0"
 dependencies = [
  "ag-evaluation",
+ "ag-harness",
  "ag-router",
  "ag-sqlite",
  "ag-sync-types",
@@ -421,6 +422,7 @@ dependencies = [
 name = "ag-sync-server"
 version = "0.25.0"
 dependencies = [
+ "ag-evaluation",
  "ag-router",
  "ag-sync",
  "ag-sync-types",

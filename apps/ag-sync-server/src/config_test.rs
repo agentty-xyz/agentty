@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 
 use crate::config::{
-    Cli, Command, Fetch, InvalidEmbedding, InvalidStore, MemberCommand, ModelCommand, Serve,
-    Storage, TokenCommand,
+    Cli, Command, Fetch, InvalidEmbedding, InvalidPlanner, InvalidStore, MemberCommand,
+    ModelCommand, Serve, Storage, TokenCommand,
 };
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
@@ -412,6 +412,13 @@ fn every_flag_documents_its_environment_variable_in_the_help() {
         "SYNC_EMBEDDING_BASE_URL",
         "SYNC_EMBEDDING_DIMENSIONS",
         "SYNC_EMBEDDING_MAX_INPUT_TOKENS",
+        "SYNC_PLANNER_MODEL",
+        "SYNC_PLANNER_API_KEY",
+        "SYNC_PLANNER_BASE_URL",
+        "SYNC_PLANNER_COST_LIMIT",
+        "SYNC_PLANNER_MAX_TURNS",
+        "SYNC_PLANNER_CONTEXT_TOKENS",
+        "SYNC_PLANNER_TIME_LIMIT",
         "SYNC_MODEL_DIR",
     ] {
         assert!(serve_help.contains(variable), "{variable}: {serve_help}");
@@ -523,4 +530,208 @@ fn a_member_command_needs_exactly_one_persistent_store() {
     assert_eq!(errors[0], Some(InvalidStore::Unnamed));
     assert_eq!(errors[1], Some(InvalidStore::Several));
     assert!(InvalidStore::Unnamed.to_string().contains("SYNC_SQLITE"));
+}
+
+#[test]
+fn the_planner_is_off_without_a_model_and_its_key() {
+    // Arrange
+    let serve = serve(&["--in-memory"]);
+
+    // Act
+    let settings = serve.settings().expect("defaults are valid");
+
+    // Assert
+    assert!(settings.planner.is_none());
+}
+
+#[test]
+fn a_planner_model_and_key_start_the_planner_with_the_default_limits() {
+    // Arrange
+    let serve = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai/example-model",
+        "--planner-api-key",
+        KEY,
+    ]);
+
+    // Act
+    let planner = serve
+        .settings()
+        .expect("a model and a key are valid")
+        .planner
+        .expect("the planner is on");
+
+    // Assert
+    assert_eq!(planner.choice.to_string(), "openai/example-model");
+    assert_eq!(planner.base_url, None);
+    assert_eq!(planner.limits.cost_micro_usd, 500_000);
+    assert_eq!(planner.limits.max_model_turns.get(), 24);
+    assert_eq!(planner.limits.context_tokens.get(), 128_000);
+    assert_eq!(planner.limits.wall_time.as_secs(), 300);
+}
+
+#[test]
+fn each_planner_limit_and_the_base_url_have_a_flag() {
+    // Arrange
+    let serve = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai-compatible/example-model",
+        "--planner-api-key",
+        KEY,
+        "--planner-base-url",
+        "https://planner.example.invalid/v1/",
+        "--planner-cost-limit",
+        "1000",
+        "--planner-max-turns",
+        "5",
+        "--planner-context-tokens",
+        "32000",
+        "--planner-time-limit",
+        "60",
+    ]);
+
+    // Act
+    let planner = serve
+        .settings()
+        .expect("the flags are valid")
+        .planner
+        .expect("the planner is on");
+
+    // Assert
+    assert_eq!(
+        planner.base_url.as_deref(),
+        Some("https://planner.example.invalid/v1")
+    );
+    assert_eq!(planner.limits.cost_micro_usd, 1_000);
+    assert_eq!(planner.limits.max_model_turns.get(), 5);
+    assert_eq!(planner.limits.context_tokens.get(), 32_000);
+    assert_eq!(planner.limits.wall_time.as_secs(), 60);
+}
+
+#[test]
+fn a_planner_limit_out_of_range_is_a_usage_error_naming_the_flag() {
+    // Arrange
+    let lines = [
+        ["--planner-cost-limit", "0"],
+        ["--planner-max-turns", "0"],
+        ["--planner-context-tokens", "100"],
+        ["--planner-time-limit", "0"],
+    ];
+
+    for [flag, value] in lines {
+        // Act
+        let refused = Cli::try_parse_from(["ag-sync", "serve", "--in-memory", flag, value]);
+
+        // Assert
+        assert!(
+            refused
+                .err()
+                .is_some_and(|error| error.to_string().contains(flag)),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn a_half_configured_or_invalid_planner_is_refused_without_naming_any_value() {
+    // Arrange
+    let model = ["--planner-model", "openai/example-model"];
+    let key = ["--planner-api-key", KEY];
+    let cases: [(Vec<&str>, InvalidPlanner); 8] = [
+        (model.to_vec(), InvalidPlanner::MissingKey),
+        (key.to_vec(), InvalidPlanner::MissingModel),
+        (
+            vec!["--planner-model", "", "--planner-api-key", KEY],
+            InvalidPlanner::EmptyModel,
+        ),
+        (
+            vec![
+                "--planner-model",
+                "openai/example-model",
+                "--planner-api-key",
+                "",
+            ],
+            InvalidPlanner::EmptyKey,
+        ),
+        (
+            vec![
+                "--planner-model",
+                "openai/example-model",
+                "--planner-api-key",
+                KEY,
+                "--planner-base-url",
+                "https://sync:secret@planner.example.invalid/v1",
+            ],
+            InvalidPlanner::BaseUrl,
+        ),
+        (
+            vec![
+                "--planner-model",
+                "openai/example-model",
+                "--planner-api-key",
+                KEY,
+                "--planner-base-url",
+                "http://planner.example.invalid/v1",
+            ],
+            InvalidPlanner::CleartextKey,
+        ),
+        (
+            vec!["--planner-model", "example-model", "--planner-api-key", KEY],
+            InvalidPlanner::Model(
+                "example-model"
+                    .parse::<ag_sync::planner::choice::ModelChoice>()
+                    .expect_err("no provider"),
+            ),
+        ),
+        (
+            vec![
+                "--planner-model",
+                "nowhere/example-model",
+                "--planner-api-key",
+                KEY,
+            ],
+            InvalidPlanner::Model(
+                "nowhere/example-model"
+                    .parse::<ag_sync::planner::choice::ModelChoice>()
+                    .expect_err("unknown provider"),
+            ),
+        ),
+    ];
+
+    for (flags, expected) in cases {
+        // Act
+        let mut line = vec!["--in-memory"];
+        line.extend(flags);
+        let error = serve(&line).settings().err().map(|error| error.to_string());
+
+        // Assert
+        assert_eq!(error, Some(expected.to_string()), "{expected:?}");
+        assert!(!expected.to_string().contains(KEY));
+        assert!(!expected.to_string().contains("secret"));
+    }
+}
+
+#[test]
+fn a_loopback_planner_may_be_reached_over_plain_http() {
+    // Arrange
+    let serve = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai-compatible/example-model",
+        "--planner-api-key",
+        KEY,
+        "--planner-base-url",
+        "http://127.0.0.1:11434/v1",
+    ]);
+
+    // Act
+    let planner = serve.settings().expect("loopback is allowed").planner;
+
+    // Assert
+    assert_eq!(
+        planner.and_then(|planner| planner.base_url).as_deref(),
+        Some("http://127.0.0.1:11434/v1")
+    );
 }

@@ -48,6 +48,11 @@ jobs:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p ag-router --token "$CRATES_IO_TOKEN"
 
+      - name: Publish `ag-harness` to crates.io
+        env:
+          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish -p ag-harness --token "$CRATES_IO_TOKEN"
+
       - name: Publish `ag-sync-types` to crates.io
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
@@ -62,11 +67,6 @@ jobs:
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p ag-sync-server --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-harness` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-harness --token "$CRATES_IO_TOKEN"
 
       - name: Publish `testty` to crates.io
         env:

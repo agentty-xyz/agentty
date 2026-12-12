@@ -2,18 +2,21 @@
 //! environment variables, validated before the service starts.
 
 use std::net::SocketAddr;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_router::{ModelError, OpenAiEmbeddings};
 use ag_sync::BoxError;
+use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
+use ag_sync::planner::model::Limits;
 use axum::http::Uri;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;
 
 use crate::model::is_loopback;
-use crate::serve::{DatabaseUrl, EmbeddingChoice, Settings, StoreChoice};
+use crate::serve::{ApiKey, DatabaseUrl, EmbeddingChoice, PlannerSettings, Settings, StoreChoice};
 
 /// The base URL of `OpenAI`'s own API, which an `openai` embedding model
 /// calls unless `SYNC_EMBEDDING_BASE_URL` names another.
@@ -271,6 +274,82 @@ pub(crate) struct Serve {
         value_name = "TOKENS"
     )]
     pub(crate) embedding_max_input_tokens: Option<NonZeroU32>,
+    /// The model that plans submitted ideas, as `provider/model` of a
+    /// provider that takes an API key: anthropic, deepseek, kimi, minimax,
+    /// muse, openai, openai-compatible, qwen, tencent, or zai. The planner is
+    /// off without it and without its key, and an idea then waits
+    /// `submitted`. An idea's text and the project's tasks go to this model's
+    /// provider. An empty value is refused.
+    #[arg(
+        long = "planner-model",
+        env = "SYNC_PLANNER_MODEL",
+        value_name = "MODEL"
+    )]
+    pub(crate) planner_model: Option<String>,
+    /// The key of the planner model's API. It is a secret: prefer the
+    /// environment variable, as for the database URL. It is never logged or
+    /// printed, even when it is invalid.
+    #[arg(
+        long = "planner-api-key",
+        env = "SYNC_PLANNER_API_KEY",
+        value_name = "KEY",
+        hide_env_values = true
+    )]
+    pub(crate) planner_api_key: Option<String>,
+    /// The planner API's base URL, instead of the provider's own, which an
+    /// `openai-compatible` model and a provider without an endpoint of its
+    /// own need, with any placeholder key for a server that needs none: an
+    /// `https` URL, or an `http` one for a loopback address,
+    /// without credentials, query, or fragment. A value that is refused is
+    /// never quoted.
+    #[arg(
+        long = "planner-base-url",
+        env = "SYNC_PLANNER_BASE_URL",
+        value_name = "URL",
+        hide_env_values = true
+    )]
+    pub(crate) planner_base_url: Option<String>,
+    /// The most one attempt of a planning run may cost, in millionths of a
+    /// US dollar at the model's list prices; an idea whose run fails for a
+    /// reason that may pass is tried up to three times. A model with no list
+    /// price runs under the other limits alone. An idea whose run reaches a
+    /// limit fails.
+    #[arg(
+        long = "planner-cost-limit",
+        env = "SYNC_PLANNER_COST_LIMIT",
+        value_name = "MICRO_USD",
+        default_value = "500000",
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub(crate) planner_cost_limit: u64,
+    /// The most requests to the model that one planning run may make.
+    #[arg(
+        long = "planner-max-turns",
+        env = "SYNC_PLANNER_MAX_TURNS",
+        value_name = "REQUESTS",
+        default_value = "24"
+    )]
+    pub(crate) planner_max_turns: NonZeroU32,
+    /// The tokens of context one planning run keeps its conversation within;
+    /// the model must hold at least as many. Its answer, a reasoning model's
+    /// thinking included, may use 8192 of them.
+    #[arg(
+        long = "planner-context-tokens",
+        env = "SYNC_PLANNER_CONTEXT_TOKENS",
+        value_name = "TOKENS",
+        default_value = "128000",
+        value_parser = clap::value_parser!(u64).range(16_000..=2_000_000)
+    )]
+    pub(crate) planner_context_tokens: u64,
+    /// Seconds one planning run may take.
+    #[arg(
+        long = "planner-time-limit",
+        env = "SYNC_PLANNER_TIME_LIMIT",
+        value_name = "SECONDS",
+        default_value = "300",
+        value_parser = clap::value_parser!(u64).range(1..=3_600)
+    )]
+    pub(crate) planner_time_limit_seconds: u64,
     /// Where the local embedding model's files are.
     #[command(flatten)]
     pub(crate) files: ModelFiles,
@@ -287,9 +366,55 @@ impl Serve {
         Ok(Settings {
             embedding: self.embedding()?,
             listen: self.listen,
+            planner: self.planner()?,
             stale_after_ms: self.stale_after_seconds * 1_000,
             store: self.store()?,
         })
+    }
+
+    /// Returns the planner to start, or none when neither its model nor its
+    /// key is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidPlanner`] for a model without a key or a key without
+    /// a model, an empty value, a model that is not `provider/model` of a
+    /// provider that takes a key, or a base URL that is refused.
+    fn planner(&self) -> Result<Option<PlannerSettings>, InvalidPlanner> {
+        let (model, key) = match (
+            self.planner_model.as_deref(),
+            self.planner_api_key.as_deref(),
+        ) {
+            (None, None) => return Ok(None),
+            (Some(_), None) => return Err(InvalidPlanner::MissingKey),
+            (None, Some(_)) => return Err(InvalidPlanner::MissingModel),
+            (Some(""), Some(_)) => return Err(InvalidPlanner::EmptyModel),
+            (Some(_), Some("")) => return Err(InvalidPlanner::EmptyKey),
+            (Some(model), Some(key)) => (model, key),
+        };
+        let choice = model.parse::<ModelChoice>()?;
+        let base_url = self
+            .planner_base_url
+            .as_deref()
+            .map(|text| checked_base_url(text, true))
+            .transpose()
+            .map_err(|fault| match fault {
+                UrlFault::Malformed => InvalidPlanner::BaseUrl,
+                UrlFault::Cleartext => InvalidPlanner::CleartextKey,
+            })?;
+
+        Ok(Some(PlannerSettings {
+            api_key: ApiKey::new(key.to_owned()),
+            base_url: base_url.map(str::to_owned),
+            choice,
+            limits: Limits {
+                context_tokens: NonZeroU64::new(self.planner_context_tokens)
+                    .unwrap_or(NonZeroU64::MIN),
+                cost_micro_usd: self.planner_cost_limit,
+                max_model_turns: self.planner_max_turns,
+                wall_time: Duration::from_secs(self.planner_time_limit_seconds),
+            },
+        }))
     }
 
     /// Returns the store to start with.
@@ -342,22 +467,13 @@ impl Serve {
         let Some(text) = self.embedding_base_url.as_deref() else {
             return Ok(None);
         };
-        let uri = text.parse::<Uri>().unwrap_or_default();
-        let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
-            return Err(InvalidEmbedding::BaseUrl);
-        };
-        let valid = ["http", "https"].contains(&scheme)
-            && uri.query().is_none()
-            && !authority.as_str().contains('@')
-            && !text.contains('#');
-        if !valid {
-            return Err(InvalidEmbedding::BaseUrl);
-        }
-        if scheme == "http" && key.is_some() && !is_loopback(authority.host()) {
-            return Err(InvalidEmbedding::CleartextKey);
-        }
 
-        Ok(Some(text.trim_end_matches('/')))
+        checked_base_url(text, key.is_some())
+            .map(Some)
+            .map_err(|fault| match fault {
+                UrlFault::Malformed => InvalidEmbedding::BaseUrl,
+                UrlFault::Cleartext => InvalidEmbedding::CleartextKey,
+            })
     }
 
     /// Returns the embedding model `name` that `OpenAI` lists, which needs the
@@ -396,6 +512,71 @@ impl Serve {
 
         Ok(EmbeddingChoice::Provider(Arc::new(provider)))
     }
+}
+
+/// Why a base URL is refused.
+enum UrlFault {
+    /// It is not an `http` or `https` URL with an authority and without
+    /// credentials, query, or fragment.
+    Malformed,
+    /// It would send a key over plain `http` to an address that is not
+    /// loopback.
+    Cleartext,
+}
+
+/// Returns `text` without a trailing slash when it is a base URL: an `http`
+/// or `https` URL with an authority and without credentials, query, or
+/// fragment, and, when a key goes with it, not plain `http` beyond loopback.
+fn checked_base_url(text: &str, has_key: bool) -> Result<&str, UrlFault> {
+    let uri = text.parse::<Uri>().unwrap_or_default();
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+        return Err(UrlFault::Malformed);
+    };
+    let valid = ["http", "https"].contains(&scheme)
+        && uri.query().is_none()
+        && !authority.as_str().contains('@')
+        && !text.contains('#');
+    if !valid {
+        return Err(UrlFault::Malformed);
+    }
+    if scheme == "http" && has_key && !is_loopback(authority.host()) {
+        return Err(UrlFault::Cleartext);
+    }
+
+    Ok(text.trim_end_matches('/'))
+}
+
+/// The planner settings do not name a planner that can be built. No reason
+/// names the key, a URL, or anything else that was set.
+#[derive(Debug, Eq, Error, PartialEq)]
+pub(crate) enum InvalidPlanner {
+    /// `SYNC_PLANNER_MODEL` is set without `SYNC_PLANNER_API_KEY`.
+    #[error("SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY: set it, or unset the model")]
+    MissingKey,
+    /// `SYNC_PLANNER_API_KEY` is set without `SYNC_PLANNER_MODEL`.
+    #[error("SYNC_PLANNER_API_KEY needs SYNC_PLANNER_MODEL: set it, or unset the key")]
+    MissingModel,
+    /// `SYNC_PLANNER_MODEL` is set but empty.
+    #[error("SYNC_PLANNER_MODEL is empty: unset it, or set it to provider/model")]
+    EmptyModel,
+    /// `SYNC_PLANNER_API_KEY` is set but empty.
+    #[error("SYNC_PLANNER_API_KEY is empty: unset it, or set it to the key of the planner API")]
+    EmptyKey,
+    /// `SYNC_PLANNER_MODEL` is not a model of a provider with a key.
+    #[error("SYNC_PLANNER_MODEL is refused: {0}")]
+    Model(#[from] InvalidModelChoice),
+    /// `SYNC_PLANNER_BASE_URL` is not a base URL. It is never quoted.
+    #[error(
+        "SYNC_PLANNER_BASE_URL is not an http or https URL such as https://api.example.com/v1, \
+         without credentials, query, or fragment"
+    )]
+    BaseUrl,
+    /// The key would be sent over plain `http` beyond this machine.
+    #[error(
+        "SYNC_PLANNER_API_KEY would be sent over plain http: use an https base URL, or a loopback \
+         address"
+    )]
+    CleartextKey,
 }
 
 /// The configuration names no store, or several.

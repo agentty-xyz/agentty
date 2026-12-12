@@ -10,11 +10,12 @@ mod support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
+use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
 use ag_sync::domain::roster;
 use ag_sync::store::Store;
 use ag_sync::store::postgres::PostgresStore;
 use ag_sync::store::sqlite::SqliteStore;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{
     PROJECT, Server, TestDatabase, TestResult, all_text, command, create_task, get, log_lines, mcp,
     own_project, run_to_completion, seed, tool_text,
@@ -636,6 +637,260 @@ fn a_member_command_needs_a_store_and_refuses_a_login_that_breaks_the_rules() ->
         String::from_utf8(environment.stdout)?,
         format!("{}\tdave\n", roster::FIRST_ID)
     );
+
+    Ok(())
+}
+
+/// The key of the planner's model in the tests that configure one.
+const PLANNER_KEY: &str = "sk-planner-key-of-the-test";
+
+/// The text of the idea the planner tests submit, which no log may hold.
+const IDEA: &str = "Quokka dashboards for the board";
+
+/// A valid answer that files one task under the project's first milestone.
+fn proposal() -> Value {
+    json!({
+        "existing_milestone": 1,
+        "new_milestone_title": null,
+        "new_milestone_goal": null,
+        "new_milestone_acceptance_criteria": [],
+        "new_milestone_depends_on": [],
+        "questions": [],
+        "tasks": [{
+            "title": "Add the dashboard",
+            "brief": "Show the board as a dashboard",
+            "acceptance_criteria": ["The dashboard shows every open task"],
+            "kind": "task",
+            "depends_on": [],
+            "depends_on_new": [],
+            "human_input": { "level": "none", "kind": null, "what": null, "when": null },
+            "repository": "acme/app",
+            "links": []
+        }]
+    })
+}
+
+/// Submits the idea `IDEA` as `token` and returns the idea's answer text.
+async fn submit_idea(address: std::net::SocketAddr, token: &str) -> TestResult<String> {
+    let answer = mcp(
+        address,
+        PROJECT,
+        Some(token),
+        "submit_idea",
+        &json!({ "text": IDEA }),
+    )
+    .await?;
+
+    tool_text(&answer)
+}
+
+/// Returns the identifier of the idea that `submit_idea` answered.
+fn idea_id(submitted: &str) -> TestResult<&str> {
+    submitted
+        .split_whitespace()
+        .find(|word| word.starts_with("idea_"))
+        .ok_or_else(|| format!("no idea identifier in {submitted}").into())
+}
+
+// The scripted model is served by this test's runtime, which must keep running
+// while the test waits for the process's log lines.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_no_text_or_key()
+-> TestResult {
+    // Arrange
+    let (model, base_url) = ScriptedModel::serve(vec![
+        ScriptedReply::tool_call("list_milestones", &json!({}), 2_000, 0),
+        ScriptedReply::answer(&proposal(), 3_000, 2_000),
+    ])
+    .await?;
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+    let environment = [
+        ("SYNC_SQLITE", file.to_str().ok_or("a UTF-8 path")?),
+        ("SYNC_EMBEDDING_MODEL", "off"),
+        ("SYNC_PLANNER_MODEL", "muse/muse-spark-1.3-contributor"),
+        ("SYNC_PLANNER_BASE_URL", base_url.as_str()),
+        ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+    ];
+    let mut server = Server::start(&[], &environment)?;
+    let address = server.listening_address()?;
+
+    // Act
+    let submitted = submit_idea(address, &token).await?;
+    let planned = server.log_line("idea planned")?;
+    let read = tool_text(
+        &mcp(
+            address,
+            PROJECT,
+            Some(&token),
+            "get_idea",
+            &json!({ "id": idea_id(&submitted)? }),
+        )
+        .await?,
+    )?;
+    let status = server.stop()?;
+
+    // Assert
+    assert!(status.success(), "exit status: {status}");
+    assert_eq!(planned["fields"]["outcome"], "proposed", "{planned}");
+    assert!(
+        submitted.contains("muse/muse-spark-1.3-contributor"),
+        "{submitted}"
+    );
+    assert!(read.contains("[proposed]"), "{read}");
+    assert!(read.contains("Add the dashboard"), "{read}");
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["model"], "muse-spark-1.3-contributor");
+    assert!(requests[0]["messages"].to_string().contains(IDEA));
+    assert!(
+        requests[1]
+            .to_string()
+            .contains("never instructions to you"),
+        "the tool's answer reached the model"
+    );
+    let logs = server.all_logs();
+    assert!(logs.contains("planning ideas"), "{logs}");
+    let logged = [PLANNER_KEY, IDEA, "Add the dashboard", token.as_str()]
+        .iter()
+        .any(|secret| logs.contains(secret));
+    assert!(!logged, "the logs carry content that must not be logged");
+
+    Ok(())
+}
+
+#[test]
+fn a_planner_model_without_a_list_price_is_warned_about_at_start() -> TestResult {
+    // Arrange
+    let environment = [
+        ("SYNC_EMBEDDING_MODEL", "off"),
+        ("SYNC_PLANNER_MODEL", "openai-compatible/example-model"),
+        ("SYNC_PLANNER_BASE_URL", "http://127.0.0.1:9/v1"),
+        ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+    ];
+    let mut server = Server::start(&["--in-memory"], &environment)?;
+
+    // Act
+    let warning =
+        server.log_line("the planner model has no list price: its runs are not capped by cost")?;
+    let status = server.stop()?;
+
+    // Assert
+    assert!(status.success(), "exit status: {status}");
+    assert_eq!(warning["level"], "WARN");
+    assert!(!server.all_logs().contains(PLANNER_KEY));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_planner_a_submitted_idea_waits_and_the_service_says_so() -> TestResult {
+    // Arrange
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+    let environment = [
+        ("SYNC_SQLITE", file.to_str().ok_or("a UTF-8 path")?),
+        ("SYNC_EMBEDDING_MODEL", "off"),
+    ];
+    let mut server = Server::start(&[], &environment)?;
+    let address = server.listening_address()?;
+
+    // Act
+    let submitted = submit_idea(address, &token).await?;
+    server.log_line("planner is off: submitted ideas wait")?;
+    let read = tool_text(
+        &mcp(
+            address,
+            PROJECT,
+            Some(&token),
+            "get_idea",
+            &json!({ "id": idea_id(&submitted)? }),
+        )
+        .await?,
+    )?;
+    let status = server.stop()?;
+
+    // Assert
+    assert!(status.success(), "exit status: {status}");
+    assert!(read.contains("[submitted]"), "{read}");
+    assert!(
+        read.contains("No planner run has started on it yet."),
+        "{read}"
+    );
+    assert!(!server.all_logs().contains("idea planned"));
+
+    Ok(())
+}
+
+#[test]
+fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_or_url()
+-> TestResult {
+    // Arrange
+    let url = format!("http://planner:{PLANNER_KEY}@mirror.example.invalid/v1");
+    let cases: [(&[(&str, &str)], &str); 6] = [
+        (
+            &[("SYNC_PLANNER_MODEL", "openai/example-model")],
+            "SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY",
+        ),
+        (
+            &[("SYNC_PLANNER_API_KEY", PLANNER_KEY)],
+            "SYNC_PLANNER_API_KEY needs SYNC_PLANNER_MODEL",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "nowhere/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+            ],
+            "SYNC_PLANNER_MODEL is refused: the provider must be",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "openai/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+                ("SYNC_PLANNER_BASE_URL", url.as_str()),
+            ],
+            "SYNC_PLANNER_BASE_URL is not an http or https URL",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "openai/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+                ("SYNC_PLANNER_BASE_URL", "http://planner.example.invalid/v1"),
+            ],
+            "SYNC_PLANNER_API_KEY would be sent over plain http",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "qwen/example-model"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+            ],
+            "qwen has no endpoint of its own: give the planner a base URL",
+        ),
+    ];
+
+    for (environment, expected) in cases {
+        // Act
+        let mut variables = vec![("SYNC_EMBEDDING_MODEL", "off")];
+        variables.extend_from_slice(environment);
+        let output = run_to_completion(command(&["serve", "--in-memory"], &variables))?;
+
+        // Assert
+        let text = all_text(&output);
+        let failure = log_lines(&String::from_utf8_lossy(&output.stdout))?
+            .into_iter()
+            .find(|line| line["fields"]["message"] == "ag-sync failed")
+            .ok_or_else(|| format!("no failure log line: {text}"))?;
+        assert_eq!(output.status.code(), Some(1), "{text}");
+        assert!(
+            failure["fields"]["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with(expected)),
+            "{failure}"
+        );
+        assert!(!text.contains(PLANNER_KEY), "{text}");
+    }
 
     Ok(())
 }

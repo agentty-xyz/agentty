@@ -12,10 +12,11 @@ values, limits, and pure rules every store and reader computes alike live in
 - Keep the crate to the domain, the service, the store port, the MCP server, and the
   ports below. A program that embeds Sync composes them: it chooses the store, the
   clock, the random source, and each adapter. The core reads no configuration,
-  environment, or process state, and names no host, hosting provider, or model provider.
-  Accounts are GitHub identities and agent sessions reach the use cases through MCP, so
-  both appear in names and docs; anything else about an account service stays behind a
-  port.
+  environment, or process state, and names no host or hosting provider. It names a model
+  provider only through `planner::choice`, where a configured `provider/model` selects
+  an `ag-harness` preset. Accounts are GitHub identities and agent sessions reach the
+  use cases through MCP, so both appear in names and docs; anything else about an
+  account service stays behind a port.
 - `src/domain` holds every rule as pure functions. A store calls them inside its own
   atomic operation and never reimplements one. Rules that every store must compute alike
   belong to `ag-sync-types`; the domain calls them, maps their refusals, and adds none
@@ -51,7 +52,10 @@ values, limits, and pure rules every store and reader computes alike live in
   `embedding::routed::Routed` embeds through any `ag-router` embedding provider. The
   planner's guide, read-only tools, and answer schema are instructions a model reads:
   list each in `evaluations/inventory.toml`, which `src/planner/inventory_test.rs`
-  compares. A host supplies the `Planner` that runs them.
+  compares. A host supplies the `Planner` that runs them: `planner::model::ModelPlanner`
+  runs them on any `provider/model` through `ag-harness`, the crate's only use of it,
+  which the execution-boundary check allows. It adds the harness's types around the
+  read-only tools and nothing else; the tools and the answer check stay harness-free.
 - A failure the store reports as `SyncError::Internal` is only logged, so it never
   carries task text, a token, or a credential.
 - Keep fixtures synthetic: invented projects, people, and repositories. The Postgres

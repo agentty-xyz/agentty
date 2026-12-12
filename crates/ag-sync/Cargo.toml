@@ -14,6 +14,7 @@ categories = ["development-tools", "web-programming::http-server"]
 workspace = true
 
 [dependencies]
+ag-harness = { workspace = true, features = ["providers-anthropic", "providers-compat", "providers-openai"] }
 ag-router.workspace = true
 ag-sqlite.workspace = true
 ag-sync-types.workspace = true
