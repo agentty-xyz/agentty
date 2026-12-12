@@ -335,6 +335,7 @@ alongside local models stored as `openai-compatible/<model>`:
 - Z.ai: `glm-5.3` (GLM 5.3) and `glm-5.3-flash` (GLM 5.3 Flash).
 - MiniMax: `MiniMax-M3.1-Flash` (MiniMax M3.1 Flash).
 - Tencent TokenHub: `hy4-flash` (Hy4 flash).
+- Gemini API: `gemini-4-neon` (Gemini 4 Neon) and `gemini-4-carbon` (Gemini 4 Carbon).
 
 Each request fits within an input budget below the model's context window, leaving out
 older turns that no longer fit, including after switching to a smaller model. A turn
@@ -387,8 +388,8 @@ free local model server or a paid hosted provider:
 Kimi defaults to Moonshot AI's international endpoint, `https://api.moonshot.ai/v1`; set
 `KIMI_BASE_URL` to use another, such as `https://api.moonshot.cn/v1`.
 
-DeepSeek, Z.ai, MiniMax, and Tencent models come last in `/model`, in that order, so a
-new session starts on one only when no other harness model is ready.
+DeepSeek, Z.ai, MiniMax, Tencent, and Gemini models come last in `/model`, in that
+order, so a new session starts on one only when no other harness model is ready.
 
 DeepSeek serves `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
 Flash) at `https://api.deepseek.com` by default.
@@ -407,16 +408,20 @@ Tencent TokenHub serves `hy4-flash` (Hy4 flash) at its international
 use another. Keys from TokenHub's Guangzhou site do not work on the international one,
 and recorded costs assume the international list prices.
 
-`/model` does not list the harness's Gemini models yet, though Agentty imports and
-stores a Google AI Studio key under `gemini`. The `ag-harness` library serves
-`gemini-4-neon` and `gemini-4-carbon` through Google's OpenAI-compatible endpoint,
+The Gemini API serves `gemini-4-neon` (Gemini 4 Neon) and `gemini-4-carbon` (Gemini 4
+Carbon) with a Google AI Studio key through Google's OpenAI-compatible endpoint,
 `https://generativelanguage.googleapis.com/v1beta/openai`, by default; set
 `GEMINI_BASE_URL` to use another. Recorded costs assume the Standard paid tier's prices.
+`gemini-4-neon` is also an Antigravity model: a session keeps the agent you picked it
+under, so on `ag-harness` it runs through the Gemini API and on Antigravity through the
+`agy` CLI.
 
 Every reasoning level in `/reasoning` works on these models: a provider that accepts
 fewer efforts receives the nearest one it supports. GLM takes `low`, `high`, and `max`,
 so `medium` is sent as `high` and `xhigh` as `max`; Tencent takes `low`, `medium`, and
-`high`, so `xhigh` and `max` are sent as `high`; MiniMax takes all five.
+`high`, so `xhigh` and `max` are sent as `high`; MiniMax takes all five. Gemini 4 Neon
+takes up to `xhigh`, so `max` is sent as `xhigh`, and Gemini 4 Carbon up to `high`, so
+`xhigh` and `max` are sent as `high`.
 
 <a id="backends-harness-api-keys"></a> Harness API keys live in
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only
@@ -616,7 +621,7 @@ the Default Smart Model.
 the installed agent CLIs. Choosing it lists every harness model: local models first,
 marked `[local]` with their context window and server, then hosted models marked
 `[paid]` with the same descriptions as the other agents' models, with OpenAI, Claude,
-DeepSeek, Z.ai, MiniMax, and Tencent models last:
+DeepSeek, Z.ai, MiniMax, Tencent, and Gemini models last:
 
 ```text
 [local] qwen3:latest              runs 32k ctx · Ollama

@@ -417,3 +417,45 @@ fn test_glm_minimax_and_tencent_selections_round_trip_through_persisted_values()
         AgentSelection::new(AgentKind::Claude, AgentKind::Claude.default_model())
     );
 }
+
+#[test]
+/// Keeps Antigravity and harness Gemini 4 Neon selections apart through their
+/// stored agent, which the shared `gemini-4-neon` id cannot tell apart, and
+/// restores model-only rows on each model's owner.
+fn test_gemini_selections_keep_their_stored_agent() {
+    // Arrange
+    let selections = [
+        AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini4Neon),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gemini4Neon),
+        AgentSelection::new(AgentKind::Harness, AgentModel::Gemini4Carbon),
+    ];
+
+    // Act
+    let restored = selections.map(|selection| {
+        parse_persisted_session_agent_model(
+            Some(selection.kind().to_string().as_str()),
+            selection.model().as_str(),
+        )
+    });
+    let model_only = ["gemini-4-neon", "gemini-4-carbon"]
+        .map(|model| parse_persisted_session_agent_model(None, model));
+    let carbon_on_antigravity =
+        parse_persisted_session_agent_model(Some("antigravity"), "gemini-4-carbon");
+
+    // Assert
+    assert_eq!(restored, selections);
+    assert_eq!(model_only, [selections[0], selections[2]]);
+    assert_eq!(
+        resolve_agent_kind_for_model(
+            AgentModel::Gemini4Neon,
+            &[AgentKind::Harness],
+            AgentKind::Codex
+        ),
+        AgentKind::Harness
+    );
+    // Antigravity cannot run Gemini 4 Carbon, so its default model takes over.
+    assert_eq!(
+        carbon_on_antigravity,
+        AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini4Neon)
+    );
+}

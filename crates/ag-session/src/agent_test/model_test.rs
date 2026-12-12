@@ -243,7 +243,8 @@ fn test_claude_models_are_supported_by_claude() {
 }
 
 #[test]
-/// Ensures Antigravity-owned models are supported by Antigravity only.
+/// Ensures Antigravity-owned models stay owned by Antigravity and only
+/// Gemini 4 Neon, which the Gemini API also serves, runs on the harness.
 fn test_gemini_models_are_supported_by_antigravity() {
     // Arrange
     let models = [
@@ -266,7 +267,7 @@ fn test_gemini_models_are_supported_by_antigravity() {
     assert_eq!(antigravity_supported, [true; 6]);
     assert_eq!(owners, [AgentKind::Antigravity; 6]);
     assert_eq!(codex_supported, [false; 6]);
-    assert_eq!(harness_supported, [false; 6]);
+    assert_eq!(harness_supported, [true, false, false, false, false, false]);
 }
 
 #[test]
@@ -392,9 +393,9 @@ fn test_agent_selection_falls_back_to_the_provider_default_model() {
 
 #[test]
 /// Ensures the harness lists every model of its own catalog block and shares
-/// the Codex models the Responses API serves, without Codex Spark, and the
+/// the Codex models the Responses API serves, without Codex Spark, the
 /// Claude models the Anthropic Messages API serves, which stay owned by the
-/// Claude backend.
+/// Claude backend, and Gemini 4 Neon, which stays owned by Antigravity.
 fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
     // Arrange
     let harness_models = AgentKind::Harness.models();
@@ -420,6 +421,8 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
         AgentModel::Glm53Flash,
         AgentModel::MiniMaxM31Flash,
         AgentModel::Hy4Flash,
+        AgentModel::Gemini4Neon,
+        AgentModel::Gemini4Carbon,
     ];
     assert_eq!(
         harness_models[harness_models.len() - late_providers.len() - 1],
@@ -428,13 +431,29 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
     assert_eq!(
         &harness_models[harness_models.len() - late_providers.len()..],
         late_providers,
-        "only the DeepSeek, GLM, MiniMax, and Tencent models follow the Claude models"
+        "only the DeepSeek, GLM, MiniMax, Tencent, and Gemini models follow the Claude models"
     );
     for model in late_providers {
-        assert_eq!(model.owner_kind(), AgentKind::Harness, "{model:?}");
         assert!(!AgentKind::Codex.supports_model(model), "{model:?}");
         assert!(!AgentKind::Claude.supports_model(model), "{model:?}");
     }
+    for model in &late_providers[..late_providers.len() - 2] {
+        assert_eq!(model.owner_kind(), AgentKind::Harness, "{model:?}");
+        assert!(!AgentKind::Antigravity.supports_model(*model), "{model:?}");
+    }
+    // The harness shares Antigravity's Gemini 4 Neon under its one id and
+    // owns Gemini 4 Carbon, which Antigravity does not serve.
+    assert_eq!(AgentModel::Gemini4Neon.owner_kind(), AgentKind::Antigravity);
+    assert!(AgentKind::Antigravity.supports_model(AgentModel::Gemini4Neon));
+    assert_eq!(AgentModel::Gemini4Carbon.owner_kind(), AgentKind::Harness);
+    assert!(!AgentKind::Antigravity.supports_model(AgentModel::Gemini4Carbon));
+    assert_eq!(
+        AgentModel::ALL
+            .iter()
+            .filter(|model| model.as_str() == "gemini-4-neon")
+            .count(),
+        1
+    );
     assert_eq!(
         AgentModel::DeepSeekV4Pro.description(),
         "DeepSeek V4 Pro, DeepSeek's most capable model."
@@ -449,6 +468,7 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
             AgentModel::Glm53Flash,
             AgentModel::MiniMaxM31Flash,
             AgentModel::Hy4Flash,
+            AgentModel::Gemini4Carbon,
         ]
         .map(|model| model.description()),
         [
@@ -456,6 +476,7 @@ fn test_harness_models_include_its_own_and_shared_codex_and_claude_models() {
             "GLM 5.3 Flash, a fast and cheap Z.ai model.",
             "MiniMax M3.1 Flash, a fast and cheap MiniMax model.",
             "Hy4 flash, a fast and cheap Tencent model.",
+            "Gemini 4 Carbon model served through the Gemini API.",
         ]
     );
     assert_eq!(

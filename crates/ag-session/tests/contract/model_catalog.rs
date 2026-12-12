@@ -82,6 +82,8 @@ fn provider_catalog_preserves_wire_ids_order_and_defaults() {
                 "glm-5.3-flash",
                 "MiniMax-M3.1-Flash",
                 "hy4-flash",
+                "gemini-4-neon",
+                "gemini-4-carbon",
             ],
             "muse-spark-1.3",
         ),

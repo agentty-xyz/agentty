@@ -1996,6 +1996,29 @@ async fn test_harness_model_picker_runs_hy4_flash_after_saving_its_key() -> E2eR
     .await
 }
 
+#[tokio::test]
+async fn test_harness_model_picker_runs_gemini_4_neon_after_saving_its_key() -> E2eResult {
+    // Arrange, Act, Assert
+    // The harness serves Antigravity's Gemini 4 Neon under the same id, so
+    // the pick must run through the Gemini API, not the Antigravity CLI.
+    run_pasted_key_pick(PastedKeyPick {
+        api_key: "sk-gemini-e2e",
+        api_key_env: "GEMINI_API_KEY",
+        base_url_env: "GEMINI_BASE_URL",
+        feature: "harness_gemini_key_entry",
+        model: AgentModel::Gemini4Neon,
+        provider: "gemini",
+        provider_name: "Google AI Studio",
+        // The list scrolls with its cursor, so Gemini 4 Carbon, the row
+        // after the picked one, stays below the visible rows.
+        rows: &[
+            "[paid] hy4-flash Hy4 flash",
+            "[paid] gemini-4-neon Gemini 4 Neon model",
+        ],
+    })
+    .await
+}
+
 /// A hosted harness model picked in `/model` without its provider's key,
 /// whose pasted key then runs a turn against a scripted Chat Completions
 /// provider.
