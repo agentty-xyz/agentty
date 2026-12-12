@@ -23,8 +23,8 @@ use super::super::worker::{
     SessionSyncMcp, SessionWorkerContext, TurnMetadata, unwrap_started_proxy,
 };
 use super::{
-    LiveUsage, MainCheckoutSnapshot, UsageOwner, add_main_checkout_warning, consume_turn_events,
-    finish_attempt, fresh_turn_cancel_token, live_transcript_source, load_session_response_style,
+    LiveReplay, LiveUsage, MainCheckoutSnapshot, UsageOwner, add_main_checkout_warning,
+    consume_turn_events, finish_attempt, fresh_turn_cancel_token, load_session_response_style,
     load_title_reasoning_level, prepare_turn_request, relay_turn_events, restrict_automatic_turn,
     take_sandbox_escapes,
 };
@@ -449,7 +449,9 @@ fn live_transcript_source_replays_the_shared_transcript() {
     let expected = transcript.lock().expect("transcript").replay_text();
 
     // Act
-    let replay = live_transcript_source(&transcript).replay_text();
+    let replay = LiveReplay::ExcludesPendingPrompt
+        .source(&transcript)
+        .replay_text();
 
     // Assert
     assert!(expected.is_some());
@@ -469,10 +471,31 @@ fn live_transcript_source_has_nothing_to_replay_before_the_first_turn() {
     ])));
 
     // Act
-    let replay = live_transcript_source(&transcript).replay_text();
+    let replay = LiveReplay::ExcludesPendingPrompt
+        .source(&transcript)
+        .replay_text();
 
     // Assert
     assert_eq!(replay, None);
+}
+
+#[test]
+fn full_live_transcript_source_replays_a_lone_failed_prompt() {
+    // Arrange
+    let transcript = Arc::new(Mutex::new(SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "first question"),
+        SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] failed\n"),
+    ])));
+
+    // Act
+    let replay = LiveReplay::Full.source(&transcript).replay_text();
+
+    // Assert
+    assert!(
+        replay
+            .as_deref()
+            .is_some_and(|text| text.contains("first question") && text.contains("[Error] failed"))
+    );
 }
 
 #[tokio::test]

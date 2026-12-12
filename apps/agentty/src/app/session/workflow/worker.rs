@@ -30,6 +30,7 @@ use super::queued_message_store::QueuedMessageStore;
 use super::sandbox::SandboxNoticeTarget;
 use super::steering::{QueuedMessageSteering, SteeringDeliveries};
 use super::task::SessionTranscriptMessageAppend;
+use super::turn::LiveReplay;
 use super::{SessionTaskService, graph_turn, isolation, session_folder, task_turn, turn};
 use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::automatic_turn::release_automatic_turn;
@@ -1185,7 +1186,7 @@ impl SessionWorkerRebaseAssistClient {
             provider_call_budget: None,
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             continuation: TurnContinuation::provider(
-                Some(turn::live_transcript_source(&self.transcript)),
+                Some(LiveReplay::Full.source(&self.transcript)),
                 persisted_instruction_conversation_id,
                 provider_conversation_id,
                 None,

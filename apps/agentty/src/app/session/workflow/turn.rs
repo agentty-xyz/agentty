@@ -88,28 +88,48 @@ impl RequestTitleInput {
     }
 }
 
+/// What a live transcript source replays, given whether the transcript
+/// already holds the prompt of the turn it serves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LiveReplay {
+    /// The transcript ends with the pending turn's prompt, as for a session
+    /// turn, so a transcript holding nothing else replays nothing.
+    ExcludesPendingPrompt,
+    /// The turn's prompt stays out of the transcript, as for an assist turn,
+    /// so every earlier message replays.
+    Full,
+}
+
 /// Live transcript source exposed to provider transports for replay.
 #[derive(Debug)]
 struct LiveSessionTranscript {
+    mode: LiveReplay,
     transcript: Arc<Mutex<SessionTranscript>>,
 }
 
 impl LiveTranscript for LiveSessionTranscript {
     fn replay_text(&self) -> Option<String> {
-        self.transcript
-            .lock()
-            .ok()
-            .and_then(|transcript| transcript.provider_resume_text())
+        let transcript = self.transcript.lock().ok()?;
+
+        match self.mode {
+            LiveReplay::ExcludesPendingPrompt => transcript.provider_resume_text(),
+            LiveReplay::Full => transcript.provider_replay_text(),
+        }
     }
 }
 
-/// Builds a replay source backed by the session's typed transcript handle.
-pub(super) fn live_transcript_source(
-    transcript: &Arc<Mutex<SessionTranscript>>,
-) -> Arc<dyn LiveTranscript> {
-    Arc::new(LiveSessionTranscript {
-        transcript: Arc::clone(transcript),
-    })
+impl LiveReplay {
+    /// Builds a replay source in this mode backed by the session's typed
+    /// transcript handle.
+    pub(super) fn source(
+        self,
+        transcript: &Arc<Mutex<SessionTranscript>>,
+    ) -> Arc<dyn LiveTranscript> {
+        Arc::new(LiveSessionTranscript {
+            mode: self,
+            transcript: Arc::clone(transcript),
+        })
+    }
 }
 
 /// Main-checkout tracked-file status captured before one provider turn.
@@ -817,7 +837,8 @@ async fn load_turn_continuation(
         .flatten();
 
     TurnContinuation::provider(
-        Some(live_transcript_source(&context.transcript)),
+        // Every session turn writes its prompt before it runs.
+        Some(LiveReplay::ExcludesPendingPrompt.source(&context.transcript)),
         instruction_conversation_id,
         provider_conversation_id,
         replay_transcript,

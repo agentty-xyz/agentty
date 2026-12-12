@@ -94,6 +94,70 @@ fn test_set_and_get_at_mention_index_for_root_cache() {
     );
 }
 
+/// Replay a first turn's continuation offers: its stored replay transcript,
+/// whether it carries a live transcript, and that source's replay text.
+type FirstTurnReplay = (Option<String>, bool, Option<String>);
+
+#[tokio::test]
+/// Verifies a new session's first turn offers the channel nothing to replay,
+/// although its live transcript already holds the turn's prompt and its
+/// `[Auto Address]` notice.
+async fn test_start_session_first_turn_offers_no_replay() {
+    // Arrange
+    let dir = tempdir().expect("failed to create temp dir");
+    let mut app = new_test_app_with_git(dir.path()).await;
+    let session_id = app
+        .create_session()
+        .await
+        .expect("failed to create session");
+    let captured: Arc<Mutex<Vec<FirstTurnReplay>>> = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let mut mock_channel = MockAgentChannel::new();
+    let capture = Arc::clone(&captured);
+    mock_channel.expect_run_turn().returning(move |_, req, _| {
+        if matches!(req.request_kind, AgentRequestKind::SessionStart) {
+            let stored = req.continuation.replay_transcript().map(str::to_string);
+            let live = req.continuation.into_parts().live_transcript;
+            capture.lock().expect("lock poisoned").push((
+                stored,
+                live.is_some(),
+                live.and_then(|transcript| transcript.replay_text()),
+            ));
+        }
+        let done = done_tx.clone();
+        Box::pin(async move {
+            let _ = done.send(());
+            Ok(TurnResult {
+                assistant_message: AgentResponse::plain(""),
+                context_reset: false,
+                harness_report: None,
+                provider_conversation_id: None,
+                usage: ag_contracts::TurnUsage::default(),
+            })
+        })
+    });
+    mock_channel
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async { Ok(()) }));
+    let channels = TestSessionRunFactory::install(&mut app.services);
+    channels.register(&session_id, Arc::new(mock_channel));
+
+    // Act
+    app.start_session(&session_id, "Fix the parser".to_string())
+        .await
+        .expect("failed to start session");
+    done_rx.recv().await.expect("first turn completion signal");
+    wait_for_status(&mut app, &session_id, Status::Review).await;
+
+    // Assert
+    let captured = captured.lock().expect("lock poisoned").clone();
+    assert_eq!(captured, vec![(None, true, None)]);
+    app.sessions.sync_from_handles();
+    let transcript = super::support::session_replay_text(&app.sessions.sessions()[0]);
+    assert!(transcript.contains("Fix the parser"));
+    assert!(transcript.contains("[Auto Address]"));
+}
+
 #[tokio::test]
 /// Verifies that the first reply after a model switch replays the full
 /// session transcript and subsequent replies omit the replay snapshot.

@@ -28,7 +28,7 @@ pub type AgentFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// Live transcript projection used when a provider runtime needs replay text.
 pub trait LiveTranscript: fmt::Debug + Send + Sync {
     /// Returns the latest replayable transcript text, when it holds context
-    /// beyond the prompt of the turn about to run.
+    /// the turn does not already send, such as earlier turns.
     fn replay_text(&self) -> Option<String>;
 }
 
