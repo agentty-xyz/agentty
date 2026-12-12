@@ -29,11 +29,13 @@ pub(super) fn turn(record: TurnRecord) -> TranscriptTurn {
     turn.input = record.input.into_iter().map(input_text).collect();
     turn.instructions = record.instructions;
     turn.items = record.items.into_iter().filter_map(item).collect();
-    turn.usage = record.usage.map(|usage| TranscriptUsage {
-        cache_read: usage.cache_read,
-        input: usage.input,
-        output: usage.output,
-        reasoning: usage.reasoning,
+    turn.usage = record.usage.map(|usage| {
+        let mut transcript_usage = TranscriptUsage::new(usage.input, usage.output);
+        transcript_usage.cache_read = usage.cache_read;
+        transcript_usage.reasoning =
+            (usage.reasoning_unreported_requests == 0).then_some(usage.reasoning);
+
+        transcript_usage
     });
 
     turn

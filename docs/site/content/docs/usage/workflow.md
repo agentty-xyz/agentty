@@ -682,7 +682,8 @@ turn shows its duration, tokens, and tool calls; expanding it lists, in order, t
 prompt envelope (`CONTEXT`), your prompt (`USER`), reasoning (`THINKING`), assistant
 text (`ASSISTANT`), each tool call with its target (`TOOL CALL`) and nested result
 (`RESULT`), and the final answer (`ANSWER`). The inspector shows the selected node in
-full: arguments, the whole tool output, and the turn's token usage. `/` filters the tree
+full: arguments, the whole tool output, and the turn's token usage, where a reasoning
+count the provider did not report reads `—`, as in the usage panel. `/` filters the tree
 to nodes whose text matches. Terminals narrower than 100 columns show one pane at a
 time; `Enter` on a leaf opens the inspector.
 

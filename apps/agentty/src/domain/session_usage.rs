@@ -9,6 +9,11 @@ use ag_contracts::{CostBasis, CostEstimate, ModelUsage, PlanLogin, TurnUsage, Us
 
 use crate::domain::session::SessionId;
 
+/// Spelling of a usage figure the backend did not record, shared by the
+/// usage panel and the trajectory inspector so an unknown count reads the
+/// same on both, never as zero.
+pub const NOT_RECORDED_TEXT: &str = "—";
+
 /// Usage of one model under one purpose, accumulated over invocations the
 /// way the store accumulates its rows.
 #[derive(Clone, Debug, Eq, PartialEq)]

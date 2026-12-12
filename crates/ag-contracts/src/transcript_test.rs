@@ -2,7 +2,19 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{TranscriptTurn, TranscriptTurnStatus};
+use super::{TranscriptTurn, TranscriptTurnStatus, TranscriptUsage};
+
+#[test]
+fn new_usage_holds_its_input_and_output_with_an_unknown_reasoning_count() {
+    // Arrange, Act
+    let usage = TranscriptUsage::new(30, 7);
+
+    // Assert
+    assert_eq!(usage.input, 30);
+    assert_eq!(usage.output, 7);
+    assert_eq!(usage.cache_read, 0);
+    assert_eq!(usage.reasoning, None);
+}
 
 #[test]
 fn new_turn_holds_its_position_status_and_times_and_nothing_else() {

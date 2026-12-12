@@ -97,7 +97,10 @@ pub enum TranscriptTurnStatus {
 }
 
 /// Tokens one transcript turn used.
+///
+/// Build one with [`Self::new`] and set the other fields on it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct TranscriptUsage {
     /// Input tokens served from the provider's prompt cache.
     pub cache_read: u64,
@@ -105,8 +108,22 @@ pub struct TranscriptUsage {
     pub input: u64,
     /// Output tokens, including `reasoning`.
     pub output: u64,
-    /// Reasoning tokens.
-    pub reasoning: u64,
+    /// Reasoning tokens, or `None` when a model request of the turn did not
+    /// report its count; `Some(0)` is a reported zero.
+    pub reasoning: Option<u64>,
+}
+
+impl TranscriptUsage {
+    /// Returns usage of `input` and `output` tokens, with no cached input
+    /// and an unknown reasoning count.
+    pub fn new(input: u64, output: u64) -> Self {
+        Self {
+            cache_read: 0,
+            input,
+            output,
+            reasoning: None,
+        }
+    }
 }
 
 /// One thing the model produced in a transcript turn.

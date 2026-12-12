@@ -33,12 +33,10 @@ fn turn(
     turn.input = input.iter().map(ToString::to_string).collect();
     turn.instructions = instructions.map(str::to_string);
     turn.items = items;
-    turn.usage = Some(TranscriptUsage {
-        cache_read: 5,
-        input: 100,
-        output: 20,
-        reasoning: 4,
-    });
+    let mut usage = TranscriptUsage::new(100, 20);
+    usage.cache_read = 5;
+    usage.reasoning = Some(4);
+    turn.usage = Some(usage);
 
     turn
 }
@@ -467,6 +465,38 @@ fn turn_details_list_status_duration_usage_and_failure() {
             ("Failure", "transport".to_string()),
         ]
     );
+}
+
+#[test]
+fn turn_details_show_an_unknown_reasoning_count_apart_from_zero() {
+    // Arrange
+    let with_reasoning = |reasoning: Option<u64>| {
+        let mut turn = turn(0, &["Create notes"], None, Vec::new());
+        let mut usage = TranscriptUsage::new(100, 20);
+        usage.reasoning = reasoning;
+        turn.usage = Some(usage);
+
+        Trajectory::new(vec![turn])
+    };
+    let cases = [
+        ("unknown", None, "—"),
+        ("reported zero", Some(0), "0"),
+        ("reported count", Some(12), "12"),
+    ];
+
+    for (name, reasoning, expected) in cases {
+        // Act
+        let detail = with_reasoning(reasoning).detail(TrajectoryNode::Turn(0));
+
+        // Assert
+        assert!(
+            detail
+                .facts
+                .contains(&("Reasoning tokens", expected.to_string())),
+            "{name}: {:?}",
+            detail.facts
+        );
+    }
 }
 
 #[test]

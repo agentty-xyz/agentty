@@ -25,6 +25,11 @@ const REASONING: &str = "The user wants a notes file; write it, then confirm.";
 const NOTES_ANSWER: &str = "Created notes.txt with the word harness.";
 /// Answer the scripted provider returns to the follow-up turn.
 const SUMMARY_ANSWER: &str = "The notes file holds one line: harness.";
+/// Inspector fact of a turn whose provider reported no reasoning count, as
+/// the padded label column writes it.
+const UNKNOWN_REASONING_FACT: &str = "Reasoning tokens  —";
+/// Inspector fact of a turn whose provider reported zero reasoning tokens.
+const ZERO_REASONING_FACT: &str = "Reasoning tokens  0";
 
 /// Scripts a provider that reasons, narrates, and writes `notes.txt` before
 /// answering, then answers a follow-up turn. The commit-message utility,
@@ -45,10 +50,25 @@ async fn trajectory_provider() -> MockServer {
         .with_priority(1)
         .mount(&server)
         .await;
+    // Unlike the first turn's requests, this answer reports its reasoning
+    // count, so the inspector shows a reported zero beside an unknown count.
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(body_string_contains("Summarize the notes"))
-        .respond_with(answer(SUMMARY_ANSWER))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "content": json!({"answer": SUMMARY_ANSWER, "questions": []}).to_string()
+                }
+            }],
+            "usage": {
+                "prompt_tokens": 30,
+                "completion_tokens": 7,
+                "total_tokens": 37,
+                "completion_tokens_details": {"reasoning_tokens": 0}
+            }
+        })))
         .with_priority(1)
         .mount(&server)
         .await;
@@ -150,10 +170,14 @@ async fn test_trajectory_inspector() -> E2eResult {
                     .write_text("T")
                     .wait_for_text("Trajectory", 5000)
                     .wait_for_text("2 turns", 5000)
-                    // Expand every turn, then select the first turn's
-                    // assistant message.
+                    // Expand every turn and inspect the first turn, whose
+                    // provider reported no reasoning count.
                     .write_text("L")
                     .press_key("g")
+                    .step(common::wait_for_frame_text(&[UNKNOWN_REASONING_FACT], &[]))
+                    .wait_for_stable_frame(300, 3000)
+                    .capture_labeled("unknown_reasoning", "Turn 1 usage, reasoning unknown")
+                    // Select the first turn's assistant message.
                     .press_key("j")
                     .press_key("j")
                     .press_key("j")
@@ -173,6 +197,14 @@ async fn test_trajectory_inspector() -> E2eResult {
                     .write_text("H")
                     .wait_for_stable_frame(300, 3000)
                     .capture_labeled("collapsed_overview", "Every turn collapsed")
+                    // Inspect the second turn, which reported zero reasoning.
+                    .write_text("G")
+                    .step(common::wait_for_frame_text(
+                        &[ZERO_REASONING_FACT],
+                        &[UNKNOWN_REASONING_FACT],
+                    ))
+                    .wait_for_stable_frame(300, 3000)
+                    .capture_labeled("zero_reasoning", "Turn 2 usage, reasoning reported as zero")
                     // Filter the tree to nodes mentioning the notes file.
                     .press_key("/")
                     .write_text("notes.txt")
@@ -199,7 +231,9 @@ async fn test_trajectory_inspector() -> E2eResult {
 /// documents.
 fn assert_trajectory_captures(report: &ProofReport) {
     let text = |index: usize| common::frame_from_capture(&report.captures[index]).all_text();
-    let message = text(0);
+    let unknown = text(0);
+    assert_eq!(reasoning_fact(&unknown), Some("—"), "{unknown}");
+    let message = text(1);
     for expected in [
         "Turn 1",
         "Turn 2",
@@ -215,10 +249,20 @@ fn assert_trajectory_captures(report: &ProofReport) {
     ] {
         assert!(message.contains(expected), "{expected} in:\n{message}");
     }
-    let result = text(1);
+    let result = text(2);
     assert!(result.contains("Tool result · write"), "{result}");
     assert!(result.contains("Status"), "{result}");
-    let overview = text(2);
+    let overview = text(3);
     assert!(!overview.contains("TOOL CALL"), "{overview}");
     assert!(overview.contains("Turn 2"), "{overview}");
+    let zero = text(4);
+    assert_eq!(reasoning_fact(&zero), Some("0"), "{zero}");
+}
+
+/// Returns the value the inspector shows beside `Reasoning tokens` in
+/// `screen`, or `None` without that fact.
+fn reasoning_fact(screen: &str) -> Option<&str> {
+    let (_, after) = screen.split_once("Reasoning tokens")?;
+
+    after.split_whitespace().next()
 }

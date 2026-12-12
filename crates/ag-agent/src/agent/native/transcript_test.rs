@@ -76,13 +76,52 @@ fn completed_turn_keeps_its_input_items_and_usage() {
         }),
         TranscriptItem::Output("{\n  \"answer\": \"Done\"\n}".to_string()),
     ];
-    expected.usage = Some(TranscriptUsage {
-        cache_read: 20,
-        input: 30,
-        output: 7,
-        reasoning: 2,
-    });
+    let mut usage = TranscriptUsage::new(30, 7);
+    usage.cache_read = 20;
+    usage.reasoning = Some(2);
+    expected.usage = Some(usage);
     assert_eq!(turn, expected);
+}
+
+#[test]
+fn reasoning_count_is_unknown_only_when_a_request_did_not_report_it() {
+    // Arrange
+    let reasoned = |reasoning: u64, reasoning_unreported_requests: u32| {
+        record(&json!({
+            "cost": null,
+            "error": null,
+            "finished_at": 0,
+            "input": [],
+            "instructions": null,
+            "items": [],
+            "started_at": 0,
+            "status": "completed",
+            "turn": 0,
+            "usage": {
+                "input": 30,
+                "output": 7,
+                "cache_read": 0,
+                "cache_write": null,
+                "reasoning": reasoning,
+                "unreported_requests": 0,
+                "reasoning_unreported_requests": reasoning_unreported_requests
+            }
+        }))
+    };
+    let cases = [
+        ("reported count", reasoned(4, 0), Some(4)),
+        ("reported zero", reasoned(0, 0), Some(0)),
+        ("unreported", reasoned(0, 1), None),
+        ("partly reported", reasoned(4, 1), None),
+    ];
+
+    for (name, record, expected) in cases {
+        // Act
+        let usage = turn(record).usage.expect("turn usage");
+
+        // Assert
+        assert_eq!(usage.reasoning, expected, "{name}");
+    }
 }
 
 #[test]

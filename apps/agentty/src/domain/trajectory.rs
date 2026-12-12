@@ -13,6 +13,8 @@ use std::time::Duration;
 use ag_contracts::{TranscriptItem, TranscriptToolCall, TranscriptTurn, TranscriptTurnStatus};
 use serde_json::Value;
 
+use crate::domain::session_usage::NOT_RECORDED_TEXT;
+
 /// Argument fields that name what a tool call acted on, most specific
 /// first.
 const TARGET_FIELDS: [&str; 6] = ["path", "command", "pattern", "query", "url", "file"];
@@ -503,7 +505,13 @@ impl Trajectory {
                 ("Input tokens", usage.input.to_string()),
                 ("Cached tokens", usage.cache_read.to_string()),
                 ("Output tokens", usage.output.to_string()),
-                ("Reasoning tokens", usage.reasoning.to_string()),
+                (
+                    "Reasoning tokens",
+                    usage.reasoning.map_or_else(
+                        || NOT_RECORDED_TEXT.to_string(),
+                        |tokens| tokens.to_string(),
+                    ),
+                ),
             ]);
         }
         if let Some(failure) = &record.failure {
