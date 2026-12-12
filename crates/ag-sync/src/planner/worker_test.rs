@@ -6,20 +6,23 @@ use std::time::Duration;
 
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::EventKind;
-use ag_sync_types::proposal::ProposedMilestone;
+use ag_sync_types::proposal::{Proposal, ProposedMilestone};
+use async_trait::async_trait;
 use tokio::sync::Notify;
 
 use super::{MAX_ATTEMPTS, Round, Timing, Worker};
 use crate::clock::Clock;
+use crate::clock::test_support::ManualClock;
 use crate::domain::idea::{IdeaId, PLANNER_SESSION};
 use crate::domain::refusal::SyncError;
 use crate::logging::{capture_logs, logged};
-use crate::planner::Planner;
 use crate::planner::test_support::{
     FakePlanner, HangingPlanner, failure, final_failure, valid_proposal,
 };
+use crate::planner::{PlanFailure, Planner, PlanningInput};
 use crate::service::test_support::{Harness, octocat};
 use crate::store::Store;
+use crate::store::memory::MemoryStore;
 use crate::store::test_support::FailingStore;
 
 /// Result type of the suite.
@@ -575,6 +578,114 @@ async fn a_round_the_store_interrupted_runs_again_after_its_wait_or_a_wake() {
 
     // Assert
     assert!(alive, "the task goes on until it is aborted");
+}
+
+/// A planner whose run outlives its lease: before it answers, a recovery
+/// returns the idea to `submitted` and another run takes it.
+struct ReplacedPlanner {
+    answer: Result<Proposal, PlanFailure>,
+    clock: ManualClock,
+    store: Arc<MemoryStore>,
+}
+
+#[async_trait]
+impl Planner for ReplacedPlanner {
+    async fn plan(&self, _input: PlanningInput) -> Result<Proposal, PlanFailure> {
+        let lease_ms = u64::try_from(TIMING.lease().as_millis()).unwrap_or_default();
+        self.clock.advance(lease_ms);
+        let now_ms = self.clock.now_ms();
+        let replaced = self.store.recover_ideas(now_ms, lease_ms).await.is_ok()
+            && matches!(self.store.take_idea(now_ms).await, Ok(Some(_)));
+        assert!(replaced, "another run took the idea");
+
+        self.answer.clone()
+    }
+}
+
+/// Runs a round whose planner answers `answer` after another run took its
+/// idea, and returns the round, the idea's state, and the log lines naming it.
+async fn round_after_replacement(
+    answer: Result<Proposal, PlanFailure>,
+) -> TestResult<(Round, IdeaState, Vec<String>)> {
+    capture_logs();
+    let harness = Harness::new().await?;
+    let submitted = submit(&harness, "Pangolin idea text").await?;
+    let planner = Arc::new(ReplacedPlanner {
+        answer,
+        clock: harness.clock.clone(),
+        store: Arc::clone(&harness.store),
+    });
+
+    let round = worker_with(&harness, planner, Arc::new(Notify::new()))
+        .round()
+        .await;
+    let state = read(&harness, &submitted).await?.state;
+    let lines = logged()
+        .into_iter()
+        .filter(|line| line.contains(&submitted.id))
+        .collect();
+
+    Ok((round, state, lines))
+}
+
+#[tokio::test]
+async fn a_proposal_the_store_refuses_is_logged_as_a_lost_idea_and_not_counted() -> TestResult {
+    // Arrange
+    let answer = Ok(valid_proposal());
+
+    // Act
+    let (round, state, lines) = round_after_replacement(answer).await?;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round::default(),
+        "the refused proposal is not counted"
+    );
+    assert_eq!(state, IdeaState::Planning, "the other run holds the idea");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("planner run lost its idea")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().all(|line| !line.starts_with("idea planned")),
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains("Pangolin")));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_the_store_refuses_is_logged_as_a_lost_idea_and_not_counted() -> TestResult {
+    // Arrange
+    let answer = Err(final_failure("Pangolin reason"));
+
+    // Act
+    let (round, state, lines) = round_after_replacement(answer).await?;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round::default(),
+        "the refused failure is not counted"
+    );
+    assert_eq!(state, IdeaState::Planning, "the other run holds the idea");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("planner run lost its idea")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().all(|line| !line.starts_with("idea planned")),
+        "{lines:?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains("Pangolin")));
+
+    Ok(())
 }
 
 #[tokio::test]
