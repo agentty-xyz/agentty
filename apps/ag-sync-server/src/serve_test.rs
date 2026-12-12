@@ -16,7 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, oneshot};
 
 use crate::serve::{
-    EmbeddingChoice, StoreChoice, load_then_embed, open, serve, start_embedding, stop_task,
+    EmbeddingChoice, StoreChoice, load_then_embed, open, serve, start_embedding, stop_task, sweep,
 };
 
 /// The model the fake provider serves.
@@ -262,4 +262,20 @@ async fn a_request_held_open_cannot_keep_a_stopped_service_running() {
 async fn stopping_no_task_does_nothing() {
     // Act
     stop_task(None).await;
+}
+
+#[tokio::test]
+async fn the_embedder_is_woken_on_a_schedule_for_tasks_other_processes_filed() {
+    // Arrange
+    let wake = Arc::new(Notify::new());
+    let sweeper = tokio::spawn(sweep(Arc::clone(&wake), Duration::from_millis(10)));
+
+    // Act
+    let woken = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
+    let again = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
+    stop_task(Some(sweeper)).await;
+
+    // Assert
+    assert!(woken.is_ok());
+    assert!(again.is_ok());
 }

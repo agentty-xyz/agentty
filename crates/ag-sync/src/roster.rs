@@ -63,7 +63,7 @@ impl Roster {
     /// `Invalid` for a member of a project, or an internal failure of the
     /// store.
     pub async fn remove(&self, login: &str) -> Result<(), SyncError> {
-        let member = self.roster_member(login).await?;
+        let member = self.member(login).await?;
 
         self.store.remove_roster_member(member.id).await
     }
@@ -77,7 +77,7 @@ impl Roster {
     /// `Invalid` naming `name` when it is empty or too long, or an internal
     /// failure of the store or the random source.
     pub async fn create_token(&self, login: &str, name: &str) -> Result<CreatedToken, SyncError> {
-        let member = self.roster_member(login).await?;
+        let member = self.member(login).await?;
         let id = secret::token_id(self.entropy.as_ref())?;
         let token = Token::new(member.account(), id, name, self.clock.now_ms())?;
         let secret = secret::token(self.entropy.as_ref())?;
@@ -102,7 +102,7 @@ impl Roster {
     /// Returns [`SyncError`]: `MemberNotFound` for a login the roster lacks,
     /// or an internal failure of the store.
     pub async fn tokens(&self, login: &str) -> Result<TokenList, SyncError> {
-        let member = self.roster_member(login).await?;
+        let member = self.member(login).await?;
         let tokens = self.store.list_tokens(member.id).await?;
 
         Ok(TokenList {
@@ -119,7 +119,7 @@ impl Roster {
     /// `Invalid` naming `token_id` when the member holds no such token, or an
     /// internal failure of the store.
     pub async fn revoke_token(&self, login: &str, token_id: &str) -> Result<(), SyncError> {
-        let member = self.roster_member(login).await?;
+        let member = self.member(login).await?;
         let held = self.store.list_tokens(member.id).await?;
         if !held.iter().any(|token| token.id == token_id) {
             return Err(Refusal::invalid("token_id names no token of the member").into());
@@ -129,7 +129,12 @@ impl Roster {
     }
 
     /// Returns the member `login` names, whatever its letter case.
-    async fn roster_member(&self, login: &str) -> Result<RosterMember, SyncError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: `MemberNotFound` for a login the roster lacks,
+    /// or an internal failure of the store.
+    pub async fn member(&self, login: &str) -> Result<RosterMember, SyncError> {
         self.store
             .roster()
             .await?

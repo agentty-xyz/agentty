@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use ag_sync::domain::refusal::Refusal;
 use ag_sync::domain::roster::FIRST_ID as FIRST;
 use sqlx::Connection;
 use tempfile::TempDir;
 
-use crate::admin::{Action, run};
+use crate::admin::{Action, refusal_text, run};
 use crate::config::{MemberCommand, TokenCommand};
 use crate::serve::StoreChoice;
 
@@ -304,4 +305,35 @@ async fn a_store_that_fails_midway_fails_the_command_with_its_own_reason() {
 
     // Assert
     assert!(outcome.is_err_and(|error| !error.starts_with("no member")));
+}
+
+#[test]
+fn a_refusal_no_command_causes_is_worded_without_its_internals() {
+    // Arrange
+    let task: ag_sync_types::model::TaskSummary = serde_json::from_value(serde_json::json!({
+        "holder": null,
+        "milestone": 1,
+        "number": 7,
+        "state": "unclaimed",
+        "title": "Add search",
+        "updated_at_ms": 0
+    }))
+    .expect("a task summary");
+    let refusals = [
+        Refusal::NotOwner,
+        Refusal::PossibleDuplicates {
+            blocking: vec![task],
+            named: Vec::new(),
+        },
+    ];
+
+    // Act
+    let texts = refusals.map(|refusal| refusal_text(&refusal));
+
+    // Assert
+    assert_eq!(texts[0], "the service refused the request");
+    assert_eq!(
+        texts[1],
+        "open tasks may describe the same work: #7 Add search"
+    );
 }
