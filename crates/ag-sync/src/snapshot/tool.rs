@@ -39,6 +39,8 @@ pub const SEARCH_TEXT: &str = "search_text";
 
 /// The deepest listing a call may ask for.
 const MAX_LIST_DEPTH: u64 = 8;
+/// Entries of one directory a walk holds at most.
+const MAX_DIRECTORY_ENTRIES: usize = 20_000;
 /// Entries a listing walks at most.
 const MAX_LISTED_ENTRIES: usize = 5_000;
 /// Lines one read returns at most.
@@ -249,7 +251,8 @@ struct Entry {
 /// and by name, down `depth` levels, whose path below the snapshot's root
 /// starts with `prefix`. Symbolic links, special files, `.git`, and names that
 /// are not UTF-8 are not visited. A subdirectory that cannot be read is
-/// skipped.
+/// skipped. A directory of more than [`MAX_DIRECTORY_ENTRIES`] entries is
+/// walked over an arbitrary part of them, and `wide` is set.
 ///
 /// Returns `None` when `directory` cannot be read, `Some(false)` when `visit`
 /// stopped the walk by returning `false`, and `Some(true)` otherwise.
@@ -258,10 +261,12 @@ fn walk(
     prefix: &str,
     depth: u64,
     visit: &mut dyn FnMut(&Entry) -> bool,
+    wide: &mut bool,
 ) -> Option<bool> {
     let mut entries: Vec<Entry> = fs::read_dir(directory)
         .ok()?
         .flatten()
+        .take(MAX_DIRECTORY_ENTRIES + 1)
         .filter_map(|found| {
             let name = found.file_name().into_string().ok()?;
             let kind = found.file_type().ok()?;
@@ -281,6 +286,10 @@ fn walk(
             })
         })
         .collect();
+    if entries.len() > MAX_DIRECTORY_ENTRIES {
+        entries.truncate(MAX_DIRECTORY_ENTRIES);
+        *wide = true;
+    }
     entries.sort_by(|left, right| left.relative.cmp(&right.relative));
 
     for entry in &entries {
@@ -289,7 +298,7 @@ fn walk(
         }
         if entry.is_directory
             && depth > 1
-            && walk(&entry.path, &entry.relative, depth - 1, visit) == Some(false)
+            && walk(&entry.path, &entry.relative, depth - 1, visit, wide) == Some(false)
         {
             return Some(false);
         }
@@ -314,20 +323,27 @@ fn list_files(root: &Path, commit: &str, which: &ListArguments) -> Result<String
 
     let mut rows = Vec::new();
     let mut cut_short = false;
-    let walked = walk(&resolved.path, &resolved.relative, depth, &mut |entry| {
-        if rows.len() == MAX_LISTED_ENTRIES {
-            cut_short = true;
+    let mut wide = false;
+    let walked = walk(
+        &resolved.path,
+        &resolved.relative,
+        depth,
+        &mut |entry| {
+            if rows.len() == MAX_LISTED_ENTRIES {
+                cut_short = true;
 
-            return false;
-        }
-        rows.push(if entry.is_directory {
-            json!({ "path": entry.relative, "kind": "directory" })
-        } else {
-            json!({ "path": entry.relative, "kind": "file", "bytes": entry.bytes })
-        });
+                return false;
+            }
+            rows.push(if entry.is_directory {
+                json!({ "path": entry.relative, "kind": "directory" })
+            } else {
+                json!({ "path": entry.relative, "kind": "file", "bytes": entry.bytes })
+            });
 
-        true
-    });
+            true
+        },
+        &mut wide,
+    );
     listed(walked)?;
 
     Ok(answer_with(NOTICE, rows.len(), |count| {
@@ -335,7 +351,7 @@ fn list_files(root: &Path, commit: &str, which: &ListArguments) -> Result<String
             "commit": commit,
             "path": resolved.relative,
             "entries": &rows[..count],
-            "listing_cut_short": cut_short,
+            "listing_cut_short": cut_short || wide,
         })
     }))
 }
@@ -381,9 +397,7 @@ fn readable(text: Contents) -> Result<String, ReadFailure> {
     match text {
         Contents::Utf8(text) => Ok(text),
         Contents::Binary => Err(ReadFailure::rejected("the file is binary, not text")),
-        Contents::TooLarge => Err(ReadFailure::rejected(
-            "the file is too large to read; search_text finds lines in it",
-        )),
+        Contents::TooLarge => Err(ReadFailure::rejected("the file is too large to read")),
         Contents::Unreadable => Err(unreadable()),
     }
 }
@@ -434,6 +448,7 @@ fn read_file(root: &Path, commit: &str, which: &ReadArguments) -> Result<String,
 /// stopped if it did.
 struct Scan<'pattern> {
     bytes_read: u64,
+    base_levels: usize,
     cut_short: bool,
     entries_seen: usize,
     files_read: usize,
@@ -445,8 +460,9 @@ struct Scan<'pattern> {
 }
 
 impl<'pattern> Scan<'pattern> {
-    fn new(pattern: &'pattern Regex, limit: usize) -> Self {
+    fn new(pattern: &'pattern Regex, limit: usize, base_levels: usize) -> Self {
         Self {
+            base_levels,
             bytes_read: 0,
             cut_short: false,
             entries_seen: 0,
@@ -468,6 +484,11 @@ impl<'pattern> Scan<'pattern> {
             return false;
         }
         if entry.is_directory {
+            // The walk does not descend below its depth, so a directory that
+            // deep leaves files unsearched.
+            let levels = entry.relative.split('/').count() - self.base_levels;
+            self.cut_short |= levels >= usize::try_from(MAX_SEARCH_DEPTH).unwrap_or(usize::MAX);
+
             return true;
         }
         if self.files_read == MAX_SEARCH_FILES || self.bytes_read >= MAX_SEARCH_BYTES {
@@ -527,15 +548,23 @@ fn search_text(root: &Path, commit: &str, which: &SearchArguments) -> Result<Str
         .unwrap_or(usize::MAX);
     let resolved = resolve(root, which.path.as_deref().unwrap_or_default())?;
 
-    let mut scan = Scan::new(&pattern, limit);
+    let base_levels = resolved
+        .relative
+        .split('/')
+        .filter(|name| !name.is_empty())
+        .count();
+    let mut scan = Scan::new(&pattern, limit, base_levels);
     if resolved.metadata.is_dir() {
+        let mut wide = false;
         let walked = walk(
             &resolved.path,
             &resolved.relative,
             MAX_SEARCH_DEPTH,
             &mut |entry| scan.visit(entry),
+            &mut wide,
         );
         listed(walked)?;
+        scan.cut_short |= wide;
     } else if resolved.metadata.is_file() {
         scan.visit(&Entry {
             bytes: resolved.metadata.len(),

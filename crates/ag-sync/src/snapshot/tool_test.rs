@@ -9,8 +9,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{
-    Contents, Kind, LIST_FILES, MAX_LISTED_ENTRIES, MAX_SEARCH_ENTRIES, MAX_SEARCH_FILES,
-    READ_FILE, Reader, SEARCH_TEXT, definition, listed, read_text, readable, walk,
+    Contents, Kind, LIST_FILES, MAX_DIRECTORY_ENTRIES, MAX_LISTED_ENTRIES, MAX_SEARCH_DEPTH,
+    MAX_SEARCH_ENTRIES, MAX_SEARCH_FILES, READ_FILE, Reader, SEARCH_TEXT, definition, listed,
+    read_text, readable, walk,
 };
 use crate::planner::tool::MAX_ANSWER_BYTES;
 use crate::snapshot::Snapshot;
@@ -319,10 +320,7 @@ async fn a_binary_or_oversized_file_is_refused() -> TestResult {
         ("assets/logo.bin", "the file is binary, not text"),
         ("latin.txt", "the file is binary, not text"),
         ("nul.txt", "the file is binary, not text"),
-        (
-            "huge.txt",
-            "the file is too large to read; search_text finds lines in it",
-        ),
+        ("huge.txt", "the file is too large to read"),
     ] {
         // Act
         let failure = call(&reader, Kind::ReadFile, json!({ "path": path })).await;
@@ -709,7 +707,7 @@ fn a_walk_of_a_missing_directory_reads_nothing() {
     let missing = Path::new("/nonexistent/snapshot-root");
 
     // Act
-    let walked = walk(missing, "", 1, &mut |_| true);
+    let walked = walk(missing, "", 1, &mut |_| true, &mut false);
 
     // Assert
     assert_eq!(walked, None);
@@ -804,6 +802,65 @@ async fn a_search_stops_at_its_entry_budget() -> TestResult {
 
     // Assert
     assert_eq!(answer["data"]["search_cut_short"], true);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_directory_of_too_many_entries_is_walked_in_part_and_says_so() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    fs::create_dir(fixture.path("wide"))?;
+    for number in 0..=MAX_DIRECTORY_ENTRIES {
+        File::create(fixture.path(&format!("wide/{number:05}")))?;
+    }
+    let reader = fixture.reader();
+
+    // Act
+    let listing = call(&reader, Kind::ListFiles, json!({ "path": "wide" })).await?;
+    let search = call(
+        &reader,
+        Kind::SearchText,
+        json!({ "pattern": "needle", "path": "wide" }),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(listing["data"]["listing_cut_short"], true);
+    assert_eq!(search["data"]["search_cut_short"], true);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_search_says_when_directories_lie_below_the_depth_it_walks() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new()?;
+    let levels = usize::try_from(MAX_SEARCH_DEPTH)?;
+    let shallow = "d/".repeat(levels - 1);
+    let deep = "d/".repeat(levels);
+    fixture.write(&format!("{shallow}file.txt"), "needle\n")?;
+    fixture.write(&format!("below/{deep}file.txt"), "needle\n")?;
+    let reader = fixture.reader();
+
+    // Act
+    let reaches = call(
+        &reader,
+        Kind::SearchText,
+        json!({ "pattern": "needle", "path": "d" }),
+    )
+    .await?;
+    let stops = call(
+        &reader,
+        Kind::SearchText,
+        json!({ "pattern": "needle", "path": "below" }),
+    )
+    .await?;
+
+    // Assert
+    assert_eq!(found(&reaches).len(), 1);
+    assert_eq!(reaches["data"]["search_cut_short"], false);
+    assert_eq!(stops["data"]["search_cut_short"], true);
 
     Ok(())
 }
