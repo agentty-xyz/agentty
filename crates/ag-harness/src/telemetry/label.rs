@@ -45,6 +45,10 @@ pub(crate) const PROVIDER_ALIBABA_CLOUD: &str = "alibaba_cloud";
 pub(crate) const PROVIDER_ANTHROPIC: &str = "anthropic";
 #[cfg(feature = "providers-compat")]
 pub(crate) const PROVIDER_DEEPSEEK: &str = "deepseek";
+/// Provider name `gen_ai` semantic conventions give the Gemini API that
+/// Google AI Studio keys reach.
+#[cfg(feature = "providers-compat")]
+pub(crate) const PROVIDER_GEMINI: &str = "gcp.gemini";
 #[cfg(any(test, feature = "providers-compat"))]
 pub(crate) const PROVIDER_META: &str = "meta";
 /// Provider name for `MiniMax`, which `gen_ai` semantic conventions do not

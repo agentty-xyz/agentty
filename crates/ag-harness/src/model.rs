@@ -74,8 +74,8 @@ use crate::provider::{AnthropicConfig, MiniMaxConfig};
 use crate::provider::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
 use crate::provider::{
-    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, TencentConfig,
-    ZaiConfig,
+    DeepSeekConfig, GeminiConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig,
+    TencentConfig, ZaiConfig,
 };
 #[cfg(any(
     feature = "providers-anthropic",
@@ -106,8 +106,8 @@ pub trait Model: Send + Sync {
     /// [`crate::Harness::builder`] derives the request budget and estimator
     /// from this profile unless the host sets an explicit budget.
     /// [`ModelClient`] declares the cataloged profile of Claude, `OpenAI`,
-    /// `ChatGPT`, `DeepSeek`, Kimi, `MiniMax`, Muse, Tencent Hy4 flash, Z.ai
-    /// GLM, and Qwen flash models;
+    /// `ChatGPT`, `DeepSeek`, Gemini 4, Kimi, `MiniMax`, Muse, Tencent Hy4
+    /// flash, Z.ai GLM, and Qwen flash models;
     /// OpenAI-compatible and
     /// uncataloged
     /// models declare none, so hosts set their budget explicitly.
@@ -327,6 +327,22 @@ impl ModelClient {
         let model = config.model.clone();
 
         Self::routed(ProviderSpec::deepseek(config), &model, profile)
+    }
+
+    /// Creates a client backed by the Gemini API's OpenAI-compatible Chat
+    /// Completions endpoint for Gemini models.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelMetadataError`] when the configured model identifier is
+    /// empty or contains only whitespace, or when the HTTP client cannot be
+    /// built, such as without any CA certificates on the system.
+    #[cfg(feature = "providers-compat")]
+    pub fn gemini(config: GeminiConfig) -> Result<Self, ModelMetadataError> {
+        let profile = provider::gemini_profile(&config.model);
+        let model = config.model.clone();
+
+        Self::routed(ProviderSpec::gemini(config), &model, profile)
     }
 
     /// Creates a client backed by Moonshot AI's Kimi API.

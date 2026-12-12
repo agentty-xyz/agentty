@@ -19,8 +19,8 @@ use super::{AnthropicConfig, MiniMaxConfig};
 use super::{ChatGptConfig, OpenAiConfig};
 #[cfg(feature = "providers-compat")]
 use super::{
-    DeepSeekConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig, TencentConfig,
-    ZaiConfig,
+    DeepSeekConfig, GeminiConfig, KimiConfig, MuseConfig, OpenAiCompatibleConfig, QwenConfig,
+    TencentConfig, ZaiConfig,
 };
 use crate::model::{ModelMetadataError, ReasoningEffort, ReasoningFamily};
 pub use crate::request_option::StructuredOutputMode;
@@ -561,6 +561,16 @@ impl ProviderSpec {
         Self::preset(
             telemetry::PROVIDER_DEEPSEEK,
             ag_router::preset::deepseek(config.base_url, config.api_key, &config.model),
+        )
+    }
+
+    /// Google Gemini through the Gemini API's OpenAI-compatible endpoint, as
+    /// [`crate::model::ModelClient::gemini`] sends it.
+    #[cfg(feature = "providers-compat")]
+    pub fn gemini(config: GeminiConfig) -> Self {
+        Self::preset(
+            telemetry::PROVIDER_GEMINI,
+            ag_router::preset::gemini(config.base_url, config.api_key, &config.model),
         )
     }
 

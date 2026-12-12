@@ -38,8 +38,8 @@ flowchart LR
   as bounded plain text on models that support text output.
 - **Durable sessions** — SQLite by default, or a memory store for one process.
 - **Provider-neutral models** — built-in Muse, Kimi, Qwen, DeepSeek, Z.ai GLM, MiniMax,
-  Tencent Hy, OpenAI, ChatGPT-plan, Claude, and generic OpenAI-compatible clients use
-  `ag-router` behind the object-safe `Model` trait.
+  Tencent Hy, Gemini, OpenAI, ChatGPT-plan, Claude, and generic OpenAI-compatible
+  clients use `ag-router` behind the object-safe `Model` trait.
 - **Typed lifecycle events** — content-free turn, model, and tool observations.
 
 ## Crates

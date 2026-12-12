@@ -1,8 +1,9 @@
 //! [`ProviderSpec`] presets of the built-in providers.
 //!
 //! Each preset routes under a fixed identifier: `anthropic`, `chatgpt`,
-//! `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`,
-//! `qwen`, `tencent`, and `zai`. Every preset except [`openai_compatible`]
+//! `deepseek`, `gemini`, `kimi`, `minimax`, `muse`, `openai`,
+//! `openai-compatible`, `qwen`, `tencent`, and `zai`. Every preset except
+//! [`openai_compatible`]
 //! is tailored to the model it is built for and
 //! serves only that model ([`ProviderSpec::for_model`]), so a router serving
 //! several models of one provider holds one preset per model. A preset is
@@ -11,17 +12,17 @@
 //!
 //! [`ProviderSpec::new`] sends the standard Chat Completions request, so each
 //! Chat Completions preset opts in to the quirks its provider needs: the
-//! legacy `max_tokens` field for `DeepSeek`, Kimi (except Kimi K3.1 Pro,
-//! which takes `max_completion_tokens`), Qwen, Z.ai, and OpenAI-compatible
-//! servers, and turn instructions joined to the preceding user message for
-//! every one of them.
+//! legacy `max_tokens` field for `DeepSeek`, Gemini, Kimi (except Kimi K3.1
+//! Pro, which takes `max_completion_tokens`), Qwen, Z.ai, and
+//! OpenAI-compatible servers, and turn instructions joined to the preceding
+//! user message for every one of them.
 //!
 //! A preset given a model it does not know serves it under the provider's
 //! shared policy alone, without the model-specific options: [`kimi`],
 //! [`qwen`], [`tencent`], and [`zai`] then send no reasoning control and
 //! accept no image input or reasoning-text replay, [`deepseek`] and [`muse`]
-//! accept no image input, [`minimax`] sends no reasoning control and accepts
-//! no image input, and
+//! accept no image input, [`gemini`] and [`minimax`] send no reasoning
+//! control and accept no image input, and
 //! [`anthropic`] sends no reasoning control. Presets
 //! taking both a base URL and a key take them in that order; a key passed
 //! as the base URL fails validation without the key appearing in the error.
@@ -72,6 +73,17 @@ const ANTHROPIC_ACCOUNT_BINDING_PREFIXES: [&str; 4] = [
     "claude-opus-5-5",
     "claude-sonnet-5-5",
 ];
+
+/// The Gemini API's `400` message for input over the window, as in "The
+/// input token count (1048577) exceeds the maximum number of tokens allowed
+/// (1048576)". Google documents no overflow message; this one is reported
+/// by its developer forum.
+const GEMINI_CONTEXT_OVERFLOW: &str = "exceeds the maximum number of tokens allowed";
+
+/// The Gemini models the [`gemini`] preset knows, each with the effort its
+/// `xhigh` and `max` go out as: Gemini 4 Neon thinks up to `xhigh`, and
+/// Gemini 4 Carbon up to `high`.
+const GEMINI_MODELS: [(&str, &str); 2] = [("gemini-4-carbon", "high"), ("gemini-4-neon", "xhigh")];
 
 /// Kimi's `400` message for input over the window, as in "Your request
 /// exceeded model token limit: 262144 (requested: 422274)".
@@ -211,6 +223,59 @@ pub fn deepseek(
                 .with(ReasoningEffort::XHigh, "high"),
         ))
         .with_structured_output(StructuredOutputMode::JsonObject)
+}
+
+/// Google Gemini through the Gemini API's OpenAI-compatible Chat
+/// Completions endpoint, authenticated by a Google AI Studio key as a bearer
+/// token: the schema in a leading prompt message with the `json_schema`
+/// response format on requests without tools, and, for Gemini 4 Neon and
+/// Gemini 4 Carbon, the efforts as `reasoning_effort` and image input.
+///
+/// The endpoint maps `low`, `medium`, and `high` to the same
+/// `thinking_level`, and `xhigh` only for the models that think that deep,
+/// so `xhigh` and `max` go out as the model's deepest level: `xhigh` for
+/// Gemini 4 Neon and `high` for Gemini 4 Carbon. Gemini 4 models cannot stop
+/// thinking, and the endpoint returns no reasoning text unless asked for
+/// thought summaries, so none is requested or replayed. What a Gemini 4
+/// model needs back instead is the thought signature on its tool calls,
+/// which the Chat Completions backend keeps and replays to this
+/// specification, model, and server alone.
+///
+/// The `json_schema` response format goes out only on requests without
+/// tools, as for Tencent, because the compatibility endpoint documents
+/// structured output but not structured output combined with tools. The
+/// output bound goes out as `max_tokens`, which the compatibility guide
+/// does not name; that the endpoint honors it, and counts thinking and
+/// answer together, stays unconfirmed until a live run. Gemini caches
+/// prefixes implicitly and documents no `prompt_cache_key`, so the key is
+/// not sent.
+pub fn gemini(
+    base_url: impl Into<String>,
+    api_key: impl Into<String>,
+    model: &str,
+) -> ProviderSpec {
+    let deepest = GEMINI_MODELS
+        .iter()
+        .find(|(known, _)| *known == model)
+        .map(|(_, deepest)| *deepest);
+    let reasoning = deepest.map_or(ReasoningMapping::None, |deepest| {
+        ReasoningMapping::Effort(
+            EffortNames::default()
+                .with(ReasoningEffort::XHigh, deepest)
+                .with(ReasoningEffort::Max, deepest),
+        )
+    });
+
+    ProviderSpec::new("gemini", WireProtocol::ChatCompletions, base_url)
+        .for_model(model)
+        .with_auth(Auth::Bearer(api_key.into()))
+        .with_display_name("Google AI Studio")
+        .with_image_input(deepest.is_some())
+        .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
+        .with_max_tokens_field(Some(MaxTokensField::MaxTokens))
+        .with_overflow_marker(GEMINI_CONTEXT_OVERFLOW)
+        .with_reasoning(reasoning)
+        .with_structured_output(StructuredOutputMode::SchemaPrompt)
 }
 
 /// Moonshot AI Kimi through its Chat Completions API: `prompt_cache_key`,

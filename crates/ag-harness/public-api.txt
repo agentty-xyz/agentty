@@ -1758,6 +1758,7 @@ pub fn ag_harness::model::ModelClient::chatgpt(ag_harness::provider::ChatGptConf
 pub async fn ag_harness::model::ModelClient::complete(&self, ag_harness::model::ModelRequest) -> core::result::Result<ag_harness::model::ModelCompletion, ag_harness::model::ModelError>
 pub fn ag_harness::model::ModelClient::deepseek(ag_harness::provider::DeepSeekConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::from_spec(ag_harness::provider::ProviderSpec) -> core::result::Result<Self, ag_harness::provider::ProviderSpecError>
+pub fn ag_harness::model::ModelClient::gemini(ag_harness::provider::GeminiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::kimi(ag_harness::provider::KimiConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
 pub fn ag_harness::model::ModelClient::metadata(&self) -> &ag_harness::model::ModelMetadata
 pub fn ag_harness::model::ModelClient::minimax(ag_harness::provider::MiniMaxConfig) -> core::result::Result<Self, ag_harness::model::ModelMetadataError>
@@ -2073,6 +2074,7 @@ pub fn ag_harness::provider::ModelConfigurationError::fmt(&self, &mut core::fmt:
 pub ag_harness::provider::ModelProvider::Anthropic
 pub ag_harness::provider::ModelProvider::ChatGpt
 pub ag_harness::provider::ModelProvider::DeepSeek
+pub ag_harness::provider::ModelProvider::Gemini
 pub ag_harness::provider::ModelProvider::Kimi
 pub ag_harness::provider::ModelProvider::MiniMax
 pub ag_harness::provider::ModelProvider::Muse
@@ -2239,6 +2241,10 @@ pub fn ag_harness::provider::EffortNames::default() -> Self
 impl core::fmt::Debug for ag_harness::provider::EffortNames
 pub fn ag_harness::provider::EffortNames::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_harness::provider::EffortNames
+pub struct ag_harness::provider::GeminiConfig
+pub ag_harness::provider::GeminiConfig::api_key: alloc::string::String
+pub ag_harness::provider::GeminiConfig::base_url: alloc::string::String
+pub ag_harness::provider::GeminiConfig::model: alloc::string::String
 pub struct ag_harness::provider::KimiConfig
 pub ag_harness::provider::KimiConfig::api_key: alloc::string::String
 pub ag_harness::provider::KimiConfig::base_url: alloc::string::String
@@ -2287,6 +2293,7 @@ pub fn ag_harness::provider::ProviderSpec::anthropic(ag_harness::provider::Anthr
 pub fn ag_harness::provider::ProviderSpec::chatgpt(ag_harness::provider::ChatGptConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::deepseek(ag_harness::provider::DeepSeekConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::for_model(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_harness::provider::ProviderSpec::gemini(ag_harness::provider::GeminiConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::kimi(ag_harness::provider::KimiConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::minimax(ag_harness::provider::MiniMaxConfig) -> Self
 pub fn ag_harness::provider::ProviderSpec::model(&self) -> core::option::Option<&str>
@@ -2395,6 +2402,8 @@ pub const ag_harness::provider::DEFAULT_ANTHROPIC_BASE_URL: &str
 pub const ag_harness::provider::DEFAULT_CONTEXT_WINDOW_TOKENS: u64
 pub const ag_harness::provider::DEFAULT_MAX_OUTPUT_TOKENS: u64
 pub const ag_harness::provider::EXCHANGE_DIRECTORY_ENV: &str
+pub const ag_harness::provider::GEMINI_4_CARBON: &str
+pub const ag_harness::provider::GEMINI_4_NEON: &str
 pub const ag_harness::provider::GLM_5_3: &str
 pub const ag_harness::provider::GLM_5_3_FLASH: &str
 pub const ag_harness::provider::GPT_5_3_CODEX: &str

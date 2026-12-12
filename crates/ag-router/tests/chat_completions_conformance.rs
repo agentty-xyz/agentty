@@ -72,6 +72,7 @@ fn golden_preset(model: &str, base_url: String) -> Result<ProviderSpec, Box<dyn 
 
     Ok(match prefix {
         "deepseek" => preset::deepseek(base_url, "test-key", name),
+        "gemini" => preset::gemini(base_url, "test-key", name),
         "kimi" => preset::kimi(base_url, "test-key", name),
         "muse" => preset::muse(base_url, "test-key", name),
         "qwen" => preset::qwen(base_url, "test-key", name),
@@ -111,7 +112,16 @@ async fn presets_send_byte_identical_requests() -> Result<(), Box<dyn Error>> {
 }
 
 /// Returns the golden request of every Chat Completions preset case.
-fn golden_cases() -> [GoldenCase; 16] {
+fn golden_cases() -> Vec<GoldenCase> {
+    [
+        golden_cases_deepseek_to_muse().as_slice(),
+        golden_cases_qwen_to_zai().as_slice(),
+    ]
+    .concat()
+}
+
+/// Returns the golden cases of the `DeepSeek` through Muse presets.
+fn golden_cases_deepseek_to_muse() -> [GoldenCase; 10] {
     [
         (
             "deepseek/deepseek-flash",
@@ -124,6 +134,18 @@ fn golden_cases() -> [GoldenCase; 16] {
             false,
             conformance::options(Some(Max), true, None),
             "deepseek-v4-pro",
+        ),
+        (
+            "gemini/gemini-4-neon",
+            true,
+            conformance::options(Some(Max), true, Some(512)),
+            "gemini-4-neon-tools",
+        ),
+        (
+            "gemini/gemini-4-carbon",
+            false,
+            conformance::options(Some(Max), true, None),
+            "gemini-4-carbon",
         ),
         (
             "kimi/kimi-k2.6",
@@ -161,6 +183,13 @@ fn golden_cases() -> [GoldenCase; 16] {
             conformance::options(Some(Max), true, Some(512)),
             "muse-spark-1.3",
         ),
+    ]
+}
+
+/// Returns the golden cases of the Qwen, OpenAI-compatible, Tencent, and
+/// Z.ai presets.
+fn golden_cases_qwen_to_zai() -> [GoldenCase; 8] {
+    [
         (
             "qwen/qwen3.8-max",
             true,

@@ -7,8 +7,9 @@ use std::str::FromStr;
 
 use ag_harness::catalog::{Capabilities, ModelId, ModelSpec};
 use ag_harness::provider::{
-    AnthropicConfig, DeepSeekConfig, KimiConfig, MiniMaxConfig, ModelProvider, MuseConfig,
-    OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig, ZaiConfig,
+    AnthropicConfig, DeepSeekConfig, GeminiConfig, KimiConfig, MiniMaxConfig, ModelProvider,
+    MuseConfig, OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig,
+    ZaiConfig,
 };
 
 use crate::BoxError;
@@ -73,6 +74,7 @@ impl ModelChoice {
         Ok(match self.provider {
             ModelProvider::Anthropic => ProviderSpec::anthropic(config!(AnthropicConfig)),
             ModelProvider::DeepSeek => ProviderSpec::deepseek(config!(DeepSeekConfig)),
+            ModelProvider::Gemini => ProviderSpec::gemini(config!(GeminiConfig)),
             ModelProvider::Kimi => ProviderSpec::kimi(config!(KimiConfig)),
             ModelProvider::MiniMax => ProviderSpec::minimax(config!(MiniMaxConfig)),
             ModelProvider::Muse => ProviderSpec::muse(config!(MuseConfig)),
@@ -135,7 +137,7 @@ impl Display for InvalidModelChoice {
         formatter.write_str(match self {
             Self::Malformed => "expected provider/model, such as `openai/example-model`",
             Self::UnknownProvider => {
-                "the provider must be anthropic, deepseek, kimi, minimax, muse, openai, \
+                "the provider must be anthropic, deepseek, gemini, kimi, minimax, muse, openai, \
                  openai-compatible, qwen, tencent, or zai"
             }
         })

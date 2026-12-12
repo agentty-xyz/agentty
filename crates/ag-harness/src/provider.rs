@@ -23,7 +23,9 @@
 //! serves the same API billed to the user's `ChatGPT` plan, authenticated by
 //! a refreshing sign-in stored in a credential file the host chooses with
 //! [`ModelConfiguration::auth_file`] and [`ChatGptSignIn::new`], or else
-//! names in `CHATGPT_AUTH_FILE`.
+//! names in `CHATGPT_AUTH_FILE`. [`ModelProvider::Gemini`] serves Gemini
+//! models through the Gemini API's OpenAI-compatible Chat Completions
+//! endpoint with a Google AI Studio key in `GEMINI_API_KEY`.
 //! [`ModelProvider::OpenAiCompatible`] serves any model of a local or
 //! self-hosted OpenAI-compatible server, by default Ollama's
 //! `http://127.0.0.1:11434/v1`, with an optional API key and a context
@@ -82,6 +84,12 @@ mod chatgpt_sign_in;
     feature = "providers-openai"
 ))]
 mod deepseek;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+mod gemini;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -202,6 +210,16 @@ pub(crate) use deepseek::profile as deepseek_profile;
     feature = "providers-openai"
 ))]
 pub use deepseek::{DEEPSEEK_FLASH, DEEPSEEK_V4_PRO};
+#[cfg(feature = "providers-compat")]
+pub use gemini::GeminiConfig;
+#[cfg(feature = "providers-compat")]
+pub(crate) use gemini::profile as gemini_profile;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use gemini::{GEMINI_4_CARBON, GEMINI_4_NEON};
 #[cfg(feature = "providers-compat")]
 pub use kimi::KimiConfig;
 #[cfg(feature = "providers-compat")]

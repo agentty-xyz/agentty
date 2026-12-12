@@ -7,7 +7,8 @@ here when you need the details. The API docs on each type carry the exact signat
 ## Overview
 
 One Rust API for structured chat requests to Muse, `DeepSeek`, Kimi, Qwen, Z.ai GLM,
-Tencent Hy (through TokenHub), `OpenAI` (`openai`, through the Responses API, or
+Tencent Hy (through TokenHub), Google Gemini (`gemini`, through the Gemini API's
+OpenAI-compatible endpoint), `OpenAI` (`openai`, through the Responses API, or
 `chatgpt`, billed to a ChatGPT plan), Anthropic Claude (`anthropic`, through the
 Messages API), MiniMax (`minimax`, through its Anthropic-compatible Messages API), and
 any OpenAI-compatible Chat Completions server (`openai-compatible`), such as Ollama,
@@ -37,17 +38,18 @@ fallback, `StructuredOutputMode::ForcedTool`, offers a request with tools an unf
 validated locally with `OutputSchema::parse_and_validate`, which first drops leading
 `<think>` reasoning and accepts a plain-text reply as `answer` under a schema requiring
 only that property. The built-in providers are `preset`s routed as `anthropic`,
-`chatgpt`, `deepseek`, `kimi`, `minimax`, `muse`, `openai`, `openai-compatible`, `qwen`,
-`tencent`, and `zai`; every preset except `openai_compatible` is tailored to one model
-and serves only that model (`ProviderSpec::for_model`). A router routes `provider/model`
-to the specification for that model, else to the provider's model-independent one, so it
-can hold one preset per model; a model no specification serves fails with
-`ModelError::NoProviderSpec`. Of duplicate specifications the router keeps the first in
-every build; `Router::with_override` replaces one. `ProviderSpec::validate` rejects a
-specification no request can be sent with, and every request runs it before any network
-access, failing with `ModelError::InvalidProviderConfig` naming the field. Header and
-query values, and credentials or a query in the base URL, are never printed by debug
-output or errors, and requests follow no redirect, so keys never reach another host.
+`chatgpt`, `deepseek`, `gemini`, `kimi`, `minimax`, `muse`, `openai`,
+`openai-compatible`, `qwen`, `tencent`, and `zai`; every preset except
+`openai_compatible` is tailored to one model and serves only that model
+(`ProviderSpec::for_model`). A router routes `provider/model` to the specification for
+that model, else to the provider's model-independent one, so it can hold one preset per
+model; a model no specification serves fails with `ModelError::NoProviderSpec`. Of
+duplicate specifications the router keeps the first in every build;
+`Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
+no request can be sent with, and every request runs it before any network access,
+failing with `ModelError::InvalidProviderConfig` naming the field. Header and query
+values, and credentials or a query in the base URL, are never printed by debug output or
+errors, and requests follow no redirect, so keys never reach another host.
 `Router::new`, `LocalServer::new`, and the `OpenAiEmbeddings` constructors build the
 HTTP client up front and fail instead of panicking when it cannot be built, such as when
 the system provides no CA certificates: `Router::new` and `LocalServer::new` with
@@ -57,9 +59,9 @@ the system provides no CA certificates: `Router::new` and `LocalServer::new` wit
 
 The public response contract is always JSON Schema. Muse receives native `json_schema`
 wire requests; `DeepSeek`, Kimi, Qwen, and Z.ai use their supported `json_object` mode
-plus a schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`) and Tencent, which
-state the schema the same way and send the `json_schema` response format on requests
-without tools; all of them undergo the same local validation. Tool calls are
+plus a schema instruction, except Kimi K3.1 Pro (`kimi-k3.1-pro`), Tencent, and Gemini,
+which state the schema the same way and send the `json_schema` response format on
+requests without tools; all of them undergo the same local validation. Tool calls are
 intermediate responses and are never executed by this crate. A response stopped at its
 output-token limit, or an Anthropic paused turn, returns as `Completion::Truncated` with
 the text and calls it got to; it is never validated, and the call the stop cut short
@@ -100,14 +102,14 @@ whether OpenRouter's Gemini models accept that is not yet checked against a live
 endpoint. Debug output of `ReasoningDetails` shows its entry count and entry `type`s and
 redacts their content. An optional `GenerationOptions::prompt_cache_key` is sent as
 `prompt_cache_key` to Muse, Kimi, and Tencent, which reuse a cached prefix for requests
-sharing a key; `DeepSeek`, Qwen, and Z.ai requests leave it off. A request that asks for
-another schema than the conversation it continues sets
+sharing a key; `DeepSeek`, Gemini, Qwen, and Z.ai requests leave it off. A request that
+asks for another schema than the conversation it continues sets
 `GenerationOptions::prefix_schema` to the conversation's schema: `DeepSeek`, Kimi, Qwen,
-Z.ai, and Tencent keep stating that one in their leading schema instruction, so the
-request keeps the cached prefix (`Router::keeps_prefix_across_schemas`), and the caller
-states the requested schema after the conversation; Muse receives the requested schema
-natively. Provider selection is explicit; routing does not retry a request on another
-provider.
+Z.ai, Tencent, and Gemini keep stating that one in their leading schema instruction, so
+the request keeps the cached prefix (`Router::keeps_prefix_across_schemas`), and the
+caller states the requested schema after the conversation; Muse receives the requested
+schema natively. Provider selection is explicit; routing does not retry a request on
+another provider.
 
 ## Retries
 
@@ -392,6 +394,29 @@ the Responses and Anthropic Messages APIs; the preset uses Chat Completions beca
 TokenHub documents its fields, including the `reasoning_content` replay contract, in
 full. A model the preset does not know gets no reasoning control, replay, or image
 input.
+
+## Gemini
+
+`gemini` sends Chat Completions requests to `{base_url}/chat/completions` with a Google
+AI Studio key as a bearer token; the Gemini API's OpenAI-compatible base URL is
+`https://generativelanguage.googleapis.com/v1beta/openai`, a beta endpoint. Structured
+answers state the schema in the leading system message and send the `json_schema`
+response format on requests without tools, as for Tencent. Efforts go out as
+`reasoning_effort`, which the endpoint maps to each model's `thinking_level`: Gemini 4
+Neon takes `low`, `medium`, `high`, and `xhigh`, so `max` goes out as `xhigh`; Gemini 4
+Carbon stops at `high`, so `xhigh` and `max` go out as `high`. Gemini 4 models always
+think, and the endpoint returns no reasoning text unless a request asks for thought
+summaries, which the preset does not, so nothing is replayed as `reasoning_content`.
+Each step's tool calls instead carry thought signatures under
+`extra_content.google.thought_signature`, which Gemini rejects a later request without;
+they replay as [Responses](#responses) describes. The output bound, which covers
+thinking and answer together, is sent as `max_tokens`. Gemini caches prefixes implicitly
+and documents no `prompt_cache_key`, so the key is not sent. Usage arrives in the final
+streamed chunk, with cache hits under `prompt_tokens_details.cached_tokens` and
+reasoning tokens under `completion_tokens_details.reasoning_tokens` when the endpoint
+reports them. Google documents no overflow message; the preset recognizes the "exceeds
+the maximum number of tokens allowed" message the Gemini API is reported to return. A
+model the preset does not know gets no reasoning control or image input.
 
 ## OpenAI
 

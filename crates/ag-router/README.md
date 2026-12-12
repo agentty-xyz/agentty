@@ -80,6 +80,7 @@ policy. The built-in ones are `preset`s:
 | `anthropic`         | `preset::anthropic`         | Anthropic Messages                         |
 | `chatgpt`           | `preset::chatgpt`           | OpenAI Responses, billed to a ChatGPT plan |
 | `deepseek`          | `preset::deepseek`          | Chat Completions                           |
+| `gemini`            | `preset::gemini`            | Chat Completions                           |
 | `kimi`              | `preset::kimi`              | Chat Completions                           |
 | `minimax`           | `preset::minimax`           | Anthropic Messages                         |
 | `muse`              | `preset::muse`              | Chat Completions                           |

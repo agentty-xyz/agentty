@@ -119,6 +119,10 @@ fn chat_completions_presets_opt_in_to_their_compat_quirks() {
             MaxTokensField::MaxTokens,
         ),
         (
+            preset::gemini(BASE_URL, "key", "gemini-4-neon"),
+            MaxTokensField::MaxTokens,
+        ),
+        (
             preset::kimi(BASE_URL, "key", "kimi-k3"),
             MaxTokensField::MaxTokens,
         ),
@@ -328,6 +332,50 @@ fn minimax_sends_messages_with_a_bearer_key_native_efforts_and_no_breakpoints() 
     assert!(flash.image_input);
     assert!(!unknown.image_input);
     assert_eq!(unknown.reasoning, ReasoningMapping::None);
+}
+
+#[test]
+fn gemini_sends_each_models_deepest_effort_schema_prompt_and_no_reasoning_text() {
+    // Arrange
+    let neon = preset::gemini(BASE_URL, "key", "gemini-4-neon");
+    let carbon = preset::gemini(BASE_URL, "key", "gemini-4-carbon");
+    let unknown = preset::gemini(BASE_URL, "key", "gemini-3-flash");
+    // Gemini 4 Neon thinks up to `xhigh`, Gemini 4 Carbon up to `high`.
+    let wire_names = [
+        (ReasoningEffort::Low, "low", "low"),
+        (ReasoningEffort::Medium, "medium", "medium"),
+        (ReasoningEffort::High, "high", "high"),
+        (ReasoningEffort::XHigh, "xhigh", "high"),
+        (ReasoningEffort::Max, "xhigh", "high"),
+    ];
+
+    // Act / Assert
+    for spec in [&neon, &carbon, &unknown] {
+        assert_eq!(spec.id(), "gemini");
+        assert_eq!(spec.display_name, "Google AI Studio");
+        assert_eq!(spec.protocol, WireProtocol::ChatCompletions);
+        assert!(matches!(spec.auth, Auth::Bearer(ref key) if key == "key"));
+        assert_eq!(spec.structured_output, StructuredOutputMode::SchemaPrompt);
+        assert_eq!(
+            spec.overflow_markers,
+            ["exceeds the maximum number of tokens allowed"]
+        );
+        assert!(!spec.prompt_cache_key && !spec.response_format_with_tools);
+        // The endpoint returns no reasoning text without thought summaries;
+        // thought signatures replay on the calls instead.
+        assert!(!spec.replay.reasoning_text);
+        assert_eq!(spec.thinking_retention, ThinkingRetention::ModelDefault);
+        assert!(spec.validate().is_ok());
+    }
+    for (effort, neon_name, carbon_name) in wire_names {
+        assert_eq!(effort_name(&neon, effort).as_deref(), Some(neon_name));
+        assert_eq!(effort_name(&carbon, effort).as_deref(), Some(carbon_name));
+    }
+    assert_eq!(neon.model(), Some("gemini-4-neon"));
+    assert_eq!(carbon.model(), Some("gemini-4-carbon"));
+    assert!(neon.image_input && carbon.image_input);
+    assert_eq!(unknown.reasoning, ReasoningMapping::None);
+    assert!(!unknown.image_input);
 }
 
 #[test]

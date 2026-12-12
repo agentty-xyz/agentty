@@ -470,9 +470,9 @@ pub(crate) struct Serve {
     )]
     pub(crate) embedding_max_input_tokens: Option<NonZeroU32>,
     /// The model that plans submitted ideas, as `provider/model` of a
-    /// provider that takes an API key: anthropic, deepseek, kimi, minimax,
-    /// muse, openai, openai-compatible, qwen, tencent, or zai. The planner is
-    /// off without it and without its key, and an idea then waits
+    /// provider that takes an API key: anthropic, deepseek, gemini, kimi,
+    /// minimax, muse, openai, openai-compatible, qwen, tencent, or zai. The
+    /// planner is off without it and without its key, and an idea then waits
     /// `submitted`. An idea's text and the project's tasks go to this model's
     /// provider. An empty value is refused.
     #[arg(

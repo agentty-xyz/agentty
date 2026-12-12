@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{
     CostTier, EXCHANGE_DIRECTORY_ENV, ModelConfiguration, ModelConfigurationError, ModelProvider,
-    ModelProviderParseError, anthropic, chatgpt, deepseek, kimi, minimax, muse, openai,
+    ModelProviderParseError, anthropic, chatgpt, deepseek, gemini, kimi, minimax, muse, openai,
     openai_compatible, qwen, tencent, zai,
 };
 use crate::catalog::{Capabilities, ModelId, Pricing, PricingSource};
@@ -25,8 +25,9 @@ use crate::model::{
     feature = "providers-openai"
 ))]
 use crate::provider::{
-    AnthropicConfig, ChatGptConfig, DeepSeekConfig, KimiConfig, MiniMaxConfig, MuseConfig,
-    OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig, ZaiConfig,
+    AnthropicConfig, ChatGptConfig, DeepSeekConfig, GeminiConfig, KimiConfig, MiniMaxConfig,
+    MuseConfig, OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig,
+    ZaiConfig,
 };
 use crate::request_option::StructuredOutputMode;
 use crate::schema_contract::OutputSchema;
@@ -45,14 +46,15 @@ fn cataloged_models() -> Vec<(ModelProvider, &'static str)> {
 }
 
 /// Providers whose prices tests check on their own: Claude models carry
-/// separate cache prices, and `DeepSeek`, Z.ai, `MiniMax`, and Tencent have
-/// their own tests.
-const SEPARATELY_PRICED: [ModelProvider; 5] = [
+/// separate cache prices, and `DeepSeek`, Z.ai, `MiniMax`, Tencent, and
+/// Gemini have their own tests.
+const SEPARATELY_PRICED: [ModelProvider; 6] = [
     ModelProvider::Anthropic,
     ModelProvider::DeepSeek,
     ModelProvider::Zai,
     ModelProvider::MiniMax,
     ModelProvider::Tencent,
+    ModelProvider::Gemini,
 ];
 
 fn missing_environment(_: &str) -> Result<String, env::VarError> {
@@ -75,6 +77,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             ModelProvider::Zai,
             ModelProvider::MiniMax,
             ModelProvider::Tencent,
+            ModelProvider::Gemini,
             ModelProvider::OpenAi,
             ModelProvider::ChatGpt,
             ModelProvider::Anthropic,
@@ -184,6 +187,7 @@ fn provider_identifiers_round_trip_and_display() {
             "zai",
             "minimax",
             "tencent",
+            "gemini",
             "openai",
             "chatgpt",
             "anthropic",
@@ -675,6 +679,83 @@ fn declares_tencent_limits_capabilities_environment_and_prices() {
 }
 
 #[test]
+fn declares_gemini_limits_capabilities_environment_and_prices() {
+    // Arrange
+    let provider = ModelProvider::Gemini;
+    // Input, output, and cache-read prices per million tokens.
+    let prices = [
+        (gemini::GEMINI_4_CARBON, [4_000_000, 20_000_000, 200_000]),
+        (gemini::GEMINI_4_NEON, [3_000_000, 15_000_000, 150_000]),
+    ];
+
+    for (model, [input, output, cache_read]) in prices {
+        // Act
+        let spec = provider.model_spec(model).expect("model is cataloged");
+        let declared = provider
+            .declared_profile(model, missing_environment)
+            .expect("cataloged models read no environment")
+            .expect("Gemini declares a profile");
+        let pricing = provider.pricing(model).expect("model bills per token");
+
+        // Assert
+        let profile = spec.profile().expect("model declares a profile");
+        assert_eq!(profile.context_window_tokens(), 1_048_576);
+        // No estimator is fitted to Gemini yet.
+        assert_eq!(
+            profile.estimator(),
+            HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt()
+        );
+        assert_eq!(Some(declared), spec.profile());
+        assert_eq!(spec.max_output(), Some(65_536));
+        let capabilities = spec.capabilities();
+        assert!(capabilities.tool_calls() && capabilities.reasoning());
+        assert!(capabilities.image_input() && !capabilities.structured_output());
+        // Gemini 4 caches implicitly only, with no separate write price
+        // until 2027-01-12, so writes bill at the input price.
+        assert_eq!(
+            [
+                pricing.input_per_mtok_micro_usd(),
+                pricing.output_per_mtok_micro_usd(),
+                pricing.cache_read_per_mtok_micro_usd(),
+                pricing.cache_write_per_mtok_micro_usd(),
+            ],
+            [input, output, cache_read, input]
+        );
+        assert_eq!(
+            provider.cost_tier_at(
+                model,
+                "https://generativelanguage.googleapis.com/v1beta/openai"
+            ),
+            Some(CostTier::Premium)
+        );
+    }
+    assert_eq!(
+        provider.known_models(),
+        &["gemini-4-carbon", "gemini-4-neon"]
+    );
+    assert_eq!(provider.model_spec("gemini-3-flash"), None);
+    assert_eq!(provider.api_key_environment(), "GEMINI_API_KEY");
+    assert_eq!(provider.base_url_environment(), "GEMINI_BASE_URL");
+    assert_eq!(
+        provider.default_base_url(),
+        Some("https://generativelanguage.googleapis.com/v1beta/openai")
+    );
+    assert!(provider.requires_api_key() && !provider.requires_sign_in());
+    assert_eq!(
+        ModelProvider::from_stored_name("gcp.gemini"),
+        Some(ModelProvider::Gemini)
+    );
+    assert!(matches!(
+        provider.local_server(missing_environment),
+        Ok(None)
+    ));
+    assert!(matches!(
+        provider.running_profile(missing_environment, 1_048_576),
+        Ok(None)
+    ));
+}
+
+#[test]
 fn declares_a_cost_tier_for_every_cataloged_model() {
     // Arrange
     let cataloged = cataloged_models();
@@ -716,6 +797,8 @@ fn declares_a_cost_tier_for_every_cataloged_model() {
         premium,
         [
             "kimi-k3",
+            "gemini-4-carbon",
+            "gemini-4-neon",
             "gpt-6.2-astra",
             "gpt-6-astra",
             "claude-fable-5-2",
@@ -1916,6 +1999,7 @@ fn stored_names_map_back_to_every_provider_the_presets_record() {
             }),
         ),
         keyed_preset!(ModelProvider::DeepSeek, deepseek, DeepSeekConfig),
+        keyed_preset!(ModelProvider::Gemini, gemini, GeminiConfig),
         keyed_preset!(ModelProvider::Kimi, kimi, KimiConfig),
         keyed_preset!(ModelProvider::MiniMax, minimax, MiniMaxConfig),
         keyed_preset!(ModelProvider::Muse, muse, MuseConfig),

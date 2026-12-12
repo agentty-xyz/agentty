@@ -8,8 +8,8 @@ A Rust library for running LLM agents inside your own application.
   `read`, `write`, and sandboxed `bash`, or your own.
 - **Conversations you own.** Sessions live in SQLite (or memory) and resume in any
   process.
-- **Many providers.** OpenAI, ChatGPT plans, Claude, Kimi, Qwen, DeepSeek, Z.ai GLM,
-  MiniMax, Tencent Hy, Muse, and any OpenAI-compatible server such as Ollama.
+- **Many providers.** OpenAI, ChatGPT plans, Claude, Gemini, Kimi, Qwen, DeepSeek, Z.ai
+  GLM, MiniMax, Tencent Hy, Muse, and any OpenAI-compatible server such as Ollama.
 
 ## Install
 
@@ -108,6 +108,7 @@ fn claude() -> Result<ModelClient, Box<dyn std::error::Error>> {
 | OpenAI             | `OpenAi`           | `OPENAI_API_KEY`                            |
 | ChatGPT plan       | `ChatGpt`          | A sign-in file (`ag-harness login chatgpt`) |
 | Claude             | `Anthropic`        | `ANTHROPIC_API_KEY`                         |
+| Gemini             | `Gemini`           | `GEMINI_API_KEY` (a Google AI Studio key)   |
 | Kimi               | `Kimi`             | `KIMI_API_KEY`                              |
 | Qwen               | `Qwen`             | `DASHSCOPE_API_KEY`                         |
 | DeepSeek           | `DeepSeek`         | `DEEPSEEK_API_KEY`                          |
@@ -232,14 +233,14 @@ unless you choose to refuse them. See [Embedding](docs/guide.md#embedding) and
 All features are on by default. With `default-features = false` you keep only the core:
 `store::MemoryStore`, your own `Model` implementations, and Bash executors you choose.
 
-| Feature               | Enables                                                      |
-| --------------------- | ------------------------------------------------------------ |
-| `sqlite`              | `store::SqliteStore` and `HarnessBuilder::sqlite`            |
-| `native-sandbox`      | The native Bash sandbox and the `ag-harness-sandbox` helper  |
-| `otel`                | OpenTelemetry metrics and traces                             |
-| `providers-openai`    | OpenAI and ChatGPT plan clients                              |
-| `providers-compat`    | Kimi, Qwen, DeepSeek, Z.ai, Tencent, Muse, OpenAI-compatible |
-| `providers-anthropic` | Claude and MiniMax clients                                   |
+| Feature               | Enables                                                              |
+| --------------------- | -------------------------------------------------------------------- |
+| `sqlite`              | `store::SqliteStore` and `HarnessBuilder::sqlite`                    |
+| `native-sandbox`      | The native Bash sandbox and the `ag-harness-sandbox` helper          |
+| `otel`                | OpenTelemetry metrics and traces                                     |
+| `providers-openai`    | OpenAI and ChatGPT plan clients                                      |
+| `providers-compat`    | Kimi, Qwen, DeepSeek, Z.ai, Tencent, Gemini, Muse, OpenAI-compatible |
+| `providers-anthropic` | Claude and MiniMax clients                                           |
 
 ## Learn more
 
