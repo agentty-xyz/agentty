@@ -32,7 +32,9 @@
 //! names. A case built for an orchestrator, graph-node, or review-comment
 //! turn also runs as the turn of a new session on every provider, since
 //! only a session turn sends that kind's answer schema; a one-shot request
-//! offers every optional field.
+//! offers every optional field. A nonempty `AGENTTY_EVAL_SESSION_TURNS`
+//! runs every other session-turn case as a session turn too, so a chat
+//! turn's schema is evaluated as the host sends it.
 //!
 //! The binary is its own test harness so that `main` can call
 //! `dispatch_sandbox_helper` before anything else, as Agentty's `main`
@@ -52,7 +54,7 @@ use std::time::{Duration, Instant};
 
 use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, TurnUsage};
 use ag_evaluation::{Record, compare, fingerprint, read_records, write_records};
-use ag_protocol::AgentResponse;
+use ag_protocol::{AgentResponse, ProtocolRequestProfile};
 use ag_store::Database;
 use ag_worker::test_support::instruction_bootstrap_key;
 use ag_worker::{HeartbeatClock, RunClient, RunWorker, RuntimeConfig, dispatch_sandbox_helper};
@@ -207,6 +209,9 @@ struct Settings {
     output: Option<PathBuf>,
     provider: String,
     repetitions: usize,
+    /// Whether every session-turn case runs as a session turn, from
+    /// `AGENTTY_EVAL_SESSION_TURNS`.
+    session_turns: bool,
 }
 
 impl Settings {
@@ -256,6 +261,8 @@ impl Settings {
             output: path("AGENTTY_EVAL_OUTPUT"),
             provider: variable("AGENTTY_EVAL_PROVIDER")?,
             repetitions,
+            session_turns: std::env::var_os("AGENTTY_EVAL_SESSION_TURNS")
+                .is_some_and(|value| !value.is_empty()),
         })
     }
 
@@ -523,7 +530,10 @@ async fn submit(
     settings: &Settings,
     repetition: usize,
 ) -> Result<(AgentResponse, TurnUsage), String> {
-    if grader::runs_in_session(case) {
+    if grader::runs_in_session(case)
+        || (settings.session_turns
+            && case.request_kind.protocol_profile() == ProtocolRequestProfile::SessionTurn)
+    {
         let session = format!("evaluation-{}-{repetition}", case.name);
         let agent = settings.provider.parse::<ag_session::AgentKind>()?;
 

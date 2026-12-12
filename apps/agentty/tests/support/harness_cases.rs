@@ -46,9 +46,18 @@ pub(crate) async fn run_in_session(
         .map(|prompt| (model, prompt))
         .collect();
     // An orchestrator turn sends its message, and the adapter renders the
-    // brief the turn carries before it, as the host's turn does.
-    let prompt = orchestrator_input(case).map_or(case.prompt.as_str(), |turn| &turn.message);
-    turns.push((model, prompt));
+    // brief the turn carries before it, as the host's turn does. Other
+    // prompts name the workspace as the one-shot request does.
+    let prompt = orchestrator_input(case).map_or_else(
+        || {
+            case.prompt.replace(
+                super::protocol_cases::WORKSPACE_ROOT,
+                &folder.to_string_lossy(),
+            )
+        },
+        |turn| turn.message.clone(),
+    );
+    turns.push((model, &prompt));
 
     run_turns(config, case, session_id, folder, agent, effort, &turns).await
 }
