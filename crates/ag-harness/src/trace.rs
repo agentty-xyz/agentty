@@ -536,14 +536,17 @@ impl TraceState {
         self.tool_spans.insert(tool_call_id, context);
     }
 
-    /// Returns the open tool span of the turn `turn_id` whose provider call
-    /// is `delegate_call_id`: the `delegate` call a child loop answers.
+    /// Returns the open span of the turn `turn_id`'s own `delegate` call
+    /// whose provider call is `delegate_call_id`: the call a child loop
+    /// answers.
     fn delegate_span(
         &self,
         turn_id: LifecycleId,
         delegate_call_id: Option<&str>,
     ) -> Option<&Context> {
-        let tool_call_id = self.correlator.started_tool(turn_id, delegate_call_id?)?;
+        let tool_call_id = self
+            .correlator
+            .started_delegate(turn_id, delegate_call_id?)?;
 
         self.tool_spans.get(&tool_call_id)
     }
