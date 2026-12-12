@@ -239,8 +239,14 @@ pub fn deepseek(
 /// thought summaries, so none is requested or replayed. What a Gemini 4
 /// model needs back instead is the thought signature on its tool calls,
 /// which the Chat Completions backend keeps and replays to this
-/// specification, model, and server alone. The output bound goes out as
-/// `max_tokens`, which covers thinking and answer together. Gemini caches
+/// specification, model, and server alone.
+///
+/// The `json_schema` response format goes out only on requests without
+/// tools, as for Tencent, because the compatibility endpoint documents
+/// structured output but not structured output combined with tools. The
+/// output bound goes out as `max_tokens`, which the compatibility guide
+/// does not name; that the endpoint honors it, and counts thinking and
+/// answer together, stays unconfirmed until a live run. Gemini caches
 /// prefixes implicitly and documents no `prompt_cache_key`, so the key is
 /// not sent.
 pub fn gemini(

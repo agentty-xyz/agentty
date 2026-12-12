@@ -710,8 +710,8 @@ fn declares_gemini_limits_capabilities_environment_and_prices() {
         let capabilities = spec.capabilities();
         assert!(capabilities.tool_calls() && capabilities.reasoning());
         assert!(capabilities.image_input() && !capabilities.structured_output());
-        // Gemini 4 caches implicitly only, with no separate write price, so
-        // writes bill at the input price.
+        // Gemini 4 caches implicitly only, with no separate write price
+        // until 2027-01-12, so writes bill at the input price.
         assert_eq!(
             [
                 pricing.input_per_mtok_micro_usd(),

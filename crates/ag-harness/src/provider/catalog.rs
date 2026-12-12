@@ -1081,13 +1081,17 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 /// tokens they write. The other models bill cache writes at the input
 /// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, Z.ai, whose
 /// cache storage is free for a limited time, `MiniMax`'s automatic cache,
-/// Tencent Hy4 flash, whose cache write `TokenHub` lists no price for, and
-/// Gemini 4's implicit cache, the only one it offers, charge no separate
-/// write, and the 5-minute write of Kimi K3 and Kimi
-/// K3.1 Pro costs its input price. Qwen applies its implicit cache's 20%
-/// rate to `qwen-plus` and `qwen3.7-flash`, but publishes no cache-hit
-/// price for `qwen3.8-max` and `qwen3.8-flash`, whose cached input
-/// therefore falls back to the input price.
+/// Tencent Hy4 flash, whose cache write `TokenHub` lists no price for, and,
+/// until 2027-01-12, Gemini 4's implicit cache, the only one it offers,
+/// charge no separate write, and the 5-minute write of Kimi K3 and Kimi
+/// K3.1 Pro costs its input price. From 2027-01-12 the Gemini API bills
+/// Gemini 4 cache writes at 1.25 times the input price, 3.75 USD per
+/// million tokens for Gemini 4 Neon and 5.00 USD for Gemini 4 Carbon; a
+/// [`Pricing`] holds one write price, so the catalog keeps today's until
+/// that date and recorded costs after it understate cache writes. Qwen applies
+/// its implicit cache's 20% rate to `qwen-plus` and `qwen3.7-flash`, but
+/// publishes no cache-hit price for `qwen3.8-max` and `qwen3.8-flash`, whose
+/// cached input therefore falls back to the input price.
 ///
 /// Claude Haiku 5.5 also carries its prices for a prompt over 100,000
 /// tokens, and the GPT-6.2 models theirs for a prompt over 272,000 tokens;
