@@ -69,13 +69,25 @@ of its last call are not JSON and its `native_finish_reason`, the provider's own
 a gateway such as OpenRouter passes on, reports the output limit (`length` or
 `max_tokens`, in any letter case) or, when there is none, its output tokens reached the
 bound the request sent. Text a model writes beside its calls is kept on the first call
-(`ToolCall::assistant_text`) and replayed as that assistant message's `content`. An
-optional `GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse,
-Kimi, and Tencent, which reuse a cached prefix for requests sharing a key; `DeepSeek`,
-Qwen, and Z.ai requests leave it off. A request that asks for another schema than the
-conversation it continues sets `GenerationOptions::prefix_schema` to the conversation's
-schema: `DeepSeek`, Kimi, Qwen, Z.ai, and Tencent keep stating that one in their leading
-schema instruction, so the request keeps the cached prefix
+(`ToolCall::assistant_text`) and replayed as that assistant message's `content`. The
+thought signature a Chat Completions provider attaches to a call, as Gemini's
+`OpenAI`-compatible endpoint does under `extra_content.google.thought_signature` on a
+response's call or a streamed call fragment, is kept on that call
+(`ToolCall::thought_signature`) with where it came from: the specification identifier,
+the model, and the server's origin (`ThoughtSignature::origin`), a SHA-256 digest of the
+base URL without a trailing `/`, so a token a gateway carries in its path is never
+recorded. It is replayed on the same call, in the same place, only to a Chat Completions
+request matching all three, so another server or model sharing an identifier, as local
+servers and gateways share `openai-compatible`, never receives it; Responses, Anthropic
+Messages, and any other provider never do either. Gemini signs only the first call of a
+step; when that call is a forced-tool answer dropped so the step's other calls run
+first, its signature moves to the first kept call. An optional
+`GenerationOptions::prompt_cache_key` is sent as `prompt_cache_key` to Muse, Kimi, and
+Tencent, which reuse a cached prefix for requests sharing a key; `DeepSeek`, Qwen, and
+Z.ai requests leave it off. A request that asks for another schema than the conversation
+it continues sets `GenerationOptions::prefix_schema` to the conversation's schema:
+`DeepSeek`, Kimi, Qwen, Z.ai, and Tencent keep stating that one in their leading schema
+instruction, so the request keeps the cached prefix
 (`Router::keeps_prefix_across_schemas`), and the caller states the requested schema
 after the conversation; Muse receives the requested schema natively. Provider selection
 is explicit; routing does not retry a request on another provider.

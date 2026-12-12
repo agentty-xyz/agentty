@@ -20,6 +20,30 @@ use crate::schema::OutputSchema;
 
 const BASE_URL: &str = "https://example.com/v1/";
 
+#[test]
+fn signature_origin_is_a_digest_of_the_base_url_ignoring_a_trailing_slash() {
+    // Arrange
+    let origin = |base_url: &str| {
+        ProviderSpec::new("gateway", WireProtocol::ChatCompletions, base_url).signature_origin()
+    };
+
+    // Act
+    let slashed = origin("https://gw.example.com/k/secret-token/v1/");
+    let unslashed = origin("https://gw.example.com/k/secret-token/v1");
+    let other_token = origin("https://gw.example.com/k/other-token/v1");
+
+    // Assert
+    assert_eq!(slashed, unslashed);
+    assert_ne!(slashed, other_token);
+    assert_eq!(slashed.len(), 64);
+    assert!(
+        slashed
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    );
+    assert!(!slashed.contains("secret-token"));
+}
+
 struct StubCredential;
 
 #[async_trait]

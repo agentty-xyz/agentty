@@ -82,7 +82,9 @@ pub use schema::{
     bounded_diagnostic, ensure_content_size,
 };
 pub use stream::{DeltaObserver, ResponseDelta};
-pub use tool::{ToolCall, ToolDefinition, is_valid_function_name, replayable_function_name};
+pub use tool::{
+    ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name, replayable_function_name,
+};
 
 /// Compiles the README's Rust examples as doctests.
 #[cfg(doctest)]

@@ -1,20 +1,36 @@
 //! Chat Completions response decoding tests.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::header::HeaderMap;
 use serde_json::json;
 
 use crate::chat_completion::{ChatCompletionBackend, ChatCompletionResponse, ChatCompletionUsage};
+use crate::http::HttpTransport;
 use crate::model::ModelError;
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::schema::RESPONSE_CONTENT_LIMIT_BYTES;
 
 #[test]
 fn oversized_content_is_reported_before_a_missing_tool_call() {
     // Arrange
     let oversized = "x".repeat(RESPONSE_CONTENT_LIMIT_BYTES + 1);
+    let spec = ProviderSpec::new("custom", WireProtocol::ChatCompletions, "http://unused/v1");
+    let transport = HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(1))
+        .expect("client builds");
+    let backend = ChatCompletionBackend::new(
+        &spec,
+        "model".to_string(),
+        HeaderMap::new(),
+        Arc::new(transport),
+        None,
+        None,
+    );
 
     // Act
-    let oversized_error =
-        ChatCompletionBackend::decode_tool_call_parts(Some(&oversized), None, vec![]);
-    let missing_error = ChatCompletionBackend::decode_tool_call_parts(Some("notes"), None, vec![]);
+    let oversized_error = backend.decode_tool_call_parts(Some(&oversized), None, vec![]);
+    let missing_error = backend.decode_tool_call_parts(Some("notes"), None, vec![]);
 
     // Assert
     assert!(matches!(

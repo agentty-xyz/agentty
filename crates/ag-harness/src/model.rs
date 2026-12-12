@@ -859,6 +859,7 @@ impl ModelClient {
             call.reasoning_content().map(str::to_string),
         )
         .and_then(|routed| routed.with_assistant_text(call.assistant_text().map(str::to_string)))
+        .and_then(|routed| routed.with_thought_signature(call.thought_signature().cloned()))
         .map_err(Self::from_router_error)
     }
 
@@ -918,7 +919,8 @@ impl ModelClient {
                     &call.arguments_json(),
                     call.reasoning_content().map(str::to_string),
                 )?
-                .with_assistant_text(call.assistant_text().map(str::to_string))
+                .with_assistant_text(call.assistant_text().map(str::to_string))?
+                .with_thought_signature(call.thought_signature().cloned())
             })
             .collect()
     }
@@ -1815,29 +1817,9 @@ impl ModelMessage {
                 content,
                 reasoning_content,
             } => content.len().saturating_add(reasoning_content.len()),
-            Self::AssistantToolCall(call) => {
-                let arguments = call
-                    .arguments_json()
-                    .map_or(usize::MAX, |arguments| arguments.len());
-
-                call.id()
-                    .len()
-                    .saturating_add(call.name().len())
-                    .saturating_add(arguments)
-                    .saturating_add(call.reasoning_content().map_or(0, str::len))
-                    .saturating_add(call.assistant_text().map_or(0, str::len))
-            }
+            Self::AssistantToolCall(call) => Self::call_retained_bytes(call),
             Self::AssistantToolCalls(calls) => calls.iter().fold(0, |bytes, call| {
-                let arguments = call
-                    .arguments_json()
-                    .map_or(usize::MAX, |arguments| arguments.len());
-
-                bytes
-                    .saturating_add(call.id().len())
-                    .saturating_add(call.name().len())
-                    .saturating_add(arguments)
-                    .saturating_add(call.reasoning_content().map_or(0, str::len))
-                    .saturating_add(call.assistant_text().map_or(0, str::len))
+                bytes.saturating_add(Self::call_retained_bytes(call))
             }),
             Self::ToolResult {
                 call_id,
@@ -1849,6 +1831,25 @@ impl ModelMessage {
                 .saturating_add(name.len()),
             Self::UserInput(input) => input.retained_bytes(),
         }
+    }
+
+    /// Payload bytes of one replayed tool call: its identifier, name,
+    /// arguments, reasoning, assistant text, and signature.
+    fn call_retained_bytes(call: &tool::ToolCall) -> usize {
+        let arguments = call
+            .arguments_json()
+            .map_or(usize::MAX, |arguments| arguments.len());
+
+        call.id()
+            .len()
+            .saturating_add(call.name().len())
+            .saturating_add(arguments)
+            .saturating_add(call.reasoning_content().map_or(0, str::len))
+            .saturating_add(call.assistant_text().map_or(0, str::len))
+            .saturating_add(
+                call.thought_signature()
+                    .map_or(0, |signature| signature.value().len()),
+            )
     }
 }
 

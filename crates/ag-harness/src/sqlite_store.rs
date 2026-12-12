@@ -1664,8 +1664,8 @@ struct StoredAssistantReasoningOwned {
 /// replay so. Malformed arguments are stored as a JSON string holding the
 /// model's raw text, so replay keeps them verbatim.
 ///
-/// Assistant text is optional and omitted when absent, so payloads stored
-/// before it existed decode unchanged.
+/// Assistant text and the provider's signature are optional and omitted when
+/// absent, so payloads stored before they existed decode unchanged.
 #[derive(Deserialize, Serialize)]
 struct StoredToolCall {
     arguments: Value,
@@ -1674,6 +1674,20 @@ struct StoredToolCall {
     id: String,
     name: String,
     reasoning_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thought_signature: Option<StoredThoughtSignature>,
+}
+
+/// The signature a provider returned with a stored tool call, with the
+/// provider specification identifier, model, and server origin, a digest of
+/// the base URL, that it is replayed to (see
+/// [`ag_router::ThoughtSignature::origin`]).
+#[derive(Deserialize, Serialize)]
+struct StoredThoughtSignature {
+    model: String,
+    origin: String,
+    provider: String,
+    value: String,
 }
 
 impl StoredToolCall {
@@ -1700,14 +1714,31 @@ impl StoredToolCall {
             id: call.id().to_string(),
             name: call.name().to_string(),
             reasoning_content: call.reasoning_content().map(str::to_string),
+            thought_signature: call
+                .thought_signature()
+                .map(|signature| StoredThoughtSignature {
+                    model: signature.model().to_string(),
+                    origin: signature.origin().to_string(),
+                    provider: signature.provider().to_string(),
+                    value: signature.value().to_string(),
+                }),
         }
     }
 
     fn into_call(mut self) -> Result<ToolCall, SessionError> {
         let assistant_text = self.assistant_text.take();
+        let signature = self.thought_signature.take().map(|signature| {
+            ag_router::ThoughtSignature::new(
+                signature.provider,
+                signature.model,
+                signature.origin,
+                signature.value,
+            )
+        });
 
         self.into_call_without_text()?
             .with_assistant_text(assistant_text)
+            .and_then(|call| call.with_thought_signature(signature))
             .map_err(|error| SessionError::InvalidData {
                 reason: error.to_string(),
             })

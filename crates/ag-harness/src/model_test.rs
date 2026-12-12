@@ -1243,7 +1243,15 @@ fn batched_tool_message_retained_bytes_sums_each_call() {
             Some("reasoning".to_string()),
         )
         .with_assistant_text(Some("notes".to_string()))
-        .expect("bounded text"),
+        .and_then(|call| {
+            call.with_thought_signature(Some(ag_router::ThoughtSignature::new(
+                "gemini",
+                "gemini-3-flash",
+                "0a1b2c",
+                "signature",
+            )))
+        })
+        .expect("bounded text and signature"),
         tool::ToolCall::read(
             "call_readme".to_string(),
             serde_json::from_value(json!({"path": "README.md"}))
@@ -1257,7 +1265,8 @@ fn batched_tool_message_retained_bytes_sums_each_call() {
         + "read".len()
         + r#"{"path":"Cargo.toml"}"#.len()
         + "reasoning".len()
-        + "notes".len();
+        + "notes".len()
+        + "signature".len();
     let expected = first + "call_readme".len() + "read".len() + r#"{"path":"README.md"}"#.len();
 
     // Act
@@ -1982,6 +1991,44 @@ fn reasoning_messages_route_with_their_answer_and_reasoning() {
             content: "answer".to_string(),
             reasoning_content: "reasoning".to_string(),
         }
+    );
+}
+
+#[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
+#[test]
+fn tool_calls_carry_their_thought_signature_to_and_from_the_router() {
+    // Arrange
+    let signature = ag_router::ThoughtSignature::new("gemini", "gemini-3-flash", "0a1b2c", "sig-a");
+    let routed_call = ag_router::ToolCall::from_json(
+        "call_read".to_string(),
+        "read",
+        r#"{"path":"Cargo.toml"}"#,
+        None,
+    )
+    .and_then(|call| call.with_thought_signature(Some(signature.clone())))
+    .expect("signed router call");
+
+    // Act
+    let completion = super::ModelClient::from_router_completion(ag_router::Completion::ToolCalls {
+        calls: vec![routed_call.clone()],
+        metadata: CompletionMetadata::new("tool_calls"),
+    })
+    .expect("tool calls map");
+    let call = completion.response().call().expect("one call").clone();
+    let routed = super::ModelClient::to_router_message(&ModelMessage::AssistantToolCall(call))
+        .expect("routed message");
+
+    // Assert
+    assert_eq!(
+        completion
+            .response()
+            .call()
+            .and_then(tool::ToolCall::thought_signature),
+        Some(&signature)
+    );
+    assert_eq!(
+        routed,
+        ag_router::ModelMessage::AssistantToolCall(routed_call)
     );
 }
 

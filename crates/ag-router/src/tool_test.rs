@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use crate::model::ModelError;
-use crate::tool::{ToolCall, ToolDefinition, is_valid_function_name};
+use crate::tool::{ThoughtSignature, ToolCall, ToolDefinition, is_valid_function_name};
 
 #[test]
 fn generic_tool_definition_exposes_wire_fields() {
@@ -149,5 +149,55 @@ fn keeps_bounded_assistant_text_and_drops_blank_text() {
     assert!(!format!("{noted:?}").contains("alpha_one"));
     assert_eq!(blank.assistant_text(), None);
     assert_eq!(call().assistant_text(), None);
+    assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
+}
+
+#[test]
+fn keeps_a_bounded_thought_signature_for_its_origin_only() {
+    // Arrange
+    let call = || ToolCall::from_json("id".to_string(), "lookup", "{}", None).expect("valid call");
+    let origin = "0a1b2c";
+    let signature =
+        |value: String| ThoughtSignature::new("gemini", "gemini-3-flash", origin, value);
+    let oversized = "x".repeat(crate::schema::RESPONSE_CONTENT_LIMIT_BYTES + 1);
+
+    // Act
+    let signed = call()
+        .with_thought_signature(Some(signature("sig-secret".to_string())))
+        .expect("bounded signature");
+    let empty = call()
+        .with_thought_signature(Some(signature(String::new())))
+        .expect("empty signature");
+    let error = call().with_thought_signature(Some(signature(oversized)));
+
+    // Assert
+    let kept = signed.thought_signature().expect("signature kept");
+    assert_eq!(kept.provider(), "gemini");
+    assert_eq!(kept.model(), "gemini-3-flash");
+    assert_eq!(kept.origin(), origin);
+    assert_eq!(kept.value(), "sig-secret");
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-flash", origin),
+        Some("sig-secret")
+    );
+    assert_eq!(
+        signed.thought_signature_for("other", "gemini-3-flash", origin),
+        None
+    );
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-pro", origin),
+        None
+    );
+    assert_eq!(
+        signed.thought_signature_for("gemini", "gemini-3-flash", "3d4e5f"),
+        None
+    );
+    assert!(!format!("{signed:?}").contains("sig-secret"));
+    assert!(format!("{signed:?}").contains("gemini-3-flash"));
+    assert_eq!(empty.thought_signature(), None);
+    assert_eq!(
+        call().thought_signature_for("gemini", "gemini-3-flash", origin),
+        None
+    );
     assert!(matches!(error, Err(ModelError::ResponseContentTooLarge)));
 }
