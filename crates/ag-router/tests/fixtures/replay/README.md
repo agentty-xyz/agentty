@@ -47,6 +47,9 @@ a regression case:
    `<opaque N bytes>`, and writes the `expected.json` the replay decodes, with `source`
    set to `recorded`.
 
+   A capture cut off inside an event that echoes those fields cannot be scrubbed: the
+   scrub names the file and line, so trim that exchange from the capture first.
+
 1. Review every file before committing it. Scrubbing refuses key-shaped strings, and the
    replay suite checks every fixture for them, but neither can recognize private content
    in a response body: trim those exchanges or rewrite that text by hand. Replace the

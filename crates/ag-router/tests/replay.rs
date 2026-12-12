@@ -252,6 +252,52 @@ fn scrubbing_drops_the_request_a_response_echoes() -> Result<(), Box<dyn Error>>
 }
 
 #[test]
+fn scrubbing_refuses_an_echo_it_cannot_drop_from_a_cut_off_response() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let streamed = tempfile::tempdir()?;
+    let cut_off = r#"{"type":"response.created","response":{"status":"in_progress","instructions":"You are a private assistant.","tools":[{"type":"fun"#;
+    write_capture(
+        streamed.path(),
+        1,
+        "sse",
+        format!(": keep-alive\n\nevent: response.created\ndata: {cut_off}").as_bytes(),
+    )?;
+    let unstreamed = tempfile::tempdir()?;
+    write_capture(
+        unstreamed.path(),
+        1,
+        "json",
+        b"{\n  \"object\": \"response\",\n  \"prompt_cache_key\": \"session-9\",\n  \"out",
+    )?;
+    let fixtures = tempfile::tempdir()?;
+
+    // Act
+    let refusals = [
+        (streamed.path(), fixtures.path().join("streamed")),
+        (unstreamed.path(), fixtures.path().join("unstreamed")),
+    ]
+    .map(|(capture, fixture)| {
+        scrub_capture(capture, &fixture).map_or_else(|error| error.to_string(), |_| String::new())
+    });
+
+    // Assert
+    let [streamed, unstreamed] = &refusals;
+    assert!(
+        streamed.contains("`0001-response.sse` line 4") && streamed.contains("`instructions`"),
+        "{streamed}"
+    );
+    assert!(
+        unstreamed.contains("`0001-response.json` line 3")
+            && unstreamed.contains("`prompt_cache_key`"),
+        "{unstreamed}"
+    );
+    assert_eq!(fs::read_dir(fixtures.path())?.count(), 0);
+
+    Ok(())
+}
+
+#[test]
 fn scrubbing_refuses_a_key_an_occupied_fixture_and_a_body_that_is_not_text()
 -> Result<(), Box<dyn Error>> {
     // Arrange

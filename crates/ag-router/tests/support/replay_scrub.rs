@@ -8,7 +8,8 @@
 //! - the request a Responses API `response` object echoes: its instructions,
 //!   tools, metadata, user, prompt cache key, and safety identifier are
 //!   dropped, and an event that held them is written again as one compact
-//!   `data:` line;
+//!   `data:` line; a cut-off event or body that names one cannot be parsed to
+//!   drop it, so it stops the scrub;
 //! - identifiers, under `id` or a key ending in `_id`, which become their
 //!   prefix, such as `resp_`, `msg_`, `rs_`, `chatcmpl-`, or `toolu_`, and a
 //!   number;
@@ -121,8 +122,15 @@ pub(crate) fn scrub_capture(capture: &Path, fixture: &Path) -> Result<usize, Box
             placeholders.collect(&value);
         }
     }
-    for (name, _, body) in bodies {
+    for (name, extension, body) in bodies {
         let scrubbed = placeholders.apply(&body);
+        if let Some((line, field)) = unparsed_echo(extension, &scrubbed) {
+            return Err(format!(
+                "scrubbed `{name}` line {line} still echoes `{field}` in data that does not \
+                 parse, such as an event the capture cut off"
+            )
+            .into());
+        }
         files.insert(name, scrubbed);
     }
     for (name, text) in &files {
@@ -242,6 +250,56 @@ fn event_without_echo(lines: &[&str]) -> Result<String, serde_json::Error> {
     }
 
     Ok(rewritten)
+}
+
+/// Returns the first line, counted from 1, of a response body of
+/// `extension` that names an echoed request field as a JSON key inside
+/// data that does not parse, which [`without_echo`] cannot drop, with the
+/// field.
+fn unparsed_echo(extension: &str, body: &str) -> Option<(usize, &'static str)> {
+    if extension != "sse" {
+        if serde_json::from_str::<Value>(body).is_ok() {
+            return None;
+        }
+
+        return body
+            .lines()
+            .enumerate()
+            .find_map(|(index, line)| echoed_key(line).map(|field| (index + 1, field)));
+    }
+
+    let mut event: Vec<(usize, &str)> = Vec::new();
+    let mut lines = body
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line));
+    loop {
+        let next = lines.next();
+        match next {
+            Some(entry @ (_, line)) if !line.is_empty() => event.push(entry),
+            _ => {
+                let data = event_data(event.iter().map(|(_, line)| *line));
+                if !data.is_empty() && serde_json::from_str::<Value>(&data).is_err() {
+                    let found = event
+                        .iter()
+                        .find_map(|(number, line)| echoed_key(line).map(|field| (*number, field)));
+                    if found.is_some() {
+                        return found;
+                    }
+                }
+                event.clear();
+                next?;
+            }
+        }
+    }
+}
+
+/// Returns the echoed request field `line` names as a JSON key, if any.
+fn echoed_key(line: &str) -> Option<&'static str> {
+    ECHOED_FIELDS.into_iter().find(|field| {
+        line.match_indices(&format!("\"{field}\""))
+            .any(|(at, quoted)| line[at + quoted.len()..].trim_start().starts_with(':'))
+    })
 }
 
 /// Returns the data of one event's `lines`, joined as a client joins them.
