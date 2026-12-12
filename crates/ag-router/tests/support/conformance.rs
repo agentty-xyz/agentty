@@ -29,16 +29,17 @@
 //! Anthropic enforces for every account, also carries the
 //! `thinking-binding-controls-2026-08-01` `anthropic-beta` header and a
 //! `"block_binding":{"prefix_mismatch_behavior":"drop_block"}` thinking
-//! field. The `kimi-k3.1-pro` fixtures also postdate that enum: they were
-//! checked by hand against Moonshot AI's Chat Completions reference (the
-//! `json_schema` response format, top-level `reasoning_effort`,
-//! `max_completion_tokens`, replayed `reasoning_content`, and no
-//! `temperature`) and then matched to the serialized key order. They are
-//! hand-written, not recorded from the live API; the live structured-output
-//! check with `KIMI_MODEL=kimi-k3.1-pro` waits for an API key. The
-//! `gemini-4-*` fixtures are hand-written from the Gemini API's documented
-//! OpenAI-compatible Chat Completions endpoint, not recorded from the live
-//! API. The
+//! field. Every `anthropic-*` fixture has since gained a breakpoint on the
+//! first `system` block too, with its `content-length` 37 bytes longer. The
+//! `kimi-k3.1-pro` fixtures also postdate that enum: they were checked by hand
+//! against Moonshot AI's Chat Completions reference (the `json_schema` response
+//! format, top-level `reasoning_effort`, `max_completion_tokens`, replayed
+//! `reasoning_content`, and no `temperature`) and then matched to the
+//! serialized key order. They are hand-written, not recorded from the live API;
+//! the live structured-output check with `KIMI_MODEL=kimi-k3.1-pro` waits for
+//! an API key. The `gemini-4-*` fixtures are hand-written from the Gemini API's
+//! documented OpenAI-compatible Chat Completions endpoint, not recorded from
+//! the live API. The
 //! `anthropic_messages/` responses follow the Messages API reference too. The
 //! recorder:
 //!

@@ -1629,6 +1629,72 @@ async fn fails_a_stream_that_closes_before_message_stop() -> Result<(), Box<dyn 
 }
 
 #[tokio::test]
+async fn marks_the_shared_first_system_block_within_four_breakpoints() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let prompted = server(400, "{}").await;
+    let lone = server(400, "{}").await;
+    let tool = ToolDefinition::new(
+        "read",
+        "Read one file.",
+        json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    );
+    let request = || -> Result<ModelRequest, Box<dyn Error>> {
+        Ok(ModelRequest::chat(
+            "custom/claude",
+            vec![
+                ModelMessage::System("Shared project instructions.".to_string()),
+                ModelMessage::User("Write the commit message".to_string()),
+            ],
+            vec![tool.clone()],
+            conformance::format()?,
+        ))
+    };
+    // Prompted output states the schema in a last `system` block after the
+    // shared one; forced-tool output leaves the shared block alone.
+    let forced = custom(&lone)
+        .with_reasoning(ReasoningMapping::None)
+        .with_structured_output(StructuredOutputMode::ForcedTool);
+
+    // Act
+    let _ = Router::new([custom(&prompted).with_reasoning(ReasoningMapping::None)])
+        .expect("router builds")
+        .execute(request()?)
+        .await;
+    let _ = Router::new([forced])
+        .expect("router builds")
+        .execute(request()?)
+        .await;
+
+    // Assert
+    let breakpoint = json!({"type": "ephemeral"});
+    let prompted = received_body(&prompted).await?;
+    let prompted_system = prompted["system"].as_array().ok_or("system blocks")?;
+    assert_eq!(prompted_system.len(), 2);
+    assert_eq!(
+        prompted_system[0]["text"],
+        json!("Shared project instructions.")
+    );
+    assert_eq!(prompted_system[0]["cache_control"], breakpoint);
+    assert_eq!(prompted_system[1]["cache_control"], breakpoint);
+    assert_eq!(prompted["tools"][0]["cache_control"], breakpoint);
+    assert_eq!(
+        prompted["messages"][0]["content"][0]["cache_control"],
+        breakpoint
+    );
+    assert_eq!(prompted.to_string().matches("cache_control").count(), 4);
+    let lone = received_body(&lone).await?;
+    let lone_system = lone["system"].as_array().ok_or("system blocks")?;
+    assert_eq!(lone_system.len(), 1);
+    assert_eq!(lone_system[0]["cache_control"], breakpoint);
+    assert_eq!(lone["tools"][1]["name"], json!("structured_output"));
+    assert_eq!(lone["tools"][1]["cache_control"], breakpoint);
+    assert_eq!(lone.to_string().matches("cache_control").count(), 3);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn marks_cache_breakpoints_only_while_the_policy_asks_for_them() -> Result<(), Box<dyn Error>>
 {
     // Arrange
@@ -1682,7 +1748,7 @@ async fn marks_cache_breakpoints_only_while_the_policy_asks_for_them() -> Result
     assert_eq!(marked["tools"][0].get("cache_control"), None);
     assert_eq!(marked["tools"][1]["name"], json!("structured_output"));
     assert_eq!(marked["tools"][1]["cache_control"], breakpoint);
-    assert_eq!(marked["system"][0].get("cache_control"), None);
+    assert_eq!(marked["system"][0]["cache_control"], breakpoint);
     assert_eq!(marked["system"][1]["cache_control"], breakpoint);
     assert_eq!(
         marked["messages"][0]["content"][0].get("cache_control"),
@@ -1692,7 +1758,7 @@ async fn marks_cache_breakpoints_only_while_the_policy_asks_for_them() -> Result
         marked["messages"][0]["content"][1]["cache_control"],
         breakpoint
     );
-    assert_eq!(marked.to_string().matches("cache_control").count(), 3);
+    assert_eq!(marked.to_string().matches("cache_control").count(), 4);
     let unmarked = received_body(&unmarked).await?;
     assert_eq!(unmarked["stream"], json!(true));
     assert!(!unmarked.to_string().contains("cache_control"));

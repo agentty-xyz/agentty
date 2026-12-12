@@ -759,10 +759,10 @@ impl ProviderSpec {
 
     /// Sets whether an Anthropic Messages request marks its stable prefix
     /// with `cache_control` breakpoints, on by default: the last tool, the
-    /// last `system` block, and the last message. A cache write costs more
-    /// than uncached input, so a host whose requests share no prefix, or a
-    /// gateway that rejects the field, turns it off; other protocols fail
-    /// validation with it on.
+    /// first and last `system` blocks, and the last message. A cache write
+    /// costs more than uncached input, so a host whose requests share no
+    /// prefix, or a gateway that rejects the field, turns it off; other
+    /// protocols fail validation with it on.
     #[must_use]
     pub fn with_cache_breakpoints(mut self, cache_breakpoints: bool) -> Self {
         self.spec = self.spec.with_cache_breakpoints(cache_breakpoints);
