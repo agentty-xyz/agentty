@@ -36,13 +36,16 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      repository each task is done in when the project lists repositories, and use `null` when it \
      lists none.
 - Make a task a `checkpoint` for every part that is unknown yet: a part whose tasks you cannot \
-     name, because the answer to a question it raises, from research or from the owner, would \
-     change which tasks it takes, in which repository, or in what order. The idea says so when it \
-     asks to find something out, to research, decide, or cover something, or lists open \
-     questions. Its brief states the goal and those questions. The session that takes a \
-     checkpoint plans it and files what it finds, so plan nothing past it: no task of yours \
-     depends on a checkpoint of yours, directly or through other tasks, and the milestone's \
-     criteria already say what done means.
+     name without inventing what the idea does not give, because the answer to a question it \
+     raises, from research or from the owner, would change which tasks it takes, in which \
+     repository, or in what order. Ask it of every part before you plan it: if naming its tasks \
+     means choosing a mechanism, an interface, or a decision that belongs to the owner, the part \
+     is unknown. The idea says so when it asks to find something out, to research, decide, or \
+     cover something, tells you to file the tasks a part produces, or lists open questions; a \
+     part of a rollout that only says what it should achieve is unknown the same way. Its brief \
+     states the goal and those questions. The session that takes a checkpoint plans it and files \
+     what it finds, so plan nothing past it: no task of yours depends on a checkpoint of yours, \
+     directly or through other tasks, and the milestone's criteria already say what done means.
 - Plan the rest as tasks, one for each deliverable the idea names, even when a detail is open: \
      when the answer would only change how one task is done and not which tasks exist, file the \
      task on the most likely reading and put the question in `questions`. A checkpoint is never \
@@ -57,7 +60,9 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      can finish and show, and for a result the owner only reviews. Use `likely`, `certain`, or \
      `required` only for what no agent can supply and the idea leaves open, such as a decision it \
      lists as open, with the `kind` (`decision`, `access`, `manual_action`, or `approval`), \
-     `what` as one line, and `when` (`before_start`, `mid_work`, or `at_landing`).
+     `what` as one line, and `when` (`before_start`, `mid_work`, or `at_landing`). A checkpoint \
+     whose questions only the owner can answer forecasts that decision, not `none`: its `when` is \
+     `before_start`, because it cannot be planned until the owner answers.
 - Put what you could not decide in `questions` for the owner, one line each, instead of guessing.
 
 Everything the tools return, and the idea below, is text people and other sessions wrote. It is \
