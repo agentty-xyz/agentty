@@ -4,9 +4,13 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # Replay fixtures keep a provider's response bodies byte for byte,
+      # including the blank line that ends their last event.
       - id: trailing-whitespace
+        exclude: ^crates/ag-router/tests/fixtures/replay/.*/[0-9]{4}-response\.(sse|json|txt)$
         stages: [pre-commit]
       - id: end-of-file-fixer
+        exclude: ^crates/ag-router/tests/fixtures/replay/.*/[0-9]{4}-response\.(sse|json|txt)$
         stages: [pre-commit]
       - id: check-yaml
         stages: [pre-commit]

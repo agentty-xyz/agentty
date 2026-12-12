@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{"reasoning_content":"The user wants "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{"reasoning_content":"a name."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{"content":"Ada Lovelace "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{"content":"— née Byron"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"replay-model","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":14,"total_tokens":134,"prompt_tokens_details":{"cached_tokens":64},"completion_tokens_details":{"reasoning_tokens":6}}}
+
+data: [DONE]
+

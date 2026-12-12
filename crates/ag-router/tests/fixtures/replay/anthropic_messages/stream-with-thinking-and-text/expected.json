@@ -1,0 +1,28 @@
+{
+  "source": "reconstructed",
+  "covers": "An ordinary Messages stream with `event:` lines, a ping, a signed thinking block, text with multi-byte characters, and cache usage.",
+  "responses": [
+    {
+      "completion": "text",
+      "text": "Ada Lovelace — née Byron",
+      "reasoning": {
+        "summary": "The user wants one name."
+      },
+      "finish_reason": "stop",
+      "usage": {
+        "input": 3612,
+        "output": 41,
+        "cache_hit": 3400,
+        "cache_miss": 212,
+        "cache_write": 200,
+        "total": 3653
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "reasoning": "The user wants one name.",
+        "text": "Ada Lovelace — née Byron"
+      },
+      "retries": []
+    }
+  ]
+}

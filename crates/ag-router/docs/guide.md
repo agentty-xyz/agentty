@@ -207,7 +207,9 @@ and each stream sent again, is one exchange of four files named by its number, s
 the base URL, and request headers), `0001-request.json` (the body as sent),
 `0001-response-head.json` (status and headers, or the `error` of a request left
 unanswered), and `0001-response.sse`, `.json`, or `.txt` (the body as far as it was
-read, appended while it arrives).
+read, appended while it arrives). The repository's replay suite serves such recordings
+back to the router: `crates/ag-router/tests/fixtures/replay/README.md` describes how to
+scrub one into a regression case.
 
 Secrets stay off disk. Of the endpoint only the scheme, host, and port are written, so
 never its credentials, base path, or query. Request header values are written as

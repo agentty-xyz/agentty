@@ -124,6 +124,17 @@ their VHS tape and a PTY proof, and the e2e suite fails a stale recording with t
 Follow `apps/agentty/tests/e2e/AGENTS.md` for PTY scenarios and
 `skills/refresh-feature-recordings/SKILL.md` for published recordings.
 
+## Provider response replay
+
+Hand-written response tests in `ag-router` and `ag-harness` cover only the shapes their
+authors expected. Replay fixtures are the format for adding responses providers actually
+send: each holds responses in the exchange-recording format, which a local server sends
+back byte for byte, and a committed expectation of what the router decodes. The fixtures
+committed so far are hand-written smoke tests in that format, not recordings. Capture
+with `AG_HARNESS_EXCHANGE_DIR`, then scrub the capture into a fixture as
+`crates/ag-router/tests/fixtures/replay/README.md` describes. A fix to how a provider
+response is read commits its capture as a regression case.
+
 ## Headless worker boundaries
 
 Inject `WorkQueue`, `WorkerHost`, persistence, runtime contracts, and the worker clock.
