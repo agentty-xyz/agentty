@@ -84,12 +84,15 @@ of `requests` says whether a helper sent it (`delegated`) and names the `model` 
 answered, as the harness catalog id `provider/model`. `turn_usage` sums the entries of
 `requests`, which leave out utility work such as titles and reviews: `lead` covers the
 session's own requests and `total` adds the helpers', each with `requests`, `tokens`,
-and `cost_micro_usd`, which is `null` when the harness left a request unpriced.
+and `cost_micro_usd`, which is `null` when the harness left a request unpriced. Its
+`tokens` count each request's `discarded_responses` too, as `cost_micro_usd` does,
+because the provider billed them; an entry's own `tokens` leaves them out.
 `delegate_calls` lists each `delegate` call with its `status` (`verified`, `unverified`,
 or `not_found` for an answer, and otherwise why there was none, such as
 `limit_reached`), the `corrections` asked of the helper, and its `model_requests` and
-`tool_calls`. Like `requests`, `turn_usage` and `delegate_calls` are empty on an agent
-CLI.
+`tool_calls`. On an agent CLI, `requests` and `delegate_calls` are empty, and
+`turn_usage` counts nothing: `requests`, `input`, and `output` are `0`, and the other
+token counts and `cost_micro_usd` are `null`.
 
 ## Exit Codes
 
@@ -153,7 +156,8 @@ not record is `null`, never `0`.
 
 | Field                     | Meaning                                                                                                             |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `purpose`                 | Work the request served: `Turn`, `ContextSummary`, or `Compaction`.                                                 |
+| `purpose`                 | Work the request served: `Turn`, `ContextSummary`, `Compaction`, or `Delegated` for a helper's request.             |
+| `delegated`               | Whether a `delegate` helper sent the request rather than the session's own turn.                                    |
 | `model`                   | Model the request was sent to, such as a summary model.                                                             |
 | `response_model`          | Model the provider reported it answered with.                                                                       |
 | `finish_reason`           | Why the provider stopped, such as `stop`, `tool_calls`, or `length`.                                                |
