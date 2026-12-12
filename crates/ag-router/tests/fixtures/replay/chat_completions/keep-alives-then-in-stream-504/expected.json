@@ -1,0 +1,27 @@
+{
+  "source": "reconstructed",
+  "covers": "A gateway that sends keep-alive comments and then an error event with code `504` inside a `200` stream: retried as a server error, and the retry answers (fixed in ca54f26c3).",
+  "responses": [
+    {
+      "completion": "text",
+      "text": "Ada",
+      "reasoning": null,
+      "finish_reason": "stop",
+      "usage": {
+        "input": 4100,
+        "output": 2,
+        "total": 4102
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "text": "Ada"
+      },
+      "retries": [
+        {
+          "kind": "ServerError",
+          "status": 504
+        }
+      ]
+    }
+  ]
+}

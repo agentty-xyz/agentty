@@ -1,0 +1,25 @@
+{
+  "source": "reconstructed",
+  "covers": "An ordinary streamed answer: `reasoning_content` deltas, text with multi-byte characters, a finish chunk, and usage in a last chunk without choices.",
+  "responses": [
+    {
+      "completion": "text",
+      "text": "Ada Lovelace — née Byron",
+      "reasoning": null,
+      "finish_reason": "stop",
+      "usage": {
+        "input": 120,
+        "output": 14,
+        "reasoning": 6,
+        "cache_hit": 64,
+        "total": 134
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "reasoning": "The user wants a name.",
+        "text": "Ada Lovelace — née Byron"
+      },
+      "retries": []
+    }
+  ]
+}

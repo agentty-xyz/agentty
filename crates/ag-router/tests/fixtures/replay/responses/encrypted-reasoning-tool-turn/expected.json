@@ -1,0 +1,52 @@
+{
+  "source": "reconstructed",
+  "covers": "A tool call and then an answer, each after an encrypted reasoning item with an empty summary, which reads as opaque and never as text (fixed in 710d54a90). The harness replays the same two exchanges as one turn.",
+  "responses": [
+    {
+      "completion": "tool_calls",
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "name": "read",
+          "arguments": {
+            "path": "README.md"
+          },
+          "malformed": null,
+          "assistant_text": null,
+          "reasoning": "opaque"
+        }
+      ],
+      "finish_reason": "tool_calls",
+      "usage": {
+        "input": 2400,
+        "output": 180,
+        "reasoning": 160,
+        "cache_hit": 0,
+        "total": 2580
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "tool_arguments": "{\"path\":\"README.md\"}"
+      },
+      "retries": []
+    },
+    {
+      "completion": "text",
+      "text": "Ada Lovelace",
+      "reasoning": "opaque",
+      "finish_reason": "stop",
+      "usage": {
+        "input": 2650,
+        "output": 40,
+        "reasoning": 32,
+        "cache_hit": 2304,
+        "total": 2690
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "text": "Ada Lovelace"
+      },
+      "retries": []
+    }
+  ]
+}

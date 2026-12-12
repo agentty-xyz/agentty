@@ -1,0 +1,24 @@
+{
+  "source": "reconstructed",
+  "covers": "An ordinary Responses stream with `event:` lines, text deltas with multi-byte characters, and a completed response that repeats its output and reports cached usage.",
+  "responses": [
+    {
+      "completion": "text",
+      "text": "Ada Lovelace — née Byron",
+      "reasoning": null,
+      "finish_reason": "stop",
+      "usage": {
+        "input": 1200,
+        "output": 12,
+        "reasoning": 0,
+        "cache_hit": 1024,
+        "total": 1212
+      },
+      "discarded_usage": [],
+      "streamed": {
+        "text": "Ada Lovelace — née Byron"
+      },
+      "retries": []
+    }
+  ]
+}

@@ -73,6 +73,16 @@ mod run_deltas_test;
 mod run_retries_test;
 
 #[cfg(test)]
+#[cfg(feature = "providers-openai")]
+#[path = "../../ag-router/tests/support/replay_server.rs"]
+mod replay_server;
+
+#[cfg(test)]
+#[cfg(feature = "providers-openai")]
+#[path = "support/run_replay.rs"]
+mod run_replay_test;
+
+#[cfg(test)]
 #[path = "support/run_options.rs"]
 mod run_options_test;
 

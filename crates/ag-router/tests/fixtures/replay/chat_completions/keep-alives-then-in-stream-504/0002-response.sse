@@ -1,0 +1,10 @@
+: keep-alive
+
+data: {"id":"gen-2","object":"chat.completion.chunk","created":1764500130,"model":"replay-model","provider":"upstream","choices":[{"index":0,"delta":{"role":"assistant","content":"Ada"},"finish_reason":null,"native_finish_reason":null}]}
+
+data: {"id":"gen-2","object":"chat.completion.chunk","created":1764500130,"model":"replay-model","provider":"upstream","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop","native_finish_reason":"stop"}]}
+
+data: {"id":"gen-2","object":"chat.completion.chunk","created":1764500130,"model":"replay-model","provider":"upstream","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null,"native_finish_reason":null}],"usage":{"prompt_tokens":4100,"completion_tokens":2,"total_tokens":4102}}
+
+data: [DONE]
+
