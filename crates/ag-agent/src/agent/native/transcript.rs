@@ -15,22 +15,28 @@ const NON_TEXT_INPUT: &str = "[image input]";
 
 /// Translates one settled harness turn.
 pub(super) fn turn(record: TurnRecord) -> TranscriptTurn {
-    TranscriptTurn {
-        failure: record.error.map(|failure| failure.kind.to_string()),
-        finished_at: record.finished_at,
-        index: record.turn.get(),
-        input: record.input.into_iter().map(input_text).collect(),
-        instructions: record.instructions,
-        items: record.items.into_iter().filter_map(item).collect(),
-        started_at: record.started_at,
-        status: status(record.status),
-        usage: record.usage.map(|usage| TranscriptUsage {
-            cache_read: usage.cache_read,
-            input: usage.input,
-            output: usage.output,
-            reasoning: usage.reasoning,
-        }),
+    let mut turn = TranscriptTurn::new(
+        record.turn.get(),
+        status(record.status),
+        record.started_at,
+        record.finished_at,
+    );
+    if let Some(failure) = record.error {
+        turn.attempts = failure.attempts;
+        turn.failure = Some(failure.kind.to_string());
+        turn.retry_wait = failure.retry_wait;
     }
+    turn.input = record.input.into_iter().map(input_text).collect();
+    turn.instructions = record.instructions;
+    turn.items = record.items.into_iter().filter_map(item).collect();
+    turn.usage = record.usage.map(|usage| TranscriptUsage {
+        cache_read: usage.cache_read,
+        input: usage.input,
+        output: usage.output,
+        reasoning: usage.reasoning,
+    });
+
+    turn
 }
 
 /// Returns an input block's text, or [`NON_TEXT_INPUT`] for any other

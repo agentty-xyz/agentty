@@ -9,17 +9,16 @@ use crate::presentation::trajectory::{TrajectoryFocus, TrajectoryPanel};
 /// Returns a completed turn at `index` prompting `prompt` and producing
 /// `items`.
 fn turn(index: u64, prompt: &str, items: Vec<TranscriptItem>) -> TranscriptTurn {
-    TranscriptTurn {
-        failure: None,
-        finished_at: UNIX_EPOCH,
+    let mut turn = TranscriptTurn::new(
         index,
-        input: vec![prompt.to_string()],
-        instructions: None,
-        items,
-        started_at: UNIX_EPOCH,
-        status: TranscriptTurnStatus::Completed,
-        usage: None,
-    }
+        TranscriptTurnStatus::Completed,
+        UNIX_EPOCH,
+        UNIX_EPOCH,
+    );
+    turn.input = vec![prompt.to_string()];
+    turn.items = items;
+
+    turn
 }
 
 /// Returns a two-turn trajectory whose second turn makes one tool call.

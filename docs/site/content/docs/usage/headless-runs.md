@@ -160,9 +160,26 @@ ends at the first stream event that starts or continues text, reasoning, or a to
 it is `null` for a response that arrived as one body instead of a stream, or that
 carried no output. All three are `null` for turns recorded before Agentty measured them.
 
-A request that failed without a response is not listed, so its retries show in the
-failure the turn printed instead: when the request was sent more than once, the notice
-says how many times and how long it waited between the attempts in total.
+A request that failed without a response is not listed, so its retries show on its turn
+instead: in `turns[].attempts` and `retry_wait_ms`, described under [Turns](#turns), and
+in the failure the turn printed, which says how many times the request was sent and how
+long it waited between the attempts in total when it was sent more than once.
+
+### Turns
+
+`turns` lists every harness turn of the session in order, each with its `status`
+(`completed`, `failed`, or `interrupted`) and the `failure` kind of a turn that did not
+complete. A turn that failed on a model request also carries that request's delivery, so
+a failure after retries shows how hard the request was tried:
+
+| Field           | Meaning                                                                      |
+| --------------- | ---------------------------------------------------------------------------- |
+| `attempts`      | Times the failed request was sent, the first included: `1` when not retried. |
+| `retry_wait_ms` | Time the failed request waited between its attempts in total.                |
+
+Both are `null` for a turn that completed or failed on something other than a model
+request, when the provider reported no count, and for turns recorded before Agentty
+stored them.
 
 ## Provider Exchanges
 

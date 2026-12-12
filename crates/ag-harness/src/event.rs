@@ -364,7 +364,7 @@ impl RunEventKind {
     }
 
     /// Returns `duration` in whole milliseconds, saturating at `u64::MAX`.
-    fn whole_millis(duration: Duration) -> u64 {
+    pub(crate) fn whole_millis(duration: Duration) -> u64 {
         u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
     }
 

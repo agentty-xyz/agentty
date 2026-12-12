@@ -952,6 +952,15 @@
     "TurnFailure": {
       "type": "object",
       "properties": {
+        "attempts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Times the model request that failed the turn was sent, the first\nincluded, when known."
+        },
         "kind": {
           "$ref": "#/$defs/ErrorKind",
           "description": "Failure classification; `cancelled` for a cancelled turn."
@@ -966,12 +975,21 @@
             }
           ],
           "description": "The run limit a `budget_exhausted` turn reached."
+        },
+        "retry_wait_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Milliseconds the failed model request waited between its attempts\nin total, where `attempts` is known."
         }
       },
       "required": [
         "kind"
       ],
-      "description": "Why a settled turn stopped, as [`crate::event::RunFailure`] reports a\nlive run's failure without its message.\n\nOn the wire it is an object with `kind` and, for `budget_exhausted`, the\n`limit` it reached."
+      "description": "Why a settled turn stopped, as [`crate::event::RunFailure`] reports a\nlive run's failure without its message.\n\nOn the wire it is an object with `kind`, for `budget_exhausted` the\n`limit` it reached, and, when known, the failed model request's\n`attempts` and `retry_wait_ms`."
     },
     "ErrorKind": {
       "oneOf": [

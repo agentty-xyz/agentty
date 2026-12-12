@@ -125,7 +125,7 @@ async fn version_13_sessions_keep_their_schema_history_and_accept_text_runs_with
     drop(harness);
 
     // Assert
-    assert_eq!(migration_version(&database).await?, 18);
+    assert_eq!(migration_version(&database).await?, 19);
     assert_eq!(
         (totals.turns, totals.unknown_turns),
         (5, 3),
@@ -137,6 +137,14 @@ async fn version_13_sessions_keep_their_schema_history_and_accept_text_runs_with
         .map(|record| record.usage.is_some())
         .collect();
     assert_eq!(usage, [false, false, false, true, true]);
+    let failure = transcript[2]
+        .error
+        .ok_or("the legacy failed turn keeps its failure")?;
+    assert_eq!(
+        (failure.attempts, failure.retry_wait),
+        (None, None),
+        "a turn failed before its delivery was stored reads it as unknown"
+    );
     assert!(!output_schema_required(&database).await?);
     assert_eq!(
         structured.result?,

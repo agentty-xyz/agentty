@@ -20,16 +20,17 @@ const NARROW: Rect = Rect::new(0, 0, 60, 20);
 /// Returns a panel on two turns, the second with a tool call whose long
 /// output overflows the inspector.
 fn panel() -> TrajectoryPanel {
-    let turn = |index, items| TranscriptTurn {
-        failure: None,
-        finished_at: UNIX_EPOCH,
-        index,
-        input: vec!["Prompt".to_string()],
-        instructions: None,
-        items,
-        started_at: UNIX_EPOCH,
-        status: TranscriptTurnStatus::Completed,
-        usage: None,
+    let turn = |index, items| {
+        let mut turn = TranscriptTurn::new(
+            index,
+            TranscriptTurnStatus::Completed,
+            UNIX_EPOCH,
+            UNIX_EPOCH,
+        );
+        turn.input = vec!["Prompt".to_string()];
+        turn.items = items;
+
+        turn
     };
     let output = "line\n".repeat(60);
     let trajectory = Trajectory::new(vec![

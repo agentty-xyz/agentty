@@ -15,7 +15,7 @@ use super::support::{
 use crate::context::{HistoryTurn, TurnStop};
 use crate::gated_store_test::{GatedStore, PauseAt};
 use crate::input::TurnInput;
-use crate::model::{ModelError, ModelMessage};
+use crate::model::{ModelError, ModelErrorType, ModelMessage, ProviderStatus};
 use crate::reservation::TURN_LEASE_SECONDS;
 use crate::reservation::tests::fixture::AcquiredTurnFixture as _;
 use crate::session::{NewSession, SessionError};
@@ -74,6 +74,123 @@ VALUES ('session-a', 0, 'running', NULL, 310, 10, 10)
 
     // Assert
     assert_eq!(turn, ("running".to_string(), None));
+}
+
+#[tokio::test]
+async fn a_turn_failed_before_its_delivery_was_stored_reads_it_as_unknown() {
+    // Arrange: a database at the migration before delivery was stored holds
+    // a turn that failed on an overloaded provider.
+    let temp_dir = tempdir().expect("temporary directory should be created");
+    let database_path = temp_dir.path().join("harness.db");
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(OPEN_OPTIONS.connect_options(&database_path))
+        .await
+        .expect("legacy database should open");
+    sqlx::migrate!("./migrations")
+        .run_to(18, &pool)
+        .await
+        .expect("legacy migrations should run");
+    sqlx::query(
+        r"
+INSERT INTO session (id, output_schema, max_history_bytes, created_at, updated_at)
+VALUES ('session-a', '{}', 100000, 10, 10)
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy session should be inserted");
+    sqlx::query(
+        r"
+INSERT INTO session_turn (
+    session_id, turn_position, status, error_type, lease_expires_at, created_at, updated_at
+)
+VALUES ('session-a', 0, 'failed', 'overloaded', NULL, 10, 12)
+",
+    )
+    .execute(&pool)
+    .await
+    .expect("legacy turn should be inserted");
+    pool.close().await;
+
+    // Act
+    let database = Database::open(&database_path)
+        .await
+        .expect("upgraded database should open");
+    let transcript = database
+        .load_transcript("session-a", &TurnRange::All)
+        .await
+        .expect("transcript should load");
+
+    // Assert
+    assert_eq!(transcript.len(), 1);
+    assert_eq!(transcript[0].status, TurnStatus::Failed);
+    assert_eq!(transcript[0].error_type.as_deref(), Some("overloaded"));
+    assert_eq!(transcript[0].error_attempts, None);
+    assert_eq!(transcript[0].error_retry_wait, None);
+}
+
+#[tokio::test]
+async fn a_turn_failed_on_a_retried_request_keeps_its_attempts_and_wait_in_forks() {
+    // Arrange
+    let database = Database::open_in_memory()
+        .await
+        .expect("database should open");
+    database
+        .create_session(&NewSession::new("session-a", schema()), None, 100_000)
+        .await
+        .expect("session should be created");
+    let acquired = AcquiredTurn::begin(
+        Arc::new(database.clone()),
+        "session-a",
+        &TurnInput::from("prompt"),
+        &turn_options(),
+        0,
+    )
+    .await
+    .expect("turn should begin");
+    let turn_position = acquired.guard.owner().turn_position;
+    let exhausted = TurnError::Model(ModelError::classified_request(
+        ModelErrorType::Transport,
+        ProviderStatus {
+            attempts: Some(3),
+            retry_wait: Some(Duration::from_millis(2_250)),
+            ..ProviderStatus::default()
+        },
+        std::io::Error::other("connection reset").into(),
+    ));
+    database
+        .fail_turn("session-a", turn_position, &exhausted)
+        .await
+        .expect("turn should fail");
+
+    // Act
+    database
+        .fork_session("session-a", turn_position, "session-b")
+        .await
+        .expect("session should fork");
+    let transcripts = [
+        database
+            .load_transcript("session-a", &TurnRange::All)
+            .await
+            .expect("transcript should load"),
+        database
+            .load_transcript("session-b", &TurnRange::All)
+            .await
+            .expect("fork transcript should load"),
+    ];
+
+    // Assert
+    for transcript in transcripts {
+        assert_eq!(transcript.len(), 1);
+        assert_eq!(transcript[0].error_type.as_deref(), Some("transport"));
+        assert_eq!(transcript[0].error_attempts, Some(3));
+        assert_eq!(
+            transcript[0].error_retry_wait,
+            Some(Duration::from_millis(2_250))
+        );
+    }
+    drop(acquired);
 }
 
 #[tokio::test]

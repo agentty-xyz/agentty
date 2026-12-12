@@ -356,7 +356,7 @@ fn stored_classifications_read_as_the_kinds_live_runs_report() {
     // Act
     let kinds: Vec<_> = stored
         .iter()
-        .map(|stored| TurnRecord::stored_error(stored).map(|error| error.kind))
+        .map(|stored| ErrorKind::from_stored_name(stored))
         .collect();
 
     // Assert
@@ -384,9 +384,14 @@ fn record_round_trips_with_millisecond_times_and_typed_errors() -> Result<(), se
     let mut limited =
         stored(Vec::new()).with_error_type(Some("budget_exhausted:tool_calls".to_string()));
     limited.status = TurnStatus::Failed;
+    let mut retried = stored(Vec::new())
+        .with_error_type(Some("overloaded".to_string()))
+        .with_error_delivery(Some(6), Some(Duration::from_millis(7_250)));
+    retried.status = TurnStatus::Failed;
     let records = [
         TurnRecord::from_stored(cancelled),
         TurnRecord::from_stored(limited),
+        TurnRecord::from_stored(retried),
     ];
 
     // Act
@@ -411,6 +416,14 @@ fn record_round_trips_with_millisecond_times_and_typed_errors() -> Result<(), se
     assert_eq!(
         encoded[1]["error"],
         json!({"kind": "budget_exhausted", "limit": "tool_calls"})
+    );
+    assert_eq!(
+        encoded[2]["error"],
+        json!({"kind": "overloaded", "attempts": 6, "retry_wait_ms": 7_250})
+    );
+    assert_eq!(
+        records[2].error.and_then(|error| error.retry_wait),
+        Some(Duration::from_millis(7_250))
     );
     assert_eq!(decoded, records);
     assert!(invalid.is_err(), "a budget failure must name its limit");

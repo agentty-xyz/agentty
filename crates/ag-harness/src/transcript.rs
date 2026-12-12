@@ -8,7 +8,7 @@
 //! [`Item`] type of live run events for what each turn produced.
 
 use std::ops::Range;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError};
-use crate::event::{Item, RunEvent, ToolCallItem, ToolCallStatus, TurnIndex};
+use crate::event::{Item, RunEvent, RunEventKind, ToolCallItem, ToolCallStatus, TurnIndex};
 use crate::input::InputBlock;
 use crate::limit::LimitKind;
 use crate::model::ModelMessage;
@@ -24,6 +24,7 @@ use crate::run::{RunOutput, Usage};
 use crate::schema_contract;
 use crate::store::StoredTurn;
 use crate::tool::ToolCall;
+use crate::turn::TurnError;
 use crate::usage::{Cost, TurnUsage};
 
 /// Which settled turns a transcript returns, oldest first.
@@ -200,7 +201,17 @@ impl TurnRecord {
         let usage = TurnUsage::settled(turn.usage, turn.outcome.as_ref());
         let mut record = Self {
             cost: usage.and_then(|usage| usage.cost),
-            error: turn.error_type.as_deref().and_then(Self::stored_error),
+            // A record naming no kind, such as an expired lease's
+            // `interrupted`, reports no failure.
+            error: turn
+                .error_type
+                .as_deref()
+                .and_then(ErrorKind::from_stored_name)
+                .map(|kind| TurnFailure {
+                    attempts: turn.error_attempts,
+                    kind,
+                    retry_wait: turn.error_retry_wait,
+                }),
             finished_at: turn.finished_at,
             input: Vec::new(),
             instructions: None,
@@ -229,12 +240,6 @@ impl TurnRecord {
         }
 
         record
-    }
-
-    /// Returns the failure a store recorded, or `None` for a record naming
-    /// no kind, such as an expired lease's `interrupted`.
-    fn stored_error(stored: &str) -> Option<TurnFailure> {
-        ErrorKind::from_stored_name(stored).map(|kind| TurnFailure { kind })
     }
 
     /// Adds one persisted message of the turn; `answer` says whether it is
@@ -344,15 +349,43 @@ impl TurnRecord {
 /// Why a settled turn stopped, as [`crate::event::RunFailure`] reports a
 /// live run's failure without its message.
 ///
-/// On the wire it is an object with `kind` and, for `budget_exhausted`, the
-/// `limit` it reached.
+/// On the wire it is an object with `kind`, for `budget_exhausted` the
+/// `limit` it reached, and, when known, the failed model request's
+/// `attempts` and `retry_wait_ms`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(into = "TurnFailureFields", try_from = "TurnFailureFields")]
 #[non_exhaustive]
 pub struct TurnFailure {
+    /// Times the model request that failed the turn was sent, the first
+    /// included, as [`crate::RunError::attempts`] reports them: more than
+    /// `1` once its retries ran out. `None` for a failure of anything but a
+    /// model request, when the request did not report them, and for a turn
+    /// recorded before they were stored.
+    pub attempts: Option<u32>,
     /// Failure classification, as the live run reported it;
     /// [`ErrorKind::Cancelled`] for a cancelled turn.
     pub kind: ErrorKind,
+    /// Time the failed model request waited between its attempts in total,
+    /// where [`Self::attempts`] is reported; in whole milliseconds as
+    /// `retry_wait_ms` on the wire.
+    pub retry_wait: Option<Duration>,
+}
+
+impl TurnFailure {
+    /// Returns the failure a store records for a turn that stopped on
+    /// `error`.
+    pub(crate) fn of(error: &TurnError) -> Self {
+        let (attempts, retry_wait) = match error {
+            TurnError::Model(error) => (error.attempts(), error.retry_wait()),
+            _ => (None, None),
+        };
+
+        Self {
+            attempts,
+            kind: error.kind(),
+            retry_wait,
+        }
+    }
 }
 
 /// One input block of a transcript turn.
@@ -391,7 +424,9 @@ impl TryFrom<TurnFailureFields> for TurnFailure {
 
     fn try_from(fields: TurnFailureFields) -> Result<Self, Self::Error> {
         Ok(Self {
+            attempts: fields.attempts,
             kind: fields.kind.with_limit(fields.limit)?,
+            retry_wait: fields.retry_wait_ms.map(Duration::from_millis),
         })
     }
 }
@@ -400,21 +435,31 @@ impl TryFrom<TurnFailureFields> for TurnFailure {
 #[derive(Deserialize, JsonSchema, Serialize)]
 #[schemars(rename = "TurnFailure")]
 struct TurnFailureFields {
+    /// Times the model request that failed the turn was sent, the first
+    /// included, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attempts: Option<u32>,
     /// Failure classification; `cancelled` for a cancelled turn.
     kind: ErrorKindName,
     /// The run limit a `budget_exhausted` turn reached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     limit: Option<LimitKind>,
+    /// Milliseconds the failed model request waited between its attempts
+    /// in total, where `attempts` is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_wait_ms: Option<u64>,
 }
 
 impl From<TurnFailure> for TurnFailureFields {
     fn from(failure: TurnFailure) -> Self {
         Self {
+            attempts: failure.attempts,
             kind: failure.kind.into(),
             limit: match failure.kind {
                 ErrorKind::BudgetExhausted(limit) => Some(limit),
                 _ => None,
             },
+            retry_wait_ms: failure.retry_wait.map(RunEventKind::whole_millis),
         }
     }
 }

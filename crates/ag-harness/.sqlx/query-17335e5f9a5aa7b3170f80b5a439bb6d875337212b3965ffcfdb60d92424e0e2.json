@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nUPDATE session_turn\nSET status = 'failed', error_type = ?, error_attempts = ?, error_retry_wait_ms = ?,\n    lease_expires_at = NULL, updated_at = ?\nWHERE session_id = ? AND turn_position = ? AND status = 'running'\n  AND owner_token = ? AND lease_expires_at > ?\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "17335e5f9a5aa7b3170f80b5a439bb6d875337212b3965ffcfdb60d92424e0e2"
+}

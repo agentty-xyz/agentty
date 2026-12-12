@@ -32,7 +32,7 @@ use crate::session::{
 };
 use crate::store::{StoreBackend, StoredTurn};
 use crate::tool::{MalformedArguments, ToolCall, UnknownToolCall};
-use crate::transcript::{TurnRange, TurnRecord, TurnStatus};
+use crate::transcript::{TurnFailure, TurnRange, TurnRecord, TurnStatus};
 use crate::turn_options_snapshot::StoredTurnOptions;
 use crate::usage::{StoredTurnUsage, TurnUsage};
 use crate::write_journal::{WriteRecord, WriteStatus, content_hash};
@@ -193,6 +193,8 @@ struct TranscriptMessageRow {
 
 struct TranscriptTurnRow {
     created_at: i64,
+    error_attempts: Option<i64>,
+    error_retry_wait_ms: Option<i64>,
     error_type: Option<String>,
     status: String,
     terminal_outcome: Option<String>,
@@ -233,6 +235,13 @@ impl TranscriptTurnRow {
             messages,
         )
         .with_error_type(self.error_type)
+        .with_error_delivery(
+            self.error_attempts
+                .and_then(|attempts| u32::try_from(attempts).ok()),
+            self.error_retry_wait_ms
+                .and_then(|wait| u64::try_from(wait).ok())
+                .map(Duration::from_millis),
+        )
         .with_outcome(outcome)
         .with_text_output(text_output)
         .with_usage(usage))
@@ -1317,7 +1326,12 @@ WHERE id = ?
     }
 
     async fn fail_turn(&self, owner: &TurnOwner, error: &TurnError) -> Result<(), SessionError> {
-        let error_type = error.kind().stored_name();
+        let failure = TurnFailure::of(error);
+        let error_type = failure.kind.stored_name();
+        let error_attempts = failure.attempts.map(i64::from);
+        let error_retry_wait_ms = failure
+            .retry_wait
+            .map(|wait| i64::try_from(wait.as_millis()).unwrap_or(i64::MAX));
         let mut transaction = ag_sqlite::begin_write(&self.pool)
             .await
             .session_context("fail persistent session turn")?;
@@ -1328,11 +1342,14 @@ WHERE id = ?
         let result = sqlx::query!(
             r"
 UPDATE session_turn
-SET status = 'failed', error_type = ?, lease_expires_at = NULL, updated_at = ?
+SET status = 'failed', error_type = ?, error_attempts = ?, error_retry_wait_ms = ?,
+    lease_expires_at = NULL, updated_at = ?
 WHERE session_id = ? AND turn_position = ? AND status = 'running'
   AND owner_token = ? AND lease_expires_at > ?
 ",
             error_type,
+            error_attempts,
+            error_retry_wait_ms,
             now,
             session_id,
             turn_position,
@@ -1971,7 +1988,7 @@ async fn load_transcript_from(
         TranscriptTurnRow,
         r#"
 SELECT turn_position AS "turn_position!: i64", status AS "status!: String", error_type,
-       turn_options, terminal_outcome, created_at AS "created_at!: i64",
+       error_attempts, error_retry_wait_ms, turn_options, terminal_outcome, created_at AS "created_at!: i64",
        updated_at AS "updated_at!: i64", usage
 FROM session_turn
 WHERE session_id = ? AND status IN ('completed', 'failed', 'interrupted')
@@ -2076,11 +2093,13 @@ ON CONFLICT(id) DO NOTHING
     for statement in [
         r"
 INSERT INTO session_turn (
-    session_id, turn_position, status, error_type, lease_expires_at, created_at, updated_at,
-    owner_token, turn_options, host_id, host_request, terminal_outcome, model_snapshot, usage
+    session_id, turn_position, status, error_type, error_attempts, error_retry_wait_ms,
+    lease_expires_at, created_at, updated_at, owner_token, turn_options, host_id,
+    host_request, terminal_outcome, model_snapshot, usage
 )
-SELECT ?, turn_position, status, error_type, lease_expires_at, created_at, updated_at,
-       owner_token, turn_options, host_id, host_request, terminal_outcome, model_snapshot, usage
+SELECT ?, turn_position, status, error_type, error_attempts, error_retry_wait_ms,
+       lease_expires_at, created_at, updated_at, owner_token, turn_options, host_id,
+       host_request, terminal_outcome, model_snapshot, usage
 FROM session_turn WHERE session_id = ? AND turn_position <= ?
 ",
         r"
