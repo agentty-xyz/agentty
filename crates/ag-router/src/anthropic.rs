@@ -5,9 +5,9 @@
 //! consecutive messages of one role merge into one message, and turn
 //! instructions become a user text block under the shared instructions
 //! heading. Unless the policy turns it off, the last tool definition, the
-//! last `system` block, and the last message's last block that is not
-//! signed thinking carry a `cache_control` breakpoint, so a request that
-//! repeats an earlier request's prefix reads it from the prompt cache.
+//! first and last `system` blocks, and the last message's last block that
+//! is not signed thinking carry a `cache_control` breakpoint, so a request
+//! that repeats an earlier request's prefix reads it from the prompt cache.
 //!
 //! The output schema is stated in a last `system` block by default
 //! ([`StructuredOutputMode::Prompt`]). Under native output, the
@@ -623,15 +623,27 @@ fn replayed_blocks(content: &str) -> Option<Vec<Value>> {
     valid.then_some(blocks)
 }
 
-/// Marks the stable prefix of a request with `cache_control` breakpoints:
-/// the last tool definition, the last `system` block, and the last block of
-/// the last message that is not signed thinking, which the API does not let
-/// carry one. A later request whose prefix repeats up to a breakpoint reads
-/// it from the cache. The entry written at the previous request's last
-/// message carries no marker on the next request: the next request's last
-/// breakpoint finds it by the API's lookback of up to 20 blocks, so a turn
-/// that appends more blocks than that rewrites the conversation's cache.
-/// The tools and `system` breakpoints are read however long a turn grows.
+/// Marks the stable prefix of a request with at most four `cache_control`
+/// breakpoints, the API's limit: the last tool definition, the first and
+/// the last `system` blocks, and the last block of the last message that is
+/// not signed thinking, which the API does not let carry one. A later
+/// request whose prefix repeats up to a breakpoint reads it from the cache.
+///
+/// The first `system` block holds the instructions requests of one
+/// worktree share, while a later one, such as the prompted output schema,
+/// differs between kinds of request; its own breakpoint lets a request of
+/// another kind with the same tools read the shared block. Session turns
+/// still share no prefix with their commit-message and review requests:
+/// those offer only `read`, without the session's comparison base, `bash`
+/// escape clause, or MCP tools, and their system prompt lacks the session's
+/// harness preamble. Offering them the session's write-capable tools to
+/// match would weaken their read-only boundary, so they stay apart.
+///
+/// The entry written at the previous request's last message carries no
+/// marker on the next request: the next request's last breakpoint finds it
+/// by the API's lookback of up to 20 blocks, so a turn that appends more
+/// blocks than that rewrites the conversation's cache. The tools and
+/// `system` breakpoints are read however long a turn grows.
 fn mark_cache_breakpoints(
     tools: &mut [ToolPayload<'_>],
     system: &mut [Value],
@@ -639,6 +651,10 @@ fn mark_cache_breakpoints(
 ) {
     if let Some(tool) = tools.last_mut() {
         tool.cache_control = Some(ephemeral_cache_control());
+    }
+    // A lone block is also the last, which the loop below marks once more.
+    if let Some(block) = system.first_mut().and_then(Value::as_object_mut) {
+        block.insert("cache_control".to_string(), ephemeral_cache_control());
     }
     let last_message_block = messages.last_mut().and_then(|message| {
         message

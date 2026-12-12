@@ -480,17 +480,19 @@ as first sent. Text, thinking, and tool-argument deltas reach a `DeltaObserver`,
 thinking blocks separated by a blank line, and a forced-tool answer streams as text,
 after any text the model wrote before the call, which the completion leaves out of the
 answer. Unless `with_cache_breakpoints(false)` turns it off, the last tool definition,
-the last `system` block, and the last message's last block that is not signed thinking
-carry a `cache_control: {"type": "ephemeral"}` breakpoint, so a request repeating an
-earlier prefix reads it from the prompt cache. Usage counts cache reads and writes as
-input and reports the writes. A `max_tokens`, `pause_turn`, or `refusal` stop is an
-incomplete response; one that stopped at the output bound keeps the bounded tail of the
-last content it generated, here and for the other protocols, so a runaway response can
-be diagnosed. A `model_context_window_exceeded` stop or a "prompt is too long" `400` is
-a context overflow, and an HTTP `529` keeps its status for the caller's overload
-handling. A stream `error` event fails as the HTTP status its type stands for, such as
-`529` for `overloaded_error`, and is retried as the policy retries that status, reported
-to the `RetryObserver`, whether or not content had begun.
+the first and last `system` blocks, and the last message's last block that is not signed
+thinking carry a `cache_control: {"type": "ephemeral"}` breakpoint, at most the API's
+four, so a request repeating an earlier prefix reads it from the prompt cache. The first
+`system` block's own breakpoint lets requests with the same tools but a different output
+schema share it. Usage counts cache reads and writes as input and reports the writes. A
+`max_tokens`, `pause_turn`, or `refusal` stop is an incomplete response; one that
+stopped at the output bound keeps the bounded tail of the last content it generated,
+here and for the other protocols, so a runaway response can be diagnosed. A
+`model_context_window_exceeded` stop or a "prompt is too long" `400` is a context
+overflow, and an HTTP `529` keeps its status for the caller's overload handling. A
+stream `error` event fails as the HTTP status its type stands for, such as `529` for
+`overloaded_error`, and is retried as the policy retries that status, reported to the
+`RetryObserver`, whether or not content had begun.
 
 ## MiniMax
 

@@ -367,7 +367,8 @@ pub(crate) enum ThinkingBinding {
 /// prompt-cache breakpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CacheBreakpoints {
-    /// Send `cache_control` on the tools, `system`, and the last message.
+    /// Send `cache_control` on the tools, the first and last `system`
+    /// blocks, and the last message.
     Marked,
     /// Send no `cache_control`.
     Unmarked,
@@ -742,11 +743,11 @@ impl ProviderSpec {
 
     /// Sets whether an Anthropic Messages request marks its stable prefix
     /// with `cache_control: {"type": "ephemeral"}` breakpoints, on by
-    /// default: the last tool definition, the last `system` block, and the
-    /// last block of the last message that is not signed thinking, three of
-    /// the API's four breakpoints. A cache write costs more than uncached
-    /// input, so a host whose requests share no prefix may turn it off;
-    /// other protocols fail validation with it on.
+    /// default: the last tool definition, the first and last `system`
+    /// blocks, and the last block of the last message that is not signed
+    /// thinking, at most the API's four breakpoints. A cache write costs more
+    /// than uncached input, so a host whose requests share no prefix may turn
+    /// it off; other protocols fail validation with it on.
     #[must_use]
     pub fn with_cache_breakpoints(mut self, cache_breakpoints: bool) -> Self {
         self.cache_breakpoints = if cache_breakpoints {
