@@ -244,6 +244,22 @@ sha256 = "11128171d7c8c976a612556bd468c74d659926ef0bb435543fa069c34c87b164"
 unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
+id = "delegate_answer_cut_note"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_answer_cut_note.txt"
+owner = "ag-harness"
+sha256 = "8c01dff0f38154f9d9c329d7470dda482038a48b1db2807627fb2f7b701bf810"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_incomplete_answer_note"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_incomplete_answer_note.txt"
+owner = "ag-harness"
+sha256 = "71c6fd2f5965b882c6554f4c093e4fcee98ac0b86678d44e963d4f9aeb2e9187"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
 id = "dropped_rounds_note"
 kind = "template"
 source = "crates/ag-harness/src/template/dropped_rounds_note.txt"

@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use askama::Template;
 use serde_json::{Value, json};
 use tokio::time;
 
@@ -23,6 +24,7 @@ use crate::model::{ModelError, ModelMessage, ModelRequest};
 use crate::request_option::OutputMode;
 use crate::reservation::WriteJournal;
 use crate::run::Usage;
+use crate::template_text::without_final_newline;
 use crate::tool::{ArgumentRepair, ToolCall, ToolDefinition, ToolSet};
 use crate::turn::{DelegateOutcome, ModelRequestActivity, ToolActivity, TurnError, TurnOptions};
 use crate::usage::TurnUsage;
@@ -78,7 +80,14 @@ const CUT_SHORT: &str = "the helper's response hit the output limit before it ga
 
 /// Note that ends a child's answer still cut short at its output limit.
 const INCOMPLETE_ANSWER_NOTE: &str =
-    "\n[harness] The helper's answer hit the output limit and was cut off; it may be incomplete.";
+    without_final_newline(include_str!("template/delegate_incomplete_answer_note.txt"));
+
+/// Note that ends a child's answer cut at the delegation's answer size.
+#[derive(Template)]
+#[template(path = "delegate_answer_cut_note.txt", escape = "none")]
+struct AnswerCutNoteTemplate {
+    max_bytes: usize,
+}
 
 /// Turns on the experimental `delegate` tool for one run or turn, with the
 /// bounds of each child it starts.
@@ -547,16 +556,17 @@ fn question(call: &ToolCall, repairs: &mut Vec<ArgumentRepair>) -> Result<String
 fn answer_result(answer: &str, max_bytes: NonZeroUsize, incomplete: bool) -> String {
     let max_bytes = max_bytes.get();
     let unfinished = if incomplete {
-        INCOMPLETE_ANSWER_NOTE
+        format!("\n{INCOMPLETE_ANSWER_NOTE}")
     } else {
-        ""
+        String::new()
     };
     if answer.len() <= max_bytes {
         return format!("{answer}{unfinished}");
     }
     let kept = &answer[..answer.floor_char_boundary(max_bytes)];
+    let cut = AnswerCutNoteTemplate { max_bytes };
 
-    format!("{kept}\n[harness] The helper's answer was cut at {max_bytes} bytes.{unfinished}")
+    format!("{kept}\n{cut}{unfinished}")
 }
 
 /// Returns the hint for a `delegate` call that the turn's own `limit`
