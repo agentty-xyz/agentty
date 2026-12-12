@@ -292,11 +292,43 @@ sha256 = "d0467ae1209ddfdff7d95d5c4f7c2c4463dc7c0dfd7477c7b03d042594bd639a"
 unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
+id = "delegate_invalid_path_reason"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_invalid_path_reason.txt"
+owner = "ag-harness"
+sha256 = "0b92261a56311f654cb97684ac943ce0e8fa7c9d3ab1a08c5f80cb1dc23ef777"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
 id = "delegate_model_requests_hint"
 kind = "template"
 source = "crates/ag-harness/src/template/delegate_model_requests_hint.txt"
 owner = "ag-harness"
 sha256 = "226d1df30d3249fda8b6b00406d3246545776afe74df3cdb6e077120e3b78dfe"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_not_found_hint"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_not_found_hint.txt"
+owner = "ag-harness"
+sha256 = "1de88d87b52b5a93d66d792b74d4e972daf26446fe31cdee469f5b9ad0850b09"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_quote_too_short_reason"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_quote_too_short_reason.txt"
+owner = "ag-harness"
+sha256 = "8dad12a4d999211508fabcdf81827de8985c3a4a6327e12d4cf6b0c468bbe050"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_text_not_found_reason"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_text_not_found_reason.txt"
+owner = "ag-harness"
+sha256 = "805d5927acbb1be5c2068c29aad235db957e669292a5b31650dbf43e2cb8846d"
 unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
@@ -321,6 +353,22 @@ kind = "template"
 source = "crates/ag-harness/src/template/delegate_unanswered_hint.txt"
 owner = "ag-harness"
 sha256 = "d76ff68be08e6a2a543d11330d732f26b34ff9906917161ad88a5abb57f17e5f"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_uncited_mismatch"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_uncited_mismatch.txt"
+owner = "ag-harness"
+sha256 = "41f3fcf4714d50ab8c4b442dd91c148b7e403382eb81864730801f4242b46044"
+unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+
+[[instruction]]
+id = "delegate_unverified_hint"
+kind = "template"
+source = "crates/ag-harness/src/template/delegate_unverified_hint.txt"
+owner = "ag-harness"
+sha256 = "c67d642c493675161632b5438913a1bf0200b233d923cb305a10e72c4871c0a2"
 unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
