@@ -16,6 +16,7 @@ use ag_sync_types::human_input::{Forecast, Level};
 use ag_sync_types::model::TaskKind;
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
 use serde_json::Value;
+use sqlx::Connection;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
@@ -839,6 +840,61 @@ async fn a_member_that_left_the_roster_while_it_joined_is_taken_out_again() {
     // Assert
     assert!(outcome.is_err_and(|error| error.to_string().contains("left the roster")));
     assert_eq!(members.members.len(), 1);
+}
+
+#[tokio::test]
+async fn a_roster_that_cannot_be_read_leaves_the_member_that_joined_in_the_project() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.acme().await;
+    fixture.members(&["bob"]).await;
+    fixture
+        .project(add_to("acme", "bob"))
+        .await
+        .expect("bob joins");
+    let store: Arc<dyn Store> = Arc::new(
+        SqliteStore::open(&fixture.file)
+            .await
+            .expect("the file opens"),
+    );
+    let roster = Roster::new(
+        Arc::clone(&store),
+        Arc::new(SystemClock),
+        Arc::new(OsEntropy),
+    );
+    let service = SyncService::new(
+        store,
+        Arc::new(SystemClock),
+        Arc::new(OsEntropy),
+        1_000,
+        Arc::new(Notify::new()),
+    );
+    let operator = Operator {
+        json: false,
+        roster: &roster,
+        service: &service,
+    };
+    let owned = operator.find("acme").await.expect("the project is found");
+    let bob = roster.member("bob").await.expect("bob is on the roster");
+    let mut connection =
+        sqlx::SqliteConnection::connect(&format!("sqlite://{}", fixture.file.display()))
+            .await
+            .expect("the file opens");
+    sqlx::query("DROP TABLE roster")
+        .execute(&mut connection)
+        .await
+        .expect("the table drops");
+
+    // Act
+    let outcome = operator.confirm(&owned, &bob).await;
+    let members = service
+        .members(&owned.access)
+        .await
+        .expect("the members are listed");
+
+    // Assert
+    assert!(outcome.is_err_and(|error| !error.to_string().contains("left the roster")));
+    assert_eq!(members.members.len(), 2);
 }
 
 #[tokio::test]

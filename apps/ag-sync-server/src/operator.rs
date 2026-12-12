@@ -384,14 +384,12 @@ impl Operator<'_> {
     /// Takes `invitee`, which just joined the project `owned`, out of it
     /// again when it left the roster meanwhile: the roster refuses to remove
     /// a member that belongs to a project, but not one that is about to join.
+    /// A roster that cannot be read leaves the member in the project.
     async fn confirm(&self, owned: &Owned, invitee: &RosterMember) -> Result<(), BoxError> {
-        let present = self
-            .roster
-            .member(&invitee.login)
-            .await
-            .is_ok_and(|found| found.id == invitee.id);
-        if present {
-            return Ok(());
+        match self.roster.member(&invitee.login).await {
+            Ok(found) if found.id == invitee.id => return Ok(()),
+            Err(SyncError::Internal(failure)) => return Err(failure),
+            _ => {}
         }
         self.service
             .remove_member(
