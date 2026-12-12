@@ -23,8 +23,8 @@ and change through tasks filed under milestones.
   them when it ends.
 
 The crate reads no configuration, environment, or process state. To run Sync as a
-server, install the [`ag-sync-server`](https://crates.io/crates/ag-sync-server) binary
-`ag-sync`; to embed it, compose the crate in your own program.
+server, install the [`sync-server`](https://crates.io/crates/sync-server) binary; to
+embed it, compose the crate in your own program.
 
 ## Install
 

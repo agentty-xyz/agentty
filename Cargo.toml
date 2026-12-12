@@ -190,9 +190,9 @@ homebrew-description = "Chat with models through a repository-aware, durable ter
 # Not on crates.io or npm, so `cargo binstall` and npm cannot find it.
 installers = ["shell", "homebrew"]
 
-# The self-hosted Sync server installs as `ag-sync`; its local embedding model
-# is downloaded after installation with `ag-sync model fetch`, not archived.
-[workspace.metadata.release.apps.ag-sync-server]
+# The self-hosted Sync server installs as `sync-server`; its local embedding model
+# is downloaded after installation with `sync-server model fetch`, not archived.
+[workspace.metadata.release.apps.sync-server]
 homebrew-description = "Self-hosted record of the work in a project, served to agents over MCP"
 installers = ["shell", "homebrew", "binstall"]
 

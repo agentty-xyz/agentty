@@ -44,12 +44,12 @@ const DEFAULT_DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54330
 /// How many databases this process created, which keeps their names apart.
 static CREATED: AtomicU32 = AtomicU32::new(0);
 
-/// Returns the command that runs `ag-sync` with `arguments` and `environment`
-/// on top of an environment without any `SYNC_` variable of the machine
-/// running the tests. The rest stays, so a coverage run still records the
-/// binary.
+/// Returns the command that runs `sync-server` with `arguments` and
+/// `environment` on top of an environment without any `SYNC_` variable of the
+/// machine running the tests. The rest stays, so a coverage run still records
+/// the binary.
 pub(crate) fn command(arguments: &[&str], environment: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ag-sync"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sync-server"));
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("SYNC_")) {
         command.env_remove(name);
     }
@@ -105,7 +105,7 @@ pub(crate) fn log_lines(stdout: &str) -> TestResult<Vec<Value>> {
         .collect()
 }
 
-/// A running `ag-sync serve` and what it logged so far.
+/// A running `sync-server serve` and what it logged so far.
 pub(crate) struct Server {
     pub(crate) logs: Vec<String>,
     child: Child,
@@ -113,7 +113,7 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// Starts `ag-sync serve` with `arguments` and `environment`, listening
+    /// Starts `sync-server serve` with `arguments` and `environment`, listening
     /// on a free port unless they name one.
     pub(crate) fn start(arguments: &[&str], environment: &[(&str, &str)]) -> TestResult<Self> {
         let mut line = vec!["serve", "--listen", "127.0.0.1:0"];
@@ -155,7 +155,7 @@ impl Server {
 
     /// Waits until the service listens, and returns its address.
     pub(crate) fn listening_address(&mut self) -> TestResult<SocketAddr> {
-        let line = self.log_line("ag-sync listening")?;
+        let line = self.log_line("sync-server listening")?;
 
         Ok(SocketAddr::from_str(
             line["fields"]["address"].as_str().unwrap_or_default(),
@@ -174,7 +174,7 @@ impl Server {
     pub(crate) fn stop(&mut self) -> TestResult<ExitStatus> {
         self.signal("TERM")?;
         self.log_line("stop signal received")?;
-        self.log_line("ag-sync stopped")?;
+        self.log_line("sync-server stopped")?;
 
         self.exit_status()
     }
@@ -419,7 +419,7 @@ impl TestDatabase {
             .unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned());
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let name = format!(
-            "ag_sync_server_test_{}_{}_{nanos}",
+            "sync_server_test_{}_{}_{nanos}",
             std::process::id(),
             CREATED.fetch_add(1, Ordering::Relaxed),
         );

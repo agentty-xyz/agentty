@@ -1,4 +1,4 @@
-//! The `ag-sync` binary as a process: configuration from flags and
+//! The `sync-server` binary as a process: configuration from flags and
 //! environment variables, the probe, the token check, an MCP call, content-free
 //! structured logs, startup failures, stop signals, the embedding models, and
 //! a record in `SQLite` and Postgres that outlives the process. The Postgres
@@ -56,7 +56,7 @@ async fn an_in_memory_service_serves_the_probe_refuses_anonymous_calls_and_stops
     .await?;
     server.signal("TERM")?;
     let received = server.log_line("stop signal received")?;
-    server.log_line("ag-sync stopped")?;
+    server.log_line("sync-server stopped")?;
     let status = server.exit_status()?;
 
     // Assert
@@ -89,7 +89,7 @@ async fn an_interrupt_stops_a_service_configured_by_environment() -> TestResult 
     // Act
     server.signal("INT")?;
     let received = server.log_line("stop signal received")?;
-    server.log_line("ag-sync stopped")?;
+    server.log_line("sync-server stopped")?;
     let status = server.exit_status()?;
 
     // Assert
@@ -220,7 +220,7 @@ fn a_taken_listener_address_fails_with_a_logged_reason() -> TestResult {
     // Assert
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stdout.contains("ag-sync failed"), "{stdout}");
+    assert!(stdout.contains("sync-server failed"), "{stdout}");
     assert!(stdout.contains("in use"), "{stdout}");
 
     Ok(())
@@ -246,7 +246,7 @@ fn a_store_that_cannot_be_opened_fails_without_printing_the_database_url() -> Te
         let output = output?;
         let text = all_text(&output);
         assert_eq!(output.status.code(), Some(1), "{text}");
-        assert!(text.contains("ag-sync failed"), "{text}");
+        assert!(text.contains("sync-server failed"), "{text}");
         assert!(!text.contains(password), "{text}");
         assert!(!text.contains("listening"), "{text}");
     }
@@ -265,7 +265,7 @@ fn an_empty_embedding_model_fails_before_listening() -> TestResult {
     // Assert
     let failure = log_lines(&String::from_utf8(output.stdout)?)?
         .into_iter()
-        .find(|line| line["fields"]["message"] == "ag-sync failed")
+        .find(|line| line["fields"]["message"] == "sync-server failed")
         .ok_or("no failure log line")?;
     assert_eq!(output.status.code(), Some(1));
     assert!(
@@ -287,7 +287,8 @@ async fn the_local_model_without_its_files_leaves_the_service_serving() -> TestR
     let address = server.listening_address()?;
 
     // Act
-    let failure = server.log_line("the embedding model did not load: run `ag-sync model fetch`")?;
+    let failure =
+        server.log_line("the embedding model did not load: run `sync-server model fetch`")?;
     let health = get(address, "/healthz").await?;
     let status = server.stop()?;
 
@@ -413,14 +414,14 @@ fn a_refused_url_is_never_quoted() -> TestResult {
         let output = output?;
         let text = all_text(&output);
         assert_eq!(output.status.code(), Some(1), "{text}");
-        assert!(text.contains("ag-sync failed"), "{text}");
+        assert!(text.contains("sync-server failed"), "{text}");
         assert!(!text.contains(password), "{text}");
     }
 
     Ok(())
 }
 
-/// Runs `ag-sync` with `words` and the store `flags`, and returns its exit
+/// Runs `sync-server` with `words` and the store `flags`, and returns its exit
 /// code, what it printed to standard output, and what it printed to standard
 /// error.
 fn operate(words: &[&str], flags: &[&str]) -> TestResult<(Option<i32>, String, String)> {
@@ -549,7 +550,7 @@ async fn members_and_tokens(flags: &[&str], store: Arc<dyn Store>) -> TestResult
     // Assert
     assert_eq!(taken.0, Some(1));
     assert!(
-        taken.2.contains("ag-sync failed") && taken.2.contains("login is held"),
+        taken.2.contains("sync-server failed") && taken.2.contains("login is held"),
         "{}",
         taken.2
     );
@@ -958,7 +959,7 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
         let text = all_text(&output);
         let failure = log_lines(&String::from_utf8_lossy(&output.stdout))?
             .into_iter()
-            .find(|line| line["fields"]["message"] == "ag-sync failed")
+            .find(|line| line["fields"]["message"] == "sync-server failed")
             .ok_or_else(|| format!("no failure log line: {text}"))?;
         assert_eq!(output.status.code(), Some(1), "{text}");
         assert!(
@@ -974,7 +975,7 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
     Ok(())
 }
 
-/// Runs `ag-sync` with `words` on the `SQLite` file `path` and returns what
+/// Runs `sync-server` with `words` on the `SQLite` file `path` and returns what
 /// it printed to standard output when it succeeded.
 fn succeeds(words: &[&str], path: &str) -> TestResult<String> {
     let (code, out, notes) = operate(words, &["--sqlite", path])?;
@@ -1027,12 +1028,12 @@ impl Roster {
         Ok(self.file.to_str().ok_or("a UTF-8 path")?)
     }
 
-    /// Runs `ag-sync` with `words` and returns what it printed.
+    /// Runs `sync-server` with `words` and returns what it printed.
     fn run(&self, words: &[&str]) -> TestResult<String> {
         succeeds(words, self.path()?)
     }
 
-    /// Runs `ag-sync` with `words`, which must fail, and returns what it
+    /// Runs `sync-server` with `words`, which must fail, and returns what it
     /// printed.
     fn refused(&self, words: &[&str]) -> TestResult<String> {
         let (code, out, notes) = operate(words, &["--sqlite", self.path()?])?;
@@ -1159,7 +1160,7 @@ fn a_sqlite_file_keeps_the_standing_decisions_of_a_project() -> TestResult {
     // Assert
     assert_eq!(decided, "merge\talice\tMerge green pull requests\n");
     assert_eq!(decisions[0]["topic"], "merge");
-    assert!(always.contains("ag-sync failed"), "{always}");
+    assert!(always.contains("sync-server failed"), "{always}");
     assert_eq!((revoked.as_str(), none.as_str()), ("", ""));
     assert_eq!(unconfigured.0, Some(1));
     assert!(

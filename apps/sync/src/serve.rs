@@ -163,7 +163,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     tracing::info!("{}", opened.description);
     let stop = StopSignals::listen()?;
     let listener = TcpListener::bind(listen).await?;
-    tracing::info!(address = %listener.local_addr()?, "ag-sync listening");
+    tracing::info!(address = %listener.local_addr()?, "sync-server listening");
     let wake = Arc::new(Notify::new());
     let queries = Arc::new(Queries::loading(QUERY_TIME_LIMIT));
     let planning = planner.map(|planner| (planner, Arc::new(Notify::new())));
@@ -402,7 +402,7 @@ async fn load_then_embed(
         }
         Err(error) => {
             queries.give_up();
-            tracing::error!(%error, "the embedding model did not load: run `ag-sync model fetch`");
+            tracing::error!(%error, "the embedding model did not load: run `sync-server model fetch`");
         }
     }
 }
@@ -437,7 +437,7 @@ async fn serve(
             tokio::time::sleep(drain).await;
         } => tracing::warn!("requests in flight were cut off after the stop signal"),
     }
-    tracing::info!("ag-sync stopped");
+    tracing::info!("sync-server stopped");
 
     Ok(())
 }

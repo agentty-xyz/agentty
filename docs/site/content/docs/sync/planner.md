@@ -66,8 +66,8 @@ the idea at once.
 <a id="sync-planner-deciding"></a>
 
 Only the project's owner decides, with
-[`ag-sync idea`](@/docs/sync/administration.md#sync-admin-ideas), because no MCP tool
-accepts or rejects.
+[`sync-server idea`](@/docs/sync/administration.md#sync-admin-ideas), because no MCP
+tool accepts or rejects.
 
 - Accepting checks the proposal again against the project as it is now, then creates the
   milestone and all tasks in one step, with the same rules as an agent's own calls,

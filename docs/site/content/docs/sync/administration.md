@@ -1,6 +1,6 @@
 +++
 title = "Members, Tokens, and Operator Commands"
-description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas and standing decisions with the ag-sync command."
+description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas and standing decisions with the sync-server command."
 weight = 8
 [extra]
 api_reference = true
@@ -8,9 +8,9 @@ api_constants = [ "crates/ag-sync-types/src/limit.rs"]
 +++
 
 <a id="sync-admin"></a> The server has no web pages and no sign-in. The operator manages
-who may use it with `ag-sync` subcommands that open the store directly, act, print, and
-exit. They are the only way to reach the roster, and they act as the owner of a project
-where the owner would act.
+who may use it with `sync-server` subcommands that open the store directly, act, print,
+and exit. They are the only way to reach the roster, and they act as the owner of a
+project where the owner would act.
 
 <!-- more -->
 
@@ -40,11 +40,11 @@ The roster is the set of people who may hold tokens. Each member has a login of 
 no other member holds in any letter case, and an identifier the store issues and never
 reuses.
 
-| Command                       | Does                                                                                                |
-| ----------------------------- | --------------------------------------------------------------------------------------------------- |
-| `ag-sync member add LOGIN`    | Adds a member and prints `id`, a tab, and `login`.                                                  |
-| `ag-sync member list`         | Lists the members, the earliest added first.                                                        |
-| `ag-sync member remove LOGIN` | Removes a member and revokes its tokens. A member of a project stays until it is removed from each. |
+| Command                           | Does                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `sync-server member add LOGIN`    | Adds a member and prints `id`, a tab, and `login`.                                                  |
+| `sync-server member list`         | Lists the members, the earliest added first.                                                        |
+| `sync-server member remove LOGIN` | Removes a member and revokes its tokens. A member of a project stays until it is removed from each. |
 
 A member on the roster is not yet on any project: add it to one as
 [below](#sync-admin-projects).
@@ -59,11 +59,11 @@ randomness, and it acts as exactly one member: every project the member belongs 
 reachable with it, and its notes and claims carry the member's login. A member may hold
 several tokens, one for each machine or client, so one can be revoked alone.
 
-| Command                         | Does                                                                                                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ag-sync token create LOGIN`    | Creates a token and prints it on standard output. `--name NAME` labels it, up to 100<!--=TOKEN_NAME_MAX_CHARS--> characters; `token` by default.       |
-| `ag-sync token list LOGIN`      | Lists the member's live tokens, newest first, as `id`, `name`, creation time, and last use, or `-`, with times in Unix milliseconds, never the secret. |
-| `ag-sync token revoke LOGIN ID` | Revokes the token whose `tok_` identifier `token list` shows. It stops working at once.                                                                |
+| Command                             | Does                                                                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sync-server token create LOGIN`    | Creates a token and prints it on standard output. `--name NAME` labels it, up to 100<!--=TOKEN_NAME_MAX_CHARS--> characters; `token` by default.       |
+| `sync-server token list LOGIN`      | Lists the member's live tokens, newest first, as `id`, `name`, creation time, and last use, or `-`, with times in Unix milliseconds, never the secret. |
+| `sync-server token revoke LOGIN ID` | Revokes the token whose `tok_` identifier `token list` shows. It stops working at once.                                                                |
 
 `token create` shows the secret once, on standard output, so a script can capture it
 while a note on standard error says where its identifier went. Sync keeps only the hash,
@@ -74,15 +74,15 @@ last use is recorded at most once a minute.
 
 <a id="sync-admin-projects"></a>
 
-| Command                                                | Does                                                                                                                                      |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `ag-sync project create KEY --name NAME --owner LOGIN` | Creates a project owned by a member, with the onboarding milestone and tasks. `--repository OWNER/NAME` lists a repository, and repeats.  |
-| `ag-sync project list`                                 | Lists every project, ordered by key, as key, name, owner, and repositories.                                                               |
-| `ag-sync project show KEY`                             | Prints the key, name, owner, repositories, and each member with its role.                                                                 |
-| `ag-sync project repositories KEY`                     | Applies `--add` and `--remove`, each of which repeats, as the owner. Removals come first, and a repository an open task names is refused. |
-| `ag-sync project member add KEY LOGIN`                 | Adds a roster member to the project at once; no invitation waits for it.                                                                  |
-| `ag-sync project member list KEY`                      | Lists the members, the owner first.                                                                                                       |
-| `ag-sync project member remove KEY LOGIN`              | Removes a member, which releases its claims. The owner cannot be removed.                                                                 |
+| Command                                                    | Does                                                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync-server project create KEY --name NAME --owner LOGIN` | Creates a project owned by a member, with the onboarding milestone and tasks. `--repository OWNER/NAME` lists a repository, and repeats.  |
+| `sync-server project list`                                 | Lists every project, ordered by key, as key, name, owner, and repositories.                                                               |
+| `sync-server project show KEY`                             | Prints the key, name, owner, repositories, and each member with its role.                                                                 |
+| `sync-server project repositories KEY`                     | Applies `--add` and `--remove`, each of which repeats, as the owner. Removals come first, and a repository an open task names is refused. |
+| `sync-server project member add KEY LOGIN`                 | Adds a roster member to the project at once; no invitation waits for it.                                                                  |
+| `sync-server project member list KEY`                      | Lists the members, the owner first.                                                                                                       |
+| `sync-server project member remove KEY LOGIN`              | Removes a member, which releases its claims. The owner cannot be removed.                                                                 |
 
 The rules for keys, names, repositories, and the 20<!--=PROJECT_MEMBERS_MAX--> members a
 project takes are in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
@@ -91,12 +91,12 @@ project takes are in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
 
 <a id="sync-admin-ideas"></a>
 
-| Command                          | Does                                                                                                            |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `ag-sync idea list PROJECT`      | Lists the latest ideas, the newest first, as identifier, state, submitter, and text.                            |
-| `ag-sync idea show PROJECT ID`   | Prints an idea, its failure reason if any, and its proposal: the milestone, the questions, and the task titles. |
-| `ag-sync idea accept PROJECT ID` | Accepts the proposal of a `proposed` idea and prints the idea, `M` and its milestone number, and the new tasks. |
-| `ag-sync idea reject PROJECT ID` | Rejects the proposal. `--reason TEXT` records one line.                                                         |
+| Command                              | Does                                                                                                            |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `sync-server idea list PROJECT`      | Lists the latest ideas, the newest first, as identifier, state, submitter, and text.                            |
+| `sync-server idea show PROJECT ID`   | Prints an idea, its failure reason if any, and its proposal: the milestone, the questions, and the task titles. |
+| `sync-server idea accept PROJECT ID` | Accepts the proposal of a `proposed` idea and prints the idea, `M` and its milestone number, and the new tasks. |
+| `sync-server idea reject PROJECT ID` | Rejects the proposal. `--reason TEXT` records one line.                                                         |
 
 See [Ideas and the Planner](@/docs/sync/planner.md) for what accepting does.
 
@@ -104,11 +104,11 @@ See [Ideas and the Planner](@/docs/sync/planner.md) for what accepting does.
 
 <a id="sync-admin-decisions"></a>
 
-| Command                                   | Does                                                                                      |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ag-sync decision list PROJECT`           | Lists the decisions ordered by topic, with who set each.                                  |
-| `ag-sync decision set PROJECT TOPIC TEXT` | Sets the decision of `merge`, `takeover`, or `dependency_bump`, replacing the one before. |
-| `ag-sync decision revoke PROJECT TOPIC`   | Revokes the decision, so a person is asked again.                                         |
+| Command                                       | Does                                                                                      |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `sync-server decision list PROJECT`           | Lists the decisions ordered by topic, with who set each.                                  |
+| `sync-server decision set PROJECT TOPIC TEXT` | Sets the decision of `merge`, `takeover`, or `dependency_bump`, replacing the one before. |
+| `sync-server decision revoke PROJECT TOPIC`   | Revokes the decision, so a person is asked again.                                         |
 
 The [human input page](@/docs/sync/human-input.md#sync-human-input-decisions) says what
 a decision answers.
@@ -118,9 +118,9 @@ a decision answers.
 <a id="sync-admin-teammate"></a>
 
 ```bash
-ag-sync member add bob --sqlite sync.db
-ag-sync project member add acme bob --sqlite sync.db
-ag-sync token create bob --name laptop --sqlite sync.db
+sync-server member add bob --sqlite sync.db
+sync-server project member add acme bob --sqlite sync.db
+sync-server token create bob --name laptop --sqlite sync.db
 ```
 
 Give the printed token to Bob out of band, and tell him to use it as

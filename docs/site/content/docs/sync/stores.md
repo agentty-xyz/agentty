@@ -25,10 +25,10 @@ the same on each.
 Set exactly one. The server refuses to start with none, so that a deployment that lost
 its database setting cannot serve an empty record, and with more than one.
 
-The commands that change the record from the shell, such as `ag-sync member` and
-`ag-sync project`, take the same flags and act on a persistent store only. Point them at
-the store the server uses. They run beside a running server: a write they make is
-visible to it at once.
+The commands that change the record from the shell, such as `sync-server member` and
+`sync-server project`, take the same flags and act on a persistent store only. Point
+them at the store the server uses. They run beside a running server: a write they make
+is visible to it at once.
 
 ## SQLite
 

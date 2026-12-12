@@ -1,6 +1,6 @@
 +++
 title = "Run Sync on Your Machine"
-description = "Install the ag-sync server from source, start it on SQLite or on Postgres in a container, add a member and a token, and connect an agent to its MCP tools."
+description = "Install the Sync server from source, start it on SQLite or on Postgres in a container, add a member and a token, and connect an agent to its MCP tools."
 weight = 0
 +++
 
@@ -21,14 +21,14 @@ and install the server from it:
 ```bash
 git clone https://github.com/agentty-xyz/agentty.git
 cd agentty
-cargo install --locked --path apps/ag-sync-server
-ag-sync --version
+cargo install --locked --path apps/sync
+sync-server --version
 ```
 
-The package installs one binary, `ag-sync`, into Cargo's `bin` directory, which must be
-on your `PATH`. Once a release carries the server, you can install it without the
+The package installs one binary, `sync-server`, into Cargo's `bin` directory, which must
+be on your `PATH`. Once a release carries the server, you can install it without the
 checkout, with Homebrew, `cargo install`, `cargo binstall`, or the release's shell
-installer; each method is listed in the `ag-sync-server` package's `README.md`.
+installer; each method is listed in the `sync-server` package's `README.md`.
 
 ## Fetch the Embedding Model
 
@@ -39,7 +39,7 @@ not part of the binary: download it once, into the directory `--model-dir` names
 (`models` in the current directory by default).
 
 ```bash
-ag-sync model fetch
+sync-server model fetch
 ```
 
 The command checks each file against a checksum and keeps files that are already there.
@@ -56,12 +56,12 @@ SQLite keeps the whole record in one file, which is the right store for one mach
 Start the server on a file in the current directory:
 
 ```bash
-ag-sync serve --sqlite sync.db
+sync-server serve --sqlite sync.db
 ```
 
 It creates the file, listens on `127.0.0.1:8788`, and logs JSON lines until you stop it
 with `Ctrl-C`. Leave it running and open a second terminal in the same directory. The
-`ag-sync` commands there open the same file, act, and exit; the running server sees
+`sync-server` commands there open the same file, act, and exit; the running server sees
 their writes at once.
 
 ## Add a Member, a Project, and a Token
@@ -72,9 +72,9 @@ Sync has no sign-in. You add people to its roster with commands, and each member
 agents authenticate with a [token](@/docs/sync/administration.md#sync-admin-tokens).
 
 ```bash
-ag-sync member add alice --sqlite sync.db
-ag-sync project create acme --name "Acme" --owner alice --repository acme/app --sqlite sync.db
-export AGENTTY_SYNC_TOKEN=$(ag-sync token create alice --name laptop --sqlite sync.db)
+sync-server member add alice --sqlite sync.db
+sync-server project create acme --name "Acme" --owner alice --repository acme/app --sqlite sync.db
+export AGENTTY_SYNC_TOKEN=$(sync-server token create alice --name laptop --sqlite sync.db)
 ```
 
 The project starts with an onboarding milestone and one task. `--repository` names the
@@ -113,13 +113,13 @@ needs the `pgvector` extension, so start a Postgres 17 container that includes i
 [Podman](https://podman.io) (`docker` takes the same arguments):
 
 ```bash
-podman run --detach --name ag-sync-postgres \
+podman run --detach --name sync-server-postgres \
   --publish 127.0.0.1:5432:5432 \
-  --volume ag-sync-pgdata:/var/lib/postgresql/data \
+  --volume sync-server-pgdata:/var/lib/postgresql/data \
   --env POSTGRES_USER=sync --env POSTGRES_PASSWORD=change-me \
   --env POSTGRES_DB=sync \
   docker.io/pgvector/pgvector:0.8.0-pg17-bookworm
-until podman exec ag-sync-postgres pg_isready --host 127.0.0.1 --username sync; do
+until podman exec sync-server-postgres pg_isready --host 127.0.0.1 --username sync; do
   sleep 1
 done
 ```
@@ -130,7 +130,7 @@ and run every command on the URL instead of a file. Put the URL in the
 
 ```bash
 export SYNC_DATABASE_URL=postgres://sync:change-me@127.0.0.1:5432/sync
-ag-sync serve
+sync-server serve
 ```
 
 The server creates the `vector` extension and the schema at start. In the second
@@ -140,7 +140,7 @@ different record from the SQLite file, so its members, projects, and tokens star
 Point the client at the new token the same way.
 
 To remove the container and its data once you are done, run
-`podman rm --force ag-sync-postgres` and `podman volume rm ag-sync-pgdata`. See
+`podman rm --force sync-server-postgres` and `podman volume rm sync-server-pgdata`. See
 [Postgres](@/docs/sync/stores.md#sync-stores-postgres) for TLS and the role the URL
 needs.
 
@@ -156,7 +156,7 @@ another local OpenAI-compatible server, which takes any placeholder key:
 ```bash
 export SYNC_PLANNER_MODEL=openai-compatible/<model>
 export SYNC_PLANNER_API_KEY=placeholder
-ag-sync serve --sqlite sync.db
+sync-server serve --sqlite sync.db
 ```
 
 `openai-compatible` talks to `http://127.0.0.1:11434/v1` unless you set
@@ -174,13 +174,14 @@ model's provider. To let the planner read your local checkouts too, set
 Have an agent call `submit_idea`, then list and read the idea as the project's owner:
 
 ```bash
-ag-sync idea list acme --sqlite sync.db
-ag-sync idea show acme <idea-id> --sqlite sync.db
+sync-server idea list acme --sqlite sync.db
+sync-server idea show acme <idea-id> --sqlite sync.db
 ```
 
-When the idea is `proposed`, `ag-sync idea accept` files its milestone and tasks, and
-`ag-sync idea reject` turns it down. [Ideas and the Planner](@/docs/sync/planner.md)
-describes the proposal, the limits on a run, and what accepting creates.
+When the idea is `proposed`, `sync-server idea accept` files its milestone and tasks,
+and `sync-server idea reject` turns it down.
+[Ideas and the Planner](@/docs/sync/planner.md) describes the proposal, the limits on a
+run, and what accepting creates.
 
 ## Where to Read Next
 

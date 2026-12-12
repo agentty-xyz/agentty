@@ -1,5 +1,5 @@
 [package]
-name = "ag-sync-server"
+name = "sync-server"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ readme = "README.md"
 keywords = ["sync", "tasks", "mcp", "agents", "self-hosted"]
 categories = ["command-line-utilities", "development-tools"]
 
-# `cargo binstall ag-sync-server` installs the GitHub release archives;
+# `cargo binstall sync-server` installs the GitHub release archives;
 # `xtask release` checks that these match the archive names.
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"
@@ -18,7 +18,7 @@ bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
 [[bin]]
-name = "ag-sync"
+name = "sync-server"
 path = "src/main.rs"
 
 [dependencies]

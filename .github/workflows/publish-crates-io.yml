@@ -63,10 +63,10 @@ jobs:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p ag-sync --token "$CRATES_IO_TOKEN"
 
-      - name: Publish `ag-sync-server` to crates.io
+      - name: Publish `sync-server` to crates.io
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-sync-server --token "$CRATES_IO_TOKEN"
+        run: cargo publish -p sync-server --token "$CRATES_IO_TOKEN"
 
       - name: Publish `testty` to crates.io
         env:

@@ -807,7 +807,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "28c83e9103fa8c169d8cb104a0785007a531089a20bf92720ac21393558b90e4"
+sha256 = "c9316d729dd4c209db656979076962ee226fa45f0a76a58537269ab872b8b428"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1868,7 +1868,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "d11d6b5dc78b3646769b837a1f47f42a93036908eace985e8aecd00d15873d04"
+sha256 = "90ba583a01046ff633a552fd20de6ab8f2d5d4015aa6df27a3a9a090f28046e6"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

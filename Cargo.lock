@@ -420,33 +420,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ag-sync-server"
-version = "0.25.0"
-dependencies = [
- "ag-evaluation",
- "ag-router",
- "ag-sync",
- "ag-sync-types",
- "axum",
- "clap",
- "hex",
- "prost",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "tract-onnx",
- "wiremock",
-]
-
-[[package]]
 name = "ag-sync-types"
 version = "0.25.0"
 dependencies = [
@@ -5423,6 +5396,33 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync-server"
+version = "0.25.0"
+dependencies = [
+ "ag-evaluation",
+ "ag-router",
+ "ag-sync",
+ "ag-sync-types",
+ "axum",
+ "clap",
+ "hex",
+ "prost",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "tract-onnx",
+ "wiremock",
 ]
 
 [[package]]

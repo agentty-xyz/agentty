@@ -93,6 +93,6 @@ owner who set it, and the task's history says it came from the standing decision
 - Revoking a decision withdraws its answers, so a person is asked again.
 
 Only the project's owner sets or revokes a decision, with
-[`ag-sync decision`](@/docs/sync/administration.md#sync-admin-decisions).
+[`sync-server decision`](@/docs/sync/administration.md#sync-admin-decisions).
 `project_context` lists the decisions, so a session names the topic of a forecast and
 leaves the question to the decision.

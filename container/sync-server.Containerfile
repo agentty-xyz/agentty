@@ -1,16 +1,16 @@
-# Self-host image of the Sync server, `ag-sync`, with its local embedding model.
+# Self-host image of the Sync server, `sync-server`, with its local embedding model.
 #
 # Build it from the repository root with the ignore file that keeps the context
 # to the sources the build reads:
 #
-#   podman build --file container/ag-sync.Containerfile \
-#     --ignorefile container/ag-sync.containerignore --tag ag-sync .
+#   podman build --file container/sync-server.Containerfile \
+#     --ignorefile container/sync-server.containerignore --tag sync-server .
 #
 # The image serves on port 8788 and chooses no store: set `SYNC_DATABASE_URL`
-# or `SYNC_SQLITE` (a file under `/var/lib/ag-sync`), as `ag-sync serve --help`
+# or `SYNC_SQLITE` (a file under `/var/lib/sync-server`), as `sync-server serve --help`
 # describes. The Rust toolchain comes from `rust-toolchain.toml`, so it has one
-# pin only. The model's files are downloaded by `ag-sync model fetch` at build
-# time and checked against the checksums in `apps/ag-sync-server/model.sha256`,
+# pin only. The model's files are downloaded by `sync-server model fetch` at build
+# time and checked against the checksums in `apps/sync/model.sha256`,
 # which the binary embeds; a mismatch fails the build.
 FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS build
 
@@ -66,8 +66,8 @@ RUN rustup toolchain install --profile minimal --no-self-update
 COPY . .
 
 # The `dist` profile is the one the release binaries use.
-RUN cargo build --locked --profile dist --package ag-sync-server \
-    && install -D -m 0755 target/dist/ag-sync /out/ag-sync
+RUN cargo build --locked --profile dist --package sync-server \
+    && install -D -m 0755 target/dist/sync-server /out/sync-server
 
 # Download and verify the model with the binary just built.
 FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818 AS model
@@ -76,8 +76,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /out/ag-sync /usr/local/bin/ag-sync
-RUN ag-sync model fetch --model-dir /model
+COPY --from=build /out/sync-server /usr/local/bin/sync-server
+RUN sync-server model fetch --model-dir /model
 
 FROM debian@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818
 
@@ -88,19 +88,19 @@ LABEL org.opencontainers.image.source="https://github.com/agentty-xyz/agentty" \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ag-sync \
-    && install -d -o ag-sync -g ag-sync /var/lib/ag-sync
+    && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin sync-server \
+    && install -d -o sync-server -g sync-server /var/lib/sync-server
 
-COPY --from=build /out/ag-sync /usr/local/bin/ag-sync
-COPY --from=model /model /usr/share/ag-sync/model
+COPY --from=build /out/sync-server /usr/local/bin/sync-server
+COPY --from=model /model /usr/share/sync-server/model
 
 ENV SYNC_LISTEN=0.0.0.0:8788 \
-    SYNC_MODEL_DIR=/usr/share/ag-sync/model
+    SYNC_MODEL_DIR=/usr/share/sync-server/model
 
-USER ag-sync
-WORKDIR /var/lib/ag-sync
-VOLUME /var/lib/ag-sync
+USER sync-server
+WORKDIR /var/lib/sync-server
+VOLUME /var/lib/sync-server
 EXPOSE 8788
 
-ENTRYPOINT ["ag-sync"]
+ENTRYPOINT ["sync-server"]
 CMD ["serve"]

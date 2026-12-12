@@ -1,15 +1,15 @@
 +++
 title = "Configuration"
-description = "Every flag and environment variable of the ag-sync binary: serving, stores, embeddings, the planner, the local model files, and the operator commands."
+description = "Every flag and environment variable of the sync-server binary: serving, stores, embeddings, the planner, the local model files, and the operator commands."
 weight = 9
 +++
 
-<a id="sync-config"></a> The `ag-sync` binary reads its settings from flags. Every flag
-has an environment variable of the same name in capitals, prefixed with `SYNC_`, such as
-`--stale-after` and `SYNC_STALE_AFTER`, and a flag overrides its variable. A value that
-is refused stops the start with a message that names the setting and never quotes a
-secret, a URL, or a key. `ag-sync --help` and `ag-sync <command> --help` print the same
-reference.
+<a id="sync-config"></a> The `sync-server` binary reads its settings from flags. Every
+flag has an environment variable of the same name in capitals, prefixed with `SYNC_`,
+such as `--stale-after` and `SYNC_STALE_AFTER`, and a flag overrides its variable. A
+value that is refused stops the start with a message that names the setting and never
+quotes a secret, a URL, or a key. `sync-server --help` and
+`sync-server <command> --help` print the same reference.
 
 <!-- more -->
 
@@ -17,17 +17,17 @@ reference.
 
 <a id="sync-config-commands"></a>
 
-| Command               | What it does                                                                                   |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| `ag-sync serve`       | Serves the [MCP endpoint](@/docs/sync/mcp.md) until a stop signal.                             |
-| `ag-sync model fetch` | Downloads the local embedding model's files.                                                   |
-| `ag-sync member`      | Manages the roster, as [Members](@/docs/sync/administration.md#sync-admin-members) describes.  |
-| `ag-sync token`       | Manages access tokens, as [Tokens](@/docs/sync/administration.md#sync-admin-tokens) describes. |
-| `ag-sync project`     | Manages projects, their repositories, and their members.                                       |
-| `ag-sync idea`        | Lists ideas and decides on their proposals.                                                    |
-| `ag-sync decision`    | Manages a project's standing decisions.                                                        |
+| Command                   | What it does                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `sync-server serve`       | Serves the [MCP endpoint](@/docs/sync/mcp.md) until a stop signal.                             |
+| `sync-server model fetch` | Downloads the local embedding model's files.                                                   |
+| `sync-server member`      | Manages the roster, as [Members](@/docs/sync/administration.md#sync-admin-members) describes.  |
+| `sync-server token`       | Manages access tokens, as [Tokens](@/docs/sync/administration.md#sync-admin-tokens) describes. |
+| `sync-server project`     | Manages projects, their repositories, and their members.                                       |
+| `sync-server idea`        | Lists ideas and decides on their proposals.                                                    |
+| `sync-server decision`    | Manages a project's standing decisions.                                                        |
 
-`--help` works on every command, and `--version` on `ag-sync` itself.
+`--help` works on every command, and `--version` on `sync-server` itself.
 
 ## Serving
 
@@ -38,12 +38,12 @@ reference.
 | `--listen <ADDRESS>`      | `SYNC_LISTEN`      | `127.0.0.1:8788` | The IP address and port to listen on, such as `0.0.0.0:8788`. The server speaks plain HTTP. |
 | `--stale-after <SECONDS>` | `SYNC_STALE_AFTER` | `14400`          | Seconds without activity after which a claimed task reads as stale, 1 to 31,536,000.        |
 
-`ag-sync serve` stops on `SIGINT` or `SIGTERM`: it lets the requests in flight finish
-for up to 10 seconds, stops its workers, and closes the database. It writes logs as JSON
-lines on standard output: the store it opened, the address it listens on, the models it
-uses, and a line per tool call with the tool's name and whether it was refused. It logs
-no task text, token, claim id, or key. Every other command logs on standard error, so
-its standard output holds its answer alone.
+`sync-server serve` stops on `SIGINT` or `SIGTERM`: it lets the requests in flight
+finish for up to 10 seconds, stops its workers, and closes the database. It writes logs
+as JSON lines on standard output: the store it opened, the address it listens on, the
+models it uses, and a line per tool call with the tool's name and whether it was
+refused. It logs no task text, token, claim id, or key. Every other command logs on
+standard error, so its standard output holds its answer alone.
 
 ## Store
 
@@ -79,7 +79,7 @@ What each model value needs:
 
 | Model                       | Needs                                                                                                                        |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `local`                     | The files in `--model-dir`, from `ag-sync model fetch`. No key.                                                              |
+| `local`                     | The files in `--model-dir`, from `sync-server model fetch`. No key.                                                          |
 | `openai/<model>`            | `--embedding-api-key`. `--embedding-base-url` and `--embedding-dimensions` are optional.                                     |
 | `openai-compatible/<model>` | `--embedding-base-url`, `--embedding-dimensions`, and `--embedding-max-input-tokens`. A key only if the server asks for one. |
 | `fake`, `off`               | Nothing.                                                                                                                     |
@@ -130,7 +130,7 @@ it may read.
 
 <a id="sync-config-model"></a>
 
-`ag-sync model fetch` takes `--model-dir` and one more flag. It downloads the local
+`sync-server model fetch` takes `--model-dir` and one more flag. It downloads the local
 embedding model's two files, `onnx/model_int8.onnx` and `tokenizer.json`, into the model
 directory at a pinned revision. A file that is already there and checks out is kept, and
 a download that does not match its SHA-256 checksum is refused.
@@ -156,19 +156,20 @@ a download that does not match its SHA-256 checksum is refused.
 
 <a id="sync-config-container"></a>
 
-The repository's `container/ag-sync.Containerfile` builds an image that runs
-`ag-sync serve` as an unprivileged user. It downloads the local model at build time, so
-the image starts without reaching the model's source, and sets `SYNC_LISTEN` to
+The repository's `container/sync-server.Containerfile` builds an image that runs
+`sync-server serve` as an unprivileged user. It downloads the local model at build time,
+so the image starts without reaching the model's source, and sets `SYNC_LISTEN` to
 `0.0.0.0:8788` and `SYNC_MODEL_DIR` to the image's copy of the model. It sets no store:
-pass `SYNC_DATABASE_URL`, or `SYNC_SQLITE` pointing into the `/var/lib/ag-sync` volume.
+pass `SYNC_DATABASE_URL`, or `SYNC_SQLITE` pointing into the `/var/lib/sync-server`
+volume.
 
 ```bash
-podman build --file container/ag-sync.Containerfile \
-  --ignorefile container/ag-sync.containerignore --tag ag-sync .
-podman run --publish 8788:8788 --volume ag-sync-data:/var/lib/ag-sync \
-  --env SYNC_SQLITE=/var/lib/ag-sync/sync.db ag-sync
+podman build --file container/sync-server.Containerfile \
+  --ignorefile container/sync-server.containerignore --tag sync-server .
+podman run --publish 8788:8788 --volume sync-server-data:/var/lib/sync-server \
+  --env SYNC_SQLITE=/var/lib/sync-server/sync.db sync-server
 ```
 
 Run the operator commands in the same image against the same store, for example
-`podman exec <container> ag-sync member add alice`, with `SYNC_SQLITE` already set in
-its environment.
+`podman exec <container> sync-server member add alice`, with `SYNC_SQLITE` already set
+in its environment.

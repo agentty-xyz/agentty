@@ -36,15 +36,15 @@ the module docstrings directly.
 | `ag-sqlite`      | Shared SQLite open, locked migration, and transaction helpers     |
 | `ag-store`       | Persistence contracts, SQLite adapters, migrations                |
 | `ag-sync`        | Sync domain, service, stores, MCP, roster, planner, snapshots     |
-| `ag-sync-server` | Self-hosted Sync binary: serving, and member and token commands   |
 | `ag-sync-types`  | Sync values, limits, and pure rules for stores and front ends     |
 | `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
 | `agentty`        | Application composition and TUI                                   |
+| `sync-server`    | Self-hosted Sync binary: serving, and member and token commands   |
 | `testty`         | PTY assertions and visual recordings                              |
 
-Packages that ship binaries (`agentty`, `ag-harness-cli`, `ag-sync-server`, `testty`,
-which also keeps its library) live under `apps/` and libraries under `crates/`; a check
+Packages that ship binaries (`agentty`, `ag-harness-cli`, `sync-server`, `testty`, which
+also keeps its library) live under `apps/` and libraries under `crates/`; a check
 enforces that split. Logic more than one package uses belongs in a library, and an app
 keeps only logic nothing else uses. Repository tooling, from maintenance checks to
 release planning, packaging, and the release workflow, is the root `xtask/` package. See

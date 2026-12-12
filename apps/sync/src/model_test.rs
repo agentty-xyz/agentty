@@ -356,10 +356,10 @@ async fn a_file_that_cannot_be_written_fails_naming_the_file() {
     );
 }
 
-/// Parses `ag-sync model fetch` from `source` into `directory`.
+/// Parses `sync-server model fetch` from `source` into `directory`.
 fn fetch_command(source: &str, directory: &Path) -> Fetch {
     let arguments = [
-        "ag-sync",
+        "sync-server",
         "model",
         "fetch",
         "--source",
@@ -375,7 +375,7 @@ fn fetch_command(source: &str, directory: &Path) -> Fetch {
         } => Some(fetch),
         _ => None,
     }
-    .expect("`ag-sync model fetch` is the fetch command")
+    .expect("`sync-server model fetch` is the fetch command")
 }
 
 #[tokio::test]

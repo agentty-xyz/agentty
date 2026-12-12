@@ -83,9 +83,9 @@ jobs:
             .github/workflows/presubmit.yml \
             Cargo.lock \
             Cargo.toml \
-            apps/ag-sync-server \
-            container/ag-sync.Containerfile \
-            container/ag-sync.containerignore \
+            apps/sync \
+            container/sync-server.Containerfile \
+            container/sync-server.containerignore \
             crates/ag-router \
             crates/ag-sqlite \
             crates/ag-sync \
@@ -99,9 +99,9 @@ jobs:
         if: ${{ steps.changes.outputs.build == 'true' }}
         run: |
           podman build \
-            --file container/ag-sync.Containerfile \
-            --ignorefile container/ag-sync.containerignore \
-            --tag ag-sync:ci \
+            --file container/sync-server.Containerfile \
+            --ignorefile container/sync-server.containerignore \
+            --tag sync-server:ci \
             .
 
       # The model loads from the image's own directory, and an in-memory store
@@ -109,19 +109,19 @@ jobs:
       - name: Start the image
         if: ${{ steps.changes.outputs.build == 'true' }}
         run: |
-          podman run --rm ag-sync:ci --version
-          podman run --detach --name ag-sync-ci ag-sync:ci serve --in-memory
+          podman run --rm sync-server:ci --version
+          podman run --detach --name sync-server-ci sync-server:ci serve --in-memory
           for _ in $(seq 1 60); do
-            if podman logs ag-sync-ci 2>&1 | grep -q 'embedding model loaded'; then
+            if podman logs sync-server-ci 2>&1 | grep -q 'embedding model loaded'; then
               exit 0
             fi
             # Stop waiting when the server has already exited.
-            if [ "$(podman container inspect --format '{{.State.Running}}' ag-sync-ci)" != "true" ]; then
+            if [ "$(podman container inspect --format '{{.State.Running}}' sync-server-ci)" != "true" ]; then
               break
             fi
             sleep 2
           done
-          podman logs ag-sync-ci
+          podman logs sync-server-ci
           exit 1
 
   validate:
