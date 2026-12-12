@@ -52,13 +52,6 @@ values, limits, and pure rules every store and reader computes alike live in
   planner's guide, read-only tools, and answer schema are instructions a model reads:
   list each in `evaluations/inventory.toml`, which `src/planner/inventory_test.rs`
   compares. A host supplies the `Planner` that runs them.
-- The roster is the members a self-hosted Sync names, for which `src/domain/roster.rs`
-  holds the rules and the `Store` port the four `roster` methods. A member has no GitHub
-  account: the store issues its identifier, never twice, which fills the `github_id` of
-  the account its tokens act for. A token is the existing stored `ags_` token, so the
-  endpoint needs nothing more to admit it; removing a member ends its tokens in the same
-  step. A program that never calls the roster leaves its table empty. `src/roster.rs`
-  holds its use cases, which only an operator's program calls.
 - A failure the store reports as `SyncError::Internal` is only logged, so it never
   carries task text, a token, or a credential.
 - Keep fixtures synthetic: invented projects, people, and repositories. The Postgres
