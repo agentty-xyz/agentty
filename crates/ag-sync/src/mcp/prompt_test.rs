@@ -85,8 +85,8 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
     for step in [
         "Change no code.",
         "1. Interview the user about the goal in this conversation, a few questions at a time, \
-         with your client's question tool when it has one, and carry on once they answer instead \
-         of ending your reply on the questions",
+         through your client's question tool, and carry on once they answer; when it has none, \
+         ask in your reply and wait for the answer, until you know what done means",
         "2. Call project_context and read the open milestones, then search_tasks",
         "file the missing work under it, and never move a task that exists to another milestone.",
         "3. When no open milestone covers the goal, create one. File the tasks in order with \
@@ -94,8 +94,8 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
         "File each unknown part as a checkpoint that waits on the known step it follows, and \
          order no checkpoint after another: nobody knows their order yet.",
         "5. For every task whose forecast is above none, ask the user its question in this \
-         conversation once the task is filed, even when the interview touched it, and record each \
-         answer with record_input, in their words.",
+         conversation once the task is filed, as item 1 says, even when the interview touched it, \
+         and record each answer with record_input, in their words.",
         "6. End with a summary:",
         "the questions still open.",
     ] {

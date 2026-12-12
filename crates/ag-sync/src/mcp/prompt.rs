@@ -150,10 +150,10 @@ fn plan_goal(goal: &str) -> String {
         "Plan this goal in the project of the agentty-sync tools, and collect the user's answers \
          now, so that later sessions work without stopping to ask. Change no code. The tools' \
          descriptions hold the rules of filing and recording: follow them.\n\nGoal: {goal}\n\n1. \
-         Interview the user about the goal in this conversation, a few questions at a time, with \
-         your client's question tool when it has one, and carry on once they answer instead of \
-         ending your reply on the questions, until you know what done means, what is out of \
-         scope, and which parts are unknown. Never guess what only the user can say.\n2. Call \
+         Interview the user about the goal in this conversation, a few questions at a time, \
+         through your client's question tool, and carry on once they answer; when it has none, \
+         ask in your reply and wait for the answer, until you know what done means, what is out \
+         of scope, and which parts are unknown. Never guess what only the user can say.\n2. Call \
          project_context and read the open milestones, then search_tasks with words of the goal. \
          Reuse what exists; file nothing twice. An open milestone covers the goal when its goal \
          or its open tasks are the same kind of work: file the missing work under it, and never \
@@ -166,10 +166,10 @@ fn plan_goal(goal: &str) -> String {
          can foresee do not arise. Never make a task wait only because it may touch the same \
          files as another: conflicts are resolved when work lands, and independent tasks should \
          be able to run in parallel.\n5. For every task whose forecast is above none, ask the \
-         user its question in this conversation once the task is filed, even when the interview \
-         touched it, and record each answer with record_input, in their words. Ask them all \
-         before you end.\n6. End with a summary: the milestone and tasks you filed, with their \
-         numbers and dependencies, the answers you recorded, and the questions still open."
+         user its question in this conversation once the task is filed, as item 1 says, even when \
+         the interview touched it, and record each answer with record_input, in their words. Ask \
+         them all before you end.\n6. End with a summary: the milestone and tasks you filed, with \
+         their numbers and dependencies, the answers you recorded, and the questions still open."
     )
 }
 
