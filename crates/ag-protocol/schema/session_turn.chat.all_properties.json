@@ -1,0 +1,48 @@
+{
+  "required": [
+    "answer",
+    "questions"
+  ],
+  "title": "AgentResponse",
+  "type": "object",
+  "properties": {
+    "answer": {
+      "description": "Markdown reply for the user: delivered work or its status. Put requests for input in `questions` instead.",
+      "type": "string",
+      "default": ""
+    },
+    "questions": {
+      "description": "At most 5 questions for the user; empty when no input is needed. Ask\nonly to resolve an ambiguous requirement or a blocking design decision, never for\npermission to do agreed work (\"Should I proceed?\"), for sign-off (\"Does this look\ngood?\"), or to confirm status: do agreed work and report it in `answer`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/QuestionItem"
+      },
+      "default": []
+    }
+  },
+  "$defs": {
+    "QuestionItem": {
+      "type": "object",
+      "properties": {
+        "options": {
+          "description": "1-3 likely answers the user can pick, recommended first; no deferral or non-answer choices.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "text": {
+          "description": "One specific, actionable question in Markdown, about a single decision.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "options"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -135,6 +135,7 @@ pub(crate) async fn run_one_shot(
     let selection = ModelSelection::resolve(&request.model, &environment)?;
     let environment = with_stored_api_keys(environment).await;
     let profile = request.request_kind.protocol_profile();
+    let schema = config::output_schema(profile, None)?;
     let repository = config::repository(&request.folder, &environment)?;
     let uses_workspace = request.request_kind.uses_workspace();
     // The temporary directory is kept until the run settles; dropping it
@@ -146,7 +147,7 @@ pub(crate) async fn run_one_shot(
         // One-shot requests carry no tool environment, and utility runs
         // have no question to ask the user through.
         let options = RunOptions::new(
-            profile,
+            schema,
             request.permission_mode,
             &environment,
             &ag_contracts::ToolEnvironment::default(),
@@ -156,7 +157,7 @@ pub(crate) async fn run_one_shot(
 
         (options, Some(temporary_directory))
     } else {
-        (RunOptions::without_tools(profile)?, None)
+        (RunOptions::without_tools(schema), None)
     };
     let running_model = config::running_model(&selection, &environment).await?;
     let activity_tx = request.activity_tx.clone();

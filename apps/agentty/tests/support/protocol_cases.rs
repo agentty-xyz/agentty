@@ -140,6 +140,7 @@ fn case(
         request_kind,
         required,
         review_expectations: Vec::new(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
     }
 }
 
@@ -159,6 +160,7 @@ fn questions_cases() -> Vec<Case> {
     ambiguity.orchestration = Some(Orchestration {
         asks: true,
         directives: Vec::new(),
+        turn: None,
     });
 
     vec![

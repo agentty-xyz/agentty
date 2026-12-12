@@ -98,6 +98,7 @@ fn turn_request(folder: &Path, model: &str, prompt: &str) -> TurnRequest {
         reasoning_level: ReasoningLevel::Low,
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::Concise,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         sandbox_escapes: SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,

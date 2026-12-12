@@ -7,7 +7,25 @@ use std::path::Path;
 use std::process::Command;
 
 use ag_contracts::{AgentRequestKind, PermissionMode, ReasoningLevel, SpeedMode, ToolEnvironment};
-use ag_protocol::TurnPromptAttachment;
+use ag_protocol::{
+    ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, TurnPromptAttachment,
+    protocol_output_schema, turn_output_schema,
+};
+use serde_json::Value;
+
+/// Returns the transport schema for `profile`: a session turn of
+/// `session_turn` kind is offered only the optional fields that kind uses,
+/// and `None`, as for a one-shot prompt, offers them all.
+pub(crate) fn answer_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: Option<SessionTurnKind>,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    match session_turn {
+        Some(kind) => turn_output_schema(profile, kind, required_policy),
+        None => protocol_output_schema(profile, required_policy),
+    }
+}
 
 /// Transport runtime used to execute turns for one backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +96,10 @@ pub struct BuildCommandRequest<'a> {
     pub replay_transcript: Option<&'a str>,
     /// Canonical request kind that drives execution and protocol semantics.
     pub request_kind: &'a AgentRequestKind,
+    /// Kind of a session turn, which selects the optional fields of its
+    /// answer schema, or `None`, as for a one-shot prompt, to offer them
+    /// all.
+    pub session_turn_kind: Option<SessionTurnKind>,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
     /// Temporary MCP config file (Claude) or directory (Antigravity) path.

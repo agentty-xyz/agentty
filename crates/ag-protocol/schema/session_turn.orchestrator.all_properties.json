@@ -1,6 +1,8 @@
 {
   "required": [
-    "answer"
+    "answer",
+    "graph_directives",
+    "questions"
   ],
   "title": "AgentResponse",
   "type": "object",
@@ -17,26 +19,11 @@
         "$ref": "#/$defs/GraphDirective"
       }
     },
-    "notes": {
-      "description": "Short notes for the session's shared document; empty unless the prompt invites them.",
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
     "questions": {
       "description": "At most 5 questions for the user; empty when no input is needed. Ask\nonly to resolve an ambiguous requirement or a blocking design decision, never for\npermission to do agreed work (\"Should I proceed?\"), for sign-off (\"Does this look\ngood?\"), or to confirm status: do agreed work and report it in `answer`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/QuestionItem"
-      },
-      "default": []
-    },
-    "review_comment_outcomes": {
-      "description": "At most one outcome per forge thread ID the prompt supplies; empty when it supplies none or the turn asks `questions`.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/ReviewCommentOutcome"
       },
       "default": []
     }
@@ -170,36 +157,10 @@
         }
       },
       "required": [
-        "text"
+        "text",
+        "options"
       ],
       "additionalProperties": false
-    },
-    "ReviewCommentOutcome": {
-      "type": "object",
-      "properties": {
-        "reply": {
-          "type": "string"
-        },
-        "resolution": {
-          "$ref": "#/$defs/ReviewCommentResolution"
-        },
-        "thread_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "reply",
-        "resolution",
-        "thread_id"
-      ],
-      "additionalProperties": false
-    },
-    "ReviewCommentResolution": {
-      "type": "string",
-      "enum": [
-        "fixed",
-        "no_change_needed"
-      ]
     }
   },
   "additionalProperties": false

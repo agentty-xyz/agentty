@@ -4,10 +4,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use ag_protocol::{SchemaRequiredPolicy, protocol_output_schema};
+use ag_protocol::SchemaRequiredPolicy;
 
 use super::availability;
-use super::backend::{AgentBackend, AgentBackendError, BuildCommandRequest};
+use super::backend::{AgentBackend, AgentBackendError, BuildCommandRequest, answer_schema};
 use super::prompt::{self as shared_prompt, CliPromptAccessRootMode};
 use crate::model::reasoning;
 
@@ -66,6 +66,7 @@ impl AgentBackend for AntigravityBackend {
             request_kind,
             replay_transcript: _replay_transcript,
             reasoning_level,
+            session_turn_kind,
             sync_mcp_config_path,
             ..
         } = request;
@@ -105,8 +106,9 @@ impl AgentBackend for AntigravityBackend {
             .arg("stream-json")
             .arg("--json-schema")
             .arg(
-                protocol_output_schema(
+                answer_schema(
                     request_kind.protocol_profile(),
+                    session_turn_kind,
                     SchemaRequiredPolicy::MinimumProtocolKeys,
                 )
                 .to_string(),

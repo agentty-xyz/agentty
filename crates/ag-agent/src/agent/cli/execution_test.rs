@@ -113,6 +113,7 @@ fn build_request<'a>(
         prompt,
         reasoning_level: ReasoningLevel::default(),
         request_kind,
+        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: ag_contracts::SpeedMode::default(),
         sync_mcp_config_path: None,
         sync_mcp_name: None,

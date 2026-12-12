@@ -25,8 +25,8 @@ use ag_harness::provider::{
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::{MemoryStore, SessionStore, SqliteStore};
-use ag_harness::{Harness, HarnessBuildError, Model, StructuredOutputMode};
-use ag_protocol::ProtocolRequestProfile;
+use ag_harness::{Harness, HarnessBuildError, Model, OutputSchema, StructuredOutputMode};
+use ag_protocol::{ProtocolRequestProfile, SessionTurnKind};
 use ag_session::{
     AgentModel, ConfiguredContextWindow, HarnessModelOption, HarnessModelStatus, ModelCost,
     ServedModel,
@@ -44,6 +44,15 @@ use super::{
 };
 use crate::agent::model_profile;
 use crate::agent::native::sandbox::{CommandSandbox, SESSION_SANDBOX, UTILITY_SANDBOX};
+
+/// Returns the output schema of an ordinary chat session turn.
+fn session_schema() -> OutputSchema {
+    output_schema(
+        ProtocolRequestProfile::SessionTurn,
+        Some(SessionTurnKind::Chat),
+    )
+    .expect("schema")
+}
 
 #[test]
 fn the_system_prompt_reads_exactly_as_before_it_became_a_template() {
@@ -1205,7 +1214,7 @@ async fn resume_only_model_never_sends_requests() {
     let model = ResumeOnlyModel {
         metadata: metadata.clone(),
     };
-    let schema = output_schema(ProtocolRequestProfile::UtilityPrompt).expect("schema");
+    let schema = output_schema(ProtocolRequestProfile::UtilityPrompt, None).expect("schema");
 
     // Act
     let error = Model::complete(&model, ModelRequest::new("Hi", schema))
@@ -1850,7 +1859,7 @@ fn writer_and_chat_turns_grant_the_same_host_variables() {
     );
     let policy = |tool_environment: &ToolEnvironment| {
         RunOptions::new(
-            ProtocolRequestProfile::SessionTurn,
+            session_schema(),
             PermissionMode::AutoEdit,
             &environment,
             tool_environment,
@@ -1900,7 +1909,7 @@ fn writer_turns_skip_a_cap_past_the_environment_bound() {
     );
     let policy = |tool_environment: &ToolEnvironment| {
         RunOptions::new(
-            ProtocolRequestProfile::SessionTurn,
+            session_schema(),
             PermissionMode::AutoEdit,
             &environment,
             tool_environment,
@@ -1958,7 +1967,7 @@ async fn session_sandbox_keeps_one_temporary_directory_per_session() {
     // Assert
     let policy = |sandbox: CommandSandbox| {
         RunOptions::new(
-            ProtocolRequestProfile::SessionTurn,
+            session_schema(),
             PermissionMode::AutoEdit,
             &environment,
             &ToolEnvironment::default(),
@@ -2398,7 +2407,7 @@ fn bash_policies_replace_host_temporary_and_cache_directories() {
     let without_host_values = environment(&[("PATH", "/usr/bin")]);
     let policy = |environment: &BTreeMap<String, String>| {
         RunOptions::new(
-            ProtocolRequestProfile::SessionTurn,
+            session_schema(),
             PermissionMode::AutoEdit,
             environment,
             &ToolEnvironment::default(),
@@ -2432,7 +2441,7 @@ fn run_options_tolerate_oversized_environments() {
 
     // Act
     let edit = RunOptions::new(
-        ProtocolRequestProfile::SessionTurn,
+        session_schema(),
         PermissionMode::AutoEdit,
         &environment,
         &ToolEnvironment::default(),
@@ -2440,7 +2449,7 @@ fn run_options_tolerate_oversized_environments() {
         false,
     );
     let asking = RunOptions::new(
-        ProtocolRequestProfile::SessionTurn,
+        session_schema(),
         PermissionMode::AutoEdit,
         &environment,
         &ToolEnvironment::default(),
@@ -2449,7 +2458,7 @@ fn run_options_tolerate_oversized_environments() {
     );
     let read_only = [PermissionMode::ReadOnly, PermissionMode::ReadOnlyOffline].map(|mode| {
         RunOptions::new(
-            ProtocolRequestProfile::SessionTurn,
+            session_schema(),
             mode,
             &environment,
             &ToolEnvironment::default(),
@@ -2478,11 +2487,9 @@ fn run_options_tolerate_oversized_environments() {
         assert_eq!(read_only.tools.names().collect::<Vec<_>>(), ["read"]);
     }
     // A run answered from its prompt alone gets no tool at all.
-    let without_tools = RunOptions::without_tools(ProtocolRequestProfile::UtilityPrompt)
-        .expect("tool-free options should build");
+    let without_tools = RunOptions::without_tools(session_schema());
     assert!(!without_tools.offers_bash());
     assert!(without_tools.tools.is_empty());
-    assert!(output_schema(ProtocolRequestProfile::UtilityPrompt).is_ok());
 }
 
 #[test]
@@ -2642,10 +2649,7 @@ async fn sessions_recorded_on_manual_registrations_resume_on_catalog_registratio
     Harness::from_registry(&recorded, "kimi/kimi-k3")
         .expect("recorded harness")
         .store(Arc::clone(&store))
-        .session(
-            "recorded",
-            output_schema(ProtocolRequestProfile::SessionTurn).expect("schema"),
-        )
+        .session("recorded", session_schema())
         .create()
         .await
         .expect("recorded session");
@@ -2701,7 +2705,7 @@ async fn protocol_schemas_send_only_keywords_claude_accepts() {
         .expect("client")
         .with_structured_output(StructuredOutputMode::JsonSchema)
         .expect("Claude models take native output");
-        let schema = output_schema(profile).expect("schema");
+        let schema = output_schema(profile, None).expect("schema");
 
         // Act
         let _rejected = client.complete(ModelRequest::new("Answer", schema)).await;
@@ -2840,7 +2844,7 @@ fn run_options_extend_tools_preserves_empty_and_rejects_duplicate_tool_name() {
         &environment,
     );
     let options = RunOptions::new(
-        ProtocolRequestProfile::SessionTurn,
+        session_schema(),
         PermissionMode::AutoEdit,
         &environment,
         &ToolEnvironment::default(),

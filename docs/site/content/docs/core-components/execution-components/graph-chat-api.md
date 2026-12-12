@@ -46,11 +46,13 @@ takes the place of the chat message when the host starts one on unclaimed events
 
 ## Graph Directives
 
-A session turn's `AgentResponse` carries `graph_directives`. The host reads them only
-from the live result of a turn whose request carried a brief and drops them from every
-other turn. `null` reads as none, and a value that is not an array as one invalid entry.
+A session turn's `AgentResponse` carries `graph_directives`. Only the response schema of
+a read-only orchestrator turn, `session_turn.orchestrator.*.json`, offers them; the
+schemas of other session turns leave them out. The host reads them only from the live
+result of a turn whose request carried a brief and drops them from every other turn.
+`null` reads as none, and a value that is not an array as one invalid entry.
 
-<!-- api-docs:begin fields crates/ag-protocol/schema/session_turn.all_properties.json#GraphDirective (generated: edit the source, not this table) -->
+<!-- api-docs:begin fields crates/ag-protocol/schema/session_turn.orchestrator.all_properties.json#GraphDirective (generated: edit the source, not this table) -->
 
 | Field   | Type                          | Required |
 | ------- | ----------------------------- | -------- |
@@ -78,7 +80,7 @@ Where each key applies and what bounds it:
 
 A key a kind does not use is `null`, or `[]` for `nodes`. Each directive node:
 
-<!-- api-docs:begin fields crates/ag-protocol/schema/session_turn.all_properties.json#GraphDirectiveNode (generated: edit the source, not this table) -->
+<!-- api-docs:begin fields crates/ag-protocol/schema/session_turn.orchestrator.all_properties.json#GraphDirectiveNode (generated: edit the source, not this table) -->
 
 | Field                     | Type            | Required |
 | ------------------------- | --------------- | -------- |

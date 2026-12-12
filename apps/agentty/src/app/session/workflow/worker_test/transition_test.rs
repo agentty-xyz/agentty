@@ -1158,6 +1158,7 @@ fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
         reasoning_level: ReasoningLevel::default(),
         request_kind: AgentRequestKind::SessionStart,
         response_style: ag_contracts::ResponseStyle::default(),
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: crate::domain::agent::SpeedMode::default(),

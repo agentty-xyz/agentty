@@ -232,6 +232,7 @@ pub(super) async fn play_at(
         case,
         &session,
         folder.path(),
+        ag_session::AgentKind::Harness,
         model,
         ReasoningLevel::Low,
     )
@@ -332,6 +333,7 @@ pub(super) async fn play_rules(
         case,
         "scripted-rules",
         folder.path(),
+        ag_session::AgentKind::Harness,
         ReasoningLevel::Low,
         turns,
     )

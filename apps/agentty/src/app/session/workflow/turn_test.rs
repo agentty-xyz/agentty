@@ -195,6 +195,66 @@ async fn prepared_turn_preserves_default_settings() {
         prepared.request.sandbox_escapes,
         SandboxEscapes::Unavailable
     );
+    assert_eq!(
+        prepared.request.session_turn_kind,
+        ag_protocol::SessionTurnKind::Chat
+    );
+}
+
+#[tokio::test]
+async fn every_turn_of_a_session_with_a_review_request_is_offered_review_outcomes() {
+    // Arrange
+    let (context, _) = persisted_turn_test_context().await;
+    context
+        .db
+        .reviews()
+        .update_session_review_request(
+            "worker",
+            Some(crate::domain::session::ReviewRequest {
+                last_refreshed_at: 100,
+                summary: ag_forge::ReviewRequestSummary {
+                    display_id: "#42".to_string(),
+                    forge_kind: ag_forge::ForgeKind::GitHub,
+                    source_branch: "wt/worker".to_string(),
+                    state: crate::domain::session::ReviewRequestState::Open,
+                    status_summary: None,
+                    target_branch: "main".to_string(),
+                    title: "Title".to_string(),
+                    web_url: "https://github.com/agentty-xyz/agentty/pull/42".to_string(),
+                },
+            }),
+        )
+        .await
+        .expect("link review");
+    let metadata = TurnMetadata {
+        published_upstream_ref: None,
+        reads_only: false,
+        generated_turn: None,
+        is_user_message: true,
+        forwards_prompt: false,
+        orchestrator: None,
+        review_comment_thread_ids: Vec::new(),
+        session_agent: context.session_agent,
+    };
+    let prompt = TurnPrompt::from_text("Rename the helper".to_string());
+    let env = resolved_turn_test_env();
+
+    // Act
+    let prepared = prepare_turn_request(
+        &context,
+        &metadata,
+        AgentRequestKind::SessionResume,
+        None,
+        &prompt,
+        &env,
+    )
+    .await;
+
+    // Assert
+    assert_eq!(
+        prepared.request.session_turn_kind,
+        ag_protocol::SessionTurnKind::ReviewComments
+    );
 }
 
 #[tokio::test]

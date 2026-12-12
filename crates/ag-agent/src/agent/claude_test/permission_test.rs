@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use ag_contracts::ReasoningLevel;
+use ag_protocol::SessionTurnKind;
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -61,6 +62,7 @@ fn test_claude_auto_edit_mode_uses_write_capable_allowed_tools() {
             prompt: "Plan prompt",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -149,6 +151,7 @@ fn test_claude_read_only_mode_uses_plan_tools_and_denies_writes() {
                 prompt: "Inspect the architecture",
                 reasoning_level: ReasoningLevel::default(),
                 request_kind: &session_start_request_kind(),
+                session_turn_kind: Some(SessionTurnKind::Chat),
                 speed_mode: ag_contracts::SpeedMode::default(),
                 sync_mcp_config_path: None,
                 sync_mcp_name: None,

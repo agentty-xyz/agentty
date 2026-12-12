@@ -45,6 +45,7 @@ pub(super) fn session_request(
         request_kind: AgentRequestKind::SessionStart,
         response_style,
         sandbox_escapes: SandboxEscapes::Unavailable,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
         sync_mcp: None,
         task_context: None,

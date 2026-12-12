@@ -32,7 +32,7 @@ pub use graph_proposal::{
 };
 pub use model::{
     AgentResponse, AgentResponseParseError, ProtocolRequestProfile, ReviewCommentOutcome,
-    ReviewCommentResolution, ReviewMetadata, UtilityResponse,
+    ReviewCommentResolution, ReviewMetadata, SessionTurnKind, UtilityResponse,
 };
 pub use orchestrator::{
     GraphDirective, GraphDirectiveItem, GraphDirectiveKind, GraphDirectiveNode,
@@ -57,6 +57,6 @@ pub use review::{
 };
 pub use schema::{
     SchemaRequiredPolicy, agent_response_output_schema, bounded_protocol_output_schema,
-    protocol_output_schema,
+    bounded_turn_output_schema, protocol_output_schema, turn_output_schema,
 };
 pub use text::{escaped_json, escaped_json_string, is_hidden_character};

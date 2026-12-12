@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
-use ag_contracts::{ReasoningLevel, SpeedMode, TurnUsage};
-use ag_protocol::{ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt};
+use ag_contracts::TurnUsage;
+use ag_protocol::{ProtocolSchemaInstructionMode, TurnPrompt};
 use ag_session::AgentKind;
 use tokio::sync::mpsc;
 
-use super::super::client::{ProviderRuntimeClient, RuntimeClientProvider, RuntimeClientRuntime};
+use super::super::client::{
+    ProviderRuntimeClient, RuntimeClientProvider, RuntimeClientRuntime, RuntimeTurnOptions,
+};
 use super::super::stdio_transport::AppServerStdioTransport;
 use super::lifecycle::{self, AntigravityRuntimeState};
 use crate::app_server::{
@@ -48,9 +50,7 @@ impl RuntimeClientProvider for AntigravityRuntimeProvider {
     fn run_turn<'scope>(
         runtime: &'scope mut Self::Runtime,
         prompt: &'scope TurnPrompt,
-        _protocol_profile: ProtocolRequestProfile,
-        _reasoning_level: ReasoningLevel,
-        _speed_mode: SpeedMode,
+        _options: RuntimeTurnOptions,
         stream_tx: mpsc::UnboundedSender<AppServerStreamEvent>,
         _steering: Option<Arc<TurnSteeringInbox>>,
     ) -> BorrowedAppServerFuture<'scope, Result<(String, TurnUsage), AppServerError>> {

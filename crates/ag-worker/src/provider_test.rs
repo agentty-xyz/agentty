@@ -257,6 +257,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         request_kind: AgentRequestKind::SessionStart,
         response_style: ResponseStyle::Concise,
         sandbox_escapes: SandboxEscapes::Unavailable,
+        session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
         sync_mcp: None,

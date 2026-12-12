@@ -14,7 +14,7 @@ use ag_contracts::{
 };
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
-use ag_protocol::AgentResponse;
+use ag_protocol::{AgentResponse, SessionTurnKind};
 use ag_telemetry::{FutureExt as _, KeyValue, Outcome, QueuedTrace};
 use ag_worker::{RunClient, SessionRunClient};
 use tokio::sync::{mpsc, oneshot};
@@ -159,6 +159,27 @@ impl TurnMetadata {
     /// it.
     pub(super) fn is_read_only_orchestrator_turn(&self) -> bool {
         self.reads_only || self.automatic_batch().is_some()
+    }
+
+    /// The kind of session turn this is, which selects the optional fields
+    /// of its answer schema: an orchestrator turn is offered graph
+    /// directives, whether or not its brief can be built, and every other
+    /// turn of a session with a forge review request, the only sessions
+    /// whose turns can target review threads, is offered their outcomes.
+    ///
+    /// The review-comment kind follows the session rather than the turn,
+    /// so a session's ordinary turns and its review-comment turns send the
+    /// same schema and keep the provider's cached prefix: the kind changes
+    /// once, when the session gets its review request. A turn that targets
+    /// threads is offered their outcomes even without one.
+    pub(super) fn session_turn_kind(&self, has_review_request: bool) -> SessionTurnKind {
+        if self.is_read_only_orchestrator_turn() {
+            SessionTurnKind::Orchestrator
+        } else if has_review_request || !self.review_comment_thread_ids.is_empty() {
+            SessionTurnKind::ReviewComments
+        } else {
+            SessionTurnKind::Chat
+        }
     }
 }
 
@@ -1186,6 +1207,7 @@ impl SessionWorkerRebaseAssistClient {
             response_style: ag_contracts::ResponseStyle::default(),
             // Assist turns end without questions the user could approve with.
             sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
+            session_turn_kind: SessionTurnKind::Chat,
             host_caches: SessionTaskService::load_host_cache_sharing(&self.db, &self.session_id)
                 .await,
             speed_mode,

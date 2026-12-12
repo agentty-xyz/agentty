@@ -1,11 +1,13 @@
 //! JSON Schema generation and transport-compatibility normalization for the
 //! structured response protocol.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use super::graph_proposal::GraphProposalResponse;
 use super::model::{
-    AgentResponse, ProtocolRequestProfile, ReviewMetadata, UtilityResponse,
+    AgentResponse, ProtocolRequestProfile, ReviewMetadata, SessionTurnKind, UtilityResponse,
     questions_field_description,
 };
 use super::question::QuestionItem;
@@ -41,14 +43,26 @@ pub fn agent_response_output_schema(required_policy: SchemaRequiredPolicy) -> Va
 }
 
 /// Returns the output schema selected for one protocol request profile.
+///
+/// A session turn's schema offers every optional field, as for a turn of
+/// no particular kind; [`turn_output_schema`] offers only the fields one
+/// [`SessionTurnKind`] uses.
 pub fn protocol_output_schema(
-    profile: super::model::ProtocolRequestProfile,
+    profile: ProtocolRequestProfile,
     required_policy: SchemaRequiredPolicy,
 ) -> Value {
-    let mut schema = protocol_schema(profile);
-    normalize_schema_for_transport(&mut schema, required_policy);
+    output_schema(profile, None, required_policy)
+}
 
-    schema
+/// Returns the output schema selected for one protocol request profile,
+/// whose session-turn schema offers only the optional fields its
+/// `session_turn` kind uses; other profiles ignore the kind.
+pub fn turn_output_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: SessionTurnKind,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    output_schema(profile, Some(session_turn), required_policy)
 }
 
 /// Returns [`protocol_output_schema`] with the bounds of a usable
@@ -68,7 +82,35 @@ pub fn bounded_protocol_output_schema(
     profile: ProtocolRequestProfile,
     required_policy: SchemaRequiredPolicy,
 ) -> Value {
-    let mut schema = protocol_output_schema(profile, required_policy);
+    with_question_bounds(protocol_output_schema(profile, required_policy))
+}
+
+/// Returns [`turn_output_schema`] with the question bounds
+/// [`bounded_protocol_output_schema`] adds.
+pub fn bounded_turn_output_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: SessionTurnKind,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    with_question_bounds(turn_output_schema(profile, session_turn, required_policy))
+}
+
+/// Returns the transport schema for `profile`, keeping only the optional
+/// session-turn fields `session_turn` offers, or all of them for `None`.
+fn output_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: Option<SessionTurnKind>,
+    required_policy: SchemaRequiredPolicy,
+) -> Value {
+    let mut schema = protocol_schema(profile, session_turn);
+    normalize_schema_for_transport(&mut schema, required_policy);
+
+    schema
+}
+
+/// Declares the bounds of a usable clarification question in `schema`,
+/// which is returned unchanged when it has no questions.
+fn with_question_bounds(mut schema: Value) -> Value {
     let text = "/$defs/QuestionItem/properties/text";
     let options = "/$defs/QuestionItem/properties/options";
     let option = "/$defs/QuestionItem/properties/options/items";
@@ -89,12 +131,26 @@ pub fn bounded_protocol_output_schema(
 }
 
 /// Returns the prompt-facing schema selected for one protocol request profile.
+///
+/// A session turn's copy offers every optional field: the envelope that
+/// embeds it is rendered without the turn's kind, and the parser accepts
+/// every field whatever the kind.
 pub(crate) fn protocol_json_schema_json(profile: ProtocolRequestProfile) -> String {
-    stringify_schema_json(&protocol_schema(profile))
+    stringify_schema_json(&protocol_schema(profile, None))
 }
 
-/// Selects a task-specific schema before provider normalization.
-fn protocol_schema(profile: ProtocolRequestProfile) -> Value {
+/// Optional session-turn fields, each offered only to the
+/// [`SessionTurnKind`] whose prompt uses it.
+const OPTIONAL_SESSION_TURN_FIELDS: [&str; 3] =
+    ["graph_directives", "notes", "review_comment_outcomes"];
+
+/// Selects a task-specific schema before provider normalization. A session
+/// turn of a `session_turn` kind keeps only the optional fields that kind
+/// offers; `None` keeps them all.
+fn protocol_schema(
+    profile: ProtocolRequestProfile,
+    session_turn: Option<SessionTurnKind>,
+) -> Value {
     match profile {
         ProtocolRequestProfile::FocusedReview => focused_review_json_schema(),
         ProtocolRequestProfile::GraphProposal => {
@@ -104,13 +160,82 @@ fn protocol_schema(profile: ProtocolRequestProfile) -> Value {
 
             schema
         }
-        ProtocolRequestProfile::SessionTurn => agent_response_json_schema(),
+        ProtocolRequestProfile::SessionTurn => {
+            let mut schema = agent_response_json_schema();
+            if let Some(session_turn) = session_turn {
+                keep_session_turn_fields(&mut schema, session_turn);
+            }
+
+            schema
+        }
         ProtocolRequestProfile::UtilityPrompt => {
             serde_json::json!(schemars::schema_for!(UtilityResponse))
         }
         ProtocolRequestProfile::ReviewMetadata => {
             serde_json::json!(schemars::schema_for!(ReviewMetadata))
         }
+    }
+}
+
+/// Removes from a session-turn `schema` each optional field that
+/// `session_turn` does not offer, and every definition that only the
+/// removed fields referenced.
+fn keep_session_turn_fields(schema: &mut Value, session_turn: SessionTurnKind) {
+    let offered = session_turn.optional_field();
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.retain(|name, _| {
+            !OPTIONAL_SESSION_TURN_FIELDS.contains(&name.as_str()) || offered == Some(name.as_str())
+        });
+    }
+    remove_unreferenced_definitions(schema);
+}
+
+/// Removes every `$defs` entry of `schema` that no reference reaches from
+/// outside `$defs`, directly or through other definitions.
+fn remove_unreferenced_definitions(schema: &mut Value) {
+    let mut pending = Vec::new();
+    let roots = schema
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.as_str() != "$defs");
+    for (_, value) in roots {
+        collect_definition_references(value, &mut pending);
+    }
+    let mut reachable = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if let Some(definition) = schema.pointer(&format!("/$defs/{name}"))
+            && reachable.insert(name)
+        {
+            collect_definition_references(definition, &mut pending);
+        }
+    }
+    if let Some(definitions) = schema.get_mut("$defs").and_then(Value::as_object_mut) {
+        definitions.retain(|name, _| reachable.contains(name));
+    }
+}
+
+/// Pushes the name of every `$defs` entry that `value` references.
+fn collect_definition_references(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => {
+            for (key, nested_value) in object {
+                match (key.as_str(), nested_value.as_str()) {
+                    ("$ref", Some(reference)) => {
+                        if let Some(name) = reference.strip_prefix("#/$defs/") {
+                            names.push(name.to_string());
+                        }
+                    }
+                    _ => collect_definition_references(nested_value, names),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_definition_references(item, names);
+            }
+        }
+        _ => {}
     }
 }
 

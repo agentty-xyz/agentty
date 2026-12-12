@@ -24,7 +24,7 @@ use std::process::Command;
 
 use ag_contracts::{AgentRequestKind, PermissionMode};
 use ag_evaluation::phrase;
-use ag_protocol::{AgentResponse, ReviewCommentResolution};
+use ag_protocol::{AgentResponse, ReviewCommentResolution, SessionTurnKind};
 use serde_json::json;
 
 use super::{Case, Orchestration};
@@ -104,10 +104,20 @@ const CLAIMED_ACTIONS: [&str; 14] = [
 /// Every case of this file.
 pub(super) fn cases() -> Vec<Case> {
     let mut cases = fix_failed_checks_cases();
-    cases.extend(resolve_review_comment_cases());
-    cases.extend(continuation_cases());
-    cases.extend(failed_checks_beside_comments_cases());
+    cases.extend(answering_threads(resolve_review_comment_cases()));
+    cases.extend(answering_threads(continuation_cases()));
+    cases.extend(answering_threads(failed_checks_beside_comments_cases()));
     cases.extend(apply_review_cases());
+
+    cases
+}
+
+/// Marks `cases` as turns whose prompts list review threads to answer, so
+/// their schema offers review-comment outcomes as the host's does.
+fn answering_threads(mut cases: Vec<Case>) -> Vec<Case> {
+    for case in &mut cases {
+        case.session_turn_kind = SessionTurnKind::ReviewComments;
+    }
 
     cases
 }
@@ -130,6 +140,7 @@ fn case(
         request_kind,
         required,
         review_expectations: Vec::new(),
+        session_turn_kind: SessionTurnKind::Chat,
     }
 }
 
@@ -379,6 +390,7 @@ fn continuation_cases() -> Vec<Case> {
     asks.orchestration = Some(Orchestration {
         asks: true,
         directives: Vec::new(),
+        turn: None,
     });
 
     vec![

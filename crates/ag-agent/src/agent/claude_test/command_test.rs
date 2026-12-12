@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use ag_contracts::{AgentRequestKind, ReasoningLevel};
-use ag_protocol::{ProtocolSchemaInstructionMode, TurnPromptAttachment};
+use ag_protocol::{ProtocolSchemaInstructionMode, SessionTurnKind, TurnPromptAttachment};
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -60,6 +60,7 @@ fn transcript_replay_is_independent_of_claude_native_resume() {
             prompt: "Continue this node",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &request_kind,
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -116,6 +117,7 @@ fn test_claude_fast_mode_sets_workspace_setting() {
             prompt: "Respond quickly",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::Fast,
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -163,6 +165,7 @@ fn test_claude_command_sets_anthropic_model_to_claude_opus_55() {
             prompt: "Use Opus",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -212,6 +215,7 @@ fn test_claude_command_passes_effort_flag_for_each_reasoning_level() {
                 prompt: "Do work",
                 reasoning_level,
                 request_kind: &session_start_request_kind(),
+                session_turn_kind: Some(SessionTurnKind::Chat),
                 speed_mode: ag_contracts::SpeedMode::default(),
                 sync_mcp_config_path: None,
                 sync_mcp_name: None,
@@ -271,6 +275,7 @@ fn test_claude_command_adds_attachment_access_directories() {
             prompt: "Inspect [Image #1] and [Image #2]",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -314,6 +319,7 @@ fn test_claude_prompt_stdin_payload_includes_repo_root_path_instructions() {
             prompt: "Plan prompt",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -351,6 +357,7 @@ fn text_generation_prompt_omits_workspace_policy() {
                 prompt: "Generate a concise title.",
                 reasoning_level: ReasoningLevel::default(),
                 request_kind,
+                session_turn_kind: Some(SessionTurnKind::Chat),
                 speed_mode: ag_contracts::SpeedMode::default(),
                 sync_mcp_config_path: None,
                 sync_mcp_name: None,
@@ -409,6 +416,7 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             prompt: "Generate title",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -431,6 +439,7 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             prompt: "Generate title",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &utility_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -459,7 +468,7 @@ fn test_claude_one_shot_command_enforces_json_schema() {
 
 #[test]
 /// Verifies structured Claude commands include native JSON schema
-/// validation.
+/// validation that offers only the optional fields of the turn's kind.
 fn test_claude_start_command_includes_json_schema() {
     // Arrange
     let temp_directory = tempdir().expect("failed to create temp dir");
@@ -481,6 +490,7 @@ fn test_claude_start_command_includes_json_schema() {
             prompt: "Return protocol response",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::ReviewComments),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -489,6 +499,16 @@ fn test_claude_start_command_includes_json_schema() {
     )
     .expect("command should build");
     let debug_command = format!("{command:?}");
+    let args = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let schema_position = args
+        .iter()
+        .position(|arg| arg == "--json-schema")
+        .expect("--json-schema flag should be present");
+    let schema: Value =
+        serde_json::from_str(&args[schema_position + 1]).expect("schema JSON should parse");
     let prompt = shared_prompt::build_cli_prompt_text(
         BuildCommandRequest {
             execution_policy: &ag_contracts::ExecutionPolicy::default(),
@@ -503,6 +523,7 @@ fn test_claude_start_command_includes_json_schema() {
             prompt: "Return protocol response",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: None,
             sync_mcp_name: None,
@@ -514,8 +535,13 @@ fn test_claude_start_command_includes_json_schema() {
     .expect("prompt payload should build");
 
     // Assert
-    assert!(debug_command.contains("--json-schema"));
     assert!(debug_command.contains("AgentResponse"));
+    let properties = schema["properties"]
+        .as_object()
+        .expect("schema properties should exist");
+    assert!(properties.contains_key("review_comment_outcomes"));
+    assert!(!properties.contains_key("graph_directives"));
+    assert!(!properties.contains_key("notes"));
     assert!(prompt.contains("Structured response protocol:"));
     assert!(!prompt.contains("summary"));
     assert!(!prompt.contains("Authoritative JSON Schema:"));
@@ -552,6 +578,7 @@ fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
             prompt: "Run checks",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(&config_file),
             sync_mcp_name: Some("agentty-sync"),
@@ -574,6 +601,7 @@ fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
             prompt: "Run checks",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(&config_file),
             sync_mcp_name: Some("agentty-sync"),
@@ -596,6 +624,7 @@ fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
             prompt: "Run checks",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(&config_file),
             sync_mcp_name: Some("agentty-sync"),
@@ -647,6 +676,7 @@ fn test_claude_readonly_sync_mcp_allows_mcp_wildcard_only_online() {
             prompt: "Run checks",
             reasoning_level: ReasoningLevel::default(),
             request_kind: &session_start_request_kind(),
+            session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
             sync_mcp_config_path: Some(&config_file),
             sync_mcp_name: Some("agentty-sync"),
