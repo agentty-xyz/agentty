@@ -9,7 +9,18 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::read::{ReadError, ReadTool};
+use crate::template_text::without_final_newline;
 use crate::tool::ReadArguments;
+
+/// First line of the feedback that asks a child to answer again after its
+/// answer failed verification.
+const CORRECTION_HEADING: &str =
+    without_final_newline(include_str!("template/delegate_correction_heading.txt"));
+
+/// Last line of the feedback that asks a child to answer again after its
+/// answer failed verification.
+const CORRECTION_CLOSING: &str =
+    without_final_newline(include_str!("template/delegate_correction_closing.txt"));
 
 /// Non-whitespace bytes a quote must have to verify, so that a brace, a
 /// keyword, or a few common characters, which stand on many lines, prove
@@ -101,9 +112,7 @@ impl DelegateAnswer {
     /// with why, and never with what its file holds, so the feedback gives
     /// the child no text to cite in place of what it claimed.
     pub(crate) fn correction(&self, verification: &Verification) -> String {
-        let mut feedback = "[harness] Your answer was checked against the worktree, and these \
-                            parts failed:"
-            .to_string();
+        let mut feedback = CORRECTION_HEADING.to_string();
         for (location, check) in self.locations.iter().zip(&verification.checks) {
             if let Err(reason) = check {
                 let (path, line) = (&location.path, location.line);
@@ -114,11 +123,8 @@ impl DelegateAnswer {
             feedback.push_str("\n- ");
             feedback.push_str(UNCITED);
         }
-        feedback.push_str(
-            "\nRead each file again and answer in the same format. Cite text exactly as it \
-             appears on its line, with the line number of a `search` hit or counted from the \
-             `start_line` of a file read.",
-        );
+        feedback.push('\n');
+        feedback.push_str(CORRECTION_CLOSING);
 
         feedback
     }
