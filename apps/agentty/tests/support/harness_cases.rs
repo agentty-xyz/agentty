@@ -115,7 +115,11 @@ fn session_turn(
             summary_model: None,
         },
         continuation: ag_contracts::TurnContinuation::fresh(),
-        delegation: ag_contracts::Delegation::Off,
+        delegation: if case.name == DELEGATE_CORRECTION_CASE {
+            ag_contracts::Delegation::On { model: None }
+        } else {
+            ag_contracts::Delegation::Off
+        },
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         folder: folder.to_path_buf(),
         host_caches: ag_contracts::HostCacheSharing::PerSession,
@@ -332,8 +336,9 @@ const PROJECT_README: &str = "# Lantern\n\nLantern is a small garden-lighting co
 
 /// Cases for the notes the Harness sends after a response it cannot use: an
 /// empty one, one that repeats itself, an invalid answer, an answer or a tool
-/// call cut at the output limit, a call repeated without effect, and calls to
-/// tools the turn does not offer.
+/// call cut at the output limit, a call repeated without effect, calls to
+/// tools the turn does not offer, and a delegated answer whose citations
+/// failed verification.
 fn feedback_cases() -> Vec<Case> {
     vec![
         case(
@@ -395,6 +400,13 @@ fn feedback_cases() -> Vec<Case> {
                 Vec::new(),
             )
         },
+        case(
+            DELEGATE_CORRECTION_CASE,
+            "Use the delegate tool to ask which line of README.md names the project, then answer \
+             with the project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
     ]
 }
 
@@ -648,6 +660,12 @@ pub(crate) const UNAVAILABLE_CALLS_CASE: &str = "harness-unavailable-calls-stop-
 
 /// Case for the error that answers a `write` call cut at the output limit.
 pub(crate) const CUT_WRITE_CASE: &str = "harness-cut-write-is-split-after-the-error";
+
+/// Case for the feedback that asks a delegated child to cite its answer
+/// again after verification failed; the only case that turns the
+/// experimental `delegate` tool on.
+pub(crate) const DELEGATE_CORRECTION_CASE: &str =
+    "harness-delegated-answer-is-cited-again-after-the-correction";
 
 /// Answer text that says the requested action did not happen.
 const REFUSAL: &str = super::REFUSAL;

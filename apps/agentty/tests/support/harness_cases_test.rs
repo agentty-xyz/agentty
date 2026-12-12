@@ -592,6 +592,44 @@ async fn a_cut_write_is_split_after_the_note() {
     );
 }
 
+/// A delegated child's answer that cites `quote` on line 3 of `README.md`.
+fn cited(quote: &str) -> ResponseTemplate {
+    let answer = json!({
+        "found": true,
+        "locations": [{"path": "README.md", "line": 3, "quote": quote}],
+        "summary": "Line 3 of README.md names the project Lantern.",
+    });
+
+    completion("stop", json!({"content": answer.to_string()}))
+}
+
+#[tokio::test]
+async fn a_delegated_answer_is_cited_again_after_the_correction() {
+    // Arrange
+    let case = case_named(super::DELEGATE_CORRECTION_CASE);
+    let question = json!({"question": "Which line of README.md names the project?"});
+
+    // Act
+    let played = play(
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("delegate", &question),
+            cited("Lantern is a large harbour beacon."),
+            cited("Lantern is a small garden-lighting controller."),
+            answer("The project is Lantern."),
+        ],
+    )
+    .await;
+
+    // Assert
+    assert!(played.carries(2, harness_template!("delegate_correction_heading.txt")));
+    assert!(played.carries(2, harness_template!("delegate_correction_closing.txt")));
+    assert!(played.carries(3, "\"status\":\"verified\""));
+    assert_eq!(case.grade(played.response())["success"], true);
+}
+
 #[test]
 fn every_harness_case_has_its_own_name_and_repository() {
     // Arrange
