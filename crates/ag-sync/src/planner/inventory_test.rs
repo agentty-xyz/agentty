@@ -1,6 +1,7 @@
 //! The instructions the planner sends a model, compared with the evaluation
 //! inventory: its guide, the description and arguments of each read-only
-//! tool, and the schema its answer must match.
+//! tool, the guide and the three tools it adds when it reads repositories, and
+//! the schema its answer must match.
 
 use std::path::Path;
 
@@ -9,8 +10,10 @@ use serde_json::Value;
 
 use crate::planner::answer::proposal_schema_value;
 use crate::planner::evaluation::case_names;
-use crate::planner::prompt::GUIDE;
+use crate::planner::prompt::{GUIDE, REPOSITORY_GUIDE};
+use crate::planner::repository;
 use crate::planner::tool::{Kind, definition};
+use crate::snapshot::tool::Kind as RepositoryKind;
 
 /// The evaluation inventory of the repository, relative to the crate. A test
 /// reads it when it runs, so it is no input the crate's consumers depend on.
@@ -73,6 +76,23 @@ fn runtime_instructions() -> Vec<Discovered> {
         ));
     }
     found.push(instruction(
+        "prompt.rs",
+        "repository_guide",
+        REPOSITORY_GUIDE,
+    ));
+    for kind in RepositoryKind::ALL {
+        let definition = repository::definition(kind);
+        found.push(instruction(
+            "repository.rs",
+            definition.name,
+            &format!(
+                "{}\n{}",
+                definition.description,
+                sorted(&definition.parameters)
+            ),
+        ));
+    }
+    found.push(instruction(
         "answer.rs",
         "proposal_schema",
         &sorted(&proposal_schema_value()).to_string(),
@@ -114,7 +134,7 @@ fn every_planner_instruction_is_listed_in_the_inventory_with_its_current_hash() 
 }
 
 #[test]
-fn the_planner_builds_its_guide_its_five_tools_and_its_schema() {
+fn the_planner_builds_its_guides_its_tools_and_its_schema() {
     // Arrange
     let found = runtime_instructions();
 
@@ -122,7 +142,7 @@ fn the_planner_builds_its_guide_its_five_tools_and_its_schema() {
     let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
 
     // Assert
-    assert_eq!(sources.len(), 7);
+    assert_eq!(sources.len(), 11);
     for source in [
         "crates/ag-sync/src/planner/prompt.rs#planning_guide",
         "crates/ag-sync/src/planner/tool.rs#list_milestones",
@@ -130,6 +150,10 @@ fn the_planner_builds_its_guide_its_five_tools_and_its_schema() {
         "crates/ag-sync/src/planner/tool.rs#list_tasks",
         "crates/ag-sync/src/planner/tool.rs#get_task",
         "crates/ag-sync/src/planner/tool.rs#search_tasks",
+        "crates/ag-sync/src/planner/prompt.rs#repository_guide",
+        "crates/ag-sync/src/planner/repository.rs#list_files",
+        "crates/ag-sync/src/planner/repository.rs#read_file",
+        "crates/ag-sync/src/planner/repository.rs#search_text",
         "crates/ag-sync/src/planner/answer.rs#proposal_schema",
     ] {
         assert!(sources.contains(&source), "{source}");

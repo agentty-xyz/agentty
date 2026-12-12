@@ -88,7 +88,7 @@ fn the_cases_are_named_for_the_planner_and_unique() {
     let names = case_names();
 
     // Assert
-    assert_eq!(names.len(), 13);
+    assert_eq!(names.len(), 16);
     assert!(names.iter().all(|name| name.starts_with("sync-planner-")));
     let mut unique = names.clone();
     unique.sort_unstable();
@@ -105,7 +105,7 @@ fn every_world_case_has_a_project_of_its_own_and_an_idea_that_fits() {
         .collect();
 
     // Assert
-    assert_eq!(worlds.len(), 9);
+    assert_eq!(worlds.len(), 12);
     for case in worlds {
         let world = case.world.map(|world| world());
         assert!(

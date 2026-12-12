@@ -18,6 +18,9 @@ and change through tasks filed under milestones.
   one `owner/name` and its commit, or why it cannot. `snapshot::LocalCheckouts` serves
   configured directories, and `snapshot::tool` reads a snapshot with `list_files`,
   `read_file`, and `search_text`, which stay inside its root.
+  `ModelPlanner::with_snapshots` offers them to the planner, which then reads only the
+  repositories the idea's project lists, takes at most three snapshots a run, and drops
+  them when it ends.
 
 The crate reads no configuration, environment, or process state. To run Sync as a
 server, install the [`ag-sync-server`](https://crates.io/crates/ag-sync-server) binary

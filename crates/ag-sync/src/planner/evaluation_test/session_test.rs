@@ -13,9 +13,11 @@ use crate::body::{CreateProject, CreateTask};
 use crate::domain::project::ProjectAccess;
 use crate::planner::evaluation::case::Case;
 use crate::planner::evaluation::driver::Driver;
+use crate::planner::evaluation::repository_case::Checkouts;
 use crate::planner::evaluation::snapshot::Snapshot;
 use crate::planner::{PlanFailure, Planner, PlanningInput};
 use crate::service::test_support::{Harness, OWNER, actor, octocat, own};
+use crate::snapshot::RepositorySnapshots;
 
 /// The title of the one open task of the project the first cases start from.
 pub(crate) const EXISTING_TITLE: &str = "Resume probe readings after an oven reconnect";
@@ -92,12 +94,21 @@ impl Session {
 /// What a run starts from: a project seeded for a case, and its idea.
 pub(crate) struct Scene {
     pub(crate) access: ProjectAccess,
+    /// The trees of the repositories the planner may read, when it has the
+    /// repository tools.
+    pub(crate) checkouts: Option<Checkouts>,
     pub(crate) harness: Harness,
     pub(crate) idea: Idea,
     pub(crate) world: Snapshot,
 }
 
 impl Scene {
+    /// Returns the adapter that serves the trees, for a planner that has the
+    /// repository tools, or none for one that has not.
+    pub(crate) fn adapter(&self) -> Option<Arc<dyn RepositorySnapshots>> {
+        self.checkouts.as_ref().map(Checkouts::adapter)
+    }
+
     /// Returns the planner's input.
     pub(crate) fn input(&self) -> PlanningInput {
         PlanningInput {
@@ -206,8 +217,14 @@ pub(crate) async fn scene(case: &Case) -> Result<Scene, BoxError> {
         .await
         .map_err(debug)?;
 
+    let checkouts = case
+        .trees
+        .map(|trees| Checkouts::write(&trees()))
+        .transpose()?;
+
     Ok(Scene {
         access,
+        checkouts,
         harness,
         idea,
         world,
@@ -219,7 +236,10 @@ pub(crate) async fn scene(case: &Case) -> Result<Scene, BoxError> {
 pub(crate) async fn run(case: &Case, replies: Vec<ScriptedReply>) -> Result<Session, BoxError> {
     let scene = scene(case).await?;
     let (model, base_url) = ScriptedModel::serve(replies).await?;
-    let planner = Driver::new(&base_url, Arc::clone(&scene.harness.service))?;
+    let mut planner = Driver::new(&base_url, Arc::clone(&scene.harness.service))?;
+    if let Some(adapter) = scene.adapter() {
+        planner = planner.reading(adapter);
+    }
     let result = planner.plan(scene.input()).await;
 
     Ok(Session {

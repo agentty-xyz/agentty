@@ -2,6 +2,7 @@
 
 use ag_evaluation::scripted_model::ScriptedReply;
 
+use crate::planner::evaluation::repository_case::{self, Tree};
 use crate::planner::evaluation::session::Session;
 use crate::planner::evaluation::snapshot::Snapshot;
 use crate::planner::evaluation::{basic, world_case};
@@ -20,6 +21,9 @@ pub(crate) struct Case {
     /// What the grader says about the bad session, as a fragment of one of
     /// its failures: the one fault the bad session has.
     pub(crate) refusal: &'static str,
+    /// The repositories the planner may read, as the files each holds, or
+    /// none when the planner has no repository tools.
+    pub(crate) trees: Option<fn() -> Vec<Tree>>,
     /// The project the idea was filed in as it stood before, or none for the
     /// small project the first cases share.
     pub(crate) world: Option<fn() -> Snapshot>,
@@ -29,6 +33,7 @@ pub(crate) struct Case {
 pub(crate) fn cases() -> Vec<Case> {
     let mut cases = basic::cases();
     cases.extend(world_case::cases());
+    cases.extend(repository_case::cases());
 
     cases
 }

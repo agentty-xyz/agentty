@@ -1,13 +1,15 @@
 //! The planner: the port that turns an idea into a proposal, the guide, the
-//! read-only tools, and the answer schema a model-backed planner uses, the
-//! model that plans on any `provider/model` of `ag-harness` through those
-//! tools, and the background worker that plans each submitted idea.
+//! read-only tools, the repository tools a snapshot adapter adds, and the
+//! answer schema a model-backed planner uses, the model that plans on any
+//! `provider/model` of `ag-harness` through those tools, and the background
+//! worker that plans each submitted idea.
 
 pub mod answer;
 pub mod choice;
 pub mod model;
 mod port;
 pub mod prompt;
+pub mod repository;
 pub mod tool;
 pub mod worker;
 

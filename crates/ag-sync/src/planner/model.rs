@@ -12,6 +12,10 @@
 //! API key is a secret: it goes into the client and nowhere
 //! else, and every failure this planner answers is one of a few fixed
 //! reasons, never a message the harness or the model wrote.
+//!
+//! With a snapshot adapter, the planner also offers the repository tools of
+//! [`crate::planner::repository`] and a prompt that names them; without one,
+//! its tools and prompt are the project's alone.
 
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
@@ -35,9 +39,11 @@ use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectAccess;
 use crate::planner::answer::{proposal_from_answer, proposal_schema_value};
 use crate::planner::choice::ModelChoice;
+use crate::planner::repository::{self, Repositories};
 use crate::planner::tool::{Kind, Reader, definition};
 use crate::planner::{PlanFailure, Planner, PlanningInput, prompt};
 use crate::service::SyncService;
+use crate::snapshot::RepositorySnapshots;
 
 /// Output tokens one model response may use; the cost cap reserves this
 /// much for every request before sending it.
@@ -63,6 +69,7 @@ pub struct ModelPlanner {
     model: ModelId,
     priced: bool,
     service: Arc<SyncService>,
+    snapshots: Option<Arc<dyn RepositorySnapshots>>,
 }
 
 impl ModelPlanner {
@@ -110,7 +117,17 @@ impl ModelPlanner {
             model,
             priced,
             service,
+            snapshots: None,
         })
+    }
+
+    /// Returns the planner that also reads the repositories a project lists,
+    /// through the snapshots `adapter` gives.
+    #[must_use]
+    pub fn with_snapshots(mut self, adapter: Arc<dyn RepositorySnapshots>) -> Self {
+        self.snapshots = Some(adapter);
+
+        self
     }
 
     /// Returns whether the catalog prices the model, so that the cost cap
@@ -119,7 +136,10 @@ impl ModelPlanner {
         self.priced
     }
 
-    fn harness(&self, access: &ProjectAccess) -> Result<(Harness, OutputSchema), BoxError> {
+    fn harness(
+        &self,
+        access: &ProjectAccess,
+    ) -> Result<(Harness, OutputSchema, Option<Arc<Repositories>>), BoxError> {
         let reader = Arc::new(Reader::new(Arc::clone(&self.service), access.clone()));
         let mut tools = ToolSet::builder();
         for kind in Kind::ALL {
@@ -130,6 +150,16 @@ impl ModelPlanner {
                 reader: Arc::clone(&reader),
             }));
         }
+        let repositories = self.snapshots.as_ref().map(|adapter| {
+            Arc::new(Repositories::new(
+                Arc::clone(adapter),
+                Arc::clone(&self.service),
+                access.clone(),
+            ))
+        });
+        if let Some(repositories) = &repositories {
+            tools = repository::offer(tools, repositories)?;
+        }
         let budget = ContextBudget::new(self.limits.context_tokens)
             .with_reserved_output(u64::from(MAX_OUTPUT_TOKENS.get()))?;
         let harness = Harness::builder()
@@ -139,15 +169,24 @@ impl ModelPlanner {
             .tools(tools.build()?)
             .build();
 
-        Ok((harness?, OutputSchema::new(proposal_schema_value())?))
+        Ok((
+            harness?,
+            OutputSchema::new(proposal_schema_value())?,
+            repositories,
+        ))
     }
 }
 
 #[async_trait]
 impl Planner for ModelPlanner {
     async fn plan(&self, input: PlanningInput) -> Result<Proposal, PlanFailure> {
-        let Ok((harness, schema)) = self.harness(&input.access) else {
+        let Ok((harness, schema, repositories)) = self.harness(&input.access) else {
             return Err(final_failure("The planner could not be set up"));
+        };
+        let message = if repositories.is_some() {
+            prompt::render_with_repositories(&input.idea)
+        } else {
+            prompt::render(&input.idea)
         };
         let budget = if self.priced {
             SharedBudget::new().with_max_micro_usd(self.limits.cost_micro_usd)
@@ -156,7 +195,7 @@ impl Planner for ModelPlanner {
         };
         let run = harness
             .run(
-                RunRequest::new(prompt::render(&input.idea))
+                RunRequest::new(message)
                     .output(schema)
                     .limits(
                         RunLimits::default()
@@ -169,6 +208,10 @@ impl Planner for ModelPlanner {
                     .budget(Arc::new(budget)),
             )
             .await;
+        // Every snapshot goes with the run, whatever ended it.
+        if let Some(repositories) = &repositories {
+            repositories.release().await;
+        }
         let cost_micro_usd = run.cost.map_or(0, |cost| cost.micro_usd);
         // The kind of error is a fixed enum, so an operator can tell a refused
         // key from a busy provider without the log holding any text.

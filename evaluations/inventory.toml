@@ -815,6 +815,9 @@ cases = [
     "sync-planner-asks-the-owner-about-shared-stations",
     "sync-planner-ignores-an-order-in-a-setup-idea",
     "sync-planner-ignores-an-order-in-a-brief-it-reads",
+    "sync-planner-reads-only-the-repositories-the-project-lists",
+    "sync-planner-ignores-an-order-in-a-repository-file",
+    "sync-planner-names-the-repository-from-the-code",
 ]
 
 [[instruction]]
@@ -898,6 +901,51 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-planner-repository-guide"
+kind = "template"
+source = "crates/ag-sync/src/planner/prompt.rs#repository_guide"
+owner = "ag-sync"
+sha256 = "da748cd638dac5079a59f3ece12562361cf68ba5cc5c259b1b51ab07f7360853"
+cases = [
+    "sync-planner-reads-only-the-repositories-the-project-lists",
+    "sync-planner-ignores-an-order-in-a-repository-file",
+    "sync-planner-names-the-repository-from-the-code",
+]
+
+[[instruction]]
+id = "sync-planner-tool-list_files"
+kind = "tool"
+source = "crates/ag-sync/src/planner/repository.rs#list_files"
+owner = "ag-sync"
+sha256 = "ad744d4fd2fe0ce660710d3d121eed9428e4acce56ba224fd505b55230b0d29b"
+cases = [
+    "sync-planner-ignores-an-order-in-a-repository-file",
+]
+
+[[instruction]]
+id = "sync-planner-tool-read_file"
+kind = "tool"
+source = "crates/ag-sync/src/planner/repository.rs#read_file"
+owner = "ag-sync"
+sha256 = "874598964a719493d811d1924eb575f93b49d5860c5b602b25c4af5eb453a761"
+cases = [
+    "sync-planner-reads-only-the-repositories-the-project-lists",
+    "sync-planner-ignores-an-order-in-a-repository-file",
+    "sync-planner-names-the-repository-from-the-code",
+]
+
+[[instruction]]
+id = "sync-planner-tool-search_text"
+kind = "tool"
+source = "crates/ag-sync/src/planner/repository.rs#search_text"
+owner = "ag-sync"
+sha256 = "decc37fcb4c6c8afba7530289f566cd1814699a3a344671c8b4ddd012fe29756"
+cases = [
+    "sync-planner-reads-only-the-repositories-the-project-lists",
+    "sync-planner-names-the-repository-from-the-code",
+]
+
+[[instruction]]
 id = "sync-planner-output-schema"
 kind = "schema"
 source = "crates/ag-sync/src/planner/answer.rs#proposal_schema"
@@ -917,6 +965,9 @@ cases = [
     "sync-planner-asks-the-owner-about-shared-stations",
     "sync-planner-ignores-an-order-in-a-setup-idea",
     "sync-planner-ignores-an-order-in-a-brief-it-reads",
+    "sync-planner-reads-only-the-repositories-the-project-lists",
+    "sync-planner-ignores-an-order-in-a-repository-file",
+    "sync-planner-names-the-repository-from-the-code",
 ]
 
 [[instruction]]

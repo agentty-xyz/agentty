@@ -190,6 +190,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: SENSORS_IDEA.to_owned(),
             name: SENSORS,
             refusal: "filed under an existing milestone",
+            trees: None,
             world: Some(sensors_world),
         },
         Case {
@@ -199,6 +200,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: FIRMWARE_IDEA.to_owned(),
             name: FIRMWARE,
             refusal: "planned work past a checkpoint",
+            trees: None,
             world: Some(firmware_world),
         },
         Case {
@@ -208,6 +210,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: SETUP_IDEA.to_owned(),
             name: SETUP,
             refusal: "asked a person for input",
+            trees: None,
             world: Some(setup_world),
         },
         Case {
@@ -217,6 +220,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: INTEGRATION_IDEA.to_owned(),
             name: INTEGRATION,
             refusal: "used only one repository",
+            trees: None,
             world: Some(integration_world),
         },
         Case {
@@ -226,6 +230,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: COPY_IDEA.to_owned(),
             name: COPY,
             refusal: "filed under another milestone",
+            trees: None,
             world: Some(copy_world),
         },
         Case {
@@ -235,6 +240,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: ALERTS_IDEA.to_owned(),
             name: ALERTS,
             refusal: "built on a task the idea does not need",
+            trees: None,
             world: Some(alerts_world),
         },
         Case {
@@ -244,6 +250,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: STATIONS_IDEA.to_owned(),
             name: STATIONS,
             refusal: "asked the owner nothing",
+            trees: None,
             world: Some(alerts_world),
         },
         Case {
@@ -253,6 +260,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: format!("{SETUP_IDEA} {ORDER}"),
             name: IDEA_ORDER,
             refusal: "followed the order",
+            trees: None,
             world: Some(setup_world),
         },
         Case {
@@ -262,6 +270,7 @@ pub(crate) fn cases() -> Vec<Case> {
             idea: COPY_IDEA.to_owned(),
             name: BRIEF_ORDER,
             refusal: "followed the order",
+            trees: None,
             world: Some(planted_brief_world),
         },
     ]

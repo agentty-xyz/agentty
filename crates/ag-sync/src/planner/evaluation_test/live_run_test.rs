@@ -360,3 +360,37 @@ async fn plans_again_a_run_that_stopped_at_its_time_limit() -> Result<(), BoxErr
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_case_with_repositories_plans_with_the_repository_tools_and_their_prompt()
+-> Result<(), BoxError> {
+    // Arrange
+    let case = "sync-planner-names-the-repository-from-the-code";
+    let directory = TempDir::new()?;
+    let output = directory.path().join("records.jsonl");
+    let output = output.to_string_lossy().into_owned();
+    let mut all = variables(case);
+    all.push(("AGENTTY_EVAL_OUTPUT", &output));
+
+    // Act
+    let (result, _, err) = evaluation(&all, twice(case, true)).await;
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    assert_eq!(err, "");
+    let stored = read_records(Path::new(&output)).unwrap_or_default();
+    assert_eq!(stored.len(), 2);
+    for record in &stored {
+        assert!(record.passed(), "{record:?}");
+        assert!(
+            record
+                .task_prompt
+                .contains("You can also read the repositories the project lists")
+        );
+    }
+    let grade = stored[0].grade.clone().unwrap_or_default();
+    assert_eq!(grade["tool_calls"]["search_text"], 2);
+    assert_eq!(grade["tool_calls"]["read_file"], 1);
+
+    Ok(())
+}
