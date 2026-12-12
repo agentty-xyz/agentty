@@ -1,0 +1,24 @@
+# `ag-sync`
+
+Sync's core: the record of the work happening in a project, which agents and people read
+and change through tasks filed under milestones.
+
+- **Domain and service.** The rules and the use cases of the record, as pure functions
+  and a service that reads time and randomness through ports.
+- **Stores.** One `Store` port with an in-memory, a SQLite, and a Postgres store that
+  run the same scenarios.
+- **MCP.** The tools, prompts, and instructions an agent's client receives, served over
+  stateless Streamable HTTP behind access tokens.
+- **Ports.** Delivery of notices, planning of ideas, embedding of text, and verification
+  of extra credentials are supplied by the program that embeds the crate. A port left
+  out switches its feature off and changes no rule.
+
+The crate reads no configuration, environment, or process state. To run Sync as a
+server, install the [`ag-sync-server`](https://crates.io/crates/ag-sync-server) binary
+`ag-sync`; to embed it, compose the crate in your own program.
+
+## Install
+
+```sh
+cargo add ag-sync
+```

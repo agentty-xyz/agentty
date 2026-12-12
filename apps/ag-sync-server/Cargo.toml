@@ -6,8 +6,16 @@ edition.workspace = true
 license.workspace = true
 description = "Self-hosted Sync server: the record of the work happening in a project, served to agents over MCP"
 repository.workspace = true
-# Not released yet: the release packaging is decided separately.
-publish = false
+readme = "README.md"
+keywords = ["sync", "tasks", "mcp", "agents", "self-hosted"]
+categories = ["command-line-utilities", "development-tools"]
+
+# `cargo binstall ag-sync-server` installs the GitHub release archives;
+# `xtask release` checks that these match the archive names.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"
+bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
 
 [[bin]]
 name = "ag-sync"

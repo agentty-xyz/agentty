@@ -54,6 +54,76 @@ jobs:
     name: Published crates
     uses: $/.github/workflows/published-crates.yml
 
+  # Builds the self-host image of the Sync server without pushing it, then
+  # starts it to check that the model it carries loads. The job always runs,
+  # so its check name stays stable; the build runs only when the change
+  # touches the image's inputs.
+  sync-image:
+    name: Sync server image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The first parent is the target branch for a pull request's merge
+          # commit and for a merge-queue candidate.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide whether the image builds
+        id: changes
+        run: |
+          build=false
+          if ! git diff --quiet HEAD^1 HEAD -- \
+            .cargo \
+            .github/workflows/presubmit.yml \
+            Cargo.lock \
+            Cargo.toml \
+            apps/ag-sync-server \
+            container/ag-sync.Containerfile \
+            container/ag-sync.containerignore \
+            crates/ag-router \
+            crates/ag-sqlite \
+            crates/ag-sync \
+            crates/ag-sync-types \
+            rust-toolchain.toml; then
+            build=true
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        if: ${{ steps.changes.outputs.build == 'true' }}
+        run: |
+          podman build \
+            --file container/ag-sync.Containerfile \
+            --ignorefile container/ag-sync.containerignore \
+            --tag ag-sync:ci \
+            .
+
+      # The model loads from the image's own directory, and an in-memory store
+      # needs no database.
+      - name: Start the image
+        if: ${{ steps.changes.outputs.build == 'true' }}
+        run: |
+          podman run --rm ag-sync:ci --version
+          podman run --detach --name ag-sync-ci ag-sync:ci serve --in-memory
+          for _ in $(seq 1 60); do
+            if podman logs ag-sync-ci 2>&1 | grep -q 'embedding model loaded'; then
+              exit 0
+            fi
+            # Stop waiting when the server has already exited.
+            if [ "$(podman container inspect --format '{{.State.Running}}' ag-sync-ci)" != "true" ]; then
+              break
+            fi
+            sleep 2
+          done
+          podman logs ag-sync-ci
+          exit 1
+
   validate:
     name: Workspace checks
     uses: $/.github/workflows/workspace-validation.yml

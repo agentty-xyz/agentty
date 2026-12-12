@@ -31,7 +31,7 @@ ag-router = { path = "crates/ag-router", version = "0.25.0" }
 ag-scheduler = { path = "crates/ag-scheduler", version = "0.25.0" }
 ag-session = { path = "crates/ag-session", version = "0.25.0" }
 ag-sqlite = { path = "crates/ag-sqlite", version = "0.25.0" }
-ag-sync = { path = "crates/ag-sync" }
+ag-sync = { path = "crates/ag-sync", version = "0.25.0" }
 ag-store = { path = "crates/ag-store", version = "0.25.0" }
 ag-sync-types = { path = "crates/ag-sync-types", version = "0.25.0" }
 ag-telemetry = { path = "crates/ag-telemetry", version = "0.25.0", default-features = false }
@@ -189,6 +189,12 @@ x86_64-unknown-linux-musl = "ubuntu-26.04"
 homebrew-description = "Chat with models through a repository-aware, durable terminal harness"
 # Not on crates.io or npm, so `cargo binstall` and npm cannot find it.
 installers = ["shell", "homebrew"]
+
+# The self-hosted Sync server installs as `ag-sync`; its local embedding model
+# is downloaded after installation with `ag-sync model fetch`, not archived.
+[workspace.metadata.release.apps.ag-sync-server]
+homebrew-description = "Self-hosted record of the work in a project, served to agents over MCP"
+installers = ["shell", "homebrew", "binstall"]
 
 [workspace.metadata.release.apps.agentty]
 homebrew-description = "Agentic development environment for structured, controllable AI coding"
