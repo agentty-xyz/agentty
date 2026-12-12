@@ -309,8 +309,8 @@ fn test_session_transcript_provider_resume_text_is_absent_before_the_first_turn(
     )]);
 
     // Act
-    let first_turn_text = first_turn.provider_resume_text();
-    let notices_only_text = notices_only.provider_resume_text();
+    let first_turn_text = first_turn.provider_resume_text("fix the parser\n");
+    let notices_only_text = notices_only.provider_resume_text("fix the parser");
 
     // Assert
     assert_eq!(first_turn_text, None);
@@ -330,12 +330,22 @@ fn test_session_transcript_provider_resume_text_replays_earlier_turns() {
         SessionMessageKind::AssistantAnswer,
         "partial answer",
     )]);
+    let failed_first_turn = SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "fix the parser"),
+        SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] failed\n"),
+    ]);
 
     // Act
-    let restarted_text = restarted.provider_resume_text();
-    let answered_text = answered.provider_resume_text();
+    let restarted_text = restarted.provider_resume_text("add a test");
+    let answered_text = answered.provider_resume_text("add a test");
+    let failed_first_turn_text = failed_first_turn.provider_resume_text("add a test");
 
     // Assert
+    assert_eq!(
+        failed_first_turn_text,
+        failed_first_turn.provider_replay_text()
+    );
+    assert!(failed_first_turn_text.is_some());
     assert_eq!(restarted_text, restarted.provider_replay_text());
     assert!(
         restarted_text

@@ -340,19 +340,24 @@ impl SessionTranscript {
         Some(output)
     }
 
-    /// Returns [`Self::provider_replay_text`] when the transcript holds
-    /// context beyond its latest prompt: an earlier prompt or any answer.
+    /// Returns [`Self::provider_replay_text`] unless the transcript's only
+    /// conversation message is `pending_prompt`, the prompt of the turn
+    /// about to run.
     ///
-    /// Before a session's first turn runs, the transcript already holds that
-    /// turn's prompt and notices. Replaying them would only repeat the prompt
-    /// the turn sends anyway, so a provider has nothing to resume from.
-    pub fn provider_resume_text(&self) -> Option<String> {
+    /// Before a session's first turn runs, the transcript may already hold
+    /// that turn's prompt and notices. Replaying them would only repeat the
+    /// prompt the turn sends anyway, so a provider has nothing to resume
+    /// from. Any other lone prompt, such as one whose turn failed, replays.
+    pub fn provider_resume_text(&self, pending_prompt: &str) -> Option<String> {
         let mut conversation = self
             .messages
             .iter()
             .filter(|message| message.kind.is_conversation_message());
         let first = conversation.next()?;
-        if first.kind.is_prompt() && conversation.next().is_none() {
+        if first.kind.is_prompt()
+            && conversation.next().is_none()
+            && first.content == stored_message_content(first.kind, pending_prompt)
+        {
             return None;
         }
 

@@ -449,7 +449,7 @@ fn live_transcript_source_replays_the_shared_transcript() {
     let expected = transcript.lock().expect("transcript").replay_text();
 
     // Act
-    let replay = LiveReplay::ExcludesPendingPrompt
+    let replay = LiveReplay::ExcludesPendingPrompt("next question".to_string())
         .source(&transcript)
         .replay_text();
 
@@ -471,12 +471,33 @@ fn live_transcript_source_has_nothing_to_replay_before_the_first_turn() {
     ])));
 
     // Act
-    let replay = LiveReplay::ExcludesPendingPrompt
+    let replay = LiveReplay::ExcludesPendingPrompt("first question".to_string())
         .source(&transcript)
         .replay_text();
 
     // Assert
     assert_eq!(replay, None);
+}
+
+#[test]
+fn live_transcript_source_replays_a_lone_prompt_of_an_earlier_turn() {
+    // Arrange
+    let transcript = Arc::new(Mutex::new(SessionTranscript::new(vec![
+        SessionMessage::conversation(0, SessionMessageKind::UserPrompt, "first question"),
+        SessionMessage::new(1, SessionMessageKind::WorkflowNotice, "[Error] failed\n"),
+    ])));
+
+    // Act
+    let replay = LiveReplay::ExcludesPendingPrompt("hidden message".to_string())
+        .source(&transcript)
+        .replay_text();
+
+    // Assert
+    assert!(
+        replay
+            .as_deref()
+            .is_some_and(|text| text.contains("first question") && text.contains("[Error] failed"))
+    );
 }
 
 #[test]
