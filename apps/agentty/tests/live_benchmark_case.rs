@@ -2,14 +2,11 @@
 //!
 //! The `live_benchmark` target makes live model calls and never runs in CI,
 //! so this target includes its scoring and summary modules and tests them
-//! without a model. It also fails when this checkout no longer declares an
-//! item a case expects, before a live run can report that case as stale.
+//! without a model against this checkout's expected answers. It also fails
+//! when this checkout no longer declares an item a case expects, before a
+//! live run can report that case as stale.
 
 #[path = "live_benchmark/answer.rs"]
-#[expect(
-    dead_code,
-    reason = "the scored cases need only the answer type, not its loading"
-)]
 mod answer;
 #[path = "live_benchmark/case.rs"]
 mod case;

@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, DeclaredItem};
 
 /// One finished run a case scores.
 pub(crate) struct RunOutcome {
@@ -33,76 +33,6 @@ pub(crate) struct Case {
     /// Returns why a run failed the task, or `Ok` when it passed.
     pub(crate) score: fn(&RunOutcome) -> Result<(), String>,
 }
-
-/// One item the `turn_trace` answer must name with its file.
-pub(crate) struct TraceItem {
-    /// File of the benchmarked revision that holds the declaration, relative
-    /// to the repository.
-    pub(crate) file: &'static str,
-    /// Declaration of the item without its visibility, ending in its name.
-    declaration: &'static str,
-}
-
-impl TraceItem {
-    /// Returns the item's name, the last word of its declaration.
-    pub(crate) fn name(&self) -> &'static str {
-        self.declaration
-            .rsplit(' ')
-            .next()
-            .unwrap_or(self.declaration)
-    }
-
-    /// Returns whether `project` still declares the item in its file.
-    fn is_declared(&self, project: &Path) -> bool {
-        std::fs::read_to_string(project.join(self.file))
-            .is_ok_and(|contents| contents.contains(self.declaration))
-    }
-}
-
-/// The items of the `turn_trace` prompt, in its order. Each was verified by
-/// reading the code that hands a session turn to the next crate:
-///
-/// 1. `SessionRunClient::submit` in `ag-worker` awaits a permit and then calls
-///    `SessionRuntime::run_turn`.
-/// 2. That permit comes from `SessionAdmission::acquire` in `ag-scheduler`, the
-///    type of the client's `session_admission` field.
-/// 3. `RuntimeFactory::session` in `ag-runtime` builds the `SessionRuntime`
-///    from `ag_agent::create_agent_channel`.
-/// 4. `create_agent_channel` returns a `NativeAgentChannel` for the native
-///    transport; its `AgentChannel::run_turn` starts the run on an
-///    `ag_harness::Session`.
-/// 5. `ModelClient::complete` in `ag-harness` builds the router request with
-///    `to_router_request` and passes it to `Router::execute_streamed` or
-///    `Router::execute`.
-/// 6. `Router::execute_routed` in `ag-router` hands a
-///    `WireProtocol::AnthropicMessages` request to
-///    `AnthropicBackend::generate`.
-pub(crate) const TURN_TRACE_ITEMS: [TraceItem; 6] = [
-    TraceItem {
-        declaration: "struct SessionRunClient",
-        file: "crates/ag-worker/src/turn.rs",
-    },
-    TraceItem {
-        declaration: "struct SessionAdmission",
-        file: "crates/ag-scheduler/src/admission.rs",
-    },
-    TraceItem {
-        declaration: "fn create_agent_channel",
-        file: "crates/ag-agent/src/channel/factory.rs",
-    },
-    TraceItem {
-        declaration: "struct NativeAgentChannel",
-        file: "crates/ag-agent/src/channel/native.rs",
-    },
-    TraceItem {
-        declaration: "struct ModelClient",
-        file: "crates/ag-harness/src/model.rs",
-    },
-    TraceItem {
-        declaration: "struct AnthropicBackend",
-        file: "crates/ag-router/src/anthropic.rs",
-    },
-];
 
 /// Every case, in the order runs go through them.
 pub(crate) const CASES: [Case; 4] = [
@@ -211,13 +141,18 @@ fn score_edit_and_test(run: &RunOutcome) -> Result<(), String> {
 }
 
 /// Passes a run that reached review without changes and whose answer holds
-/// the name and the repository-relative file path of every item of
-/// [`TURN_TRACE_ITEMS`], and fails every run as stale when the benchmarked
-/// revision no longer declares one of them.
+/// the name and the repository-relative file path of every expected item,
+/// which only the answers file spells out, and fails every run as stale when
+/// the benchmarked revision no longer declares one of them.
 fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
-    let stale = TURN_TRACE_ITEMS
+    let items = &run
+        .answer
+        .as_ref()
+        .ok_or("the cloned revision has no expected answer for `turn_trace`")?
+        .items;
+    let stale = items
         .iter()
-        .filter(|item| !item.is_declared(&run.project))
+        .filter(|item| !is_declared(item, &run.project))
         .map(|item| format!("`{}` in {}", item.declaration, item.file))
         .collect::<Vec<_>>();
     if !stale.is_empty() {
@@ -229,9 +164,9 @@ fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
     expect_outcome(run, 0, "review")?;
     expect_unchanged(run)?;
     let answer = run.summary["answer"].as_str().unwrap_or_default();
-    let missing = TURN_TRACE_ITEMS
+    let missing = items
         .iter()
-        .flat_map(|item| [item.name(), item.file])
+        .flat_map(|item| [item.name(), item.file.as_str()])
         .filter(|expected| !answer.contains(expected))
         .map(|expected| format!("`{expected}`"))
         .collect::<Vec<_>>();
@@ -240,6 +175,12 @@ fn score_turn_trace(run: &RunOutcome) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Returns whether `project` still declares `item` in its file.
+fn is_declared(item: &DeclaredItem, project: &Path) -> bool {
+    std::fs::read_to_string(project.join(&item.file))
+        .is_ok_and(|contents| contents.contains(&item.declaration))
 }
 
 /// Fails a run whose exit code or outcome differs from the expected ones.

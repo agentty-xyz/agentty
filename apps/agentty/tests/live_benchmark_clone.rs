@@ -104,6 +104,27 @@ fn revision_without_hidden_answers_is_cloned_only_when_allowed() -> Result<(), D
 }
 
 #[test]
+fn expected_item_files_are_distinctive_and_item_names_common() -> Result<(), DynError> {
+    // Arrange
+    let contents = r#"{
+        "fixture": {
+            "common": ["word"],
+            "items": [{"declaration": "struct FixtureItem", "file": "fixture/src/item.rs"}]
+        }
+    }"#;
+
+    // Act
+    let answers = answer::parse(contents)?;
+
+    // Assert
+    let fixture = answers.get("fixture").ok_or("no fixture answer")?;
+    assert_eq!(fixture.distinctive, ["fixture/src/item.rs"]);
+    assert_eq!(fixture.common, ["word", "FixtureItem"]);
+
+    Ok(())
+}
+
+#[test]
 fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(), DynError> {
     // Arrange
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
