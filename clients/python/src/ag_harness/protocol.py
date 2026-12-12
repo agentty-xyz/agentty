@@ -606,8 +606,14 @@ class TurnFailure(TypedDict):
     """Why a settled turn stopped, as [`crate::event::RunFailure`] reports a
     live run's failure without its message.
 
-    On the wire it is an object with `kind` and, for `budget_exhausted`, the
-    `limit` it reached.
+    On the wire it is an object with `kind`, for `budget_exhausted` the
+    `limit` it reached, and, when known, the failed model request's
+    `attempts` and `retry_wait_ms`.
+    """
+
+    attempts: NotRequired[int | None]
+    """Times the model request that failed the turn was sent, the first
+    included, when known.
     """
 
     kind: ErrorKind
@@ -615,6 +621,11 @@ class TurnFailure(TypedDict):
 
     limit: NotRequired[LimitKind | None]
     """The run limit a `budget_exhausted` turn reached."""
+
+    retry_wait_ms: NotRequired[int | None]
+    """Milliseconds the failed model request waited between its attempts
+    in total, where `attempts` is known.
+    """
 
 
 # Stable reason that a run or harness operation failed, for embedder retry

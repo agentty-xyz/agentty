@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use tokio::time::Instant;
@@ -360,6 +360,12 @@ pub(crate) trait StoreBackend: Send + Sync {
 /// [`StoreBackend::load_transcript`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredTurn {
+    /// Times the model request that failed the turn was sent, when
+    /// recorded.
+    pub error_attempts: Option<u32>,
+    /// Time the failed model request waited between its attempts, when
+    /// recorded.
+    pub error_retry_wait: Option<Duration>,
     /// Content-free classification of a failed or interrupted turn, as the
     /// harness hands it to [`SessionStore::fail_turn`] or the turn owner's
     /// interruption records it.
@@ -397,6 +403,8 @@ impl StoredTurn {
         messages: Vec<ModelMessage>,
     ) -> Self {
         Self {
+            error_attempts: None,
+            error_retry_wait: None,
             error_type: None,
             finished_at,
             messages,
@@ -413,6 +421,20 @@ impl StoredTurn {
     #[must_use]
     pub(crate) fn with_error_type(mut self, error_type: Option<String>) -> Self {
         self.error_type = error_type;
+
+        self
+    }
+
+    /// Sets how the model request that failed the turn was delivered: the
+    /// times it was sent and the time it waited between them.
+    #[must_use]
+    pub(crate) fn with_error_delivery(
+        mut self,
+        attempts: Option<u32>,
+        retry_wait: Option<Duration>,
+    ) -> Self {
+        self.error_attempts = attempts;
+        self.error_retry_wait = retry_wait;
 
         self
     }

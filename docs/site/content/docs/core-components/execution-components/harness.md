@@ -153,4 +153,6 @@ the session's harness database with `SqliteStore::transcript`, without a model o
 admission, and returns no turns for a session that never ran a harness turn. Opening the
 database can apply pending migrations, and the read first settles turns whose lease
 expired as interrupted, so it may write and wait on the database; hosts run it off their
-foreground task.
+foreground task. A turn that failed on a model request carries the request's attempts
+and the time it waited between them, when the harness recorded them; hosts build
+`TranscriptTurn` values with `TranscriptTurn::new`.

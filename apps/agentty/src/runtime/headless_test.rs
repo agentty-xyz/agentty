@@ -33,17 +33,10 @@ use crate::test_support::new_git_test_app_with_pool;
 
 /// Returns a settled harness turn with `status` and `failure`.
 fn turn(status: TranscriptTurnStatus, failure: Option<&str>) -> TranscriptTurn {
-    TranscriptTurn {
-        failure: failure.map(str::to_string),
-        finished_at: SystemTime::UNIX_EPOCH,
-        index: 0,
-        input: Vec::new(),
-        instructions: None,
-        items: Vec::new(),
-        started_at: SystemTime::UNIX_EPOCH,
-        status,
-        usage: None,
-    }
+    let mut turn = TranscriptTurn::new(0, status, SystemTime::UNIX_EPOCH, SystemTime::UNIX_EPOCH);
+    turn.failure = failure.map(str::to_string);
+
+    turn
 }
 
 /// Returns a session in `status` whose transcript holds `messages` in order.
@@ -1439,6 +1432,9 @@ fn failures_that_end_a_run_early_read_as_workflow_errors() {
 #[test]
 fn turns_and_reviews_summarize_every_way_they_end() {
     // Arrange
+    let mut retried = turn(TranscriptTurnStatus::Failed, Some("overloaded"));
+    retried.attempts = Some(6);
+    retried.retry_wait = Some(Duration::from_millis(7_250));
     let turns = [
         turn(TranscriptTurnStatus::Completed, None),
         turn(TranscriptTurnStatus::Failed, Some("auth")),
@@ -1460,6 +1456,24 @@ fn turns_and_reviews_summarize_every_way_they_end() {
     // Assert
     assert_eq!(statuses, ["completed", "failed", "interrupted"]);
     assert_eq!(TurnSummary::of(&turns[1]).failure.as_deref(), Some("auth"));
+    assert_eq!(
+        serde_json::to_value(TurnSummary::of(&retried)).expect("turn summary"),
+        json!({
+            "attempts": 6,
+            "failure": "overloaded",
+            "retry_wait_ms": 7_250,
+            "status": "failed"
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(TurnSummary::of(&turns[0])).expect("turn summary"),
+        json!({
+            "attempts": null,
+            "failure": null,
+            "retry_wait_ms": null,
+            "status": "completed"
+        })
+    );
     assert_eq!(
         ready,
         FocusedReviewSummary::Ready("Looks good.".to_string())

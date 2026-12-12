@@ -57,35 +57,32 @@ fn completed_turn_keeps_its_input_items_and_usage() {
     let turn = turn(record);
 
     // Assert
-    assert_eq!(
-        turn,
-        TranscriptTurn {
-            failure: None,
-            finished_at: UNIX_EPOCH + Duration::from_secs(5),
-            index: 3,
-            input: vec!["Create notes".to_string(), "[image input]".to_string()],
-            instructions: Some("Work in the repository.".to_string()),
-            items: vec![
-                TranscriptItem::Reasoning("Plan the write.".to_string()),
-                TranscriptItem::Message("Writing notes.".to_string()),
-                TranscriptItem::ToolCall(TranscriptToolCall {
-                    answered: true,
-                    arguments: "{\"path\":\"notes.txt\"}".to_string(),
-                    name: "write".to_string(),
-                    output: "Wrote notes.txt".to_string(),
-                }),
-                TranscriptItem::Output("{\n  \"answer\": \"Done\"\n}".to_string()),
-            ],
-            started_at: UNIX_EPOCH + Duration::from_secs(2),
-            status: TranscriptTurnStatus::Completed,
-            usage: Some(TranscriptUsage {
-                cache_read: 20,
-                input: 30,
-                output: 7,
-                reasoning: 2,
-            }),
-        }
+    let mut expected = TranscriptTurn::new(
+        3,
+        TranscriptTurnStatus::Completed,
+        UNIX_EPOCH + Duration::from_secs(2),
+        UNIX_EPOCH + Duration::from_secs(5),
     );
+    expected.input = vec!["Create notes".to_string(), "[image input]".to_string()];
+    expected.instructions = Some("Work in the repository.".to_string());
+    expected.items = vec![
+        TranscriptItem::Reasoning("Plan the write.".to_string()),
+        TranscriptItem::Message("Writing notes.".to_string()),
+        TranscriptItem::ToolCall(TranscriptToolCall {
+            answered: true,
+            arguments: "{\"path\":\"notes.txt\"}".to_string(),
+            name: "write".to_string(),
+            output: "Wrote notes.txt".to_string(),
+        }),
+        TranscriptItem::Output("{\n  \"answer\": \"Done\"\n}".to_string()),
+    ];
+    expected.usage = Some(TranscriptUsage {
+        cache_read: 20,
+        input: 30,
+        output: 7,
+        reasoning: 2,
+    });
+    assert_eq!(turn, expected);
 }
 
 #[test]
@@ -118,12 +115,17 @@ fn stopped_turns_keep_their_status_failure_and_unanswered_calls() {
     };
 
     // Act
-    let failed = turn(stopped("failed", json!({"kind": "transport"})));
+    let failed = turn(stopped(
+        "failed",
+        json!({"kind": "transport", "attempts": 3, "retry_wait_ms": 1_500}),
+    ));
     let interrupted = turn(stopped("interrupted", Value::Null));
 
     // Assert
     assert_eq!(failed.status, TranscriptTurnStatus::Failed);
     assert_eq!(failed.failure.as_deref(), Some("transport"));
+    assert_eq!(failed.attempts, Some(3));
+    assert_eq!(failed.retry_wait, Some(Duration::from_millis(1_500)));
     assert_eq!(failed.usage, None);
     assert_eq!(
         failed.items,
@@ -139,4 +141,6 @@ fn stopped_turns_keep_their_status_failure_and_unanswered_calls() {
     );
     assert_eq!(interrupted.status, TranscriptTurnStatus::Interrupted);
     assert_eq!(interrupted.failure, None);
+    assert_eq!(interrupted.attempts, None);
+    assert_eq!(interrupted.retry_wait, None);
 }

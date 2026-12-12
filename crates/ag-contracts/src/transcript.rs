@@ -4,7 +4,7 @@
 //! A transcript carries prompts, model output, and tool results: treat it as
 //! session content, never telemetry, and never replay it to a provider.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::{AgentError, AgentFuture};
 
@@ -24,8 +24,16 @@ pub trait SessionTranscriptClient: Send + Sync {
 }
 
 /// One settled turn of a session transcript.
+///
+/// Build one with [`Self::new`] and set the other fields on it.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct TranscriptTurn {
+    /// Times the model request that failed the turn was sent, the first
+    /// included: more than `1` once its retries ran out. `None` when the
+    /// turn did not fail on a model request or the harness did not record
+    /// them.
+    pub attempts: Option<u32>,
     /// Why a failed or interrupted turn stopped, when the harness recorded
     /// a reason.
     pub failure: Option<String>,
@@ -40,12 +48,41 @@ pub struct TranscriptTurn {
     pub instructions: Option<String>,
     /// What the model produced, in order.
     pub items: Vec<TranscriptItem>,
+    /// Time the model request that failed the turn waited between its
+    /// attempts in total, where [`Self::attempts`] is known.
+    pub retry_wait: Option<Duration>,
     /// When the turn was admitted.
     pub started_at: SystemTime,
     /// How the turn ended.
     pub status: TranscriptTurnStatus,
     /// Tokens of the turn's completed model requests, when known.
     pub usage: Option<TranscriptUsage>,
+}
+
+impl TranscriptTurn {
+    /// Returns the turn at `index` that was admitted at `started_at` and
+    /// settled with `status` at `finished_at`, with no input, instructions,
+    /// items, failure, or usage.
+    pub fn new(
+        index: u64,
+        status: TranscriptTurnStatus,
+        started_at: SystemTime,
+        finished_at: SystemTime,
+    ) -> Self {
+        Self {
+            attempts: None,
+            failure: None,
+            finished_at,
+            index,
+            input: Vec::new(),
+            instructions: None,
+            items: Vec::new(),
+            retry_wait: None,
+            started_at,
+            status,
+            usage: None,
+        }
+    }
 }
 
 /// How a settled transcript turn ended.
@@ -98,3 +135,7 @@ pub struct TranscriptToolCall {
     /// Result text the model received; empty when unanswered.
     pub output: String,
 }
+
+#[cfg(test)]
+#[path = "transcript_test.rs"]
+mod tests;

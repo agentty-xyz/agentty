@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\nSELECT turn_position AS \"turn_position!: i64\", status AS \"status!: String\", error_type,\n       turn_options, terminal_outcome, created_at AS \"created_at!: i64\",\n       updated_at AS \"updated_at!: i64\", usage\nFROM session_turn\nWHERE session_id = ? AND status IN ('completed', 'failed', 'interrupted')\n  AND turn_position >= ? AND turn_position < ?\nORDER BY turn_position DESC\nLIMIT ?\n",
+  "query": "\nSELECT turn_position AS \"turn_position!: i64\", status AS \"status!: String\", error_type,\n       error_attempts, error_retry_wait_ms, turn_options, terminal_outcome, created_at AS \"created_at!: i64\",\n       updated_at AS \"updated_at!: i64\", usage\nFROM session_turn\nWHERE session_id = ? AND status IN ('completed', 'failed', 'interrupted')\n  AND turn_position >= ? AND turn_position < ?\nORDER BY turn_position DESC\nLIMIT ?\n",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,30 @@
         }
       },
       {
-        "name": "turn_options",
+        "name": "error_attempts",
         "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_turn",
+            "name": "error_attempts"
+          }
+        }
+      },
+      {
+        "name": "error_retry_wait_ms",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "session_turn",
+            "name": "error_retry_wait_ms"
+          }
+        }
+      },
+      {
+        "name": "turn_options",
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +71,7 @@
       },
       {
         "name": "terminal_outcome",
-        "ordinal": 4,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +82,7 @@
       },
       {
         "name": "created_at!: i64",
-        "ordinal": 5,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +93,7 @@
       },
       {
         "name": "updated_at!: i64",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "usage",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -101,10 +123,12 @@
       true,
       true,
       true,
+      true,
+      true,
       false,
       false,
       true
     ]
   },
-  "hash": "4902e21f5bdc22c1051e0c7718406ccd0fe7636af634358c608a991e5905208a"
+  "hash": "1e454ff6702ceffb398a588bfad3bf9d312765db2683da9ad2c7943f7587cad7"
 }

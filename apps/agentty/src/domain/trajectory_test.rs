@@ -24,22 +24,23 @@ fn turn(
     instructions: Option<&str>,
     items: Vec<TranscriptItem>,
 ) -> TranscriptTurn {
-    TranscriptTurn {
-        failure: None,
-        finished_at: UNIX_EPOCH + Duration::from_secs(13),
+    let mut turn = TranscriptTurn::new(
         index,
-        input: input.iter().map(ToString::to_string).collect(),
-        instructions: instructions.map(str::to_string),
-        items,
-        started_at: UNIX_EPOCH + Duration::from_secs(10),
-        status: TranscriptTurnStatus::Completed,
-        usage: Some(TranscriptUsage {
-            cache_read: 5,
-            input: 100,
-            output: 20,
-            reasoning: 4,
-        }),
-    }
+        TranscriptTurnStatus::Completed,
+        UNIX_EPOCH + Duration::from_secs(10),
+        UNIX_EPOCH + Duration::from_secs(13),
+    );
+    turn.input = input.iter().map(ToString::to_string).collect();
+    turn.instructions = instructions.map(str::to_string);
+    turn.items = items;
+    turn.usage = Some(TranscriptUsage {
+        cache_read: 5,
+        input: 100,
+        output: 20,
+        reasoning: 4,
+    });
+
+    turn
 }
 
 /// Returns a tool call of `name` with `arguments`, answered with `output`

@@ -71,17 +71,9 @@ fn view() -> ConfirmationViewMode {
 #[tokio::test]
 async fn opening_loads_the_session_turns_and_draws_the_page() {
     // Arrange
-    let turn = TranscriptTurn {
-        failure: None,
-        finished_at: UNIX_EPOCH,
-        index: 0,
-        input: vec!["Create notes".to_string()],
-        instructions: None,
-        items: vec![TranscriptItem::Output("Created notes.".to_string())],
-        started_at: UNIX_EPOCH,
-        status: TranscriptTurnStatus::Completed,
-        usage: None,
-    };
+    let mut turn = TranscriptTurn::new(0, TranscriptTurnStatus::Completed, UNIX_EPOCH, UNIX_EPOCH);
+    turn.input = vec!["Create notes".to_string()];
+    turn.items = vec![TranscriptItem::Output("Created notes.".to_string())];
     let (mut app, _directory) = app_with_transcript(Ok(vec![turn])).await;
 
     // Act

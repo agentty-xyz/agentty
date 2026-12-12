@@ -432,8 +432,8 @@ async fn a_run_streams_each_turn_and_summarizes_the_session_in_review() -> TestR
     assert_eq!(
         summary["turns"],
         json!([
-            {"failure": null, "status": "completed"},
-            {"failure": null, "status": "completed"}
+            {"attempts": null, "failure": null, "retry_wait_ms": null, "status": "completed"},
+            {"attempts": null, "failure": null, "retry_wait_ms": null, "status": "completed"}
         ])
     );
     let finish_reasons = summary["requests"]
@@ -619,7 +619,7 @@ async fn a_rejected_key_fails_the_turn_and_an_overflow_cuts_it_off() -> TestResu
     assert_eq!(rejected_summary["failure"], "auth");
     assert_eq!(
         rejected_summary["turns"],
-        json!([{"failure": "auth", "status": "failed"}])
+        json!([{"attempts": 1, "failure": "auth", "retry_wait_ms": 0, "status": "failed"}])
     );
     let cut_off_stdout = String::from_utf8_lossy(&cut_off.stdout);
     assert_eq!(cut_off.status.code(), Some(4), "{cut_off_stdout}");
@@ -689,7 +689,7 @@ async fn a_failed_turn_lists_the_requests_it_made_before_it_failed() -> TestResu
     let summary = summary(&json_out)?;
     assert_eq!(
         summary["turns"],
-        json!([{"failure": "auth", "status": "failed"}])
+        json!([{"attempts": 1, "failure": "auth", "retry_wait_ms": 0, "status": "failed"}])
     );
     let requests = summary["requests"].as_array().expect("requests");
     assert_eq!(requests.len(), 1, "{summary}");
@@ -710,6 +710,66 @@ async fn a_failed_turn_lists_the_requests_it_made_before_it_failed() -> TestResu
     assert_eq!(requests[0]["attempts"], 1, "{summary}");
     assert_eq!(requests[0]["retry_wait_ms"], 0, "{summary}");
     assert_eq!(summary["rejected_tool_calls"][0]["kind"], "ReadRejected");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_whose_retried_request_failed_reports_its_attempts_and_wait() -> TestResult {
+    // Arrange: the provider is overloaded once, so the request is retried
+    // after a backoff, and then rejects the key, which is not retried.
+    let fixture = Fixture::new()?;
+    let server = provider().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .and(body_string_contains("Create notes"))
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+            "error": {"message": "Overloaded", "type": "server_error"}
+        })))
+        .with_priority(2)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    respond(
+        &server,
+        "Create notes",
+        3,
+        ResponseTemplate::new(401).set_body_json(json!({
+            "error": {"message": "Invalid API key", "type": "authentication_error"}
+        })),
+    )
+    .await;
+    let json_out = fixture.file("summary.json");
+
+    // Act
+    let output = fixture
+        .run(
+            &server,
+            &[
+                "--prompt",
+                "Create notes",
+                "--json-out",
+                &json_out.to_string_lossy(),
+            ],
+        )
+        .await?;
+
+    // Assert
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "{stdout}");
+    let summary = summary(&json_out)?;
+    assert_eq!(summary["failure"], "auth", "{summary}");
+    let turns = summary["turns"].as_array().expect("turns");
+    assert_eq!(turns.len(), 1, "{summary}");
+    assert_eq!(turns[0]["status"], "failed", "{summary}");
+    assert_eq!(turns[0]["failure"], "auth", "{summary}");
+    assert_eq!(turns[0]["attempts"], 2, "{summary}");
+    assert!(
+        turns[0]["retry_wait_ms"]
+            .as_u64()
+            .is_some_and(|wait| wait > 0),
+        "{summary}"
+    );
 
     Ok(())
 }
@@ -1005,8 +1065,8 @@ async fn a_turn_without_an_answer_or_changes_settles_and_the_follow_up_is_sent()
     assert_eq!(
         harness_summary["turns"],
         json!([
-            {"failure": null, "status": "completed"},
-            {"failure": null, "status": "completed"}
+            {"attempts": null, "failure": null, "retry_wait_ms": null, "status": "completed"},
+            {"attempts": null, "failure": null, "retry_wait_ms": null, "status": "completed"}
         ])
     );
     let claude_stdout = String::from_utf8_lossy(&on_claude.stdout);

@@ -19,7 +19,7 @@ use crate::store::{
     NewSession, Reservation, ReservedTurn, StoreBackend, StoreIdentity, StoredTurn,
     StoredTurnOptions, TurnAdmission, TurnOwner, WriteRecord, WriteStatus,
 };
-use crate::transcript::{TurnRange, TurnStatus};
+use crate::transcript::{TurnFailure, TurnRange, TurnStatus};
 use crate::usage::TurnUsage;
 use crate::write_journal::content_hash;
 use crate::{ErrorKind, SessionError, TurnError, TurnOutcome};
@@ -453,6 +453,8 @@ impl StoreBackend for MemoryStore {
         session.turns.push(TurnRecord {
             model: session.configuration.recorded_model(),
             deadline,
+            error_attempts: None,
+            error_retry_wait: None,
             error_type: None,
             finished_at: None,
             messages: vec![turn.message().clone()],
@@ -539,8 +541,11 @@ impl StoreBackend for MemoryStore {
         let mut state = self.lock();
         let session = state.owned_session(owner)?;
         let turn = session.live_turn(owner)?;
+        let failure = TurnFailure::of(error);
         turn.status = Status::Failed;
-        turn.error_type = Some(error.kind().stored_name());
+        turn.error_attempts = failure.attempts;
+        turn.error_retry_wait = failure.retry_wait;
+        turn.error_type = Some(failure.kind.stored_name());
         turn.finished_at = Some(SystemTime::now());
 
         Ok(())
@@ -907,6 +912,8 @@ impl Record {
 #[derive(Clone)]
 struct TurnRecord {
     deadline: Instant,
+    error_attempts: Option<u32>,
+    error_retry_wait: Option<Duration>,
     error_type: Option<String>,
     finished_at: Option<SystemTime>,
     messages: Vec<ModelMessage>,
@@ -939,6 +946,7 @@ impl TurnRecord {
                 self.messages.clone(),
             )
             .with_error_type(self.error_type.clone())
+            .with_error_delivery(self.error_attempts, self.error_retry_wait)
             .with_outcome(self.outcome.clone())
             .with_text_output(self.text_output)
             .with_usage(self.usage),

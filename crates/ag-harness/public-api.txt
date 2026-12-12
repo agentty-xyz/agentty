@@ -3215,7 +3215,9 @@ pub fn ag_harness::transcript::TurnStatus::serialize<__S>(&self, __S) -> core::r
 impl<'de> serde_core::de::Deserialize<'de> for ag_harness::transcript::TurnStatus
 pub fn ag_harness::transcript::TurnStatus::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
 #[non_exhaustive] pub struct ag_harness::transcript::TurnFailure
+pub ag_harness::transcript::TurnFailure::attempts: core::option::Option<u32>
 pub ag_harness::transcript::TurnFailure::kind: ag_harness::ErrorKind
+pub ag_harness::transcript::TurnFailure::retry_wait: core::option::Option<core::time::Duration>
 impl core::clone::Clone for ag_harness::transcript::TurnFailure
 pub fn ag_harness::transcript::TurnFailure::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::transcript::TurnFailure

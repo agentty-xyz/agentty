@@ -208,8 +208,9 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 - Failed and interrupted turns re-enter model context with what they recorded and a
   closing stop note, never as completed history.
 - A stopped turn stores the `ErrorKind` its run reported, so transcripts, host-turn
-  recovery, and the stop note read the same classification as the live run. The
-  telemetry label `TurnErrorType` is never stored.
+  recovery, and the stop note read the same classification as the live run. A turn
+  failed by a model request also stores that request's attempts and retry wait, when it
+  reported them. The telemetry label `TurnErrorType` is never stored.
 - Reservation and model switching run in one store-owned atomic section. Within one
   process, a single reservation lifecycle owns admission, lease renewal, finalization,
   and recovery of abandoned owners.

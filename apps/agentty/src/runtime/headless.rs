@@ -474,8 +474,15 @@ pub struct TokenSummary {
 /// How one harness turn ended.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct TurnSummary {
+    /// Times the model request that failed the turn was sent, the first
+    /// included; `None` when the turn did not fail on a model request or
+    /// its record holds no count, as one stored before they were recorded.
+    pub attempts: Option<u32>,
     /// Failure kind of a turn that did not complete, when recorded.
     pub failure: Option<String>,
+    /// Milliseconds the model request that failed the turn waited between
+    /// its attempts in total, where `attempts` is known.
+    pub retry_wait_ms: Option<u64>,
     /// `completed`, `failed`, or `interrupted`.
     pub status: &'static str,
 }
@@ -1069,7 +1076,11 @@ impl TurnSummary {
     /// Summarizes how `turn` ended.
     fn of(turn: &TranscriptTurn) -> Self {
         Self {
+            attempts: turn.attempts,
             failure: turn.failure.clone(),
+            retry_wait_ms: turn
+                .retry_wait
+                .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
             status: match turn.status {
                 TranscriptTurnStatus::Completed => "completed",
                 TranscriptTurnStatus::Failed => "failed",

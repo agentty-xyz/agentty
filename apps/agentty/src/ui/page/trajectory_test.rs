@@ -16,22 +16,23 @@ use crate::ui::style;
 
 /// Returns a turn at `index` ending as `status`, producing `items`.
 fn turn(index: u64, status: TranscriptTurnStatus, items: Vec<TranscriptItem>) -> TranscriptTurn {
-    TranscriptTurn {
-        failure: None,
-        finished_at: UNIX_EPOCH + Duration::from_secs(65),
+    let mut turn = TranscriptTurn::new(
         index,
-        input: vec!["Create notes".to_string()],
-        instructions: Some("Stay in the repository.".to_string()),
-        items,
-        started_at: UNIX_EPOCH,
         status,
-        usage: Some(TranscriptUsage {
-            cache_read: 0,
-            input: 1_000,
-            output: 500,
-            reasoning: 0,
-        }),
-    }
+        UNIX_EPOCH,
+        UNIX_EPOCH + Duration::from_secs(65),
+    );
+    turn.input = vec!["Create notes".to_string()];
+    turn.instructions = Some("Stay in the repository.".to_string());
+    turn.items = items;
+    turn.usage = Some(TranscriptUsage {
+        cache_read: 0,
+        input: 1_000,
+        output: 500,
+        reasoning: 0,
+    });
+
+    turn
 }
 
 /// Returns a panel on a completed turn that narrates, writes, and answers,
