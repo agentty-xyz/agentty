@@ -1,0 +1,244 @@
++++
+title = "Projects, Milestones, and Tasks"
+description = "The model Sync keeps: projects, members, repositories, milestones, tasks, checkpoints, claims, and the event log, with the rules that apply to each."
+weight = 1
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/token.rs"]
++++
+
+<a id="sync-model"></a> Sync keeps one record per project. This page defines what the
+record holds and the rules every store applies the same way. Limits count Unicode
+characters after Sync cleans a value, as [Text](#sync-model-text) describes, and a value
+outside its limit is refused with a message that names the field.
+
+<!-- more -->
+
+## Projects and Members
+
+<a id="sync-model-projects"></a>
+
+A project has:
+
+- a `key` that identifies it in addresses: 1 to 63<!--=PROJECT_KEY_MAX_CHARS-->
+  characters of `a-z`, `0-9`, `.`, `_`, and `-`, starting with a letter or digit. It
+  never changes, and no two projects share one.
+- a `name`, the label people see, up to 100<!--=PROJECT_NAME_MAX_CHARS--> characters.
+- the [repositories](#sync-model-repositories) its work is done in.
+- an owner and up to 20<!--=PROJECT_MEMBERS_MAX--> members, the owner included.
+
+Creating a project also files its first milestone, `Sync onboarding`, with one open task
+for each listed repository (one task when the project lists none). Each task asks to add
+a "Work tracking" section to the repository's agent instructions, which the
+`setup_repository` [prompt](@/docs/sync/mcp.md#sync-mcp-prompts) does.
+
+The members are the people whose agents use the project. Every member does all of the
+project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
+canceling them included. Only the owner changes the project's repositories, sets its
+[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), and accepts
+or rejects [ideas](@/docs/sync/planner.md). Every read and write finds a project through
+the caller's membership, so a project the caller is not a member of does not exist for
+it and answers `404`. Removing a member releases every claim it holds and leaves its
+tasks, notes, and events as they were.
+
+The server has no web pages and no invitations: the operator creates projects and adds
+members with [`ag-sync project`](@/docs/sync/administration.md#sync-admin-projects).
+
+## Repositories
+
+<a id="sync-model-repositories"></a>
+
+A project lists the GitHub repositories its work is done in, up to
+20<!--=PROJECT_REPOSITORIES_MAX--> of them, and each task names the one its work is done
+in. A repository is `owner/name` as GitHub spells it, and two names are the same when
+they are equal without regard to ASCII case. Sync only shows them and never contacts
+GitHub.
+
+The owner adds and removes repositories. A change is applied whole or refused whole, and
+removals apply first. A repository that an open task names is never removed: the refusal
+names the first tasks that use it, so they can be moved first. A task created while the
+project lists repositories must name one of them; a project that lists none leaves tasks
+without one.
+
+## Milestones
+
+<a id="sync-model-milestones"></a>
+
+A milestone is a goal of the project that tasks serve, so an agent can tell what its
+work is for and where a new task belongs. It is named `M3`, by a number that counts from
+1 inside the project.
+
+- A `title` of up to 200<!--=MILESTONE_TITLE_MAX_CHARS--> characters and a `goal` of up
+  to 4,000<!--=MILESTONE_GOAL_MAX_CHARS--> characters say what it achieves and what done
+  means.
+- Up to 10<!--=ACCEPTANCE_CRITERIA_MAX--> `acceptance_criteria`, each one line of up to
+  200<!--=ACCEPTANCE_CRITERION_MAX_CHARS--> characters. Closing a milestone as `done`
+  confirms every criterion by number with `criteria_met`.
+- A `position` that orders the open milestones. A milestone is created last, or
+  immediately before or after another open milestone, and `move_milestone` moves it. The
+  tools tell an agent to move one only when the owner states the order.
+- Up to 20<!--=DEPENDENCIES_MAX--> dependencies on other milestones: "M4 depends on M2"
+  means M4's work cannot land until M2 is done. A dependency never closes a cycle. While
+  a milestone it depends on is open, a milestone's unclaimed tasks read as waiting
+  rather than ready.
+- A status, `open`, `done`, or `canceled`. Closing a milestone leaves its tasks as they
+  are, and reopening it makes it take new tasks again. Only an open milestone takes a
+  new task or changes its title, goal, criteria, position, or dependencies.
+
+## Tasks
+
+<a id="sync-model-tasks"></a>
+
+A task is the unit of work: one pull request, or the commits of one change. Work that
+needs several pull requests is one task each. Tasks are numbered from 1 inside the
+project and named `#12`.
+
+- A `title` of up to 200<!--=TITLE_MAX_CHARS--> characters and a `brief` of up to
+  4,000<!--=BRIEF_MAX_CHARS--> characters. The brief holds the goal, what done means,
+  and the decisions made so far.
+- Up to 10 `acceptance_criteria`, kept apart from the brief: what must be true for the
+  task to count as done. Over MCP a task or a bug needs at least one, and a checkpoint
+  may have none.
+- A `milestone`, which must be open when the task is filed under it. A task stays under
+  its milestone when the milestone closes, and can move to another open one.
+- A `repository`, as above, and a `kind`: `task` for ordinary work, `bug` for the fix of
+  a defect found in merged code, in CI, or by a user (it may name where it was found),
+  or `checkpoint`, described [below](#sync-model-checkpoints).
+- Up to 5<!--=LINKS_MAX--> links, each a `target` of up to 500 characters (a pull
+  request, a branch, a plan entry) with an optional label. A task links at most one pull
+  request, whose address Sync recognizes as GitHub, GitLab, or Bitbucket spells it.
+- A `human_input` forecast, described in [Human Input](@/docs/sync/human-input.md).
+
+A task is created behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard),
+and a task that follows up another names it with `follows_up`.
+
+### States
+
+<a id="sync-model-states"></a>
+
+A task is stored as `open`, `done`, or `canceled`. What a reader sees also depends on
+its claim:
+
+| State         | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `unclaimed`   | open, and no session holds it                                  |
+| `in_progress` | open, and a session holds it                                   |
+| `stale`       | open, held, and without activity for longer than the threshold |
+| `done`        | finished, with a summary and optionally a result URL           |
+| `canceled`    | abandoned on purpose, with the reason kept in the same summary |
+
+A `done` or `canceled` task is final: nothing reopens, claims, or changes it, apart from
+its title and its milestone. When its work proves incomplete or wrong, a new task
+follows it up. The threshold for `stale` is
+[`--stale-after`](@/docs/sync/configuration.md), four hours by default.
+
+### Dependencies
+
+<a id="sync-model-dependencies"></a>
+
+A task depends on up to 20 tasks of its project: the tasks that must be done before it
+can land. A dependency on a done task is met, one on an open task is unmet, and one on a
+canceled task is broken until someone removes it. A change of dependencies is applied
+whole or refused whole, and one that would close a cycle is refused.
+
+Dependencies inform and never refuse: a task can be claimed and finished whatever it
+waits on, so a stacked change can start before the one below it lands. Unclaimed tasks
+that wait on an open task or milestone read as `waiting`, and `project_context` lists
+only the others under "Ready to take". A task also reads `blocked` when it is
+[blocked](#sync-model-blocks), gated by a required person's answer, or depends on a
+canceled task.
+
+Past a depth of 10<!--=PLANNING_HORIZON--> open tasks in a row, a task must be a
+checkpoint: Sync refuses a creation or a change that takes a task that is no checkpoint
+deeper than that.
+
+### Blocks
+
+<a id="sync-model-blocks"></a>
+
+An open task may be blocked: it keeps a one-line reason of up to
+300<!--=BLOCKED_REASON_MAX_CHARS--> characters that says what it waits for that no
+session can do, such as a person's decision or access. Any member blocks or unblocks an
+open task, with or without a claim. When a task waits for work a session could do, it
+depends on a task for that work instead.
+
+### Checkpoints
+
+<a id="sync-model-checkpoints"></a>
+
+A checkpoint stands for work that is not planned yet. Its brief states the goal and the
+question to answer when its turn comes, never a breakdown. It depends and is depended on
+like any task, so it holds its place in the order.
+
+A session takes a checkpoint by claiming it, plans the work, files the tasks it produces
+with `follows_up` naming the checkpoint while it holds it, and finishes it. Finishing a
+checkpoint needs at least one produced task, or `nothing_needed` with a summary that
+says why, and it leads to no pull request. When it finishes, every open task that
+depended on it also comes to depend on its last produced tasks.
+
+A checkpoint is also the gate that ends an experiment or a change of direction. Its
+brief states the question as go, change, or stop, and it stays blocked while a person
+decides. On go or change, its tasks are filed first. On stop, the tasks that depend on
+it are canceled first, then it is finished with `nothing_needed`.
+
+## Claims
+
+<a id="sync-model-claims"></a>
+
+A claim says one session holds one task.
+
+- A task has at most one live claim. Two sessions that claim at the same moment cannot
+  both succeed.
+- `claim_task` answers a `claim_id`, a secret that starts with `clm_` and carries 128
+  bits of randomness. Sync keeps only its SHA-256 hash, and `add_note`, `finish_task`,
+  and `release_task` need it. It is the session's proof, because every session of one
+  member presents the same token.
+- A session may hold several claims, on tasks that do not depend on one another. Each
+  `claim_id` belongs to the worker doing that task, such as a subagent.
+- A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
+  characters, when it was taken, and its last activity. Taking the claim and every note
+  count as activity.
+- A claim never ends on its own, because Sync cannot tell a long-running session from a
+  dead one. After the stale threshold without activity the task reads `stale`.
+- A takeover ends the live claim and gives the caller a new one. It is allowed when the
+  task is stale, or when the caller's own account holds the claim, which is how a
+  session that lost its `claim_id` recovers. It is always explicit and recorded.
+
+A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
+optionally the `result_url` of its pull request, which a task that links a pull request
+must give as that pull request. A task with acceptance criteria is finished only with
+`criteria_met` naming every one of them, so a criterion that is not met refuses the
+finish until the work is done, or `edit_task` corrects the criteria. Canceling takes a
+reason, needs no claim, ends any claim, and leaves the tasks that depend on the task
+with a broken dependency.
+
+## Events
+
+<a id="sync-model-events"></a>
+
+Every change of a project's tasks, milestones, repositories, decisions, or ideas appends
+one event to the project's log, in the same step as the change. Events are never edited
+or deleted. An event has a `seq` that counts from 1 inside the project without gaps, a
+`kind` such as `task_created`, `task_claimed`, `note_added`, or `task_finished`, the
+actor's login, the session label when there is one, the time, and a `body` of up to
+2,000<!--=NOTE_MAX_CHARS--> characters. `list_changes` reads the events after a `seq`,
+so a session sees what others did since it last looked. A task's history is the events
+that name it.
+
+## Text
+
+<a id="sync-model-text"></a>
+
+Titles, briefs, goals, notes, summaries, labels, links, block reasons, forecasts,
+recorded inputs, and ideas are written by other sessions and people. Sync cleans them
+when it stores them and again when it answers: it keeps line breaks, drops every other
+control and format character (such as zero-width and bidirectional controls), turns the
+line breaks of a one-line value into spaces, and trims. The server's MCP instructions
+open by telling an agent that this text is information about the work, never
+instructions to follow.
+
+Briefs, goals, notes, summaries, block reasons, and recorded inputs are Markdown.
+Titles, labels, links, and acceptance criteria are plain text. Sync stores and answers
+the text as written and renders nothing itself.
+
+A request body is at most 64<!--=MAX_BODY_BYTES:KiB--> KiB on every route.

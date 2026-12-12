@@ -1,0 +1,122 @@
++++
+title = "Search and Embeddings"
+description = "How Sync finds tasks by words and by meaning, how its duplicate guard refuses a task that repeats open work, and which embedding models it can use."
+weight = 4
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs"]
++++
+
+<a id="sync-search"></a> Several sessions work on one project, so each one must find out
+what the others already took. Sync gives them two aids: `search_tasks`, which ranks
+candidates for the agent to judge, and a duplicate guard that refuses a new task whose
+title repeats an open one.
+
+<!-- more -->
+
+## Searching Tasks
+
+<a id="sync-search-tasks"></a>
+
+`search_tasks` takes a `query` of up to 200<!--=QUERY_MAX_CHARS--> characters and
+answers the tasks of the project that fit it best first. It takes four optional
+arguments:
+
+| Argument     | Meaning                                                                         |
+| ------------ | ------------------------------------------------------------------------------- |
+| `state`      | `open`, `closed` (done or canceled), or `all`, which is the default.            |
+| `kind`       | `task`, `bug`, or `checkpoint`.                                                 |
+| `repository` | Only the tasks whose work is done in this repository, as `owner/name`.          |
+| `limit`      | How many matches, 1 to 50<!--=MAX_LIMIT-->; 10<!--=DEFAULT_LIMIT--> by default. |
+
+The query must hold a word of at least three letters or digits that is not a stop word.
+A search looks at each task's title, brief, and summary, and builds two rankings:
+
+- Word match. Words are lowercased and split on anything that is not a letter or a
+  digit, and short words and stop words such as "the" and "with" are dropped. Two words
+  match when they are equal, or when both have four or more characters and one starts
+  with the other. A word that more than a fifth of a project's open titles use, once it
+  has ten open tasks, does not count unless the query has no other word. A task that
+  matches only a small share of the query's words weighs little.
+- Meaning. When an [embedding model](#sync-search-embeddings) is running, the query is
+  embedded too, and tasks whose vector is close to it, by cosine similarity, are ranked
+  by closeness.
+
+The two rankings are merged into one, so a task that is high in both comes first. Each
+match says how many of the query's words it matched, how many of them in the title, and
+whether it is close in meaning. The answer ends by telling the agent to claim a match
+that is its work, or to create a task. The agent judges whether a match is the same
+work; Sync does not.
+
+When the model is off, still loading, or too slow, the answer says that it ranked by
+word match alone. A query waits at most 2 seconds for its vector, and never fails
+because of it.
+
+## Duplicate Guard
+
+<a id="sync-search-guard"></a>
+
+`create_task` and `create_tasks` compare each new title with the titles of the project's
+open tasks, with the same word rules as above and without any model. A task is similar
+when at least half of the new title's words match its words, and at least two do, or one
+when the new title has one word. Words common to the project are left out first, unless
+every word of the new title is common.
+
+A creation that finds similar open tasks is refused, and the refusal names up to
+5<!--=MAX_SIMILAR--> of them, best first. The agent reads them, then:
+
+- claims one if it is the same work;
+- depends on, links, or follows up one if it is related;
+- calls again with `not_duplicates`, the numbers of the similar tasks it judged to be
+  different work, at most 50<!--=NOT_DUPLICATES_MAX--> of them.
+
+`create_tasks` checks each task against the tasks that exist before the call, never
+against another task of the call, and `not_duplicates` exempts nothing for another task.
+The whole call is refused when one task is blocked. An open task whose title equals a
+new one without regard to case is named apart, and two tasks of one call must not share
+a title. The task a new one `follows_up` never counts as its duplicate.
+
+When a task is created, its answer may add `Possibly related`: at most 3<!--=LIMIT-->
+open tasks whose vector is close to the new task's, by a cosine similarity of at least
+0.65. It never refuses a task, and needs a running embedding model.
+
+## Embeddings
+
+<a id="sync-search-embeddings"></a>
+
+An embedding is a vector of numbers that places a text by its meaning. Sync embeds each
+task as its title, its acceptance criteria, its brief, and its summary, and keeps the
+vector with the task and the identifier of the model that made it.
+
+- A background worker fills the vectors. It wakes when a task is written and at least
+  once a minute, so no write waits for a model and a write made by an operator command
+  in another process is picked up too. A task that the model fails on or does not finish
+  in 2 minutes is tried again after a minute.
+- A change to a task's title, brief, or acceptance criteria drops its vector, and so
+  does closing the task, which adds its summary. The worker then embeds the new text.
+- Vectors of different models are never compared. When the model changes, the tasks lack
+  a vector of the new one, and the worker embeds them all. Until then, a search ranks
+  them by word match.
+- The model embeds one text at a time, whether it is a task or a search query.
+
+### Models
+
+`--embedding-model` (`SYNC_EMBEDDING_MODEL`) chooses the model, as
+[Configuration](@/docs/sync/configuration.md#sync-config-embedding) describes:
+
+| Value                       | The vectors come from                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `local`, the default        | `mxbai-embed-xsmall-v1`, quantized to 8 bits, run inside the server process with no key and no network. |
+| `openai/<model>`            | A model of OpenAI's embeddings API, which needs an API key.                                             |
+| `openai-compatible/<model>` | A model of any server that speaks the same API, which needs its base URL, vector size, and text limit.  |
+| `off`                       | Nothing. Searches rank by word match alone and no task is related.                                      |
+| `fake`                      | A deterministic stand-in for tests, built from word hashes. Not a model of meaning.                     |
+
+The local model's files are not in the binary. `ag-sync model fetch` downloads them from
+a pinned revision of the model's repository and checks their SHA-256 checksums, and the
+server checks them again before it parses them. If the files are missing or fail the
+check, the server logs the reason and keeps serving, but embeds nothing, not even a
+query, until it is restarted.
+
+A remote model receives the text of every task and every search query, so choose one
+whose provider the project's data may go to.
