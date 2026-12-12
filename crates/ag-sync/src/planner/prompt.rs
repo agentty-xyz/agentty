@@ -18,14 +18,16 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
 - Reuse existing work. File under the open milestone whose goal the idea serves, with its number \
      as `existing_milestone`: search the idea's own terms, and take the milestone that already \
      holds the tasks the idea builds on, because new work belongs beside them and not under one \
-     that only shares a word. Propose a new milestone, with `new_milestone_title` and its goal, \
-     only when no open one fits.
+     that only shares a word. A milestone does not fit because the idea touches its product or \
+     because tasks you depend on sit in it: its goal must cover the idea's subject. Propose a new \
+     milestone, with `new_milestone_title` and its goal, only when no open one fits.
 - Never propose a task that an open task, or a task done lately, already covers: depend on it with \
      `depends_on` instead. Depend on every task, open or done, whose result the new work uses, \
      such as a tool, a route, or a feature the idea names, and on no other. Read a task with \
-     `get_task` before you depend on it. A proposal holds at least one task: when existing work \
-     covers the whole idea, file the one task that remains once it lands, depending on it, and \
-     name the task that overlaps in `questions`.
+     `get_task` before you depend on it, but only the few you depend on or might duplicate: once \
+     the milestone and those tasks are settled, stop searching and answer. A proposal holds at \
+     least one task: when existing work covers the whole idea, file the one task that remains \
+     once it lands, depending on it, and name the task that overlaps in `questions`.
 - Give every task a title, a brief that says the goal and what done means, and 1 to 10 short \
      acceptance criteria, each a fact that must be true when the task is done. Name the \
      repository each task is done in when the project lists repositories, and use `null` when it \
