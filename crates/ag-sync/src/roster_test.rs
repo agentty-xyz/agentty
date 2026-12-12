@@ -84,8 +84,13 @@ async fn a_member_is_added_listed_and_removed_by_its_login() -> TestResult {
         malformed,
         Err(SyncError::Refused(Refusal::Invalid(_)))
     ));
-    assert_eq!(listed, vec![alice]);
+    assert_eq!(listed, vec![alice.clone()]);
     assert!(refused(missing, &Refusal::MemberNotFound));
+    assert_eq!(roster.member("ALICE").await?, alice);
+    assert!(refused(
+        roster.member("bob").await,
+        &Refusal::MemberNotFound
+    ));
 
     Ok(())
 }

@@ -9,11 +9,13 @@ use clap::Parser;
 
 use crate::admin::Action;
 use crate::config::{Cli, Command, ModelCommand};
+use crate::serve::StoreChoice;
 
 mod admin;
 mod config;
 mod logging;
 mod model;
+mod operator;
 mod serve;
 mod signal;
 
@@ -25,7 +27,7 @@ mod fixture;
 async fn main() -> ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cli = Cli::parse();
-    logging::init();
+    logging::init(!matches!(cli.command, Command::Serve(_)));
 
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -66,5 +68,49 @@ async fn run(cli: Cli) -> Result<(), BoxError> {
             )
             .await
         }
+        Command::Project {
+            storage,
+            output,
+            command,
+        } => {
+            operate(
+                storage.persistent()?,
+                Action::Operator(operator::Action::Project(command), output.json),
+            )
+            .await
+        }
+        Command::Idea {
+            storage,
+            output,
+            command,
+        } => {
+            operate(
+                storage.persistent()?,
+                Action::Operator(operator::Action::Idea(command), output.json),
+            )
+            .await
+        }
+        Command::Decision {
+            storage,
+            output,
+            command,
+        } => {
+            operate(
+                storage.persistent()?,
+                Action::Operator(operator::Action::Decision(command), output.json),
+            )
+            .await
+        }
     }
+}
+
+/// Runs `action` on the store `choice` names, printing to the terminal.
+async fn operate(choice: StoreChoice, action: Action) -> Result<(), BoxError> {
+    admin::run(
+        choice,
+        action,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    )
+    .await
 }

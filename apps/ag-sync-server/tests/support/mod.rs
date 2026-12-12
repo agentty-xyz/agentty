@@ -14,11 +14,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ag_sync::body::{CreateProject, CreateToken};
-use ag_sync::clock::SystemClock;
+use ag_sync::clock::{Clock, SystemClock};
+use ag_sync::domain::account::Account;
+use ag_sync::domain::idea::IdeaId;
+use ag_sync::domain::project::{ProjectAccess, ProjectId, ProjectKey};
 use ag_sync::entropy::OsEntropy;
 use ag_sync::service::SyncService;
 use ag_sync::store::Store;
+use ag_sync::store::sqlite::SqliteStore;
 use ag_sync_types::model::Actor;
+use ag_sync_types::proposal::Proposal;
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -345,6 +350,57 @@ pub(crate) async fn seed(store: Arc<dyn Store>) -> TestResult<String> {
         .map_err(|error| format!("{error:?}"))?;
 
     Ok(created.token)
+}
+
+/// Takes an idea for the project `key` of the member `owner` in the `SQLite`
+/// file, lets a planner propose one task titled `title` under a new
+/// milestone, and returns the idea's identifier.
+pub(crate) async fn propose_idea(
+    file: &std::path::Path,
+    owner: (u64, &str),
+    key: &str,
+    title: &str,
+) -> TestResult<String> {
+    let store = SqliteStore::open(file).await?;
+    let access = ProjectAccess {
+        member: owner.0,
+        project: ProjectId {
+            key: ProjectKey::parse(key).map_err(|error| format!("{error:?}"))?,
+            owner: owner.0,
+        },
+    };
+    let id = IdeaId::issue(&OsEntropy)?;
+    let account = Account {
+        github_id: owner.0,
+        github_login: owner.1.to_owned(),
+    };
+    let now = SystemClock.now_ms();
+    store
+        .submit_idea(&access, &id, "Add a search to the tool", &account, now)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    store
+        .take_idea(now + 1)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    let proposal: Proposal = serde_json::from_value(json!({
+        "milestone": { "new": { "title": "Search", "goal": "Find work" } },
+        "questions": ["Which index?"],
+        "tasks": [{
+            "acceptance_criteria": ["Search works"],
+            "brief": "Add a search",
+            "human_input": { "level": "none" },
+            "repository": "acme/app",
+            "title": title
+        }]
+    }))?;
+    let proposed = store
+        .propose_idea(&access, &id, now + 1, &proposal, now + 2)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert!(proposed);
+
+    Ok(id.as_str().to_owned())
 }
 
 /// A new, empty database that the test owns until it calls

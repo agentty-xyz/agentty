@@ -38,6 +38,11 @@ use crate::signal::StopSignals;
 /// failed on a task or was interrupted.
 const EMBEDDING_RETRY_AFTER: Duration = Duration::from_secs(60);
 
+/// How often the embedder looks for tasks without a vector even when nothing
+/// woke it: another process, such as an operator's command, files tasks into
+/// the same store and cannot wake this one.
+const EMBEDDING_SWEEP_EVERY: Duration = Duration::from_secs(60);
+
 /// How long the embedder waits for the model to embed one task before it
 /// counts the task as timed out and goes on.
 const EMBEDDING_TIME_LIMIT: Duration = Duration::from_secs(120);
@@ -177,6 +182,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     if planning.is_none() {
         tracing::info!("planner is off: submitted ideas wait");
     }
+    let sweeper = tokio::spawn(sweep(Arc::clone(&wake), EMBEDDING_SWEEP_EVERY));
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
     serve(
         listener,
@@ -187,6 +193,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     .await?;
     stop_task(planning).await;
     stop_task(worker).await;
+    stop_task(Some(sweeper)).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;
     }
@@ -310,6 +317,14 @@ fn start_embedding(
                 &queries,
             )))
         }
+    }
+}
+
+/// Wakes the embedder every `every`, until the task is aborted.
+async fn sweep(wake: Arc<Notify>, every: Duration) {
+    loop {
+        tokio::time::sleep(every).await;
+        wake.notify_one();
     }
 }
 

@@ -18,7 +18,7 @@ use ag_sync::store::sqlite::SqliteStore;
 use serde_json::{Value, json};
 use support::{
     PROJECT, Server, TestDatabase, TestResult, all_text, command, create_task, get, log_lines, mcp,
-    own_project, run_to_completion, seed, tool_text,
+    own_project, propose_idea, run_to_completion, seed, tool_text,
 };
 use tempfile::TempDir;
 use wiremock::matchers::{header, method, path};
@@ -382,9 +382,9 @@ async fn model_fetch_refuses_a_download_that_differs_from_the_pinned_checksums()
     ))?;
 
     // Assert
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stdout.contains("does not match its checksum"), "{stdout}");
+    assert!(stderr.contains("does not match its checksum"), "{stderr}");
     assert!(!directory.path().join("models").exists());
 
     Ok(())
@@ -549,9 +549,9 @@ async fn members_and_tokens(flags: &[&str], store: Arc<dyn Store>) -> TestResult
     // Assert
     assert_eq!(taken.0, Some(1));
     assert!(
-        taken.1.contains("ag-sync failed") && taken.1.contains("login is held"),
+        taken.2.contains("ag-sync failed") && taken.2.contains("login is held"),
         "{}",
-        taken.1
+        taken.2
     );
     assert_eq!(listed.1, format!("{alice}\talice\n{bob}\tbob\n"));
     assert!(
@@ -578,15 +578,15 @@ async fn members_and_tokens(flags: &[&str], store: Arc<dyn Store>) -> TestResult
     assert_eq!(after_revoke, [401, 200]);
     assert_eq!(revoke_again.0, Some(1));
     assert!(
-        revoke_again.1.contains("names no token of the member"),
+        revoke_again.2.contains("names no token of the member"),
         "{}",
-        revoke_again.1
+        revoke_again.2
     );
     assert_eq!(remove_owner.0, Some(1));
     assert!(
-        remove_owner.1.contains("still belongs to a project"),
+        remove_owner.2.contains("still belongs to a project"),
         "{}",
-        remove_owner.1
+        remove_owner.2
     );
     assert_eq!(remove_bob.0, Some(0));
     assert_eq!(after_removal, 401);
@@ -620,17 +620,17 @@ fn a_member_command_needs_a_store_and_refuses_a_login_that_breaks_the_rules() ->
     // Assert
     assert_eq!(unconfigured.0, Some(1));
     assert!(
-        unconfigured.1.contains("no store is configured"),
+        unconfigured.2.contains("no store is configured"),
         "{}",
-        unconfigured.1
+        unconfigured.2
     );
     assert_eq!(malformed.0, Some(1));
-    assert!(malformed.1.contains("login must be"), "{}", malformed.1);
+    assert!(malformed.2.contains("login must be"), "{}", malformed.2);
     assert_eq!(unknown.0, Some(1));
     assert!(
-        unknown.1.contains("no member has that login"),
+        unknown.2.contains("no member has that login"),
         "{}",
-        unknown.1
+        unknown.2
     );
     assert_eq!(environment.status.code(), Some(0));
     assert_eq!(
@@ -891,6 +891,203 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
         );
         assert!(!text.contains(PLANNER_KEY), "{text}");
     }
+
+    Ok(())
+}
+
+/// Runs `ag-sync` with `words` on the `SQLite` file `path` and returns what
+/// it printed to standard output when it succeeded.
+fn succeeds(words: &[&str], path: &str) -> TestResult<String> {
+    let (code, out, notes) = operate(words, &["--sqlite", path])?;
+    assert_eq!(code, Some(0), "{words:?}: {out}{notes}");
+
+    Ok(out)
+}
+
+/// A `SQLite` file with the members `alice` and `bob`, and the project `acme`
+/// that alice owns.
+struct Roster {
+    _directory: TempDir,
+    alice: u64,
+    bob: u64,
+    file: std::path::PathBuf,
+}
+
+impl Roster {
+    fn new() -> TestResult<Self> {
+        let directory = TempDir::new()?;
+        let file = directory.path().join("sync.db");
+        let path = file.to_str().ok_or("a UTF-8 path")?;
+        let alice = add_member("alice", &["--sqlite", path])?;
+        let bob = add_member("bob", &["--sqlite", path])?;
+        let created = succeeds(
+            &[
+                "project",
+                "create",
+                "acme",
+                "--name",
+                "Acme",
+                "--owner",
+                "alice",
+                "--repository",
+                "acme/app",
+            ],
+            path,
+        )?;
+        assert_eq!(created, "acme\tAcme\talice\tacme/app\n");
+
+        Ok(Self {
+            _directory: directory,
+            alice,
+            bob,
+            file,
+        })
+    }
+
+    fn path(&self) -> TestResult<&str> {
+        Ok(self.file.to_str().ok_or("a UTF-8 path")?)
+    }
+
+    /// Runs `ag-sync` with `words` and returns what it printed.
+    fn run(&self, words: &[&str]) -> TestResult<String> {
+        succeeds(words, self.path()?)
+    }
+
+    /// Runs `ag-sync` with `words`, which must fail, and returns what it
+    /// printed.
+    fn refused(&self, words: &[&str]) -> TestResult<String> {
+        let (code, out, notes) = operate(words, &["--sqlite", self.path()?])?;
+        assert_eq!(code, Some(1), "{words:?}: {out}");
+        assert_eq!(out, "", "{words:?}");
+
+        Ok(notes)
+    }
+}
+
+#[tokio::test]
+async fn a_sqlite_file_keeps_projects_and_members_that_the_service_then_serves() -> TestResult {
+    // Arrange
+    let roster = Roster::new()?;
+    let path = roster.path()?;
+
+    // Act
+    let duplicate = roster.refused(&[
+        "project", "create", "acme", "--name", "Acme", "--owner", "bob",
+    ])?;
+    let repositories = roster.run(&["project", "repositories", "acme", "--add", "acme/docs"])?;
+    let joined = roster.run(&["project", "member", "add", "acme", "bob"])?;
+    let listed = roster.run(&["project", "list"])?;
+    let shown: serde_json::Value =
+        serde_json::from_str(&roster.run(&["project", "show", "acme", "--json"])?)?;
+    let stuck = roster.refused(&["member", "remove", "bob"])?;
+    let (token, _) = create_token("alice", &["--sqlite", path])?;
+    let mut service = Server::start(&["--sqlite", path, "--embedding-model", "off"], &[])?;
+    let admitted = status_of(service.listening_address()?, Some(&token)).await?;
+    service.stop()?;
+    let left = roster.run(&["project", "member", "remove", "acme", "bob"])?;
+    let removed = roster.run(&["member", "remove", "bob"])?;
+    let unknown = roster.refused(&["project", "show", "nowhere"])?;
+
+    // Assert
+    assert!(duplicate.contains("a project has that key"), "{duplicate}");
+    assert_eq!(repositories, "acme\tAcme\talice\tacme/app,acme/docs\n");
+    assert_eq!(
+        joined,
+        format!(
+            "{}\talice\towner\n{}\tbob\tmember\n",
+            roster.alice, roster.bob
+        )
+    );
+    assert_eq!(listed, repositories);
+    assert_eq!(shown["owner"], "alice");
+    assert_eq!(shown["members"][0]["id"], roster.alice);
+    assert_eq!(shown["members"][1]["login"], "bob");
+    assert!(stuck.contains("still belongs to a project"), "{stuck}");
+    assert_eq!(admitted, 200, "the project a command created is served");
+    assert_eq!(left, "");
+    assert_eq!(removed, "");
+    assert!(
+        unknown.contains("no project of a member has that key"),
+        "{unknown}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sqlite_file_keeps_the_ideas_that_an_owner_accepts_or_rejects() -> TestResult {
+    // Arrange
+    let roster = Roster::new()?;
+    let owner = (roster.alice, "alice");
+    let idea = propose_idea(&roster.file, owner, "acme", "Add search").await?;
+    let turned_down = propose_idea(&roster.file, owner, "acme", "Add chat").await?;
+
+    // Act
+    let ideas = roster.run(&["idea", "list", "acme"])?;
+    let proposal = roster.run(&["idea", "show", "acme", &idea])?;
+    let accepted = roster.run(&["idea", "accept", "acme", &idea])?;
+    let again = roster.refused(&["idea", "accept", "acme", &idea])?;
+    let rejected = roster.run(&[
+        "idea",
+        "reject",
+        "acme",
+        &turned_down,
+        "--reason",
+        "Not now",
+    ])?;
+    let json: serde_json::Value =
+        serde_json::from_str(&roster.run(&["idea", "list", "acme", "--json"])?)?;
+
+    // Assert
+    assert!(
+        ideas.contains(&format!(
+            "{idea}\tproposed\talice\tAdd a search to the tool\n"
+        )),
+        "{ideas}"
+    );
+    assert!(proposal.contains("task\tAdd search\n"), "{proposal}");
+    assert!(
+        accepted.starts_with(&format!("{idea}\tM2\t#")),
+        "{accepted}"
+    );
+    assert!(again.contains("no proposal waiting"), "{again}");
+    assert_eq!(rejected, format!("{turned_down}\trejected\n"));
+    assert_eq!(json.as_array().map(Vec::len), Some(2));
+
+    Ok(())
+}
+
+#[test]
+fn a_sqlite_file_keeps_the_standing_decisions_of_a_project() -> TestResult {
+    // Arrange
+    let roster = Roster::new()?;
+
+    // Act
+    let decided = roster.run(&[
+        "decision",
+        "set",
+        "acme",
+        "merge",
+        "Merge green pull requests",
+    ])?;
+    let decisions: serde_json::Value =
+        serde_json::from_str(&roster.run(&["decision", "list", "acme", "--json"])?)?;
+    let always = roster.refused(&["decision", "set", "acme", "release", "Yes"])?;
+    let revoked = roster.run(&["decision", "revoke", "acme", "merge"])?;
+    let none = roster.run(&["decision", "list", "acme"])?;
+    let unconfigured = operate(&["project", "list"], &[])?;
+
+    // Assert
+    assert_eq!(decided, "merge\talice\tMerge green pull requests\n");
+    assert_eq!(decisions[0]["topic"], "merge");
+    assert!(always.contains("ag-sync failed"), "{always}");
+    assert_eq!((revoked.as_str(), none.as_str()), ("", ""));
+    assert_eq!(unconfigured.0, Some(1));
+    assert!(
+        unconfigured.2.contains("no store is configured"),
+        "{}",
+        unconfigured.2
+    );
 
     Ok(())
 }

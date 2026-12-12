@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 
 use crate::config::{
-    Cli, Command, Fetch, InvalidEmbedding, InvalidPlanner, InvalidStore, MemberCommand,
-    ModelCommand, Serve, Storage, TokenCommand,
+    Cli, Command, DecisionCommand, Fetch, IdeaCommand, InvalidEmbedding, InvalidPlanner,
+    InvalidStore, MemberCommand, ModelCommand, ProjectCommand, ProjectMemberCommand, Serve,
+    Storage, TokenCommand,
 };
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
@@ -54,10 +55,14 @@ fn command(line: &[&str]) -> Command {
 /// Returns the storage a `member` or `token` command line names.
 fn storage(line: &[&str]) -> Storage {
     match command(line) {
-        Command::Member { storage, .. } | Command::Token { storage, .. } => Some(storage),
+        Command::Member { storage, .. }
+        | Command::Token { storage, .. }
+        | Command::Project { storage, .. }
+        | Command::Idea { storage, .. }
+        | Command::Decision { storage, .. } => Some(storage),
         _ => None,
     }
-    .expect("a member or token command")
+    .expect("a command that keeps something")
 }
 
 /// Returns the help `line` asks for.
@@ -734,4 +739,161 @@ fn a_loopback_planner_may_be_reached_over_plain_http() {
         planner.and_then(|planner| planner.base_url).as_deref(),
         Some("http://127.0.0.1:11434/v1")
     );
+}
+
+#[test]
+fn project_commands_parse_their_arguments() {
+    // Arrange
+    let lines: [&[&str]; 8] = [
+        &[
+            "project",
+            "create",
+            "acme",
+            "--name",
+            "Acme",
+            "--owner",
+            "alice",
+            "--repository",
+            "acme/app",
+            "--repository",
+            "acme/docs",
+        ],
+        &["project", "list"],
+        &["project", "show", "acme"],
+        &[
+            "project",
+            "repositories",
+            "acme",
+            "--add",
+            "acme/site",
+            "--remove",
+            "acme/app",
+        ],
+        &["project", "member", "add", "acme", "bob"],
+        &["project", "member", "list", "acme"],
+        &["project", "member", "remove", "acme", "bob"],
+        &["project", "show", "acme", "--json"],
+    ];
+
+    // Act
+    let commands = lines.map(command);
+
+    // Assert
+    assert!(matches!(
+        &commands[0],
+        Command::Project { command: ProjectCommand::Create { key, name, owner, repositories }, output, .. }
+            if key == "acme" && name == "Acme" && owner == "alice" && !output.json
+                && repositories == &["acme/app", "acme/docs"]
+    ));
+    assert!(matches!(
+        commands[1],
+        Command::Project {
+            command: ProjectCommand::List,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &commands[2],
+        Command::Project { command: ProjectCommand::Show { key }, .. } if key == "acme"
+    ));
+    assert!(matches!(
+        &commands[3],
+        Command::Project { command: ProjectCommand::Repositories { key, add, remove }, .. }
+            if key == "acme" && add == &["acme/site"] && remove == &["acme/app"]
+    ));
+    assert!(matches!(
+        &commands[4],
+        Command::Project { command: ProjectCommand::Member { command: ProjectMemberCommand::Add { key, login } }, .. }
+            if key == "acme" && login == "bob"
+    ));
+    assert!(matches!(
+        &commands[5],
+        Command::Project { command: ProjectCommand::Member { command: ProjectMemberCommand::List { key } }, .. }
+            if key == "acme"
+    ));
+    assert!(matches!(
+        &commands[6],
+        Command::Project { command: ProjectCommand::Member { command: ProjectMemberCommand::Remove { key, login } }, .. }
+            if key == "acme" && login == "bob"
+    ));
+    assert!(matches!(&commands[7], Command::Project { output, .. } if output.json));
+}
+
+#[test]
+fn idea_and_decision_commands_parse_their_arguments() {
+    // Arrange
+    let lines: [&[&str]; 8] = [
+        &["idea", "list", "acme"],
+        &["idea", "show", "acme", "idea_1"],
+        &["idea", "accept", "acme", "idea_1"],
+        &["idea", "reject", "acme", "idea_1", "--reason", "Later"],
+        &["idea", "reject", "acme", "idea_1"],
+        &["decision", "list", "acme"],
+        &["decision", "set", "acme", "merge", "Merge green"],
+        &["decision", "revoke", "acme", "merge"],
+    ];
+
+    // Act
+    let commands = lines.map(command);
+
+    // Assert
+    assert!(matches!(
+        &commands[0],
+        Command::Idea { command: IdeaCommand::List { project }, .. } if project == "acme"
+    ));
+    assert!(matches!(
+        &commands[1],
+        Command::Idea { command: IdeaCommand::Show { project, id }, .. }
+            if project == "acme" && id == "idea_1"
+    ));
+    assert!(matches!(
+        &commands[2],
+        Command::Idea { command: IdeaCommand::Accept { project, id }, .. }
+            if project == "acme" && id == "idea_1"
+    ));
+    assert!(matches!(
+        &commands[3],
+        Command::Idea { command: IdeaCommand::Reject { reason, .. }, .. } if reason == "Later"
+    ));
+    assert!(matches!(
+        &commands[4],
+        Command::Idea { command: IdeaCommand::Reject { reason, .. }, .. } if reason.is_empty()
+    ));
+    assert!(matches!(
+        &commands[5],
+        Command::Decision { command: DecisionCommand::List { project }, .. } if project == "acme"
+    ));
+    assert!(matches!(
+        &commands[6],
+        Command::Decision { command: DecisionCommand::Set { project, topic, text }, .. }
+            if project == "acme" && topic == "merge" && text == "Merge green"
+    ));
+    assert!(matches!(
+        &commands[7],
+        Command::Decision { command: DecisionCommand::Revoke { project, topic }, .. }
+            if project == "acme" && topic == "merge"
+    ));
+}
+
+#[test]
+fn a_project_command_needs_exactly_one_persistent_store() {
+    // Arrange
+    let both = storage(&[
+        "idea",
+        "list",
+        "acme",
+        "--sqlite",
+        "a.db",
+        "--database-url",
+        "u",
+    ]);
+    let neither = storage(&["decision", "list", "acme"]);
+
+    // Act
+    let several = both.persistent();
+    let unnamed = neither.persistent();
+
+    // Assert
+    assert!(matches!(several, Err(InvalidStore::Several)));
+    assert!(matches!(unnamed, Err(InvalidStore::Unnamed)));
 }

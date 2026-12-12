@@ -22,6 +22,10 @@ use crate::serve::{ApiKey, DatabaseUrl, EmbeddingChoice, PlannerSettings, Settin
 /// calls unless `SYNC_EMBEDDING_BASE_URL` names another.
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 
+/// The seconds without activity after which a claimed task reads as stale,
+/// unless `--stale-after` says otherwise.
+pub(crate) const DEFAULT_STALE_AFTER_SECONDS: u64 = 14_400;
+
 /// The command line. Every flag has an environment variable of the same
 /// name, and a flag overrides its variable.
 #[derive(Parser)]
@@ -64,6 +68,196 @@ pub(crate) enum Command {
         /// What to do with them.
         #[command(subcommand)]
         command: TokenCommand,
+    },
+    /// Manages the projects, their repositories, and their members.
+    Project {
+        /// Where the projects are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// How to print the answer.
+        #[command(flatten)]
+        output: Output,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
+    /// Lists the ideas of a project and decides on their proposals as the
+    /// project's owner.
+    Idea {
+        /// Where the ideas are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// How to print the answer.
+        #[command(flatten)]
+        output: Output,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: IdeaCommand,
+    },
+    /// Manages the standing decisions of a project as its owner.
+    Decision {
+        /// Where the decisions are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// How to print the answer.
+        #[command(flatten)]
+        output: Output,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: DecisionCommand,
+    },
+}
+
+/// How a command that reads or changes a project prints its answer.
+#[derive(Args)]
+pub(crate) struct Output {
+    /// Prints the answer as JSON, one document, instead of tab-separated
+    /// lines.
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+}
+
+/// What `ag-sync project` does. A project is named by its key and acted on
+/// as its owner, a member of the roster, so no command takes the owner
+/// again after `create`.
+#[derive(Subcommand)]
+pub(crate) enum ProjectCommand {
+    /// Creates a project for a member, who becomes its owner, with the
+    /// onboarding milestone and tasks every project starts with.
+    Create {
+        /// The project's key: 1 to 63 characters of `a-z`, `0-9`, `.`, `_`,
+        /// and `-`, starting with a letter or digit, and held by no other
+        /// project.
+        key: String,
+        /// The label people see.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// The login of the member who owns the project.
+        #[arg(long, value_name = "LOGIN")]
+        owner: String,
+        /// A repository the project's work is done in, as `owner/name`; give
+        /// the flag again for each further one.
+        #[arg(long = "repository", value_name = "REPOSITORY")]
+        repositories: Vec<String>,
+    },
+    /// Lists the projects of every member of the roster, ordered by key.
+    List,
+    /// Shows a project: its owner, repositories, and members.
+    Show {
+        /// The project's key.
+        key: String,
+    },
+    /// Changes the repositories the project lists, as its owner.
+    Repositories {
+        /// The project's key.
+        key: String,
+        /// A repository to list, as `owner/name`; give the flag again for
+        /// each further one.
+        #[arg(long = "add", value_name = "REPOSITORY")]
+        add: Vec<String>,
+        /// A repository to stop listing, as `owner/name`; give the flag
+        /// again for each further one.
+        #[arg(long = "remove", value_name = "REPOSITORY")]
+        remove: Vec<String>,
+    },
+    /// Manages who belongs to a project.
+    Member {
+        /// What to do with its members.
+        #[command(subcommand)]
+        command: ProjectMemberCommand,
+    },
+}
+
+/// What `ag-sync project member` does. A member of the roster joins at
+/// once: no invitation waits for it to accept.
+#[derive(Subcommand)]
+pub(crate) enum ProjectMemberCommand {
+    /// Adds a member of the roster to the project.
+    Add {
+        /// The project's key.
+        key: String,
+        /// The login of the member to add.
+        login: String,
+    },
+    /// Lists the members of the project, its owner first.
+    List {
+        /// The project's key.
+        key: String,
+    },
+    /// Removes a member from the project, which lets the roster remove it,
+    /// unless it owns the project.
+    Remove {
+        /// The project's key.
+        key: String,
+        /// The login of the member to remove.
+        login: String,
+    },
+}
+
+/// What `ag-sync idea` does. An idea is named by its project's key and its
+/// own identifier, which starts with `idea_`.
+#[derive(Subcommand)]
+pub(crate) enum IdeaCommand {
+    /// Lists the latest ideas of a project, the latest submitted first.
+    List {
+        /// The project's key.
+        project: String,
+    },
+    /// Shows an idea with the proposal that waits for the owner.
+    Show {
+        /// The project's key.
+        project: String,
+        /// The idea's identifier.
+        id: String,
+    },
+    /// Accepts the proposal of a `proposed` idea, which creates its
+    /// milestone and tasks. The proposal is checked against the project as
+    /// it is now, as the service checks one, and refused with the first rule
+    /// it breaks.
+    Accept {
+        /// The project's key.
+        project: String,
+        /// The idea's identifier.
+        id: String,
+    },
+    /// Turns the proposal of a `proposed` idea down; nothing is created.
+    Reject {
+        /// The project's key.
+        project: String,
+        /// The idea's identifier.
+        id: String,
+        /// Why, one line, recorded with the idea.
+        #[arg(long, value_name = "REASON", default_value = "")]
+        reason: String,
+    },
+}
+
+/// What `ag-sync decision` does. A standing decision answers one topic for
+/// every question of a project that asks about it, so an agent does not wait
+/// for a person to answer again.
+#[derive(Subcommand)]
+pub(crate) enum DecisionCommand {
+    /// Lists the standing decisions of a project, ordered by topic.
+    List {
+        /// The project's key.
+        project: String,
+    },
+    /// Sets the decision of a topic, replacing the one it had.
+    Set {
+        /// The project's key.
+        project: String,
+        /// The topic: `merge`, `takeover`, or `dependency_bump`. A person
+        /// always answers every other topic.
+        topic: String,
+        /// The answer, Markdown.
+        text: String,
+    },
+    /// Revokes the decision of a topic, so a person answers it again.
+    Revoke {
+        /// The project's key.
+        project: String,
+        /// The topic.
+        topic: String,
     },
 }
 
@@ -222,7 +416,7 @@ pub(crate) struct Serve {
         long = "stale-after",
         env = "SYNC_STALE_AFTER",
         value_name = "SECONDS",
-        default_value = "14400",
+        default_value_t = DEFAULT_STALE_AFTER_SECONDS,
         value_parser = clap::value_parser!(u64).range(1..=31_536_000)
     )]
     pub(crate) stale_after_seconds: u64,
