@@ -394,7 +394,7 @@ impl App {
                 cancellation: Some(cancellation.clone()),
                 purpose: Some(DECISION_RUN_PURPOSE.to_string()),
                 session_id: Some(session_id.to_string()),
-                usage_purpose: Some(ag_contracts::UsagePurpose::Other),
+                usage_purpose: Some(ag_contracts::UsagePurpose::GraphChat),
                 ..ag_worker::RunScope::default()
             },
         );

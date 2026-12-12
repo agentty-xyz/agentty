@@ -230,6 +230,9 @@ fn test_purpose_labels_hide_session_turns() {
         UsagePurpose::CommitAssist,
         UsagePurpose::Review,
         UsagePurpose::Rebase,
+        UsagePurpose::PullRequest,
+        UsagePurpose::GraphDriver,
+        UsagePurpose::GraphChat,
         UsagePurpose::Other,
     ]
     .map(purpose_label);
@@ -243,8 +246,42 @@ fn test_purpose_labels_hide_session_turns() {
             Some("commit"),
             Some("review"),
             Some("rebase"),
+            Some("pull request"),
+            Some("graph"),
+            Some("graph chat"),
             Some("other"),
         ]
+    );
+}
+
+#[test]
+fn test_other_row_adds_a_quiet_note_about_earlier_versions() {
+    // Arrange
+    let named = session_usage(vec![
+        priced_record("claude-opus-5-5", UsagePurpose::PullRequest),
+        priced_record("claude-opus-5-5", UsagePurpose::GraphChat),
+    ]);
+    let other = session_usage(vec![
+        priced_record("claude-opus-5-5", UsagePurpose::GraphDriver),
+        priced_record("claude-opus-5-5", UsagePurpose::Other),
+    ]);
+
+    // Act
+    let named_content = usage_panel_content(&named);
+    let other_content = usage_panel_content(&other);
+
+    // Assert
+    assert_eq!(note_marks(&named_content.notes), ["$"]);
+    assert_eq!(note_marks(&other_content.notes), ["$", "other"]);
+    assert_eq!(
+        other_content.notes[1],
+        UsageNote {
+            is_quiet: true,
+            mark: "other",
+            text: "rows from earlier versions may also hold commit, title, pull-request, and \
+                   graph work."
+                .to_string(),
+        }
     );
 }
 
@@ -283,7 +320,7 @@ fn test_priced_session_shows_exact_figures_and_only_the_estimate_note() {
     assert_eq!(
         content.notes,
         [UsageNote {
-            is_estimate: true,
+            is_quiet: true,
             mark: "$",
             text: "Costs are estimated from built-in list prices; the provider bill is \
                    authoritative."
@@ -342,7 +379,7 @@ fn test_unreported_and_unpriced_model_marks_lower_bounds_and_unknowns() {
         content
             .notes
             .iter()
-            .map(|note| note.is_estimate)
+            .map(|note| note.is_quiet)
             .collect::<Vec<_>>(),
         [false, false, false, true]
     );
@@ -643,7 +680,7 @@ fn test_plan_login_costs_read_as_api_equivalents_named_in_the_title() {
         content.notes,
         [
             UsageNote {
-                is_estimate: false,
+                is_quiet: false,
                 mark: "≈",
                 text: "API-equivalent: ChatGPT plan login; priced at OpenAI API list prices; 92% \
                        cached input priced as uncached, with no cache price; a subscription bills \
@@ -651,7 +688,7 @@ fn test_plan_login_costs_read_as_api_equivalents_named_in_the_title() {
                     .to_string(),
             },
             UsageNote {
-                is_estimate: true,
+                is_quiet: true,
                 mark: "$",
                 text: "Costs are estimated at API list prices for plan-billed usage; the provider \
                        bill is authoritative."

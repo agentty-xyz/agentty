@@ -9,8 +9,11 @@ use ag_session::test_support as model_fixture;
 use ag_worker::MockRunClient;
 
 use super::super::SessionTaskService;
-use super::support::one_shot_submission;
+use super::support::{insert_review_session, one_shot_submission};
 use crate::app::review_request::normalize_attribution;
+use crate::app::test_support::{persisting_run_worker, session_run_client};
+use crate::db::AppRepositories;
+use crate::test_support::session_usage_by_purpose;
 
 #[test]
 /// Verifies metadata reconciliation renders every payload inside the
@@ -97,6 +100,55 @@ fn test_review_request_metadata_prompt_marks_initial_creation() {
     ] {
         assert!(prompt.contains(source), "missing {source}");
     }
+}
+
+#[tokio::test]
+/// Verifies review-request text records its usage as pull-request work
+/// although the session's client carries the catch-all purpose.
+async fn review_request_metadata_records_usage_as_pull_request_text() {
+    // Arrange
+    let (database, pool) = AppRepositories::in_memory_with_pool()
+        .await
+        .expect("db should open");
+    insert_review_session(&database, model_fixture::CODEX_MODEL.as_str()).await;
+    let run_worker = persisting_run_worker(database.runs(), |_| {
+        Ok(one_shot_submission(
+            &serde_json::json!({
+                "title": "Build release dashboard",
+                "description": "## Why?\nRelease visibility.",
+                "is_title_change_significant": false,
+            })
+            .to_string(),
+            7,
+            3,
+        ))
+    });
+    let run_client = session_run_client(run_worker.clone(), "session-id");
+
+    // Act
+    let metadata = SessionTaskService::review_request_metadata(
+        None,
+        Path::new("/tmp/project"),
+        "Adds the release dashboard.",
+        "Build release dashboard",
+        run_client.as_ref(),
+        model_fixture::codex_selection(),
+    )
+    .await
+    .expect("creation metadata");
+    run_worker.shutdown().await;
+
+    // Assert
+    assert_eq!(metadata.title, "Build release dashboard");
+    assert_eq!(
+        session_usage_by_purpose(&pool, "session-id").await,
+        vec![(
+            "fixture-model".to_string(),
+            "pull_request".to_string(),
+            7,
+            3
+        )]
+    );
 }
 
 #[tokio::test]

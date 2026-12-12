@@ -2174,6 +2174,8 @@ impl SessionWorkerService {
                 ag_worker::RunScope {
                     parent_id: Some(operation_id.clone()),
                     session_id: Some(context.session_id.to_string()),
+                    // Turns record their own usage as `Turn`; this is only
+                    // the catch-all for utility runs that name no purpose.
                     usage_purpose: Some(ag_contracts::UsagePurpose::Other),
                     ..ag_worker::RunScope::default()
                 },

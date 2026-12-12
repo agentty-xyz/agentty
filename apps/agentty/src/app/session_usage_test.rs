@@ -299,6 +299,42 @@ fn test_session_usage_from_rows_reads_stored_labels_and_falls_back_on_unknown_on
     assert_eq!(record("other-model").purpose, UsagePurpose::Other);
 }
 
+#[test]
+fn test_session_usage_from_rows_reads_every_stored_purpose_label() {
+    // Arrange: labels earlier builds stored keep their purposes beside the
+    // pull-request and graph labels.
+    let labels = [
+        ("turn", UsagePurpose::Turn),
+        ("title", UsagePurpose::Title),
+        ("commit_assist", UsagePurpose::CommitAssist),
+        ("review", UsagePurpose::Review),
+        ("rebase", UsagePurpose::Rebase),
+        ("pull_request", UsagePurpose::PullRequest),
+        ("graph_driver", UsagePurpose::GraphDriver),
+        ("graph_chat", UsagePurpose::GraphChat),
+        ("other", UsagePurpose::Other),
+    ];
+    let rows = labels
+        .iter()
+        .map(|(label, _)| SessionUsageRow {
+            model: "model".to_string(),
+            purpose: (*label).to_string(),
+            ..SessionUsageRow::default()
+        })
+        .collect();
+
+    // Act
+    let usage = session_usage_from_rows(rows, &SessionUsageContextRow::default());
+
+    // Assert
+    let purposes = usage
+        .records
+        .iter()
+        .map(|record| record.purpose)
+        .collect::<Vec<_>>();
+    assert_eq!(purposes, labels.map(|(_, purpose)| purpose));
+}
+
 #[tokio::test]
 async fn test_load_session_usage_shows_nothing_when_reads_fail() {
     // Arrange

@@ -29,7 +29,12 @@ impl UsageCheckpoint {
 
 /// Work an invocation's usage is recorded under, so utility work stays
 /// distinguishable from session turns.
+///
+/// New purposes may be added; a reader that meets a persisted label it does
+/// not know, such as one written by a newer version, should treat it as
+/// [`Self::Other`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum UsagePurpose {
     /// A session turn, including its compaction and summary requests.
     Turn,
@@ -41,6 +46,14 @@ pub enum UsagePurpose {
     Review,
     /// Conflict resolution while rebasing a session branch.
     Rebase,
+    /// Generation of a pull or merge request's title and body.
+    PullRequest,
+    /// Utility work an execution graph's driver runs while dispatching its
+    /// nodes.
+    GraphDriver,
+    /// Graph proposals drafted in a session's chat, and replies there about
+    /// a proposal or a graph's output.
+    GraphChat,
     /// Any other utility prompt.
     Other,
 }
@@ -54,6 +67,9 @@ impl UsagePurpose {
             Self::CommitAssist => "commit_assist",
             Self::Review => "review",
             Self::Rebase => "rebase",
+            Self::PullRequest => "pull_request",
+            Self::GraphDriver => "graph_driver",
+            Self::GraphChat => "graph_chat",
             Self::Other => "other",
         }
     }
@@ -70,6 +86,9 @@ impl FromStr for UsagePurpose {
             "commit_assist" => Ok(Self::CommitAssist),
             "review" => Ok(Self::Review),
             "rebase" => Ok(Self::Rebase),
+            "pull_request" => Ok(Self::PullRequest),
+            "graph_driver" => Ok(Self::GraphDriver),
+            "graph_chat" => Ok(Self::GraphChat),
             "other" => Ok(Self::Other),
             _ => Err(format!("Unknown usage purpose: {value}")),
         }
