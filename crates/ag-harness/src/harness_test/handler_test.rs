@@ -1035,6 +1035,25 @@ fn triple(definition: &ToolDefinition) -> Value {
 }
 
 #[tokio::test]
+async fn the_delegate_definition_sent_to_the_model_is_unchanged() {
+    // Arrange
+    let golden: Value = serde_json::from_str(BUILTIN_DEFINITIONS).expect("golden JSON");
+    let (model, requests) = scripted(vec![output()]);
+    let harness = harness(model, ToolSet::empty()).repository(Repository::fixture("repo"));
+    let options = TurnOptions::from_output(object_schema())
+        .with_tools(selected_builtins(&[Builtin::Read]))
+        .with_delegation(crate::Delegation::new());
+
+    // Act
+    harness.turn("inspect", options).await.expect("turn");
+
+    // Assert
+    let requests = requests.lock().expect("requests lock");
+    let sent: Vec<Value> = requests[0].tools().iter().map(triple).collect();
+    assert_eq!(sent, [golden["read"].clone(), golden["delegate"].clone()]);
+}
+
+#[tokio::test]
 async fn built_in_definitions_sent_to_the_model_are_unchanged() {
     // Arrange
     let golden: Value = serde_json::from_str(BUILTIN_DEFINITIONS).expect("golden JSON");

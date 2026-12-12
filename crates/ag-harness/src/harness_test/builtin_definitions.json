@@ -211,5 +211,23 @@
       ],
       "additionalProperties": false
     }
+  ],
+  "delegate": [
+    "delegate",
+    "Ask a helper to search and read the repository in its own context and return only a short answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of this conversation. Use it for a question that would take several reads to answer; read a file you already know directly.",
+    {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What to find out, self-contained: name the paths, identifiers, or text you already know."
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    }
   ]
 }

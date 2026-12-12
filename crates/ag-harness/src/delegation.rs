@@ -42,41 +42,37 @@ const DEFAULT_MAX_ANSWER_BYTES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(
 /// it: the child's task and the form of its answer. The question is the
 /// child's only other input.
 const CHILD_PROMPT: &str =
-    "You answer one question about a repository for another agent, which sees only your final \
-     reply. Use the `read` tool to list, search, and read files until you can answer; you cannot \
-     change anything or ask questions back. Reply in plain text and keep it short: the conclusion \
-     first, then the repository-relative paths and line numbers that support it, quoting only the \
-     lines that matter. If you cannot find the answer, say so and name what you checked.";
+    without_final_newline(include_str!("template/delegate_child_prompt.txt"));
 
 /// Hint of the result that answers a `delegate` call without a usable
 /// `question`.
 const INVALID_ARGUMENTS_HINT: &str =
-    "This call did not run. Call `delegate` again with `question` as a non-empty string.";
+    without_final_newline(include_str!("template/delegate_invalid_arguments_hint.txt"));
 
 /// Hint of the result that answers a `delegate` call whose child gave no
 /// answer.
-const UNANSWERED_HINT: &str = "The helper gave no answer. Find the answer yourself with your \
-                               other tools, or ask a narrower question.";
+const UNANSWERED_HINT: &str =
+    without_final_newline(include_str!("template/delegate_unanswered_hint.txt"));
 
 /// Hint of the result that answers a `delegate` call the turn's
 /// model-request limit refused or stopped.
-const MODEL_REQUESTS_HINT: &str = "The run has at most one model request left, too few to \
-                                   delegate or search. Reply now with your final answer from what \
-                                   you already know.";
+const MODEL_REQUESTS_HINT: &str =
+    without_final_newline(include_str!("template/delegate_model_requests_hint.txt"));
 
 /// Hint of the result that answers a `delegate` call the turn's tool-call
 /// limit refused or stopped.
-const TOOL_CALLS_HINT: &str = "The run has at most one tool call left, too few to delegate. Use \
-                               it yourself, or reply with your final answer.";
+const TOOL_CALLS_HINT: &str =
+    without_final_newline(include_str!("template/delegate_tool_calls_hint.txt"));
 
 /// Hint of the result that answers a `delegate` call another limit of the
 /// turn, such as its tokens or its budget ledger, refused or stopped.
-const TURN_LIMIT_HINT: &str = "The run reached its own limit, so more tool calls would end it. \
-                               Reply now with your final answer from what you already know.";
+const TURN_LIMIT_HINT: &str =
+    without_final_newline(include_str!("template/delegate_turn_limit_hint.txt"));
 
 /// Reason of the result that answers a `delegate` call whose child was cut
 /// short at its output limit before it wrote any answer.
-const CUT_SHORT: &str = "the helper's response hit the output limit before it gave an answer";
+const CUT_SHORT: &str =
+    without_final_newline(include_str!("template/delegate_cut_short_reason.txt"));
 
 /// Note that ends a child's answer still cut short at its output limit.
 const INCOMPLETE_ANSWER_NOTE: &str =
