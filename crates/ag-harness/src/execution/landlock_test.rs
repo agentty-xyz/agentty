@@ -165,10 +165,18 @@ mod linux {
         // Arrange
         let directory = tempfile::tempdir().expect("workspace");
         let workspace = directory.path().canonicalize().expect("canonical");
-        // Any file serves as a socket's rule anchor; a regular file keeps
-        // the test free of sockets, which Agentty's own sandbox refuses.
+        // `mknod` makes a socket file without opening a socket, which
+        // Agentty's own sandbox refuses.
         let socket = workspace.join("agent");
-        std::fs::write(&socket, "").expect("socket stand-in");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &socket,
+            rustix::fs::FileType::Socket,
+            Mode::from_raw_mode(0o600),
+            0,
+        )
+        .expect("socket file");
+        std::fs::write(workspace.join("file"), "").expect("regular file");
         let mut configuration = launch(&workspace);
 
         // Act / Assert
@@ -185,6 +193,18 @@ mod linux {
             confine(&configuration).is_err(),
             "socket path through a file"
         );
+        // A directory would extend the right to every socket beneath it.
+        for path in [workspace.clone(), workspace.join("file")] {
+            configuration.unix_sockets = vec![path];
+            assert!(confine(&configuration).is_err(), "not a socket");
+        }
+        configuration.unix_sockets = vec![socket.clone()];
+        configuration.network = true;
+        assert!(
+            confine(&configuration).is_err(),
+            "socket grants exclude the network grant"
+        );
+        configuration.network = false;
         if super::super::confines_unix_sockets(abi()) {
             let handled = ruleset(
                 super::super::ACCESS_RESOLVE_UNIX,
@@ -198,7 +218,7 @@ mod linux {
             )
             .expect("socket anchor");
             add_rule(&handled, &anchor, super::super::ACCESS_RESOLVE_UNIX)
-                .expect("a non-directory takes the path right");
+                .expect("a socket file takes the path right");
         } else {
             configuration.unix_sockets = vec![socket];
             assert!(

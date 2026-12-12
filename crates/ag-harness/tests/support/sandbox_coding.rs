@@ -820,8 +820,9 @@ async fn native_linux_allows_connected_socket_pairs_but_no_unix_socket() {
 }
 
 /// Connects to a socket path, a second socket path, and an abstract socket
-/// name given as arguments, and tries to open a Unix-domain datagram
-/// socket, printing what each attempt reached.
+/// name given as arguments, tries to open a Unix-domain datagram socket,
+/// and listens on and connects to a socket of its own in the writable
+/// `output` directory, printing what each attempt reached.
 #[cfg(target_os = "linux")]
 const SOCKET_PROBE: &str = r"import socket, sys
 
@@ -843,15 +844,51 @@ def datagram():
         return 'closed'
     return 'open'
 
-print(attempt(sys.argv[1]), attempt(sys.argv[2]), attempt('\0' + sys.argv[3]), datagram())
+def own():
+    try:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind('output/own.sock')
+        server.listen(1)
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.connect('output/own.sock')
+        peer, _ = server.accept()
+        peer.sendall(b'own')
+        return client.recv(16).decode()
+    except OSError:
+        return 'refused'
+
+print(attempt(sys.argv[1]), attempt(sys.argv[2]), attempt('\0' + sys.argv[3]), datagram(), own())
 ";
 
+/// Landlock ABI version of the host kernel, or a negative value without
+/// Landlock, probed outside the sandbox through `landlock_create_ruleset`,
+/// whose number (444) every architecture shares.
+#[cfg(target_os = "linux")]
+fn landlock_abi() -> i64 {
+    let output = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import ctypes; print(ctypes.CDLL(None).syscall(ctypes.c_long(444), \
+             ctypes.c_void_p(None), ctypes.c_size_t(0), ctypes.c_uint32(1)))",
+        ])
+        .output()
+        .expect("Landlock probe");
+    String::from_utf8(output.stdout)
+        .expect("probe output")
+        .trim()
+        .parse()
+        .expect("Landlock ABI")
+}
+
 /// Linux allows sockets by path where Landlock confines connections to them
-/// (ABI 9, Linux 7.1): with and without the network grant, a listed socket
-/// answers, while an unlisted one beside it, an abstract socket the host
-/// listens on, and datagram sockets stay unreachable. Older kernels keep
-/// every Unix-domain socket closed, so the grant warns, or, as here,
-/// refuses the turn when the harness refuses to run without it.
+/// (ABI 9, Linux 7.1), and only without the network grant: a listed socket
+/// answers, and commands reach a socket they listen on themselves, while an
+/// unlisted socket beside it, an abstract socket the host listens on, and
+/// datagram sockets stay unreachable, and a granted socket removed before
+/// the command starts does not stop it. Older kernels, and every kernel
+/// beside the network grant, keep every Unix-domain socket closed, so the
+/// grant warns, or, as here, refuses the turn when the harness refuses to
+/// run without it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_linux_unix_socket_grants_reach_only_listed_sockets_or_are_refused() {
@@ -864,6 +901,7 @@ async fn native_linux_unix_socket_grants_reach_only_listed_sockets_or_are_refuse
     for name in ["listed", "unlisted"] {
         greeting_socket(&sockets.join(name));
     }
+    let gone = std::os::unix::net::UnixListener::bind(sockets.join("gone")).expect("socket");
     let abstract_name = format!("ag-harness-{}", std::process::id());
     greet(
         std::os::unix::net::UnixListener::bind_addr(
@@ -882,28 +920,39 @@ async fn native_linux_unix_socket_grants_reach_only_listed_sockets_or_are_refuse
         configuration
             .with_unix_socket(sockets.join("listed"))
             .expect("socket grant")
+            .with_unix_socket(sockets.join("gone"))
+            .expect("socket grant")
     };
+    let offline = configuration(&workspace, grant);
+    let networked = configuration(&workspace, |configuration| {
+        grant(configuration).with_network()
+    });
+    drop(gone);
+    std::fs::remove_file(sockets.join("gone")).expect("remove granted socket");
+    let confined = landlock_abi() >= 9;
 
-    for options in [
-        configuration(&workspace, grant),
-        configuration(&workspace, |configuration| {
-            grant(configuration).with_network()
-        }),
-    ] {
-        // Act
-        let result = harness.turn(&command, options).await;
+    // Act
+    let offline = harness.turn(&command, offline).await;
+    let networked = harness.turn(&command, networked).await;
 
-        // Assert
-        let output = match result {
+    // Assert
+    let refused = |result: &Result<_, ag_harness::TurnError>| {
+        matches!(
+            result,
             Err(ag_harness::TurnError::SandboxUnavailable(
-                ag_harness::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported,
-            )) => continue,
-            result => result.expect("turn").into_output(),
-        };
+                ag_harness::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported
+            ))
+        )
+    };
+    assert!(refused(&networked), "{networked:?}");
+    if confined {
+        let output = offline.expect("turn").into_output();
         assert_eq!(output["exit_code"], 0, "{output}");
         assert_eq!(
-            output["stdout"], "hello refused refused closed\n",
+            output["stdout"], "hello refused refused closed own\n",
             "{output}"
         );
+    } else {
+        assert!(refused(&offline), "{offline:?}");
     }
 }

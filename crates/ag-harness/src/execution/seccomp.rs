@@ -22,8 +22,9 @@ const SOCKET_TYPE_MASK: u32 = 0xf;
 /// refuses networking, keyrings, namespaces, mounts, tracing, and similar
 /// host kernel services, and, without the host-information grant, `uname`.
 /// The network grant opens IPv4 and IPv6 sockets, and Unix-socket grants
-/// (`unix_sockets`) open Unix-domain stream and sequenced-packet sockets;
-/// every other socket family and type stays refused. Unix-domain sockets
+/// (`unix_sockets`) open Unix-domain stream and sequenced-packet sockets
+/// when the network grant is absent; every other socket family and type
+/// stays refused. Unix-domain sockets
 /// stay closed without such grants, because Landlock confines which socket
 /// paths and abstract names they reach only once the launcher handles them.
 /// It allows connected Unix-domain stream and sequenced-packet socket
@@ -59,6 +60,10 @@ pub(super) fn filter(
         ),
         _ => return Err(io::Error::other("unsupported seccomp architecture")),
     };
+    // Unix-domain sockets never open beside the network grant: in the shared
+    // network namespace commands could listen on abstract names that host
+    // programs connect to.
+    let unix_sockets = unix_sockets && !network;
     let mut program = Vec::new();
     // BPF LD ABS arch; JEQ native; RET KILL_PROCESS; LD ABS syscall.
     instruction(&mut program, 0x20, 0, 0, 4);

@@ -2545,7 +2545,7 @@
         {
           "type": "string",
           "const": "unix_sockets_unsupported",
-          "description": "The configuration grants Unix-domain sockets, which the sandbox can\nallow by path only on macOS and on Linux 7.1 or later, whose Landlock\n(ABI 9) confines connections to the granted paths. Unlike the other\nreasons, commands still run inside the sandbox, with every\nUnix-domain socket denied."
+          "description": "The configuration grants Unix-domain sockets, which the sandbox can\nallow by path only on macOS and on Linux 7.1 or later, whose Landlock\n(ABI 9) confines connections to the granted paths; Linux also allows\nthem only without the network grant. Unlike the other reasons,\ncommands still run inside the sandbox, with every Unix-domain socket\ndenied."
         }
       ],
       "description": "What the native sandbox is missing on this host."

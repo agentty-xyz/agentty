@@ -140,45 +140,40 @@ fn unix_socket_grants_open_only_unix_stream_and_sequenced_packet_sockets() {
         ("x86_64", 0xc000_003e, 41, 53, 250),
         ("aarch64", 0xc000_00b7, 198, 199, 219),
     ] {
-        for network in [false, true] {
-            let program = filter(true, network, true, architecture).expect("filter");
-            let open = |family, kind| evaluate_arguments(&program, socket, arch, [family, kind]);
-            let ip = if network { 0x7fff_0000 } else { 0x0005_0001 };
+        let program = filter(true, false, true, architecture).expect("filter");
+        let open = |family, kind| evaluate_arguments(&program, socket, arch, [family, kind]);
 
-            // Act / Assert
-            // Stream, sequenced-packet, and stream with `SOCK_NONBLOCK` and
-            // `SOCK_CLOEXEC`.
-            for kind in [1, 5, 0x0008_0801] {
-                assert_eq!(open(1, kind), 0x7fff_0000);
-            }
-            // Datagram and raw sockets could address any socket.
-            for kind in [2, 3, 0x0008_0802] {
-                assert_eq!(open(1, kind), 0x0005_0001);
-            }
-            for family in [2, 10] {
-                assert_eq!(open(family, 1), ip);
-            }
-            for family in [0, 16] {
-                assert_eq!(open(family, 1), 0x0005_0001);
-            }
-            assert_eq!(
-                evaluate_arguments(&program, socketpair, arch, [1, 1]),
-                0x7fff_0000
-            );
-            assert_eq!(
-                evaluate_arguments(&program, socketpair, arch, [1, 2]),
-                0x0005_0001
-            );
-            assert_eq!(evaluate(&program, keyctl, arch, 0), 0x0005_0001);
-            assert_eq!(evaluate(&program, 435, arch, 0), 0x0005_0026);
+        // Act / Assert
+        // Stream, sequenced-packet, and stream with `SOCK_NONBLOCK` and
+        // `SOCK_CLOEXEC`.
+        for kind in [1, 5, 0x0008_0801] {
+            assert_eq!(open(1, kind), 0x7fff_0000);
         }
-        // Without Unix-socket grants, Unix-domain sockets stay closed.
-        for network in [false, true] {
-            let program = filter(true, network, false, architecture).expect("filter");
-            assert_eq!(
-                evaluate_arguments(&program, socket, arch, [1, 1]),
-                0x0005_0001
-            );
+        // Datagram and raw sockets could address any socket.
+        for kind in [2, 3, 0x0008_0802] {
+            assert_eq!(open(1, kind), 0x0005_0001);
+        }
+        for family in [0, 2, 10, 16] {
+            assert_eq!(open(family, 1), 0x0005_0001);
+        }
+        assert_eq!(
+            evaluate_arguments(&program, socketpair, arch, [1, 1]),
+            0x7fff_0000
+        );
+        assert_eq!(
+            evaluate_arguments(&program, socketpair, arch, [1, 2]),
+            0x0005_0001
+        );
+        assert_eq!(evaluate(&program, keyctl, arch, 0), 0x0005_0001);
+        assert_eq!(evaluate(&program, 435, arch, 0), 0x0005_0026);
+        // Without Unix-socket grants, or beside the network grant, whose
+        // shared namespace exposes the host's abstract names, Unix-domain
+        // sockets stay closed while the network grant keeps IP sockets.
+        for (network, unix_sockets) in [(false, false), (true, false), (true, true)] {
+            let program = filter(true, network, unix_sockets, architecture).expect("filter");
+            let open = |family, kind| evaluate_arguments(&program, socket, arch, [family, kind]);
+            assert_eq!(open(1, 1), 0x0005_0001);
+            assert_eq!(open(2, 1), if network { 0x7fff_0000 } else { 0x0005_0001 });
         }
     }
 }

@@ -1493,6 +1493,20 @@ fn launches_carry_socket_grants_only_where_the_host_confines_them() {
     assert_eq!(launch_sockets(sockets, false), Vec::<PathBuf>::new());
 }
 
+#[test]
+fn linux_honors_socket_grants_only_without_the_network_grant() {
+    // Arrange
+    let seatbelt = Path::new("/usr/bin/sandbox-exec");
+    let mut linux = host("linux", true, seatbelt);
+    linux.unix_sockets = true;
+
+    // Act / Assert
+    assert!(linux.allows_unix_sockets(false));
+    assert!(!linux.allows_unix_sockets(true));
+    assert!(host("macos", false, seatbelt).allows_unix_sockets(true));
+    assert!(!host("linux", true, seatbelt).allows_unix_sockets(false));
+}
+
 fn host(platform: &'static str, landlock: bool, seatbelt: &Path) -> Host {
     Host {
         landlock,

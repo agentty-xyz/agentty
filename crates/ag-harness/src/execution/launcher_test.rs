@@ -363,7 +363,7 @@ fn seatbelt_patterns_match_paths_literally_in_any_letter_case() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn granted_sockets_mount_in_place_and_tolerate_a_missing_socket() {
+fn granted_sockets_mount_read_only_in_place_with_a_bind_that_skips_missing_sources() {
     // Arrange
     let socket = std::path::Path::new("/run/user/1000/agent.sock");
 

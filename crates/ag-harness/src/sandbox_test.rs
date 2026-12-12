@@ -315,6 +315,16 @@ async fn socket_grants_without_path_confinement_warn_inside_the_sandbox_or_refus
         .resolve(&native, &fixture.workspace)
         .await
         .expect("socket grants confined");
+    // Linux opens no Unix-domain socket beside the network grant.
+    let networked = native.clone().with_network();
+    let (_, networked_warning) = confining
+        .resolve(&networked, &fixture.workspace)
+        .await
+        .expect("sandboxed with a warning");
+    let (_, macos_networked_warning) = macos
+        .resolve(&networked, &fixture.workspace)
+        .await
+        .expect("socket grants allowed beside the network");
     let (warned, warning) = fixture
         .linux_gate()
         .resolve(&native, &fixture.workspace)
@@ -344,6 +354,13 @@ async fn socket_grants_without_path_confinement_warn_inside_the_sandbox_or_refus
     ));
     assert_eq!(macos_warning, None);
     assert_eq!(confining_warning, None);
+    assert_eq!(
+        networked_warning,
+        Some(SandboxWarning::new(
+            SandboxUnavailableReason::UnixSocketsUnsupported
+        ))
+    );
+    assert_eq!(macos_networked_warning, None);
 }
 
 #[cfg(feature = "native-sandbox")]

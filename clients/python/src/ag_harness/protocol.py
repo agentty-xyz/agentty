@@ -1924,9 +1924,10 @@ type SandboxUnavailableReason = (
     | Literal["seatbelt_unavailable"]
     # The configuration grants Unix-domain sockets, which the sandbox can
     # allow by path only on macOS and on Linux 7.1 or later, whose Landlock
-    # (ABI 9) confines connections to the granted paths. Unlike the other
-    # reasons, commands still run inside the sandbox, with every
-    # Unix-domain socket denied.
+    # (ABI 9) confines connections to the granted paths; Linux also allows
+    # them only without the network grant. Unlike the other reasons,
+    # commands still run inside the sandbox, with every Unix-domain socket
+    # denied.
     | Literal["unix_sockets_unsupported"]
 )
 

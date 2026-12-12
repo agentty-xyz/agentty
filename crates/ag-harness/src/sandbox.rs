@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "native-sandbox")]
 use crate::Repository;
 #[cfg(feature = "native-sandbox")]
-use crate::bash::{BashArguments, BashConfig, CommandOutcome};
+use crate::bash::{BashArguments, BashConfig, Capability, CommandOutcome};
 #[cfg(feature = "native-sandbox")]
 use crate::command_settlement::Commands;
 #[cfg(feature = "native-sandbox")]
@@ -123,9 +123,10 @@ pub enum SandboxUnavailableReason {
     SeatbeltUnavailable,
     /// The configuration grants Unix-domain sockets, which the sandbox can
     /// allow by path only on macOS and on Linux 7.1 or later, whose Landlock
-    /// (ABI 9) confines connections to the granted paths. Unlike the other
-    /// reasons, commands still run inside the sandbox, with every
-    /// Unix-domain socket denied.
+    /// (ABI 9) confines connections to the granted paths; Linux also allows
+    /// them only without the network grant. Unlike the other reasons,
+    /// commands still run inside the sandbox, with every Unix-domain socket
+    /// denied.
     UnixSocketsUnsupported,
 }
 
@@ -151,8 +152,8 @@ impl SandboxUnavailableReason {
                 "Seatbelt cannot start a sandbox here, for example inside another sandbox."
             }
             Self::UnixSocketsUnsupported => {
-                "The sandbox on this host cannot allow Unix-domain sockets, so granted sockets \
-                 such as an SSH agent's stay blocked."
+                "The sandbox on this host cannot allow Unix-domain sockets, or not together with \
+                 network access, so granted sockets such as an SSH agent's stay blocked."
             }
         }
     }
@@ -174,8 +175,8 @@ impl SandboxUnavailableReason {
     ///   and Git-write grants, which need Landlock.
     /// - [`Self::SeatbeltUnavailable`]: a host already isolated another way can
     ///   choose `Sandbox::Unsandboxed`.
-    /// - [`Self::UnixSocketsUnsupported`]: grant sockets only on macOS and on
-    ///   Linux 7.1 or later.
+    /// - [`Self::UnixSocketsUnsupported`]: grant sockets only on macOS, and on
+    ///   Linux 7.1 or later without the network grant.
     pub fn remedy(self) -> &'static str {
         match self {
             Self::UnsupportedPlatform => "Run the application on Linux or macOS.",
@@ -205,7 +206,7 @@ impl SandboxUnavailableReason {
             }
             Self::UnixSocketsUnsupported => {
                 "Run commands that need a socket, such as SSH with agent keys, outside the \
-                 application, or use it on macOS or Linux 7.1 or later."
+                 application, or use it on macOS, or on Linux 7.1 or later without network access."
             }
         }
     }
@@ -394,7 +395,7 @@ impl SandboxGate {
     /// Returns `configuration`, which runs inside the native sandbox, with a
     /// warning when this host cannot honor one of its grants: Unix-domain
     /// sockets stay denied outside macOS and Linux kernels whose Landlock
-    /// confines them to their paths.
+    /// confines them to their paths, and on Linux beside the network grant.
     ///
     /// # Errors
     /// Returns [`TurnError::SandboxUnavailable`] for such a grant when the
@@ -404,7 +405,8 @@ impl SandboxGate {
         configuration: BashConfig,
         if_unavailable: IfUnavailable,
     ) -> Result<(BashConfig, Option<SandboxWarning>), TurnError> {
-        let unsupported = (!self.host.unix_sockets
+        let network = configuration.snapshot.grants(Capability::Network);
+        let unsupported = (!self.host.allows_unix_sockets(network)
             && !configuration.snapshot.unix_sockets.is_empty())
         .then_some(SandboxUnavailableReason::UnixSocketsUnsupported);
 

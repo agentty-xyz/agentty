@@ -18,9 +18,11 @@
 //! connecting needs only write permission on the socket, which a read-only
 //! mount keeps. Sockets created inside the sandbox stay reachable. The
 //! `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` scope (ABI 6) also keeps abstract
-//! sockets created outside the sandbox unreachable, which matters under the
-//! network grant, where the sandbox shares the host's network namespace and
-//! so its abstract names. Older kernels leave Unix-domain sockets closed.
+//! sockets created outside the sandbox unreachable, beside the private
+//! network namespace that already hides the host's. Socket grants exclude
+//! the network grant: in the host's network namespace commands could listen
+//! on abstract names host programs connect to, which no scope prevents.
+//! Older kernels leave Unix-domain sockets closed.
 //! The kernel API has no libc wrapper, so this module owns the workspace's
 //! only unsafe blocks: three raw syscalls on plain values and descriptors
 //! held in `OwnedFd`.
@@ -119,6 +121,14 @@ pub(super) fn confine(configuration: &Launch) -> io::Result<()> {
     if !writes && !sockets {
         return Ok(());
     }
+    // Preparation keeps socket grants apart from the network grant, whose
+    // shared network namespace would expose the host's abstract names to
+    // listeners.
+    if sockets && configuration.network {
+        return Err(io::Error::other(
+            "Unix-socket grants exclude the network grant",
+        ));
+    }
     let mut rules = Vec::new();
     for socket in &configuration.unix_sockets {
         match rustix::fs::open(
@@ -126,7 +136,15 @@ pub(super) fn confine(configuration: &Launch) -> io::Result<()> {
             OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         ) {
-            Ok(anchor) => rules.push((anchor, ACCESS_RESOLVE_UNIX)),
+            Ok(anchor) => {
+                // A rule on a directory would reach every socket beneath it.
+                let stat = rustix::fs::fstat(&anchor)?;
+                if rustix::fs::FileType::from_raw_mode(stat.st_mode) != rustix::fs::FileType::Socket
+                {
+                    return Err(io::Error::other("socket grant is not a socket"));
+                }
+                rules.push((anchor, ACCESS_RESOLVE_UNIX));
+            }
             // A socket missing at launch stays unreachable.
             Err(rustix::io::Errno::NOENT) => {}
             Err(error) => return Err(error.into()),
