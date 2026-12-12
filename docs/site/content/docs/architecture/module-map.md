@@ -35,8 +35,8 @@ the module docstrings directly.
 | `ag-session`     | Session models, policies, catalog, lifecycle API                  |
 | `ag-sqlite`      | Shared SQLite open, locked migration, and transaction helpers     |
 | `ag-store`       | Persistence contracts, SQLite adapters, migrations                |
-| `ag-sync`        | Sync domain, service, three stores, and MCP server                |
-| `ag-sync-server` | Self-hosted Sync binary: configuration and composition            |
+| `ag-sync`        | Sync domain, service, three stores, MCP server, and member roster |
+| `ag-sync-server` | Self-hosted Sync binary: serving, and member and token commands   |
 | `ag-sync-types`  | Sync values, limits, and pure rules for stores and front ends     |
 | `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |

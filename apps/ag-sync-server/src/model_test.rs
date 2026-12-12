@@ -373,7 +373,7 @@ fn fetch_command(source: &str, directory: &Path) -> Fetch {
         Command::Model {
             command: ModelCommand::Fetch(fetch),
         } => Some(fetch),
-        Command::Serve(_) => None,
+        _ => None,
     }
     .expect("`ag-sync model fetch` is the fetch command")
 }

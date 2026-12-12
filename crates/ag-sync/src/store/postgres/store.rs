@@ -39,6 +39,7 @@ use crate::domain::notice::{DueNotice, Notice, NoticeEnding, NoticeKey, ProjectH
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::Embedded;
+use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{
@@ -51,7 +52,7 @@ use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
-use crate::store::postgres::{invitation, record};
+use crate::store::postgres::{invitation, record, roster};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, Counts, Filing, Listed, MilestoneEntry,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
@@ -2479,5 +2480,21 @@ impl Store for PostgresStore {
             },
             project_key,
         }))
+    }
+
+    async fn add_roster_member(&self, login: &str, now_ms: u64) -> Result<RosterMember, SyncError> {
+        roster::add(&self.pool, login, now_ms).await
+    }
+
+    async fn roster(&self) -> Result<Vec<RosterMember>, SyncError> {
+        roster::list(&self.pool).await
+    }
+
+    async fn remove_roster_member(&self, id: u64) -> Result<(), SyncError> {
+        roster::remove(&self.pool, id).await
+    }
+
+    async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError> {
+        roster::create_token(&self.pool, token).await
     }
 }

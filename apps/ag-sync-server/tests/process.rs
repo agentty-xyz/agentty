@@ -10,12 +10,14 @@ mod support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
+use ag_sync::domain::roster;
+use ag_sync::store::Store;
 use ag_sync::store::postgres::PostgresStore;
 use ag_sync::store::sqlite::SqliteStore;
 use serde_json::json;
 use support::{
     PROJECT, Server, TestDatabase, TestResult, all_text, command, create_task, get, log_lines, mcp,
-    run_to_completion, seed, tool_text,
+    own_project, run_to_completion, seed, tool_text,
 };
 use tempfile::TempDir;
 use wiremock::matchers::{header, method, path};
@@ -413,6 +415,227 @@ fn a_refused_url_is_never_quoted() -> TestResult {
         assert!(text.contains("ag-sync failed"), "{text}");
         assert!(!text.contains(password), "{text}");
     }
+
+    Ok(())
+}
+
+/// Runs `ag-sync` with `words` and the store `flags`, and returns its exit
+/// code, what it printed to standard output, and what it printed to standard
+/// error.
+fn operate(words: &[&str], flags: &[&str]) -> TestResult<(Option<i32>, String, String)> {
+    let mut line = words.to_vec();
+    line.extend_from_slice(flags);
+    let output = run_to_completion(command(&line, &[]))?;
+
+    Ok((
+        output.status.code(),
+        String::from_utf8(output.stdout)?,
+        String::from_utf8(output.stderr)?,
+    ))
+}
+
+/// Adds the member `login` and returns its identifier.
+fn add_member(login: &str, flags: &[&str]) -> TestResult<u64> {
+    let (code, out, _) = operate(&["member", "add", login], flags)?;
+    assert_eq!(code, Some(0));
+
+    Ok(out.split('\t').next().ok_or("no identifier")?.parse()?)
+}
+
+/// Creates a token for `login` and returns it with its identifier.
+fn create_token(login: &str, flags: &[&str]) -> TestResult<(String, String)> {
+    let (code, out, notes) = operate(&["token", "create", login, "--name", "laptop"], flags)?;
+    assert_eq!(code, Some(0), "{notes}");
+    let token = out.trim_end().to_owned();
+    assert!(token.starts_with("ags_") && token.len() == 68);
+    let id = notes
+        .split_whitespace()
+        .find(|word| word.starts_with("tok_"))
+        .ok_or("no token identifier in the note")?
+        .to_owned();
+    assert!(!notes.contains(&token), "{notes}");
+
+    Ok((token, id))
+}
+
+/// Returns the status of `project_context` as the holder of `token`.
+async fn status_of(address: std::net::SocketAddr, token: Option<&str>) -> TestResult<u16> {
+    Ok(mcp(address, PROJECT, token, "project_context", &json!({}))
+        .await?
+        .status)
+}
+
+#[tokio::test]
+async fn a_sqlite_file_admits_the_tokens_of_its_members_until_they_are_revoked() -> TestResult {
+    // Arrange
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let store = Arc::new(SqliteStore::open(&file).await?);
+    let path = file.to_str().ok_or("a UTF-8 path")?;
+
+    // Act and assert
+    let token = members_and_tokens(&["--sqlite", path], store).await?;
+    let stored = std::fs::read(&file)?;
+    assert!(
+        !stored
+            .windows(token.len())
+            .any(|window| window == token.as_bytes()),
+        "the file holds a token's secret"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_postgres_database_admits_the_tokens_of_its_members_until_they_are_revoked() -> TestResult
+{
+    // Arrange
+    let database = TestDatabase::create().await?;
+    let store = Arc::new(PostgresStore::connect_with(database.options()?).await?);
+    let url = database.url();
+
+    // Act and assert
+    let outcome = members_and_tokens(&["--database-url", &url], Arc::clone(&store) as _).await;
+    store.close().await;
+    database.remove().await?;
+    outcome.map(|_| ())
+}
+
+/// Adds members and tokens with the commands, serves the store they name,
+/// and shows that the MCP endpoint admits a token until it is revoked or its
+/// member is removed, and never admits an unknown one. Returns the first
+/// token.
+async fn members_and_tokens(flags: &[&str], store: Arc<dyn Store>) -> TestResult<String> {
+    // Arrange
+    let alice = add_member("alice", flags)?;
+    let bob = add_member("bob", flags)?;
+    assert_ne!(alice, bob);
+    let taken = operate(&["member", "add", "ALICE"], flags)?;
+    let listed = operate(&["member", "list"], flags)?;
+    let (first, first_id) = create_token("alice", flags)?;
+    let (second, _) = create_token("alice", flags)?;
+    let (bobs, _) = create_token("bob", flags)?;
+    let tokens = operate(&["token", "list", "alice"], flags)?;
+    own_project(store, alice, "alice").await?;
+    let mut arguments = flags.to_vec();
+    arguments.extend(["--embedding-model", "off"]);
+    let mut server = Server::start(&arguments, &[])?;
+    let address = server.listening_address()?;
+
+    // Act
+    let admitted = [
+        status_of(address, Some(&first)).await?,
+        status_of(address, Some(&second)).await?,
+    ];
+    let refused = [
+        status_of(address, Some(UNKNOWN_TOKEN)).await?,
+        status_of(address, None).await?,
+    ];
+    let outsider = status_of(address, Some(&bobs)).await?;
+    let used = operate(&["token", "list", "alice"], flags)?;
+    let revoke = operate(&["token", "revoke", "alice", &first_id], flags)?;
+    let after_revoke = [
+        status_of(address, Some(&first)).await?,
+        status_of(address, Some(&second)).await?,
+    ];
+    let revoke_again = operate(&["token", "revoke", "alice", &first_id], flags)?;
+    let remove_owner = operate(&["member", "remove", "alice"], flags)?;
+    let remove_bob = operate(&["member", "remove", "bob"], flags)?;
+    let after_removal = status_of(address, Some(&bobs)).await?;
+    let remaining = operate(&["member", "list"], flags)?;
+    let status = server.stop()?;
+
+    // Assert
+    assert_eq!(taken.0, Some(1));
+    assert!(
+        taken.1.contains("ag-sync failed") && taken.1.contains("login is held"),
+        "{}",
+        taken.1
+    );
+    assert_eq!(listed.1, format!("{alice}\talice\n{bob}\tbob\n"));
+    assert!(
+        tokens.1.contains(&first_id) && !tokens.1.contains(&first),
+        "{}",
+        tokens.1
+    );
+    assert_eq!(admitted, [200, 200]);
+    let line = used
+        .1
+        .lines()
+        .find(|line| line.starts_with(first_id.as_str()));
+    assert!(
+        line.is_some_and(|line| !line.ends_with("\t-")),
+        "the listing shows no last use: {}",
+        used.1
+    );
+    assert_eq!(refused, [401, 401]);
+    assert_eq!(
+        outsider, 404,
+        "a member's token is admitted, and bob owns no project"
+    );
+    assert_eq!(revoke.0, Some(0));
+    assert_eq!(after_revoke, [401, 200]);
+    assert_eq!(revoke_again.0, Some(1));
+    assert!(
+        revoke_again.1.contains("names no token of the member"),
+        "{}",
+        revoke_again.1
+    );
+    assert_eq!(remove_owner.0, Some(1));
+    assert!(
+        remove_owner.1.contains("still belongs to a project"),
+        "{}",
+        remove_owner.1
+    );
+    assert_eq!(remove_bob.0, Some(0));
+    assert_eq!(after_removal, 401);
+    assert_eq!(remaining.1, format!("{alice}\talice\n"));
+    assert!(status.success(), "exit status: {status}");
+    let logs = server.all_logs();
+    let logged = [first.as_str(), second.as_str(), bobs.as_str()]
+        .iter()
+        .any(|token| logs.contains(token));
+    assert!(!logged, "the logs carry a token");
+
+    Ok(first)
+}
+
+#[test]
+fn a_member_command_needs_a_store_and_refuses_a_login_that_breaks_the_rules() -> TestResult {
+    // Arrange
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let path = file.to_str().ok_or("a UTF-8 path")?;
+
+    // Act
+    let unconfigured = operate(&["member", "list"], &[])?;
+    let malformed = operate(&["member", "add", "two words"], &["--sqlite", path])?;
+    let unknown = operate(&["token", "create", "carol"], &["--sqlite", path])?;
+    let environment = run_to_completion(command(
+        &["member", "add", "dave"],
+        &[("SYNC_SQLITE", path)],
+    ))?;
+
+    // Assert
+    assert_eq!(unconfigured.0, Some(1));
+    assert!(
+        unconfigured.1.contains("no store is configured"),
+        "{}",
+        unconfigured.1
+    );
+    assert_eq!(malformed.0, Some(1));
+    assert!(malformed.1.contains("login must be"), "{}", malformed.1);
+    assert_eq!(unknown.0, Some(1));
+    assert!(
+        unknown.1.contains("no member has that login"),
+        "{}",
+        unknown.1
+    );
+    assert_eq!(environment.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(environment.stdout)?,
+        format!("{}\tdave\n", roster::FIRST_ID)
+    );
 
     Ok(())
 }

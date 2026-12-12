@@ -295,9 +295,13 @@ pub(crate) async fn create_task(address: SocketAddr, token: &str, title: &str) -
     Ok(number)
 }
 
-/// Creates the project and a token in `store`, as the account that owns it,
-/// and returns the token.
-pub(crate) async fn seed(store: Arc<dyn Store>) -> TestResult<String> {
+/// Creates the project in `store`, owned by the account `account` whose
+/// login is `login`.
+pub(crate) async fn own_project(
+    store: Arc<dyn Store>,
+    account: u64,
+    login: &str,
+) -> TestResult<SyncService> {
     let service = SyncService::new(
         store,
         Arc::new(SystemClock),
@@ -305,14 +309,13 @@ pub(crate) async fn seed(store: Arc<dyn Store>) -> TestResult<String> {
         1_000,
         Arc::new(Notify::new()),
     );
-    let account = 583_231;
     service
         .create_project(
             account,
             &CreateProject {
                 actor: Actor {
                     github_id: account,
-                    github_login: "octocat".to_owned(),
+                    github_login: login.to_owned(),
                 },
                 key: PROJECT.to_owned(),
                 name: "Acme".to_owned(),
@@ -321,6 +324,15 @@ pub(crate) async fn seed(store: Arc<dyn Store>) -> TestResult<String> {
         )
         .await
         .map_err(|error| format!("{error:?}"))?;
+
+    Ok(service)
+}
+
+/// Creates the project and a token in `store`, as the account that owns it,
+/// and returns the token.
+pub(crate) async fn seed(store: Arc<dyn Store>) -> TestResult<String> {
+    let account = 583_231;
+    let service = own_project(store, account, "octocat").await?;
     let created = service
         .create_token(
             account,

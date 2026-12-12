@@ -34,6 +34,7 @@ use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
+use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
@@ -1056,6 +1057,37 @@ impl Store for SqliteStore {
             Scope::token(&hash),
             Mode::Write,
             authenticate(hash, now_ms)
+        )
+    }
+
+    async fn add_roster_member(&self, login: &str, now_ms: u64) -> Result<RosterMember, SyncError> {
+        delegate!(
+            self,
+            Scope::roster(),
+            Mode::Write,
+            add_roster_member(login, now_ms)
+        )
+    }
+
+    async fn roster(&self) -> Result<Vec<RosterMember>, SyncError> {
+        delegate!(self, Scope::roster(), Mode::Read, roster())
+    }
+
+    async fn remove_roster_member(&self, id: u64) -> Result<(), SyncError> {
+        delegate!(
+            self,
+            Scope::roster_member(id),
+            Mode::Write,
+            remove_roster_member(id)
+        )
+    }
+
+    async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError> {
+        delegate!(
+            self,
+            Scope::roster_account(token.token.account.github_id),
+            Mode::Write,
+            create_roster_token(token)
         )
     }
 }

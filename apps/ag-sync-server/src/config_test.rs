@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use crate::config::{Cli, Command, Fetch, InvalidEmbedding, InvalidStore, ModelCommand, Serve};
+use crate::config::{
+    Cli, Command, Fetch, InvalidEmbedding, InvalidStore, MemberCommand, ModelCommand, Serve,
+    Storage, TokenCommand,
+};
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
 /// The model refused by an unknown name, which every remote test shares.
@@ -18,7 +21,7 @@ fn serve(arguments: &[&str]) -> Serve {
 
     match command {
         Command::Serve(serve) => Some(*serve),
-        Command::Model { .. } => None,
+        _ => None,
     }
     .expect("`ag-sync serve` is the serve command")
 }
@@ -33,9 +36,28 @@ fn fetch(arguments: &[&str]) -> Result<Fetch, clap::Error> {
         Command::Model {
             command: ModelCommand::Fetch(fetch),
         } => Some(fetch),
-        Command::Serve(_) => None,
+        _ => None,
     }
     .expect("`ag-sync model fetch` is the fetch command"))
+}
+
+/// Parses `ag-sync` with `line` into the command it names.
+fn command(line: &[&str]) -> Command {
+    let mut arguments = vec!["ag-sync"];
+    arguments.extend_from_slice(line);
+
+    Cli::try_parse_from(arguments)
+        .expect("the command line parses")
+        .command
+}
+
+/// Returns the storage a `member` or `token` command line names.
+fn storage(line: &[&str]) -> Storage {
+    match command(line) {
+        Command::Member { storage, .. } | Command::Token { storage, .. } => Some(storage),
+        _ => None,
+    }
+    .expect("a member or token command")
 }
 
 /// Returns the help `line` asks for.
@@ -397,4 +419,108 @@ fn every_flag_documents_its_environment_variable_in_the_help() {
     for variable in ["SYNC_MODEL_DIR", "SYNC_MODEL_SOURCE"] {
         assert!(fetch_help.contains(variable), "{variable}: {fetch_help}");
     }
+}
+
+#[test]
+fn member_and_token_commands_parse_their_arguments() {
+    // Arrange
+    let lines: [&[&str]; 6] = [
+        &["member", "add", "alice"],
+        &["member", "list"],
+        &["member", "remove", "alice"],
+        &["token", "create", "alice", "--name", "laptop"],
+        &["token", "list", "alice"],
+        &["token", "revoke", "alice", "tok_1"],
+    ];
+
+    // Act
+    let commands = lines.map(command);
+
+    // Assert
+    assert!(matches!(
+        &commands[0],
+        Command::Member { command: MemberCommand::Add { login }, .. } if login == "alice"
+    ));
+    assert!(matches!(
+        commands[1],
+        Command::Member {
+            command: MemberCommand::List,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &commands[2],
+        Command::Member { command: MemberCommand::Remove { login }, .. } if login == "alice"
+    ));
+    assert!(matches!(
+        &commands[3],
+        Command::Token { command: TokenCommand::Create { login, name }, .. }
+            if login == "alice" && name == "laptop"
+    ));
+    assert!(matches!(
+        &commands[4],
+        Command::Token { command: TokenCommand::List { login }, .. } if login == "alice"
+    ));
+    assert!(matches!(
+        &commands[5],
+        Command::Token { command: TokenCommand::Revoke { login, id }, .. }
+            if login == "alice" && id == "tok_1"
+    ));
+}
+
+#[test]
+fn a_token_is_named_token_unless_the_command_says_otherwise() {
+    // Arrange
+    let line = ["token", "create", "alice"];
+
+    // Act
+    let command = command(&line);
+
+    // Assert
+    assert!(matches!(
+        command,
+        Command::Token { command: TokenCommand::Create { name, .. }, .. } if name == "token"
+    ));
+}
+
+#[test]
+fn a_member_command_takes_the_store_flags_before_or_after_its_words() {
+    // Arrange
+    let before = storage(&["member", "--sqlite", "sync.db", "list"]);
+    let after = storage(&[
+        "token",
+        "list",
+        "alice",
+        "--database-url",
+        "postgres://h/db",
+    ]);
+
+    // Act
+    let chosen = [before.persistent(), after.persistent()];
+
+    // Assert
+    assert!(matches!(&chosen[0], Ok(StoreChoice::Sqlite(file)) if file == Path::new("sync.db")));
+    assert!(matches!(chosen[1], Ok(StoreChoice::Postgres(_))));
+}
+
+#[test]
+fn a_member_command_needs_exactly_one_persistent_store() {
+    // Arrange
+    let none = storage(&["member", "list"]);
+    let both = storage(&[
+        "member",
+        "list",
+        "--sqlite",
+        "sync.db",
+        "--database-url",
+        "postgres://h/db",
+    ]);
+
+    // Act
+    let errors = [none.persistent().err(), both.persistent().err()];
+
+    // Assert
+    assert_eq!(errors[0], Some(InvalidStore::Unnamed));
+    assert_eq!(errors[1], Some(InvalidStore::Several));
+    assert!(InvalidStore::Unnamed.to_string().contains("SYNC_SQLITE"));
 }

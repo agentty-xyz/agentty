@@ -54,7 +54,7 @@ async fn what_is_stored_outlives_the_connection_and_migrations_apply_once(option
     // Assert
     assert_eq!(view.entry.task.title, "Kept");
     assert_eq!(view.events.len(), 1);
-    assert_eq!(applied, 33);
+    assert_eq!(applied, 34);
 
     Ok(())
 }

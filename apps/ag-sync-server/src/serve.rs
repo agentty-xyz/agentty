@@ -89,9 +89,13 @@ pub(crate) struct Settings {
 }
 
 /// An open store, and the Postgres pool to close when the service stops.
-struct Opened {
-    postgres: Option<Arc<PostgresStore>>,
-    store: Arc<dyn Store>,
+pub(crate) struct Opened {
+    /// The Postgres pool, when the store is Postgres.
+    pub(crate) postgres: Option<Arc<PostgresStore>>,
+    /// The store.
+    pub(crate) store: Arc<dyn Store>,
+    /// What a service logs about the store it opened.
+    description: &'static str,
 }
 
 /// Serves with `settings` until a stop signal arrives. The store opens and
@@ -110,6 +114,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         store,
     } = settings;
     let opened = open(store).await?;
+    tracing::info!("{}", opened.description);
     let stop = StopSignals::listen()?;
     let listener = TcpListener::bind(listen).await?;
     tracing::info!(address = %listener.local_addr()?, "ag-sync listening");
@@ -139,39 +144,36 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     Ok(())
 }
 
-/// Opens `choice`.
+/// Opens `choice`, logging nothing.
 ///
 /// # Errors
 ///
 /// Returns the failure of opening or migrating the store, which names no URL.
-async fn open(choice: StoreChoice) -> Result<Opened, BoxError> {
+pub(crate) async fn open(choice: StoreChoice) -> Result<Opened, BoxError> {
     match choice {
         StoreChoice::Postgres(url) => {
             let postgres = Arc::new(PostgresStore::connect(&url.0).await?);
-            tracing::info!("store is Postgres, migrated");
 
             Ok(Opened {
+                description: "store is Postgres, migrated",
                 postgres: Some(Arc::clone(&postgres)),
                 store: postgres,
             })
         }
         StoreChoice::Sqlite(file) => {
             let store = Arc::new(SqliteStore::open(&file).await?);
-            tracing::info!("store is a SQLite file, migrated");
 
             Ok(Opened {
+                description: "store is a SQLite file, migrated",
                 postgres: None,
                 store,
             })
         }
-        StoreChoice::InMemory => {
-            tracing::info!("store is in memory: everything is lost when the service stops");
-
-            Ok(Opened {
-                postgres: None,
-                store: Arc::new(MemoryStore::default()),
-            })
-        }
+        StoreChoice::InMemory => Ok(Opened {
+            description: "store is in memory: everything is lost when the service stops",
+            postgres: None,
+            store: Arc::new(MemoryStore::default()),
+        }),
     }
 }
 
