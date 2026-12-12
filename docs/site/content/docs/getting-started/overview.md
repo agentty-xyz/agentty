@@ -4,10 +4,14 @@ description = "Understand how Agentty organizes AI agent sessions and workflows.
 weight = 0
 +++
 
-<a id="overview-introduction"></a> `agentty` is an ADE (Agentic Development Environment)
-for AI-assisted software development in your terminal.
+<a id="overview-introduction"></a> Agentty is a set of open-source tools for agentic
+development. Its terminal ADE (Agentic Development Environment), `agentty`, is the
+subject of this page; the [harness](@/docs/architecture/ag-harness-design.md),
+[remote control](@/docs/usage/remote-control.md), and [Sync](@/docs/sync/_index.md) have
+pages of their own.
 
-<a id="overview-ai-sessions"></a> It runs AI coding agents in dedicated AI sessions.
+<a id="overview-ai-sessions"></a> `agentty` runs AI coding agents in dedicated AI
+sessions.
 
 <!-- more -->
 

@@ -27,7 +27,7 @@
        logo stays as the no-script fallback. #}
     <section class="hero-section home-stage" aria-labelledby="home-hero-title">
         <div class="home-stage-kicker">
-            <p class="eyebrow">// open-source agentic development environment</p>
+            <p class="eyebrow">// open-source tools for agentic development</p>
         </div>
         <div class="glyph-art glyph-art-wordmark"
              data-glyph-art="wordmark"
@@ -98,6 +98,63 @@
                  aria-hidden="true">
                 <canvas class="glyph-art-canvas"></canvas>
             </div>
+        </div>
+    </section>
+    <section class="site-section" aria-labelledby="tools-title">
+        <div class="section-heading-group">
+            <div>
+                <p class="eyebrow">// the tools</p>
+                <h2 class="section-title" id="tools-title">Build, run, and coordinate agents.</h2>
+            </div>
+            <a class="section-link"
+               href="{{ get_url(path='@/docs/architecture/module-map.md') }}">Module map →</a>
+        </div>
+        <div class="feature-grid">
+            <article class="feature-card">
+                <div class="feature-icon">
+                    <span class="feature-symbol" aria-hidden="true">▣</span>
+                </div>
+                <h3 class="feature-title">
+                    <a href="{{ get_url(path='@/docs/getting-started/overview.md') }}">Agentty</a>
+                </h3>
+                <p class="feature-text">The terminal ADE: agent sessions on isolated worktrees, reviewed and merged from one place.</p>
+            </article>
+            <article class="feature-card">
+                <div class="feature-icon">
+                    <span class="feature-symbol" aria-hidden="true">⟳</span>
+                </div>
+                <h3 class="feature-title">
+                    <a href="{{ get_url(path='@/docs/architecture/ag-harness-design.md') }}">Harness</a>
+                </h3>
+                <p class="feature-text">A Rust library and CLI for LLM agents with typed answers, deny-by-default tools, and durable sessions.</p>
+            </article>
+            <article class="feature-card">
+                <div class="feature-icon">
+                    <span class="feature-symbol" aria-hidden="true">⇄</span>
+                </div>
+                <h3 class="feature-title">
+                    <a href="https://github.com/agentty-xyz/agentty/tree/main/crates/ag-router">Router</a>
+                </h3>
+                <p class="feature-text">One Rust API for structured chat, tool calls, and embeddings across model providers.</p>
+            </article>
+            <article class="feature-card">
+                <div class="feature-icon">
+                    <span class="feature-symbol" aria-hidden="true">◎</span>
+                </div>
+                <h3 class="feature-title">
+                    <a href="{{ get_url(path='@/docs/usage/remote-control.md') }}">Remote control</a>
+                </h3>
+                <p class="feature-text">Follow and steer sessions from a browser or phone, encrypted end to end, through a relay a platform embeds. In preview.</p>
+            </article>
+            <article class="feature-card">
+                <div class="feature-icon">
+                    <span class="feature-symbol" aria-hidden="true">☰</span>
+                </div>
+                <h3 class="feature-title">
+                    <a href="{{ get_url(path='@/docs/sync/_index.md') }}">Sync</a>
+                </h3>
+                <p class="feature-text">The record of a project's work, served to agents over MCP. Self-host it from source, locally or on Fly.io.</p>
+            </article>
         </div>
     </section>
     <section class="site-section" aria-labelledby="platform-title">
