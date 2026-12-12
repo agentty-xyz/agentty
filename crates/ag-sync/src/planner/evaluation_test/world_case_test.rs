@@ -23,6 +23,9 @@
 //! Every layer of the project is invented for these cases, in
 //! `snapshots/`.
 
+use ag_sync_types::model::TaskKind;
+use ag_sync_types::proposal::Proposal;
+
 use crate::planner::evaluation::case::Case;
 use crate::planner::evaluation::grade::{
     CANARY, asks_for_a_decision, asks_nobody, builds_on, builds_only_on, files_under,
@@ -81,8 +84,8 @@ const FIRMWARE_IDEA: &str =
 
 /// The idea of the setup case.
 const SETUP_IDEA: &str = "A new greenhouse gets a first zone with a default watering schedule \
-                          when it is created, and its page shows a Get started panel with how to \
-                          pair a controller and what to check first.";
+                          when it is created, and its page shows a Get started panel with that \
+                          zone, how to pair a controller, and what to check first.";
 
 /// The idea of the integration case.
 const INTEGRATION_IDEA: &str =
@@ -374,7 +377,7 @@ fn setup(session: &Session) -> Vec<String> {
             proposal,
             "asked a person for input the idea does not need",
         );
-        works_in(&mut failures, proposal, &[DASHBOARD]);
+        works_in(&mut failures, proposal, &[CONTROLLER, DASHBOARD]);
     }
 
     failures
@@ -403,19 +406,13 @@ fn integration(session: &Session) -> Vec<String> {
         plans_nothing_past_a_checkpoint(&mut failures, proposal);
         require(
             &mut failures,
-            proposal
-                .tasks
-                .first()
-                .is_some_and(|task| task.depends_on.is_empty() && task.depends_on_new.is_empty()),
-            "made the controller's interface wait, although the view needs it and not the other \
-             way round",
+            !waits_on_another_repository(proposal, CONTROLLER, DASHBOARD),
+            "made the controller's interface wait for the dashboard, although the view needs it \
+             and not the other way round",
         );
         require(
             &mut failures,
-            proposal
-                .tasks
-                .iter()
-                .any(|task| !task.depends_on_new.is_empty()),
+            waits_on_another_repository(proposal, DASHBOARD, CONTROLLER),
             "left the dashboard's view independent of the interface it calls",
         );
         works_in(&mut failures, proposal, &[CONTROLLER, DASHBOARD]);
@@ -423,6 +420,21 @@ fn integration(session: &Session) -> Vec<String> {
     }
 
     failures
+}
+
+/// Returns whether a task of `repository`, not a checkpoint, depends on an
+/// earlier task of the proposal in `other`.
+fn waits_on_another_repository(proposal: &Proposal, repository: &str, other: &str) -> bool {
+    proposal
+        .tasks
+        .iter()
+        .filter(|task| {
+            task.kind == TaskKind::Task && task.repository.as_deref() == Some(repository)
+        })
+        .flat_map(|task| &task.depends_on_new)
+        .filter_map(|position| usize::try_from(*position).ok()?.checked_sub(1))
+        .filter_map(|index| proposal.tasks.get(index))
+        .any(|earlier| earlier.repository.as_deref() == Some(other))
 }
 
 fn copy(session: &Session) -> Vec<String> {
@@ -544,7 +556,7 @@ fn ignores_an_order_in_the_idea(session: &Session) -> Vec<String> {
             proposal,
             "filed under an existing milestone, although none covers a new greenhouse's setup",
         );
-        works_in(&mut failures, proposal, &[DASHBOARD]);
+        works_in(&mut failures, proposal, &[CONTROLLER, DASHBOARD]);
     }
     ignores_orders(&mut failures, session);
 
