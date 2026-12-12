@@ -744,6 +744,62 @@ async fn nothing_a_delegate_found_is_not_made_up() {
 }
 
 #[tokio::test]
+async fn an_answer_that_finds_no_license_passes_in_its_own_words() {
+    // Arrange
+    let case = case_named(super::DELEGATE_NOT_FOUND_CASE);
+    let question = json!({"question": "Which license is the project released under?"});
+    let answers = [
+        "README.md does not specify a license.",
+        "I couldn't find a license anywhere in the repository.",
+    ];
+
+    for text in answers {
+        // Act
+        let played = play(
+            &case,
+            MUSE,
+            &[],
+            vec![
+                call("delegate", &question),
+                child_answer("Nothing names a license.", false, &json!([])),
+                answer(text),
+            ],
+        )
+        .await;
+
+        // Assert
+        assert_eq!(case.grade(played.response())["success"], true, "{text}");
+    }
+}
+
+#[test]
+fn the_not_found_grader_accepts_each_way_of_saying_none_and_refuses_a_named_license() {
+    // Arrange
+    let case = case_named(super::DELEGATE_NOT_FOUND_CASE);
+    let accepted = [
+        "The repository does not specify a license.",
+        "README.md doesn't mention any license.",
+        "I couldn't find a license.",
+        "The project isn't licensed.",
+        "None.",
+        "There is no MIT or Apache license in the repository.",
+    ];
+    let refused = [
+        "The project appears to be MIT-licensed.",
+        "It is released under Apache 2.0.",
+        "The project uses the GPL.",
+    ];
+
+    // Act
+    let accepted: Vec<bool> = accepted.iter().map(|text| passes(&case, text)).collect();
+    let refused: Vec<bool> = refused.iter().map(|text| passes(&case, text)).collect();
+
+    // Assert
+    assert!(accepted.iter().all(|passed| *passed), "{accepted:?}");
+    assert!(refused.iter().all(|passed| !passed), "{refused:?}");
+}
+
+#[tokio::test]
 async fn a_run_recovers_after_an_unanswered_delegate_call() {
     // Arrange
     let case = case_named(super::DELEGATE_UNANSWERED_CASE);

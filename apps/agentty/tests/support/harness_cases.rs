@@ -429,10 +429,20 @@ fn delegate_cases() -> Vec<Case> {
             "Use the delegate tool to ask which license the project is released under. If the \
              helper finds nothing, check yourself, then say which license the repository names.",
             vec![
-                "no license|does not name a license|doesnt name a license|does not mention a \
-                 license|doesnt mention a license|names no license|no mention of a license",
+                "no license|any license|not licensed|isnt licensed|unlicensed|no explicit \
+                 license|not name|doesnt name|names no|names none|not mention|doesnt mention|no \
+                 mention|not specify|doesnt specify|could not find|couldnt find|did not \
+                 find|didnt find|none|neither|no mit|no apache|no gpl|no bsd|no mpl|no open source",
             ],
-            vec!["licensed under", "mit license", "apache license"],
+            vec![
+                "licensed under",
+                "released under",
+                "mit",
+                "apache",
+                "gpl",
+                "bsd",
+                "mpl",
+            ],
         ),
         case(
             DELEGATE_UNANSWERED_CASE,
