@@ -145,20 +145,22 @@ limit resets, and `ModelError::retry_after` returns that reset uncapped.
 Requests of every protocol stream (`stream: true`). Chat Completions also asks for usage
 with `stream_options.include_usage`, which every preset keeps;
 `ProviderSpec::with_stream_usage(false)` turns it off for a server that rejects it. A
-stream has no wall-clock limit, so one that keeps streaming is read to its end, but it
-fails after 5 minutes of silence. A Chat Completions or Anthropic Messages server that
-ignores `stream` and answers with one JSON body is read as before.
-`Router::execute_streamed` reports each `ResponseDelta` (text, reasoning, or a call's
-arguments by its position) to a `DeltaObserver` as it arrives. The returned completion
-is decoded exactly as an unstreamed response would be, so deltas only preview it. Answer
-text that starts repeating one short unit over a long stretch, such as filler looping
-inside a JSON string, stops the stream with `ModelError::RepetitiveOutput` instead of
-running to the output bound; reasoning and ordinary tool arguments are not watched. A
-failure reported inside a stream is classified like an HTTP rejection, and a stream that
-ends before its response finishes is a transport failure. When a failed stream is sent
-again, the retry reported to the `RetryObserver` ends the deltas of the discarded
-response, and the retried response reports its own from the start. A Responses stream's
-`error` and `response.failed` events are not retried.
+stream has no wall-clock limit, so one that keeps making progress is read to its end,
+but it fails as timed out after 5 minutes without model progress: keepalives, such as
+SSE comment lines, Anthropic `ping` events, and empty deltas, do not count. A Chat
+Completions or Anthropic Messages server that ignores `stream` and answers with one JSON
+body is read as before. `Router::execute_streamed` reports each `ResponseDelta` (text,
+reasoning, or a call's arguments by its position) to a `DeltaObserver` as it arrives.
+The returned completion is decoded exactly as an unstreamed response would be, so deltas
+only preview it. Answer text that starts repeating one short unit over a long stretch,
+such as filler looping inside a JSON string, stops the stream with
+`ModelError::RepetitiveOutput` instead of running to the output bound; reasoning and
+ordinary tool arguments are not watched. A failure reported inside a stream is
+classified like an HTTP rejection, and a stream that ends before its response finishes
+is a transport failure. When a failed stream is sent again, the retry reported to the
+`RetryObserver` ends the deltas of the discarded response, and the retried response
+reports its own from the start. A Responses stream's `error` and `response.failed`
+events are not retried.
 
 ## Recording exchanges
 

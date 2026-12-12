@@ -1,11 +1,84 @@
 //! Shared transport test fixtures.
 
-use std::io::Read as _;
-use std::net::TcpStream;
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
 
+use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
 
-use super::{HttpTransport, ProviderRequest, RetryCount, TransportError, decode_success_body};
+use super::{
+    HttpTransport, ProviderRequest, ProviderResponse, RetryCount, TransportError,
+    decode_success_body,
+};
+use crate::stream::StreamStalled;
+
+/// Serves one chunked body of `content_type` to the first request on a
+/// local listener: its head at once, then each of `frames` as one chunk
+/// after `gap`, and its end. Once the client gives up, writing fails and
+/// the rest is not sent.
+pub(crate) fn serve_chunked(
+    content_type: &'static str,
+    frames: Vec<String>,
+    gap: Duration,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let address = listener
+        .local_addr()
+        .expect("listener should have an address");
+    let server = tokio::task::spawn_blocking(move || {
+        let (mut stream, _) = listener.accept().expect("server should accept a request");
+        read_request(&mut stream).expect("server should read request");
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: \
+             chunked\r\nConnection: close\r\n\r\n"
+        );
+        let mut chunks = frames
+            .iter()
+            .map(|frame| Some(format!("{:x}\r\n{frame}\r\n", frame.len())))
+            .chain([None]);
+        let _ = stream.write_all(head.as_bytes()).and_then(|()| {
+            chunks.try_for_each(|chunk| {
+                std::thread::sleep(gap);
+                let chunk = chunk.unwrap_or_else(|| "0\r\n\r\n".to_string());
+                stream
+                    .write_all(chunk.as_bytes())
+                    .and_then(|()| stream.flush())
+            })
+        });
+    });
+
+    (address, server)
+}
+
+/// Sends a request through `http` to a local server that streams `frames`
+/// of server-sent events as [`serve_chunked`] does, returning its response
+/// with the body unread and the server's task.
+pub(crate) async fn stream_events(
+    http: &HttpTransport,
+    frames: Vec<String>,
+    gap: Duration,
+) -> (ProviderResponse, tokio::task::JoinHandle<()>) {
+    let (address, server) = serve_chunked("text/event-stream", frames, gap);
+    let request = ProviderRequest::new(
+        HeaderMap::new(),
+        format!("http://{address}"),
+        serde_json::json!({}),
+    );
+    let response = http
+        .send(&request, &mut RetryCount::default())
+        .await
+        .map_err(|error| error.to_string())
+        .expect("the stream should start");
+
+    (response, server)
+}
+
+/// Returns whether `error` failed a stream that made no progress for its
+/// idle timeout.
+pub(crate) fn is_stalled(error: &TransportError) -> bool {
+    matches!(error, TransportError::Transport(source) if source.is::<StreamStalled>())
+}
 
 /// Sends a request and decodes its successful JSON body, as the backends
 /// read a response that does not stream.
@@ -29,7 +102,7 @@ impl PostJson for HttpTransport {
 }
 
 /// Reads one HTTP request with a body from `stream`.
-pub(super) fn read_request(stream: &mut TcpStream) -> std::io::Result<()> {
+pub(crate) fn read_request(stream: &mut TcpStream) -> std::io::Result<()> {
     let mut request = Vec::new();
     let mut buffer = [0; 1_024];
     loop {

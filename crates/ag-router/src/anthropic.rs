@@ -100,6 +100,17 @@ const ERROR_STATUSES: [(&str, u16); 10] = [
 const REPLAYED_BLOCK_TYPES: [&str; 4] = ["redacted_thinking", "text", "thinking", "tool_use"];
 /// Signed reasoning block types, replayed verbatim.
 const THINKING_BLOCK_TYPES: [&str; 2] = ["redacted_thinking", "thinking"];
+/// Stream events that make progress whatever they carry; a
+/// `content_block_delta` does only when its fragment is not empty, and a
+/// `ping` never does.
+const LIFECYCLE_EVENTS: [&str; 6] = [
+    "content_block_start",
+    "content_block_stop",
+    "error",
+    "message_delta",
+    "message_start",
+    "message_stop",
+];
 /// Header listing the beta features a request opts into.
 const BETA_HEADER: &str = "anthropic-beta";
 /// Beta that lets a request set `thinking.block_binding`.
@@ -391,7 +402,8 @@ impl<'spec> AnthropicBackend<'spec> {
         events: &mut MessageStream,
         retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
-        while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
+        let mut watch = self.http.progress_watch();
+        while let Some(chunk) = watch.chunk(response).await? {
             // A chunk that fails the stream may start its output first.
             let done = events.push(&chunk);
             self.http.mark_output(retries, !events.blocks.is_empty());
@@ -400,6 +412,7 @@ impl<'spec> AnthropicBackend<'spec> {
             if done {
                 return Ok(());
             }
+            watch.observe(events.progress);
         }
         events.close()?;
         self.http.mark_output(retries, !events.blocks.is_empty());
@@ -957,6 +970,9 @@ struct MessageStream {
     output_chars: u64,
     /// Read a call to [`OUTPUT_TOOL_NAME`] as the answer.
     output_tool: bool,
+    /// Events read so far that made progress: every known event but an
+    /// empty delta, so not `ping`.
+    progress: u64,
     /// Watches the answer text, or the input of a call read as the answer,
     /// for a degenerate loop.
     repetition: RepetitionGuard,
@@ -1035,6 +1051,9 @@ impl MessageStream {
             _ => return Ok(()),
         };
         let fragment = fragment.unwrap_or_default();
+        if !fragment.is_empty() {
+            self.progress += 1;
+        }
         if delta.kind != "signature_delta" {
             self.output_chars += stream::output_chars(&fragment);
         }
@@ -1101,10 +1120,13 @@ impl EventReader for MessageStream {
     }
 
     /// Reads one event, returning whether it is `message_stop`. Unknown
-    /// events, such as `ping`, are skipped.
+    /// events, such as `ping`, are skipped and make no progress.
     fn dispatch(&mut self, data: &str) -> Result<bool, TransportError> {
         let event =
             serde_json::from_str::<StreamEvent>(data).map_err(TransportError::InvalidResponse)?;
+        if LIFECYCLE_EVENTS.contains(&event.kind.as_str()) {
+            self.progress += 1;
+        }
         match event.kind.as_str() {
             "message_start" => {
                 let message = event.message.unwrap_or_default();

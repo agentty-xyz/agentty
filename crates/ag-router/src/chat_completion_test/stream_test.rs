@@ -1,10 +1,49 @@
 //! Chat Completions chunk stream accumulation tests.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use serde_json::json;
 
-use crate::chat_completion::ChunkStream;
-use crate::http::{SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::chat_completion::{ChatCompletionBackend, ChunkStream};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
+
+#[tokio::test]
+async fn a_stream_of_only_empty_deltas_fails_once_its_idle_timeout_passes_without_progress() {
+    // Arrange
+    let idle_timeout = Duration::from_millis(300);
+    let spec = ProviderSpec::new("custom", WireProtocol::ChatCompletions, "http://localhost");
+    let backend = ChatCompletionBackend::new(
+        &spec,
+        "model".to_string(),
+        reqwest::header::HeaderMap::new(),
+        Arc::new(HttpTransport::streaming(idle_timeout).expect("HTTP client builds")),
+        None,
+        None,
+    );
+    let empty = json!({"choices": [{"index": 0, "delta": {"content": ""}}]});
+    // Empty deltas arrive well within the idle timeout, for twice its length.
+    let frames = vec![format!("data: {empty}\n\n"); 12];
+    let (mut response, server) = stream_events(&backend.http, frames, idle_timeout / 6).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut ChunkStream::new(false),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a stream of only empty deltas must fail");
+    assert!(is_stalled(&error), "expected a stall, got {error}");
+}
 
 #[test]
 fn reads_a_trailing_chunk_and_keeps_only_the_first_choice() {

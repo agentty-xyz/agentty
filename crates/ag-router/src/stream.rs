@@ -2,6 +2,8 @@
 //! streams, the server-sent event reader both streamed wire protocols share,
 //! and their shared transport.
 
+use std::ops::Deref;
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -11,10 +13,12 @@ use crate::http::{
     HttpClientError, HttpTransport, ProviderResponse, SUCCESS_BODY_LIMIT_BYTES, TransportError,
 };
 
-/// Longest silence tolerated on an open stream, matching Codex CLI's default
-/// stream idle timeout. It is the only bound on a streamed response: long
+/// Longest time a stream may go without model progress, matching Codex
+/// CLI's default stream idle timeout. Progress is an event that carries
+/// content or lifecycle data; keepalives, such as comment lines and `ping`
+/// events, do not count. It is the only bound on a streamed response: long
 /// reasoning at the highest efforts can run for any number of minutes, so a
-/// response that keeps streaming is never cut off by wall-clock time.
+/// response that keeps making progress is never cut off by wall-clock time.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// One fragment of a response's content, reported to a [`DeltaObserver`]
@@ -60,8 +64,9 @@ pub trait DeltaObserver: Send + Sync {
     /// Reports `delta`; the stream is not read further until this call
     /// returns, and cancelling the request while it runs stops the call.
     ///
-    /// The connection may fail as idle once reading resumes after a pause
-    /// longer than the stream's idle timeout, so return promptly.
+    /// The stream's idle timeout restarts only once this call returns, but
+    /// the connection may fail as idle once reading resumes after a pause
+    /// longer than that timeout, so return promptly.
     async fn delta(&self, delta: ResponseDelta);
 }
 
@@ -189,6 +194,75 @@ impl SseDecoder {
 #[derive(Debug, thiserror::Error)]
 #[error("the response stream closed before the response completed")]
 pub(crate) struct StreamClosed;
+
+/// The stream stayed open but made no progress for its idle timeout, so
+/// reading it timed out; like a timed-out read, it is not sent again.
+#[derive(Debug, thiserror::Error)]
+#[error("the response stream timed out after {0:?} without progress")]
+pub(crate) struct StreamStalled(pub(crate) Duration);
+
+/// Deadline a stream reader reads its chunks against, restarted each time
+/// the reader reports more progress, so a stream that only sends
+/// keepalives fails as [`StreamStalled`]; see
+/// [`HttpTransport::progress_watch`].
+pub(crate) struct ProgressWatch {
+    /// The idle timeout and the pending deadline, when the transport has one.
+    deadline: Option<(Duration, Pin<Box<tokio::time::Sleep>>)>,
+    /// Progress reported so far.
+    progress: u64,
+    sleep: fn(Duration) -> tokio::time::Sleep,
+}
+
+impl ProgressWatch {
+    /// Creates a watch whose deadline `idle_timeout` after now, when given,
+    /// `sleep` waits out.
+    pub(crate) fn new(
+        idle_timeout: Option<Duration>,
+        sleep: fn(Duration) -> tokio::time::Sleep,
+    ) -> Self {
+        Self {
+            deadline: idle_timeout
+                .map(|idle_timeout| (idle_timeout, Box::pin(sleep(idle_timeout)))),
+            progress: 0,
+            sleep,
+        }
+    }
+
+    /// Returns the next chunk of `response`, or `None` at its end, failing
+    /// as [`StreamStalled`] when the deadline passes first.
+    ///
+    /// # Errors
+    /// Returns the failure to read the body, or the stall.
+    pub(crate) async fn chunk(
+        &mut self,
+        response: &mut ProviderResponse,
+    ) -> Result<Option<impl Deref<Target = [u8]> + use<>>, TransportError> {
+        let next = match &mut self.deadline {
+            Some((idle_timeout, deadline)) => tokio::select! {
+                biased;
+                next = response.chunk() => next,
+                () = deadline => {
+                    return Err(TransportError::transport(StreamStalled(*idle_timeout)));
+                }
+            },
+            None => response.chunk().await,
+        };
+
+        next.map_err(TransportError::reqwest)
+    }
+
+    /// Restarts the deadline when `progress`, the reader's count of
+    /// progress events so far, grew since the last report.
+    pub(crate) fn observe(&mut self, progress: u64) {
+        if progress == self.progress {
+            return;
+        }
+        self.progress = progress;
+        if let Some((idle_timeout, deadline)) = &mut self.deadline {
+            *deadline = Box::pin((self.sleep)(*idle_timeout));
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "stream_test.rs"]

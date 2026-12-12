@@ -35,6 +35,8 @@ use crate::retry::RetryObserver;
 use crate::stream::{self, DeltaObserver, ResponseDelta, SseDecoder, StreamClosed};
 use crate::{input, model, schema as schema_contract, tool};
 
+/// Stream events that only keep a connection open, which make no progress.
+const KEEPALIVE_EVENTS: [&str; 2] = ["keepalive", "ping"];
 /// Stream events announcing a response before any of its output; any other
 /// event counts as output, so a stream that dropped after it is not sent
 /// again.
@@ -206,13 +208,15 @@ impl<'spec> ResponsesBackend<'spec> {
         events: &mut EventStream,
         retries: &mut RetryCount,
     ) -> Result<ResponsesResponse, TransportError> {
-        while let Some(chunk) = response.chunk().await.map_err(TransportError::reqwest)? {
+        let mut watch = self.http.progress_watch();
+        while let Some(chunk) = watch.chunk(response).await? {
             let terminal = events.push(&chunk)?;
             self.http.mark_output(retries, events.content_started);
             self.report(events).await;
             if let Some(response) = terminal {
                 return Ok(response);
             }
+            watch.observe(events.progress);
         }
         let finished = events.finish();
         self.http.mark_output(retries, events.content_started);
@@ -624,6 +628,9 @@ struct EventStream {
     output_chars: u64,
     /// An event other than the [`PREAMBLE_EVENTS`] arrived.
     output_started: bool,
+    /// Events read so far that made progress: every event but a keepalive
+    /// or an empty delta.
+    progress: u64,
     /// Watches the answer text for a degenerate loop.
     repetition: RepetitionGuard,
 }
@@ -671,6 +678,10 @@ impl EventStream {
             self.output_started = true;
         }
         let is_delta = event.kind.rsplit('.').next() == Some("delta");
+        let empty_delta = is_delta && event.delta.as_deref().is_none_or(str::is_empty);
+        if !empty_delta && !KEEPALIVE_EVENTS.contains(&event.kind.as_str()) {
+            self.progress += 1;
+        }
         if is_delta || event.kind.starts_with("response.output_item.") {
             self.content_started = true;
         }

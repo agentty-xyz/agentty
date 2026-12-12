@@ -7,7 +7,8 @@ use reqwest::header::HeaderMap;
 use serde_json::json;
 
 use super::{EventStream, ResponsesBackend, replayed_reasoning};
-use crate::http::{HttpTransport, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
 use crate::model::{ModelMessage, ModelRequest};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::reasoning::{ReasoningView, reasoning_view};
@@ -313,4 +314,75 @@ fn reasoning_view_reads_summaries_of_exactly_the_replayed_items() {
     assert_eq!(reasoning_view(&mixed), ReasoningView::Text(&mixed));
     assert_eq!(reasoning_view("[]"), ReasoningView::Text("[]"));
     assert_eq!(reasoning_view("plain"), ReasoningView::Text("plain"));
+}
+
+/// Idle timeout of the streams the progress tests read.
+const IDLE_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Returns a backend reading streams through a transport that fails one
+/// after [`IDLE_TIMEOUT`] without progress.
+fn streaming_backend(spec: &ProviderSpec) -> ResponsesBackend<'_> {
+    let http = HttpTransport::streaming(IDLE_TIMEOUT).expect("HTTP client builds");
+
+    ResponsesBackend::new(
+        spec,
+        "gpt-6-luna".to_string(),
+        HeaderMap::new(),
+        Arc::new(http),
+        None,
+        None,
+    )
+}
+
+#[tokio::test]
+async fn a_stream_of_only_comments_fails_once_its_idle_timeout_passes_without_progress() {
+    // Arrange
+    let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
+    let backend = streaming_backend(&spec);
+    // Comments arrive well within the idle timeout, for twice its length.
+    let frames = vec![": ping\n\n".to_string(); 12];
+    let (mut response, server) = stream_events(&backend.http, frames, IDLE_TIMEOUT / 6).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut EventStream::default(),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.err().expect("a stream of only comments must fail");
+    assert!(is_stalled(&error), "expected a stall, got {error}");
+}
+
+#[tokio::test]
+async fn a_stream_whose_deltas_keep_coming_within_its_idle_timeout_is_read_to_its_end() {
+    // Arrange
+    let spec = ProviderSpec::new("api", WireProtocol::Responses, "http://localhost");
+    let backend = streaming_backend(&spec);
+    let delta = json!({"type": "response.output_text.delta", "delta": "a"});
+    let completed = json!({"type": "response.completed", "response": {"status": "completed"}});
+    // Deltas arrive within the idle timeout, for twice its length.
+    let frames = std::iter::repeat_n(format!("data: {delta}\n\n"), 6)
+        .chain([format!("data: {completed}\n\n")])
+        .collect();
+    let (mut response, server) = stream_events(&backend.http, frames, IDLE_TIMEOUT / 3).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut EventStream::default(),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    assert!(result.is_ok(), "a stream making progress must complete");
 }

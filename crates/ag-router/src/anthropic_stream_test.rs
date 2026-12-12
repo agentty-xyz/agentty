@@ -1,11 +1,56 @@
 //! Messages event stream accumulation and cache breakpoint tests; the
 //! conformance suite compares whole streamed responses with unstreamed ones.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use super::{MessagePayload, MessageStream, mark_cache_breakpoints};
-use crate::http::{SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use super::{AnthropicBackend, MessagePayload, MessageStream, mark_cache_breakpoints};
+use crate::http::test_support::{is_stalled, stream_events};
+use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
+
+#[tokio::test]
+async fn a_stream_of_only_pings_fails_once_its_idle_timeout_passes_without_progress() {
+    // Arrange
+    let idle_timeout = Duration::from_millis(300);
+    let spec = ProviderSpec::new(
+        "custom",
+        WireProtocol::AnthropicMessages,
+        "http://localhost",
+    );
+    let backend = AnthropicBackend::new(
+        &spec,
+        "claude".to_string(),
+        reqwest::header::HeaderMap::new(),
+        Arc::new(HttpTransport::streaming(idle_timeout).expect("HTTP client builds")),
+        None,
+        None,
+    );
+    let start = json!({"type": "message_start", "message": {"id": "msg_1"}});
+    // Pings arrive well within the idle timeout, for twice its length.
+    let frames = std::iter::once(event(&start))
+        .chain(std::iter::repeat_n(event(&json!({"type": "ping"})), 12))
+        .collect();
+    let (mut response, server) = stream_events(&backend.http, frames, idle_timeout / 6).await;
+
+    // Act
+    let result = backend
+        .read(
+            &mut response,
+            &mut MessageStream::new(false, false),
+            &mut RetryCount::default(),
+        )
+        .await;
+    drop(response);
+    server.await.expect("stream server should finish");
+
+    // Assert
+    let error = result.expect_err("a stream of only pings must fail");
+    assert!(is_stalled(&error), "expected a stall, got {error}");
+}
 
 /// Returns the server-sent event carrying `event`.
 fn event(event: &Value) -> String {

@@ -720,16 +720,17 @@ impl<'spec> ChatCompletionBackend<'spec> {
         retries: &mut RetryCount,
     ) -> Result<(), TransportError> {
         let mut grace = None;
+        let mut watch = self.http.progress_watch();
         loop {
             let next = match &mut grace {
                 Some(grace) => tokio::select! {
                     biased;
-                    next = response.chunk() => next,
+                    next = watch.chunk(response) => next,
                     () = grace => return Ok(()),
                 },
-                None => response.chunk().await,
+                None => watch.chunk(response).await,
             };
-            let Some(chunk) = next.map_err(TransportError::reqwest)? else {
+            let Some(chunk) = next? else {
                 break;
             };
             let done = chunks.push(&chunk)?;
@@ -741,6 +742,7 @@ impl<'spec> ChatCompletionBackend<'spec> {
                 return Ok(());
             }
             self.report(chunks).await;
+            watch.observe(chunks.progress);
             if chunks.failed() && grace.is_none() {
                 grace = Some(Box::pin(self.http.stream_failure_grace()));
             }
@@ -974,6 +976,10 @@ struct ChunkStream {
     observed: bool,
     /// Characters of content, reasoning, and call arguments read so far.
     output_chars: u64,
+    /// Chunks read so far that made progress: ones carrying text, part of
+    /// a call, a finish reason, usage, or a failure, rather than only an
+    /// empty delta.
+    progress: u64,
     /// Whether a call to [`OUTPUT_TOOL_NAME`] is the answer, so its
     /// arguments are answer text.
     output_tool: bool,
@@ -1178,12 +1184,14 @@ impl EventReader for ChunkStream {
         let chunk = serde_json::from_str::<ChatCompletionChunk>(data)
             .map_err(TransportError::InvalidResponse)?;
         if let Some(error) = chunk.error.and_then(ChunkError::reported) {
+            self.progress += 1;
             self.failure.get_or_insert(error);
         }
         self.id = self.id.take().or(chunk.id);
         self.model = self.model.take().or(chunk.model);
         self.system_fingerprint = self.system_fingerprint.take().or(chunk.system_fingerprint);
         if chunk.usage.is_some() {
+            self.progress += 1;
             self.usage = chunk.usage;
         }
         let first = chunk
@@ -1200,9 +1208,11 @@ impl EventReader for ChunkStream {
             self.usage = choice.usage;
         }
         if let Some(error) = choice.error.and_then(ChunkError::reported) {
+            self.progress += 1;
             self.failure.get_or_insert(error);
         }
         if choice.finish_reason.is_some() {
+            self.progress += 1;
             self.finish_reason = choice.finish_reason;
         }
         if choice.native_finish_reason.is_some() {
@@ -1212,6 +1222,7 @@ impl EventReader for ChunkStream {
             return Ok(false);
         };
         if let Some(text) = delta.content.filter(|text| !text.is_empty()) {
+            self.progress += 1;
             self.grow(text.len())?;
             self.output_chars += stream::output_chars(&text);
             if self.repetition.push(&text) {
@@ -1223,6 +1234,7 @@ impl EventReader for ChunkStream {
         if let Some(text) = reported_reasoning(delta.reasoning_content, delta.reasoning)
             .filter(|text| !text.is_empty())
         {
+            self.progress += 1;
             self.grow(text.len())?;
             self.output_chars += stream::output_chars(&text);
             self.reasoning_content
@@ -1231,6 +1243,7 @@ impl EventReader for ChunkStream {
             self.report(ResponseDelta::Reasoning(text));
         }
         for call in delta.tool_calls.into_iter().flatten() {
+            self.progress += 1;
             self.read_call(call)?;
         }
 

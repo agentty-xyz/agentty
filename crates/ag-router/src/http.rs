@@ -16,7 +16,7 @@ use thiserror::Error;
 
 use crate::exchange::{Exchange, ExchangeRecorder};
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
-use crate::stream::StreamClosed;
+use crate::stream::{ProgressWatch, StreamClosed};
 use crate::{model, rate_limit, schema as schema_contract};
 
 pub(crate) const ERROR_BODY_LIMIT_BYTES: usize = 4 * 1024;
@@ -194,9 +194,17 @@ pub(crate) struct HttpTransport {
     clock: RetryClock,
     /// Recorder each exchange is written to, when recording is on.
     recorder: Option<Arc<ExchangeRecorder>>,
-    /// Bound for one whole request, body included, or `None` for a
-    /// streaming transport, whose responses only its idle timeout bounds.
-    request_timeout: Option<Duration>,
+    bound: RequestBound,
+}
+
+/// How an [`HttpTransport`] bounds the time one request may take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RequestBound {
+    /// The whole request, body included, of an unstreamed response.
+    Whole(Duration),
+    /// Only the absence of progress, for a streamed response: see
+    /// [`HttpTransport::streaming`].
+    Progress(Duration),
 }
 
 impl HttpTransport {
@@ -207,19 +215,26 @@ impl HttpTransport {
             client: self.client.clone(),
             clock: self.clock,
             recorder: Some(recorder),
-            request_timeout: self.request_timeout,
+            bound: self.bound,
         }
     }
 
     /// Creates a transport for streamed responses, which no wall-clock time
-    /// bounds: a response that keeps streaming is read to its end, however
-    /// long it runs, but fails once the connection stays silent for
-    /// `idle_timeout`, while waiting for the response or between its chunks.
+    /// bounds: a response that keeps making progress is read to its end,
+    /// however long it runs. A request fails when no response arrives within
+    /// `idle_timeout` of sending, or when the body stays silent for
+    /// `idle_timeout` between chunks; a stream reader watching it through
+    /// [`Self::progress_watch`] also fails it once `idle_timeout` passes
+    /// without an event that carries content or lifecycle data, so
+    /// keepalives do not hold a stalled stream open.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
     pub(crate) fn streaming(idle_timeout: Duration) -> Result<Self, HttpClientError> {
-        Self::build(reqwest::Client::builder().read_timeout(idle_timeout), None)
+        Self::build(
+            reqwest::Client::builder().read_timeout(idle_timeout),
+            RequestBound::Progress(idle_timeout),
+        )
     }
 
     /// Creates a transport for unstreamed responses, whose requests each
@@ -233,15 +248,14 @@ impl HttpTransport {
         builder: reqwest::ClientBuilder,
         request_timeout: Duration,
     ) -> Result<Self, HttpClientError> {
-        Self::build(builder, Some(request_timeout))
+        Self::build(builder, RequestBound::Whole(request_timeout))
     }
 
-    /// Creates a transport whose requests each time out after
-    /// `request_timeout`, when one is given, and whose client `builder`
-    /// builds.
+    /// Creates a transport whose requests `bound` bounds and whose client
+    /// `builder` builds.
     fn build(
         builder: reqwest::ClientBuilder,
-        request_timeout: Option<Duration>,
+        bound: RequestBound,
     ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -249,8 +263,21 @@ impl HttpTransport {
             client: Self::client(builder)?,
             clock: RetryClock::system(),
             recorder: None,
-            request_timeout,
+            bound,
         })
+    }
+
+    /// Returns the watch a stream reader reads its chunks through, which
+    /// fails the stream once it makes no progress for the idle timeout of a
+    /// streaming transport, timed on this transport's clock; under a
+    /// whole-request bound it never fires.
+    pub(crate) fn progress_watch(&self) -> ProgressWatch {
+        let idle_timeout = match self.bound {
+            RequestBound::Progress(idle_timeout) => Some(idle_timeout),
+            RequestBound::Whole(_) => None,
+        };
+
+        ProgressWatch::new(idle_timeout, self.clock.sleep)
     }
 
     /// Builds a client that follows no redirect, so authentication and
@@ -301,7 +328,7 @@ impl HttpTransport {
                 .client
                 .post(request.endpoint())
                 .headers(request.headers().clone());
-            if let Some(request_timeout) = self.request_timeout {
+            if let RequestBound::Whole(request_timeout) = self.bound {
                 builder = builder.timeout(request_timeout);
             }
             let response = builder
@@ -1106,4 +1133,4 @@ mod delivery_tests;
 
 #[cfg(test)]
 #[path = "http_support_test.rs"]
-mod test_support;
+pub(crate) mod test_support;

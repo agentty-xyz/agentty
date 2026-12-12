@@ -9,11 +9,11 @@ use std::time::Duration;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
 
-use super::test_support::PostJson as _;
+use super::test_support::{PostJson as _, serve_chunked};
 use super::{
-    ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RetryClock, SUCCESS_BODY_LIMIT_BYTES,
-    TransportError, append_success_chunk, has_context_overflow_marker, is_quota_exceeded,
-    stream_failure_status,
+    ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RequestBound, RetryClock,
+    SUCCESS_BODY_LIMIT_BYTES, TransportError, append_success_chunk, has_context_overflow_marker,
+    is_quota_exceeded, stream_failure_status,
 };
 use crate::model;
 use crate::retry::RetryPolicy;
@@ -522,44 +522,20 @@ const STREAM_CHUNK_GAP: Duration = Duration::from_millis(100);
 /// Chunks of a body that keeps streaming: ten gaps run for about a second.
 const STREAM_CHUNKS: usize = 10;
 
-/// Serves one chunked JSON array to the first request on a local listener:
-/// its opening chunk at once, then `chunks` elements each after `gap`, and
-/// its closing chunk after `gap` again.
+/// Serves one chunked JSON array of `chunks` zeros to the first request on
+/// a local listener, each of its chunks after `gap`.
 fn serve_streamed_body(
     chunks: usize,
     gap: Duration,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("stream listener should bind");
-    let address = listener
-        .local_addr()
-        .expect("stream listener should have an address");
-    let server = tokio::task::spawn_blocking(move || {
-        let (mut stream, _) = listener.accept().expect("server should accept a request");
-        super::test_support::read_request(&mut stream).expect("server should read request");
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: \
-                    chunked\r\nConnection: close\r\n\r\n1\r\n[\r\n";
-        let elements = (0..chunks).map(|index| {
-            if index == 0 {
-                "1\r\n0\r\n"
-            } else {
-                "2\r\n,0\r\n"
-            }
-        });
-        let mut frames = std::iter::once(head)
-            .chain(elements)
-            .chain(std::iter::once("1\r\n]\r\n0\r\n\r\n"));
-        // Once the client gives up, writing fails, and the rest is not sent.
-        let _ = frames.try_for_each(|frame| {
-            if frame != head {
-                std::thread::sleep(gap);
-            }
-            stream
-                .write_all(frame.as_bytes())
-                .and_then(|()| stream.flush())
-        });
-    });
+    let elements = (0..chunks).map(|index| if index == 0 { "0" } else { ",0" });
+    let frames = std::iter::once("[")
+        .chain(elements)
+        .chain(["]"])
+        .map(str::to_string)
+        .collect();
 
-    (address, server)
+    serve_chunked("application/json", frames, gap)
 }
 
 /// Returns whether `error` is a timed-out read or request.
@@ -597,7 +573,7 @@ async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time(
     bounded_server.await.expect("bounded server should finish");
 
     // Assert
-    assert_eq!(streaming.request_timeout, None);
+    assert_eq!(streaming.bound, RequestBound::Progress(idle_timeout));
     assert_eq!(
         streamed.expect("a body that keeps streaming must be read to its end"),
         vec![0; STREAM_CHUNKS]
@@ -715,16 +691,7 @@ async fn timed_out_request_is_reported_without_a_retry() {
     let connections = server.await.expect("timeout server should finish");
 
     // Assert
-    assert!(
-        matches!(
-            &error,
-            TransportError::Transport(source)
-                if source
-                    .downcast_ref::<reqwest::Error>()
-                    .is_some_and(reqwest::Error::is_timeout)
-        ),
-        "expected a timeout, got {error}"
-    );
+    assert!(is_timeout(&error), "expected a timeout, got {error}");
     assert!(!error_chain(&error).contains("query-secret"));
     assert_eq!(connections, 1, "a timeout must not be retried");
 }
