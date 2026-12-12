@@ -196,9 +196,9 @@ summarization runs first. The captured diff is split into one node per fragment 
 provider calls; a cross-file node joins every fragment's validated review, and a
 consolidation node joins both phases through exact pinned inputs. When a single-batch
 review reports no candidate finding, consolidation sends no provider request and keeps
-the cross-file pass's project impact, or discovery's when that pass wrote none. Every
-node is a `BackgroundRead` fresh utility, so reviews overlap ordinary session work and
-conflict-free sync.
+discovery's project impact, or the cross-file pass's when discovery wrote none and that
+pass also reviewed the diff whole. Every node is a `BackgroundRead` fresh utility, so
+reviews overlap ordinary session work and conflict-free sync.
 
 Fragment nodes run in bounded waves, the executor's wave limit, with a shared cap on
 concurrent provider calls. A failure drains running peers and stops later waves;

@@ -562,23 +562,28 @@ pub(super) async fn cross_file_review(
     })
 }
 
-/// Settles a single-batch review without candidate findings in code. Both
-/// phases then describe the whole diff, so only one phase's impact is kept:
-/// the cross-file pass's final whole-diff view, else discovery's. Returns
-/// `None` when consolidation still needs a provider to reconcile findings or
-/// the impact of several fragments.
+/// Settles a single-batch review without candidate findings in code, keeping
+/// one phase's impact rather than near-duplicate wordings of the same effect.
+/// The single discovery batch reviewed the whole diff for every effect, so its
+/// impact wins. The cross-file pass looks only for missed risks, so its impact
+/// is used only when discovery wrote none and `whole_diff_cross_file` says that
+/// pass also completed as one batch; a split pass describes only fragments.
+/// Returns `None` when consolidation still needs a provider to reconcile
+/// findings or the impact of several discovery fragments.
 pub(super) fn settled_review(
     candidates: &FocusedReview,
-    cross_file: &FocusedReview,
+    discovery: &FocusedReview,
     batches: usize,
+    whole_diff_cross_file: bool,
 ) -> Option<FocusedReview> {
     if batches != 1 || !candidates.suggestions.is_empty() {
         return None;
     }
-    let impact = if cross_file.project_impact.is_empty() {
+    // Without discovery impact, the merged candidates hold only cross-file's.
+    let impact = if discovery.project_impact.is_empty() && whole_diff_cross_file {
         candidates
     } else {
-        cross_file
+        discovery
     };
 
     Some(merged([FocusedReview {

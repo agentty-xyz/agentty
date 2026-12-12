@@ -1466,16 +1466,50 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
     assert_eq!(error.to_string(), "render failed");
 }
 
-/// Discovery's wording of the effect every candidate-free fixture describes.
+/// Discovery's wording of the effect the candidate-free fixtures describe.
 const DISCOVERY_IMPACT: &str = "Adds a retry path to request sending.";
 
-/// Reviews `diff` through the graph without candidate findings. Discovery
-/// and the cross-file pass word the same effect differently, the cross-file
-/// pass replies with `cross_file_impact`, and reduce consolidates both.
-/// Returns the review text, the review prompts sent, and the progress shown.
-async fn review_without_candidates(
+/// The cross-file pass's different wording of the same effect.
+const CROSS_FILE_IMPACT: &str = "Introduces retries for failed requests.";
+
+/// Impact only the reduce request reports.
+const REDUCED_IMPACT: &str = "Consolidated retry impact.";
+
+/// Discovery reply: impact without candidate findings.
+const DISCOVERY_REVIEW: &str =
+    r#"{"project_impact":["Adds a retry path to request sending."],"suggestions":[]}"#;
+
+/// Cross-file reply: differently worded impact without candidate findings.
+const CROSS_FILE_REVIEW: &str =
+    r#"{"project_impact":["Introduces retries for failed requests."],"suggestions":[]}"#;
+
+/// Reply with neither impact nor candidate findings.
+const EMPTY_REVIEW: &str = r#"{"project_impact":[],"suggestions":[]}"#;
+
+/// One-file diff whose phases see it whole only while a prompt holds both
+/// marker lines; any split fragment lacks one of them.
+fn splittable_diff() -> String {
+    format!(
+        "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -0,0 +1,202 @@\n+first\n{}+last\n",
+        "+change\n".repeat(200)
+    )
+}
+
+/// Whether `prompt` holds the whole `splittable_diff`.
+fn holds_whole_diff(prompt: &str) -> bool {
+    prompt.contains("+first\n") && prompt.contains("+last\n")
+}
+
+/// Reviews `diff` through the graph, replying `discovery` and `cross_file`
+/// review JSON to their phases and `REDUCED_IMPACT` to reduce. Prompts that
+/// `oversized` accepts get a provider size error, which splits their
+/// fragment. Returns the review text, the review prompts answered, and the
+/// progress shown.
+async fn review_with_replies(
     diff: &str,
-    cross_file_impact: &'static str,
+    discovery: &'static str,
+    cross_file: &'static str,
+    oversized: fn(&str) -> bool,
 ) -> (String, Vec<String>, Vec<ReviewProgress>) {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let recorded = prompts.clone();
@@ -1487,20 +1521,27 @@ async fn review_without_candidates(
                 usage: TurnUsage::default(),
             });
         }
-        let impact = if request.prompt.starts_with("Reduce review:") {
-            r#"["Consolidated retry impact."]"#.to_string()
+        if oversized(&request.prompt) {
+            return Err(OneShotError::new("contextWindowExceeded"));
+        }
+        let answer = if request.prompt.starts_with("Reduce review:") {
+            format!(r#"{{"project_impact":["{REDUCED_IMPACT}"],"suggestions":[]}}"#)
         } else if request.prompt.starts_with("Cross-file review:") {
-            cross_file_impact.to_string()
+            cross_file.to_string()
         } else {
-            format!(r#"["{DISCOVERY_IMPACT}"]"#)
+            discovery.to_string()
         };
-        recorded.lock().expect("prompts").push(request.prompt);
-        Ok(OneShotSubmission {
-            response: AgentResponse::plain(format!(
-                r#"{{"project_impact":{impact},"suggestions":[]}}"#
-            )),
-            usage: TurnUsage::default(),
-        })
+        recorded
+            .lock()
+            .expect("prompts")
+            .push(request.prompt.clone());
+        Ok(accounted(
+            &request,
+            OneShotSubmission {
+                response: AgentResponse::plain(answer),
+                usage: TurnUsage::default(),
+            },
+        ))
     });
     let progress = Arc::new(Mutex::new(Vec::new()));
     let observed = progress.clone();
@@ -1514,32 +1555,35 @@ async fn review_without_candidates(
         move |update| observed.lock().expect("progress").push(update),
     )
     .await
-    .expect("complete review");
+    .expect("review");
     let prompts = prompts.lock().expect("prompts").clone();
     let progress = progress.lock().expect("progress").clone();
 
     (text, prompts, progress)
 }
 
+/// Whether any answered prompt was a reduce request.
+fn reduced(prompts: &[String]) -> bool {
+    prompts
+        .iter()
+        .any(|prompt| prompt.starts_with("Reduce review:"))
+}
+
 #[tokio::test]
-async fn single_batch_without_candidates_keeps_only_the_cross_file_impact() {
+async fn single_batch_without_candidates_keeps_only_the_discovery_impact() {
     // Arrange
     let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
 
     // Act
     let (text, prompts, progress) =
-        review_without_candidates(diff, r#"["Introduces retries for failed requests."]"#).await;
+        review_with_replies(diff, DISCOVERY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
     assert_eq!(prompts.len(), 2);
-    assert!(
-        prompts
-            .iter()
-            .all(|prompt| !prompt.starts_with("Reduce review:"))
-    );
+    assert!(!reduced(&prompts));
     assert!(!progress.contains(&ReviewProgress::Reducing));
-    assert!(text.contains("Introduces retries for failed requests."));
-    assert!(!text.contains(DISCOVERY_IMPACT));
+    assert!(text.contains(DISCOVERY_IMPACT));
+    assert!(!text.contains(CROSS_FILE_IMPACT));
     assert_eq!(
         FocusedReviewStatus::for_text(&text),
         FocusedReviewStatus::Ready
@@ -1547,20 +1591,87 @@ async fn single_batch_without_candidates_keeps_only_the_cross_file_impact() {
 }
 
 #[tokio::test]
-async fn single_batch_without_candidates_falls_back_to_discovery_impact() {
+async fn single_batch_without_discovery_impact_keeps_a_whole_diff_cross_file_impact() {
     // Arrange
     let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
 
     // Act
-    let (text, prompts, _) = review_without_candidates(diff, "[]").await;
+    let (text, prompts, _) =
+        review_with_replies(diff, EMPTY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
-    assert_eq!(prompts.len(), 2);
-    assert!(text.contains(DISCOVERY_IMPACT));
+    assert!(!reduced(&prompts));
+    assert!(text.contains(CROSS_FILE_IMPACT));
     assert_eq!(
         FocusedReviewStatus::for_text(&text),
         FocusedReviewStatus::Ready
     );
+}
+
+#[tokio::test]
+async fn split_cross_file_pass_never_supplies_the_whole_diff_impact() {
+    // Arrange
+    let diff = splittable_diff();
+
+    // Act
+    let (text, prompts, _) =
+        review_with_replies(&diff, EMPTY_REVIEW, CROSS_FILE_REVIEW, |prompt| {
+            prompt.starts_with("Cross-file review:") && holds_whole_diff(prompt)
+        })
+        .await;
+
+    // Assert
+    let cross_file = prompts
+        .iter()
+        .filter(|prompt| prompt.starts_with("Cross-file review:"))
+        .count();
+    assert!(cross_file > 1, "{cross_file}");
+    assert!(!reduced(&prompts));
+    assert!(!text.contains(CROSS_FILE_IMPACT));
+}
+
+#[tokio::test]
+async fn cross_file_candidates_still_send_the_reduce_request() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let cross_file =
+        r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"Cross-file risk."}]}"#;
+
+    // Act
+    let (text, prompts, progress) =
+        review_with_replies(diff, DISCOVERY_REVIEW, cross_file, |_| false).await;
+
+    // Assert
+    assert!(
+        prompts
+            .last()
+            .is_some_and(|prompt| prompt.starts_with("Reduce review: 1 candidates."))
+    );
+    assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+#[tokio::test]
+async fn discovery_split_by_a_size_error_still_consolidates_impact() {
+    // Arrange
+    let diff = splittable_diff();
+
+    // Act
+    let (text, prompts, progress) =
+        review_with_replies(&diff, DISCOVERY_REVIEW, CROSS_FILE_REVIEW, |prompt| {
+            !prompt.starts_with("Cross-file review:") && holds_whole_diff(prompt)
+        })
+        .await;
+
+    // Assert
+    assert!(
+        prompts
+            .last()
+            .is_some_and(|prompt| prompt.starts_with("Reduce review: 0 candidates."))
+    );
+    assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
+    assert!(text.contains(REDUCED_IMPACT));
+    assert!(!text.contains(DISCOVERY_IMPACT));
 }
 
 #[tokio::test]
@@ -1579,7 +1690,7 @@ async fn several_fragments_without_candidates_still_consolidate_impact() {
 
     // Act
     let (text, prompts, progress) =
-        review_without_candidates(&diff, r#"["Introduces retries for failed requests."]"#).await;
+        review_with_replies(&diff, DISCOVERY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
     assert!(
@@ -1588,9 +1699,9 @@ async fn several_fragments_without_candidates_still_consolidate_impact() {
             .is_some_and(|prompt| prompt.starts_with("Reduce review: 0 candidates."))
     );
     assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
-    assert!(text.contains("Consolidated retry impact."));
+    assert!(text.contains(REDUCED_IMPACT));
     assert!(!text.contains(DISCOVERY_IMPACT));
-    assert!(!text.contains("Introduces retries for failed requests."));
+    assert!(!text.contains(CROSS_FILE_IMPACT));
 }
 
 #[tokio::test]

@@ -653,29 +653,37 @@ impl ReviewPhase {
     /// review, settled in code when a single batch found no candidates.
     async fn consolidate(&self) -> Result<FocusedReview, OneShotError> {
         let review = self.inputs(|_| true)?;
-        let cross_file = self.inputs(|name| name == CROSS_FILE_NODE)?;
-        let (batches, mut context) = {
+        let discovery = self.inputs(|name| name != CROSS_FILE_NODE)?;
+        let (batches, whole_diff_cross_file, mut context) = {
             let results = self.state.lock();
 
-            (results.completed.len(), results.context.clone())
+            (
+                results.completed.len(),
+                matches!(
+                    results.cross_file,
+                    Some(Ok(ReviewedBatches { completed: 1, .. }))
+                ),
+                results.context.clone(),
+            )
         };
-        let result =
-            if let Some(settled) = review_prompt::settled_review(&review, &cross_file, batches) {
-                Ok(settled)
-            } else {
-                (self.progress)(ReviewProgress::Reducing);
-                review_prompt::reduce_review(
-                    self.client.as_ref(),
-                    &self.request,
-                    &review,
-                    &self.diff,
-                    &mut context,
-                    self.render.as_ref(),
-                    &self.budget,
-                )
-                .await
-                .map(|result| review_prompt::merged([result]))
-            };
+        let result = if let Some(settled) =
+            review_prompt::settled_review(&review, &discovery, batches, whole_diff_cross_file)
+        {
+            Ok(settled)
+        } else {
+            (self.progress)(ReviewProgress::Reducing);
+            review_prompt::reduce_review(
+                self.client.as_ref(),
+                &self.request,
+                &review,
+                &self.diff,
+                &mut context,
+                self.render.as_ref(),
+                &self.budget,
+            )
+            .await
+            .map(|result| review_prompt::merged([result]))
+        };
         let mut results = self.state.lock();
         results.context = context;
         results.consolidation = Some(result.clone());
