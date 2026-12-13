@@ -1090,25 +1090,12 @@ pub(crate) use closure_columns;
 pub(crate) fn closure_of(row: &PgRow) -> Result<Notice<ClosureKey>, SyncError> {
     let milestone: i64 = column(row, "milestone_number")?;
     let closed_at_ms: i64 = column(row, "closed_at_ms")?;
-    let status: String = column(row, "status")?;
-    let outcome: Option<String> = column(row, "outcome")?;
-    let attempts: i64 = column(row, "attempts")?;
-    let due_at_ms: i64 = column(row, "due_at_ms")?;
-    let created_at_ms: i64 = column(row, "created_at_ms")?;
-    let updated_at_ms: i64 = column(row, "updated_at_ms")?;
+    let key = ClosureKey {
+        closed_at_ms: closed_at_ms.cast_unsigned(),
+        milestone: milestone.cast_unsigned(),
+    };
 
-    Ok(Notice {
-        attempts: attempts.cast_unsigned(),
-        created_at_ms: created_at_ms.cast_unsigned(),
-        due_at_ms: due_at_ms.cast_unsigned(),
-        key: ClosureKey {
-            closed_at_ms: closed_at_ms.cast_unsigned(),
-            milestone: milestone.cast_unsigned(),
-        },
-        outcome: outcome_from(outcome)?,
-        status: NoticeStatus::parse(&status).ok_or_else(undecodable)?,
-        updated_at_ms: updated_at_ms.cast_unsigned(),
-    })
+    notice_state(row, key)
 }
 
 /// The columns of `question_notices n` that [`notice_of`] reads.
@@ -1133,6 +1120,17 @@ pub(crate) fn outcome_from(name: Option<String>) -> Result<Option<NoticeOutcome>
 pub(crate) fn notice_of(row: &PgRow) -> Result<Notice, SyncError> {
     let task: i64 = column(row, "task_number")?;
     let set_at_ms: i64 = column(row, "set_at_ms")?;
+    let key = NoticeKey {
+        set_at_ms: set_at_ms.cast_unsigned(),
+        task: task.cast_unsigned(),
+    };
+
+    notice_state(row, key)
+}
+
+/// Returns the notice `key` names with the status, outcome, attempts, and times
+/// a row of either notice's columns holds.
+fn notice_state<Key>(row: &PgRow, key: Key) -> Result<Notice<Key>, SyncError> {
     let status: String = column(row, "status")?;
     let outcome: Option<String> = column(row, "outcome")?;
     let attempts: i64 = column(row, "attempts")?;
@@ -1144,10 +1142,7 @@ pub(crate) fn notice_of(row: &PgRow) -> Result<Notice, SyncError> {
         attempts: attempts.cast_unsigned(),
         created_at_ms: created_at_ms.cast_unsigned(),
         due_at_ms: due_at_ms.cast_unsigned(),
-        key: NoticeKey {
-            set_at_ms: set_at_ms.cast_unsigned(),
-            task: task.cast_unsigned(),
-        },
+        key,
         outcome: outcome_from(outcome)?,
         status: NoticeStatus::parse(&status).ok_or_else(undecodable)?,
         updated_at_ms: updated_at_ms.cast_unsigned(),

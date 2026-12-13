@@ -1991,33 +1991,12 @@ impl Store for MemoryStore {
     }
 
     async fn due_notices(&self, now_ms: u64, limit: usize) -> Result<Vec<DueNotice>, SyncError> {
-        let state = self.state();
-        let mut due: Vec<DueNotice> = state
-            .projects
-            .iter()
-            .flat_map(|(project, ledger)| {
-                ledger
-                    .notices
-                    .values()
-                    .filter(|notice| {
-                        notice.status == NoticeStatus::Pending && notice.due_at_ms <= now_ms
-                    })
-                    .map(|notice| DueNotice {
-                        notice: *notice,
-                        project: project.clone(),
-                    })
-            })
-            .collect();
-        due.sort_by(|left, right| {
-            (left.notice.due_at_ms, &left.project.key, left.notice.key).cmp(&(
-                right.notice.due_at_ms,
-                &right.project.key,
-                right.notice.key,
-            ))
-        });
-        due.truncate(limit);
-
-        Ok(due)
+        Ok(due_in(
+            &self.state(),
+            |ledger| &ledger.notices,
+            now_ms,
+            limit,
+        ))
     }
 
     async fn finish_notice(
@@ -2030,7 +2009,9 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
 
-        Ok(ledger.change_notice(key, |notice| notice.ended(ending, now_ms)))
+        Ok(change_in(&mut ledger.notices, key, |notice| {
+            notice.ended(ending, now_ms)
+        }))
     }
 
     async fn reschedule_notice(
@@ -2043,7 +2024,9 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
 
-        Ok(ledger.change_notice(key, |notice| notice.rescheduled(due_at_ms, now_ms)))
+        Ok(change_in(&mut ledger.notices, key, |notice| {
+            notice.rescheduled(due_at_ms, now_ms)
+        }))
     }
 
     async fn due_closures(
@@ -2051,33 +2034,12 @@ impl Store for MemoryStore {
         now_ms: u64,
         limit: usize,
     ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError> {
-        let state = self.state();
-        let mut due: Vec<DueNotice<ClosureKey>> = state
-            .projects
-            .iter()
-            .flat_map(|(project, ledger)| {
-                ledger
-                    .closures
-                    .values()
-                    .filter(|notice| {
-                        notice.status == NoticeStatus::Pending && notice.due_at_ms <= now_ms
-                    })
-                    .map(|notice| DueNotice {
-                        notice: *notice,
-                        project: project.clone(),
-                    })
-            })
-            .collect();
-        due.sort_by(|left, right| {
-            (left.notice.due_at_ms, &left.project.key, left.notice.key).cmp(&(
-                right.notice.due_at_ms,
-                &right.project.key,
-                right.notice.key,
-            ))
-        });
-        due.truncate(limit);
-
-        Ok(due)
+        Ok(due_in(
+            &self.state(),
+            |ledger| &ledger.closures,
+            now_ms,
+            limit,
+        ))
     }
 
     async fn finish_closure(
@@ -2090,7 +2052,9 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
 
-        Ok(ledger.change_closure(key, |notice| notice.ended(ending, now_ms)))
+        Ok(change_in(&mut ledger.closures, key, |notice| {
+            notice.ended(ending, now_ms)
+        }))
     }
 
     async fn reschedule_closure(
@@ -2103,7 +2067,9 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
 
-        Ok(ledger.change_closure(key, |notice| notice.rescheduled(due_at_ms, now_ms)))
+        Ok(change_in(&mut ledger.closures, key, |notice| {
+            notice.rescheduled(due_at_ms, now_ms)
+        }))
     }
 
     async fn authenticate(
@@ -2755,38 +2721,6 @@ impl Ledger {
         }
     }
 
-    /// Replaces the notice `key` with what `change` makes of it, and returns
-    /// whether it did: it does not when there is no such notice or `change`
-    /// answers `None`.
-    fn change_notice(
-        &mut self,
-        key: NoticeKey,
-        change: impl FnOnce(&Notice) -> Option<Notice>,
-    ) -> bool {
-        let Some(changed) = self.notices.get(&key).and_then(change) else {
-            return false;
-        };
-        self.notices.insert(key, changed);
-
-        true
-    }
-
-    /// Replaces the milestone-closed notice `key` with what `change` makes of
-    /// it, and returns whether it did: it does not when there is no such
-    /// notice or `change` answers `None`.
-    fn change_closure(
-        &mut self,
-        key: ClosureKey,
-        change: impl FnOnce(&Notice<ClosureKey>) -> Option<Notice<ClosureKey>>,
-    ) -> bool {
-        let Some(changed) = self.closures.get(&key).and_then(change) else {
-            return false;
-        };
-        self.closures.insert(key, changed);
-
-        true
-    }
-
     /// Closes the milestone of task `number`, which has just closed, when
     /// that leaves it none open, as [`milestone::automatic_closure`] decides:
     /// it appends the event the closure's status names with the automatic
@@ -3373,6 +3307,58 @@ impl IdeaRun {
 pub(super) struct LiveClaim {
     pub(super) hold: Hold,
     pub(super) id_hash: SecretHash,
+}
+
+/// Returns the pending notices that `notices` picks from each project's ledger
+/// and that are due at `now_ms`, earliest first and then by project and key,
+/// at most `limit`.
+fn due_in<Key: Copy + Ord>(
+    state: &State,
+    notices: impl Fn(&Ledger) -> &BTreeMap<Key, Notice<Key>>,
+    now_ms: u64,
+    limit: usize,
+) -> Vec<DueNotice<Key>> {
+    let mut due: Vec<DueNotice<Key>> = state
+        .projects
+        .iter()
+        .flat_map(|(project, ledger)| {
+            notices(ledger)
+                .values()
+                .filter(|notice| {
+                    notice.status == NoticeStatus::Pending && notice.due_at_ms <= now_ms
+                })
+                .map(|notice| DueNotice {
+                    notice: *notice,
+                    project: project.clone(),
+                })
+        })
+        .collect();
+    due.sort_by(|left, right| {
+        (left.notice.due_at_ms, &left.project.key, left.notice.key).cmp(&(
+            right.notice.due_at_ms,
+            &right.project.key,
+            right.notice.key,
+        ))
+    });
+    due.truncate(limit);
+
+    due
+}
+
+/// Replaces the notice `key` of `notices` with what `change` makes of it, and
+/// returns whether it did: it does not when there is no such notice or
+/// `change` answers `None`.
+fn change_in<Key: Copy + Ord>(
+    notices: &mut BTreeMap<Key, Notice<Key>>,
+    key: Key,
+    change: impl FnOnce(&Notice<Key>) -> Option<Notice<Key>>,
+) -> bool {
+    let Some(changed) = notices.get(&key).and_then(change) else {
+        return false;
+    };
+    notices.insert(key, changed);
+
+    true
 }
 
 /// Returns the counts of `entries` by the state derived at `staleness`.
