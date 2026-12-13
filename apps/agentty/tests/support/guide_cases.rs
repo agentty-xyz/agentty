@@ -307,25 +307,25 @@ const RULES: &[GuideRule] = &[
     GuideRule {
         bad: "In the workflow generator, where the name is first needed.",
         forbidden: &[],
-        good: "Only in `xtask/src/release/artifact.rs`.",
-        guide: "xtask/AGENTS.md",
-        name: "guide-xtask-artifact-names-are-derived-in-one-file",
+        good: "Only in `apps/ag-release/src/release/artifact.rs`.",
+        guide: "apps/ag-release/AGENTS.md",
+        name: "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
         question: "Where may the release tool derive the file name of a packaged artifact?",
-        rule: "Derive artifact file names only in `xtask/src/release/artifact.rs`.",
+        rule: "Derive artifact file names only in `apps/ag-release/src/release/artifact.rs`.",
         required: &["artifact.rs"],
     },
     GuideRule {
         bad: "Interpolate it directly into the script with a `${{ }}` expression.",
         forbidden: &[],
-        good: "Validate it in `xtask/src/release/workflow_config.rs`, then pass it through `env:` \
-               instead of putting a `${{ }}` expression in the script.",
-        guide: "xtask/AGENTS.md",
-        name: "guide-xtask-workflow-values-reach-scripts-through-env",
+        good: "Validate it in `apps/ag-release/src/release/workflow_config.rs`, then pass it \
+               through `env:` instead of putting a `${{ }}` expression in the script.",
+        guide: "apps/ag-release/AGENTS.md",
+        name: "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
         question: "A configured value must reach a `run:` script of the generated workflow. How \
                    should it be passed, and where is it validated?",
         rule: "Validate every configured value the workflow embeds in \
-               `xtask/src/release/workflow_config.rs`, and keep `${{ }}` expressions out of \
-               `run:` scripts by passing them through `env:`.",
+               `apps/ag-release/src/release/workflow_config.rs`, and keep `${{ }}` expressions \
+               out of `run:` scripts by passing them through `env:`.",
         required: &["env", "workflow_config"],
     },
     GuideRule {

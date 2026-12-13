@@ -15,10 +15,7 @@ mod e2e_container;
 mod file_system;
 mod forge_text;
 mod format_changed;
-mod release;
-mod release_gate;
 mod repository;
-mod semver_check;
 mod slow_test;
 mod timing;
 mod validation;
@@ -91,18 +88,6 @@ enum Command {
     ForgeText(forge_text::Options),
     /// Formats Rust files changed since the branch fork point.
     Fmt(format_changed::Options),
-    /// Plans, builds, and packages GitHub releases of the workspace's
-    /// binaries, and generates their release workflow.
-    Release {
-        #[command(subcommand)]
-        command: release::Command,
-    },
-    /// Writes whether a change moves the workspace version or edits an input
-    /// of the published-crate release checks.
-    ReleaseGate(release_gate::Options),
-    /// Runs `cargo semver-checks` for the published library crates that have
-    /// a crates.io release.
-    SemverChecks(semver_check::Options),
     /// Reports slow tests in a nextest `JUnit` report and checks a duration
     /// threshold against an allowlist.
     SlowTests(slow_test::Options),
@@ -131,10 +116,6 @@ fn main() -> ExitCode {
         Some(Command::E2eContainer) => e2e_container::run(),
         Some(Command::ForgeText(options)) => forge_text::run(&options),
         Some(Command::Fmt(options)) => format_changed::run(&options),
-        // The release commands report their own errors.
-        Some(Command::Release { command }) => return release::run(&command),
-        Some(Command::ReleaseGate(options)) => release_gate::run(&options),
-        Some(Command::SemverChecks(options)) => semver_check::run(&options),
         Some(Command::SlowTests(options)) => slow_test::run(&options),
         Some(Command::Validate(options)) => validation::run(options),
     };

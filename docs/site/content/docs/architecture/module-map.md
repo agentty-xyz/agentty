@@ -29,6 +29,7 @@ the module docstrings directly.
 | `ag-layout`      | Repository layout check: `apps/` binaries, `crates/` libraries    |
 | `ag-noise`       | Noise handshakes and encrypted sessions for remote control        |
 | `ag-protocol`    | Response schemas, parsing, prompt envelopes                       |
+| `ag-release`     | Release planning, packaging, workflow, and published-crate checks |
 | `ag-relay`       | Embeddable remote-control relay: device streams and admission     |
 | `ag-remote`      | Remote-control protocol, pairing, and the relay link              |
 | `ag-router`      | Structured chat routing and provider transports                   |
@@ -43,11 +44,12 @@ the module docstrings directly.
 | `sync-server`    | Self-hosted Sync binary: serving, and member and token commands   |
 | `testty`         | PTY assertions and visual recordings                              |
 
-Packages that ship binaries (`agentty`, `ag-harness-cli`, `sync-server`, `testty`, which
-also keeps its library) live under `apps/` and libraries under `crates/`; a check
-enforces that split. Logic more than one package uses belongs in a library, and an app
-keeps only logic nothing else uses. Repository tooling, from maintenance checks to
-release planning, packaging, and the release workflow, is the root `xtask/` package. See
+Packages that ship binaries (`agentty`, `ag-harness-cli`, `ag-release`, `sync-server`,
+`testty`, which also keeps its library) live under `apps/` and libraries under
+`crates/`; a check enforces that split. Logic more than one package uses belongs in a
+library, and an app keeps only logic nothing else uses. Repository maintenance checks
+are the root `xtask/` package; release planning, packaging, the release workflow, and
+the published-crate checks are the `ag-release` app under `apps/`. See
 [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
 harness sessions calls first in `main` so its executable serves as the native sandbox

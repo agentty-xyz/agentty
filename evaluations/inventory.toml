@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "8d1970243ea05f5a69e0faac1e78c5fd8e514b682f348175e778b9b543cf5609"
+sha256 = "67a16166672db181727e40c376099665547263ba72d381a37d848e6cd193fa52"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
@@ -1452,16 +1452,23 @@ sha256 = "ed2cf064b563866e55e844405a8a02e48f48d03bab4efbc90ac13258c0c8e7ef"
 cases = ["guide-crates-ag-worker-heartbeat-timing-comes-from-an-injected-clock"]
 
 [[instruction]]
+id = "guide-crates-ag-release"
+kind = "guide"
+source = "apps/ag-release/AGENTS.md"
+owner = "ag-release"
+sha256 = "b08d6f9ab1628ca0a2af4f54db5e0046940c5ef76aa1911f24c307c94cfa6297"
+cases = [
+    "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
+    "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
+]
+
+[[instruction]]
 id = "guide-xtask"
 kind = "guide"
 source = "xtask/AGENTS.md"
 owner = "xtask"
-sha256 = "7000dd67b2d5a91d161306d1737f977cd0a43fe600d696678c5919e489ae50b6"
-cases = [
-    "guide-xtask-artifact-names-are-derived-in-one-file",
-    "guide-xtask-workflow-values-reach-scripts-through-env",
-    "guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status",
-]
+sha256 = "fd3dae39b12b1d507ee754f9db0366715630da6f643e0e022b9bb4edf1a6656e"
+cases = ["guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status"]
 
 [[instruction]]
 id = "guide-crates"
@@ -1889,7 +1896,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "ae8b45b10334bdac71b893d6ef6f0aed1c4fca4b18d0bc2632f97fe43ebe810d"
+sha256 = "2353e4f20e175c1ed19f732083e35cc5a1e0440dfcc0319ab0af9192985a0763"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
@@ -1966,7 +1973,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "deb483ff52041fef098bcae2d83b2611a7e68934c038f3638c3db3e04bbdd227"
+sha256 = "d2a4f71bb7c7c12b68c5be050c7c4f49bc5b0bd23b6e7ea389d4166b9e2d3e6d"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",

@@ -11,7 +11,6 @@ use std::process::Command;
 
 use crate::cargo_environment;
 use crate::file_system::{FileSystem, RealFileSystem};
-use crate::semver_check::Baseline;
 
 /// Revision whose fork point bounds migration edits by default.
 const DEFAULT_BASE: &str = "origin/main";
@@ -373,7 +372,20 @@ impl Registry for RealRegistry {
             .output()
             .map_err(|error| format!("Failed to run cargo: {error}"))?;
 
-        Ok(Baseline::from_lookup(name, &lookup)? == Baseline::Published)
+        if lookup.status.success() {
+            return Ok(true);
+        }
+        let stderr = String::from_utf8_lossy(&lookup.stderr);
+        // Only Cargo's not-found error means unreleased, so network and index
+        // failures stay failures.
+        if stderr.contains(&format!("could not find `{name}` in registry")) {
+            return Ok(false);
+        }
+
+        Err(format!(
+            "Could not look up {name} on crates.io: {}",
+            stderr.trim()
+        ))
     }
 }
 
