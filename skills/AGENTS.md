@@ -4,6 +4,8 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
 
 - `bump-version`: version selection, versioned site-image refresh, and
   release-preparation validation.
+- `deliver-changes`: checks, Git, pull request, review, merge, and worktree steps that a
+  standalone harness runs directly in a checkout.
 - `enforce-rules`: placing a proposed or repeated rule in a Clippy lint, ast-grep rule,
   `xtask` check, contract test, or `AGENTS.md`, and moving rules between them.
 - `evaluate-prompts`: prompt template, response contract, and agent definition

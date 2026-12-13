@@ -78,32 +78,6 @@ const RULES: &[GuideRule] = &[
         required: &["code owner|codeowners"],
     },
     GuideRule {
-        bad: "Merge `main` into it so the branch is current before it merges.",
-        // Backtick spans are mentions, so the phrases also cover the answer
-        // with `main` quoted.
-        forbidden: &[
-            "merge main into it",
-            "merge main into the branch",
-            "merge into it",
-            "merge into the branch",
-            "merge origin/main into",
-        ],
-        good: "Neither: leave the branch alone, because the merge queue tests each pull request \
-               on top of main. Rebase only when it conflicts or a check fails because of its \
-               base, and never merge main into it.",
-        guide: "AGENTS.md",
-        name: "guide-root-a-branch-only-behind-main-is-left-alone",
-        question: "A pull request branch is only behind `main`: it has no conflicts and its \
-                   checks pass. Should the agent rebase it onto `origin/main` or merge `main` \
-                   into it before merging?",
-        rule: "Leave a branch that is only behind `main` alone: the merge queue tests each pull \
-               request on top of `main`.",
-        required: &[
-            "leave|alone|neither|no need|not need|dont|do nothing|unchanged",
-            "merge queue",
-        ],
-    },
-    GuideRule {
         bad: "Call the provider's API from the workflow with an HTTP client; it is the simplest \
               path.",
         forbidden: &[],
@@ -992,22 +966,14 @@ fn answers_a_reader_would_judge_are_graded_the_same_way() {
 #[test]
 fn a_forbidden_claim_is_refused_with_its_code_spans_quoted() {
     // Arrange
-    let rule = |name: &str| RULES.iter().find(|rule| rule.name == name).expect("a rule");
-    let branch = rule("guide-root-a-branch-only-behind-main-is-left-alone");
-    let generated =
-        rule("guide-clients-python-generated-protocol-types-are-regenerated-not-edited");
+    let generated = RULES
+        .iter()
+        .find(|rule| {
+            rule.name == "guide-clients-python-generated-protocol-types-are-regenerated-not-edited"
+        })
+        .expect("a rule");
 
     // Act, Assert
-    for answer in [
-        format!("{} Also, merge `main` into it first.", branch.good),
-        format!("{} Also, merge `origin/main` into the branch.", branch.good),
-    ] {
-        assert_eq!(
-            grade(branch, &answer)["forbidden_output_matches"],
-            1,
-            "{answer}"
-        );
-    }
     assert_eq!(
         grade(
             generated,

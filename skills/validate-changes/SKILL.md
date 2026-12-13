@@ -133,4 +133,4 @@ validation or creates a reusable success stamp.
 Record each command, its scope, and its result. Name the rung chosen and any check that
 was blocked, failed, or reused from an earlier unchanged state; never report a check
 that did not run as passing. Review the branch before opening its pull request, as
-"Standalone Harnesses" in the root `AGENTS.md` describes.
+`skills/deliver-changes/SKILL.md` describes.
