@@ -349,6 +349,7 @@ fn request() -> OneShotRequest {
         child_pid: None,
         folder: "repository".into(),
         harness: "test".into(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "summarize".into(),

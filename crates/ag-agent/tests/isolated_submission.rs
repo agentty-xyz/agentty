@@ -191,6 +191,7 @@ fn review_request() -> OneShotRequest {
         child_pid: None,
         folder: ".".into(),
         harness: "codex".into(),
+        instruction: None,
         model: "fixture".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "review".into(),

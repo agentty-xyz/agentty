@@ -119,9 +119,17 @@ impl ImageContent {
 }
 
 /// Ordered user content for one message.
+///
+/// Leading blocks may form a shared prefix that other requests repeat
+/// before content of their own. The Anthropic Messages API marks the last
+/// of them with a cache breakpoint, so a later request with the same
+/// prefix reads it from the prompt cache. Other adapters send text-only
+/// input with a shared prefix as one text, its blocks joined by a blank
+/// line, exactly as if it had never been split.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnInput {
     blocks: Vec<InputBlock>,
+    shared_prefix: usize,
 }
 
 impl TurnInput {
@@ -165,12 +173,53 @@ impl TurnInput {
             return Err(InputError::EncodedInputTooLarge);
         }
 
-        Ok(Self { blocks })
+        Ok(Self {
+            blocks,
+            shared_prefix: 0,
+        })
+    }
+
+    /// Marks the first `blocks` content parts as a prefix that other
+    /// requests share. A prefix of no part or of every part marks none.
+    #[must_use]
+    pub fn with_shared_prefix(mut self, blocks: usize) -> Self {
+        self.shared_prefix = if blocks < self.blocks.len() {
+            blocks
+        } else {
+            0
+        };
+
+        self
+    }
+
+    /// Returns how many leading content parts other requests share; `0`
+    /// when none do.
+    pub fn shared_prefix(&self) -> usize {
+        self.shared_prefix
     }
 
     /// Returns content parts in request order.
     pub fn blocks(&self) -> &[InputBlock] {
         &self.blocks
+    }
+
+    /// Returns the text of text-only input with a shared prefix, its
+    /// blocks joined by a blank line, for an adapter that sends it as one
+    /// text; `None` for any other input, which keeps its parts.
+    pub(crate) fn split_text(&self) -> Option<String> {
+        if self.shared_prefix == 0 {
+            return None;
+        }
+        let texts = self
+            .blocks
+            .iter()
+            .map(|block| match block {
+                InputBlock::Text(text) => Some(text.as_str()),
+                InputBlock::Image(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+
+        Some(texts.join("\n\n"))
     }
 
     /// Returns whether the content contains an image.

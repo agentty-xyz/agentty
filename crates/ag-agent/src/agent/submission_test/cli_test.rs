@@ -124,6 +124,7 @@ async fn test_submit_one_shot_with_backend_reports_signal_interruption() {
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),
@@ -156,7 +157,9 @@ async fn test_submit_one_shot_with_backend_returns_protocol_response() {
                 AgentRequestKind::UtilityPrompt
             ));
             assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
-            assert_eq!(request.prompt, "Generate title");
+            // A CLI takes one prompt string: the instruction follows the
+            // prompt after a blank line.
+            assert_eq!(request.prompt, "Generate title\n\nKeep it short");
 
             Ok(mock_shell_command(
                 concat!(
@@ -175,6 +178,7 @@ async fn test_submit_one_shot_with_backend_returns_protocol_response() {
                 execution_policy: ag_contracts::ExecutionPolicy::default(),
                 provider_call_budget: None,
                 harness: (AgentKind::Claude).to_string(),
+                instruction: Some("Keep it short".to_string()),
                 child_pid: None,
                 folder: temp_directory.path().to_path_buf(),
                 model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -235,6 +239,7 @@ async fn test_submit_one_shot_with_backend_writes_large_stdin_concurrently() {
                 execution_policy: ag_contracts::ExecutionPolicy::default(),
                 provider_call_budget: None,
                 harness: (AgentKind::Claude).to_string(),
+                instruction: None,
                 child_pid: None,
                 folder: temp_directory.path().to_path_buf(),
                 model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -277,6 +282,7 @@ async fn test_submit_one_shot_with_backend_writes_prompt_to_stdin() {
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Claude).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -324,6 +330,7 @@ async fn test_submit_one_shot_with_backend_preserves_exit_error_after_broken_pip
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Claude).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -370,6 +377,7 @@ async fn test_submit_one_shot_with_backend_surfaces_claude_auth_guidance() {
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Claude).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: AgentModel::ClaudeSonnet55.as_str().to_string(),

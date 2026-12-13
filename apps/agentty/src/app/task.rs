@@ -1087,6 +1087,7 @@ impl TaskService {
                         execution_policy: ag_contracts::ExecutionPolicy::default(),
                         provider_call_budget: None,
                         harness: (review_selection.kind()).to_string(),
+                        instruction: None,
                         child_pid: None,
                         folder: session_folder,
                         model: (review_selection.model()).as_str().to_string(),

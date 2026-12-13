@@ -119,6 +119,7 @@ async fn effect_children_preserve_local_budgets_beneath_the_shared_graph_limit()
                 execution_policy: ExecutionPolicy::default(),
                 folder: "workspace".into(),
                 harness: "codex".into(),
+                instruction: None,
                 model: "gpt-6.1-sol".into(),
                 permission_mode: PermissionMode::ReadOnly,
                 prompt: "commit metadata".into(),

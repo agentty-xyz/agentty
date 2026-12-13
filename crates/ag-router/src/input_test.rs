@@ -71,3 +71,48 @@ fn serializes_validated_image_as_data_url() {
         "ImageContent { bytes: 6, media_type: Jpeg }"
     );
 }
+
+#[test]
+fn shared_prefix_marks_only_a_proper_prefix() {
+    // Arrange
+    let blocks = vec![
+        InputBlock::Text("shared".to_string()),
+        InputBlock::Text("own".to_string()),
+    ];
+    let input = TurnInput::new(blocks).expect("valid input");
+
+    // Act
+    let unmarked = input.clone();
+    let marked = input.clone().with_shared_prefix(1);
+    let whole = input.with_shared_prefix(2);
+
+    // Assert
+    assert_eq!(unmarked.shared_prefix(), 0);
+    assert_eq!(marked.shared_prefix(), 1);
+    assert_eq!(whole.shared_prefix(), 0);
+}
+
+#[test]
+fn split_text_joins_text_only_input_with_a_shared_prefix() {
+    // Arrange
+    let text = TurnInput::new(vec![
+        InputBlock::Text("shared".to_string()),
+        InputBlock::Text("own".to_string()),
+    ])
+    .expect("valid input");
+    let with_image = TurnInput::new(vec![
+        InputBlock::Text("shared".to_string()),
+        InputBlock::Image(png_image(1)),
+    ])
+    .expect("valid input");
+
+    // Act
+    let unmarked = text.split_text();
+    let joined = text.with_shared_prefix(1).split_text();
+    let image_parts = with_image.with_shared_prefix(1).split_text();
+
+    // Assert
+    assert_eq!(unmarked, None);
+    assert_eq!(joined.as_deref(), Some("shared\n\nown"));
+    assert_eq!(image_parts, None);
+}

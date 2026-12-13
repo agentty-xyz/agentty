@@ -48,6 +48,7 @@ async fn public_worker_composition_records_project_utility_failure() {
             child_pid: None,
             folder: "repository".into(),
             harness: "custom-harness".into(),
+            instruction: None,
             model: "model".into(),
             permission_mode: PermissionMode::ReadOnly,
             prompt: "inspect".into(),

@@ -180,6 +180,43 @@ async fn streamed_failure(
 }
 
 #[tokio::test]
+async fn sends_text_input_with_a_shared_prefix_as_the_one_text_it_joins()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let server = MockServer::start().await;
+    mount_stream(
+        &server,
+        &[
+            item_done(message_item(r#"{"name":"Ada"}"#)),
+            completed(json!({"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})),
+        ],
+    )
+    .await;
+    let input = TurnInput::new(vec![
+        InputBlock::Text("Shared prompt".to_string()),
+        InputBlock::Text("Own instruction".to_string()),
+    ])?
+    .with_shared_prefix(1);
+    let request = request("openai/gpt-6.1-sol", vec![ModelMessage::UserInput(input)])?;
+
+    // Act
+    router(&server, &request.model)?.execute(request).await?;
+
+    // Assert
+    let body = received_body(&server, 0).await?;
+    assert_eq!(
+        body["input"],
+        json!([{
+            "type": "message",
+            "role": "user",
+            "content": "Shared prompt\n\nOwn instruction"
+        }])
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn streams_a_stateless_request_and_validates_the_output()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange

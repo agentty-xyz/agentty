@@ -37,7 +37,8 @@ use super::execution_graph::{
 };
 use super::review::ReviewProgress;
 use super::review_prompt::{
-    self, BatchOutcome, BatchProgress, Fragment, REVIEW_CONCURRENCY, ReviewOutcome, ReviewedBatches,
+    self, BatchOutcome, BatchProgress, Fragment, PassText, REVIEW_CONCURRENCY, ReviewOutcome,
+    ReviewedBatches,
 };
 use crate::infra::review_deadline::ReviewDeadlineClient;
 
@@ -596,22 +597,20 @@ impl ReviewPhase {
     }
 
     /// Reviews one original fragment, subdividing it on provider size limits.
-    /// A lone fragment's prompt ends with the cross-file guidance, after the
-    /// shared review prompt, and may carry the changed files' text, only
-    /// while it is sent whole; parts split off by a provider limit get the
-    /// separate cross-file pass instead.
+    /// A lone fragment's request carries the cross-file guidance after its
+    /// review content, and its shared prompt may carry the changed files'
+    /// text, only while it is sent whole; parts split off by a provider
+    /// limit get the separate cross-file pass instead.
     async fn discover(&self, fragment: Fragment) -> Result<FocusedReview, OneShotError> {
         let mut context = self.state.lock().context.clone();
         let whole = fragment.1.clone();
         let render = |part: &str, history: &str, scope: &str, carry_files: bool| {
             let lone = self.single_batch && part == whole;
-            let prompt = (self.render)(part, history, scope, carry_files && lone)?;
 
-            Ok::<_, OneShotError>(if lone {
-                review_prompt::single_batch_prompt(&prompt)
-            } else {
-                prompt
-            })
+            Ok::<_, OneShotError>(PassText::new(
+                (self.render)(part, history, scope, carry_files && lone)?,
+                lone.then(review_prompt::single_batch_instruction),
+            ))
         };
         let outcome = review_prompt::review_batches(
             self.client.as_ref(),

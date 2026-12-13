@@ -864,7 +864,9 @@ impl ModelClient {
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
 
-        ag_router::TurnInput::new(blocks).map_err(ModelError::request)
+        ag_router::TurnInput::new(blocks)
+            .map(|routed| routed.with_shared_prefix(input.shared_prefix()))
+            .map_err(ModelError::request)
     }
 
     fn to_router_call(call: &tool::ToolCall) -> Result<ag_router::ToolCall, ModelError> {

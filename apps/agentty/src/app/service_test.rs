@@ -743,6 +743,7 @@ async fn shutdown_deadline_forces_stuck_harnesses_and_all_background_tasks() {
             child_pid: None,
             folder: directory.path().into(),
             harness: "codex".into(),
+            instruction: None,
             model: "model".into(),
             permission_mode: PermissionMode::AutoEdit,
             prompt: "utility".into(),
@@ -754,8 +755,7 @@ async fn shutdown_deadline_forces_stuck_harnesses_and_all_background_tasks() {
         let late = request.clone();
         let caller = tokio::spawn(async move { client.submit(request).await });
         started.cancelled().await;
-        // Begin normal cancellation and observe the harness's shutdown path
-        // before simulating expiry of the shared host deadline.
+        // Cancel normally and see the harness shut down before the deadline.
         caller.abort();
         stopping.cancelled().await;
         app.services
@@ -786,18 +786,18 @@ async fn shutdown_deadline_forces_stuck_harnesses_and_all_background_tasks() {
         assert!(creation_released.is_cancelled());
         caller.await.expect_err("aborted caller");
         assert!(app.services.run_client().submit(late).await.is_err());
-        let status: String = sqlx::query_scalar("SELECT status FROM agent_run")
-            .fetch_one(db.pool())
-            .await
-            .expect("unfinished run");
-        assert_eq!(status, "running");
+        assert_eq!(run_status(&db).await, "running");
         db.runs().recover().await.expect("restart recovery");
-        let status: String = sqlx::query_scalar("SELECT status FROM agent_run")
-            .fetch_one(db.pool())
-            .await
-            .expect("recovered run");
-        assert_eq!(status, "failed");
+        assert_eq!(run_status(&db).await, "failed");
     }
+}
+
+/// Returns the status of the only run in `db`.
+async fn run_status(db: &Database) -> String {
+    sqlx::query_scalar("SELECT status FROM agent_run")
+        .fetch_one(db.pool())
+        .await
+        .expect("run status")
 }
 
 fn pending_cleanup_task(released: &CancellationToken) -> JoinHandle<()> {
@@ -1207,6 +1207,7 @@ async fn production_worker_reuses_isolated_review_runtime_and_closes_it() {
         child_pid: None,
         folder: directory.path().into(),
         harness: "codex".into(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "review".into(),

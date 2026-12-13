@@ -21,6 +21,7 @@ fn request() -> OneShotRequest {
         child_pid: Some(Arc::new(Mutex::new(Some(42)))),
         folder: "repository".into(),
         harness: AgentKind::Codex.to_string(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "title".into(),
@@ -140,6 +141,7 @@ async fn precanceled_submissions_do_not_start_cli_or_app_server_turns() {
         cancellation.cancel();
         let request = OneShotRequest {
             harness: kind.to_string(),
+            instruction: None,
             ..request()
         };
         // Act
@@ -229,6 +231,7 @@ async fn forced_shutdown_rejects_new_cli_and_app_server_submissions() {
         let client = RealOneShotClient::new(Some(Arc::new(mock)));
         let request = OneShotRequest {
             harness: kind.to_string(),
+            instruction: None,
             ..request()
         };
         // Act
@@ -245,6 +248,7 @@ async fn cli_cancellable_submissions_preserve_provider_budgets() {
     let client = RealOneShotClient::new(None);
     let request = OneShotRequest {
         harness: AgentKind::Claude.to_string(),
+        instruction: None,
         provider_call_budget: Some(ag_contracts::ProviderCallBudget::new(0)),
         ..request()
     };

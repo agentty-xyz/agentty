@@ -1,5 +1,6 @@
 //! Provider-neutral contract for isolated one-shot structured agent prompts.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -28,11 +29,21 @@ pub struct OneShotRequest {
     pub folder: PathBuf,
     /// Harness identifier resolved by the host-selected runtime implementation.
     pub harness: String,
+    /// Instruction for this request alone, sent after `prompt`, or `None`
+    /// when `prompt` is the whole request.
+    ///
+    /// Requests that repeat one `prompt` with different instructions let a
+    /// provider that caches at content-block boundaries read the prompt
+    /// from its cache: the native Harness sends the two as separate blocks.
+    /// A backend that takes one prompt string receives
+    /// [`Self::joined_prompt`].
+    pub instruction: Option<String>,
     /// Provider-specific model used for command construction and parsing.
     pub model: String,
     /// Filesystem and command permission policy for this isolated prompt.
     pub permission_mode: PermissionMode,
-    /// Prompt text submitted to the agent.
+    /// Prompt text submitted to the agent; with an `instruction`, the part
+    /// that comes first and that several requests may share.
     pub prompt: String,
     /// Optional shared limit, charged for every provider turn including
     /// repairs.
@@ -43,6 +54,24 @@ pub struct OneShotRequest {
     pub request_kind: AgentRequestKind,
     /// Response-speed preference for the one-shot prompt.
     pub speed_mode: SpeedMode,
+}
+
+impl OneShotRequest {
+    /// Text between `prompt` and `instruction` in [`Self::joined_prompt`].
+    pub const INSTRUCTION_SEPARATOR: &'static str = "\n\n";
+
+    /// Returns the whole request text: `prompt`, then the `instruction`
+    /// after a blank line when there is one.
+    pub fn joined_prompt(&self) -> Cow<'_, str> {
+        match &self.instruction {
+            Some(instruction) => Cow::Owned(format!(
+                "{}{}{instruction}",
+                self.prompt,
+                Self::INSTRUCTION_SEPARATOR
+            )),
+            None => Cow::Borrowed(&self.prompt),
+        }
+    }
 }
 
 /// Parsed result returned by one isolated prompt execution.

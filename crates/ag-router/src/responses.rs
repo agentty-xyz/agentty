@@ -281,7 +281,10 @@ impl<'spec> ResponsesBackend<'spec> {
                     items.push(InputItem::message("user", content));
                 }
                 model::ModelMessage::UserInput(input) => {
-                    items.push(Self::user_input_item(input));
+                    items.push(match input.split_text() {
+                        Some(content) => InputItem::message("user", &content),
+                        None => Self::user_input_item(input),
+                    });
                 }
             }
         }

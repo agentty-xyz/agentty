@@ -540,6 +540,42 @@ async fn replays_image_and_batched_function_history_for_kimi()
 }
 
 #[tokio::test]
+async fn sends_text_input_with_a_shared_prefix_as_the_one_text_it_joins()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(r#"{"name":"Ada"}"#)))
+        .mount(&server)
+        .await;
+    let input = TurnInput::new(vec![
+        InputBlock::Text("Shared prompt".to_string()),
+        InputBlock::Text("Own instruction".to_string()),
+    ])?
+    .with_shared_prefix(1);
+    let request = ModelRequest::chat(
+        "kimi/kimi-k2.6",
+        vec![ModelMessage::UserInput(input)],
+        vec![],
+        JsonSchemaFormat::new("person", schema()?)?,
+    );
+
+    // Act
+    router("kimi/kimi-k2.6", &server)?.execute(request).await?;
+
+    // Assert
+    let body = received_body(&server, 0).await?;
+    let user = body["messages"]
+        .as_array()
+        .and_then(|messages| messages.iter().find(|message| message["role"] == "user"))
+        .ok_or("user message")?;
+    assert_eq!(user["content"], "Shared prompt\n\nOwn instruction");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn sends_prompt_cache_key_only_to_providers_that_route_by_it()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange

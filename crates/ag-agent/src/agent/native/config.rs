@@ -31,7 +31,8 @@ use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
 use ag_harness::{
     ApprovalHandler, ComparisonBase, Harness, HarnessError, InstructionFiles, Model, ModelError,
-    OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnRange,
+    OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnInput,
+    TurnRange,
 };
 use ag_protocol::{
     ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_protocol_output_schema,
@@ -1527,7 +1528,7 @@ impl RunOptions {
     }
 
     /// Returns a run request for `input` with these options.
-    pub(crate) fn request(self, input: String) -> RunRequest {
+    pub(crate) fn request(self, input: impl Into<TurnInput>) -> RunRequest {
         let mut request = HarnessCostCap::apply(
             RunRequest::new(input).output(self.output).tools(self.tools),
             self.cost_cap.as_ref(),

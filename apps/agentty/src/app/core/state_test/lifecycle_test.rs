@@ -137,6 +137,7 @@ async fn replacing_fixture_clients_preserves_utility_cancellation_and_deletion_c
             child_pid: None,
             folder: directory.path().into(),
             harness: "codex".into(),
+            instruction: None,
             model: "model".into(),
             permission_mode: PermissionMode::AutoEdit,
             prompt: "utility".into(),

@@ -5512,6 +5512,18 @@ pub(crate) fn request(
     model: &str,
     effort: ReasoningLevel,
 ) -> OneShotRequest {
+    let prompt = case
+        .prompt
+        .replace(protocol_cases::WORKSPACE_ROOT, &folder.to_string_lossy());
+    // A review pass sends the prompt before its review content apart from
+    // the rest, as the host does, so the shared part can be cached.
+    let (prompt, instruction) = match prompt.split_once("\n\nUnified diff:\n") {
+        Some((shared, own)) if matches!(case.request_kind, AgentRequestKind::FocusedReview) => {
+            (shared.to_string(), Some(format!("Unified diff:\n{own}")))
+        }
+        _ => (prompt, None),
+    };
+
     OneShotRequest {
         activity_tx: None,
         attachments: Vec::new(),
@@ -5519,11 +5531,10 @@ pub(crate) fn request(
         child_pid: None,
         folder: folder.to_path_buf(),
         harness: provider.into(),
+        instruction,
         model: model.into(),
         permission_mode: case.permission_mode,
-        prompt: case
-            .prompt
-            .replace(protocol_cases::WORKSPACE_ROOT, &folder.to_string_lossy()),
+        prompt,
         provider_call_budget: Some(ProviderCallBudget::new(4)),
         reasoning_level: effort,
         request_kind: case.request_kind.clone(),

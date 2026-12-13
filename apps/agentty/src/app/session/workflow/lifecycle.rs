@@ -3259,6 +3259,7 @@ impl SessionManager {
                     execution_policy: ag_contracts::ExecutionPolicy::default(),
                     provider_call_budget: None,
                     harness: (session_agent.kind()).to_string(),
+                    instruction: None,
                     child_pid: None,
                     folder: folder.to_path_buf(),
                     model: (session_agent.model()).as_str().to_string(),

@@ -35,6 +35,7 @@ fn request() -> OneShotRequest {
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         folder: PathBuf::from("."),
         harness: "claude".into(),
+        instruction: None,
         model: "claude-sonnet-5-5".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: String::new(),
@@ -622,7 +623,7 @@ impl ag_worker::RunClient for LimitedClient {
                 usage: TurnUsage::default(),
             });
         }
-        if request.prompt.len() > 30_000 {
+        if request.joined_prompt().len() > 30_000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
 

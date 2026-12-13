@@ -25,6 +25,7 @@ fn request() -> OneShotRequest {
         child_pid: None,
         folder: PathBuf::from("."),
         harness: "codex".into(),
+        instruction: None,
         model: "fixture".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "review".into(),

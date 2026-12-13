@@ -4771,6 +4771,7 @@ pub fn ag_harness::TurnInput::has_images(&self) -> bool
 pub fn ag_harness::TurnInput::into_user_message(self) -> ag_harness::model::ModelMessage
 pub fn ag_harness::TurnInput::joined_text(&self) -> alloc::string::String
 pub fn ag_harness::TurnInput::text(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ag_harness::TurnInput::with_shared_text(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 impl core::clone::Clone for ag_harness::TurnInput
 pub fn ag_harness::TurnInput::clone(&self) -> Self
 impl core::cmp::Eq for ag_harness::TurnInput

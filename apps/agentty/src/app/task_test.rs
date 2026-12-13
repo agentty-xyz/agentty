@@ -128,8 +128,11 @@ async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
             .as_ref()
             .expect("budget")
             .consume()?;
-        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt);
-        observed.lock().expect("prompts").push(request.prompt);
+        let count = crate::app::review_prompt::reduction_candidate_count(&request.joined_prompt());
+        observed
+            .lock()
+            .expect("prompts")
+            .push((request.prompt, request.instruction));
         let decisions = (0..count.unwrap_or_default())
             .map(|candidate_index| {
                 serde_json::json!({
@@ -175,30 +178,31 @@ async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
         2,
         "a single batch sends discovery and reduce, without a cross-file pass"
     );
-    let (discovery, reduction) = (&prompts[0], &prompts[1]);
-    let shared = discovery
+    // Both passes send the same shared part, the policy, criteria, and
+    // history, apart from their own review content and instruction, so a
+    // provider can cache it.
+    let ((discovery, discovery_own), (reduction, reduction_own)) = (&prompts[0], &prompts[1]);
+    assert_eq!(discovery, reduction);
+    assert!(discovery.contains("Accepted decision"));
+    assert!(!discovery.contains("Unified diff:"));
+    let discovery_own = discovery_own.as_deref().expect("discovery content");
+    let diff_section = discovery_own
         .strip_suffix(crate::app::review_prompt::single_batch_instruction())
-        .and_then(|prompt| prompt.strip_suffix("\n\n"))
+        .and_then(|own| own.strip_suffix("\n\n"))
         .expect("discovery ends with the cross-file guidance");
-    assert!(
-        shared.trim_end().ends_with("```"),
-        "the shared prompt ends with the fenced diff: {shared}"
-    );
-    let (history_prefix, _) = discovery
-        .split_once("Unified diff:")
-        .expect("discovery diff section");
-    assert!(history_prefix.contains("Accepted decision"));
-    assert!(reduction.starts_with(history_prefix));
+    assert!(diff_section.starts_with("Unified diff:\n"));
+    assert!(diff_section.trim_end().ends_with("```"));
+    let reduction_own = reduction_own.as_deref().expect("reduce content");
+    let (candidates, _) = reduction_own
+        .split_once("\n\nReduce review: 1 candidates.\n")
+        .expect("reduce trailer");
+    assert!(candidates.starts_with("Unified diff:\n"));
+    assert!(candidates.contains("Candidate finding"));
     assert_eq!(
-        crate::app::review_prompt::reduction_candidate_count(reduction),
+        crate::app::review_prompt::reduction_candidate_count(&format!(
+            "{reduction}\n\n{reduction_own}"
+        )),
         Some(1)
-    );
-    assert!(
-        reduction
-            .rsplit_once("\n\nReduce review: 1 candidates.\n")
-            .expect("reduce trailer")
-            .0
-            .contains("Candidate finding")
     );
 }
 
@@ -391,16 +395,16 @@ async fn final_passes_keep_original_criteria_when_summaries_retain_only_some_pat
         let response = if request.request_kind == ag_contracts::AgentRequestKind::UtilityPrompt {
             // A valid summary can retain one header while omitting every other path.
             AgentResponse::plain("diff --git a/src/first.rs b/src/first.rs")
-        } else if let Some(phase) = if request.prompt.ends_with(crate::app::review_prompt::CROSS_FILE_INSTRUCTION) {
+        } else if let Some(phase) = if request.joined_prompt().ends_with(crate::app::review_prompt::CROSS_FILE_INSTRUCTION) {
             Some("cross-file")
         } else {
-            crate::app::review_prompt::reduction_candidate_count(&request.prompt).map(|_| "reduction")
+            crate::app::review_prompt::reduction_candidate_count(&request.joined_prompt()).map(|_| "reduction")
         } {
-            assert!(request.prompt.contains("Check first policy"));
-            assert!(request.prompt.contains("Check second policy"));
-            assert!(request.prompt.contains("Python:"));
+            assert!(request.joined_prompt().contains("Check first policy"));
+            assert!(request.joined_prompt().contains("Check second policy"));
+            assert!(request.joined_prompt().contains("Python:"));
             captured.lock().expect("phases").push(phase);
-            let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt).unwrap_or_default();
+            let count = crate::app::review_prompt::reduction_candidate_count(&request.joined_prompt()).unwrap_or_default();
             AgentResponse::plain(serde_json::json!({
                 "project_impact":[],"suggestions":[],
                 "candidate_decisions":(0..count).map(|candidate_index| serde_json::json!({
@@ -408,8 +412,8 @@ async fn final_passes_keep_original_criteria_when_summaries_retain_only_some_pat
                 })).collect::<Vec<_>>()
             }).to_string())
         } else {
-            if !request.prompt.contains("src/second.py") {
-                assert!(!request.prompt.contains("Check second policy"));
+            if !request.joined_prompt().contains("src/second.py") {
+                assert!(!request.joined_prompt().contains("Check second policy"));
             }
             AgentResponse::plain(serde_json::json!({"project_impact":["Impact detail. ".repeat(2000)],"suggestions":[{
                 "details":"Candidate in src/second.py", "severity":"medium", "evidence":{
@@ -460,7 +464,7 @@ async fn oversized_review_batches_original_diff_and_discloses_summarized_history
             request.permission_mode,
             ag_contracts::PermissionMode::ReadOnly
         );
-        assert!(request.prompt.len() <= 60_000);
+        assert!(request.joined_prompt().len() <= 60_000);
         let response = if request.request_kind == ag_contracts::AgentRequestKind::UtilityPrompt {
             AgentResponse::plain("Preserve accepted decisions and source changes.")
         } else {
@@ -468,7 +472,7 @@ async fn oversized_review_batches_original_diff_and_discloses_summarized_history
                 request.request_kind,
                 ag_contracts::AgentRequestKind::FocusedReview
             );
-            assert!(request.prompt.contains("Summarized input"));
+            assert!(request.joined_prompt().contains("Summarized input"));
             AgentResponse::plain(r#"{"project_impact":["Changes behavior"],"suggestions":[]}"#)
         };
         Ok(OneShotSubmission {
@@ -2030,7 +2034,7 @@ async fn spawn_review_assist_task_with_client_emits_completed_review() {
         assert_eq!(request.speed_mode, crate::domain::agent::SpeedMode::Fast);
         assert!(
             request
-                .prompt
+                .joined_prompt()
                 .contains("diff --git a/src/lib.rs b/src/lib.rs")
         );
 
@@ -2214,7 +2218,7 @@ impl RunClient for DelayedReviewClient {
         let _released = self.clock.release();
         sleep(self.delay).await;
         // A retained candidate keeps consolidation a timed provider phase.
-        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt)
+        let count = crate::app::review_prompt::reduction_candidate_count(&request.joined_prompt())
             .unwrap_or_default();
 
         Ok(OneShotSubmission {
