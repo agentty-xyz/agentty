@@ -1,9 +1,11 @@
 //! Focused review as a static execution graph.
 //!
 //! Original-diff fragments run as parallel background readers. A cross-file
-//! pass joins every fragment's validated review, and consolidation joins both
-//! phases. Each node is a recorded utility run coordinating its phase's child
-//! calls through the worker; phase semantics remain in `review_prompt`.
+//! node joins every fragment's validated review, and consolidation joins both
+//! phases. The cross-file node sends requests only when discovery completed
+//! several batches; a lone fragment's discovery prompt carries that guidance.
+//! Each node is a recorded utility run coordinating its phase's child calls
+//! through the worker; phase semantics remain in `review_prompt`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -554,6 +556,7 @@ impl GraphNodeRunner for ReviewNodeRunner {
             progress: self.progress.clone(),
             render: self.render.clone(),
             request: phase_request,
+            single_batch: self.leaves.len() == 1,
             state: self.state.clone(),
         };
 
@@ -571,6 +574,9 @@ struct ReviewPhase {
     progress: ReviewProgressSink,
     render: ReviewRender,
     request: OneShotRequest,
+    /// The whole diff fits one discovery fragment, whose prompt then carries
+    /// the cross-file guidance.
+    single_batch: bool,
     state: Arc<ReviewState>,
 }
 
@@ -586,14 +592,27 @@ impl ReviewPhase {
     }
 
     /// Reviews one original fragment, subdividing it on provider size limits.
+    /// A lone fragment's prompt ends with the cross-file guidance, after the
+    /// shared review prompt, only while it is sent whole; parts split off by
+    /// a provider limit get the separate cross-file pass instead.
     async fn discover(&self, fragment: Fragment) -> Result<FocusedReview, OneShotError> {
         let mut context = self.state.lock().context.clone();
+        let whole = fragment.1.clone();
+        let render = |part: &str, history: &str, scope: &str| {
+            let prompt = (self.render)(part, history, scope)?;
+
+            Ok::<_, OneShotError>(if self.single_batch && part == whole {
+                review_prompt::single_batch_prompt(&prompt)
+            } else {
+                prompt
+            })
+        };
         let outcome = review_prompt::review_batches(
             self.client.as_ref(),
             &self.request,
             VecDeque::from([fragment]),
             &mut context,
-            self.render.as_ref(),
+            &render,
             &self.budget,
             &|event| self.state.batch_progress(event),
         )
@@ -617,23 +636,37 @@ impl ReviewPhase {
         Ok(review)
     }
 
-    /// Checks interactions with shared context only when discovery spans
-    /// several fragments. A partial pass fails the node, blocking
-    /// consolidation while its retained findings remain available.
+    /// Checks interactions with shared context when discovery completed
+    /// several batches. A single batch carried the cross-file guidance in its
+    /// own prompt, so this node then settles empty without a request. A
+    /// partial pass fails the node, blocking consolidation while its retained
+    /// findings remain available.
     async fn cross_file(&self) -> Result<FocusedReview, OneShotError> {
-        let discovery = self.inputs(|_| true)?;
+        let discovery = self.inputs()?;
         let (completed, mut context) = {
             let results = self.state.lock();
 
             (results.completed.len(), results.context.clone())
         };
+        if completed <= 1 {
+            let empty = review_prompt::merged([]);
+            self.state.lock().cross_file = Some(Ok(ReviewedBatches {
+                completed: 0,
+                coverage: String::new(),
+                review: empty.clone(),
+                shared_context_summarized: false,
+                unreviewed: BTreeSet::new(),
+            }));
+
+            return Ok(empty);
+        }
         (self.progress)(ReviewProgress::CrossFile);
         let result = review_prompt::cross_file_review(
             self.client.as_ref(),
             &self.request,
             &self.diff,
             &mut context,
-            (completed > 1).then_some(&discovery),
+            &discovery,
             self.render.as_ref(),
             &self.budget,
         )
@@ -652,23 +685,13 @@ impl ReviewPhase {
     /// Replaces every discovery and cross-file candidate with the reconciled
     /// review, settled in code when a single batch found no candidates.
     async fn consolidate(&self) -> Result<FocusedReview, OneShotError> {
-        let review = self.inputs(|_| true)?;
-        let discovery = self.inputs(|name| name != CROSS_FILE_NODE)?;
-        let (batches, whole_diff_cross_file, mut context) = {
+        let review = self.inputs()?;
+        let (batches, mut context) = {
             let results = self.state.lock();
 
-            (
-                results.completed.len(),
-                matches!(
-                    results.cross_file,
-                    Some(Ok(ReviewedBatches { completed: 1, .. }))
-                ),
-                results.context.clone(),
-            )
+            (results.completed.len(), results.context.clone())
         };
-        let result = if let Some(settled) =
-            review_prompt::settled_review(&review, &discovery, batches, whole_diff_cross_file)
-        {
+        let result = if let Some(settled) = review_prompt::settled_review(&review, batches) {
             Ok(settled)
         } else {
             (self.progress)(ReviewProgress::Reducing);
@@ -691,14 +714,12 @@ impl ReviewPhase {
         result
     }
 
-    /// Merges the exact pinned producer outputs whose input names `keep`
-    /// accepts, in declaration order.
-    fn inputs(&self, keep: impl Fn(&str) -> bool) -> Result<FocusedReview, OneShotError> {
+    /// Merges the exact pinned producer outputs in declaration order.
+    fn inputs(&self) -> Result<FocusedReview, OneShotError> {
         let reviews = self
             .dispatch
             .inputs
             .iter()
-            .filter(|input| keep(&input.reference.name))
             .map(|input| {
                 serde_json::from_str::<FocusedReview>(&input.body)
                     .map_err(|error| OneShotError::new(error.to_string()))

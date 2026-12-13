@@ -194,11 +194,15 @@ while it was off. See
 Each focused-review generation launches its own static graph. Optional history
 summarization runs first. The captured diff is split into one node per fragment without
 provider calls; a cross-file node joins every fragment's validated review, and a
-consolidation node joins both phases through exact pinned inputs. When a single-batch
-review reports no candidate finding, consolidation sends no provider request and keeps
-discovery's project impact, or the cross-file pass's when discovery wrote none and that
-pass also reviewed the diff whole. Every node is a `BackgroundRead` fresh utility, so
-reviews overlap ordinary session work and conflict-free sync.
+consolidation node joins both phases through exact pinned inputs. The cross-file node
+sends a separate pass only when discovery completed several batches. When the whole diff
+fits one fragment with the cross-file guidance, its discovery prompt carries that
+guidance instead while the fragment is sent whole, and the cross-file node settles empty
+without a provider request. Parts that a provider limit splits off that fragment get the
+plain discovery prompt and the separate pass. When that single batch reports no
+candidate finding, consolidation also sends no provider request and keeps discovery's
+project impact. Every node is a `BackgroundRead` fresh utility, so reviews overlap
+ordinary session work and conflict-free sync.
 
 Fragment nodes run in bounded waves, the executor's wave limit, with a shared cap on
 concurrent provider calls. A failure drains running peers and stops later waves;
@@ -208,15 +212,15 @@ calls. Fragment text stays with the host, not the snapshot. Retries start a new 
 and reuse successful calls through review checkpoints.
 
 Every phase sends the shared review prompt first, with its policy, criteria, history,
-and review content, and puts its own instruction after it. A single-batch cross-file
-pass repeats the discovery prompt byte for byte before its instruction. A multi-batch
-cross-file pass puts its shared cross-file overview in a fenced section after the diff,
-not in the history, so the history it condenses for a provider limit is written back and
-the reduce pass reuses it. The reduce pass sends candidate findings in place of the
-diff, so it shares the prompt up to the diff section. Providers that cache the longest
-matching token prefix can then read that shared part instead of processing it again.
-Anthropic's cache matches only at marked content-block boundaries, and each prompt is
-still one block, so there the later passes still write the whole prompt to the cache.
+and review content, and puts its own instruction after it; a single-batch discovery
+prompt ends with the cross-file guidance. The cross-file pass puts its shared cross-file
+overview in a fenced section after the diff, not in the history, so the history it
+condenses for a provider limit is written back and the reduce pass reuses it. The reduce
+pass sends candidate findings in place of the diff, so it shares the prompt up to the
+diff section. Providers that cache the longest matching token prefix can then read that
+shared part instead of processing it again. Anthropic's cache matches only at marked
+content-block boundaries, and each prompt is still one block, so there the later passes
+still write the whole prompt to the cache.
 
 ## Lifecycle and Explicit Recovery
 

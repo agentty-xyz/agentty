@@ -96,11 +96,18 @@ trait PassPrompt {
     fn is_cross_file(&self) -> bool;
     /// Whether the prompt ends with a reduce trailer, for any candidate count.
     fn is_reduction(&self) -> bool;
+    /// Whether the prompt is a lone discovery batch's, ending with the
+    /// cross-file guidance after the shared review prompt.
+    fn is_single_batch_discovery(&self) -> bool;
 }
 
 impl PassPrompt for str {
     fn is_cross_file(&self) -> bool {
         self.ends_with(super::CROSS_FILE_INSTRUCTION)
+    }
+
+    fn is_single_batch_discovery(&self) -> bool {
+        self.ends_with(&format!("\n\n{}", super::single_batch_instruction()))
     }
 
     fn is_reduction(&self) -> bool {
@@ -117,7 +124,7 @@ fn render(diff: &str, context: &str) -> String {
 async fn unaudited_reduction_cannot_silently_remove_a_discovered_risk() {
     // Arrange
     let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(|request| {
+    client.expect_submit().times(2).returning(|request| {
         if request.prompt.is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
@@ -149,7 +156,7 @@ async fn unaudited_reduction_cannot_silently_remove_a_discovered_risk() {
 async fn omitted_suggestion_index_preserves_the_discovered_candidates() {
     // Arrange
     let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(|request| {
+    client.expect_submit().times(2).returning(|request| {
         if request.prompt.is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[],"candidate_decisions":[{"candidate_index":0,"reason":"Verified source"}]}"#),
@@ -181,7 +188,7 @@ async fn omitted_suggestion_index_preserves_the_discovered_candidates() {
 async fn unlinked_consolidation_output_preserves_the_discovered_candidates() {
     // Arrange
     let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(|request| {
+    client.expect_submit().times(2).returning(|request| {
         if request.prompt.is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[{"details":"Unlinked replacement","severity":"high"}],"candidate_decisions":[{"candidate_index":0,"suggestion_index":null,"reason":"Rejected input"}]}"#),
@@ -499,7 +506,7 @@ async fn single_batch_verifies_candidates_and_repairs_captured_source_citations(
     });
     let mut calls = 0;
     let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(move |request| {
+    client.expect_submit().times(2).returning(move |request| {
         calls += 1;
         request
             .provider_call_budget
@@ -509,18 +516,11 @@ async fn single_batch_verifies_candidates_and_repairs_captured_source_citations(
         assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
         let mut suggestions = vec![supported.clone()];
         if calls == 1 {
-            assert!(!request.prompt.is_reduction());
+            // The lone discovery batch carries the cross-file guidance.
+            assert!(request.prompt.is_single_batch_discovery());
+            assert!(request.prompt.contains("+run();"));
             suggestions
                 .push(serde_json::json!({"details":"Unsupported candidate", "severity":"medium"}));
-        } else if calls == 2 {
-            assert!(request.prompt.is_cross_file());
-            assert!(
-                request
-                    .prompt
-                    .contains("duplicates code added in another fragment")
-            );
-            assert!(request.prompt.contains("+run();"));
-            suggestions.clear();
         } else {
             assert!(request.prompt.is_reduction());
             assert!(request.prompt.contains("Independently verify every"));
@@ -570,9 +570,9 @@ async fn single_batch_verification_failure_preserves_candidates_as_partial() {
     // Arrange
     let mut calls = 0;
     let mut client = MockRunClient::new();
-    client.expect_submit().times(3).returning(move |request| {
+    client.expect_submit().times(2).returning(move |request| {
         calls += 1;
-        if calls == 3 {
+        if calls == 2 {
             return Err(OneShotError::new("verification unavailable"));
         }
         Ok(accounted(&request, response()))
@@ -621,10 +621,11 @@ async fn coverage_includes_spaced_metadata_paths_and_unresolved_identities() {
 
     // Act / Assert
     for (additional, ratio, unresolved) in cases {
+        // Discovery folds in the cross-file guidance, then reduce verifies.
         let mut client = MockRunClient::new();
         client
             .expect_submit()
-            .times(3)
+            .times(2)
             .returning(|request| Ok(accounted(&request, response())));
         let text = submit(
             client,
@@ -1579,13 +1580,8 @@ async fn review_with_replies(
     (text, prompts, progress)
 }
 
-/// Whether any answered prompt was a reduce request.
-fn reduced(prompts: &[String]) -> bool {
-    prompts.iter().any(|prompt| prompt.is_reduction())
-}
-
 #[tokio::test]
-async fn single_batch_without_candidates_keeps_only_the_discovery_impact() {
+async fn single_batch_sends_only_discovery_carrying_the_cross_file_guidance() {
     // Arrange
     let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
 
@@ -1594,8 +1590,15 @@ async fn single_batch_without_candidates_keeps_only_the_discovery_impact() {
         review_with_replies(diff, DISCOVERY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
-    assert_eq!(prompts.len(), 2);
-    assert!(!reduced(&prompts));
+    assert_eq!(
+        prompts,
+        [format!(
+            "{}\n\n{}",
+            render(diff, ""),
+            super::single_batch_instruction()
+        )]
+    );
+    assert!(!progress.contains(&ReviewProgress::CrossFile));
     assert!(!progress.contains(&ReviewProgress::Reducing));
     assert!(text.contains(DISCOVERY_IMPACT));
     assert!(!text.contains(CROSS_FILE_IMPACT));
@@ -1606,7 +1609,7 @@ async fn single_batch_without_candidates_keeps_only_the_discovery_impact() {
 }
 
 #[tokio::test]
-async fn single_batch_without_discovery_impact_keeps_a_whole_diff_cross_file_impact() {
+async fn single_batch_without_discovery_impact_settles_without_impact() {
     // Arrange
     let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
 
@@ -1615,8 +1618,8 @@ async fn single_batch_without_discovery_impact_keeps_a_whole_diff_cross_file_imp
         review_with_replies(diff, EMPTY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
-    assert!(!reduced(&prompts));
-    assert!(text.contains(CROSS_FILE_IMPACT));
+    assert_eq!(prompts.len(), 1);
+    assert!(!text.contains(CROSS_FILE_IMPACT));
     assert_eq!(
         FocusedReviewStatus::for_text(&text),
         FocusedReviewStatus::Ready
@@ -1624,45 +1627,22 @@ async fn single_batch_without_discovery_impact_keeps_a_whole_diff_cross_file_imp
 }
 
 #[tokio::test]
-async fn split_cross_file_pass_never_supplies_the_whole_diff_impact() {
-    // Arrange
-    let diff = splittable_diff();
-
-    // Act
-    let (text, prompts, _) =
-        review_with_replies(&diff, EMPTY_REVIEW, CROSS_FILE_REVIEW, |prompt| {
-            prompt.is_cross_file() && holds_whole_diff(prompt)
-        })
-        .await;
-
-    // Assert
-    let cross_file = prompts
-        .iter()
-        .filter(|prompt| prompt.is_cross_file())
-        .count();
-    assert!(cross_file > 1, "{cross_file}");
-    assert!(!reduced(&prompts));
-    assert!(!text.contains(CROSS_FILE_IMPACT));
-}
-
-#[tokio::test]
-async fn cross_file_candidates_still_send_the_reduce_request() {
+async fn single_batch_candidates_still_send_the_reduce_request() {
     // Arrange
     let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
-    let cross_file =
+    let discovery =
         r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"Cross-file risk."}]}"#;
 
     // Act
     let (text, prompts, progress) =
-        review_with_replies(diff, DISCOVERY_REVIEW, cross_file, |_| false).await;
+        review_with_replies(diff, discovery, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
-    assert!(
-        prompts
-            .last()
-            .is_some_and(|prompt| super::reduction_candidate_count(prompt) == Some(1))
-    );
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].is_single_batch_discovery());
+    assert_eq!(super::reduction_candidate_count(&prompts[1]), Some(1));
     assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
+    assert!(!progress.contains(&ReviewProgress::CrossFile));
     assert!(text.contains(REDUCED_IMPACT));
 }
 
@@ -1679,6 +1659,19 @@ async fn discovery_split_by_a_size_error_still_consolidates_impact() {
         .await;
 
     // Assert
+    // Parts split off the lone fragment lack the single-batch guidance, and
+    // having completed as several batches, they get the cross-file pass.
+    let parts = prompts
+        .iter()
+        .filter(|prompt| !prompt.is_cross_file() && !prompt.is_reduction())
+        .collect::<Vec<_>>();
+    assert!(parts.len() > 1, "{}", parts.len());
+    assert!(
+        parts
+            .iter()
+            .all(|prompt| !prompt.is_single_batch_discovery())
+    );
+    assert!(prompts.iter().any(|prompt| prompt.is_cross_file()));
     assert!(
         prompts
             .last()
@@ -1687,6 +1680,53 @@ async fn discovery_split_by_a_size_error_still_consolidates_impact() {
     assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
     assert!(text.contains(REDUCED_IMPACT));
     assert!(!text.contains(DISCOVERY_IMPACT));
+}
+
+#[tokio::test]
+async fn single_batch_guidance_counts_against_the_budget_before_discovery() {
+    // Arrange
+    // The shared prompt fits the budget only without the guidance, so the
+    // history is summarized first and the diff still goes as one batch.
+    let context = "Accepted decision\n".repeat(600);
+    let header = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n+";
+    let base = render(&format!("{header}\n"), &context).len();
+    let diff = format!("{header}{}\n", "x".repeat(PROMPT_BUDGET - 10 - base));
+    assert_eq!(render(&diff, &context).len(), PROMPT_BUDGET - 10);
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
+    let mut client = MockRunClient::new();
+    client.expect_submit().returning(move |request| {
+        if request.request_kind == AgentRequestKind::UtilityPrompt {
+            return Ok(OneShotSubmission {
+                response: AgentResponse::plain("Accepted decision retained."),
+                usage: TurnUsage::default(),
+            });
+        }
+        recorded.lock().expect("prompts").push(request.prompt);
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(DISCOVERY_REVIEW),
+            usage: TurnUsage::default(),
+        })
+    });
+
+    // Act
+    let text = submit(
+        client,
+        request(),
+        &diff,
+        &context,
+        |diff, history, _| Ok(render(diff, history)),
+        |_| {},
+    )
+    .await
+    .expect("review");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts");
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].is_single_batch_discovery());
+    assert!(prompts[0].len() <= PROMPT_BUDGET);
+    assert!(text.contains(DISCOVERY_IMPACT));
 }
 
 #[tokio::test]
@@ -1708,6 +1748,13 @@ async fn several_fragments_without_candidates_still_consolidate_impact() {
         review_with_replies(&diff, DISCOVERY_REVIEW, CROSS_FILE_REVIEW, |_| false).await;
 
     // Assert
+    assert!(
+        prompts
+            .iter()
+            .all(|prompt| !prompt.is_single_batch_discovery())
+    );
+    assert!(prompts.iter().any(|prompt| prompt.is_cross_file()));
+    assert!(progress.contains(&ReviewProgress::CrossFile));
     assert!(
         prompts
             .last()
@@ -1880,7 +1927,8 @@ fn headers_keep_renames_and_deduplicate_continuations() {
 async fn smaller_provider_limit_reduces_history_without_summarizing_diff() {
     // Arrange
     let mut client = MockRunClient::new();
-    client.expect_submit().times(4).returning(|request| {
+    // A rejected discovery, its history summary, and the retried discovery.
+    client.expect_submit().times(3).returning(|request| {
         request
             .provider_call_budget
             .as_ref()
@@ -2048,13 +2096,14 @@ async fn cross_file_reduces_history_after_provider_size_rejection() {
     let budget = ProviderCallBudget::new(64);
     request.provider_call_budget = Some(budget.clone());
     let mut context = "Accepted decision ".repeat(100);
+    let discovery = super::merged([]);
     // Act
     let result = cross_file_review(
         &client,
         &request,
         "diff",
         &mut context,
-        None,
+        &discovery,
         &|diff, context, _| Ok(render(diff, context)),
         &budget,
     )
@@ -2100,7 +2149,7 @@ async fn shared_cross_file_overview_stays_fenced_after_the_diff() {
         &request,
         &diff,
         &mut context,
-        Some(&discovery),
+        &discovery,
         &|diff, context, _| Ok(render(diff, context)),
         &budget,
     )
@@ -2255,7 +2304,7 @@ async fn irreducible_final_passes_stop_without_discarding_distinct_evidence() {
         &request,
         "diff",
         &mut String::new(),
-        None,
+        &super::merged([]),
         &|diff, context, _| Ok(render(diff, context)),
         &budget,
     )
