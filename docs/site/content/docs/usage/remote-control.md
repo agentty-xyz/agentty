@@ -1,5 +1,5 @@
 +++
-title = "Remote Control"
+title = "Agentty Remote"
 description = "Follow and steer Agentty sessions from a phone or another computer's browser through an Agentty Platform."
 weight = 4
 +++
