@@ -113,7 +113,7 @@ pub trait PlatformClient: Send + Sync {
     ) -> Result<RegisteredInstance, PlatformError>;
 
     /// Removes the instance `instance_id` from the account; succeeds when
-    /// it was not registered.
+    /// it was not registered, including when the platform answers `404`.
     ///
     /// # Errors
     /// Returns a [`PlatformError`] when the platform refuses or cannot be
@@ -983,9 +983,14 @@ impl PlatformClient for HttpPlatformClient {
         instance_id: &str,
     ) -> Result<(), PlatformError> {
         let request = self.authorized(Method::DELETE, &instance_path(instance_id)?, token);
-        send(request).await?;
+        let (status, retry_after, body) = send_raw(request).await?;
+        // A platform that has no such registration, or no such route, has
+        // nothing to remove.
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
 
-        Ok(())
+        Err(error_for(status, &body, retry_after))
     }
 
     async fn revoke_token(&self, token: &AccessToken) -> Result<(), PlatformError> {

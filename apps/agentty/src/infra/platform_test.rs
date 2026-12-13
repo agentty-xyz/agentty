@@ -544,6 +544,45 @@ async fn sign_out_requests_remove_the_instance_and_revoke_the_token() {
 }
 
 #[tokio::test]
+async fn an_instance_removal_answered_not_found_counts_as_removed() {
+    // Arrange
+    let route = format!("/api/v1/instances/{INSTANCE_ID}");
+    let (_server, client) = fake_platform("DELETE", &route, ResponseTemplate::new(404)).await;
+
+    // Act
+    let removed = client.remove_instance(&token(), INSTANCE_ID).await;
+
+    // Assert
+    assert_eq!(removed, Ok(()));
+}
+
+#[tokio::test]
+async fn an_instance_removal_the_platform_refuses_is_an_error() {
+    // Arrange
+    let route = format!("/api/v1/instances/{INSTANCE_ID}");
+    let cases = [
+        (ResponseTemplate::new(401), PlatformError::InvalidToken),
+        (
+            ResponseTemplate::new(500),
+            PlatformError::Rejected {
+                message: None,
+                status: 500,
+            },
+        ),
+    ];
+
+    for (response, expected) in cases {
+        let (_server, client) = fake_platform("DELETE", &route, response).await;
+
+        // Act
+        let removed = client.remove_instance(&token(), INSTANCE_ID).await;
+
+        // Assert
+        assert_eq!(removed, Err(expected));
+    }
+}
+
+#[tokio::test]
 async fn malformed_instance_identifiers_never_reach_the_platform() {
     // Arrange
     let server = MockServer::start().await;

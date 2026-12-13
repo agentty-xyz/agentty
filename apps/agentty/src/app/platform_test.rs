@@ -15,7 +15,7 @@ use super::{
 use crate::app::platform_sign_in::test_support::{
     PLATFORM_URL, TOKEN, authorization, signed_in, token,
 };
-use crate::app::remote_control::RemoteControl;
+use crate::app::remote_control::{RemoteControl, instance_key, saved_instance_id};
 use crate::app::{App, AppEvent, AppRuntimeEvent, Tab};
 use crate::domain::setting::SettingName;
 use crate::infra::browser::MockBrowserClient;
@@ -312,16 +312,26 @@ fn instance_name_names_the_computer_without_control_characters_and_within_the_li
 #[tokio::test]
 async fn account_check_registers_only_when_a_relay_is_offered() {
     // Arrange
-    let instance = ("a".repeat(64), INSTANCE_NAME.to_string());
+    let (app, _base_dir) = test_support::new_test_app().await;
+    let settings = app.services.db().settings();
     let mut no_relay = MockPlatformClient::new();
     no_relay.expect_account().returning(|_| Ok(account(false)));
+    let mut waitlisted = MockPlatformClient::new();
+    waitlisted
+        .expect_account()
+        .returning(|_| Err(PlatformError::Waitlisted));
+    let mut limited = MockPlatformClient::new();
+    limited.expect_account().returning(|_| Ok(account(true)));
+    limited
+        .expect_register_instance()
+        .returning(|_, _, _| Err(PlatformError::InstanceLimit));
     let mut registering = MockPlatformClient::new();
     registering
         .expect_account()
         .returning(|_| Ok(account(true)));
     registering
         .expect_register_instance()
-        .with(always(), eq("a".repeat(64)), eq(INSTANCE_NAME))
+        .withf(|_, instance_id, name| instance_id.len() == 64 && name == INSTANCE_NAME)
         .times(1)
         .returning(|_, instance_id, _| {
             Ok(RegisteredInstance {
@@ -329,24 +339,26 @@ async fn account_check_registers_only_when_a_relay_is_offered() {
                 name: "Box on the platform".to_string(),
             })
         });
-    let mut limited = MockPlatformClient::new();
-    limited.expect_account().returning(|_| Ok(account(true)));
-    limited
-        .expect_register_instance()
-        .returning(|_, _, _| Err(PlatformError::InstanceLimit));
-    let mut waitlisted = MockPlatformClient::new();
-    waitlisted
-        .expect_account()
-        .returning(|_| Err(PlatformError::Waitlisted));
 
     // Act
-    let no_relay = check_account(&no_relay, &token(), instance.clone()).await;
-    let registered = check_account(&registering, &token(), instance.clone()).await;
-    let limited = check_account(&limited, &token(), instance.clone()).await;
-    let waitlisted = check_account(&waitlisted, &token(), instance).await;
+    let no_relay = check_account(&no_relay, &token(), INSTANCE_NAME.to_string(), settings).await;
+    let waitlisted =
+        check_account(&waitlisted, &token(), INSTANCE_NAME.to_string(), settings).await;
+    let saved_without_relay = saved_instance_id(settings).await;
+    let limited = check_account(&limited, &token(), INSTANCE_NAME.to_string(), settings).await;
+    let saved_after_refusal = saved_instance_id(settings).await;
+    let registered =
+        check_account(&registering, &token(), INSTANCE_NAME.to_string(), settings).await;
 
     // Assert
     assert_eq!(no_relay, (Some(account(false)), Ok(Access::NoRelay)));
+    assert_eq!(waitlisted, (None, Err(PlatformError::Waitlisted)));
+    assert_eq!(saved_without_relay, None);
+    assert_eq!(
+        limited,
+        (Some(account(true)), Err(PlatformError::InstanceLimit))
+    );
+    assert!(saved_after_refusal.is_some());
     assert_eq!(
         registered,
         (
@@ -357,11 +369,35 @@ async fn account_check_registers_only_when_a_relay_is_offered() {
             })
         )
     );
+    assert_eq!(saved_instance_id(settings).await, saved_after_refusal);
+}
+
+#[tokio::test]
+async fn account_check_does_not_register_when_the_instance_key_is_unusable() {
+    // Arrange
+    let (app, _base_dir) = test_support::new_test_app().await;
+    let settings = app.services.db().settings();
+    settings
+        .upsert_setting(SettingName::RemoteInstanceKey, "not a key")
+        .await
+        .expect("key should save");
+    let mut client = MockPlatformClient::new();
+    client.expect_account().returning(|_| Ok(account(true)));
+    client.expect_register_instance().times(0);
+
+    // Act
+    let checked = check_account(&client, &token(), INSTANCE_NAME.to_string(), settings).await;
+
+    // Assert
     assert_eq!(
-        limited,
-        (Some(account(true)), Err(PlatformError::InstanceLimit))
+        checked,
+        (
+            Some(account(true)),
+            Ok(Access::KeyUnavailable {
+                message: "The stored instance key is invalid.".to_string(),
+            })
+        )
     );
-    assert_eq!(waitlisted, (None, Err(PlatformError::Waitlisted)));
 }
 
 #[tokio::test]
@@ -435,6 +471,8 @@ async fn nothing_happens_without_a_client_a_token_or_a_matching_state() {
 async fn an_unreadable_instance_key_stops_registration_and_sign_out_skips_it() {
     // Arrange
     let mut client = MockPlatformClient::new();
+    client.expect_account().returning(|_| Ok(account(true)));
+    client.expect_register_instance().times(0);
     client.expect_remove_instance().times(0);
     client.expect_revoke_token().times(1).returning(|_| Ok(()));
     let (mut app, _base_dir) = platform_app(client).await;
@@ -448,6 +486,11 @@ async fn an_unreadable_instance_key_stops_registration_and_sign_out_skips_it() {
 
     // Act
     app.activate_platform().await;
+    apply_events_until(&mut app, |app| {
+        account_view(app)
+            .is_some_and(|account| matches!(account.access, PlatformAccess::Unavailable { .. }))
+    })
+    .await;
     let access = account_view(&app).map(|account| account.access.clone());
     app.sign_out_platform().await;
     apply_events_until(&mut app, |app| {
@@ -1107,6 +1150,9 @@ async fn sign_out_forgets_the_token_at_once_and_tells_the_platform() {
     let (mut app, _base_dir) = platform_app(client).await;
     store_sign_in(&app, PLATFORM_URL).await;
     sign_in_directly(&mut app, Some("octocat"), PlatformAccess::Waitlisted);
+    instance_key(app.services.db().settings())
+        .await
+        .expect("key should save");
 
     // Act
     app.sign_out_platform().await;
@@ -1126,6 +1172,31 @@ async fn sign_out_forgets_the_token_at_once_and_tells_the_platform() {
     assert_eq!(while_signing_out, signing_out);
     assert_eq!(forgotten, Some(String::new()));
     assert!(app.platform.token.is_none());
+}
+
+#[tokio::test]
+async fn sign_out_sends_no_instance_removal_when_this_agentty_never_registered() {
+    // Arrange
+    let mut client = MockPlatformClient::new();
+    client.expect_remove_instance().times(0);
+    client
+        .expect_revoke_token()
+        .withf(|token| token.expose() == TOKEN)
+        .times(1)
+        .returning(|_| Ok(()));
+    let (mut app, _base_dir) = platform_app(client).await;
+    store_sign_in(&app, PLATFORM_URL).await;
+    sign_in_directly(&mut app, Some("octocat"), PlatformAccess::NoRelay);
+
+    // Act
+    app.sign_out_platform().await;
+    apply_events_until(&mut app, |app| {
+        signed_out_notice(app) == Some("Signed out.")
+    })
+    .await;
+
+    // Assert
+    assert_eq!(saved_instance_id(app.services.db().settings()).await, None);
 }
 
 /// Platform whose registration waits until the instance is removed, and
