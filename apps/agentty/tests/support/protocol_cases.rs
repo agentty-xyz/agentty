@@ -24,7 +24,8 @@ use ag_protocol::{
 use serde_json::json;
 
 use super::{
-    Case, Orchestration, graph_case, graph_case_state, graph_environments_fit, resolves_for_case,
+    Case, Orchestration, changed_files_section, graph_case, graph_case_state,
+    graph_environments_fit, resolves_for_case,
 };
 
 /// Stands for the workspace root in the refresh reminders and the tool
@@ -270,6 +271,15 @@ fn review_prompt(diff: &str, history: &str) -> String {
         .replace(
             "{{ session_chat_history }}",
             &format!("````text\n{history}\n````"),
+        )
+        .replace(
+            "{{ changed_files }}",
+            &changed_files_section(
+                &sources()
+                    .into_iter()
+                    .filter(|(path, _)| diff.contains(&format!("+++ b/{path}\n")))
+                    .collect::<Vec<_>>(),
+            ),
         )
         .replace("{{ fenced_diff }}", &format!("{fence}diff\n{diff}{fence}"))
 }

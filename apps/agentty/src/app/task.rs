@@ -306,6 +306,9 @@ pub(super) struct ReviewAssistTaskInput {
 
 /// One review generation's captured inputs, independent of event delivery.
 pub(super) struct ReviewAssistLaunch {
+    /// Prompt section holding the current text of small changed files, or
+    /// empty; a review carries it only when its whole diff fits one batch.
+    pub(super) changed_files: String,
     /// Total elapsed time shared by every review phase and provider call.
     pub(super) deadline: Duration,
     /// Unique graph identity for this generation.
@@ -321,6 +324,8 @@ pub(super) struct ReviewAssistLaunch {
 #[derive(Template)]
 #[template(path = "review_assist_prompt.md", escape = "none")]
 struct ReviewAssistPromptTemplate<'a> {
+    /// Section holding the current text of small changed files, or empty.
+    changed_files: &'a str,
     /// Full diff payload wrapped in a Markdown fence sized for its content.
     fenced_diff: &'a str,
     /// Criteria selected from the captured file set, encoded as JSON data.
@@ -960,9 +965,16 @@ impl TaskService {
                 (Ok(client), Ok(rules)) => {
                     let progress_session_id = session_id.clone();
                     let progress_tx = app_event_tx.clone();
+                    let changed_files = super::review_files::section(
+                        fs_client.as_ref(),
+                        &session_folder,
+                        &review_diff,
+                    )
+                    .await;
                     Self::review_assist_text_with_client(
                         &graph_host,
                         ReviewAssistLaunch {
+                            changed_files,
                             deadline: REVIEW_DEADLINE,
                             graph_id: format!("focused-review:{request_id}"),
                             review_agent: (review_selection, reasoning_level, speed_mode),
@@ -1017,6 +1029,7 @@ impl TaskService {
         progress: impl Fn(crate::app::review::ReviewProgress) + Send + Sync + 'static,
     ) -> Result<String, AppError> {
         let ReviewAssistLaunch {
+            changed_files,
             deadline,
             graph_id,
             review_agent: (review_selection, reasoning_level, speed_mode),
@@ -1028,19 +1041,35 @@ impl TaskService {
         let client = Arc::new(ReviewDeadlineClient::new(run_client, deadline));
         let deadline = client.deadline();
         let all_criteria = rules.for_diff(&review_diff)?;
+        // Changed files ride only on a review whose whole diff, with its full
+        // history, still fits one discovery batch beside them, so they never
+        // split the diff or summarize the history.
+        let changed_files = if Self::review_assist_prompt(
+            &review_diff,
+            session_chat_history.as_deref(),
+            &all_criteria,
+            &changed_files,
+        )
+        .is_ok_and(|prompt| super::review_files::fits(&prompt))
+        {
+            changed_files
+        } else {
+            String::new()
+        };
         let captured_diff = review_diff.clone();
+        // Prompts scoped to the whole diff carry the changed files; parts
+        // split off by a provider limit do not.
         let render = move |diff: &str, history: &str, criteria_diff: &str| {
-            let criteria = if criteria_diff == captured_diff
-                || crate::app::review_diff::paths(criteria_diff).is_empty()
-            {
+            let whole = criteria_diff == captured_diff;
+            let criteria = if whole || crate::app::review_diff::paths(criteria_diff).is_empty() {
                 all_criteria.clone()
             } else {
                 rules.for_diff(criteria_diff)?
             };
-            crate::app::diff_prompt::render_result(Self::review_assist_prompt(
-                diff,
-                Some(history),
-                &criteria,
+            let files = if whole { changed_files.as_str() } else { "" };
+            crate::app::diff_prompt::render_result(super::review_files::render_with(
+                files,
+                |files| Self::review_assist_prompt(diff, Some(history), &criteria, files),
             ))
         };
         let review = graph_host
@@ -1104,7 +1133,8 @@ impl TaskService {
         }
     }
 
-    /// Renders the review assist prompt from the markdown template.
+    /// Renders the review assist prompt from the markdown template, with the
+    /// changed-file section `changed_files` before the diff.
     ///
     /// # Errors
     /// Returns the Askama error when template rendering fails.
@@ -1112,6 +1142,7 @@ impl TaskService {
         review_diff: &str,
         session_chat_history: Option<&str>,
         review_rules: &str,
+        changed_files: &str,
     ) -> Result<String, askama::Error> {
         let trimmed_diff = review_diff.trim();
         let fence = ag_protocol::diff_fence(trimmed_diff);
@@ -1121,6 +1152,7 @@ impl TaskService {
         let fenced_session_chat_history =
             format!("{history_fence}text\n{session_chat_history}\n{history_fence}");
         let template = ReviewAssistPromptTemplate {
+            changed_files,
             fenced_diff: &fenced_diff,
             review_rules,
             session_chat_history: &fenced_session_chat_history,

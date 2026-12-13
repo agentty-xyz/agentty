@@ -54,6 +54,7 @@ async fn review_assist_text(
     TaskService::review_assist_text_with_client(
         &fixture.host,
         ReviewAssistLaunch {
+            changed_files: String::new(),
             deadline: REVIEW_DEADLINE,
             graph_id: "focused-review:task".into(),
             review_agent,
@@ -198,6 +199,137 @@ async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
             .expect("reduce trailer")
             .0
             .contains("Candidate finding")
+    );
+}
+
+/// Returns a client that records each review prompt and reports one
+/// candidate finding, accounting for every candidate when reducing.
+fn recording_candidate_client(prompts: Arc<Mutex<Vec<String>>>) -> ag_worker::MockRunClient {
+    let mut client = ag_worker::MockRunClient::new();
+    client.expect_submit().returning(move |request| {
+        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt);
+        prompts.lock().expect("prompts").push(request.prompt);
+        let decisions = (0..count.unwrap_or_default())
+            .map(|candidate_index| {
+                serde_json::json!({
+                    "candidate_index": candidate_index,
+                    "suggestion_index": 0,
+                    "reason": "Fixture source supports this finding"
+                })
+            })
+            .collect::<Vec<_>>();
+        let answer = serde_json::json!({
+            "project_impact": [],
+            "suggestions": [{"details": "Candidate finding", "severity": "medium"}],
+            "candidate_decisions": decisions,
+        });
+
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(answer.to_string()),
+            usage: ag_contracts::TurnUsage::default(),
+        })
+    });
+
+    client
+}
+
+#[tokio::test]
+async fn small_review_carries_the_changed_file_text_in_every_pass_prompt() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree");
+    std::fs::create_dir(worktree.path().join("src")).expect("source directory");
+    std::fs::write(
+        worktree.path().join("src/x.rs"),
+        "fn caller() {\n    new();\n}\nfn new() {}\n",
+    )
+    .expect("changed file");
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let client = recording_candidate_client(Arc::clone(&prompts));
+    let (app_event_tx, mut events) = mpsc::unbounded_channel();
+    let input = ReviewAssistTaskInput {
+        fs_client: Arc::new(crate::infra::fs::RealFsClient),
+        request_id: uuid::Uuid::nil(),
+        graph_host: ReviewGraphFixture::new().await.host,
+        app_event_tx,
+        diff_hash: 42,
+        reasoning_level: ReasoningLevel::Low,
+        review_diff: "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -4 +4 \
+                      @@\n-fn old() {}\n+fn new() {}\n"
+            .into(),
+        review_selection: AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+        session_chat_history: Some("Accepted decision".into()),
+        session_folder: worktree.path().to_path_buf(),
+        session_id: SESSION_ID.into(),
+        speed_mode: crate::domain::agent::SpeedMode::Normal,
+    };
+
+    // Act
+    TaskService::spawn_review_assist_task_with_client(input, Arc::new(client)).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !matches!(
+            events.recv().await.expect("review event"),
+            AppEvent::ReviewPrepared { .. }
+        ) {}
+    })
+    .await
+    .expect("review finishes");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts");
+    assert_eq!(prompts.len(), 2, "discovery and reduce only");
+    let file = "File \"src/x.rs\":\n\n```text\nfn caller() {\n    new();\n}\nfn new() {}\n```";
+    let (shared_prefix, _) = prompts[0]
+        .split_once("Unified diff:")
+        .expect("discovery diff section");
+    assert!(shared_prefix.contains(file), "{shared_prefix}");
+    assert!(prompts[0].ends_with(crate::app::review_prompt::single_batch_instruction()));
+    assert!(prompts[1].starts_with(shared_prefix));
+}
+
+#[tokio::test]
+async fn changed_file_text_stays_out_of_a_review_it_would_not_fit_beside() {
+    // Arrange
+    let fixture = ReviewGraphFixture::new().await;
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let client = recording_candidate_client(Arc::clone(&prompts));
+    let diff = format!(
+        "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1 +1,3000 \
+         @@\n-old\n{}",
+        "+new line\n".repeat(3_000)
+    );
+
+    // Act
+    TaskService::review_assist_text_with_client(
+        &fixture.host,
+        ReviewAssistLaunch {
+            changed_files: format!("Changed file contents\n\n{}", "x".repeat(24_000)),
+            deadline: REVIEW_DEADLINE,
+            graph_id: "focused-review:files".into(),
+            review_agent: (
+                AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
+                ReasoningLevel::Medium,
+                crate::domain::agent::SpeedMode::Normal,
+            ),
+            review_diff: diff,
+            session_chat_history: None,
+            session_folder: PathBuf::from("project"),
+            session_id: SESSION_ID.into(),
+        },
+        ReviewRules::default(),
+        Arc::new(client),
+        |_| {},
+    )
+    .await
+    .expect("review output");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts");
+    assert_eq!(prompts.len(), 2, "the diff alone still fits one batch");
+    assert!(
+        prompts
+            .iter()
+            .all(|prompt| !prompt.contains("Changed file contents")),
+        "the changed files are left out"
     );
 }
 
@@ -2171,6 +2303,7 @@ async fn review_with_phase_delay(
     let text = TaskService::review_assist_text_with_client(
         &fixture.host,
         ReviewAssistLaunch {
+            changed_files: String::new(),
             deadline,
             graph_id: "focused-review:deadline".into(),
             review_agent: (
@@ -2323,7 +2456,7 @@ fn test_review_assist_prompt_enforces_read_only_constraints() {
     let review_diff = "diff --git a/src/lib.rs b/src/lib.rs";
 
     // Act
-    let prompt = TaskService::review_assist_prompt(review_diff, None, "[]")
+    let prompt = TaskService::review_assist_prompt(review_diff, None, "[]", "")
         .expect("review prompt should render");
     let normalized_prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
 
@@ -2387,7 +2520,7 @@ fn test_review_assist_prompt_includes_session_chat_history() {
     let session_chat_history = Some(" › Add focused review context\n\nDone.\n\n");
 
     // Act
-    let prompt = TaskService::review_assist_prompt(review_diff, session_chat_history, "[]")
+    let prompt = TaskService::review_assist_prompt(review_diff, session_chat_history, "[]", "")
         .expect("review prompt should render");
     let normalized_prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
 
@@ -2429,7 +2562,7 @@ fn test_review_assist_prompt_fences_instruction_shaped_history() {
     ));
 
     // Act
-    let prompt = TaskService::review_assist_prompt(review_diff, session_chat_history, "[]")
+    let prompt = TaskService::review_assist_prompt(review_diff, session_chat_history, "[]", "")
         .expect("review prompt should render");
 
     // Assert
@@ -2457,7 +2590,7 @@ fn test_review_assist_prompt_escapes_triple_backtick_fence_in_diff() {
     );
 
     // Act
-    let prompt = TaskService::review_assist_prompt(review_diff, None, "[]")
+    let prompt = TaskService::review_assist_prompt(review_diff, None, "[]", "")
         .expect("review prompt should render");
 
     // Assert
