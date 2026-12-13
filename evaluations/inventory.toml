@@ -1126,7 +1126,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "f44310af5625482b260f7163f46302d2b2d27d3f86d2f91c2a3ef0ab8cf022b2"
+sha256 = "9b60be4d7ba0d00882b2add4856b6e9f6078f26e4f6bd2b351dcb01df06d62fe"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-bug-with-found-in",

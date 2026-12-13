@@ -1031,9 +1031,11 @@ fn work_tools() -> Vec<Tool> {
              words, with no prefix such as Bug:, plan entry, step number, or another tracker's \
              numbering. One task is one pull request or one change's commits: work that needs \
              several is one task each. Do not break work down past what is known: file \
-             kind=checkpoint, whose brief states the goal and the question to answer, and depend \
-             on it; a task more than 10 open tasks deep must be a checkpoint. File a defect found \
-             in merged code, in CI, or by a user as kind=bug with found_in; a finding on unmerged \
+             kind=checkpoint for each unknown part, whose brief states the goal and the question \
+             to answer, with depends_on the known step it follows; file no task that waits on it, \
+             directly or through other tasks, since the session that takes it plans what follows. \
+             A task more than 10 open tasks deep must be a checkpoint. File a defect found in \
+             merged code, in CI, or by a user as kind=bug with found_in; a finding on unmerged \
              work is a note on that work's task. A done or canceled task never reopens: file a \
              follow-up with follows_up naming it. It is refused while open tasks look similar: \
              read them, then claim one, or call again with their numbers in not_duplicates. A \
