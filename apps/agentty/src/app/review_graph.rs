@@ -593,14 +593,16 @@ impl ReviewPhase {
 
     /// Reviews one original fragment, subdividing it on provider size limits.
     /// A lone fragment's prompt ends with the cross-file guidance, after the
-    /// shared review prompt.
+    /// shared review prompt, only while it is sent whole; parts split off by
+    /// a provider limit get the separate cross-file pass instead.
     async fn discover(&self, fragment: Fragment) -> Result<FocusedReview, OneShotError> {
         let mut context = self.state.lock().context.clone();
-        let render = |fragment: &str, history: &str, scope: &str| {
-            let prompt = (self.render)(fragment, history, scope)?;
+        let whole = fragment.1.clone();
+        let render = |part: &str, history: &str, scope: &str| {
+            let prompt = (self.render)(part, history, scope)?;
 
-            Ok::<_, OneShotError>(if self.single_batch {
-                format!("{prompt}\n\n{}", review_prompt::single_batch_instruction())
+            Ok::<_, OneShotError>(if self.single_batch && part == whole {
+                review_prompt::single_batch_prompt(&prompt)
             } else {
                 prompt
             })

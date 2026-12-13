@@ -1659,13 +1659,18 @@ async fn discovery_split_by_a_size_error_still_consolidates_impact() {
         .await;
 
     // Assert
-    // The lone fragment's parts keep the guidance, and having completed as
-    // several batches, they still get the separate cross-file pass.
-    let discovery = prompts
+    // Parts split off the lone fragment lack the single-batch guidance, and
+    // having completed as several batches, they get the cross-file pass.
+    let parts = prompts
         .iter()
-        .filter(|prompt| prompt.is_single_batch_discovery())
-        .count();
-    assert!(discovery > 1, "{discovery}");
+        .filter(|prompt| !prompt.is_cross_file() && !prompt.is_reduction())
+        .collect::<Vec<_>>();
+    assert!(parts.len() > 1, "{}", parts.len());
+    assert!(
+        parts
+            .iter()
+            .all(|prompt| !prompt.is_single_batch_discovery())
+    );
     assert!(prompts.iter().any(|prompt| prompt.is_cross_file()));
     assert!(
         prompts
@@ -1675,6 +1680,53 @@ async fn discovery_split_by_a_size_error_still_consolidates_impact() {
     assert_eq!(progress.last(), Some(&ReviewProgress::Reducing));
     assert!(text.contains(REDUCED_IMPACT));
     assert!(!text.contains(DISCOVERY_IMPACT));
+}
+
+#[tokio::test]
+async fn single_batch_guidance_counts_against_the_budget_before_discovery() {
+    // Arrange
+    // The shared prompt fits the budget only without the guidance, so the
+    // history is summarized first and the diff still goes as one batch.
+    let context = "Accepted decision\n".repeat(600);
+    let header = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n+";
+    let base = render(&format!("{header}\n"), &context).len();
+    let diff = format!("{header}{}\n", "x".repeat(PROMPT_BUDGET - 10 - base));
+    assert_eq!(render(&diff, &context).len(), PROMPT_BUDGET - 10);
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = prompts.clone();
+    let mut client = MockRunClient::new();
+    client.expect_submit().returning(move |request| {
+        if request.request_kind == AgentRequestKind::UtilityPrompt {
+            return Ok(OneShotSubmission {
+                response: AgentResponse::plain("Accepted decision retained."),
+                usage: TurnUsage::default(),
+            });
+        }
+        recorded.lock().expect("prompts").push(request.prompt);
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(DISCOVERY_REVIEW),
+            usage: TurnUsage::default(),
+        })
+    });
+
+    // Act
+    let text = submit(
+        client,
+        request(),
+        &diff,
+        &context,
+        |diff, history, _| Ok(render(diff, history)),
+        |_| {},
+    )
+    .await
+    .expect("review");
+
+    // Assert
+    let prompts = prompts.lock().expect("prompts");
+    assert_eq!(prompts.len(), 1);
+    assert!(prompts[0].is_single_batch_discovery());
+    assert!(prompts[0].len() <= PROMPT_BUDGET);
+    assert!(text.contains(DISCOVERY_IMPACT));
 }
 
 #[tokio::test]

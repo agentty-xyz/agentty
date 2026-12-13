@@ -196,9 +196,11 @@ summarization runs first. The captured diff is split into one node per fragment 
 provider calls; a cross-file node joins every fragment's validated review, and a
 consolidation node joins both phases through exact pinned inputs. The cross-file node
 sends a separate pass only when discovery completed several batches. When the whole diff
-fits one fragment, its discovery prompt carries the cross-file guidance instead, and the
-cross-file node settles empty without a provider request. When that single batch reports
-no candidate finding, consolidation also sends no provider request and keeps discovery's
+fits one fragment with the cross-file guidance, its discovery prompt carries that
+guidance instead while the fragment is sent whole, and the cross-file node settles empty
+without a provider request. Parts that a provider limit splits off that fragment get the
+plain discovery prompt and the separate pass. When that single batch reports no
+candidate finding, consolidation also sends no provider request and keeps discovery's
 project impact. Every node is a `BackgroundRead` fresh utility, so reviews overlap
 ordinary session work and conflict-free sync.
 

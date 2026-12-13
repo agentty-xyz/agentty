@@ -25,19 +25,24 @@ pub(super) const REVIEW_CONCURRENCY: usize = 3;
 /// Cross-file pass instruction, placed after the shared review prompt. Only
 /// a review with several discovery batches sends this pass.
 pub(super) const CROSS_FILE_INSTRUCTION: &str =
-    "Cross-file review: independently inspect the original changes for missed risks, even when \
-     there was only one batch. Trace callers and dependent state through immediate and deferred \
-     paths, paused states, empty queues, and compound-condition bypasses. Check test setup \
-     preconditions and silent fixture no-ops. Use the shared cross-file context to connect \
-     changes in other fragments, and inspect their original files before reporting interactions \
-     or added code that duplicates code added in another fragment. Do not assume intended \
-     behavior or earlier reviews are correct; use source evidence and report only concrete high \
-     or medium risks.";
+    "Cross-file review: independently inspect the original changes for missed risks. Trace \
+     callers and dependent state through immediate and deferred paths, paused states, empty \
+     queues, and compound-condition bypasses. Check test setup preconditions and silent fixture \
+     no-ops. Use the shared cross-file context to connect changes in other fragments, and inspect \
+     their original files before reporting interactions or added code that duplicates code added \
+     in another fragment. Do not assume intended behavior or earlier reviews are correct; use \
+     source evidence and report only concrete high or medium risks.";
 
 /// Cross-file guidance for a review whose diff fits one discovery batch,
 /// placed after the shared review prompt instead of a separate pass.
 pub(super) fn single_batch_instruction() -> &'static str {
     include_str!("template/review_single_batch_cross_file_prompt.txt").trim_end()
+}
+
+/// Ends the shared review prompt of a whole diff sent as one discovery batch
+/// with the cross-file guidance.
+pub(super) fn single_batch_prompt(prompt: &str) -> String {
+    format!("{prompt}\n\n{}", single_batch_instruction())
 }
 
 /// Reduce pass instruction, placed after the shared review prompt and the
@@ -192,8 +197,9 @@ pub(super) enum BatchProgress {
     Added(usize),
 }
 
-/// Summarizes history before the diff when the complete review cannot fit
-/// the prompt budget. Render failures for the complete diff propagate.
+/// Summarizes history before the diff when the complete review, sent as one
+/// batch with its cross-file guidance, cannot fit the prompt budget. Render
+/// failures for the complete diff propagate.
 pub(super) async fn prepare_context(
     client: &dyn RunClient,
     request: &OneShotRequest,
@@ -203,7 +209,7 @@ pub(super) async fn prepare_context(
     budget: &ProviderCallBudget,
     progress: &(impl Fn(ReviewProgress) + ?Sized),
 ) -> Result<String, OneShotError> {
-    if render(diff, context, diff)?.len() <= PROMPT_BUDGET {
+    if single_batch_prompt(&render(diff, context, diff)?).len() <= PROMPT_BUDGET {
         return Ok(context.to_string());
     }
     if context.len() > 7_500 {
@@ -214,9 +220,10 @@ pub(super) async fn prepare_context(
 }
 
 /// Splits the diff exactly as the local prompt-budget check would reject it,
-/// without spending provider calls. Fragments that fail to render remain
-/// whole so their review reports the failure. Provider limits can still
-/// subdivide fragments during review.
+/// without spending provider calls. The whole diff stays one fragment only
+/// when its prompt also fits the cross-file guidance. Fragments that fail to
+/// render remain whole so their review reports the failure. Provider limits
+/// can still subdivide fragments during review.
 pub(super) fn partition(
     diff: &str,
     context: &str,
@@ -225,9 +232,17 @@ pub(super) fn partition(
     let mut pending = VecDeque::from([(Vec::new(), diff.to_string())]);
     let mut leaves = Vec::new();
     while let Some((position, fragment)) = pending.pop_front() {
+        let oversized = |prompt: String| {
+            let prompt = if position.is_empty() {
+                single_batch_prompt(&prompt)
+            } else {
+                prompt
+            };
+
+            prompt.len() > PROMPT_BUDGET
+        };
         if fragment.len() > MIN_CHUNK_BYTES
-            && render(&fragment, context, &fragment)
-                .is_ok_and(|prompt| prompt.len() > PROMPT_BUDGET)
+            && render(&fragment, context, &fragment).is_ok_and(oversized)
         {
             for child in split_fragment(&fragment, &position).into_iter().rev() {
                 pending.push_front(child);
