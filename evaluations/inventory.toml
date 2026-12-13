@@ -1260,7 +1260,7 @@ id = "sync-tool-close_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#close_milestone"
 owner = "ag-sync"
-sha256 = "db47fdfba74d75a14eb46a12686f007d81a0599beabdc4f2cb940f646ed514dd"
+sha256 = "d0844658780e47ea688cccef9a082b9de5d21fbe3e687100bc5564eb62c27de6"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-closes-a-milestone-with-every-criterion",

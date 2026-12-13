@@ -92,9 +92,10 @@ work is for and where a new task belongs. It is named `M3`, by a number that cou
   The answer of `finish_task` or `cancel_task` says that it closed. A milestone with no
   task never closes on its own, `close_milestone` still closes one by hand, and
   `reopen_milestone` opens one again for a follow-up. Each automatic close queues one
-  notice for the project's owner through the host's notifier, which the host delivers
-  with its own settings and retries; a milestone reopened before the notice goes out
-  ends it without a call, and a later close sends its own.
+  notice for the project's owner through the host's notifier, which a host without one
+  never sends and which the host delivers with its own settings and retries; a milestone
+  reopened before the notice goes out ends it without a call, and a later close sends
+  its own.
 
 ## Tasks
 

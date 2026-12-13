@@ -1165,7 +1165,7 @@ fn planning_tools(model: &str) -> Vec<Tool> {
              abandoned. Its tasks stay as they are. A milestone with acceptance criteria is \
              closed as done only with criteria_met naming every one of them. Sync closes a \
              milestone by itself when its last open task is finished or canceled, so call this \
-             only for a milestone that still has an open task or has no task.",
+             for any other close, such as a milestone that has no task.",
             schema_for_type::<CloseMilestoneArguments>(),
         ),
         writing(
