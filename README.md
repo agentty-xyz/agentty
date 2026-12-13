@@ -47,8 +47,8 @@ ______________________________________________________________________
   take, note, and finish over MCP; run it
   [locally](https://agentty.xyz/docs/sync/local/) or on
   [Fly.io](https://agentty.xyz/docs/sync/fly/).
-- **[Agentty Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end
-  tests of terminal apps through a real PTY.
+- **[Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end tests of
+  terminal apps through a real PTY.
 - **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
   GitHub releases of the binaries in a Cargo workspace, for any project.
 

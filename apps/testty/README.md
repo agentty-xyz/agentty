@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>Agentty Testty</h1>
+<h1>Testty</h1>
 
 [![crates.io](https://img.shields.io/crates/v/testty.svg)](https://crates.io/crates/testty)
 [![docs.rs](https://img.shields.io/docsrs/testty)](https://docs.rs/testty)
