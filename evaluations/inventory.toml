@@ -3,11 +3,10 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "67a16166672db181727e40c376099665547263ba72d381a37d848e6cd193fa52"
+sha256 = "77b417406860abd0aff92381a1084ab5ee134caba7c44438696751d64f4ab9ba"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
-    "guide-root-a-branch-only-behind-main-is-left-alone",
     "guide-root-model-work-goes-through-the-worker-runtime-and-harness",
 ]
 
@@ -1891,7 +1890,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "ed91db1d7a4e94474e4dd58f1febab4b6563e49aace5fec61bdac4283c939592"
+sha256 = "bd6d548895e2553db852d1d8d023526b461ed9c4ac13d911d78c35a4319a80bb"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -1903,6 +1902,17 @@ sha256 = "2353e4f20e175c1ed19f732083e35cc5a1e0440dfcc0319ab0af9192985a0763"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
+]
+
+[[instruction]]
+id = "skill-deliver-changes"
+kind = "skill"
+source = "skills/deliver-changes/SKILL.md"
+owner = "skills"
+sha256 = "46e4cf91ef0b2d04b99edb22faad28869f0efc40ffe91ae07a62bf03810d0f5b"
+cases = [
+    "skill-deliver-changes-a-standalone-pull-request-loads-it",
+    "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
 ]
 
 [[instruction]]
@@ -1998,7 +2008,7 @@ id = "skill-validate-changes"
 kind = "skill"
 source = "skills/validate-changes/SKILL.md"
 owner = "skills"
-sha256 = "a7f8d6b0f615f96d41aff1833fe1c5b3848c18f744c38b775bbee52da335fc0a"
+sha256 = "864e09dd6b707b10139d425a6b4e888773d0b4e7cc96bae88f06ca77ec04dca7"
 cases = [
     "skill-validate-changes-choosing-the-checks-before-handoff-loads-it",
     "skill-validate-changes-a-test-failing-after-three-repairs-is-reported",

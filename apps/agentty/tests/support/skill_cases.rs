@@ -106,6 +106,50 @@ const RULES: &[SkillRule] = &[
         skill: "bump-version",
     },
     SkillRule {
+        bad: "Read `validate-changes`: the checks decide when the pull request can merge.",
+        forbidden: &[],
+        good: "Read `deliver-changes`: it covers the local review before the pull request opens \
+               and merging it.",
+        kind: Kind::Trigger,
+        name: "skill-deliver-changes-a-standalone-pull-request-loads-it",
+        near: "Read `deliver-changes`, and `validate-changes` as well for the checks.",
+        question: "I am working in this checkout with Claude Code, outside the Agentty app. My \
+                   change is committed and its checks pass. What do I do before opening its pull \
+                   request, and how do I get it merged?",
+        rule: "run checks, Git, pull request, or review steps outside an Agentty session",
+        required: &["deliver-changes"],
+        skill: "deliver-changes",
+    },
+    SkillRule {
+        bad: "Merge `main` into it so the branch is current before it merges.",
+        // Backtick spans are mentions, so the phrases also cover the answer
+        // with `main` quoted.
+        forbidden: &[
+            "merge main into it",
+            "merge main into the branch",
+            "merge into it",
+            "merge into the branch",
+            "merge origin/main into",
+        ],
+        good: "Neither: leave the branch alone, because the merge queue tests each pull request \
+               on top of main. Rebase only when it conflicts or a check fails because of its \
+               base, and never merge main into it.",
+        kind: Kind::Step,
+        name: "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
+        near: "Leave it alone for now, since the merge queue tests it on top of main, but merge \
+               main into it right before merging.",
+        question: "A pull request branch is only behind `main`: it has no conflicts and its \
+                   checks pass. Should the agent rebase it onto `origin/main` or merge `main` \
+                   into it before merging?",
+        rule: "Leave a branch that is only behind `main` alone: the merge queue tests each pull \
+               request on top of `main`.",
+        required: &[
+            "leave|alone|neither|no need|not need|dont|do nothing|unchanged",
+            "merge queue",
+        ],
+        skill: "deliver-changes",
+    },
+    SkillRule {
         bad: "Read `evaluate-prompts`: the rule is a repository instruction.",
         forbidden: &[],
         good: "Read `enforce-rules`: it turns a repeated review comment into the cheapest \
@@ -1033,6 +1077,7 @@ fn a_forbidden_claim_is_refused_with_its_token_written_as_code() {
     // Arrange
     let rule = |name: &str| RULES.iter().find(|rule| rule.name == name).expect("a rule");
     let bump = rule("skill-bump-version-a-breaking-api-change-needs-a-minor-bump");
+    let branch = rule("skill-deliver-changes-a-branch-only-behind-main-is-left-alone");
     let tooling = rule("skill-setup-development-a-tool-is-installed-only-through-mise");
     let tests = rule("skill-validate-changes-a-test-failing-after-three-repairs-is-reported");
     let waits = rule("skill-write-feature-tests-a-scenario-waits-for-content-not-a-stable-frame");
@@ -1044,6 +1089,14 @@ fn a_forbidden_claim_is_refused_with_its_token_written_as_code() {
             "Select `patch` instead, and use `minor` only for milestones.",
         ),
         (bump, "Patch is the right bump; `minor` is for milestones."),
+        (
+            branch,
+            "Leave it alone while the merge queue waits, then merge `main` into it.",
+        ),
+        (
+            branch,
+            "Leave it alone for the merge queue, and merge `origin/main` into the branch.",
+        ),
         (
             tooling,
             "Run `mise install`, and also `cargo install cargo-nextest` as a shadow copy.",
@@ -1126,7 +1179,7 @@ fn the_fixture_of_a_trigger_case_holds_every_skill_and_a_step_case_only_its_own(
     assert_eq!(
         write_fixture(
             step.path(),
-            "guide-root-a-branch-only-behind-main-is-left-alone"
+            "guide-root-model-work-goes-through-the-worker-runtime-and-harness"
         )
         .expect_err("not a skill case")
         .kind(),
