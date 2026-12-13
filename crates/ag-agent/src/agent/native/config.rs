@@ -944,7 +944,8 @@ impl ModelSelection {
     /// such as `kimi/kimi-k3`, to its provider and model, even when the
     /// catalog no longer lists the model, so a session recorded on a
     /// retired model can still be resumed and switched. `None` for a key
-    /// without a known provider or a model.
+    /// without a known provider or a model. Use only to build
+    /// [`Self::resume_only_harness`].
     pub(crate) fn from_recorded_key(key: &str) -> Option<Self> {
         let (provider, model) = key.split_once('/')?;
         let provider = provider.parse::<ModelProvider>().ok()?;
@@ -1228,9 +1229,11 @@ impl ModelSelection {
 
     /// Registers `model` as the catalog entry of this selection's key, with
     /// `profile` and the capabilities the harness provider catalog declares
-    /// for the model, under [`REGISTRATION_REVISION`]. A selection only holds
-    /// a cataloged model or one an OpenAI-compatible server serves, both of
-    /// which the catalog describes.
+    /// for the model, under [`REGISTRATION_REVISION`]. A selection holds a
+    /// cataloged model, one an OpenAI-compatible server serves, or, from
+    /// [`Self::from_recorded_key`], a model the catalog dropped; that last
+    /// kind declares no capabilities and is registered only by
+    /// [`Self::resume_only_harness`], which never sends a request.
     ///
     /// The harness derives the same key, revision, and capabilities
     /// recorded sessions hold; prices are no part of that identity. The
