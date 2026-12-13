@@ -179,10 +179,14 @@ repeated below.
 | `edit_milestone`              | Changes an open milestone's title, goal, or criteria.                                        |
 | `move_milestone`              | Moves an open milestone before or after another. Only when the owner states the order.       |
 | `edit_milestone_dependencies` | Adds or removes the milestones an open milestone depends on.                                 |
-| `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or as `canceled`.                         |
-| `reopen_milestone`            | Opens a closed milestone again.                                                              |
+| `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or `canceled`; Sync closes the rest.      |
+| `reopen_milestone`            | Opens a closed milestone again, such as one Sync closed before a follow-up was filed.        |
 | `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                  |
 | `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.           |
+
+Sync closes a milestone itself when its last open task finishes or is canceled, and the
+answer says so; see
+[Projects, Milestones, and Tasks](@/docs/sync/model.md#sync-model-milestones).
 
 A project's members do all of this except `edit_project_repositories`, which is the
 owner's. Every limit the arguments state, such as a title of 200 characters or a plan of

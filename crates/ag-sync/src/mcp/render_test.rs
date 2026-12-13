@@ -1601,6 +1601,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
 fn notes_finishes_and_releases_confirm_what_changed() {
     // Arrange
     let finished_task = FinishedWork {
+        closed_milestone: None,
         dependents: Vec::new(),
         produced: Vec::new(),
         ready: Vec::new(),
@@ -2080,6 +2081,7 @@ fn a_finish_or_close_that_confirmed_its_criteria_says_so_and_one_without_says_no
             .collect::<Vec<String>>()
     };
     let work = |task: Task| FinishedWork {
+        closed_milestone: None,
         dependents: Vec::new(),
         produced: Vec::new(),
         ready: Vec::new(),
@@ -2137,6 +2139,67 @@ fn a_finish_or_close_that_confirmed_its_criteria_says_so_and_one_without_says_no
             "Closed M3 Oven reliability as done. Its tasks are unchanged.".to_owned(),
             "Closed M3 Oven reliability as done. Its tasks are unchanged.".to_owned(),
         ]
+    );
+}
+
+#[test]
+fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_confirmed() {
+    // Arrange
+    let closed = |status: MilestoneStatus, confirmed: bool, count: usize| Milestone {
+        acceptance_criteria: (1..=count)
+            .map(|number| format!("Criterion {number}"))
+            .collect(),
+        criteria_confirmed: confirmed,
+        status,
+        ..oven_milestone()
+    };
+    let finished_task = |milestone: Option<Milestone>| FinishedWork {
+        closed_milestone: milestone,
+        dependents: Vec::new(),
+        produced: Vec::new(),
+        ready: Vec::new(),
+        still_open: Vec::new(),
+        task: whole_task(TaskState::Done),
+    };
+    let detail = TaskDetail {
+        dependencies: None,
+        dependents: None,
+        events: Vec::new(),
+        follow_ups: None,
+        follows_up: None,
+        holder: None,
+        milestone: oven_milestone(),
+        more_dependents: 0,
+        more_follow_ups: 0,
+        task: Task {
+            summary: Some("Dropped".to_owned()),
+            ..whole_task(TaskState::Canceled)
+        },
+    };
+
+    // Act
+    let plain = finished(&finished_task(Some(closed(
+        MilestoneStatus::Done,
+        false,
+        0,
+    ))));
+    let confirmed = finished(&finished_task(Some(closed(MilestoneStatus::Done, true, 2))));
+    let canceled_milestone = canceled(&detail, Some(&closed(MilestoneStatus::Canceled, false, 1)));
+
+    // Assert
+    assert_eq!(
+        plain,
+        "Finished #12 Add search. Its claim has ended.\nM3 Oven reliability is closed as done: no \
+         task under it is open, so Sync closed it. Reopen it with reopen_milestone if more work \
+         follows."
+    );
+    assert!(
+        confirmed.ends_with("follows.\nAcceptance criteria confirmed: 2 of 2."),
+        "{confirmed}"
+    );
+    assert!(
+        canceled_milestone.contains("\nM3 Oven reliability is closed as canceled: no task"),
+        "{canceled_milestone}"
     );
 }
 
@@ -2394,6 +2457,7 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
         task: checkpoint.clone(),
     };
     let finished_work = FinishedWork {
+        closed_milestone: None,
         dependents: vec![TaskSummary {
             waits_on: Some(vec![21]),
             ..summary(30, TaskState::Unclaimed, "Ship search")
@@ -2451,9 +2515,9 @@ fn a_cancellation_names_the_open_dependents_and_counts_the_ones_it_cannot_list()
     let dropped = summary(32, TaskState::Canceled, "Dropped");
 
     // Act
-    let alone = canceled(&detail(vec![done.clone(), dropped.clone()], 0));
-    let listed = canceled(&detail(vec![open, done, dropped], 3));
-    let capped = canceled(&detail(Vec::new(), 2));
+    let alone = canceled(&detail(vec![done.clone(), dropped.clone()], 0), None);
+    let listed = canceled(&detail(vec![open, done, dropped], 3), None);
+    let capped = canceled(&detail(Vec::new(), 2), None);
 
     // Assert
     assert_eq!(alone, format!("#{number} is canceled: Dropped"));

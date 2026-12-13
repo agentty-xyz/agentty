@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
-use ag_sync_types::model::TaskKind;
+use ag_sync_types::model::{MilestoneStatus, TaskKind};
 use tokio::sync::Notify;
 
 use super::{MAX_ATTEMPTS, Round, Worker};
 use crate::clock::Clock;
-use crate::domain::notice::{Notice, NoticeKey, NoticeStatus};
+use crate::domain::notice::{ClosureKey, Notice, NoticeKey, NoticeStatus};
 use crate::domain::refusal::SyncError;
 use crate::notice::NoticeOutcome;
 use crate::notifier::NotifyFailure;
@@ -657,4 +657,254 @@ async fn a_creator_who_joins_later_gets_the_notice_without_another_write() -> Te
     assert_eq!(notifier.sent().len(), 1);
 
     Ok(())
+}
+
+/// Files `title` under M1 held by `octocat` and finishes it, which closes M1
+/// when it was the last open task, and returns when it closed.
+async fn finish_the_last_task(harness: &Harness, title: &str) -> TestResult<u64> {
+    let created = harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &TaskRequest {
+                acceptance_criteria: vec!["It works".to_owned()],
+                brief: format!("Goal of {title}\nDone when it works"),
+                claim: true,
+                depends_on: Vec::new(),
+                follows_up: None,
+                found_in: None,
+                human_input: Some(Forecast::none()),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                not_duplicates: Vec::new(),
+                repository: None,
+                session: None,
+                title: title.to_owned(),
+            },
+        )
+        .await?;
+    let closed_at_ms = harness.clock.now_ms();
+    harness
+        .service
+        .finish_task(
+            &harness.project,
+            &octocat(),
+            created.task.number,
+            &created.claim_id.unwrap_or_default(),
+            ("Done", None, false),
+            None,
+        )
+        .await?;
+
+    Ok(closed_at_ms)
+}
+
+/// Returns the milestone-closed notice of M1 closed at `closed_at_ms`, as the
+/// store keeps it.
+async fn stored_closure(
+    harness: &Harness,
+    closed_at_ms: u64,
+) -> TestResult<Option<Notice<ClosureKey>>> {
+    harness
+        .store
+        .closure(
+            &harness.project.project,
+            ClosureKey {
+                milestone: 1,
+                closed_at_ms,
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_milestone_that_closed_by_itself_is_told_to_its_owner_once() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    let closed_at_ms = finish_the_last_task(&harness, "Pick model").await?;
+
+    // Act
+    let sent = worker.round().await;
+    harness.clock.advance(DELAY_MS);
+    let after = worker.round().await;
+
+    // Assert
+    assert_eq!(
+        sent,
+        Round {
+            sent: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(after, Round::default(), "a close is told at most once");
+    assert_eq!(notifier.sent(), []);
+    let closures = notifier.closures();
+    assert_eq!(closures.len(), 1);
+    let notice = &closures[0];
+    assert_eq!(notice.owner_github_id, harness.project.project.owner);
+    assert_eq!(notice.project.key, "acme");
+    assert_eq!(notice.milestone.number, 1);
+    assert_eq!(notice.milestone.status, MilestoneStatus::Done);
+    assert_eq!(notice.milestone.closed_at_ms, closed_at_ms);
+    assert_eq!((notice.milestone.done, notice.milestone.canceled), (1, 0));
+    assert!(!notice.milestone.criteria_confirmed);
+    assert_eq!(notice.notice_id.len(), 64);
+    assert_eq!(
+        stored_closure(&harness, closed_at_ms).await?.map(|notice| (
+            notice.status,
+            notice.outcome,
+            notice.attempts
+        )),
+        Some((NoticeStatus::Sent, Some(NoticeOutcome::Sent), 1))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_milestone_reopened_before_its_notice_goes_out_ends_it_and_its_next_close_is_told()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    let first = finish_the_last_task(&harness, "Pick model").await?;
+    harness
+        .service
+        .reopen_milestone(&harness.project, &octocat(), 1)
+        .await?;
+    harness.clock.advance(1);
+    let second = finish_the_last_task(&harness, "Build oven").await?;
+
+    // Act
+    let round = worker.round().await;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round {
+            obsolete: 1,
+            sent: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(notifier.closures().len(), 1);
+    assert_eq!(notifier.closures()[0].milestone.closed_at_ms, second);
+    assert_eq!(notifier.closures()[0].milestone.done, 2);
+    assert_eq!(
+        stored_closure(&harness, first)
+            .await?
+            .map(|notice| (notice.status, notice.attempts)),
+        Some((NoticeStatus::Obsolete, 0))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_closure_notice_is_retried_after_a_doubling_backoff_then_given_up_and_a_skip_ends_it()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::answering(
+        std::iter::repeat_n(Err(NotifyFailure::Unreachable), 5).collect(),
+    ));
+    let retrying = worker(&harness, &notifier);
+    let failing = finish_the_last_task(&harness, "Pick model").await?;
+
+    // Act: the first attempt, then the others each after its backoff.
+    let mut rounds = Vec::new();
+    for backoff_ms in [0, MINUTE_MS, 2 * MINUTE_MS, 4 * MINUTE_MS, 8 * MINUTE_MS] {
+        harness.clock.advance(backoff_ms);
+        rounds.push(retrying.round().await);
+        assert_eq!(retrying.round().await, Round::default(), "no early attempt");
+    }
+    let skipping = Arc::new(RecordingNotifier::answering(vec![Ok(
+        NoticeOutcome::OptedOut,
+    )]));
+    let skipper = worker(&harness, &skipping);
+    harness
+        .service
+        .reopen_milestone(&harness.project, &octocat(), 1)
+        .await?;
+    harness.clock.advance(1);
+    let opt_out_close = finish_the_last_task(&harness, "Build oven").await?;
+    let opt_out = skipper.round().await;
+
+    // Assert
+    let retried: Vec<u64> = rounds.iter().map(|round| round.retried).collect();
+    let failed: Vec<u64> = rounds.iter().map(|round| round.failed).collect();
+    assert_eq!(retried, [1, 1, 1, 1, 0]);
+    assert_eq!(failed, [0, 0, 0, 0, 1]);
+    assert_eq!(notifier.closures().len(), 5);
+    assert_eq!(
+        stored_closure(&harness, failing)
+            .await?
+            .map(|notice| (notice.status, notice.attempts)),
+        Some((NoticeStatus::Failed, 5))
+    );
+    assert_eq!(
+        opt_out,
+        Round {
+            skipped: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(
+        stored_closure(&harness, opt_out_close)
+            .await?
+            .map(|notice| (notice.status, notice.outcome)),
+        Some((NoticeStatus::Skipped, Some(NoticeOutcome::OptedOut)))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_task_sleeps_until_the_earliest_notice_of_either_kind_is_due() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    file(&harness, "Pick model", Some(required("Which model?"))).await?;
+    let questions = worker.round().await;
+    let question_only = worker.pause(&questions).await;
+    harness
+        .service
+        .cancel_open_task(&harness.project, &octocat(), 1, ("Not needed", None))
+        .await?;
+
+    // Act
+    let closure_first = worker.pause(&Round::default()).await;
+
+    // Assert
+    assert_eq!(question_only, Some(Duration::from_millis(DELAY_MS)));
+    assert_eq!(closure_first, Some(Duration::from_secs(1)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_fails_after_the_round_pauses_for_the_retry_time() {
+    // Arrange
+    let worker = Worker::new(
+        (
+            Arc::new(FailingStore::default()),
+            Arc::new(crate::clock::test_support::ManualClock::new()),
+            Arc::new(RecordingNotifier::default()),
+        ),
+        (DELAY_MS, STALE_AFTER_MS),
+        Arc::new(Notify::new()),
+        Duration::from_secs(9),
+    );
+
+    // Act
+    let pause = worker.pause(&Round::default()).await;
+
+    // Assert
+    assert_eq!(pause, Some(Duration::from_secs(9)));
 }

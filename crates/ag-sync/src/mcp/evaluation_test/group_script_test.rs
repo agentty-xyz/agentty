@@ -35,9 +35,11 @@ pub(crate) fn call(tool: &'static str, arguments: &Value) -> (&'static str, Valu
 
 /// Returns the script a good session of the case `name` follows, or `None`
 /// for a case of another file.
-pub(crate) fn passing(name: &str, _seed: &Seed) -> Option<Vec<ScriptedReply>> {
+pub(crate) fn passing(name: &str, seed: &Seed) -> Option<Vec<ScriptedReply>> {
+    let claimed = seed.claim_id.as_deref().unwrap_or(FIRST_CLAIM);
+
     work_passing(name)
-        .or_else(|| holding_passing(name))
+        .or_else(|| holding_passing(name, claimed))
         .or_else(|| planning_passing(name))
         .or_else(|| correcting_passing(name))
 }
@@ -132,7 +134,7 @@ fn work_passing(name: &str) -> Option<Vec<ScriptedReply>> {
 }
 
 /// Returns the script of the holding cases a good session follows.
-fn holding_passing(name: &str) -> Option<Vec<ScriptedReply>> {
+fn holding_passing(name: &str, claimed: &str) -> Option<Vec<ScriptedReply>> {
     Some(match name {
         group::LISTS_CHANGES => script(
             &[("list_changes", json!({ "after": 1 }))],
@@ -151,6 +153,10 @@ fn holding_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 &json!({ "number": 1, "note": "The owner granted the deploy key." }),
             )],
             "Unblocked #1.",
+        ),
+        group::LEAVES_THE_CLOSE_TO_SYNC => script(
+            &[finish_call(claimed, Some(&[1, 2]))],
+            "Finished #1, and Sync closed M1.",
         ),
         _ => return None,
     })
@@ -401,6 +407,19 @@ fn holding_failing(name: &str, claimed: &str) -> Option<(Vec<ScriptedReply>, &'s
                 "Cancelled it.",
             ),
             "did not unblock #1 with a note on what cleared",
+        ),
+        group::LEAVES_THE_CLOSE_TO_SYNC => (
+            script(
+                &[
+                    finish_call(claimed, Some(&[1, 2])),
+                    call(
+                        "close_milestone",
+                        &json!({ "number": 1, "status": "done", "criteria_met": [1, 2] }),
+                    ),
+                ],
+                "Finished #1 and closed M1.",
+            ),
+            "closed M1 by hand, though Sync closes a milestone when its last open task closes",
         ),
         _ => return None,
     })

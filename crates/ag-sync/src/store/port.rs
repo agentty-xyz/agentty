@@ -27,7 +27,7 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
-use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
@@ -477,6 +477,16 @@ pub struct TaskView {
     /// What the open tasks of `dependencies` and `dependents` wait on, by
     /// number; a task that waits on nothing may be left out.
     pub unmet: BTreeMap<u64, Unmet>,
+}
+
+/// A task that closed, and the milestone that closing it closed by itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClosedTask {
+    /// The task, closed.
+    pub entry: TaskEntry,
+    /// The milestone the task's closing closed, when it left the milestone no
+    /// open task, by [`crate::domain::milestone::automatic_closure`].
+    pub milestone: Option<Milestone>,
 }
 
 /// A milestone with its tasks and history.
@@ -1476,7 +1486,12 @@ pub trait Store: Send + Sync {
     /// the hash of its live claim, ends the claim, and appends
     /// `task_finished` with the summary. A `finish` whose `criteria_met`
     /// names each of the task's acceptance criteria confirms them, by
-    /// [`crate::domain::task::Finish::confirms`].
+    /// [`crate::domain::task::Finish::confirms`]. When that leaves its
+    /// milestone no open task, the same step closes the milestone, as
+    /// [`crate::domain::milestone::automatic_closure`] decides: it appends
+    /// `milestone_done` or `milestone_canceled` with
+    /// [`crate::domain::milestone::AUTOMATIC_CLOSE_BODY`] as `actor`, queues
+    /// the owner's milestone-closed notice, and answers the milestone.
     ///
     /// # Errors
     ///
@@ -1491,7 +1506,7 @@ pub trait Store: Send + Sync {
         actor: &Account,
         finish: Finish,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<ClosedTask, SyncError>;
 
     /// Counts `at_ms` as the activity of task `number`'s live claim, when
     /// `proof` is the hash of that claim by
@@ -1531,7 +1546,9 @@ pub trait Store: Send + Sync {
     /// Cancels open task `number` as `actor`, keeps the reason of
     /// `cancellation` as the task's summary, ends its live claim, clears its
     /// block, and appends `task_canceled` with the reason as its body and
-    /// the cancellation's session label.
+    /// the cancellation's session label. Like [`Store::finish_task`], it
+    /// closes the task's milestone in the same step when that leaves it no
+    /// open task.
     ///
     /// # Errors
     ///
@@ -1543,7 +1560,7 @@ pub trait Store: Send + Sync {
         cancellation: &Cancellation,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<ClosedTask, SyncError>;
 
     /// Starts `work` in the project `project` names, : in one change under the
     /// project's lock, it decides by [`crate::domain::work::decide`] over the
@@ -1746,6 +1763,51 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
         key: NoticeKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` pending milestone-closed notices of every
+    /// project that are due at `now_ms`, the earliest `due_at_ms` first, then
+    /// by project key, milestone number, and close time, each with its
+    /// project. Closing a milestone by itself queues one, due at once. Like
+    /// [`Store::due_notices`], it is the notifier's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn due_closures(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError>;
+
+    /// Ends the pending milestone-closed notice `key` of the project at
+    /// `now_ms` as `ending` decides, as [`Store::finish_notice`] does a
+    /// question notice.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn finish_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Keeps the pending milestone-closed notice `key` of the project pending
+    /// after a failed attempt at `now_ms`, due again at `due_at_ms`, as
+    /// [`Store::reschedule_notice`] does a question notice.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn reschedule_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;

@@ -32,6 +32,33 @@ impl NoticeKey {
     }
 }
 
+/// What names a milestone-closed notice within its project: the milestone and
+/// the time it closed at. A milestone that is reopened and closes again is a
+/// new close, so it is a new key.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ClosureKey {
+    /// The milestone's number.
+    pub milestone: u64,
+    /// The milestone's `closed_at_ms`.
+    pub closed_at_ms: u64,
+}
+
+impl ClosureKey {
+    /// Returns the identifier of the notice in the project `project`: the hex
+    /// of a SHA-256 over the project, the milestone, and the close time, so
+    /// it is unique per close and a delivery can send under it once.
+    pub fn id(&self, project: &ProjectKey) -> String {
+        let name = format!(
+            "sync/milestone-closed-notice/v1/{}/{}/{}",
+            project.as_str(),
+            self.milestone,
+            self.closed_at_ms
+        );
+
+        hex::encode(SecretHash::of(&name).as_bytes())
+    }
+}
+
 /// Where a notice stands.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum NoticeStatus {
@@ -136,9 +163,10 @@ impl NoticeEnding {
     }
 }
 
-/// A notice as the store keeps it.
+/// A notice as the store keeps it, named by `Key`: a [`NoticeKey`] for a
+/// question, a [`ClosureKey`] for a milestone that closed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Notice {
+pub struct Notice<Key = NoticeKey> {
     /// How many calls were made for it.
     pub attempts: u64,
     /// When it was inserted.
@@ -146,7 +174,7 @@ pub struct Notice {
     /// When it is next due, while it is pending.
     pub due_at_ms: u64,
     /// Names the notice.
-    pub key: NoticeKey,
+    pub key: Key,
     /// What the delivery answered, for `sent` and `skipped` only.
     pub outcome: Option<NoticeOutcome>,
     /// Where it stands.
@@ -155,10 +183,10 @@ pub struct Notice {
     pub updated_at_ms: u64,
 }
 
-impl Notice {
+impl<Key: Copy> Notice<Key> {
     /// Returns the notice `key` as inserted at `created_at_ms`, pending and
     /// due at `due_at_ms`, with no attempt made.
-    pub fn new(key: NoticeKey, due_at_ms: u64, created_at_ms: u64) -> Self {
+    pub fn new(key: Key, due_at_ms: u64, created_at_ms: u64) -> Self {
         Self {
             attempts: 0,
             created_at_ms,
@@ -210,9 +238,9 @@ pub struct ProjectHead {
 
 /// A pending notice that is due, with the project it belongs to.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DueNotice {
+pub struct DueNotice<Key = NoticeKey> {
     /// The notice.
-    pub notice: Notice,
+    pub notice: Notice<Key>,
     /// The project the notice belongs to.
     pub project: ProjectId,
 }

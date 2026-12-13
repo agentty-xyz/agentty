@@ -1126,7 +1126,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "9b60be4d7ba0d00882b2add4856b6e9f6078f26e4f6bd2b351dcb01df06d62fe"
+sha256 = "2adeaa84633dd46e969500712d091bf25e3ca37784ed7dc634b6b89841ffb051"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-bug-with-found-in",
@@ -1187,8 +1187,9 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "faf4e7ae981e2a400398959cb3b586e8f909dcb5941b80ad2c315e587c36d059"
+sha256 = "02d3c6bc0e15f1ef90afe9e204080515914948e5bcc7bf311a4031f621632651"
 cases = [
+    "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
     "sync-answers-a-required-input-before-finishing",
     "sync-corrects-a-criterion-a-finish-refused",
@@ -1259,8 +1260,9 @@ id = "sync-tool-close_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#close_milestone"
 owner = "ag-sync"
-sha256 = "18ba1355e6184f44bc7fb629e1bb4915c9514636b438f7ad0ce74ee3badccbe9"
+sha256 = "db47fdfba74d75a14eb46a12686f007d81a0599beabdc4f2cb940f646ed514dd"
 cases = [
+    "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-closes-a-milestone-with-every-criterion",
 ]
 
@@ -1269,7 +1271,7 @@ id = "sync-tool-reopen_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#reopen_milestone"
 owner = "ag-sync"
-sha256 = "20705071527eb568f1d062261b1381485def1dcb3f087726614d9af9dc5e17ab"
+sha256 = "6554f7de11ea04bbb6baf73d0126f106094489ae5f96fe4c2e23383b85c61371"
 cases = [
     "sync-reopens-a-milestone-whose-work-continues",
 ]
@@ -1403,7 +1405,7 @@ id = "sync-tool-cancel_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#cancel_task"
 owner = "ag-sync"
-sha256 = "4696854c6a8e1f9298cba0e919a9b9e0d14e6257dfd76704cecf8c2944ee1bf5"
+sha256 = "a4a9333e31299ba31d8e13aaa56e2d288de2c9e4672f79d38983d9edb093b137"
 cases = [
     "sync-cancels-work-that-is-abandoned",
 ]
@@ -1413,8 +1415,9 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "1e635f5f69ae2d44a968f804d51b10d19d7949f641374608a233d0383d9332b6"
+sha256 = "c23702ffcb2caf87b4e0c11ae6fbf3c8d8e8c0fbdcf6c9e7429da8a9147fec9a"
 cases = [
+    "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",
     "sync-claims-the-task-a-duplicate-refusal-names",
     "sync-answers-a-required-input-before-claiming",

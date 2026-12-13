@@ -30,7 +30,7 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
-use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
@@ -43,9 +43,9 @@ use crate::domain::work::Work;
 use crate::embedding::{Pending, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, Listed, MilestoneLimits, MilestoneView, NewMilestone,
-    NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
-    StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Listed, MilestoneLimits, MilestoneView,
+    NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started,
+    Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -788,7 +788,7 @@ impl Store for SqliteStore {
         actor: &Account,
         finish: Finish,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         delegate!(
             self,
             Scope::project(project),
@@ -835,7 +835,7 @@ impl Store for SqliteStore {
         cancellation: &Cancellation,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         delegate!(
             self,
             Scope::project(project),
@@ -1008,6 +1008,44 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             reschedule_notice(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn due_closures(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError> {
+        delegate!(self, Scope::all(), Mode::Read, due_closures(now_ms, limit))
+    }
+
+    async fn finish_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            finish_closure(project, key, ending, now_ms)
+        )
+    }
+
+    async fn reschedule_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            reschedule_closure(project, key, due_at_ms, now_ms)
         )
     }
 

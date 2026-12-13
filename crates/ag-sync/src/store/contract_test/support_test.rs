@@ -7,7 +7,7 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
 use crate::domain::milestone::{Milestone, MilestoneDraft};
-use crate::domain::notice::{Notice, NoticeKey};
+use crate::domain::notice::{ClosureKey, Notice, NoticeKey};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::secret::SecretHash;
@@ -33,7 +33,7 @@ pub(crate) trait Joinable: Store {
     async fn leave(&self, project: &ProjectId, member: u64) -> TestResult;
 }
 
-/// A store whose suite can read a question notice in any status, which no
+/// A store whose suite can read a notice in any status, which no
 /// port method answers: the notifier only reads the pending ones that are
 /// due.
 #[async_trait::async_trait]
@@ -41,6 +41,14 @@ pub(crate) trait Noticed: Store {
     /// Returns the notice `key` of the project `project` names, whatever its
     /// status, if the project has it.
     async fn notice(&self, project: &ProjectId, key: NoticeKey) -> TestResult<Option<Notice>>;
+
+    /// Returns the milestone-closed notice `key` of the project `project`
+    /// names, whatever its status, if the project has it.
+    async fn closure(
+        &self,
+        project: &ProjectId,
+        key: ClosureKey,
+    ) -> TestResult<Option<Notice<ClosureKey>>>;
 }
 
 /// Returns the project [`seed`] creates as its owner asks for it.

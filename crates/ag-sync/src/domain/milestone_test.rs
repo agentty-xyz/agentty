@@ -4,11 +4,13 @@ use ag_sync_types::limit::STATUS_GOAL_LINE_MAX_CHARS;
 use ag_sync_types::model::{EventKind, MilestoneStatus};
 
 use crate::domain::milestone::{
-    Milestone, MilestoneDraft, MilestoneEdit, MilestoneText, check_closed, check_filing,
-    check_open, closest, closure, confirms_closure, listed, named, shown_in_status, shown_tasks,
-    status_order, work_order,
+    AutomaticClosure, Milestone, MilestoneDraft, MilestoneEdit, MilestoneText, automatic_closure,
+    check_closed, check_filing, check_open, closest, closure, confirms_closure, listed, named,
+    shown_in_status, shown_tasks, status_order, work_order,
 };
 use crate::domain::refusal::Refusal;
+use crate::domain::task::test_support::open_task;
+use crate::domain::task::{Task, TaskStatus};
 
 /// Returns an open milestone `number` titled `title` with `goal`.
 fn open(number: u64, title: &str, goal: &str) -> Milestone {
@@ -696,5 +698,114 @@ fn a_milestone_answers_its_criteria_cleaned_again_and_whether_they_were_confirme
     assert_eq!(
         open(4, "Plain", "").to_api().acceptance_criteria,
         Vec::<String>::new()
+    );
+}
+
+/// Returns task `number` of milestone `milestone` as `status`.
+fn filed(number: u64, milestone: u64, status: TaskStatus) -> Task {
+    Task {
+        milestone,
+        status,
+        ..open_task(number, "Work")
+    }
+}
+
+#[test]
+fn a_milestone_closes_by_itself_once_none_of_its_tasks_is_open() {
+    // Arrange
+    let milestone = open(1, "Ship", "Goal");
+    let elsewhere = filed(9, 2, TaskStatus::Open);
+    let done_and_canceled = [
+        filed(1, 1, TaskStatus::Done),
+        filed(2, 1, TaskStatus::Canceled),
+        elsewhere.clone(),
+    ];
+    let only_canceled = [filed(1, 1, TaskStatus::Canceled), elsewhere];
+
+    // Act
+    let done = automatic_closure(&milestone, &done_and_canceled);
+    let canceled = automatic_closure(&milestone, &only_canceled);
+
+    // Assert
+    assert_eq!(
+        done,
+        Some(AutomaticClosure {
+            criteria_confirmed: false,
+            kind: EventKind::MilestoneDone,
+            status: MilestoneStatus::Done
+        })
+    );
+    assert_eq!(
+        canceled,
+        Some(AutomaticClosure {
+            criteria_confirmed: false,
+            kind: EventKind::MilestoneCanceled,
+            status: MilestoneStatus::Canceled
+        })
+    );
+}
+
+#[test]
+fn a_milestone_with_an_open_task_no_task_or_a_closed_state_never_closes_by_itself() {
+    // Arrange
+    let milestone = open(1, "Ship", "Goal");
+    let finished = filed(1, 1, TaskStatus::Done);
+
+    // Act
+    let with_open = automatic_closure(
+        &milestone,
+        &[finished.clone(), filed(2, 1, TaskStatus::Open)],
+    );
+    let without = automatic_closure(&milestone, &[filed(3, 2, TaskStatus::Done)]);
+    let closed = automatic_closure(&closed(1, MilestoneStatus::Done), &[finished]);
+
+    // Assert
+    assert_eq!(with_open, None);
+    assert_eq!(without, None);
+    assert_eq!(closed, None);
+}
+
+#[test]
+fn a_done_milestone_counts_its_criteria_confirmed_when_each_task_with_criteria_confirmed_them() {
+    // Arrange
+    let criteria = vec!["It works".to_owned()];
+    let milestone = Milestone {
+        acceptance_criteria: criteria.clone(),
+        ..open(1, "Ship", "Goal")
+    };
+    let confirmed = Task {
+        acceptance_criteria: criteria.clone(),
+        criteria_confirmed: true,
+        ..filed(1, 1, TaskStatus::Done)
+    };
+    let unconfirmed = Task {
+        acceptance_criteria: criteria,
+        ..filed(2, 1, TaskStatus::Done)
+    };
+    let bare = filed(3, 1, TaskStatus::Done);
+    let canceled = filed(4, 1, TaskStatus::Canceled);
+
+    // Act
+    let all = automatic_closure(
+        &milestone,
+        &[confirmed.clone(), bare.clone(), canceled.clone()],
+    );
+    let lacking = automatic_closure(&milestone, &[confirmed, unconfirmed, bare.clone()]);
+    let none_of_its_own = automatic_closure(&open(1, "Ship", "Goal"), &[bare]);
+    let only_canceled = automatic_closure(&milestone, &[canceled]);
+
+    // Assert
+    assert_eq!(all.map(|closure| closure.criteria_confirmed), Some(true));
+    assert_eq!(
+        lacking.map(|closure| closure.criteria_confirmed),
+        Some(false)
+    );
+    assert_eq!(
+        none_of_its_own.map(|closure| closure.criteria_confirmed),
+        Some(false)
+    );
+    assert_eq!(
+        only_canceled.map(|closure| closure.criteria_confirmed),
+        Some(false)
     );
 }

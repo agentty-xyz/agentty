@@ -210,14 +210,14 @@ pub(crate) async fn finishing_records_the_outcome_and_ends_the_claim(
         wrong,
         Err(SyncError::Refused(Refusal::NotYourClaim(1)))
     ));
-    assert_eq!(finished.task.status, TaskStatus::Done);
-    assert_eq!(finished.task.summary.as_deref(), Some("Added it"));
+    assert_eq!(finished.entry.task.status, TaskStatus::Done);
+    assert_eq!(finished.entry.task.summary.as_deref(), Some("Added it"));
     assert_eq!(
-        finished.task.result_url.as_deref(),
+        finished.entry.task.result_url.as_deref(),
         Some("https://example.com/pull/1")
     );
-    assert_eq!(finished.task.closed_at_ms, Some(TEST_NOW_MS + 9));
-    assert_eq!(finished.hold, None);
+    assert_eq!(finished.entry.task.closed_at_ms, Some(TEST_NOW_MS + 9));
+    assert_eq!(finished.entry.hold, None);
     assert!(matches!(
         again,
         Err(SyncError::Refused(Refusal::TaskClosed {

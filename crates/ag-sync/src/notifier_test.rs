@@ -1,4 +1,4 @@
-use super::test_support::{RecordingNotifier, sample_notice};
+use super::test_support::{RecordingNotifier, sample_closure, sample_notice};
 use super::{Notifier, NotifyFailure};
 use crate::notice::NoticeOutcome;
 
@@ -52,4 +52,21 @@ async fn the_recording_notifier_keeps_each_notice_and_follows_its_script() {
         notifier.sent(),
         vec![notice.clone(), notice.clone(), notice]
     );
+}
+
+#[tokio::test]
+async fn the_recording_notifier_keeps_each_closure_notice_apart_from_the_questions() {
+    // Arrange
+    let notifier = RecordingNotifier::answering(vec![Err(NotifyFailure::Unreachable)]);
+    let closure = sample_closure();
+
+    // Act
+    let first = notifier.send_milestone_closed(&closure).await;
+    let second = notifier.send_milestone_closed(&closure).await;
+
+    // Assert
+    assert_eq!(first, Err(NotifyFailure::Unreachable));
+    assert_eq!(second, Ok(NoticeOutcome::Sent));
+    assert_eq!(notifier.closures(), vec![closure.clone(), closure]);
+    assert_eq!(notifier.sent(), vec![]);
 }

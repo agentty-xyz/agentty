@@ -447,6 +447,7 @@ async fn finish_met(
             TEST_NOW_MS,
         )
         .await
+        .map(|closed| closed.entry)
 }
 
 /// Closes milestone `number` as `status` with `criteria_met`.

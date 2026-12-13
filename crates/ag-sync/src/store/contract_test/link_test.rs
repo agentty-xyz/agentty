@@ -269,7 +269,7 @@ pub(crate) async fn a_change_is_refused_whole_and_a_finish_keeps_to_the_pull_req
             if message.starts_with("result_url must be the task's pull request")),
         "{other:?}"
     );
-    assert_eq!(finished.task.result_url.as_deref(), Some(PULL));
+    assert_eq!(finished.entry.task.result_url.as_deref(), Some(PULL));
     assert_eq!(
         view.links,
         [link(None, PULL)],

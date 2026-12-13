@@ -2437,6 +2437,7 @@ async fn context_and_milestone_reads_keep_their_bounds() -> TestResult {
     service
         .close_milestone(project, &octocat(), 1, MilestoneStatus::Canceled, None)
         .await?;
+    let mut canceled = Vec::new();
     for number in 1..=MILESTONE_GROUP_ROWS + 3 {
         let created = service
             .create_task(
@@ -2453,12 +2454,13 @@ async fn context_and_milestone_reads_keep_their_bounds() -> TestResult {
                 },
             )
             .await?;
-        if number <= 2 {
-            harness.clock.advance(1);
-            service
-                .cancel_task(&own(PROJECT_KEY)?, created.task.number, &cancel())
-                .await?;
-        }
+        canceled.extend((number <= 2).then_some(created.task.number));
+    }
+    for number in canceled {
+        harness.clock.advance(1);
+        service
+            .cancel_task(&own(PROJECT_KEY)?, number, &cancel())
+            .await?;
     }
 
     // Act

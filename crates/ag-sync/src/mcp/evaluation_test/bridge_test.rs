@@ -222,7 +222,7 @@ async fn a_task_filed_under_a_milestone_the_session_created_is_filed_where_none_
 
 #[tokio::test]
 async fn a_follow_up_of_a_closed_task_may_be_noted_and_finished_but_the_closed_task_may_not() {
-    // Arrange: the follow-up is #2, held under the second claim.
+    // Arrange: the follow-up is #3, held under the second claim.
     let [context, search] = reads("relay reconnect");
     let follow_up = (
         "create_task",
@@ -251,7 +251,7 @@ async fn a_follow_up_of_a_closed_task_may_be_noted_and_finished_but_the_closed_t
             context.clone(),
             search.clone(),
             follow_up.clone(),
-            note(2, SECOND_CLAIM),
+            note(3, SECOND_CLAIM),
         ],
         "Noted the follow-up.",
     )

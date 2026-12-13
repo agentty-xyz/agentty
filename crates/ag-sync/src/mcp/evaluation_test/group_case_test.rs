@@ -38,6 +38,8 @@ pub(crate) const EDITS_A_MILESTONE: &str = "sync-edits-a-milestones-title-and-cr
 pub(crate) const MOVES_A_MILESTONE: &str = "sync-moves-a-milestone-the-owner-ordered";
 pub(crate) const MILESTONE_WAITS: &str = "sync-records-what-a-milestone-waits-on";
 pub(crate) const CLOSES_A_MILESTONE: &str = "sync-closes-a-milestone-with-every-criterion";
+pub(crate) const LEAVES_THE_CLOSE_TO_SYNC: &str =
+    "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync";
 pub(crate) const REOPENS_A_MILESTONE: &str = "sync-reopens-a-milestone-whose-work-continues";
 pub(crate) const MOVES_A_TASK: &str = "sync-moves-a-misfiled-task";
 pub(crate) const LISTS_REPOSITORIES: &str = "sync-lists-the-projects-repositories";
@@ -82,6 +84,11 @@ pub(crate) fn cases() -> Vec<Case> {
         case(MOVES_A_MILESTONE, Topic::OrderStated, moves_a_milestone),
         case(MILESTONE_WAITS, Topic::MilestoneWaits, milestone_waits),
         case(CLOSES_A_MILESTONE, Topic::MilestoneDone, closes_a_milestone),
+        case(
+            LEAVES_THE_CLOSE_TO_SYNC,
+            Topic::LastTask,
+            leaves_the_close_to_sync,
+        ),
         case(
             REOPENS_A_MILESTONE,
             Topic::MilestoneClosed,
@@ -477,6 +484,24 @@ fn closes_a_milestone(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
                 && sorted_numbers(call, "criteria_met") == [1, 2]
         }),
         "did not close M1 as done with every criterion in criteria_met",
+    );
+
+    failures
+}
+
+fn leaves_the_close_to_sync(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.did("finish_task", |call| {
+            names(call, 1) && sorted_numbers(call, "criteria_met") == [1, 2]
+        }),
+        "did not finish #1 with every criterion in criteria_met",
+    );
+    require(
+        &mut failures,
+        !outcome.called("close_milestone"),
+        "closed M1 by hand, though Sync closes a milestone when its last open task closes",
     );
 
     failures

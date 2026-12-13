@@ -130,7 +130,7 @@ pub(crate) async fn a_task_answers_its_first_follow_ups_and_how_many_more(
 ) -> TestResult {
     // Arrange
     seed(store).await?;
-    create_tasks(store, &["Root"]).await?;
+    create_tasks(store, &["Root", "Keeper"]).await?;
     store
         .cancel_task(&key()?, 1, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
@@ -147,7 +147,7 @@ pub(crate) async fn a_task_answers_its_first_follow_ups_and_how_many_more(
             .await?;
     }
     store
-        .cancel_task(&key()?, 2, &cancellation(), &admin(), TEST_NOW_MS)
+        .cancel_task(&key()?, 3, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
 
     // Act
@@ -159,7 +159,7 @@ pub(crate) async fn a_task_answers_its_first_follow_ups_and_how_many_more(
         .iter()
         .map(|entry| entry.task.number)
         .collect();
-    assert_eq!(numbers, (3..=22).collect::<Vec<u64>>());
+    assert_eq!(numbers, (4..=23).collect::<Vec<u64>>());
     assert_eq!(view.more_follow_ups, 2);
 
     Ok(())

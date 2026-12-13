@@ -35,7 +35,7 @@ use crate::domain::idea::{IdeaId, Recovery};
 use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
-use crate::domain::notice::{DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::Embedded;
@@ -54,7 +54,7 @@ use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{invitation, record, roster};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, Counts, Filing, Listed, MilestoneEntry,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, Filing, Listed, MilestoneEntry,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
     Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store, TakenIdea,
     TaskView,
@@ -1919,7 +1919,7 @@ impl Store for PostgresStore {
         actor: &Account,
         finish: Finish,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let session = ledger.proven_session(number, &proof).await?;
         let task = ledger.entry(number).await?.task;
@@ -1966,10 +1966,13 @@ impl Store for PostgresStore {
                 )
                 .await?;
         }
+        let milestone = ledger
+            .close_emptied_milestone(number, (actor, session), at_ms)
+            .await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(ClosedTask { entry, milestone })
     }
 
     async fn report_activity(
@@ -2029,7 +2032,7 @@ impl Store for PostgresStore {
         cancellation: &Cancellation,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         task::check_open(&ledger.entry(number).await?.task)?;
         ledger
@@ -2051,10 +2054,13 @@ impl Store for PostgresStore {
                 at_ms,
             )
             .await?;
+        let milestone = ledger
+            .close_emptied_milestone(number, (actor, cancellation.session.clone()), at_ms)
+            .await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(ClosedTask { entry, milestone })
     }
 
     async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError> {
@@ -2343,6 +2349,81 @@ impl Store for PostgresStore {
             .and_then(|notice| notice.rescheduled(due_at_ms, now_ms));
         if let Some(changed) = &changed {
             ledger.store_notice(changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
+    }
+
+    async fn due_closures(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            record::closure_columns!(),
+            ", p.key, p.owner_github_id FROM closure_notices n JOIN projects p ON p.id = \
+             n.project_id WHERE n.status = 'pending' AND n.due_at_ms <= $1 ORDER BY n.due_at_ms, \
+             p.key, n.milestone_number, n.closed_at_ms LIMIT $2"
+        ))
+        .bind(record::bound(now_ms))
+        .bind(record::limit(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let project: String = record::column(row, "key")?;
+                let owner: i64 = record::column(row, "owner_github_id")?;
+
+                Ok(DueNotice {
+                    notice: record::closure_of(row)?,
+                    project: ProjectId {
+                        key: ProjectKey::parse(&project)
+                            .ok()
+                            .ok_or_else(failure::undecodable)?,
+                        owner: owner.cast_unsigned(),
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn finish_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let changed = ledger
+            .find_closure(key)
+            .await?
+            .and_then(|notice| notice.ended(ending, now_ms));
+        if let Some(changed) = &changed {
+            ledger.store_closure(changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
+    }
+
+    async fn reschedule_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let changed = ledger
+            .find_closure(key)
+            .await?
+            .and_then(|notice| notice.rescheduled(due_at_ms, now_ms));
+        if let Some(changed) = &changed {
+            ledger.store_closure(changed).await?;
         }
         ledger.commit().await?;
 

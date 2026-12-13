@@ -35,7 +35,7 @@ use crate::domain::activity::TaskTimes;
 use crate::domain::dependency;
 use crate::domain::event::Event;
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, Notice, NoticeKey, NoticeStatus};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
@@ -1052,6 +1052,63 @@ pub(crate) async fn latest_events(
     events.reverse();
 
     Ok(events)
+}
+
+/// Returns the tasks filed under milestone `milestone` of the project whose
+/// row is `project`, by number.
+pub(crate) async fn milestone_tasks(
+    connection: &mut PgConnection,
+    project: i64,
+    milestone: u64,
+) -> Result<Vec<Task>, SyncError> {
+    let rows = sqlx::query(entries!(
+        "WHERE t.project_id = $1 AND t.milestone_id = (SELECT m.id FROM milestones m WHERE \
+         m.project_id = $1 AND m.number = $2) ORDER BY t.number"
+    ))
+    .bind(project)
+    .bind(bound(milestone))
+    .fetch_all(connection)
+    .await?;
+
+    rows.iter()
+        .map(|row| entry_of(row).map(|entry| entry.task))
+        .collect()
+}
+
+/// The columns of `closure_notices n` that [`closure_of`] reads.
+macro_rules! closure_columns {
+    () => {
+        "n.milestone_number, n.closed_at_ms, n.status, n.outcome, n.attempts, n.due_at_ms, \
+         n.created_at_ms, n.updated_at_ms"
+    };
+}
+
+pub(crate) use closure_columns;
+
+/// Returns the milestone-closed notice a row of [`closure_columns`] holds. A
+/// status or an outcome no rule spells is undecodable.
+pub(crate) fn closure_of(row: &PgRow) -> Result<Notice<ClosureKey>, SyncError> {
+    let milestone: i64 = column(row, "milestone_number")?;
+    let closed_at_ms: i64 = column(row, "closed_at_ms")?;
+    let status: String = column(row, "status")?;
+    let outcome: Option<String> = column(row, "outcome")?;
+    let attempts: i64 = column(row, "attempts")?;
+    let due_at_ms: i64 = column(row, "due_at_ms")?;
+    let created_at_ms: i64 = column(row, "created_at_ms")?;
+    let updated_at_ms: i64 = column(row, "updated_at_ms")?;
+
+    Ok(Notice {
+        attempts: attempts.cast_unsigned(),
+        created_at_ms: created_at_ms.cast_unsigned(),
+        due_at_ms: due_at_ms.cast_unsigned(),
+        key: ClosureKey {
+            closed_at_ms: closed_at_ms.cast_unsigned(),
+            milestone: milestone.cast_unsigned(),
+        },
+        outcome: outcome_from(outcome)?,
+        status: NoticeStatus::parse(&status).ok_or_else(undecodable)?,
+        updated_at_ms: updated_at_ms.cast_unsigned(),
+    })
 }
 
 /// The columns of `question_notices n` that [`notice_of`] reads.

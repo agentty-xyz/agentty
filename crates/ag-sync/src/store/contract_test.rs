@@ -12,6 +12,8 @@ pub(crate) mod call_test;
 pub(crate) mod checkpoint_test;
 #[path = "contract_test/claim_test.rs"]
 pub(crate) mod claim_test;
+#[path = "contract_test/closure_test.rs"]
+pub(crate) mod closure_test;
 #[path = "contract_test/concurrency_test.rs"]
 pub(crate) mod concurrency_test;
 #[path = "contract_test/decision_answer_test.rs"]
@@ -312,6 +314,11 @@ macro_rules! noticed_scenarios {
             notice_test::simultaneous_inserts_of_one_notice_insert_it_once,
             notice_test::project_heads_answer_each_projects_latest_event_by_key,
             notice_test::a_joining_member_changes_the_projects_head,
+            closure_test::the_last_open_task_to_finish_closes_its_milestone_as_done_in_the_same_step,
+            closure_test::the_last_open_task_to_be_canceled_closes_its_milestone_as_canceled_unless_one_is_done,
+            closure_test::a_milestone_with_an_open_task_or_none_never_closes_by_itself_and_a_manual_close_works,
+            closure_test::a_done_milestone_reads_its_criteria_confirmed_when_its_tasks_confirmed_theirs,
+            closure_test::each_close_of_a_reopened_milestone_queues_a_notice_that_ends_once,
         }
     };
 }

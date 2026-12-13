@@ -4,10 +4,14 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
 use ag_sync_types::human_input::{Kind, Level, When};
+use ag_sync_types::model::MilestoneStatus;
 use async_trait::async_trait;
 
 use super::{Notifier, NotifyFailure};
-use crate::notice::{NoticeOutcome, NoticeProject, NoticeQuestion, NoticeTask, QuestionNotice};
+use crate::notice::{
+    MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
+    NoticeTask, QuestionNotice,
+};
 
 /// Returns a notice about task 224 of the project `acme`.
 pub(crate) fn sample_notice() -> QuestionNotice {
@@ -34,11 +38,33 @@ pub(crate) fn sample_notice() -> QuestionNotice {
     }
 }
 
+/// Returns a notice that milestone 2 of the project `acme` closed.
+pub(crate) fn sample_closure() -> MilestoneClosedNotice {
+    MilestoneClosedNotice {
+        milestone: NoticeMilestone {
+            canceled: 1,
+            closed_at_ms: 9_000,
+            criteria_confirmed: false,
+            done: 3,
+            number: 2,
+            status: MilestoneStatus::Done,
+            title: "Ship it".to_owned(),
+        },
+        notice_id: "8a1d6c4f-2222-4333-9444-a55566667777".to_owned(),
+        owner_github_id: 583_231,
+        project: NoticeProject {
+            key: "acme".to_owned(),
+            name: "Acme".to_owned(),
+        },
+    }
+}
+
 /// A notifier that sends nothing. It records each notice and answers from a
 /// script, `sent` once the script is empty.
 #[derive(Default)]
 pub(crate) struct RecordingNotifier {
     answers: Mutex<VecDeque<Result<NoticeOutcome, NotifyFailure>>>,
+    closures: Mutex<Vec<MilestoneClosedNotice>>,
     sent: Mutex<Vec<QuestionNotice>>,
 }
 
@@ -47,11 +73,20 @@ impl RecordingNotifier {
     pub(crate) fn answering(answers: Vec<Result<NoticeOutcome, NotifyFailure>>) -> Self {
         Self {
             answers: Mutex::new(answers.into()),
+            closures: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
         }
     }
 
-    /// Returns every notice sent so far, in order.
+    /// Returns every milestone-closed notice sent so far, in order.
+    pub(crate) fn closures(&self) -> Vec<MilestoneClosedNotice> {
+        self.closures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Returns every question notice sent so far, in order.
     pub(crate) fn sent(&self) -> Vec<QuestionNotice> {
         self.sent
             .lock()
@@ -64,6 +99,22 @@ impl RecordingNotifier {
 impl Notifier for RecordingNotifier {
     async fn send(&self, notice: &QuestionNotice) -> Result<NoticeOutcome, NotifyFailure> {
         self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(notice.clone());
+
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(Ok(NoticeOutcome::Sent))
+    }
+
+    async fn send_milestone_closed(
+        &self,
+        notice: &MilestoneClosedNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        self.closures
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(notice.clone());

@@ -38,7 +38,7 @@ use crate::domain::member::{
 };
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead,
+    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -54,10 +54,10 @@ use crate::domain::work::{self, Start, Work};
 use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, Counts, DoneLife, Filing, Listed, MilestoneEntry,
-    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
-    Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS,
-    TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, DoneLife, Filing, Listed,
+    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
+    Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
+    TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -1475,7 +1475,7 @@ impl Store for MemoryStore {
         actor: &Account,
         finish: Finish,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let session = ledger.proven_session(number, &proof)?;
@@ -1519,8 +1519,12 @@ impl Store for MemoryStore {
                 at_ms,
             );
         }
+        let milestone = ledger.close_emptied_milestone(number, actor, session, at_ms);
 
-        Ok(ledger.entry(number)?)
+        Ok(ClosedTask {
+            entry: ledger.entry(number)?,
+            milestone,
+        })
     }
 
     async fn report_activity(
@@ -1576,7 +1580,7 @@ impl Store for MemoryStore {
         cancellation: &Cancellation,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         task::check_open(&ledger.entry(number)?.task)?;
@@ -1595,8 +1599,13 @@ impl Store for MemoryStore {
             Some(cancellation.reason.clone()),
             at_ms,
         );
+        let milestone =
+            ledger.close_emptied_milestone(number, actor, cancellation.session.clone(), at_ms);
 
-        Ok(ledger.entry(number)?)
+        Ok(ClosedTask {
+            entry: ledger.entry(number)?,
+            milestone,
+        })
     }
 
     async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError> {
@@ -2037,6 +2046,66 @@ impl Store for MemoryStore {
         Ok(ledger.change_notice(key, |notice| notice.rescheduled(due_at_ms, now_ms)))
     }
 
+    async fn due_closures(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError> {
+        let state = self.state();
+        let mut due: Vec<DueNotice<ClosureKey>> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .closures
+                    .values()
+                    .filter(|notice| {
+                        notice.status == NoticeStatus::Pending && notice.due_at_ms <= now_ms
+                    })
+                    .map(|notice| DueNotice {
+                        notice: *notice,
+                        project: project.clone(),
+                    })
+            })
+            .collect();
+        due.sort_by(|left, right| {
+            (left.notice.due_at_ms, &left.project.key, left.notice.key).cmp(&(
+                right.notice.due_at_ms,
+                &right.project.key,
+                right.notice.key,
+            ))
+        });
+        due.truncate(limit);
+
+        Ok(due)
+    }
+
+    async fn finish_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.change_closure(key, |notice| notice.ended(ending, now_ms)))
+    }
+
+    async fn reschedule_closure(
+        &self,
+        project: &ProjectAccess,
+        key: ClosureKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(ledger.change_closure(key, |notice| notice.rescheduled(due_at_ms, now_ms)))
+    }
+
     async fn authenticate(
         &self,
         hash: SecretHash,
@@ -2174,6 +2243,7 @@ impl State {
             )]),
             milestones: Vec::new(),
             notices: BTreeMap::new(),
+            closures: BTreeMap::new(),
             project: project.clone(),
             tasks: Vec::new(),
         };
@@ -2282,6 +2352,8 @@ pub(super) struct Ledger {
     pub(super) milestones: Vec<Milestone>,
     /// Its question notices by key, in every status.
     pub(super) notices: BTreeMap<NoticeKey, Notice>,
+    /// Its milestone-closed notices by key, in every status.
+    pub(super) closures: BTreeMap<ClosureKey, Notice<ClosureKey>>,
     pub(super) project: Project,
     /// By number; a task's number is its position counted from 1.
     pub(super) tasks: Vec<Task>,
@@ -2697,6 +2769,61 @@ impl Ledger {
         self.notices.insert(key, changed);
 
         true
+    }
+
+    /// Replaces the milestone-closed notice `key` with what `change` makes of
+    /// it, and returns whether it did: it does not when there is no such
+    /// notice or `change` answers `None`.
+    fn change_closure(
+        &mut self,
+        key: ClosureKey,
+        change: impl FnOnce(&Notice<ClosureKey>) -> Option<Notice<ClosureKey>>,
+    ) -> bool {
+        let Some(changed) = self.closures.get(&key).and_then(change) else {
+            return false;
+        };
+        self.closures.insert(key, changed);
+
+        true
+    }
+
+    /// Closes the milestone of task `number`, which has just closed, when
+    /// that leaves it none open, as [`milestone::automatic_closure`] decides:
+    /// it appends the event the closure's status names with the automatic
+    /// body, as `actor` with the `session` label, and queues the owner's
+    /// notice, due at once. Returns the closed milestone.
+    fn close_emptied_milestone(
+        &mut self,
+        number: u64,
+        actor: &Account,
+        session: Option<String>,
+        at_ms: u64,
+    ) -> Option<Milestone> {
+        let milestone = self
+            .tasks
+            .iter()
+            .find(|task| task.number == number)?
+            .milestone;
+        let closure = milestone::automatic_closure(self.milestone(milestone)?, &self.tasks)?;
+        let stored = self.existing_milestone_mut(milestone).ok()?;
+        stored.status = closure.status;
+        stored.closed_at_ms = Some(at_ms);
+        stored.criteria_confirmed = closure.criteria_confirmed;
+        let key = ClosureKey {
+            milestone,
+            closed_at_ms: at_ms,
+        };
+        self.closures.insert(key, Notice::new(key, at_ms, at_ms));
+        self.append(
+            Subject::milestone(milestone),
+            closure.kind,
+            actor,
+            session,
+            Some(milestone::AUTOMATIC_CLOSE_BODY.to_owned()),
+            at_ms,
+        );
+
+        self.milestone(milestone).cloned()
     }
 
     /// Returns task `number` with its claim.

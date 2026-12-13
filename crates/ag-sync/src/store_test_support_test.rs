@@ -11,9 +11,9 @@ use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, Changes, Claimed, Listed, MilestoneLimits, MilestoneView, NewMilestone,
-    NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
-    StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Listed, MilestoneLimits, MilestoneView,
+    NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started,
+    Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
@@ -23,7 +23,7 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
-use crate::domain::notice::{DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::Embedded;
@@ -496,7 +496,7 @@ impl Store for FailingStore {
         _actor: &Account,
         _finish: Finish,
         _at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         Err(unavailable())
     }
 
@@ -528,7 +528,7 @@ impl Store for FailingStore {
         _cancellation: &Cancellation,
         _actor: &Account,
         _at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<ClosedTask, SyncError> {
         Err(unavailable())
     }
 
@@ -653,6 +653,34 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _key: NoticeKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn due_closures(
+        &self,
+        _now_ms: u64,
+        _limit: usize,
+    ) -> Result<Vec<DueNotice<ClosureKey>>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn finish_closure(
+        &self,
+        _project: &ProjectAccess,
+        _key: ClosureKey,
+        _ending: NoticeEnding,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn reschedule_closure(
+        &self,
+        _project: &ProjectAccess,
+        _key: ClosureKey,
         _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
