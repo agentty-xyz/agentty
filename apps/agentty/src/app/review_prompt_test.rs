@@ -150,10 +150,15 @@ fn review_template_puts_the_review_content_heading_on_a_line_of_its_own() {
     let template = include_str!("template/review_assist_prompt.md");
 
     // Act
-    let heading = format!("\n\n{}", super::REVIEW_CONTENT_HEADING);
+    let heading = format!(
+        "\n\n{{{{ changed_files }}}}{}",
+        super::REVIEW_CONTENT_HEADING
+    );
 
     // Assert
-    // The prompt evaluation grader splits review cases at this text too.
+    // The changed-file section, empty or ending with a blank line, stays
+    // before the heading, in the shared part. The prompt evaluation grader
+    // splits review cases at the heading too.
     assert_eq!(template.matches(&heading).count(), 1);
 }
 

@@ -206,13 +206,23 @@ async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
     );
 }
 
+/// One review request as sent: its whole text and the part passes share.
+struct SentPrompt {
+    joined: String,
+    shared: String,
+}
+
 /// Returns a client that records each review prompt and reports one
 /// candidate finding, accounting for every candidate when reducing.
-fn recording_candidate_client(prompts: Arc<Mutex<Vec<String>>>) -> ag_worker::MockRunClient {
+fn recording_candidate_client(prompts: Arc<Mutex<Vec<SentPrompt>>>) -> ag_worker::MockRunClient {
     let mut client = ag_worker::MockRunClient::new();
     client.expect_submit().returning(move |request| {
-        let count = crate::app::review_prompt::reduction_candidate_count(&request.prompt);
-        prompts.lock().expect("prompts").push(request.prompt);
+        let joined = request.joined_prompt().into_owned();
+        let count = crate::app::review_prompt::reduction_candidate_count(&joined);
+        prompts.lock().expect("prompts").push(SentPrompt {
+            joined,
+            shared: request.prompt,
+        });
         let decisions = (0..count.unwrap_or_default())
             .map(|candidate_index| {
                 serde_json::json!({
@@ -283,11 +293,20 @@ async fn small_review_carries_the_changed_file_text_in_every_pass_prompt() {
     assert_eq!(prompts.len(), 2, "discovery and reduce only");
     let file = "File \"src/x.rs\":\n\n```text\nfn caller() {\n    new();\n}\nfn new() {}\n```";
     let (shared_prefix, _) = prompts[0]
+        .joined
         .split_once("Unified diff:")
         .expect("discovery diff section");
     assert!(shared_prefix.contains(file), "{shared_prefix}");
-    assert!(prompts[0].ends_with(crate::app::review_prompt::single_batch_instruction()));
-    assert!(prompts[1].starts_with(shared_prefix));
+    assert!(
+        prompts[0]
+            .joined
+            .ends_with(crate::app::review_prompt::single_batch_instruction())
+    );
+    assert!(prompts[1].joined.starts_with(shared_prefix));
+    // Both passes send the changed files in the same shared part, which a
+    // provider can then cache.
+    assert_eq!(prompts[0].shared, shared_prefix.trim_end());
+    assert_eq!(prompts[1].shared, prompts[0].shared);
 }
 
 /// Reviews a one-file diff of `lines` added lines in `worktree` through
@@ -328,7 +347,9 @@ async fn review_prompts_with_files(
     .await
     .expect("review output");
 
-    prompts.lock().expect("prompts").clone()
+    let prompts = prompts.lock().expect("prompts");
+
+    prompts.iter().map(|sent| sent.joined.clone()).collect()
 }
 
 #[tokio::test]
