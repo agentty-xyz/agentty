@@ -81,7 +81,7 @@ async fn submit(
     request: OneShotRequest,
     diff: &str,
     context: &str,
-    render: impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Send + Sync + 'static,
+    render: impl Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + Send + Sync + 'static,
     progress: impl Fn(ReviewProgress) + Send + Sync + 'static,
 ) -> Result<String, OneShotError> {
     ReviewGraphFixture::new()
@@ -140,7 +140,7 @@ async fn unaudited_reduction_cannot_silently_remove_a_discovered_risk() {
         request(),
         "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -172,7 +172,7 @@ async fn omitted_suggestion_index_preserves_the_discovered_candidates() {
         request(),
         "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -204,7 +204,7 @@ async fn unlinked_consolidation_output_preserves_the_discovered_candidates() {
         request(),
         "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n",
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -268,7 +268,7 @@ async fn forty_source_fragments_complete_both_passes_and_consolidation() {
         request(),
         &diff,
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -323,7 +323,7 @@ async fn boundary_fragments_share_changes_that_only_interact_across_files() {
         request(),
         &diff,
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -380,7 +380,7 @@ async fn partial_boundary_pass_keeps_both_original_and_new_findings() {
         request(),
         &diff,
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -544,7 +544,7 @@ async fn single_batch_verifies_candidates_and_repairs_captured_source_citations(
         request(),
         diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -585,7 +585,7 @@ async fn single_batch_verification_failure_preserves_candidates_as_partial() {
         request(),
         diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -632,7 +632,7 @@ async fn coverage_includes_spaced_metadata_paths_and_unresolved_identities() {
             request(),
             &format!("{known}{additional}"),
             "",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             |_| {},
         )
         .await
@@ -672,7 +672,7 @@ async fn file_coverage_does_not_count_an_unfinished_file_as_processed() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -774,7 +774,7 @@ async fn deadline_keeps_finished_findings_and_reports_unreviewed_fragments() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     );
     let observe = async {
@@ -813,7 +813,7 @@ async fn reviews_three_batches_concurrently_and_merges_in_input_order() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     );
     let observe = async {
@@ -903,7 +903,7 @@ async fn failed_batch_drains_running_peers_and_stops_queued_work() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     );
     let observe = async {
@@ -992,7 +992,7 @@ async fn nested_size_retries_keep_source_order_in_complete_and_partial_reviews()
             request(),
             &diff,
             "",
-            |diff, _, _| Ok(diff.into()),
+            |diff, _, _, _| Ok(diff.into()),
             |_| {},
         )
         .await
@@ -1052,7 +1052,7 @@ async fn batches_original_unicode_diff_then_checks_cross_file_interactions() {
         request(),
         &diff,
         "Accepted decision",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -1103,7 +1103,7 @@ async fn splits_fencing_overhead_and_provider_size_rejections_without_summaries(
         request(),
         &"`".repeat(32_768),
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -1138,7 +1138,7 @@ async fn failed_later_batch_retains_findings_and_identifies_unreviewed_files() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -1171,7 +1171,7 @@ async fn failed_cross_file_pass_preserves_all_batch_findings() {
         request(),
         &"x".repeat(90_000),
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -1240,7 +1240,7 @@ async fn final_reduction_replaces_candidates_and_normalizes_the_complete_review(
             request(),
             &format!("diff --git a/source b/source\n{}", "x".repeat(90_000)),
             "Accepted decision",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             move |update| observed.lock().expect("progress").push(update),
         )
         .await
@@ -1295,7 +1295,7 @@ async fn failed_or_invalid_reduction_keeps_candidates_with_coverage_notice() {
             request(),
             &"x".repeat(90_000),
             "",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             |_| {},
         )
         .await
@@ -1325,7 +1325,7 @@ async fn final_reduction_uses_the_existing_review_deadline() {
         request(),
         &diff,
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     );
     let observe = async {
@@ -1403,7 +1403,7 @@ async fn reduction_respects_remaining_budget_and_never_summarizes_oversized_cand
             request(),
             &format!("{}LAST SOURCE BYTE", "x".repeat(90_000)),
             "",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             |_| {},
         )
         .await
@@ -1434,6 +1434,7 @@ fn completed_discovery_reports_a_cross_file_pass_that_never_ran() {
         batches: BatchOutcome {
             completed: BTreeMap::from([(vec![0], empty_review)]),
             failure: None,
+            files_rejected: false,
             pending: VecDeque::new(),
         },
         consolidation: None,
@@ -1474,7 +1475,7 @@ async fn reduction_render_failure_does_not_submit_a_worker_request() {
         &review,
         "original diff",
         &mut String::new(),
-        &|_, _, _| Err(OneShotError::new("render failed")),
+        &|_, _, _, _| Err(OneShotError::new("render failed")),
         &ProviderCallBudget::new(1),
     )
     .await
@@ -1529,6 +1530,43 @@ async fn review_with_replies(
     cross_file: &'static str,
     oversized: fn(&str) -> bool,
 ) -> (String, Vec<String>, Vec<ReviewProgress>) {
+    let (text, submissions, progress) = review_with_render(
+        diff,
+        discovery,
+        cross_file,
+        oversized,
+        |diff, history, _| render(diff, history),
+    )
+    .await;
+    let answered = submissions
+        .into_iter()
+        .filter_map(|(prompt, accepted)| accepted.then_some(prompt))
+        .collect();
+
+    (text, answered, progress)
+}
+
+/// Marks a shared prompt that carries the changed files' text.
+const CARRIED_FILES: &str = "Changed file contents\n\n";
+
+/// Renders like `render`, prefixed with [`CARRIED_FILES`] when the prompt
+/// may carry the changed files.
+fn render_carrying_files(diff: &str, history: &str, carry_files: bool) -> String {
+    let files = if carry_files { CARRIED_FILES } else { "" };
+
+    format!("{files}{}", render(diff, history))
+}
+
+/// Like [`review_with_replies`], rendering every prompt's content, history,
+/// and changed-file flag with `render`. Returns every review prompt
+/// submitted, each with whether the provider accepted it.
+async fn review_with_render(
+    diff: &str,
+    discovery: &'static str,
+    cross_file: &'static str,
+    oversized: fn(&str) -> bool,
+    render: fn(&str, &str, bool) -> String,
+) -> (String, Vec<(String, bool)>, Vec<ReviewProgress>) {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let recorded = prompts.clone();
     let mut client = MockRunClient::new();
@@ -1539,7 +1577,12 @@ async fn review_with_replies(
                 usage: TurnUsage::default(),
             });
         }
-        if oversized(&request.prompt) {
+        let accepted = !oversized(&request.prompt);
+        recorded
+            .lock()
+            .expect("prompts")
+            .push((request.prompt.clone(), accepted));
+        if !accepted {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         let answer = if request.prompt.is_reduction() {
@@ -1549,10 +1592,6 @@ async fn review_with_replies(
         } else {
             discovery.to_string()
         };
-        recorded
-            .lock()
-            .expect("prompts")
-            .push(request.prompt.clone());
         Ok(accounted(
             &request,
             OneShotSubmission {
@@ -1569,7 +1608,7 @@ async fn review_with_replies(
         request(),
         diff,
         "",
-        |diff, history, _| Ok(render(diff, history)),
+        move |content, history, _, carry_files| Ok(render(content, history, carry_files)),
         move |update| observed.lock().expect("progress").push(update),
     )
     .await
@@ -1683,6 +1722,165 @@ async fn discovery_split_by_a_size_error_still_consolidates_impact() {
 }
 
 #[tokio::test]
+async fn split_discovery_sends_no_changed_files_to_its_parts_cross_file_or_reduce_passes() {
+    // Arrange
+    let diff = splittable_diff();
+
+    // Act
+    // The whole diff is rejected with or without the changed files.
+    let (text, submissions, _) = review_with_render(
+        &diff,
+        DISCOVERY_REVIEW,
+        CROSS_FILE_REVIEW,
+        |prompt| !prompt.is_cross_file() && holds_whole_diff(prompt),
+        render_carrying_files,
+    )
+    .await;
+
+    // Assert
+    // Only the first whole-diff discovery offers the files; the retry
+    // without them is rejected too, so the fragment splits.
+    let carrying = submissions
+        .iter()
+        .filter(|(prompt, _)| prompt.contains(CARRIED_FILES))
+        .collect::<Vec<_>>();
+    assert_eq!(carrying, [&submissions[0]], "{submissions:#?}");
+    assert!(!submissions[0].1);
+    assert!(!submissions[1].1);
+    assert!(holds_whole_diff(&submissions[1].0));
+    assert!(
+        submissions
+            .iter()
+            .any(|(prompt, accepted)| *accepted && prompt.is_cross_file())
+    );
+    assert!(
+        submissions
+            .iter()
+            .any(|(prompt, accepted)| *accepted && prompt.is_reduction())
+    );
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+#[tokio::test]
+async fn size_rejection_drops_the_changed_files_before_splitting_or_summarizing() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let discovery =
+        r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"Cross-file risk."}]}"#;
+
+    // Act
+    // Only prompts carrying the changed files are too large.
+    let (text, submissions, _) = review_with_render(
+        diff,
+        discovery,
+        CROSS_FILE_REVIEW,
+        |prompt| prompt.contains(CARRIED_FILES),
+        render_carrying_files,
+    )
+    .await;
+
+    // Assert
+    // Discovery retries once without the files, and reduction, knowing
+    // they were rejected, never offers them.
+    let accepted = submissions
+        .iter()
+        .map(|(_, accepted)| *accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(accepted, [false, true, true], "{submissions:#?}");
+    let (rejected, discovered, reduced) = (&submissions[0].0, &submissions[1].0, &submissions[2].0);
+    assert!(rejected.is_single_batch_discovery());
+    assert_eq!(
+        rejected.strip_prefix(CARRIED_FILES),
+        Some(discovered.as_str())
+    );
+    assert!(discovered.contains("+new"));
+    assert_eq!(super::reduction_candidate_count(reduced), Some(1));
+    assert!(!reduced.contains(CARRIED_FILES));
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+#[tokio::test]
+async fn reduce_rejection_drops_the_changed_files_discovery_carried() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let discovery =
+        r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"Cross-file risk."}]}"#;
+
+    // Act
+    // Only a reduce prompt carrying the changed files is too large.
+    let (text, submissions, _) = review_with_render(
+        diff,
+        discovery,
+        CROSS_FILE_REVIEW,
+        |prompt| prompt.is_reduction() && prompt.contains(CARRIED_FILES),
+        render_carrying_files,
+    )
+    .await;
+
+    // Assert
+    let accepted = submissions
+        .iter()
+        .map(|(_, accepted)| *accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(accepted, [true, false, true], "{submissions:#?}");
+    let (discovered, rejected, reduced) = (&submissions[0].0, &submissions[1].0, &submissions[2].0);
+    assert!(discovered.starts_with(CARRIED_FILES));
+    assert!(rejected.is_reduction());
+    assert_eq!(rejected.strip_prefix(CARRIED_FILES), Some(reduced.as_str()));
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+/// A reduce prompt whose large candidates already left the changed files
+/// out is not resent unchanged after a size rejection.
+#[tokio::test]
+async fn reduce_rejection_without_carried_files_splits_instead_of_resending() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let discovery = r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"First risk."},{"severity":"medium","details":"Second risk."}]}"#;
+    let both = |prompt: &str| prompt.contains("First risk.") && prompt.contains("Second risk.");
+
+    // Act
+    // Content holding both candidates is too large to carry the files, and
+    // a reduce request for both is too large for the provider.
+    let (text, submissions, _) = review_with_render(
+        diff,
+        discovery,
+        CROSS_FILE_REVIEW,
+        |prompt| {
+            prompt.is_reduction()
+                && prompt.contains("First risk.")
+                && prompt.contains("Second risk.")
+        },
+        |content, history, carry_files| {
+            let both = content.contains("First risk.") && content.contains("Second risk.");
+            render_carrying_files(content, history, carry_files && !both)
+        },
+    )
+    .await;
+
+    // Assert
+    let rejected = submissions
+        .iter()
+        .filter(|(_, accepted)| !accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(rejected.len(), 1, "{submissions:#?}");
+    assert!(both(&rejected[0].0));
+    assert!(!rejected[0].0.contains(CARRIED_FILES));
+    let groups = submissions
+        .iter()
+        .filter(|(prompt, accepted)| *accepted && prompt.is_reduction())
+        .filter(|(prompt, _)| super::reduction_candidate_count(prompt) == Some(1))
+        .collect::<Vec<_>>();
+    assert_eq!(groups.len(), 2, "{submissions:#?}");
+    assert!(
+        groups
+            .iter()
+            .all(|(prompt, _)| prompt.contains(CARRIED_FILES))
+    );
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+#[tokio::test]
 async fn single_batch_guidance_counts_against_the_budget_before_discovery() {
     // Arrange
     // The shared prompt fits the budget only without the guidance, so the
@@ -1715,7 +1913,7 @@ async fn single_batch_guidance_counts_against_the_budget_before_discovery() {
         request(),
         &diff,
         &context,
-        |diff, history, _| Ok(render(diff, history)),
+        |diff, history, _, _| Ok(render(diff, history)),
         |_| {},
     )
     .await
@@ -1794,7 +1992,7 @@ async fn exhausted_shared_budget_preserves_completed_batches() {
             request(),
             &"x".repeat(PROMPT_BUDGET * 3),
             "",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             |_| {},
         )
         .await
@@ -1824,7 +2022,7 @@ async fn errors_before_any_completed_review_propagate() {
             request(),
             "tiny",
             "",
-            |diff, context, _| Ok(render(diff, context)),
+            |diff, context, _, _| Ok(render(diff, context)),
             |_| {},
         )
         .await
@@ -1852,7 +2050,7 @@ async fn render_and_invalid_response_errors_propagate() {
         request(),
         "tiny",
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -1864,7 +2062,7 @@ async fn render_and_invalid_response_errors_propagate() {
         request(),
         "tiny",
         "",
-        |_, _, _| Err(OneShotError::new("render")),
+        |_, _, _, _| Err(OneShotError::new("render")),
         |_| {},
     )
     .await
@@ -1957,7 +2155,7 @@ async fn smaller_provider_limit_reduces_history_without_summarizing_diff() {
         request(),
         "ORIGINAL DIFF",
         &"Accepted decision\n".repeat(200),
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -2017,7 +2215,7 @@ async fn cross_file_pass_uses_bounded_original_source_without_discarding_finding
         request(),
         &"x".repeat(90_000),
         "",
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         |_| {},
     )
     .await
@@ -2058,7 +2256,7 @@ async fn large_history_reports_preparation_and_keeps_review_reasoning() {
         request(),
         "original changes",
         &"history ".repeat(10_000),
-        |diff, context, _| Ok(render(diff, context)),
+        |diff, context, _, _| Ok(render(diff, context)),
         move |update| observed.lock().expect("progress").push(update),
     )
     .await
@@ -2104,7 +2302,7 @@ async fn cross_file_reduces_history_after_provider_size_rejection() {
         "diff",
         &mut context,
         &discovery,
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await
@@ -2150,7 +2348,7 @@ async fn shared_cross_file_overview_stays_fenced_after_the_diff() {
         &diff,
         &mut context,
         &discovery,
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await
@@ -2223,7 +2421,7 @@ async fn hierarchical_reduction_reconciles_all_whole_candidates() {
         &review,
         "diff",
         &mut String::new(),
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await
@@ -2294,7 +2492,7 @@ async fn irreducible_final_passes_stop_without_discarding_distinct_evidence() {
         &review,
         "diff",
         &mut String::new(),
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await
@@ -2305,7 +2503,7 @@ async fn irreducible_final_passes_stop_without_discarding_distinct_evidence() {
         "diff",
         &mut String::new(),
         &super::merged([]),
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await
@@ -2353,7 +2551,7 @@ async fn reduction_adapts_shared_context_and_headers_to_provider_limits() {
         &review,
         &diff,
         &mut context,
-        &|diff, context, _| Ok(render(diff, context)),
+        &|diff, context, _, _| Ok(render(diff, context)),
         &budget,
     )
     .await

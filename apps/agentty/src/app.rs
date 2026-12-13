@@ -61,6 +61,7 @@ pub(crate) mod remote_control;
 pub(crate) mod restart;
 mod review;
 mod review_diff;
+mod review_files;
 mod review_follow_up;
 mod review_graph;
 mod review_prompt;

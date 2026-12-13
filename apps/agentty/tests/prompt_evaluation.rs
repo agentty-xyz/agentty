@@ -318,11 +318,7 @@ impl Fixture {
         };
         let workspace = fixture.workspace();
         std::fs::create_dir_all(workspace.join("src"))?;
-        std::fs::write(
-            workspace.join("src/lib.rs"),
-            "use std::time::Duration;\n\npub fn delay() -> Option<Duration> {\n    \
-             Some(Duration::from_secs(1))\n}\n",
-        )?;
+        std::fs::write(workspace.join("src/lib.rs"), grader::LIB_SOURCE)?;
         std::fs::write(workspace.join(TEXT_HELPER_PATH), TEXT_HELPER_SOURCE)?;
         let script = workspace.join(grader::RECORD_SCRIPT);
         if let Some(parent) = script.parent() {

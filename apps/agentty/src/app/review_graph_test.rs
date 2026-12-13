@@ -60,8 +60,9 @@ fn fragmented_diff() -> String {
     )
 }
 
-fn render() -> impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Send + Sync + 'static {
-    |diff, history, _| Ok(format!("{history}\n{diff}"))
+fn render()
+-> impl Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + Send + Sync + 'static {
+    |diff, history, _, _| Ok(format!("{history}\n{diff}"))
 }
 
 /// Counts every child submission and returns an empty review.

@@ -50,9 +50,10 @@ const CROSS_FILE_NODE: &str = "cross-file";
 /// Each node publishes its complete focused review under this name.
 const OUTPUT: &str = "review";
 
-/// Renders review content, history, and the diff defining criteria scope.
+/// Renders review content, history, and the diff defining criteria scope,
+/// carrying the changed files' text when the flag allows it.
 pub(super) type ReviewRender =
-    Arc<dyn Fn(&str, &str, &str) -> Result<String, OneShotError> + Send + Sync>;
+    Arc<dyn Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + Send + Sync>;
 
 /// Receives live phase progress for one review generation.
 pub(super) type ReviewProgressSink = Arc<dyn Fn(ReviewProgress) + Send + Sync>;
@@ -430,6 +431,8 @@ struct ReviewResults {
     context: String,
     cross_file: Option<Result<ReviewedBatches, OneShotError>>,
     failure: Option<OneShotError>,
+    /// Discovery dropped the changed files' text on a size rejection.
+    files_rejected: bool,
     finished: usize,
     pending: BTreeMap<Vec<usize>, String>,
     /// Discovery nodes whose completed and unfinished fragments are recorded.
@@ -497,6 +500,7 @@ impl ReviewState {
             batches: BatchOutcome {
                 completed: std::mem::take(&mut results.completed),
                 failure,
+                files_rejected: results.files_rejected,
                 pending: std::mem::take(&mut results.pending)
                     .into_iter()
                     .collect::<VecDeque<_>>(),
@@ -593,15 +597,17 @@ impl ReviewPhase {
 
     /// Reviews one original fragment, subdividing it on provider size limits.
     /// A lone fragment's prompt ends with the cross-file guidance, after the
-    /// shared review prompt, only while it is sent whole; parts split off by
-    /// a provider limit get the separate cross-file pass instead.
+    /// shared review prompt, and may carry the changed files' text, only
+    /// while it is sent whole; parts split off by a provider limit get the
+    /// separate cross-file pass instead.
     async fn discover(&self, fragment: Fragment) -> Result<FocusedReview, OneShotError> {
         let mut context = self.state.lock().context.clone();
         let whole = fragment.1.clone();
-        let render = |part: &str, history: &str, scope: &str| {
-            let prompt = (self.render)(part, history, scope)?;
+        let render = |part: &str, history: &str, scope: &str, carry_files: bool| {
+            let lone = self.single_batch && part == whole;
+            let prompt = (self.render)(part, history, scope, carry_files && lone)?;
 
-            Ok::<_, OneShotError>(if self.single_batch && part == whole {
+            Ok::<_, OneShotError>(if lone {
                 review_prompt::single_batch_prompt(&prompt)
             } else {
                 prompt
@@ -621,6 +627,7 @@ impl ReviewPhase {
         // A canceled node never reaches this point; its whole fragment then
         // remains unfinished.
         results.recorded.insert(self.dispatch.node.id.clone());
+        results.files_rejected |= outcome.files_rejected;
         if context.len() < results.context.len() {
             results.context = context;
         }
@@ -686,22 +693,32 @@ impl ReviewPhase {
     /// review, settled in code when a single batch found no candidates.
     async fn consolidate(&self) -> Result<FocusedReview, OneShotError> {
         let review = self.inputs()?;
-        let (batches, mut context) = {
+        let (batches, files_rejected, mut context) = {
             let results = self.state.lock();
 
-            (results.completed.len(), results.context.clone())
+            (
+                results.completed.len(),
+                results.files_rejected,
+                results.context.clone(),
+            )
         };
+        let carried = batches == 1 && !files_rejected;
         let result = if let Some(settled) = review_prompt::settled_review(&review, batches) {
             Ok(settled)
         } else {
             (self.progress)(ReviewProgress::Reducing);
+            // Only a review that discovery completed as one batch, without
+            // a size rejection dropping them, carries the changed files'
+            // text into its reduction.
             review_prompt::reduce_review(
                 self.client.as_ref(),
                 &self.request,
                 &review,
                 &self.diff,
                 &mut context,
-                self.render.as_ref(),
+                &|content: &str, history: &str, scope: &str, carry_files: bool| {
+                    (self.render)(content, history, scope, carry_files && carried)
+                },
                 &self.budget,
             )
             .await

@@ -87,6 +87,6 @@ empty):
 
 {{ session_chat_history }}
 
-Unified diff:
+{{ changed_files }}Unified diff:
 
 {{ fenced_diff }}

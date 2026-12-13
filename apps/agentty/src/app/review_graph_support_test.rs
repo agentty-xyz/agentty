@@ -105,7 +105,7 @@ impl ReviewGraphFixture {
         request: OneShotRequest,
         diff: &str,
         context: &str,
-        render: impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Send + Sync + 'static,
+        render: impl Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + Send + Sync + 'static,
         progress: impl Fn(ReviewProgress) + Send + Sync + 'static,
     ) -> Result<String, OneShotError> {
         self.host

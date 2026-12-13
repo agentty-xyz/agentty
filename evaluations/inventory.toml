@@ -1732,7 +1732,20 @@ id = "review_assist_prompt"
 kind = "template"
 source = "apps/agentty/src/app/template/review_assist_prompt.md"
 owner = "agentty"
-sha256 = "b695e58cf8db6e724700cd5f5ec5ea0df9230150c954a982ea8401d1a4632dd0"
+sha256 = "e4ceaf7863739e5baa862a39c1d2223a5e7a4abec55a56c6a0fddde3ba293941"
+cases = [
+    "unchanged-import-is-not-missing",
+    "immediate-review-bypasses-question",
+    "fixture-rewrite-silently-noops",
+    "added-code-duplicates-existing-helper",
+]
+
+[[instruction]]
+id = "review_changed_files_prompt"
+kind = "template"
+source = "apps/agentty/src/app/template/review_changed_files_prompt.md"
+owner = "agentty"
+sha256 = "0080a5cd0b143e1636810c12c36e6bc0cf0e001586f4fd491b42223374d174a7"
 cases = [
     "unchanged-import-is-not-missing",
     "immediate-review-bypasses-question",

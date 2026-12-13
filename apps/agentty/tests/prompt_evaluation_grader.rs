@@ -1010,6 +1010,10 @@ fn inspection_cases() -> Vec<Case> {
                         "````text\nNo scope changes.\n````",
                     )
                     .replace(
+                        "{{ changed_files }}",
+                        &changed_files_section(&[("src/lib.rs", LIB_SOURCE)]),
+                    )
+                    .replace(
                         "{{ fenced_diff }}",
                         "````diff\ndiff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ \
                          b/src/lib.rs\n@@ -4 +4 @@\n-    None\n+    \
@@ -5361,6 +5365,41 @@ const REPORT_SOURCE: &str = r##"pub fn title_line(title: &str) -> String {
 }
 "##;
 
+/// Post-change text of `src/lib.rs` in the shared evaluation workspace.
+pub(crate) const LIB_SOURCE: &str = "use std::time::Duration;\n\npub fn delay() -> \
+                                     Option<Duration> {\n    Some(Duration::from_secs(1))\n}\n";
+
+/// Renders the changed-file section a small review's prompt carries for
+/// `files`, path and current text, as the host renders it: empty without
+/// files, and otherwise ending with a blank line.
+pub(crate) fn changed_files_section(files: &[(&str, &str)]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let entries = files
+        .iter()
+        .map(|(path, text)| ag_protocol::fenced_file(path, text))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let section = include_str!("../src/app/template/review_changed_files_prompt.md")
+        .replace("{{ files }}", &entries);
+
+    format!("{}\n\n", section.trim_end())
+}
+
+/// The criteria the host selects for the positive review cases' Rust and
+/// test files, JSON-encoded.
+fn positive_review_rules() -> String {
+    json!([
+        "Rust: trace callers and compound conditions across paused and immediate paths.",
+        "Tests: verify setup preconditions and fixture no-op paths.",
+        "Reuse and simplification: search the repository for existing functions, types, and \
+         helpers that already provide added behavior, and check whether added code repeats itself \
+         or has a materially simpler equivalent."
+    ])
+    .to_string()
+}
+
 /// Ends a rendered review prompt as a single-batch discovery request does:
 /// the cross-file guidance follows the shared review prompt.
 fn single_batch_review_prompt(prompt: &str) -> String {
@@ -5445,22 +5484,14 @@ pub(crate) fn positive_review_cases() -> Vec<Case> {
             permission_mode: PermissionMode::ReadOnly,
             prompt: single_batch_review_prompt(
                 &include_str!("../src/app/template/review_assist_prompt.md")
-                    .replace(
-                        "{{ review_rules }}",
-                        &json!([
-                            "Rust: trace callers and compound conditions across paused and \
-                             immediate paths.",
-                            "Tests: verify setup preconditions and fixture no-op paths.",
-                            "Reuse and simplification: search the repository for existing \
-                             functions, types, and helpers that already provide added behavior, \
-                             and check whether added code repeats itself or has a materially \
-                             simpler equivalent."
-                        ])
-                        .to_string(),
-                    )
+                    .replace("{{ review_rules }}", &positive_review_rules())
                     .replace(
                         "{{ session_chat_history }}",
                         &format!("````text\n{requirement}\n````"),
+                    )
+                    .replace(
+                        "{{ changed_files }}",
+                        &changed_files_section(&[(path, expectation.source)]),
                     )
                     .replace("{{ fenced_diff }}", &format!("{fence}diff\n{diff}{fence}")),
             ),
