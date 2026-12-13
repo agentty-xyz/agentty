@@ -4,6 +4,6 @@ generated files are left out):
 
 {{ files }}
 
-Use these contents for the code around the changed lines instead of reading these files
-again. Inspect other files with the offered tools when tracing callers, dependent state,
-or existing helpers.
+The files listed above are complete, so do not read them again with a tool. Use the
+tools only for other files, such as callers, dependent state, tests, or existing
+helpers.

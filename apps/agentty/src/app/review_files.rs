@@ -48,12 +48,17 @@ struct ChangedFilesTemplate<'a> {
 
 /// Renders the review prompt section holding the current text of the
 /// changed files in `diff`, read from the worktree `folder`, or an empty
-/// string when none qualifies. Files keep diff order while their total stays
+/// string when none qualifies or `diff` alone reaches [`PROMPT_BUDGET`].
+/// Files keep diff order while their total stays
 /// within [`MAX_TOTAL_BYTES`]. Files without hunks, deleted files, symbolic
 /// links, lock files, files resolving outside `folder`, and files that are
 /// unreadable, larger than [`MAX_FILE_BYTES`], binary, non-UTF-8, or
 /// generated are left out.
 pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str) -> String {
+    // A diff this large never fits one batch, so its files are never carried.
+    if diff.len() >= PROMPT_BUDGET {
+        return String::new();
+    }
     let mut candidates = BTreeSet::new();
     let paths: Vec<String> = DiffFile::parse(diff)
         .into_iter()

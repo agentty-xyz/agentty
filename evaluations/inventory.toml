@@ -1745,7 +1745,7 @@ id = "review_changed_files_prompt"
 kind = "template"
 source = "apps/agentty/src/app/template/review_changed_files_prompt.md"
 owner = "agentty"
-sha256 = "a698d9c806a0ccaff322357cbe16ed99ea267639024e10a3552e5aa2cf4cf5c2"
+sha256 = "5e1cc54740f43f03bd6ff44ee6e94f3a49a81e3bbd96e9ea28ffcb496f937c70"
 cases = [
     "unchanged-import-is-not-missing",
     "immediate-review-bypasses-question",

@@ -56,7 +56,7 @@ async fn section_carries_changed_text_files_in_diff_order() {
         "{section}"
     );
     assert_eq!(section.matches("File \"src/b.rs\"").count(), 1);
-    assert!(section.ends_with("existing helpers."), "{section}");
+    assert!(section.ends_with("existing\nhelpers."), "{section}");
 }
 
 #[tokio::test]
@@ -158,6 +158,12 @@ async fn section_is_empty_without_carried_files() {
 
     // Act
     let without_hunks = section(&fs, Path::new("project"), "+change\n").await;
+    let large_diff = format!(
+        "{}{}",
+        modified("src/x.rs"),
+        "+line\n".repeat(PROMPT_BUDGET / 6)
+    );
+    let beyond_one_batch = section(&fs, Path::new("project"), &large_diff).await;
     let missing_worktree = section(
         &RealFsClient,
         &folder.path().join("missing"),
@@ -168,6 +174,7 @@ async fn section_is_empty_without_carried_files() {
 
     // Assert
     assert_eq!(without_hunks, "");
+    assert_eq!(beyond_one_batch, "");
     assert_eq!(missing_worktree, "");
     assert_eq!(oversized, "");
 }
