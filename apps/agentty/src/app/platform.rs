@@ -23,10 +23,12 @@ use crate::app::platform_sign_in::{
     sign_in_with_device_code, sign_out_on_platform, sign_out_text,
 };
 use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket};
+use crate::app::remote_control::{instance_key, saved_instance_id};
 use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
 use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::infra::browser::BrowserClient;
+use crate::infra::db::SettingRepository;
 use crate::infra::platform::{
     AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError,
     RemoteControlService, SignIn, SyncError, SyncProjects, SyncQueue, SyncStart,
@@ -124,6 +126,12 @@ pub(crate) enum PlatformUpdate {
 pub(crate) enum Access {
     /// The platform offers no relay.
     NoRelay,
+    /// The platform offers a relay, but this Agentty's instance key could
+    /// not be loaded or saved, so it did not register.
+    KeyUnavailable {
+        /// Why the key is unavailable.
+        message: String,
+    },
     /// Registered as `name`; remote control may use `service`.
     Registered {
         /// Name the platform shows.
@@ -399,7 +407,7 @@ impl App {
                 keep_on: stored.keep_on,
                 ..PlatformAccountView::checking(None)
             });
-            self.refresh_platform(stored.keep_on).await;
+            self.refresh_platform(stored.keep_on);
         }
     }
 
@@ -424,13 +432,13 @@ impl App {
                 }
                 // Checks the sign-in and the registration first, so a token
                 // revoked meanwhile signs out instead of dialling the relay.
-                PlatformAccess::Registered { .. } => self.refresh_platform(true).await,
+                PlatformAccess::Registered { .. } => self.refresh_platform(true),
                 PlatformAccess::NoRelay
                 | PlatformAccess::Unavailable { .. }
                 | PlatformAccess::Waitlisted => {
                     let starts_remote_control =
                         account.keep_on || self.platform.connects_on_next_check;
-                    self.refresh_platform(starts_remote_control).await;
+                    self.refresh_platform(starts_remote_control);
                 }
             },
         }
@@ -464,7 +472,7 @@ impl App {
             && matches!(account.access, PlatformAccess::Registered { .. })
             && self.remote_control.view().relay.is_none();
         if connects {
-            self.refresh_platform(true).await;
+            self.refresh_platform(true);
         }
     }
 
@@ -498,7 +506,7 @@ impl App {
     /// Reads the account in the background and registers this Agentty
     /// when the platform offers a relay. With `starts_remote_control`,
     /// remote control starts once the check confirms the registration.
-    async fn refresh_platform(&mut self, starts_remote_control: bool) {
+    fn refresh_platform(&mut self, starts_remote_control: bool) {
         let (Some(client), Some(token)) =
             (self.platform.client.clone(), self.platform.token.clone())
         else {
@@ -506,22 +514,19 @@ impl App {
         };
         let request_id = self.platform.next_request();
         self.set_platform_access(PlatformAccess::Checking);
-        let instance = match self.remote_instance_key().await {
-            Ok(instance_key) => (
-                instance_key.public().fingerprint(),
-                self.platform.instance_name.clone(),
-            ),
-            Err(message) => {
-                self.set_platform_access(PlatformAccess::Unavailable { message });
-
-                return;
-            }
-        };
         self.platform.starts_remote_control_after_check = starts_remote_control;
+        let instance_name = self.platform.instance_name.clone();
+        let repositories = self.services.db().clone();
         let event_tx = self.services.event_sender();
         // Kept, so a sign-out or a later check stops it before it registers.
         self.platform.task = Some(spawn::spawn_detached(async move {
-            let (account, result) = check_account(client.as_ref(), &token, instance).await;
+            let (account, result) = check_account(
+                client.as_ref(),
+                &token,
+                instance_name,
+                repositories.settings(),
+            )
+            .await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
                 update: PlatformUpdate::Refreshed {
                     request_id,
@@ -542,11 +547,6 @@ impl App {
         else {
             return;
         };
-        let instance_id = self
-            .remote_instance_key()
-            .await
-            .ok()
-            .map(|instance_key| instance_key.public().fingerprint());
         // A running account check could register this Agentty again after
         // the removal below, so it stops first.
         let previous = self.platform.task.take();
@@ -560,11 +560,16 @@ impl App {
                 .is_saved_sign_in_kept
                 .then(|| SAVED_SIGN_IN_KEPT.to_string()),
         };
+        let repositories = self.services.db().clone();
         let event_tx = self.services.event_sender();
         spawn::spawn_detached(async move {
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
+            // Only an Agentty that saved an instance key can have registered
+            // an instance, and the key is read once the check that creates it
+            // has stopped.
+            let instance_id = saved_instance_id(repositories.settings()).await;
             let answer =
                 sign_out_on_platform(client.as_ref(), &token, instance_id.as_deref()).await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
@@ -716,7 +721,7 @@ impl App {
             return;
         }
         // Only `Enter` starts a sign-in, so it ends connected.
-        self.refresh_platform(true).await;
+        self.refresh_platform(true);
     }
 
     /// Shows the checked account, hands its relay, if any, to remote
@@ -734,6 +739,9 @@ impl App {
         }
         let (access, relay) = match result {
             Ok(Access::NoRelay) => (PlatformAccess::NoRelay, None),
+            Ok(Access::KeyUnavailable { message }) => {
+                (PlatformAccess::Unavailable { message }, None)
+            }
             Ok(Access::Registered { name, service }) => {
                 (PlatformAccess::Registered { name }, Some(service))
             }
@@ -821,27 +829,30 @@ impl App {
 }
 
 /// Reads the account behind `token` and, when the platform offers a relay,
-/// registers this Agentty under the identifier and name `instance` gives.
-/// Returns the account when it could be read.
+/// registers this Agentty as `name` under the instance key in `settings`,
+/// which is created only then. Returns the account when it could be read.
 pub(crate) async fn check_account(
     client: &dyn PlatformClient,
     token: &AccessToken,
-    instance: (String, String),
+    name: String,
+    settings: &dyn SettingRepository,
 ) -> (Option<PlatformAccount>, Result<Access, PlatformError>) {
     let account = match client.account(token).await {
         Ok(account) => account,
         Err(error) => return (None, Err(error)),
     };
-    let (instance_id, name) = instance;
     let result = match account.remote_control.clone() {
         None => Ok(Access::NoRelay),
-        Some(service) => client
-            .register_instance(token, &instance_id, &name)
-            .await
-            .map(|registered| Access::Registered {
-                name: registered.name,
-                service,
-            }),
+        Some(service) => match instance_key(settings).await {
+            Ok(instance_key) => client
+                .register_instance(token, &instance_key.public().fingerprint(), &name)
+                .await
+                .map(|registered| Access::Registered {
+                    name: registered.name,
+                    service,
+                }),
+            Err(message) => Ok(Access::KeyUnavailable { message }),
+        },
     };
 
     (Some(account), result)

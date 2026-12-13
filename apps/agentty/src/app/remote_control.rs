@@ -390,23 +390,7 @@ impl App {
     /// Loads this installation's instance key, creating and saving it on
     /// first use. Devices pin its public half, so it must survive restarts.
     pub(crate) async fn remote_instance_key(&self) -> Result<StaticKeypair, String> {
-        let settings = self.services.db().settings();
-        if let Some(instance_key) = load_instance_key(settings).await? {
-            return Ok(instance_key);
-        }
-        let instance_key = StaticKeypair::generate()
-            .ok()
-            .ok_or(REMOTE_KEY_UNAVAILABLE)?;
-        settings
-            .upsert_setting(
-                SettingName::RemoteInstanceKey,
-                &format_instance_key(&instance_key),
-            )
-            .await
-            .ok()
-            .ok_or(REMOTE_KEY_UNAVAILABLE)?;
-
-        Ok(instance_key)
+        instance_key(self.services.db().settings()).await
     }
 
     /// Replaces the pairing link shown while the server runs.
@@ -607,9 +591,37 @@ fn format_instance_key(instance_key: &StaticKeypair) -> String {
     )
 }
 
+/// Loads this installation's instance key from `settings`, creating and
+/// saving it on first use.
+///
+/// # Errors
+/// Returns a message when the settings cannot be read or written, or hold
+/// a key that does not parse.
+pub(crate) async fn instance_key(
+    settings: &dyn SettingRepository,
+) -> Result<StaticKeypair, String> {
+    if let Some(instance_key) = load_instance_key(settings).await? {
+        return Ok(instance_key);
+    }
+    let instance_key = StaticKeypair::generate()
+        .ok()
+        .ok_or(REMOTE_KEY_UNAVAILABLE)?;
+    settings
+        .upsert_setting(
+            SettingName::RemoteInstanceKey,
+            &format_instance_key(&instance_key),
+        )
+        .await
+        .ok()
+        .ok_or(REMOTE_KEY_UNAVAILABLE)?;
+
+    Ok(instance_key)
+}
+
 /// Returns the identifier the platform knows this installation by, or
-/// `None` when no instance key was ever saved, so nothing was registered.
-/// Never creates a key.
+/// `None` when no instance key was ever saved, so nothing was registered:
+/// the key is created only when a platform that offers a relay is about to
+/// register this installation. Never creates a key.
 pub(crate) async fn saved_instance_id(settings: &dyn SettingRepository) -> Option<String> {
     let instance_key = load_instance_key(settings).await.ok().flatten()?;
 

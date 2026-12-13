@@ -5,10 +5,11 @@ weight = 5
 +++
 
 <a id="usage-platform"></a> Signing in to an Agentty Platform is how
-[remote control](@/docs/usage/remote-control.md) reaches this Agentty: devices you pair
-connect through the platform's relay, from the page the platform serves. Pairing still
-needs the one-time code and your approval in the terminal, and a device's traffic is
-encrypted end to end. Signing in grants no device any access. The platform serves the
+[remote control](@/docs/usage/remote-control.md) reaches this Agentty on a platform that
+offers a relay: devices you pair connect through the platform's relay, from the page the
+platform serves. A platform that offers no relay leaves remote control off. Pairing
+still needs the one-time code and your approval in the terminal, and a device's traffic
+is encrypted end to end. Signing in grants no device any access. The platform serves the
 code your devices run, so sign in only to one you trust; see
 [Who you trust](@/docs/usage/remote-control.md#usage-remote-control-trust).
 
@@ -80,9 +81,9 @@ agentty auth login --force    # sign in again over a saved sign-in
 remote control through the platform's relay, and again to stop it. Before it starts,
 Agentty checks the account and its registration again, so a revoked sign-in signs out
 instead of connecting. The tab then shows the relay state, a pairing link on the
-platform's Sessions page (`/sessions?pair` on the hosted platform), a QR code of the
-link where the terminal has room, pairing requests to approve with `y` or deny with `x`,
-and the paired devices, which `d` removes. See
+platform's pairing page, a QR code of the link where the terminal has room, pairing
+requests to approve with `y` or deny with `x`, and the paired devices, which `d`
+removes. See
 [Start Remote Control](@/docs/usage/remote-control.md#usage-remote-control-start) to
 pair a device and [Keybindings](@/docs/usage/keybindings.md#platform) for every key.
 
@@ -219,9 +220,10 @@ platform's relay. Press `Enter` to check again.
 
 <a id="usage-platform-sign-out"></a> Press `l` in the `Platform` tab to sign out.
 Agentty forgets the token and keep on at once and stops remote control through the
-platform's relay, then asks the platform to remove this Agentty's registration and
-revoke the token; you can sign in again once it answers. If the platform does not
-confirm, or the saved sign-in cannot be removed from this computer, the tab says so.
+platform's relay, then asks the platform to remove this Agentty's registration, when it
+registered one, and to revoke the token; you can sign in again once it answers. A
+platform that has no such registration counts as having removed it. If the platform does
+not confirm, or the saved sign-in cannot be removed from this computer, the tab says so.
 When the platform revokes the token itself, the tab returns to signed out.
 
 Agentty keeps the token in its database, as it does its instance key, together with the
