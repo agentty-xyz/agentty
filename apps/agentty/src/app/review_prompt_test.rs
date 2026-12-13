@@ -144,6 +144,38 @@ fn pass_text_shares_the_prompt_before_its_review_content_and_joins_back_byte_for
     assert_eq!(headless.instruction, None);
 }
 
+#[test]
+fn review_template_puts_the_review_content_heading_on_a_line_of_its_own() {
+    // Arrange
+    let template = include_str!("template/review_assist_prompt.md");
+
+    // Act
+    let heading = format!("\n\n{}", super::REVIEW_CONTENT_HEADING);
+
+    // Assert
+    // The prompt evaluation grader splits review cases at this text too.
+    assert_eq!(template.matches(&heading).count(), 1);
+}
+
+#[test]
+fn pass_text_splits_at_the_review_content_after_history_quoting_its_heading() {
+    // Arrange
+    let shared = "Policy\n\nHistory quotes:\n\nUnified diff:\n\nfrom an earlier review";
+    let rendered = format!("{shared}\n\nUnified diff:\n\n```diff\n+a\n```");
+    let mut request = request();
+
+    // Act
+    super::PassText::new(rendered.clone(), None).apply(&mut request);
+
+    // Assert
+    assert_eq!(request.prompt, shared);
+    assert_eq!(
+        request.instruction.as_deref(),
+        Some("Unified diff:\n\n```diff\n+a\n```")
+    );
+    assert_eq!(request.joined_prompt(), rendered);
+}
+
 fn render(diff: &str, context: &str) -> String {
     let fence = diff_fence(diff);
     format!("{context}\n{fence}diff\n{diff}\n{fence}")

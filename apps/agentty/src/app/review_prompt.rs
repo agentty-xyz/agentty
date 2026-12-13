@@ -68,12 +68,15 @@ pub(super) const REDUCE_INSTRUCTION: &str =
 pub(super) type Fragment = (Vec<usize>, String);
 
 /// Heading the review prompt puts before its review content: the diff, a
-/// fragment of it, or a reduce pass's candidates. The policy, criteria,
-/// and history before it are the same for every pass of one review.
+/// fragment of it, or a reduce pass's candidates. The cross-file and
+/// reduce passes send the same policy, criteria, and history before it,
+/// and so do discovery passes whose fragments select the same criteria
+/// and keep the same history.
 const REVIEW_CONTENT_HEADING: &str = "Unified diff:\n";
 
-/// Text of one pass request: the part of the rendered review prompt that
-/// every pass shares, then the pass's own review content and instruction.
+/// Text of one pass request: the part of the rendered review prompt
+/// before its review content, which passes with the same criteria and
+/// history share, then the pass's own review content and instruction.
 ///
 /// The request carries the two apart, so a provider that caches at
 /// content-block boundaries reads the shared part that an earlier pass of
@@ -92,11 +95,15 @@ impl PassText {
     /// Splits `rendered` before its review content, which `instruction`,
     /// if any, follows after a blank line. A prompt without the review
     /// content heading is shared whole.
+    ///
+    /// The split takes the last heading: history before it may quote the
+    /// template, while diff lines carry a prefix and candidates are JSON,
+    /// so neither holds the heading on a line of its own.
     pub(super) fn new(rendered: String, instruction: Option<&str>) -> Self {
         let separator = OneShotRequest::INSTRUCTION_SEPARATOR;
         let mut shared = rendered;
         let content = shared
-            .find(&format!("{separator}{REVIEW_CONTENT_HEADING}"))
+            .rfind(&format!("{separator}{REVIEW_CONTENT_HEADING}"))
             .map_or_default(|at| shared.split_off(at));
         let content = content.strip_prefix(separator).unwrap_or_default();
         let own = [content, instruction.unwrap_or_default()]
