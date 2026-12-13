@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "bdba389d6e99cd17116a003d9bc3b1782830988cf3ca169b448fb90063e92dcd"
+sha256 = "8d1970243ea05f5a69e0faac1e78c5fd8e514b682f348175e778b9b543cf5609"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
