@@ -37,13 +37,14 @@ sync-server model fetch
 ## Idea planner
 
 The planner turns a submitted idea into a proposal on a model you choose. It is off
-unless both `SYNC_PLANNER_MODEL` (`provider/model`) and `SYNC_PLANNER_API_KEY` are set;
-setting only one refuses to start. `SYNC_PLANNER_BASE_URL` names the API when the
-provider has no endpoint of its own, and a local server that needs no key takes any
-placeholder key. `SYNC_PLANNER_CHECKOUTS`, `owner/name=directory` pairs separated by
-commas, lets the planner read those local checkouts; without it, the planner reads no
-repository. An idea's text, the project's tasks, and the files the planner reads go to
-the chosen model's provider.
+unless `SYNC_PLANNER_MODEL` (`provider/model`) is set, and every provider but
+`openai-compatible` also needs `SYNC_PLANNER_API_KEY`; a local server needs no key.
+`SYNC_PLANNER_BASE_URL` names the API when the provider has no endpoint of its own, and
+`SYNC_PLANNER_EFFORT` (`low` to `max`) sets the reasoning depth of every request.
+`SYNC_PLANNER_CHECKOUTS`, `owner/name=directory` pairs separated by commas, lets the
+planner read those local checkouts; without it, the planner reads no repository. An
+idea's text, the project's tasks, and the files the planner reads go to the chosen
+model's provider.
 
 Run `sync-server --help` and `sync-server serve --help` for every flag, each of which
 has an environment variable of the same name.

@@ -266,9 +266,10 @@ printf 'SYNC_PLANNER_API_KEY="%s"\n' "$key" | fly secrets import --stage --app m
 unset key
 ```
 
-Both reach the machine at the next `fly deploy --ha=false`, and setting one of the two
-without the other stops the server from starting. The idea's text and what the planner
-reads of the project go to the model's provider.
+Both reach the machine at the next `fly deploy --ha=false`, and a key without a model
+stops the server from starting. Add `SYNC_PLANNER_EFFORT` to `[env]` to set the
+reasoning depth. The idea's text and what the planner reads of the project go to the
+model's provider.
 
 ## TLS and Your Own Domain
 

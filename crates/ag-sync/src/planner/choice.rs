@@ -36,9 +36,23 @@ impl ModelChoice {
         })
     }
 
+    /// Returns whether the harness's catalog lists the model, so that its
+    /// declared capabilities and prices are the catalog's own.
+    pub(crate) fn is_cataloged(&self) -> bool {
+        self.provider.model_spec(&self.model).is_some()
+    }
+
+    /// Returns whether the provider needs an API key: every provider but
+    /// `openai-compatible`, whose local server usually accepts requests
+    /// without one.
+    pub fn requires_api_key(&self) -> bool {
+        self.provider.requires_api_key()
+    }
+
     /// Returns the provider's preset for the model, calling
     /// `base_url`, or the provider's own endpoint when there is none, with
-    /// `api_key`.
+    /// `api_key`; an empty key of `openai-compatible` sends no
+    /// `Authorization` header.
     ///
     /// # Errors
     ///

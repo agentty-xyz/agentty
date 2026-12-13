@@ -94,37 +94,38 @@ address: the server refuses to start instead.
 <a id="sync-config-planner"></a>
 
 These flags belong to `serve`. [Ideas and the Planner](@/docs/sync/planner.md) says what
-the planner does. The planner is off unless both its model and its key are set, and
-setting only one stops the start.
+the planner does. The planner is off unless its model is set. Every provider but
+`openai-compatible` also needs its key, and a key without a model stops the start.
 
-| Flag                                        | Variable                      | Default        | Meaning                                                                                                                                                                                          |
-| ------------------------------------------- | ----------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--planner-model <MODEL>`                   | `SYNC_PLANNER_MODEL`          | off            | `provider/model`, as listed below. Empty is refused.                                                                                                                                             |
-| `--planner-api-key <KEY>`                   | `SYNC_PLANNER_API_KEY`        | none           | The key of the model's API, with any placeholder for a server that needs none. A secret: prefer the variable.                                                                                    |
-| `--planner-base-url <URL>`                  | `SYNC_PLANNER_BASE_URL`       | provider's own | The API's base URL. `qwen` has no endpoint of its own and needs it; `openai-compatible` defaults to `http://127.0.0.1:11434/v1`.                                                                 |
-| `--planner-cost-limit <MICRO_USD>`          | `SYNC_PLANNER_COST_LIMIT`     | `500000`       | The most one attempt may cost, in millionths of a US dollar at the model's list prices. A model with no list price is not capped by cost.                                                        |
-| `--planner-max-turns <REQUESTS>`            | `SYNC_PLANNER_MAX_TURNS`      | `24`           | The most requests to the model one run may make.                                                                                                                                                 |
-| `--planner-context-tokens <TOKENS>`         | `SYNC_PLANNER_CONTEXT_TOKENS` | `128000`       | The tokens of context a run keeps its conversation within, 16,000 to 2,000,000.                                                                                                                  |
-| `--planner-time-limit <SECONDS>`            | `SYNC_PLANNER_TIME_LIMIT`     | `300`          | Seconds one run may take, 1 to 3,600.                                                                                                                                                            |
-| `--planner-checkout <OWNER/NAME=DIRECTORY>` | `SYNC_PLANNER_CHECKOUTS`      | none           | A checkout the planner may read. Repeat the flag, or give the variable the pairs separated by commas. A comma always separates pairs, so a directory name holds none; an empty value is refused. |
+| Flag                                        | Variable                      | Default         | Meaning                                                                                                                                                                                                                          |
+| ------------------------------------------- | ----------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--planner-model <MODEL>`                   | `SYNC_PLANNER_MODEL`          | off             | `provider/model`, as listed below. Empty is refused.                                                                                                                                                                             |
+| `--planner-api-key <KEY>`                   | `SYNC_PLANNER_API_KEY`        | none            | The key of the model's API. Required for every provider but `openai-compatible`, whose local server needs none: leave it unset, and no `Authorization` header is sent. An empty value is refused. A secret: prefer the variable. |
+| `--planner-base-url <URL>`                  | `SYNC_PLANNER_BASE_URL`       | provider's own  | The API's base URL. `qwen` has no endpoint of its own and needs it; `openai-compatible` defaults to `http://127.0.0.1:11434/v1`.                                                                                                 |
+| `--planner-effort <EFFORT>`                 | `SYNC_PLANNER_EFFORT`         | the model's own | The reasoning depth every request asks for: `low`, `medium`, `high`, `xhigh`, or `max`. Any other value is refused, and so is one for a listed model that takes no reasoning effort.                                             |
+| `--planner-cost-limit <MICRO_USD>`          | `SYNC_PLANNER_COST_LIMIT`     | `500000`        | The most one attempt may cost, in millionths of a US dollar at the model's list prices. A model with no list price is not capped by cost.                                                                                        |
+| `--planner-max-turns <REQUESTS>`            | `SYNC_PLANNER_MAX_TURNS`      | `24`            | The most requests to the model one run may make.                                                                                                                                                                                 |
+| `--planner-context-tokens <TOKENS>`         | `SYNC_PLANNER_CONTEXT_TOKENS` | `128000`        | The tokens of context a run keeps its conversation within, 16,000 to 2,000,000.                                                                                                                                                  |
+| `--planner-time-limit <SECONDS>`            | `SYNC_PLANNER_TIME_LIMIT`     | `300`           | Seconds one run may take, 1 to 3,600.                                                                                                                                                                                            |
+| `--planner-checkout <OWNER/NAME=DIRECTORY>` | `SYNC_PLANNER_CHECKOUTS`      | none            | A checkout the planner may read. Repeat the flag, or give the variable the pairs separated by commas. A comma always separates pairs, so a directory name holds none; an empty value is refused.                                 |
 
-The provider is one that takes an API key: `anthropic`, `deepseek`, `gemini`, `kimi`,
-`minimax`, `muse`, `openai`, `openai-compatible`, `qwen`, `tencent`, or `zai`. The
-model's context must hold the context limit, of which its answer may use 8,192 tokens.
-The cost limit and the request limit are at least 1. The base URL rules are those of the
-embedding base URL. The provider receives the idea's text and what the planner reads of
-the project's tasks.
+The provider is one of `anthropic`, `deepseek`, `gemini`, `kimi`, `minimax`, `muse`,
+`openai`, `openai-compatible`, `qwen`, `tencent`, or `zai`. The model's context must
+hold the context limit, of which its answer may use 8,192 tokens. The cost limit and the
+request limit are at least 1. The base URL rules are those of the embedding base URL,
+except that without a key, plain `http` may reach any address. The provider receives the
+idea's text and what the planner reads of the project's tasks.
 
 Each checkout names a repository, as a project lists it, and the directory of its
 working tree on this host. Without one, the planner reads no repository. A checkout
-needs the planner's model and key, a repository named once in any letter case, and a
-directory that exists and can be listed; otherwise the start stops with an error that
-names `SYNC_PLANNER_CHECKOUTS` and the repository, never the directory's contents. The
-planner can read every file below the directory except `.git`, ignored and untracked
-files included, so point it only at checkouts whose files may go to the provider. The
-planner reads only repositories the idea's project lists, and what it reads goes to the
-model's provider; [the planner page](@/docs/sync/planner.md#sync-planner-run) says what
-it may read.
+needs the planner's model, a repository named once in any letter case, and a directory
+that exists and can be listed; otherwise the start stops with an error that names
+`SYNC_PLANNER_CHECKOUTS` and the repository, never the directory's contents. The planner
+can read every file below the directory except `.git`, ignored and untracked files
+included, so point it only at checkouts whose files may go to the provider. The planner
+reads only repositories the idea's project lists, and what it reads goes to the model's
+provider; [the planner page](@/docs/sync/planner.md#sync-planner-run) says what it may
+read.
 
 ## Local Model Files
 

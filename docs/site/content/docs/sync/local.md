@@ -149,14 +149,12 @@ needs.
 <a id="sync-local-planner"></a>
 
 Without a planner, the server takes no idea: `submit_idea` and `get_idea` are not
-listed. To turn ideas into proposed milestones and tasks, start the server with a model
-and a key for its API; setting one without the other stops the start. This runs a model
-served by Ollama or another local OpenAI-compatible server, which takes any placeholder
-key:
+listed. To turn ideas into proposed milestones and tasks, start the server with a model.
+This runs a model served by Ollama or another local OpenAI-compatible server, which
+needs no key:
 
 ```bash
 export SYNC_PLANNER_MODEL=openai-compatible/<model>
-export SYNC_PLANNER_API_KEY=placeholder
 sync-server serve --sqlite sync.db
 ```
 
@@ -165,7 +163,8 @@ sync-server serve --sqlite sync.db
 128,000 tokens by default; lower `SYNC_PLANNER_CONTEXT_TOKENS` for a smaller model. For
 a hosted model, set `SYNC_PLANNER_MODEL` to `<provider>/<model>` and
 `SYNC_PLANNER_API_KEY` to your own key, read from a secret store rather than typed into
-a file or a command; the providers are listed under
+a file or a command, and `SYNC_PLANNER_EFFORT` to a reasoning depth if the default does
+not suit; the providers are listed under
 [Planner](@/docs/sync/configuration.md#sync-config-planner). The server logs which model
 it plans with. The idea's text and what the planner reads of the project go to the
 model's provider. To let the planner read your local checkouts too, set

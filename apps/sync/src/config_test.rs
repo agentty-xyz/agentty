@@ -2,6 +2,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use ag_sync::planner::model::ReasoningEffort;
 use clap::Parser;
 use tempfile::TempDir;
 
@@ -664,8 +665,17 @@ fn a_half_configured_or_invalid_planner_is_refused_without_naming_any_value() {
     // Arrange
     let model = ["--planner-model", "openai/example-model"];
     let key = ["--planner-api-key", KEY];
-    let cases: [(Vec<&str>, InvalidPlanner); 8] = [
+    let cases: [(Vec<&str>, InvalidPlanner); 9] = [
         (model.to_vec(), InvalidPlanner::MissingKey),
+        (
+            vec![
+                "--planner-model",
+                "openai-compatible/example-model",
+                "--planner-api-key",
+                "",
+            ],
+            InvalidPlanner::EmptyKey,
+        ),
         (key.to_vec(), InvalidPlanner::MissingModel),
         (
             vec!["--planner-model", "", "--planner-api-key", KEY],
@@ -736,6 +746,76 @@ fn a_half_configured_or_invalid_planner_is_refused_without_naming_any_value() {
         assert!(!expected.to_string().contains(KEY));
         assert!(!expected.to_string().contains("secret"));
     }
+}
+
+#[test]
+fn an_openai_compatible_planner_needs_no_key_and_may_use_plain_http_without_one() {
+    // Arrange
+    let keyless = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai-compatible/example-model",
+        "--planner-base-url",
+        "http://lan-host.example.invalid:11434/v1",
+    ]);
+    let default_endpoint = serve(&[
+        "--in-memory",
+        "--planner-model",
+        "openai-compatible/example-model",
+    ]);
+
+    // Act
+    let keyless = keyless.settings().expect("a local server needs no key");
+    let default_endpoint = default_endpoint
+        .settings()
+        .expect("a local server needs no key");
+
+    // Assert
+    let planner = keyless.planner.expect("the planner is on");
+    assert!(planner.api_key.is_none());
+    assert_eq!(
+        planner.base_url.as_deref(),
+        Some("http://lan-host.example.invalid:11434/v1")
+    );
+    assert!(
+        default_endpoint
+            .planner
+            .is_some_and(|planner| planner.api_key.is_none())
+    );
+}
+
+#[test]
+fn a_planner_asks_for_the_effort_it_is_given_and_refuses_an_unknown_one() {
+    // Arrange
+    let model = ["--in-memory", "--planner-model", "openai-compatible/m"];
+    let mut cases = vec![(None, None)];
+    for effort in ["low", "medium", "high", "xhigh", "max"] {
+        cases.push((Some(effort), Some(effort)));
+    }
+
+    for (flag, expected) in cases {
+        // Act
+        let mut line = model.to_vec();
+        if let Some(effort) = flag {
+            line.extend(["--planner-effort", effort]);
+        }
+        let planner = serve(&line)
+            .settings()
+            .expect("an effort is valid")
+            .planner
+            .expect("the planner is on");
+
+        // Assert
+        assert_eq!(planner.effort.map(ReasoningEffort::as_str), expected);
+    }
+    let mut line = vec!["sync-server", "serve"];
+    line.extend(model);
+    line.extend(["--planner-effort", "extreme"]);
+    let refused = Cli::try_parse_from(line)
+        .err()
+        .map(|error| error.to_string());
+    assert!(refused.is_some_and(|text| text.contains("--planner-effort")
+        && text.contains("expected low, medium, high, xhigh, or max")));
 }
 
 #[test]
