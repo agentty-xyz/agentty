@@ -1434,6 +1434,7 @@ fn completed_discovery_reports_a_cross_file_pass_that_never_ran() {
         batches: BatchOutcome {
             completed: BTreeMap::from([(vec![0], empty_review)]),
             failure: None,
+            files_rejected: false,
             pending: VecDeque::new(),
         },
         consolidation: None,
@@ -1529,14 +1530,20 @@ async fn review_with_replies(
     cross_file: &'static str,
     oversized: fn(&str) -> bool,
 ) -> (String, Vec<String>, Vec<ReviewProgress>) {
-    review_with_render(
+    let (text, submissions, progress) = review_with_render(
         diff,
         discovery,
         cross_file,
         oversized,
         |diff, history, _| render(diff, history),
     )
-    .await
+    .await;
+    let answered = submissions
+        .into_iter()
+        .filter_map(|(prompt, accepted)| accepted.then_some(prompt))
+        .collect();
+
+    (text, answered, progress)
 }
 
 /// Marks a shared prompt that carries the changed files' text.
@@ -1551,14 +1558,15 @@ fn render_carrying_files(diff: &str, history: &str, carry_files: bool) -> String
 }
 
 /// Like [`review_with_replies`], rendering every prompt's content, history,
-/// and changed-file flag with `render`.
+/// and changed-file flag with `render`. Returns every review prompt
+/// submitted, each with whether the provider accepted it.
 async fn review_with_render(
     diff: &str,
     discovery: &'static str,
     cross_file: &'static str,
     oversized: fn(&str) -> bool,
     render: fn(&str, &str, bool) -> String,
-) -> (String, Vec<String>, Vec<ReviewProgress>) {
+) -> (String, Vec<(String, bool)>, Vec<ReviewProgress>) {
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let recorded = prompts.clone();
     let mut client = MockRunClient::new();
@@ -1569,7 +1577,12 @@ async fn review_with_render(
                 usage: TurnUsage::default(),
             });
         }
-        if oversized(&request.prompt) {
+        let accepted = !oversized(&request.prompt);
+        recorded
+            .lock()
+            .expect("prompts")
+            .push((request.prompt.clone(), accepted));
+        if !accepted {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         let answer = if request.prompt.is_reduction() {
@@ -1579,10 +1592,6 @@ async fn review_with_render(
         } else {
             discovery.to_string()
         };
-        recorded
-            .lock()
-            .expect("prompts")
-            .push(request.prompt.clone());
         Ok(accounted(
             &request,
             OneShotSubmission {
@@ -1719,7 +1728,7 @@ async fn split_discovery_sends_no_changed_files_to_its_parts_cross_file_or_reduc
 
     // Act
     // The whole diff is rejected with or without the changed files.
-    let (text, prompts, _) = review_with_render(
+    let (text, submissions, _) = review_with_render(
         &diff,
         DISCOVERY_REVIEW,
         CROSS_FILE_REVIEW,
@@ -1729,11 +1738,25 @@ async fn split_discovery_sends_no_changed_files_to_its_parts_cross_file_or_reduc
     .await;
 
     // Assert
-    assert!(prompts.iter().any(|prompt| prompt.is_cross_file()));
-    assert!(prompts.iter().any(|prompt| prompt.is_reduction()));
+    // Only the first whole-diff discovery offers the files; the retry
+    // without them is rejected too, so the fragment splits.
+    let carrying = submissions
+        .iter()
+        .filter(|(prompt, _)| prompt.contains(CARRIED_FILES))
+        .collect::<Vec<_>>();
+    assert_eq!(carrying, [&submissions[0]], "{submissions:#?}");
+    assert!(!submissions[0].1);
+    assert!(!submissions[1].1);
+    assert!(holds_whole_diff(&submissions[1].0));
     assert!(
-        prompts.iter().all(|prompt| !prompt.contains(CARRIED_FILES)),
-        "{prompts:#?}"
+        submissions
+            .iter()
+            .any(|(prompt, accepted)| *accepted && prompt.is_cross_file())
+    );
+    assert!(
+        submissions
+            .iter()
+            .any(|(prompt, accepted)| *accepted && prompt.is_reduction())
     );
     assert!(text.contains(REDUCED_IMPACT));
 }
@@ -1747,7 +1770,7 @@ async fn size_rejection_drops_the_changed_files_before_splitting_or_summarizing(
 
     // Act
     // Only prompts carrying the changed files are too large.
-    let (text, prompts, _) = review_with_render(
+    let (text, submissions, _) = review_with_render(
         diff,
         discovery,
         CROSS_FILE_REVIEW,
@@ -1757,10 +1780,103 @@ async fn size_rejection_drops_the_changed_files_before_splitting_or_summarizing(
     .await;
 
     // Assert
-    assert_eq!(prompts.len(), 2, "{prompts:#?}");
-    assert!(prompts[0].is_single_batch_discovery());
-    assert!(prompts[0].contains("+new"));
-    assert_eq!(super::reduction_candidate_count(&prompts[1]), Some(1));
+    // Discovery retries once without the files, and reduction, knowing
+    // they were rejected, never offers them.
+    let accepted = submissions
+        .iter()
+        .map(|(_, accepted)| *accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(accepted, [false, true, true], "{submissions:#?}");
+    let (rejected, discovered, reduced) = (&submissions[0].0, &submissions[1].0, &submissions[2].0);
+    assert!(rejected.is_single_batch_discovery());
+    assert_eq!(
+        rejected.strip_prefix(CARRIED_FILES),
+        Some(discovered.as_str())
+    );
+    assert!(discovered.contains("+new"));
+    assert_eq!(super::reduction_candidate_count(reduced), Some(1));
+    assert!(!reduced.contains(CARRIED_FILES));
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+#[tokio::test]
+async fn reduce_rejection_drops_the_changed_files_discovery_carried() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let discovery =
+        r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"Cross-file risk."}]}"#;
+
+    // Act
+    // Only a reduce prompt carrying the changed files is too large.
+    let (text, submissions, _) = review_with_render(
+        diff,
+        discovery,
+        CROSS_FILE_REVIEW,
+        |prompt| prompt.is_reduction() && prompt.contains(CARRIED_FILES),
+        render_carrying_files,
+    )
+    .await;
+
+    // Assert
+    let accepted = submissions
+        .iter()
+        .map(|(_, accepted)| *accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(accepted, [true, false, true], "{submissions:#?}");
+    let (discovered, rejected, reduced) = (&submissions[0].0, &submissions[1].0, &submissions[2].0);
+    assert!(discovered.starts_with(CARRIED_FILES));
+    assert!(rejected.is_reduction());
+    assert_eq!(rejected.strip_prefix(CARRIED_FILES), Some(reduced.as_str()));
+    assert!(text.contains(REDUCED_IMPACT));
+}
+
+/// A reduce prompt whose large candidates already left the changed files
+/// out is not resent unchanged after a size rejection.
+#[tokio::test]
+async fn reduce_rejection_without_carried_files_splits_instead_of_resending() {
+    // Arrange
+    let diff = "diff --git a/x.rs b/x.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let discovery = r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"First risk."},{"severity":"medium","details":"Second risk."}]}"#;
+    let both = |prompt: &str| prompt.contains("First risk.") && prompt.contains("Second risk.");
+
+    // Act
+    // Content holding both candidates is too large to carry the files, and
+    // a reduce request for both is too large for the provider.
+    let (text, submissions, _) = review_with_render(
+        diff,
+        discovery,
+        CROSS_FILE_REVIEW,
+        |prompt| {
+            prompt.is_reduction()
+                && prompt.contains("First risk.")
+                && prompt.contains("Second risk.")
+        },
+        |content, history, carry_files| {
+            let both = content.contains("First risk.") && content.contains("Second risk.");
+            render_carrying_files(content, history, carry_files && !both)
+        },
+    )
+    .await;
+
+    // Assert
+    let rejected = submissions
+        .iter()
+        .filter(|(_, accepted)| !accepted)
+        .collect::<Vec<_>>();
+    assert_eq!(rejected.len(), 1, "{submissions:#?}");
+    assert!(both(&rejected[0].0));
+    assert!(!rejected[0].0.contains(CARRIED_FILES));
+    let groups = submissions
+        .iter()
+        .filter(|(prompt, accepted)| *accepted && prompt.is_reduction())
+        .filter(|(prompt, _)| super::reduction_candidate_count(prompt) == Some(1))
+        .collect::<Vec<_>>();
+    assert_eq!(groups.len(), 2, "{submissions:#?}");
+    assert!(
+        groups
+            .iter()
+            .all(|(prompt, _)| prompt.contains(CARRIED_FILES))
+    );
     assert!(text.contains(REDUCED_IMPACT));
 }
 

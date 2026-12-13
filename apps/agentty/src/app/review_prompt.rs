@@ -70,6 +70,8 @@ pub(super) type Fragment = (Vec<usize>, String);
 /// One original fragment's result and any provider-required history reduction.
 struct FragmentReview {
     context: String,
+    /// A size rejection made this fragment drop the changed files' text.
+    files_rejected: bool,
     fragment: String,
     position: Vec<usize>,
     result: Result<FocusedReview, OneShotError>,
@@ -89,6 +91,9 @@ pub(super) struct ReviewedBatches {
 pub(super) struct BatchOutcome {
     pub(super) completed: BTreeMap<Vec<usize>, FocusedReview>,
     pub(super) failure: Option<OneShotError>,
+    /// A size rejection made some fragment drop the changed files' text, so
+    /// later passes of this review should not offer it again.
+    pub(super) files_rejected: bool,
     pub(super) pending: VecDeque<Fragment>,
 }
 
@@ -355,6 +360,7 @@ pub(super) async fn review_batches(
     progress: &(impl Fn(BatchProgress) + Sync + ?Sized),
 ) -> BatchOutcome {
     let mut completed = BTreeMap::new();
+    let mut files_rejected = false;
     while !pending.is_empty() {
         let results = review_batch(
             client,
@@ -372,11 +378,13 @@ pub(super) async fn review_batches(
         let mut failure = None;
         for FragmentReview {
             context: fragment_context,
+            files_rejected: fragment_files_rejected,
             fragment,
             position,
             result,
         } in results.into_iter().flatten()
         {
+            files_rejected |= fragment_files_rejected;
             // Reuse the smallest accepted history for later batches and the
             // cross-file pass without sharing mutable context across requests.
             if fragment_context.len() < context.len() {
@@ -407,6 +415,7 @@ pub(super) async fn review_batches(
             return BatchOutcome {
                 completed,
                 failure,
+                files_rejected,
                 pending,
             };
         }
@@ -415,6 +424,7 @@ pub(super) async fn review_batches(
     BatchOutcome {
         completed,
         failure: None,
+        files_rejected,
         pending,
     }
 }
@@ -450,14 +460,24 @@ async fn review_batch(
     let [first, second, third] = fragments.map(|fragment| async move {
         let (position, fragment) = fragment?;
         let mut context = context.to_string();
-        let result =
-            review_fragment(client, request, &fragment, &mut context, render, budget).await;
+        let mut files_rejected = false;
+        let result = review_fragment(
+            client,
+            request,
+            &fragment,
+            &mut context,
+            &mut files_rejected,
+            render,
+            budget,
+        )
+        .await;
         if result.is_ok() {
             completed();
         }
 
         Some(FragmentReview {
             context,
+            files_rejected,
             fragment,
             position,
             result,
@@ -485,27 +505,30 @@ fn split_fragment(fragment: &str, position: &[usize]) -> VecDeque<(Vec<usize>, S
 }
 
 /// Adapts to a provider's smaller input limit before splitting the original
-/// diff: first drops any carried changed-file text, then condenses history.
-/// Failures return to the batch loop so earlier findings survive.
+/// diff: first drops any carried changed-file text, recording that in
+/// `files_rejected`, then condenses history. Failures return to the batch
+/// loop so earlier findings survive.
 async fn review_fragment(
     client: &dyn RunClient,
     request: &OneShotRequest,
     fragment: &str,
     context: &mut String,
+    files_rejected: &mut bool,
     render: &(impl RenderReview + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
     let mut request = request.clone();
-    let mut carry_files = true;
     loop {
-        request.prompt = render(fragment, context, fragment, carry_files)?;
+        request.prompt = render(fragment, context, fragment, !*files_rejected)?;
         let result = submit_review(client, &request, budget).await;
         let rejected = result
             .as_ref()
             .is_err_and(|error| is_input_size_error(&error.to_string()));
-        if rejected && carry_files && render(fragment, context, fragment, false)? != request.prompt
+        if rejected
+            && !*files_rejected
+            && render(fragment, context, fragment, false)? != request.prompt
         {
-            carry_files = false;
+            *files_rejected = true;
         } else if rejected
             && request.prompt.len() <= PROMPT_BUDGET
             && context.len() > MIN_CHUNK_BYTES
@@ -682,8 +705,12 @@ pub(super) async fn reduce_review(
                 }
                 Err(error) if is_input_size_error(&error.to_string()) => {
                     budget.ensure_available()?;
+                    // Dropping files helps only when the rejected prompt
+                    // carried them; `render` may already have left them out.
+                    let candidates = group_content(&headers, &group);
                     if carry_files
-                        && render("", context, diff, true)? != render("", context, diff, false)?
+                        && render(&candidates, context, diff, true)?
+                            != render(&candidates, context, diff, false)?
                     {
                         carry_files = false;
                         pending.push_front(group);
@@ -754,13 +781,12 @@ async fn reduce_group(
     render: &impl Fn(&str, &str) -> Result<String, OneShotError>,
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
-    let candidates = format!("{headers}\n\n{}", serde_json::json!(review));
     let mut request = request.clone();
     // The shared review prompt comes first so that its policy and history
     // prefix match the other passes; candidates replace only the diff.
     request.prompt = format!(
         "{}\n\nReduce review: {} candidates.\n{REDUCE_INSTRUCTION}",
-        render(&candidates, context)?,
+        render(&group_content(headers, review), context)?,
         review.suggestions.len(),
     );
     let result = submit_review(client, &request, budget).await?;
@@ -769,6 +795,11 @@ async fn reduce_group(
         .map_err(OneShotError::new)?;
 
     Ok(result)
+}
+
+/// The content a reduce request renders in place of the diff.
+fn group_content(headers: &str, review: &FocusedReview) -> String {
+    format!("{headers}\n\n{}", serde_json::json!(review))
 }
 
 /// Lists complete diff headers without guessing paths from continuation text.

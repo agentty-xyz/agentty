@@ -223,12 +223,12 @@ carry that text before the diff, so a pass need not read those files before it s
 Files are read only into the room the prompt leaves: at most 16 KiB each and 24 KiB
 together; deleted, binary, non-UTF-8, symbolic-link, lock, and generated files, and
 files outside the worktree, are left out. A provider size rejection drops the files
-before history is condensed or the fragment split, and parts split off, the cross-file
-pass, and the reduction of several batches never carry them. Providers that cache the
-longest matching token prefix can then read that shared part instead of processing it
-again. Anthropic's cache matches only at marked content-block boundaries, and each
-prompt is still one block, so there the later passes still write the whole prompt to the
-cache.
+before history is condensed or the fragment split, and the reduction then leaves them
+out too. Parts split off, the cross-file pass, and the reduction of several batches
+never carry them. Providers that cache the longest matching token prefix can then read
+that shared part instead of processing it again. Anthropic's cache matches only at
+marked content-block boundaries, and each prompt is still one block, so there the later
+passes still write the whole prompt to the cache.
 
 ## Lifecycle and Explicit Recovery
 

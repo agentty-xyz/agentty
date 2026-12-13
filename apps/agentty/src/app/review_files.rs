@@ -64,6 +64,9 @@ pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str, space:
         .render()
         .map_or(usize::MAX, |frame| frame.trim_end().len() + 2);
     let mut remaining = space.saturating_sub(frame).min(MAX_TOTAL_BYTES);
+    if remaining < MIN_FILE_ROOM {
+        return String::new();
+    }
     let mut candidates = BTreeSet::new();
     let paths: Vec<String> = DiffFile::parse(diff)
         .into_iter()
@@ -71,7 +74,7 @@ pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str, space:
         .map(|file| file.new_path)
         .filter(|path| candidates.insert(path.clone()))
         .collect();
-    if paths.is_empty() || remaining < MIN_FILE_ROOM {
+    if paths.is_empty() {
         return String::new();
     }
     let Ok(root) = fs.canonicalize(folder.to_path_buf()).await else {
