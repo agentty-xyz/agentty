@@ -2406,9 +2406,9 @@ async fn test_harness_model_picker_signs_in_with_chatgpt() -> E2eResult {
                     .wait_for_text("harness/muse-spark-1.3", 5000)
                     .compose(&open_model_picker())
                     .wait_for_text("chatgpt/gpt-6.1-sol", 3000);
-                // Rows: the no-local-models hint, two Muse, two Kimi, and
+                // Rows: the no-local-models hint, two Muse, one Kimi, and
                 // four Qwen models precede `chatgpt/gpt-6.1-sol`.
-                (0..9)
+                (0..8)
                     .fold(scenario, |scenario, _| scenario.press_key("j"))
                     .press_key("Enter")
                     .wait_for_text("Sign in with ChatGPT", 3000)
