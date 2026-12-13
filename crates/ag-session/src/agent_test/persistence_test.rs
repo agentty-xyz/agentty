@@ -26,7 +26,12 @@ fn test_retired_replacement_maps_only_retired_ids() {
         ("claude-haiku-4-5-20251001", AgentModel::ClaudeHaiku55),
         ("gpt-6-sol", AgentModel::Gpt61Sol),
         ("gpt-5.6-sol", AgentModel::Gpt61Sol),
+        ("gpt-5.6-terra", AgentModel::Gpt61Sol),
         ("gpt-5.6-luna", AgentModel::Gpt6Luna),
+        ("chatgpt/gpt-5.6-sol", AgentModel::ChatGptGpt61Sol),
+        ("chatgpt/gpt-5.6-terra", AgentModel::ChatGptGpt61Terra),
+        ("chatgpt/gpt-5.6-luna", AgentModel::ChatGptGpt6Luna),
+        ("kimi-k2.6", AgentModel::KimiK3),
         ("claude-opus-4-8", AgentModel::ClaudeOpus55),
         ("claude-opus-4-6", AgentModel::ClaudeOpus55),
         ("claude-opus-4-7", AgentModel::ClaudeOpus55),
@@ -126,6 +131,49 @@ fn test_parse_persisted_session_agent_model_prefers_saved_agent() {
     // Assert
     assert_eq!(selection.kind(), AgentKind::Codex);
     assert_eq!(selection.model(), AgentKind::Codex.default_model());
+}
+
+#[test]
+/// Ensures sessions saved on retired harness and Codex models keep their
+/// provider and load on the replacement model.
+fn test_parse_persisted_session_agent_model_replaces_retired_saved_models() {
+    // Arrange
+    let saved = [
+        (
+            "harness",
+            "kimi-k2.6",
+            AgentKind::Harness,
+            AgentModel::KimiK3,
+        ),
+        (
+            "harness",
+            "chatgpt/gpt-5.6-terra",
+            AgentKind::Harness,
+            AgentModel::ChatGptGpt61Terra,
+        ),
+        (
+            "harness",
+            "gpt-5.6-terra",
+            AgentKind::Harness,
+            AgentModel::Gpt61Sol,
+        ),
+        (
+            "codex",
+            "gpt-5.6-terra",
+            AgentKind::Codex,
+            AgentModel::Gpt61Sol,
+        ),
+    ];
+
+    // Act
+    let selections =
+        saved.map(|(agent, model, _, _)| parse_persisted_session_agent_model(Some(agent), model));
+
+    // Assert
+    assert_eq!(
+        selections,
+        saved.map(|(_, _, kind, model)| AgentSelection::new(kind, model))
+    );
 }
 
 #[test]

@@ -486,11 +486,9 @@ fn environment_catalogs_configured_providers_with_default_roles() {
     assert_eq!(
         spec_ids(&catalog),
         [
-            "kimi/kimi-k2.6",
             "kimi/kimi-k3",
             "kimi/kimi-k3.1-pro",
             "openai/gpt-5.3-codex",
-            "openai/gpt-5.6-terra",
             "openai/gpt-6-astra",
             "openai/gpt-6-luna",
             "openai/gpt-6.1-sol",
@@ -512,8 +510,7 @@ fn environment_catalogs_configured_providers_with_default_roles() {
         [
             "openai/gpt-6-luna",
             "qwen/qwen3.8-flash",
-            "qwen/qwen3.7-flash",
-            "kimi/kimi-k2.6"
+            "qwen/qwen3.7-flash"
         ]
     );
     assert_eq!(
@@ -931,7 +928,7 @@ fn environment_prefers_plan_billed_chatgpt_models_when_signed_in() {
     let catalog = ModelCatalog::from_environment_with(environment).expect("valid environment");
 
     // Assert
-    assert_eq!(catalog.specs().count(), 11);
+    assert_eq!(catalog.specs().count(), 8);
     assert_eq!(
         ids(catalog.candidates(&Role::SMART)),
         ["chatgpt/gpt-6.1-sol", "muse/muse-spark-1.3"]

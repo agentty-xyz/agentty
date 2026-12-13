@@ -2382,9 +2382,6 @@ pub ag_harness::provider::ZaiConfig::model: alloc::string::String
 pub const ag_harness::provider::CHATGPT_AUTH_FILE_ENV: &str
 pub const ag_harness::provider::CHATGPT_AUTH_URL_ENV: &str
 pub const ag_harness::provider::CHATGPT_CREDENTIAL_FILE: &str
-pub const ag_harness::provider::CHATGPT_GPT_5_6_LUNA: &str
-pub const ag_harness::provider::CHATGPT_GPT_5_6_SOL: &str
-pub const ag_harness::provider::CHATGPT_GPT_5_6_TERRA: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_1_SOL: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_1_TERRA: &str
 pub const ag_harness::provider::CHATGPT_GPT_6_2_ASTRA: &str
@@ -2407,14 +2404,12 @@ pub const ag_harness::provider::GEMINI_4_NEON: &str
 pub const ag_harness::provider::GLM_5_3: &str
 pub const ag_harness::provider::GLM_5_3_FLASH: &str
 pub const ag_harness::provider::GPT_5_3_CODEX: &str
-pub const ag_harness::provider::GPT_5_6_TERRA: &str
 pub const ag_harness::provider::GPT_6_1_SOL: &str
 pub const ag_harness::provider::GPT_6_2_ASTRA: &str
 pub const ag_harness::provider::GPT_6_2_SOL: &str
 pub const ag_harness::provider::GPT_6_ASTRA: &str
 pub const ag_harness::provider::GPT_6_LUNA: &str
 pub const ag_harness::provider::HY4_FLASH: &str
-pub const ag_harness::provider::KIMI_K2_6: &str
 pub const ag_harness::provider::KIMI_K3: &str
 pub const ag_harness::provider::KIMI_K3_1_PRO: &str
 pub const ag_harness::provider::MAX_REPORTED_CONTEXT_WINDOW_TOKENS: u64

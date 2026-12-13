@@ -65,7 +65,6 @@ async fn key_app(
         HarnessModelCatalog::new(
             vec![
                 test_support::api_key_required_harness_model(AgentModel::KimiK3),
-                test_support::api_key_required_harness_model(AgentModel::KimiK26),
                 test_support::sign_in_required_harness_model(AgentModel::ChatGptGpt6Sol),
             ],
             None,
@@ -101,12 +100,15 @@ fn phase(app: &App) -> ApiKeyPhase {
     }
 }
 
-/// Reduces app events until every listed Kimi model is ready.
+/// Reduces app events until the listed Kimi model is ready.
 async fn reduce_until_kimi_ready(app: &mut App) {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while app.services.harness_model_options().iter().any(|option| {
-            matches!(option.model, AgentModel::KimiK3 | AgentModel::KimiK26) && !option.is_ready()
-        }) {
+        while app
+            .services
+            .harness_model_options()
+            .iter()
+            .any(|option| option.model == AgentModel::KimiK3 && !option.is_ready())
+        {
             let event = app.next_app_event().await.expect("app event");
             app.apply_app_events(event).await;
         }
@@ -192,7 +194,6 @@ async fn saving_stores_the_key_switches_the_model_and_marks_the_provider_ready()
         statuses,
         [
             (AgentModel::KimiK3, HarnessModelStatus::Ready),
-            (AgentModel::KimiK26, HarnessModelStatus::Ready),
             (
                 AgentModel::ChatGptGpt6Sol,
                 HarnessModelStatus::SignInRequired("ag-harness login chatgpt"),

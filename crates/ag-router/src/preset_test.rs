@@ -40,7 +40,6 @@ fn effort_name(spec: &ProviderSpec, effort: ReasoningEffort) -> Option<String> {
 #[test]
 fn selects_reasoning_and_structured_output_by_model() {
     // Arrange
-    let kimi = preset::kimi(BASE_URL, "key", "kimi-k2.6");
     let kimi_code = preset::kimi(BASE_URL, "key", "kimi-k2.7-code");
     let kimi_k3 = preset::kimi(BASE_URL, "key", "kimi-k3");
     let kimi_legacy = preset::kimi(BASE_URL, "key", "kimi-legacy");
@@ -50,15 +49,7 @@ fn selects_reasoning_and_structured_output_by_model() {
     let qwen_max = preset::qwen(BASE_URL, "key", "qwen3-max");
 
     // Act / Assert
-    assert_eq!(kimi.model(), Some("kimi-k2.6"));
-    assert_eq!(
-        kimi.reasoning,
-        ReasoningMapping::Thinking(
-            ThinkingOptions::default()
-                .with_disable_supported(true)
-                .with_preserve_reasoning(true)
-        )
-    );
+    assert_eq!(kimi_code.model(), Some("kimi-k2.7-code"));
     assert_eq!(
         kimi_code.reasoning,
         ReasoningMapping::Thinking(ThinkingOptions::default())
@@ -91,8 +82,11 @@ fn selects_reasoning_and_structured_output_by_model() {
         Some("low")
     );
     assert_eq!(muse.structured_output, StructuredOutputMode::JsonSchema);
-    assert_eq!(kimi.structured_output, StructuredOutputMode::JsonObject);
-    assert!(kimi.replay.reasoning_text && kimi.replay.tool_result_name);
+    assert_eq!(
+        kimi_code.structured_output,
+        StructuredOutputMode::JsonObject
+    );
+    assert!(kimi_code.replay.reasoning_text && kimi_code.replay.tool_result_name);
     assert_eq!(
         qwen_plus.structured_output,
         StructuredOutputMode::JsonObject
@@ -105,7 +99,7 @@ fn selects_reasoning_and_structured_output_by_model() {
         muse.max_tokens_field,
         Some(MaxTokensField::MaxCompletionTokens)
     );
-    assert!(kimi.prompt_cache_key && muse.prompt_cache_key && !qwen_plus.prompt_cache_key);
+    assert!(kimi_code.prompt_cache_key && muse.prompt_cache_key && !qwen_plus.prompt_cache_key);
 }
 
 #[test]
@@ -444,7 +438,6 @@ fn openai_maps_max_effort_by_model_family() {
         "gpt-6.1-sol",
         "gpt-6-astra",
         "gpt-6-luna",
-        "gpt-5.6-terra",
     ];
     let earlier = ["gpt-5.3-codex", "gpt-5.5"];
 
@@ -508,7 +501,7 @@ fn chatgpt_names_the_plan_and_rejects_an_output_bound() {
 fn qualifies_image_input_by_model_name() {
     // Arrange
     let cases = [
-        (preset::kimi(BASE_URL, "key", "kimi-k2.6"), true),
+        (preset::kimi(BASE_URL, "key", "kimi-k2.7-code"), true),
         (preset::kimi(BASE_URL, "key", "kimi-legacy"), false),
         (
             preset::muse(BASE_URL, "key", "muse-spark-1.3-contributor"),

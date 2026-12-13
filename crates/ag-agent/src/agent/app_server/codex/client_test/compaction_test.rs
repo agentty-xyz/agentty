@@ -73,7 +73,6 @@ fn auto_compact_input_token_threshold_uses_1050k_limit_for_codex_models() {
         AgentModel::Gpt6Astra,
         AgentModel::Gpt61Sol,
         AgentModel::Gpt6Luna,
-        AgentModel::Gpt56Terra,
     ];
     let spark_model = AgentModel::Gpt53CodexSpark.as_str();
 
@@ -83,7 +82,7 @@ fn auto_compact_input_token_threshold_uses_1050k_limit_for_codex_models() {
     let spark_threshold = policy::auto_compact_input_token_threshold(spark_model);
 
     // Assert
-    assert_eq!(large_context_thresholds, [922_000; 6]);
+    assert_eq!(large_context_thresholds, [922_000; 5]);
     assert_eq!(spark_threshold, 120_000);
 }
 

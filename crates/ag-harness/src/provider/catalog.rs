@@ -159,12 +159,9 @@ impl ModelProvider {
                 chatgpt::CHATGPT_GPT_6_ASTRA,
                 chatgpt::CHATGPT_GPT_6_SOL,
                 chatgpt::CHATGPT_GPT_6_LUNA,
-                chatgpt::CHATGPT_GPT_5_6_SOL,
-                chatgpt::CHATGPT_GPT_5_6_TERRA,
-                chatgpt::CHATGPT_GPT_5_6_LUNA,
             ],
             Self::DeepSeek => &[deepseek::DEEPSEEK_V4_PRO, deepseek::DEEPSEEK_FLASH],
-            Self::Kimi => &[kimi::KIMI_K3_1_PRO, kimi::KIMI_K3, kimi::KIMI_K2_6],
+            Self::Kimi => &[kimi::KIMI_K3_1_PRO, kimi::KIMI_K3],
             Self::MiniMax => &[minimax::MINIMAX_M3_1_FLASH],
             Self::Muse => &[muse::MUSE_SPARK_1_3, muse::MUSE_SPARK_1_3_CONTRIBUTOR],
             Self::OpenAi => &[
@@ -173,7 +170,6 @@ impl ModelProvider {
                 openai::GPT_6_1_SOL,
                 openai::GPT_6_ASTRA,
                 openai::GPT_6_LUNA,
-                openai::GPT_5_6_TERRA,
                 openai::GPT_5_3_CODEX,
             ],
             Self::OpenAiCompatible => &[],
@@ -1076,10 +1072,10 @@ const MULTIMODAL_REASONING: Capabilities = Capabilities::NONE
 ///
 /// Cached input bills at each provider's published cache-hit price.
 /// Claude models carry Anthropic's 5-minute cache-write price, the
-/// breakpoints the Messages requests mark, and `OpenAI` models from GPT-5.6
-/// on their default 30-minute cache-write price; both providers report the
-/// tokens they write. The other models bill cache writes at the input
-/// price: Muse, `DeepSeek`, Kimi K2.6, Qwen's implicit cache, Z.ai, whose
+/// breakpoints the Messages requests mark, and the GPT-6 family `OpenAI`
+/// models their default 30-minute cache-write price; both providers report
+/// the tokens they write. The other models bill cache writes at the input
+/// price: Muse, `DeepSeek`, Qwen's implicit cache, Z.ai, whose
 /// cache storage is free for a limited time, `MiniMax`'s automatic cache,
 /// Tencent Hy4 flash, whose cache write `TokenHub` lists no price for, and,
 /// until 2027-01-12, Gemini 4's implicit cache, the only one it offers,
@@ -1127,13 +1123,6 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         pricing: Some(Pricing::built_in_cached(
             3_000_000, 15_000_000, 300_000, None,
         )),
-        provider: ModelProvider::Kimi,
-        supports: MULTIMODAL_REASONING,
-    },
-    // Moonshot AI retires the K2 models by the end of 2026.
-    CatalogedModel {
-        model: kimi::KIMI_K2_6,
-        pricing: Some(Pricing::built_in_cached(950_000, 4_000_000, 160_000, None)),
         provider: ModelProvider::Kimi,
         supports: MULTIMODAL_REASONING,
     },
@@ -1279,17 +1268,6 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
         supports: MULTIMODAL_REASONING,
     },
     CatalogedModel {
-        model: openai::GPT_5_6_TERRA,
-        pricing: Some(Pricing::built_in_cached(
-            2_000_000,
-            12_000_000,
-            200_000,
-            Some(2_500_000),
-        )),
-        provider: ModelProvider::OpenAi,
-        supports: MULTIMODAL_REASONING,
-    },
-    CatalogedModel {
         model: openai::GPT_5_3_CODEX,
         pricing: Some(Pricing::built_in_cached(
             1_750_000, 14_000_000, 175_000, None,
@@ -1335,24 +1313,6 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
     },
     CatalogedModel {
         model: chatgpt::CHATGPT_GPT_6_LUNA,
-        pricing: None,
-        provider: ModelProvider::ChatGpt,
-        supports: MULTIMODAL_REASONING,
-    },
-    CatalogedModel {
-        model: chatgpt::CHATGPT_GPT_5_6_SOL,
-        pricing: None,
-        provider: ModelProvider::ChatGpt,
-        supports: MULTIMODAL_REASONING,
-    },
-    CatalogedModel {
-        model: chatgpt::CHATGPT_GPT_5_6_TERRA,
-        pricing: None,
-        provider: ModelProvider::ChatGpt,
-        supports: MULTIMODAL_REASONING,
-    },
-    CatalogedModel {
-        model: chatgpt::CHATGPT_GPT_5_6_LUNA,
         pricing: None,
         provider: ModelProvider::ChatGpt,
         supports: MULTIMODAL_REASONING,

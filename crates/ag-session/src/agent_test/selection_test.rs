@@ -105,12 +105,6 @@ fn test_agent_selection_speed_compatibility() {
             true,
         ),
         (
-            AgentSelection::new(AgentKind::Codex, AgentModel::Gpt56Terra),
-            SpeedMode::Fast,
-            AgentSelection::new(AgentKind::Codex, AgentModel::Gpt56Terra),
-            true,
-        ),
-        (
             AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini4Argon),
             SpeedMode::Fast,
             AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini4Argon),
@@ -141,7 +135,7 @@ fn test_resolve_model_for_available_agent_kinds_prefers_available_fallback() {
     // Arrange
     let unavailable_model = AgentModel::ClaudeFable52;
     let available_agent_kinds = [AgentKind::Codex, AgentKind::Antigravity];
-    let fallback_model = AgentModel::Gpt56Terra;
+    let fallback_model = AgentModel::Gpt62Sol;
 
     // Act
     let resolved_model = resolve_model_for_available_agent_kinds(
@@ -151,7 +145,7 @@ fn test_resolve_model_for_available_agent_kinds_prefers_available_fallback() {
     );
 
     // Assert
-    assert_eq!(resolved_model, AgentModel::Gpt56Terra);
+    assert_eq!(resolved_model, AgentModel::Gpt62Sol);
 }
 
 #[test]

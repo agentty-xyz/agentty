@@ -125,7 +125,7 @@ async fn seed_fork_snapshot_source(
         .sessions()
         .insert_draft_session(
             "source-session",
-            "gpt-5.6-sol",
+            "gpt-6.1-sol",
             "main",
             "Review",
             project_id,
@@ -156,7 +156,7 @@ async fn seed_fork_snapshot_source_linkage(database: &AppRepositories) {
                 orchestrator: None,
                 harness_turn_report: None,
                 instruction_conversation_id: None,
-                model: "gpt-5.6-sol".to_string(),
+                model: "gpt-6.1-sol".to_string(),
                 provider_conversation_id: None,
                 questions_json: "[]".to_string(),
                 review_comment_resolutions: Vec::new(),
@@ -218,7 +218,7 @@ async fn seed_fork_snapshot_source_linkage(database: &AppRepositories) {
         .upsert_session_usage(
             "source-session",
             UsagePurpose::Turn,
-            &token_usage("gpt-5.6-sol", 11, 29),
+            &token_usage("gpt-6.1-sol", 11, 29),
         )
         .await
         .expect("failed to update token stats");

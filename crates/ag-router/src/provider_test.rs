@@ -73,7 +73,7 @@ fn a_router_whose_http_client_cannot_be_built_fails_construction_with_an_error()
 fn routes_each_model_to_its_own_preset_and_rejects_an_unconfigured_one() {
     // Arrange
     let router = Router::new([
-        preset::kimi(BASE_URL, "key", "kimi-k2.6"),
+        preset::kimi(BASE_URL, "key", "kimi-k2.7-code"),
         preset::kimi(BASE_URL, "key", "kimi-legacy"),
     ])
     .expect("router builds");
@@ -81,7 +81,7 @@ fn routes_each_model_to_its_own_preset_and_rejects_an_unconfigured_one() {
     // Act / Assert
     assert!(
         router
-            .validate_input("kimi/kimi-k2.6", &image_input())
+            .validate_input("kimi/kimi-k2.7-code", &image_input())
             .is_ok()
     );
     assert!(matches!(
@@ -152,7 +152,7 @@ fn an_override_replaces_the_specification_with_the_same_id_and_model() {
 fn reports_which_models_replay_plain_text_reasoning() {
     // Arrange
     let router = Router::new([
-        preset::kimi(BASE_URL, "key", "kimi-k2.6"),
+        preset::kimi(BASE_URL, "key", "kimi-k2.7-code"),
         preset::kimi(BASE_URL, "key", "kimi-k3"),
         preset::kimi(BASE_URL, "key", "kimi-legacy"),
         preset::qwen(BASE_URL, "key", "qwen3.8-max"),
@@ -165,7 +165,7 @@ fn reports_which_models_replay_plain_text_reasoning() {
     ])
     .expect("router builds");
     let cases = [
-        ("kimi/kimi-k2.6", true),
+        ("kimi/kimi-k2.7-code", true),
         ("kimi/kimi-k3", true),
         ("kimi/kimi-legacy", false),
         ("qwen/qwen3.8-max", true),

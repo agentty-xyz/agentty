@@ -20,7 +20,7 @@ async fn database_with_sessions(sessions: &[(&str, &str)]) -> (AppRepositories, 
     for (session_id, status) in sessions {
         database
             .sessions()
-            .insert_session(session_id, "gpt-5.6-sol", "main", status, project_id)
+            .insert_session(session_id, "gpt-6.1-sol", "main", status, project_id)
             .await
             .expect("failed to insert session");
     }

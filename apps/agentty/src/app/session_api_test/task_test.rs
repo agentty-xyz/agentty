@@ -23,7 +23,7 @@ async fn task_planning_uses_persisted_sessions_without_starting_work() {
         app.services
             .db()
             .sessions()
-            .insert_session(&session_id, "gpt-5.6-sol", "main", status, project_id)
+            .insert_session(&session_id, "gpt-6.1-sol", "main", status, project_id)
             .await
             .expect("persist session without loading a worker");
         let request = CreateTaskRequest {

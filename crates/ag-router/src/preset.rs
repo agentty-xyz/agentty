@@ -131,7 +131,7 @@ const ZAI_MODELS: [&str; 2] = ["glm-5.3", "glm-5.3-flash"];
 
 /// Prefixes of the `OpenAI` model families that accept the `max` reasoning
 /// effort; earlier models, such as `gpt-5.3-codex`, top out at `xhigh`.
-const OPENAI_MAX_EFFORT_PREFIXES: [&str; 2] = ["gpt-5.6-", "gpt-6"];
+const OPENAI_MAX_EFFORT_PREFIXES: [&str; 1] = ["gpt-6"];
 
 /// Claude models through the Anthropic Messages API, authenticated by an
 /// `x-api-key` header beside the protocol's `anthropic-version`: native
@@ -287,11 +287,6 @@ pub fn gemini(
 /// deprecated `max_tokens`.
 pub fn kimi(base_url: impl Into<String>, api_key: impl Into<String>, model: &str) -> ProviderSpec {
     let reasoning = match model {
-        "kimi-k2.6" => ReasoningMapping::Thinking(
-            ThinkingOptions::default()
-                .with_disable_supported(true)
-                .with_preserve_reasoning(true),
-        ),
         "kimi-k2.7-code" => ReasoningMapping::Thinking(ThinkingOptions::default()),
         "kimi-k3" | "kimi-k3.1-pro" => ReasoningMapping::Effort(
             EffortNames::default()
@@ -313,17 +308,13 @@ pub fn kimi(base_url: impl Into<String>, api_key: impl Into<String>, model: &str
         .for_model(model)
         .with_reasoning_text_replay(matches!(
             model,
-            "kimi-k2.6" | "kimi-k2.7-code" | "kimi-k3" | "kimi-k3.1-pro"
+            "kimi-k2.7-code" | "kimi-k3" | "kimi-k3.1-pro"
         ))
         .with_auth(Auth::Bearer(api_key.into()))
         .with_display_name("Kimi")
         .with_image_input(matches!(
             model,
-            "kimi-k2.6"
-                | "kimi-k2.7-code"
-                | "kimi-k2.7-code-highspeed"
-                | "kimi-k3"
-                | "kimi-k3.1-pro"
+            "kimi-k2.7-code" | "kimi-k2.7-code-highspeed" | "kimi-k3" | "kimi-k3.1-pro"
         ))
         .with_instruction_placement(InstructionPlacement::JoinPreviousUser)
         .with_max_tokens_field(Some(max_tokens_field))
@@ -560,7 +551,7 @@ pub fn zai(base_url: impl Into<String>, api_key: impl Into<String>, model: &str)
 }
 
 /// Responses API policy shared by the `OpenAI` models, reached with an API
-/// key or billed to a `ChatGPT` plan: `max` maps to `xhigh` before GPT-5.6.
+/// key or billed to a `ChatGPT` plan: `max` maps to `xhigh` before GPT-6.
 fn openai_responses(
     id: &str,
     display_name: &str,

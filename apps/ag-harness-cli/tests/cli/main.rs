@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use std::{fs, io};
 
-use ag_harness::provider::{KIMI_K2_6, ModelProvider, QWEN_PLUS};
+use ag_harness::provider::{KIMI_K3, ModelProvider, QWEN_PLUS};
 use ag_harness::tool::ToolDefinition;
 use assert_cmd::cargo::cargo_bin;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
@@ -520,7 +520,7 @@ async fn kimi_custom_models_use_supported_reasoning_formats() {
 async fn provider_flags_select_alternate_wire_formats() {
     // Arrange and Act
     for (provider, model) in [
-        (ModelProvider::Kimi, KIMI_K2_6),
+        (ModelProvider::Kimi, KIMI_K3),
         (ModelProvider::Qwen, QWEN_PLUS),
         (ModelProvider::OpenAiCompatible, "qwen3:latest"),
     ] {
@@ -538,7 +538,7 @@ async fn provider_flags_select_alternate_wire_formats() {
         });
         match provider {
             ModelProvider::Kimi => {
-                expected_request["thinking"] = json!({"type": "disabled"});
+                expected_request["reasoning_effort"] = json!("low");
             }
             ModelProvider::Qwen => {
                 expected_request["enable_thinking"] = json!(false);
@@ -1078,8 +1078,8 @@ async fn model_command_switches_providers_and_resume_keeps_the_switch() {
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .and(bearer_token("kimi-key"))
-        .and(body_string_contains(format!(r#""model":"{KIMI_K2_6}""#)))
-        // Kimi K2.6 replays reasoning, so Muse's answer carries a placeholder.
+        .and(body_string_contains(format!(r#""model":"{KIMI_K3}""#)))
+        // Kimi K3 replays reasoning, so Muse's answer carries a placeholder.
         .and(body_string_contains(
             r#""content":"{\"message\":\"muse answer\"}","reasoning_content":"No reasoning was recorded for this message.","role":"assistant""#,
         ))
@@ -1115,7 +1115,7 @@ async fn model_command_switches_providers_and_resume_keeps_the_switch() {
         .stdin
         .take()
         .expect("stdin should be piped")
-        .write_all(format!("/model kimi/{KIMI_K2_6}\nsecond question\n").as_bytes())
+        .write_all(format!("/model kimi/{KIMI_K3}\nsecond question\n").as_bytes())
         .await
         .expect("switch and prompt should be written");
     let output = child
@@ -1142,7 +1142,7 @@ async fn model_command_switches_providers_and_resume_keeps_the_switch() {
     let stdout = String::from_utf8(output.stdout).expect("output should be UTF-8");
     assert!(stdout.contains("assistant> muse answer\n---\n"));
     assert!(stdout.contains(&format!(
-        "model: kimi/{KIMI_K2_6}\nassistant> kimi answer\n---\n"
+        "model: kimi/{KIMI_K3}\nassistant> kimi answer\n---\n"
     )));
     assert!(
         resumed.status.success(),

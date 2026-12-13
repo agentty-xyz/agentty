@@ -74,7 +74,7 @@ async fn worker_settlement_preserves_in_flight_cancellation_for_workflow_command
         .expect("project");
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
 
@@ -166,7 +166,7 @@ async fn only_a_running_operation_that_stopped_reporting_is_stalled_by_the_store
     for session in ["session", "other"] {
         database
             .sessions()
-            .insert_session(session, "gpt-5.6-sol", "main", "Review", project)
+            .insert_session(session, "gpt-6.1-sol", "main", "Review", project)
             .await
             .expect("session");
     }
@@ -267,7 +267,7 @@ async fn maintenance_operations_use_the_same_public_repository_contract() {
         .expect("project should persist");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("session should persist");
 
@@ -1242,7 +1242,7 @@ async fn model_switch_database() -> Result<(Database, i64), ag_store::DbError> {
         .await?;
     database
         .sessions()
-        .insert_session("switch", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("switch", "gpt-6.1-sol", "main", "Review", project)
         .await?;
     database
         .sessions()
@@ -1319,7 +1319,7 @@ async fn session_archive_continuation_counts_only_omitted_rows() {
                 let id = format!("archive-{index:02}");
                 database
                     .sessions()
-                    .insert_session(&id, "gpt-5.6-sol", "main", "Done", project)
+                    .insert_session(&id, "gpt-6.1-sol", "main", "Done", project)
                     .await
                     .expect("archive");
                 database
@@ -1367,7 +1367,7 @@ async fn session_archive_pages_bound_rows_and_preserve_project_and_detail_scope(
             .sessions()
             .insert_session(
                 &id,
-                "gpt-5.6-sol",
+                "gpt-6.1-sol",
                 "main",
                 if index % 2 == 0 { "Done" } else { "Canceled" },
                 project,
@@ -1387,13 +1387,13 @@ async fn session_archive_pages_bound_rows_and_preserve_project_and_detail_scope(
     ] {
         database
             .sessions()
-            .insert_session(id, "gpt-5.6-sol", "main", status, project)
+            .insert_session(id, "gpt-6.1-sol", "main", status, project)
             .await
             .expect("active row");
     }
     database
         .sessions()
-        .insert_session("other", "gpt-5.6-sol", "main", "Done", other_project)
+        .insert_session("other", "gpt-6.1-sol", "main", "Done", other_project)
         .await
         .expect("other row");
 
@@ -1476,13 +1476,13 @@ async fn archived_session_count_includes_all_pages_and_tracks_project_status_cha
     ] {
         database
             .sessions()
-            .insert_session(status, "gpt-5.6-sol", "main", status, project)
+            .insert_session(status, "gpt-6.1-sol", "main", status, project)
             .await
             .expect("row");
     }
     database
         .sessions()
-        .insert_session("other", "gpt-5.6-sol", "main", "Done", other_project)
+        .insert_session("other", "gpt-6.1-sol", "main", "Done", other_project)
         .await
         .expect("other archive");
 

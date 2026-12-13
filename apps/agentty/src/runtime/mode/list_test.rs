@@ -1837,7 +1837,7 @@ async fn archive_load_more_enter_survives_programmatic_creation() {
             app.services
                 .db()
                 .sessions()
-                .insert_session(&id, "gpt-5.6-sol", "main", "Done", project)
+                .insert_session(&id, "gpt-6.1-sol", "main", "Done", project)
                 .await
                 .expect("archive");
             app.services
@@ -1856,7 +1856,7 @@ async fn archive_load_more_enter_survives_programmatic_creation() {
             .sessions()
             .insert_draft_session(
                 "background-created",
-                "gpt-5.6-sol",
+                "gpt-6.1-sol",
                 "main",
                 "Draft",
                 project,
@@ -1909,7 +1909,7 @@ async fn archive_load_more_enter_and_project_switch_reset_the_window() {
         app.services
             .db()
             .sessions()
-            .insert_session(&id, "gpt-5.6-sol", "main", "Done", project)
+            .insert_session(&id, "gpt-6.1-sol", "main", "Done", project)
             .await
             .expect("row");
         app.services
@@ -2010,7 +2010,7 @@ async fn archive_show_less_enter_collapses_to_first_page() {
         app.services
             .db()
             .sessions()
-            .insert_session(&id, "gpt-5.6-sol", "main", "Done", project)
+            .insert_session(&id, "gpt-6.1-sol", "main", "Done", project)
             .await
             .expect("row");
         app.services

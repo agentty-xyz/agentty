@@ -116,7 +116,7 @@ async fn session_archive_load_more_and_show_less_pages() -> E2eResult {
                 common::seed_active_project_setting(env).await?;
                 common::seed_session(
                     env,
-                    SessionSeed::draft("active", "gpt-5.6-sol", "main", "Draft")
+                    SessionSeed::draft("active", "gpt-6.1-sol", "main", "Draft")
                         .with_title("active-visible"),
                 )
                 .await?;
@@ -127,7 +127,7 @@ async fn session_archive_load_more_and_show_less_pages() -> E2eResult {
                         env,
                         SessionSeed::regular(
                             &id,
-                            "gpt-5.6-sol",
+                            "gpt-6.1-sol",
                             "main",
                             if index % 2 == 0 { "Done" } else { "Canceled" },
                         )

@@ -1014,8 +1014,8 @@ impl From<&ResponsesUsage> for model::CompletionUsage {
 
 #[derive(Clone, Deserialize)]
 struct InputTokenDetails {
-    /// Input tokens written to the prompt cache, which models from GPT-5.6
-    /// on report and bill separately; part of `input_tokens`, apart from
+    /// Input tokens written to the prompt cache, which the GPT-6 models
+    /// report and bill separately; part of `input_tokens`, apart from
     /// `cached_tokens`.
     #[serde(default, deserialize_with = "deserialize_optional")]
     cache_write_tokens: Option<u64>,

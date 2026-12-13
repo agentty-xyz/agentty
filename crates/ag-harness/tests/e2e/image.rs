@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use ag_harness::model::{ModelCapabilities, ModelClient, ModelRegistry};
 use ag_harness::provider::{
-    KIMI_K2_6, KIMI_K3, KIMI_K3_1_PRO, KimiConfig, MUSE_SPARK_1_3, MUSE_SPARK_1_3_CONTRIBUTOR,
-    MuseConfig, QWEN_PLUS, QWEN3_8_MAX, QwenConfig,
+    KIMI_K3, KIMI_K3_1_PRO, KimiConfig, MUSE_SPARK_1_3, MUSE_SPARK_1_3_CONTRIBUTOR, MuseConfig,
+    QWEN_PLUS, QWEN3_8_MAX, QwenConfig,
 };
 use ag_harness::recovery::ExecutionIdentity;
 use ag_harness::store::MemoryStore;
@@ -48,13 +48,6 @@ fn qwen(model: &str) -> Result<ModelClient, DynError> {
     })?;
 
     Ok(client)
-}
-
-#[tokio::test]
-#[ignore = "requires live Kimi credentials"]
-async fn test_kimi_k2_6_images() -> Result<(), DynError> {
-    // Act & Assert
-    vision::describes_images(kimi(KIMI_K2_6)?, KIMI_K2_6).await
 }
 
 #[tokio::test]

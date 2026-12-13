@@ -214,7 +214,7 @@ async fn test_load_session_project_id_returns_associated_project() {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 

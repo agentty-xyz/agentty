@@ -44,7 +44,7 @@ const SERVICE: Service = Service {
 /// `crates/ag-agent/src/agent/model_profile.rs` declares them: the model,
 /// its window, maximum output, and estimate margin's under-count percent,
 /// and its fitted estimator as an `AG_HARNESS_CONTEXT_ESTIMATE` value.
-const DECLARED_PROFILES: [(&str, u64, u64, u64, &str); 5] = [
+const DECLARED_PROFILES: [(&str, u64, u64, u64, &str); 4] = [
     (
         "muse-spark-1.3",
         1_048_576,
@@ -55,7 +55,6 @@ const DECLARED_PROFILES: [(&str, u64, u64, u64, &str); 5] = [
     ("qwen3.8-max", 1_000_000, 131_072, 15, "239,33,373,0,250,1"),
     ("qwen-plus", 1_000_000, 32_768, 16, "236,24,372,0,70,1"),
     ("kimi-k3", 1_048_576, 131_072, 17, "223,54,307,0,55,1"),
-    ("kimi-k2.6", 262_144, 32_768, 17, "224,25,312,0,0,1"),
 ];
 
 type ScenarioFuture = std::pin::Pin<Box<dyn Future<Output = Result<Measured, DynError>>>>;

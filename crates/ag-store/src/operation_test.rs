@@ -16,7 +16,7 @@ async fn terminal_updates_atomically_honor_prior_cancellation_requests() {
         .expect("project");
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
 
@@ -115,7 +115,7 @@ async fn test_claim_session_operation_recovers_only_terminal_failures() {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
 
@@ -199,7 +199,7 @@ async fn heartbeat_updates_running_operations_without_reviving_terminal_rows() {
         .expect("project");
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
     database
@@ -275,7 +275,7 @@ async fn an_unfinished_operation_takes_the_kind_its_worker_runs_it_as() {
         .expect("project");
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
     let operations = database.operations();

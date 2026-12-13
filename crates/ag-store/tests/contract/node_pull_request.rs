@@ -69,7 +69,7 @@ async fn seed(database: &Database) -> Result<(), DbError> {
     let project = database.projects().upsert_project("project", None).await?;
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await?;
 
     Ok(())

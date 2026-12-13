@@ -121,7 +121,7 @@ fn golden_cases() -> Vec<GoldenCase> {
 }
 
 /// Returns the golden cases of the `DeepSeek` through Muse presets.
-fn golden_cases_deepseek_to_muse() -> [GoldenCase; 10] {
+fn golden_cases_deepseek_to_muse() -> [GoldenCase; 9] {
     [
         (
             "deepseek/deepseek-flash",
@@ -146,12 +146,6 @@ fn golden_cases_deepseek_to_muse() -> [GoldenCase; 10] {
             false,
             conformance::options(Some(Max), true, None),
             "gemini-4-carbon",
-        ),
-        (
-            "kimi/kimi-k2.6",
-            true,
-            conformance::options(Some(High), true, Some(512)),
-            "kimi-k2.6",
         ),
         (
             "kimi/kimi-k2.7-code",

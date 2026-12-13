@@ -55,7 +55,7 @@ async fn injected_clock_drives_all_repository_timestamps() {
         .expect("failed to insert project");
     repositories
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     repositories
@@ -73,7 +73,7 @@ async fn injected_clock_drives_all_repository_timestamps() {
         .upsert_session_usage(
             "session-a",
             UsagePurpose::Turn,
-            &token_usage("gpt-5.6-sol", 1, 2),
+            &token_usage("gpt-6.1-sol", 1, 2),
         )
         .await
         .expect("failed to insert usage");
@@ -116,18 +116,18 @@ async fn fixed_clock_drives_session_metadata_status_and_usage_writes() {
         .expect("failed to insert project");
     repositories
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     let turn_metadata = crate::SessionTurnMetadata {
         orchestrator: None,
         harness_turn_report: None,
         instruction_conversation_id: None,
-        model: "gpt-5.6-sol".to_string(),
+        model: "gpt-6.1-sol".to_string(),
         provider_conversation_id: Some("conversation-a".to_string()),
         questions_json: "[]".to_string(),
         review_comment_resolutions: Vec::new(),
-        usage: token_usage("gpt-5.6-sol", 3, 5),
+        usage: token_usage("gpt-6.1-sol", 3, 5),
     };
 
     // Act

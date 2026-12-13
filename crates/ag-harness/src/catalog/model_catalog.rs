@@ -34,8 +34,8 @@ use crate::model_profile::ModelProfile;
 use crate::provider::{
     CHATGPT_GPT_6_1_SOL, CHATGPT_GPT_6_LUNA, CLAUDE_HAIKU_5_5, CLAUDE_OPUS_5_5, DEEPSEEK_FLASH,
     DEEPSEEK_V4_PRO, GEMINI_4_CARBON, GLM_5_3, GLM_5_3_FLASH, GPT_6_1_SOL, GPT_6_LUNA, HY4_FLASH,
-    KIMI_K2_6, KIMI_K3, MINIMAX_M3_1_FLASH, MUSE_SPARK_1_3, ModelConfiguration,
-    ModelConfigurationError, ModelProvider, QWEN3_7_FLASH, QWEN3_8_FLASH, QWEN3_8_MAX,
+    KIMI_K3, MINIMAX_M3_1_FLASH, MUSE_SPARK_1_3, ModelConfiguration, ModelConfigurationError,
+    ModelProvider, QWEN3_7_FLASH, QWEN3_8_FLASH, QWEN3_8_MAX,
 };
 
 /// Built-in models, by provider and model identifier, in preference order.
@@ -75,7 +75,6 @@ const CHEAP_CANDIDATES: Candidates = &[
     (ModelProvider::OpenAi, GPT_6_LUNA),
     (ModelProvider::Qwen, QWEN3_8_FLASH),
     (ModelProvider::Qwen, QWEN3_7_FLASH),
-    (ModelProvider::Kimi, KIMI_K2_6),
     (ModelProvider::Anthropic, CLAUDE_HAIKU_5_5),
     (ModelProvider::DeepSeek, DEEPSEEK_FLASH),
     (ModelProvider::Zai, GLM_5_3_FLASH),
@@ -126,7 +125,7 @@ const DEFAULT_ROLES: &[(Role, Candidates)] = &[
 /// | Role             | Candidates, in order                                                                                                                                                                                                                       |
 /// | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 /// | [`Role::SMART`]  | `chatgpt/gpt-6.1-sol`, `openai/gpt-6.1-sol`, `muse/muse-spark-1.3`, `kimi/kimi-k3`, `qwen/qwen3.8-max`, `anthropic/claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `zai/glm-5.3`, `gemini/gemini-4-carbon`                                   |
-/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `kimi/kimi-k2.6`, `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`, `zai/glm-5.3-flash`, `minimax/MiniMax-M3.1-Flash`, `tencent/hy4-flash` |
+/// | [`Role::CHEAP`]  | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `anthropic/claude-haiku-5-5`, `deepseek/deepseek-flash`, `zai/glm-5.3-flash`, `minimax/MiniMax-M3.1-Flash`, `tencent/hy4-flash`                   |
 /// | [`Role::FAST`]   | `chatgpt/gpt-6-luna`, `openai/gpt-6-luna`, `qwen/qwen3.8-flash`, `qwen/qwen3.7-flash`, `anthropic/claude-haiku-5-5`                                                                                                                        |
 /// | [`Role::VISION`] | the [`Role::SMART`] candidates that read images                                                                                                                                                                                            |
 ///

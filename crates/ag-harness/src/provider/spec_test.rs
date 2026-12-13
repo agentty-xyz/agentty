@@ -297,7 +297,7 @@ fn from_spec_rejects_invalid_unnamed_and_modelless_specifications() {
     let unnamed = ModelClient::from_spec(unnamed);
     let missing = ModelClient::from_spec(modelless.clone());
     let blank = ModelClient::from_spec(blank_model);
-    let served = ModelClient::from_spec(modelless.clone().for_model("kimi-k2.6"));
+    let served = ModelClient::from_spec(modelless.clone().for_model("kimi-k3"));
 
     // Assert
     assert!(matches!(
@@ -325,7 +325,7 @@ fn from_spec_rejects_invalid_unnamed_and_modelless_specifications() {
     ));
     assert_eq!(
         served.expect("a named model is served").metadata().model(),
-        "kimi-k2.6"
+        "kimi-k3"
     );
     assert_eq!(modelless.model(), None);
 }

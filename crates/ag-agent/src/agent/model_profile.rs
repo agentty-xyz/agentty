@@ -22,11 +22,10 @@
 //! requests, or on one live request fitted near the input budget from this
 //! repository's Rust sources read whole (`ag-harness` live test
 //! `test_estimate_margin_near_window`), which ran +12.6% over the estimate on
-//! Muse Spark 1.3, +11.9% on Kimi K3, +9.0% on Qwen-Plus, +7.7% on
-//! Qwen3.8-Max, and +7.6% on Kimi K2.6. Kimi K2.6 shares Kimi K3's tokenizer
-//! and margin. Calibration learns denser content only from the next usage
+//! Muse Spark 1.3, +11.9% on Kimi K3, +9.0% on Qwen-Plus, and +7.7% on
+//! Qwen3.8-Max. Calibration learns denser content only from the next usage
 //! report, and a full budget leaves 113,000–140,000 tokens beside its
-//! prediction on the 1M windows and 33,000 on Kimi K2.6: one maximal 50 KB
+//! prediction on the 1M windows: one maximal 50 KB
 //! `read` of digits, which Qwen tokenizes one per digit, misses about 39,000
 //! Qwen tokens and 12,000 Kimi tokens. Content denser still overflows the
 //! window, and the harness re-sends the request within 75% of the rejected
@@ -35,7 +34,7 @@
 use ag_harness::model::{HeuristicContextEstimator, ModelProfile};
 use ag_session::AgentModel;
 
-/// Codex Astra and Sol (GPT-6, GPT-6.1, and GPT-6.2), Luna, and Terra:
+/// Codex Astra and Sol (GPT-6, GPT-6.1, and GPT-6.2) and Luna:
 /// 1,050,000-token window with 128,000 tokens held back for output and provider
 /// overhead before compaction. The reservation is an input-budget policy, not a
 /// maximum output limit.
@@ -83,15 +82,13 @@ pub(crate) const fn declared(model: AgentModel) -> Option<ModelProfile> {
         | AgentModel::Gpt62Astra
         | AgentModel::Gpt6Astra
         | AgentModel::Gpt61Sol
-        | AgentModel::Gpt6Luna
-        | AgentModel::Gpt56Terra => Some(CODEX_LARGE),
+        | AgentModel::Gpt6Luna => Some(CODEX_LARGE),
         AgentModel::Gpt53CodexSpark => Some(CODEX_SPARK),
         AgentModel::Qwen38Max => Some(QWEN3_8_MAX),
         AgentModel::QwenPlus => Some(QWEN_PLUS),
         AgentModel::MuseSpark13
         | AgentModel::MuseSpark13Contributor
         | AgentModel::KimiK3
-        | AgentModel::KimiK26
         | AgentModel::OpenAiCompatible(_)
         | AgentModel::Qwen38Flash
         | AgentModel::Qwen37Flash
@@ -109,9 +106,6 @@ pub(crate) const fn declared(model: AgentModel) -> Option<ModelProfile> {
         | AgentModel::ChatGptGpt6Astra
         | AgentModel::ChatGptGpt6Sol
         | AgentModel::ChatGptGpt6Luna
-        | AgentModel::ChatGptGpt56Sol
-        | AgentModel::ChatGptGpt56Terra
-        | AgentModel::ChatGptGpt56Luna
         | AgentModel::Gemini4Neon
         | AgentModel::Gemini4Argon
         | AgentModel::Gemini4Hydrogen

@@ -122,7 +122,7 @@ async fn a_retired_record_can_return_and_sessions_with_worktrees_are_listed() ->
     let other_project = database.projects().upsert_project("other", None).await?;
     database
         .sessions()
-        .insert_session("other", "gpt-5.6-sol", "main", "Review", other_project)
+        .insert_session("other", "gpt-6.1-sol", "main", "Review", other_project)
         .await?;
     let worktrees = database.task_worktrees();
     let (created, interrupted) = (id("created"), id("interrupted"));
@@ -384,7 +384,7 @@ async fn session_database() -> Result<Database, DbError> {
     let project = database.projects().upsert_project("project", None).await?;
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await?;
 
     Ok(database)

@@ -2038,7 +2038,7 @@ async fn only_a_task_the_session_took_gives_its_turns_a_milestone() {
     let sessions = app.services.db().sessions();
     for session_id in ["held", "conflict", "separate", "plain"] {
         sessions
-            .insert_session(session_id, "gpt-5.6-sol", "main", "Draft", project_id)
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Draft", project_id)
             .await
             .expect("session should insert");
     }

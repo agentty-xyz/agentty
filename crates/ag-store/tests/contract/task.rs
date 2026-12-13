@@ -25,7 +25,7 @@ async fn database() -> Result<Database, DbError> {
     for session in ["session", "other"] {
         database
             .sessions()
-            .insert_session(session, "gpt-5.6-sol", "main", "Review", project)
+            .insert_session(session, "gpt-6.1-sol", "main", "Review", project)
             .await?;
     }
 
@@ -49,7 +49,7 @@ async fn planned_tasks_preserve_identity_and_creation_time_when_attempted_or_com
         .expect("project");
     database
         .sessions()
-        .insert_session("session", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
     let tasks = database.tasks();

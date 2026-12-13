@@ -8,8 +8,8 @@ use ag_router::{
     Completion, EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest,
     EmbeddingRouter, ErrorClass, HttpClientError, ImageContent, ImageMediaType, InputBlock, Jitter,
     JsonSchemaFormat, ModelError, ModelMessage, ModelRequest, OutputSchema, ProviderEmbeddings,
-    ProviderSpec, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router, ToolCall,
-    ToolDefinition, TurnInput, preset,
+    ProviderSpec, ReasoningMapping, RetryKind, RetryNotice, RetryObserver, RetryPolicy, Router,
+    ThinkingOptions, ToolCall, ToolDefinition, TurnInput, preset,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, body_partial_json, method, path};
@@ -355,7 +355,7 @@ async fn keeps_assistant_text_beside_tool_calls_and_replays_it_as_content()
     // Arrange
     let notes = "Notes: src/a.rs defines alpha_one. Next I read src/b.rs.";
     let cases = [
-        ("kimi/kimi-k2.6", Some("session-1")),
+        ("kimi/kimi-k3", Some("session-1")),
         ("muse/muse-spark-1.3", Some("session-1")),
         ("qwen/qwen3.8-max", None),
     ];
@@ -484,7 +484,7 @@ async fn replays_image_and_batched_function_history_for_kimi()
         Some("provider thought".to_string()),
     )?;
     let mut request = ModelRequest::chat(
-        "kimi/kimi-k2.6",
+        "kimi/kimi-k2.7-code",
         vec![
             ModelMessage::UserInput(input),
             ModelMessage::AssistantToolCalls(vec![call]),
@@ -504,7 +504,13 @@ async fn replays_image_and_batched_function_history_for_kimi()
     request.options.reasoning_effort = Some(ag_router::ReasoningEffort::High);
 
     // Act
-    let router = router("kimi/kimi-k2.6", &server)?;
+    // A thinking toggle that can turn reasoning off and keeps it across turns.
+    let thinking = ThinkingOptions::default()
+        .with_disable_supported(true)
+        .with_preserve_reasoning(true);
+    let router =
+        Router::new([spec("kimi/kimi-k2.7-code", &server)
+            .with_reasoning(ReasoningMapping::Thinking(thinking))])?;
     let response = router.execute(request.clone()).await?;
     request.options.reasoning_effort = Some(ag_router::ReasoningEffort::Low);
     let low_response = router.execute(request).await?;
@@ -517,7 +523,8 @@ async fn replays_image_and_batched_function_history_for_kimi()
     // Assert
     assert!(matches!(response, Completion::Output { value, .. } if value == json!({"name":"Ada"})));
     assert!(matches!(low_response, Completion::Output { .. }));
-    assert_eq!(body["model"], "kimi-k2.6");
+    assert_eq!(body["model"], "kimi-k2.7-code");
+    assert_eq!(body["thinking"]["keep"], "all");
     assert_eq!(
         body["messages"][1]["content"][1]["image_url"]["url"],
         "data:image/jpeg;base64,/9j/4CIi"
@@ -667,8 +674,8 @@ async fn classifies_live_context_overflow_bodies_per_provider()
     // Arrange
     let cases = [
         (
-            "kimi/kimi-k2.6",
-            include_str!("fixtures/context_overflow/kimi-k2.6.json"),
+            "kimi/kimi-k3",
+            include_str!("fixtures/context_overflow/kimi.json"),
         ),
         (
             "muse/muse-spark-1.3",
@@ -723,14 +730,14 @@ async fn classifies_payload_too_large_and_shared_markers_as_context_overflow()
 async fn keeps_other_provider_failures_out_of_context_overflow()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    let kimi_overflow = include_str!("fixtures/context_overflow/kimi-k2.6.json");
+    let kimi_overflow = include_str!("fixtures/context_overflow/kimi.json");
     let muse_validation = r#"{"error":{"code":null,"message":"unknown parameter `frobnicate`","param":"frobnicate","type":"invalid_request_error"}}"#;
 
     // Act
     let failures = [
         failure("muse/muse-spark-1.3", 400, muse_validation).await?,
         failure("muse/muse-spark-1.3", 400, kimi_overflow).await?,
-        failure("kimi/kimi-k2.6", 500, kimi_overflow).await?,
+        failure("kimi/kimi-k3", 500, kimi_overflow).await?,
     ];
 
     // Assert
@@ -1351,8 +1358,8 @@ async fn drops_reasoning_a_completion_cut_short_inside_its_reasoning()
             .expect(1)
             .mount(&server)
             .await;
-        match router("kimi/kimi-k2.6", &server)?
-            .execute(request("kimi/kimi-k2.6")?)
+        match router("kimi/kimi-k3", &server)?
+            .execute(request("kimi/kimi-k3")?)
             .await?
         {
             Completion::Truncated {

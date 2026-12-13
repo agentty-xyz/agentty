@@ -103,12 +103,11 @@ fn a_cli_turn_on_an_openai_model_prices_its_cached_input_at_the_cached_price() {
 
     // Act
     let sol = charged(list_price(&turn("gpt-6.1-sol"), ModelProvider::OpenAi));
-    let terra = charged(list_price(&turn("gpt-5.6-terra"), ModelProvider::OpenAi));
 
     // Assert
     // The 3.4k uncached input tokens bill at the $2 input price and the
-    // 3.3k cached ones at each model's declared cached-input price, so
-    // neither estimate is an upper bound.
+    // 3.3k cached ones at the model's declared cached-input price, so the
+    // estimate is not an upper bound.
     assert_eq!(
         sol,
         PricedCost {
@@ -117,8 +116,6 @@ fn a_cli_turn_on_an_openai_model_prices_its_cached_input_at_the_cached_price() {
             upper_bound: false,
         }
     );
-    assert_eq!(terra.micro_usd, 6_800 + 660 + 720);
-    assert!(!terra.upper_bound);
 }
 
 #[test]

@@ -23,9 +23,6 @@ pub const GPT_6_ASTRA: &str = "gpt-6-astra";
 /// GPT-6 Luna, `OpenAI`'s efficient model for high-volume tasks.
 pub const GPT_6_LUNA: &str = "gpt-6-luna";
 
-/// GPT-5.6 Terra, `OpenAI`'s balanced model.
-pub const GPT_5_6_TERRA: &str = "gpt-5.6-terra";
-
 /// GPT-5.3-Codex, the last Codex-specific model, deprecated by `OpenAI` in
 /// favor of the general-purpose models above.
 pub const GPT_5_3_CODEX: &str = "gpt-5.3-codex";
@@ -37,7 +34,7 @@ pub const GPT_5_3_CODEX: &str = "gpt-5.3-codex";
 const ESTIMATE_UNDER_COUNT_PERCENT: u64 = 50;
 /// Output limit of every cataloged model.
 const MAX_OUTPUT_TOKENS: u64 = 128_000;
-/// GPT-6 family and GPT-5.6 Terra: documented 1,050,000-token window with a
+/// GPT-6 family: documented 1,050,000-token window with a
 /// 922,000-token maximum input and 128,000-token maximum output. The
 /// estimate margin keeps requests well under the maximum input.
 const GPT_6_FAMILY: ModelProfile = ModelProfile::new(1_050_000)
@@ -69,9 +66,7 @@ pub struct OpenAiConfig {
 /// `None` for a model this catalog does not list.
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
     match model {
-        GPT_6_2_SOL | GPT_6_2_ASTRA | GPT_6_1_SOL | GPT_6_ASTRA | GPT_6_LUNA | GPT_5_6_TERRA => {
-            Some(GPT_6_FAMILY)
-        }
+        GPT_6_2_SOL | GPT_6_2_ASTRA | GPT_6_1_SOL | GPT_6_ASTRA | GPT_6_LUNA => Some(GPT_6_FAMILY),
         GPT_5_3_CODEX => Some(GPT_5_3_CODEX_PROFILE),
         _ => None,
     }

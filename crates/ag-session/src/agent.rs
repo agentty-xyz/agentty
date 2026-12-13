@@ -211,12 +211,6 @@ define_model_catalog! {
             description: "Efficient Codex model for focused, high-volume tasks.",
             fast: true,
         },
-        /// Codex Terra model backed by `gpt-5.6-terra`.
-        Gpt56Terra = 3 => {
-            id: "gpt-5.6-terra",
-            description: "Current Codex model for balanced coding performance.",
-            fast: true,
-        },
         /// Codex spark model backed by `gpt-5.3-codex-spark`.
         Gpt53CodexSpark = 7 => {
             id: "gpt-5.3-codex-spark",
@@ -242,12 +236,6 @@ define_model_catalog! {
         KimiK3 = 13 => {
             id: "kimi-k3",
             description: "Latest Kimi model served through the native harness.",
-            fast: false,
-        },
-        /// Kimi model backed by `kimi-k2.6`.
-        KimiK26 = 14 => {
-            id: "kimi-k2.6",
-            description: "Previous Kimi model served through the native harness.",
             fast: false,
         },
         /// Qwen model backed by `qwen3.8-max`.
@@ -360,24 +348,6 @@ define_model_catalog! {
             description: "GPT-6 Luna billed to your ChatGPT plan instead of API credits.",
             fast: false,
         },
-        /// `gpt-5.6-sol` billed to the user's `ChatGPT` plan.
-        ChatGptGpt56Sol = 27 => {
-            id: "chatgpt/gpt-5.6-sol",
-            description: "GPT-5.6 Sol billed to your ChatGPT plan instead of API credits.",
-            fast: false,
-        },
-        /// `gpt-5.6-terra` billed to the user's `ChatGPT` plan.
-        ChatGptGpt56Terra = 28 => {
-            id: "chatgpt/gpt-5.6-terra",
-            description: "GPT-5.6 Terra billed to your ChatGPT plan instead of API credits.",
-            fast: false,
-        },
-        /// `gpt-5.6-luna` billed to the user's `ChatGPT` plan.
-        ChatGptGpt56Luna = 29 => {
-            id: "chatgpt/gpt-5.6-luna",
-            description: "GPT-5.6 Luna billed to your ChatGPT plan instead of API credits.",
-            fast: false,
-        },
     }
 }
 
@@ -425,7 +395,6 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
     AgentModel::KimiK3,
-    AgentModel::KimiK26,
     AgentModel::Qwen38Max,
     AgentModel::QwenPlus,
     AgentModel::Qwen38Flash,
@@ -437,15 +406,11 @@ const HARNESS_MODELS: &[AgentModel] = &[
     AgentModel::ChatGptGpt6Astra,
     AgentModel::ChatGptGpt6Sol,
     AgentModel::ChatGptGpt6Luna,
-    AgentModel::ChatGptGpt56Sol,
-    AgentModel::ChatGptGpt56Terra,
-    AgentModel::ChatGptGpt56Luna,
     AgentModel::Gpt61Sol,
     AgentModel::Gpt62Sol,
     AgentModel::Gpt62Astra,
     AgentModel::Gpt6Astra,
     AgentModel::Gpt6Luna,
-    AgentModel::Gpt56Terra,
     AgentModel::ClaudeSonnet55,
     AgentModel::ClaudeOpus55,
     AgentModel::ClaudeFable52,
@@ -640,9 +605,9 @@ impl AgentModel {
     /// Parses one persisted model identifier and upgrades retired ids to
     /// their replacement models.
     ///
-    /// Stored retired Gemini, Claude, and Codex ids are migrated forward
-    /// through [`AgentModel::retired_replacement`] so existing projects and
-    /// sessions continue loading after model retirements.
+    /// Stored retired Gemini, Claude, Codex, and harness ids are migrated
+    /// forward through [`AgentModel::retired_replacement`] so existing projects
+    /// and sessions continue loading after model retirements.
     ///
     /// # Errors
     /// Returns an error when `value` is not a known current or retired model
@@ -682,7 +647,12 @@ impl AgentModel {
             ("claude-haiku-4-5-20251001", AgentModel::ClaudeHaiku55),
             ("gpt-6-sol", AgentModel::Gpt61Sol),
             ("gpt-5.6-sol", AgentModel::Gpt61Sol),
+            ("gpt-5.6-terra", AgentModel::Gpt61Sol),
             ("gpt-5.6-luna", AgentModel::Gpt6Luna),
+            ("chatgpt/gpt-5.6-sol", AgentModel::ChatGptGpt61Sol),
+            ("chatgpt/gpt-5.6-terra", AgentModel::ChatGptGpt61Terra),
+            ("chatgpt/gpt-5.6-luna", AgentModel::ChatGptGpt6Luna),
+            ("kimi-k2.6", AgentModel::KimiK3),
             ("claude-opus-4-8", AgentModel::ClaudeOpus55),
             ("claude-opus-4-6", AgentModel::ClaudeOpus55),
             ("claude-opus-4-7", AgentModel::ClaudeOpus55),

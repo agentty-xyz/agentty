@@ -75,7 +75,7 @@ async fn test_session_provider_conversation_id_round_trip_and_clear() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 
@@ -119,7 +119,7 @@ async fn test_session_instruction_conversation_id_round_trip_and_clear() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
     let instruction_conversation_id = Some("thread-123");
@@ -167,7 +167,7 @@ async fn test_load_session_published_upstream_ref_returns_stored_value() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-load", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-load", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     database
@@ -204,7 +204,7 @@ async fn test_load_session_published_upstream_ref_returns_none_when_unset() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-unset", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-unset", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
 
@@ -250,7 +250,7 @@ async fn test_session_merged_commit_hash_round_trip_and_clear() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 
@@ -296,7 +296,7 @@ async fn test_persist_session_turn_metadata_rolls_back_on_failure() {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     sqlx::query!("DROP TABLE session_usage")
@@ -374,7 +374,7 @@ async fn test_recorded_usage_replaces_the_single_session_checkpoint() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     let initial = database
@@ -408,7 +408,7 @@ async fn test_recorded_usage_replaces_the_single_session_checkpoint() {
                         orchestrator: None,
                         harness_turn_report: None,
                         instruction_conversation_id: None,
-                        model: "gpt-5.6-sol".to_string(),
+                        model: "gpt-6.1-sol".to_string(),
                         provider_conversation_id: None,
                         questions_json: String::new(),
                         review_comment_resolutions: Vec::new(),

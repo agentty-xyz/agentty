@@ -1646,7 +1646,7 @@ fn routed_request_preserves_image_batch_cache_key_and_all_reasoning_efforts() {
     let client = ModelClient::kimi(KimiConfig {
         api_key: "test-key".to_string(),
         base_url: "https://example.com/v1".to_string(),
-        model: "kimi-k2.6".to_string(),
+        model: "kimi-k3".to_string(),
     })
     .expect("valid model identity");
     let schema = OutputSchema::new(json!({"type":"object"})).expect("valid schema");
@@ -1801,7 +1801,7 @@ async fn routed_request_rejects_invalid_replayed_tool_call_before_network() {
     let client = ModelClient::kimi(KimiConfig {
         api_key: "test-key".to_string(),
         base_url: "https://example.com/v1".to_string(),
-        model: "kimi-k2.6".to_string(),
+        model: "kimi-k3".to_string(),
     })
     .expect("valid model identity");
     let schema = OutputSchema::new(json!({"type":"object"})).expect("valid schema");

@@ -96,7 +96,7 @@ pub(super) fn escaped_value_schema() -> OutputSchema {
 }
 
 pub(super) fn kimi(server: &MockServer) -> model::ModelClient {
-    kimi_model(server, "kimi-k2.6")
+    kimi_model(server, "kimi-k3")
 }
 
 pub(super) fn kimi_model(server: &MockServer, model: &str) -> model::ModelClient {
@@ -127,9 +127,8 @@ pub(super) async fn mount_structured_response(
                 },
                 {"content": prompt, "role": "user"}
             ],
-            "model": "kimi-k2.6",
-            "response_format": {"type": "json_object"},
-            "thinking": {"keep": "all", "type": "enabled"}
+            "model": "kimi-k3",
+            "response_format": {"type": "json_object"}
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{
@@ -159,8 +158,7 @@ pub(super) async fn mount_tool_response(server: &MockServer, prompt: &str, messa
                 },
                 {"content": prompt, "role": "user"}
             ],
-            "model": "kimi-k2.6",
-            "thinking": {"keep": "all", "type": "enabled"},
+            "model": "kimi-k3",
             "tools": [read_tool_wire()]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

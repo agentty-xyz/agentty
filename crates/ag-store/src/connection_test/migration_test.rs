@@ -1379,13 +1379,13 @@ async fn stack_removal_retargets_unfinished_children_to_root_base_branch() {
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id, parent_session_id)
-VALUES ('root', 'gpt-5.6-sol', 'main', 'Review', 1, NULL),
-       ('child', 'gpt-5.6-sol', 'agentty/root', 'Review', 1, 'root'),
-       ('grandchild', 'gpt-5.6-sol', 'agentty/child', 'InProgress', 1, 'child'),
-       ('merged-child', 'gpt-5.6-sol', 'agentty/root', 'Done', 1, 'root'),
-       ('merged-grandchild', 'gpt-5.6-sol', 'agentty/child', 'Merged', 1, 'child'),
-       ('merged-standalone', 'gpt-5.6-sol', 'develop', 'Merged', 1, NULL),
-       ('standalone', 'gpt-5.6-sol', 'develop', 'Review', 1, NULL);
+VALUES ('root', 'gpt-6.1-sol', 'main', 'Review', 1, NULL),
+       ('child', 'gpt-6.1-sol', 'agentty/root', 'Review', 1, 'root'),
+       ('grandchild', 'gpt-6.1-sol', 'agentty/child', 'InProgress', 1, 'child'),
+       ('merged-child', 'gpt-6.1-sol', 'agentty/root', 'Done', 1, 'root'),
+       ('merged-grandchild', 'gpt-6.1-sol', 'agentty/child', 'Merged', 1, 'child'),
+       ('merged-standalone', 'gpt-6.1-sol', 'develop', 'Merged', 1, NULL),
+       ('standalone', 'gpt-6.1-sol', 'develop', 'Review', 1, NULL);
 INSERT INTO session_review_request (
     session_id, display_id, forge_kind, last_refreshed_at, source_branch,
     state, target_branch, title, web_url
@@ -1597,7 +1597,7 @@ async fn seed_legacy_wall_clock_schema(database: &Database) {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     sqlx::query("DROP TABLE session_usage")
@@ -1633,7 +1633,7 @@ CREATE INDEX session_usage_session_id_idx ON session_usage (session_id)
 INSERT INTO session_usage (
     session_id, model, created_at, input_tokens, invocation_count, output_tokens
 )
-VALUES ('session-a', 'gpt-5.6-sol', 123, 3, 1, 5)
+VALUES ('session-a', 'gpt-6.1-sol', 123, 3, 1, 5)
 ",
     )
     .execute(database.pool())
@@ -1783,13 +1783,13 @@ async fn legacy_campaign_database() -> SqlitePool {
         "INSERT INTO project (id, path) VALUES (1, 'project');
          INSERT INTO session (id, model, base_branch, status, project_id, role, is_draft, \
          permission_mode)
-         VALUES ('controller', 'gpt-5.6-sol', 'main', 'Question', 1, 'Orchestrator', 0, \
+         VALUES ('controller', 'gpt-6.1-sol', 'main', 'Question', 1, 'Orchestrator', 0, \
          'auto_edit'),
-                ('worker', 'gpt-5.6-sol', 'main', 'InProgress', 1, 'OrchestrationWorker', 0, \
+                ('worker', 'gpt-6.1-sol', 'main', 'InProgress', 1, 'OrchestrationWorker', 0, \
          'auto_edit'),
-                ('researcher', 'gpt-5.6-sol', 'main', 'Canceled', 1, 'OrchestrationResearcher', 0, \
+                ('researcher', 'gpt-6.1-sol', 'main', 'Canceled', 1, 'OrchestrationResearcher', 0, \
          'auto_edit'),
-                ('ordinary', 'gpt-5.6-sol', 'main', 'Question', 1, NULL, 0, 'auto_edit');
+                ('ordinary', 'gpt-6.1-sol', 'main', 'Question', 1, NULL, 0, 'auto_edit');
          UPDATE session SET questions = '[\"Question?\"]';
          INSERT INTO session_message (session_id, position, kind, content)
          VALUES ('controller', 0, 'user_prompt', 'Original objective');
@@ -2012,9 +2012,9 @@ async fn usage_detail_migration_keeps_rows_as_turns_with_unknown_detail() {
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id, input_tokens, output_tokens)
-VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1, 40, 9);
+VALUES ('session-a', 'gpt-6.1-sol', 'main', 'Review', 1, 40, 9);
 INSERT INTO session_usage (session_id, model, created_at, input_tokens, invocation_count, output_tokens)
-VALUES ('session-a', 'gpt-5.6-sol', 12, 40, 3, 9);
+VALUES ('session-a', 'gpt-6.1-sol', 12, 40, 3, 9);
 ",
     )
     .execute(pool)
@@ -2025,7 +2025,7 @@ VALUES ('session-a', 'gpt-5.6-sol', 12, 40, 3, 9);
     MIGRATOR.run(pool).await.expect("usage detail migration");
     sqlx::query(
         "INSERT INTO session_usage (session_id, model, purpose, created_at) VALUES ('session-a', \
-         'gpt-5.6-sol', 'title', 13)",
+         'gpt-6.1-sol', 'title', 13)",
     )
     .execute(pool)
     .await
@@ -2054,7 +2054,7 @@ ORDER BY purpose DESC
         rows[0],
         (
             Some("session-a".to_string()),
-            "gpt-5.6-sol".to_string(),
+            "gpt-6.1-sol".to_string(),
             "turn".to_string(),
             12,
             40,
@@ -2115,7 +2115,7 @@ async fn task_worktree_owner_migration_applies_after_later_numbers_and_keeps_rec
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id)
-VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+VALUES ('session-a', 'gpt-6.1-sol', 'main', 'Review', 1);
 INSERT INTO task_worktree (session_id, id, base_commit, state, created_at, updated_at)
 VALUES ('session-a', 'writer', 'commit', 'ready', 5, 6);
 ",
@@ -2194,7 +2194,7 @@ async fn task_worktree_size_bound_migration_keeps_records_as_exact_sizes() {
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id)
-VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+VALUES ('session-a', 'gpt-6.1-sol', 'main', 'Review', 1);
 INSERT INTO task_worktree (session_id, id, graph_id, node_id, base_ref, base_commit,
                            size_bytes, state, created_at, updated_at)
 VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 12, 'ready', 5, 6);
@@ -2257,7 +2257,7 @@ async fn task_worktree_restack_migration_applies_after_later_numbers_and_keeps_r
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id)
-VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+VALUES ('session-a', 'gpt-6.1-sol', 'main', 'Review', 1);
 INSERT INTO task_worktree (session_id, id, graph_id, node_id, base_ref, base_commit,
                            state, created_at, updated_at)
 VALUES ('session-a', 'writer', 'graph', 'api', 'main', 'commit', 'ready', 5, 6);
@@ -2337,7 +2337,7 @@ async fn switched_on_at_migration_starts_each_orchestrator_at_its_first_orchestr
         r"
 INSERT INTO project (id, path) VALUES (1, 'project');
 INSERT INTO session (id, model, base_branch, status, project_id)
-VALUES ('session-a', 'gpt-5.6-sol', 'main', 'Review', 1);
+VALUES ('session-a', 'gpt-6.1-sol', 'main', 'Review', 1);
 INSERT INTO session_orchestration (session_id, enabled_at) VALUES ('session-a', 42);
 ",
     )

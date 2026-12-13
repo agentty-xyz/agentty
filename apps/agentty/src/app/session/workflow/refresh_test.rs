@@ -1107,7 +1107,7 @@ async fn refresh_sessions_if_needed_ignores_updates_in_other_projects() {
         .sessions()
         .insert_session(
             "other-session",
-            "gpt-5.6-sol",
+            "gpt-6.1-sol",
             "main",
             "Done",
             other_project_id,
@@ -1268,7 +1268,7 @@ async fn archive_fixture() -> ArchiveFixture {
         let id = format!("archive-{index:02}");
         database
             .sessions()
-            .insert_session(&id, "gpt-5.6-sol", "main", "Done", project)
+            .insert_session(&id, "gpt-6.1-sol", "main", "Done", project)
             .await
             .expect("archive");
         database
@@ -1329,7 +1329,7 @@ async fn viewed_pages_keep_the_first_archive_page_and_survive_failed_reloads() {
         services
             .db()
             .sessions()
-            .insert_session(&id, "gpt-5.6-sol", "main", "Done", viewed_project_id)
+            .insert_session(&id, "gpt-6.1-sol", "main", "Done", viewed_project_id)
             .await
             .expect("archive");
         services
@@ -1528,7 +1528,7 @@ async fn archive_load_more_reconciles_when_no_additional_rows_remain() {
         .expect("project");
     database
         .sessions()
-        .insert_session("archive", "gpt-5.6-sol", "main", "Done", project)
+        .insert_session("archive", "gpt-6.1-sol", "main", "Done", project)
         .await
         .expect("row");
     let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(Instant::now(), SystemTime::UNIX_EPOCH));
