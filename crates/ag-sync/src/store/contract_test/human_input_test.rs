@@ -871,7 +871,7 @@ pub(crate) async fn an_input_due_at_landing_gates_no_other_move_and_an_answer_li
 
     // Assert
     assert_eq!(
-        canceled.task.status,
+        canceled.entry.task.status,
         TaskStatus::Canceled,
         "cancel is never gated"
     );
@@ -881,7 +881,7 @@ pub(crate) async fn an_input_due_at_landing_gates_no_other_move_and_an_answer_li
         "a claim is not gated at landing: {reclaimed:?}"
     );
     assert_eq!(
-        finished.task.status,
+        finished.entry.task.status,
         TaskStatus::Done,
         "an answered task finishes"
     );

@@ -240,6 +240,7 @@ pub(crate) async fn the_owner_changes_the_repositories_and_each_change_is_an_eve
     store
         .cancel_task(&key()?, 1, &cancellation(), &octocat(), 7)
         .await?;
+    // The cancellation also closes the milestone, which logs a second event.
     let after_cancel = store.changes(&key()?, 0, 10).await?.latest_seq;
     let (add, remove) = change(&[], &["ACME/APP", "acme/docs"]);
     let removed = store
@@ -269,7 +270,7 @@ pub(crate) async fn the_owner_changes_the_repositories_and_each_change_is_an_eve
     let logged: Vec<_> = changes
         .events
         .iter()
-        .filter(|event| event.seq != after_cancel)
+        .filter(|event| !(after_cancel - 1..=after_cancel).contains(&event.seq))
         .map(|event| {
             (
                 event.kind,

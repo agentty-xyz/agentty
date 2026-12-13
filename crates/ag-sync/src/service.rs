@@ -268,6 +268,9 @@ pub struct GrantedClaim {
 /// A task an agent finished, and what finishing it left.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinishedWork {
+    /// The milestone the finish closed by itself, when it was the last open
+    /// task of the milestone.
+    pub closed_milestone: Option<model::Milestone>,
     /// For a checkpoint, the open tasks that depend on it, by number, at
     /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
     /// what they wait on after its finish; empty for any other task.
@@ -285,6 +288,16 @@ pub struct FinishedWork {
     pub still_open: Vec<TaskSummary>,
     /// The finished task.
     pub task: model::Task,
+}
+
+/// A task that was canceled, and what canceling it left.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CanceledTask {
+    /// The milestone the cancellation closed by itself, when it was the last
+    /// open task of the milestone.
+    pub closed_milestone: Option<model::Milestone>,
+    /// The canceled task with every event.
+    pub detail: TaskDetail,
 }
 
 /// What an agent asks to create.
@@ -1631,13 +1644,17 @@ impl SyncService {
     ) -> Result<TaskDetail, SyncError> {
         let actor = Account::from_actor(&request.actor)?;
 
-        self.cancel_open_task(project, &actor, number, (&request.reason, None))
-            .await
+        let canceled = self
+            .cancel_open_task(project, &actor, number, (&request.reason, None))
+            .await?;
+
+        Ok(canceled.detail)
     }
 
     /// Cancels open task `number` of `project` as `actor` for `reason`, whose
     /// session is labeled `session`, with or without a claim, and returns the
-    /// task with every event.
+    /// task with every event and the milestone the cancellation closed by
+    /// itself, when it was the last open task of the milestone.
     ///
     /// # Errors
     ///
@@ -1649,14 +1666,18 @@ impl SyncService {
         actor: &Account,
         number: u64,
         (reason, session): (&str, Option<&str>),
-    ) -> Result<TaskDetail, SyncError> {
+    ) -> Result<CanceledTask, SyncError> {
         let cancellation = Cancellation::new(reason, session)?;
-        self.store
+        let closed = self
+            .store
             .cancel_task(project, number, &cancellation, actor, self.clock.now_ms())
             .await?;
         self.embedding_wake.notify_one();
 
-        self.detail(project, number, None).await
+        Ok(CanceledTask {
+            closed_milestone: closed.milestone.as_ref().map(Milestone::to_api),
+            detail: self.detail(project, number, None).await?,
+        })
     }
 
     /// Ends the live claim of task `number` of the project `project`
@@ -3078,7 +3099,8 @@ impl SyncService {
             ..Finish::new(summary, result_url)?
         };
         let now_ms = self.clock.now_ms();
-        self.store
+        let closed = self
+            .store
             .finish_task(
                 project,
                 number,
@@ -3107,6 +3129,7 @@ impl SyncService {
         };
 
         Ok(FinishedWork {
+            closed_milestone: closed.milestone.as_ref().map(Milestone::to_api),
             dependents: open_dependents,
             produced,
             ready: dependents

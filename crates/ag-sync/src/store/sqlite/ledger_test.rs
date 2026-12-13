@@ -1,8 +1,8 @@
 //! Reading rows the store did not write is a malformed row, never a guess.
 
 use super::{
-    Row, TaskStatus, claims, invitations, notices, parse_status, project, runs, status_name, tasks,
-    token,
+    Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
+    status_name, tasks, token,
 };
 use crate::store::sqlite::SqliteError;
 
@@ -93,6 +93,24 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .int(0)
         .opt_text(None)
         .text("lost")]);
+    let bad_closure_outcome = closures(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(Some("lost"))
+        .text("sent")]);
+    let bad_closure_status = closures(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(None)
+        .text("lost")]);
     let bad_token_key = token(
         &Row::new()
             .blob(&blob(32))
@@ -114,5 +132,7 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
     assert!(is_malformed(&big_run));
     assert!(is_malformed(&bad_outcome));
     assert!(is_malformed(&bad_notice_status));
+    assert!(is_malformed(&bad_closure_outcome));
+    assert!(is_malformed(&bad_closure_status));
     assert!(is_malformed(&bad_token_key));
 }

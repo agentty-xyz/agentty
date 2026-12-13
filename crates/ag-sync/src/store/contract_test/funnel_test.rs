@@ -71,7 +71,6 @@ pub(crate) async fn the_funnel_counts_each_step_of_the_projects_created_in_the_w
     // `later` is created at the window's end and finishes its onboarding
     // task.
     let full = onboarded(store, "full", 0).await?;
-    claim_and_finish(store, &full, 1, "clm_full_1", 5).await?;
     store
         .create_task(
             &full,
@@ -81,6 +80,7 @@ pub(crate) async fn the_funnel_counts_each_step_of_the_projects_created_in_the_w
             },
         )
         .await?;
+    claim_and_finish(store, &full, 1, "clm_full_1", 5).await?;
     claim_and_finish(store, &full, 2, "clm_full_2", 20).await?;
     let labeled = onboarded(store, "labeled", 10).await?;
     store

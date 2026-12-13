@@ -27,7 +27,7 @@ use ag_sync_types::model::{self, EventKind, MilestoneStatus};
 
 use crate::domain::dependency::DependencyChange;
 use crate::domain::refusal::Refusal;
-use crate::domain::task::TaskEntry;
+use crate::domain::task::{Task, TaskEntry, TaskStatus};
 use crate::domain::{guard, text};
 
 /// Fewest words of a request's title that must match a milestone's words
@@ -482,6 +482,60 @@ pub fn closure(status: MilestoneStatus) -> Result<EventKind, Refusal> {
         MilestoneStatus::Canceled => Ok(EventKind::MilestoneCanceled),
         MilestoneStatus::Open => Err(Refusal::invalid("status must be done or canceled")),
     }
+}
+
+/// The body of the event that records a milestone closing by itself, which
+/// tells it from one a person or an agent closed.
+pub const AUTOMATIC_CLOSE_BODY: &str = "Closed automatically: its last open task closed.";
+
+/// How a milestone closes by itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AutomaticClosure {
+    /// Whether the milestone's acceptance criteria count as confirmed.
+    pub criteria_confirmed: bool,
+    /// The event that records the closure: `milestone_done` or
+    /// `milestone_canceled`, as [`closure`] names it for `status`.
+    pub kind: EventKind,
+    /// `done` when any of its tasks is done, `canceled` when all were
+    /// canceled.
+    pub status: MilestoneStatus,
+}
+
+/// Returns how `milestone` closes by itself once `tasks`, every task of the
+/// project as it stands after a task closed, leave none of its own open:
+/// `done` if any of them is done, `canceled` if all were canceled. A milestone
+/// that is closed already, has no task, or still has an open one closes by
+/// itself never.
+///
+/// A done milestone counts its criteria as confirmed when it has some and
+/// each of its done tasks that has criteria of its own confirmed them.
+pub fn automatic_closure(milestone: &Milestone, tasks: &[Task]) -> Option<AutomaticClosure> {
+    if !milestone.is_open() {
+        return None;
+    }
+    let own: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.milestone == milestone.number)
+        .collect();
+    if own.is_empty() || own.iter().any(|task| task.status == TaskStatus::Open) {
+        return None;
+    }
+    let mut finished = own.iter().filter(|task| task.status == TaskStatus::Done);
+    let done = finished.clone().next().is_some();
+    let (status, kind) = if done {
+        (MilestoneStatus::Done, EventKind::MilestoneDone)
+    } else {
+        (MilestoneStatus::Canceled, EventKind::MilestoneCanceled)
+    };
+    let criteria_confirmed = done
+        && !milestone.acceptance_criteria.is_empty()
+        && finished.all(|task| task.acceptance_criteria.is_empty() || task.criteria_confirmed);
+
+    Some(AutomaticClosure {
+        criteria_confirmed,
+        kind,
+        status,
+    })
 }
 
 /// Returns whether closing `milestone` as `status`, with the acceptance

@@ -1,18 +1,18 @@
 //! The store contract against Postgres, each scenario in a fresh database.
 
 use super::database_test::TestDatabase;
-use crate::domain::notice::{Notice, NoticeKey};
+use crate::domain::notice::{ClosureKey, Notice, NoticeKey};
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::SyncError;
 use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
 use crate::store::contract::{
-    acceptance_test, block_test, call_test, checkpoint_test, claim_test, concurrency_test,
-    decision_answer_test, decision_test, dependency_test, edit_test, embedding_test,
-    follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
-    idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
-    milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, ownership_test,
-    project_test, repository_test, roadmap_test, roster_test, scenarios, status_test, task_test,
-    token_test, work_test, work_time_test,
+    acceptance_test, block_test, call_test, checkpoint_test, claim_test, closure_test,
+    concurrency_test, decision_answer_test, decision_test, dependency_test, edit_test,
+    embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
+    idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
+    link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
+    noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,
+    scenarios, status_test, task_test, token_test, work_test, work_time_test,
 };
 use crate::store::postgres::{PostgresStore, record};
 
@@ -91,6 +91,28 @@ impl Noticed for PostgresStore {
         .await?;
 
         row.as_ref().map(record::notice_of).transpose()
+    }
+
+    async fn closure(
+        &self,
+        project: &ProjectId,
+        key: ClosureKey,
+    ) -> TestResult<Option<Notice<ClosureKey>>> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            record::closure_columns!(),
+            " FROM closure_notices n JOIN projects p ON p.id = n.project_id WHERE \
+             p.owner_github_id = $1 AND p.key = $2 AND n.milestone_number = $3 AND n.closed_at_ms \
+             = $4"
+        ))
+        .bind(record::bound(project.owner))
+        .bind(project.key.as_str())
+        .bind(record::bound(key.milestone))
+        .bind(record::bound(key.closed_at_ms))
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(record::closure_of).transpose()
     }
 }
 

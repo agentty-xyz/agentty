@@ -32,6 +32,11 @@ impl McpCaller {
     }
 }
 
+/// The line that says Sync closed M1 when the last of its tasks finished.
+const M1_CLOSED_AS_DONE: &str = "\nM1 Oven and diffs is closed as done: no task under it is open, \
+                                 so Sync closed it. Reopen it with reopen_milestone if more work \
+                                 follows.";
+
 /// Result type of the suite.
 type TestResult<Value = ()> = Result<Value, Box<dyn std::error::Error>>;
 
@@ -312,8 +317,10 @@ async fn an_agent_works_a_task_from_context_to_finish() -> TestResult {
     );
     assert_eq!(
         finished,
-        "Finished #1 Add search. Its claim has ended.\nResult: https://example.com/pull/1\nAcceptance \
-         criteria confirmed: 1 of 1."
+        format!(
+            "Finished #1 Add search. Its claim has ended.\nResult: https://example.com/pull/1\n\
+             Acceptance criteria confirmed: 1 of 1.{M1_CLOSED_AS_DONE}"
+        )
     );
     assert!(
         changes.contains("#1 task_finished by octocat in session \"api\""),
@@ -439,14 +446,14 @@ async fn search_takes_each_state_and_list_changes_a_limit() -> TestResult {
     let claim_id = fixture.claimed("Login rate limit").await?;
     fixture
         .ok(
-            "finish_task",
-            json!({ "number": 1, "claim_id": claim_id, "criteria_met": [1], "summary": "Limited logins" }),
+            "create_task",
+            json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": "Login page", "brief": "Copy", "milestone": 1, "claim": false }),
         )
         .await?;
     fixture
         .ok(
-            "create_task",
-            json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": "Login page", "brief": "Copy", "milestone": 1, "claim": false }),
+            "finish_task",
+            json!({ "number": 1, "claim_id": claim_id, "criteria_met": [1], "summary": "Limited logins" }),
         )
         .await?;
 
@@ -1003,6 +1010,9 @@ async fn a_finished_task_is_followed_up_instead_of_claimed_again() -> TestResult
             json!({ "number": 1, "claim_id": claim_id, "criteria_met": [1], "summary": "Ranked by date" }),
         )
         .await?;
+    fixture
+        .ok("reopen_milestone", json!({ "number": 1 }))
+        .await?;
 
     // Act
     let reclaimed = fixture
@@ -1320,7 +1330,13 @@ async fn an_agent_cancels_a_task_with_a_reason_that_every_reader_shows() -> Test
     );
     assert_eq!(
         childless,
-        (false, "#2 is canceled: Nothing depends on it".to_owned())
+        (
+            false,
+            "#2 is canceled: Nothing depends on it\nM1 Oven and diffs is closed as canceled: no \
+             task under it is open, so Sync closed it. Reopen it with reopen_milestone if more \
+             work follows."
+                .to_owned()
+        )
     );
     assert!(
         read.contains("Reason:\n    The mobile app\n    is dropped\n"),
@@ -2018,7 +2034,10 @@ async fn a_task_with_criteria_is_finished_only_with_every_number_named_and_then_
     );
     assert_eq!(
         finished,
-        "Finished #1 Fix the oven. Its claim has ended.\nAcceptance criteria confirmed: 2 of 2."
+        format!(
+            "Finished #1 Fix the oven. Its claim has ended.\nAcceptance criteria confirmed: 2 of \
+             2.{M1_CLOSED_AS_DONE}"
+        )
     );
     assert!(read.contains("State: done\n"), "{read}");
     assert!(
@@ -2090,7 +2109,10 @@ async fn a_checkpoint_or_task_without_criteria_finishes_without_naming_any() -> 
                 .starts_with("criteria_met must be empty: #2 has no acceptance criteria"),
         "{naming:?}"
     );
-    assert_eq!(empty, "Finished #2 Plan the docs. Its claim has ended.");
+    assert_eq!(
+        empty,
+        format!("Finished #2 Plan the docs. Its claim has ended.{M1_CLOSED_AS_DONE}")
+    );
     assert!(!read.contains("Acceptance criteria"), "{read}");
 
     Ok(())

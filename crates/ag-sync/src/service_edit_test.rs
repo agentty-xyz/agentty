@@ -751,6 +751,7 @@ async fn a_follow_up_names_the_closed_task_it_follows_and_the_runway_reads_the_o
             None,
         )
         .await?;
+    service.reopen_milestone(project, &octocat(), 1).await?;
     let mut follow = plain("Draw the seed chart");
     follow.follows_up = Some(1);
     service.create_task(project, &octocat(), &follow).await?;
@@ -798,6 +799,11 @@ async fn a_milestone_read_shows_closed_tasks_even_when_open_ones_fill_the_group(
     let mut claimed = plain(&words[0]);
     claimed.claim = true;
     let held = service.create_task(project, &octocat(), &claimed).await?;
+    for word in &words[1..=2 * super::MILESTONE_GROUP_ROWS + 1] {
+        service
+            .create_task(project, &octocat(), &plain(word))
+            .await?;
+    }
     service
         .finish_task(
             project,
@@ -808,11 +814,6 @@ async fn a_milestone_read_shows_closed_tasks_even_when_open_ones_fill_the_group(
             None,
         )
         .await?;
-    for word in &words[1..=2 * super::MILESTONE_GROUP_ROWS + 1] {
-        service
-            .create_task(project, &octocat(), &plain(word))
-            .await?;
-    }
 
     // Act
     let read = service.read_milestone(project, 1).await?;

@@ -18,7 +18,7 @@ use crate::domain::account::Account;
 use crate::domain::event::Event;
 use crate::domain::member::{Invitation, InvitationId, Member};
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, Notice, NoticeKey, NoticeStatus};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
@@ -251,6 +251,24 @@ static NOTICE: Table = Table {
     order: "task, set_at_ms",
 };
 
+/// A project's milestone-closed notices.
+static CLOSURE_NOTICE: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("milestone", Int),
+        ("closed_at_ms", Int),
+        ("attempts", Int),
+        ("created_at_ms", Int),
+        ("due_at_ms", Int),
+        ("outcome", Text),
+        ("status", Text),
+        ("updated_at_ms", Int),
+    ],
+    key: 3,
+    name: "closure_notice",
+    order: "milestone, closed_at_ms",
+};
+
 /// The live tokens, found by the hash of their secret.
 static TOKEN: Table = Table {
     columns: &[
@@ -353,6 +371,7 @@ pub(super) async fn load(
 
     Ok(Some(Ledger {
         claims: claims(&CLAIM.select(connection, own).await?)?,
+        closures: closures(&CLOSURE_NOTICE.select(connection, own).await?)?,
         decisions: decisions(&DECISION.select(connection, own).await?)?,
         dependencies: dependencies(&DEPENDENCY.select(connection, own).await?)?,
         embeddings: embeddings(&EMBEDDING.select(connection, own).await?)?,
@@ -455,6 +474,9 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
     }
     for notice in ledger.notices.values() {
         snapshot.insert(&NOTICE, notice_row(project, notice));
+    }
+    for notice in ledger.closures.values() {
+        snapshot.insert(&CLOSURE_NOTICE, closure_row(project, notice));
     }
 
     Ok(())
@@ -1009,6 +1031,54 @@ fn notices(rows: &[Row]) -> Result<BTreeMap<NoticeKey, Notice>, SqliteError> {
     }
 
     Ok(notices)
+}
+
+/// Returns the row of the milestone-closed `notice` of the project `project`.
+fn closure_row(project: &str, notice: &Notice<ClosureKey>) -> Row {
+    Row::new()
+        .text(project)
+        .int(notice.key.milestone)
+        .int(notice.key.closed_at_ms)
+        .int(notice.attempts)
+        .int(notice.created_at_ms)
+        .int(notice.due_at_ms)
+        .opt_text(notice.outcome.map(notice::outcome_name))
+        .text(notice.status.as_str())
+        .int(notice.updated_at_ms)
+}
+
+/// Reads the milestone-closed notices of a project.
+fn closures(rows: &[Row]) -> Result<BTreeMap<ClosureKey, Notice<ClosureKey>>, SqliteError> {
+    let mut closures = BTreeMap::new();
+    for row in rows {
+        let mut cells = after_project(row)?;
+        let key = ClosureKey {
+            milestone: cells.int()?,
+            closed_at_ms: cells.int()?,
+        };
+        let attempts = cells.int()?;
+        let created_at_ms = cells.int()?;
+        let due_at_ms = cells.int()?;
+        let outcome = cells
+            .opt_text()?
+            .map(|name| notice::parse_outcome(&name).ok_or(SqliteError::Malformed))
+            .transpose()?;
+        let status = NoticeStatus::parse(&cells.text()?).ok_or(SqliteError::Malformed)?;
+        closures.insert(
+            key,
+            Notice {
+                attempts,
+                created_at_ms,
+                due_at_ms,
+                key,
+                outcome,
+                status,
+                updated_at_ms: cells.int()?,
+            },
+        );
+    }
+
+    Ok(closures)
 }
 
 /// Reads a token and the hash of its secret from its row.

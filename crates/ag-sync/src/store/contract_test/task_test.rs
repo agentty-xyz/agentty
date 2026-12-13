@@ -407,14 +407,17 @@ pub(crate) async fn canceling_closes_an_open_task_and_ends_its_claim(
     let changes = store.changes(&key()?, 3, 10).await?;
 
     // Assert
-    assert_eq!(canceled.task.status, TaskStatus::Canceled);
-    assert_eq!(canceled.task.closed_at_ms, Some(TEST_NOW_MS + 7));
-    assert_eq!(canceled.hold, None);
-    assert_eq!(canceled.task.summary.as_deref(), Some("Superseded\nby #2"));
-    assert_eq!(canceled.task.result_url, None);
+    assert_eq!(canceled.entry.task.status, TaskStatus::Canceled);
+    assert_eq!(canceled.entry.task.closed_at_ms, Some(TEST_NOW_MS + 7));
+    assert_eq!(canceled.entry.hold, None);
+    assert_eq!(
+        canceled.entry.task.summary.as_deref(),
+        Some("Superseded\nby #2")
+    );
+    assert_eq!(canceled.entry.task.result_url, None);
     assert_eq!(
         store.task(&key()?, 1, None).await?.entry.task.summary,
-        canceled.task.summary
+        canceled.entry.task.summary
     );
     assert!(matches!(
         again,
@@ -427,7 +430,11 @@ pub(crate) async fn canceling_closes_an_open_task_and_ends_its_claim(
         missing,
         Err(SyncError::Refused(Refusal::TaskNotFound(2)))
     ));
-    assert_eq!(changes.events.len(), 1);
+    assert_eq!(
+        changes.events.len(),
+        2,
+        "the cancellation and the milestone it closed"
+    );
     assert_eq!(changes.events[0].kind, EventKind::TaskCanceled);
     assert_eq!(changes.events[0].actor, "admin");
     assert_eq!(changes.events[0].session.as_deref(), Some("triage"));

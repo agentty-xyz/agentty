@@ -1018,7 +1018,11 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(canceled.map(|detail| render::canceled(&detail)))
+        self.reply(
+            canceled.map(|canceled| {
+                render::canceled(&canceled.detail, canceled.closed_milestone.as_ref())
+            }),
+        )
     }
 
     async fn edit_task_links(&self, caller: &On, arguments: EditLinksArguments) -> Reply {

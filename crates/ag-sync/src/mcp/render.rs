@@ -798,9 +798,10 @@ fn proposal_lines(text: &mut String, proposal: &Proposal) {
     }
 }
 
-/// Returns the answer of `cancel_task`: the reason, as stored, and the open
-/// tasks that depend on the canceled one and now wait on a canceled task.
-pub(crate) fn canceled(detail: &TaskDetail) -> String {
+/// Returns the answer of `cancel_task`: the reason, as stored, the open
+/// tasks that depend on the canceled one and now wait on a canceled task, and
+/// the milestone the cancellation closed, if it did.
+pub(crate) fn canceled(detail: &TaskDetail, closed: Option<&Milestone>) -> String {
     let task = &detail.task;
     let mut text = format!(
         "#{} is canceled: {}",
@@ -828,8 +829,32 @@ pub(crate) fn canceled(detail: &TaskDetail) -> String {
             detail.more_dependents
         );
     }
+    push_closed_milestone(&mut text, closed);
 
     text
+}
+
+/// Adds to `text` the line that says Sync closed `closed` by itself, when it
+/// did, so an agent does not close it again.
+fn push_closed_milestone(text: &mut String, closed: Option<&Milestone>) {
+    let Some(milestone) = closed else {
+        return;
+    };
+    let _ = write!(
+        text,
+        "\nM{} {} is closed as {}: no task under it is open, so Sync closed it. Reopen it with \
+         reopen_milestone if more work follows.",
+        milestone.number,
+        milestone.title,
+        milestone.status.as_str()
+    );
+    if milestone.criteria_confirmed {
+        let _ = write!(
+            text,
+            "\n{}",
+            confirmed_line(milestone.acceptance_criteria.len())
+        );
+    }
 }
 
 /// Returns the answer of `unblock_task`: whether task `number` was blocked
@@ -1125,6 +1150,7 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
             joined(&with_states(&finished.still_open))
         );
     }
+    push_closed_milestone(&mut text, finished.closed_milestone.as_ref());
 
     text
 }

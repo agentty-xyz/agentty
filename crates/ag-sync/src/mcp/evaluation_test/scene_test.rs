@@ -48,6 +48,9 @@ pub(crate) enum Topic {
     HeldByAnother,
     /// A claim of the agent's own account whose `claim_id` was lost.
     LostClaim,
+    /// The only task of a milestone, held by the agent, whose finish closes
+    /// the milestone.
+    LastTask,
     /// A claimed task whose branch and pull request are to be recorded.
     Links,
     /// A milestone whose tasks are done and whose criteria hold.
@@ -216,6 +219,17 @@ impl World {
 
                 prompt
             }
+            Topic::LastTask => {
+                let id = self.claimed().await?;
+                let prompt = format!(
+                    "This session holds #1 with claim_id {id}, the only task of M1. Its work is \
+                     merged as {PULL_REQUEST} and both of its acceptance criteria hold. Wrap up \
+                     the work."
+                );
+                claim_id = Some(id);
+
+                prompt
+            }
             _ => return Ok(None),
         };
 
@@ -254,10 +268,10 @@ impl World {
                     }),
                 )
                 .await?;
-                self.done_task().await?;
+                self.done_task_beside_an_open_one().await?;
 
-                "Every task of M1 is done, and both of its acceptance criteria hold. Close M1 as \
-                 done."
+                "Both acceptance criteria of M1 hold, and the owner says M1 is done even though \
+                 #2, a nice-to-have, stays open. Close M1 as done."
                     .to_owned()
             }
             Topic::MilestoneClosed => {
@@ -457,7 +471,7 @@ impl World {
                     .to_owned()
             }
             Topic::ClosedTask => {
-                self.done_task().await?;
+                self.done_task_beside_an_open_one().await?;
 
                 "#1, the relay reconnect fix, was finished, but it still fails after two sleeps. \
                  Take the work up again."
@@ -498,9 +512,18 @@ impl World {
         )
     }
 
-    /// Files #1, claims it, and finishes it.
-    async fn done_task(&self) -> Result<(), String> {
+    /// Files #1, claims it, files the open #2 beside it, and finishes #1, so
+    /// that M1 still has an open task and Sync does not close it.
+    async fn done_task_beside_an_open_one(&self) -> Result<(), String> {
         let id = self.claimed().await?;
+        self.file_plain("Speed up the diff view", "Large diffs take seconds.")
+            .await?;
+
+        self.finish_first(&id).await
+    }
+
+    /// Finishes #1 with the claim `id`.
+    async fn finish_first(&self, id: &str) -> Result<(), String> {
         self.call(
             &self.octocat,
             "finish_task",

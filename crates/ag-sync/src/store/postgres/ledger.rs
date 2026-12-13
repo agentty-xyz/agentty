@@ -27,7 +27,7 @@ use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
 use crate::domain::event::Subject;
 use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, Milestone, MilestoneText};
-use crate::domain::notice::{self, Notice, NoticeKey};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey};
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
@@ -232,6 +232,115 @@ impl Ledger {
         .await?;
 
         Ok(())
+    }
+
+    /// Inserts the pending milestone-closed notice `notice`.
+    pub(crate) async fn insert_closure(
+        &mut self,
+        notice: &Notice<ClosureKey>,
+    ) -> Result<(), SyncError> {
+        sqlx::query(
+            "INSERT INTO closure_notices (project_id, milestone_number, closed_at_ms, status, \
+             attempts, due_at_ms, created_at_ms, updated_at_ms) VALUES ($1, $2, $3, 'pending', 0, \
+             $4, $5, $5)",
+        )
+        .bind(self.project)
+        .bind(notice.key.milestone.cast_signed())
+        .bind(notice.key.closed_at_ms.cast_signed())
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.created_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Returns the milestone-closed notice `key`, locking its row `FOR
+    /// UPDATE`, if the project has it.
+    pub(crate) async fn find_closure(
+        &mut self,
+        key: ClosureKey,
+    ) -> Result<Option<Notice<ClosureKey>>, SyncError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            record::closure_columns!(),
+            " FROM closure_notices n WHERE n.project_id = $1 AND n.milestone_number = $2 AND \
+             n.closed_at_ms = $3 FOR UPDATE"
+        ))
+        .bind(self.project)
+        .bind(bound(key.milestone))
+        .bind(bound(key.closed_at_ms))
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+
+        row.as_ref().map(record::closure_of).transpose()
+    }
+
+    /// Stores what `notice` changed: its status, outcome, attempts, due
+    /// time, and update time.
+    pub(crate) async fn store_closure(
+        &mut self,
+        notice: &Notice<ClosureKey>,
+    ) -> Result<(), SyncError> {
+        sqlx::query(
+            "UPDATE closure_notices SET status = $4, outcome = $5, attempts = $6, due_at_ms = $7, \
+             updated_at_ms = $8 WHERE project_id = $1 AND milestone_number = $2 AND closed_at_ms \
+             = $3",
+        )
+        .bind(self.project)
+        .bind(notice.key.milestone.cast_signed())
+        .bind(notice.key.closed_at_ms.cast_signed())
+        .bind(notice.status.as_str())
+        .bind(notice.outcome.map(notice::outcome_name))
+        .bind(notice.attempts.cast_signed())
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.updated_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Closes the milestone of task `number`, which has just closed, when
+    /// that leaves it none open, as [`milestone::automatic_closure`] decides:
+    /// it stores the status, appends the event the closure names with the
+    /// automatic body, as `actor` with the `session` label, and queues the
+    /// owner's notice, due at once. Returns the closed milestone.
+    pub(crate) async fn close_emptied_milestone(
+        &mut self,
+        number: u64,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) -> Result<Option<Milestone>, SyncError> {
+        let milestone = self.entry(number).await?.task.milestone;
+        let found = self.milestone(milestone).await?;
+        let tasks = record::milestone_tasks(&mut self.transaction, self.project, milestone).await?;
+        let Some(closure) = milestone::automatic_closure(&found, &tasks) else {
+            return Ok(None);
+        };
+        self.store_milestone_status(
+            milestone,
+            closure.status,
+            Some(at_ms),
+            closure.criteria_confirmed,
+        )
+        .await?;
+        let key = ClosureKey {
+            closed_at_ms: at_ms,
+            milestone,
+        };
+        self.insert_closure(&Notice::new(key, at_ms, at_ms)).await?;
+        self.append(
+            Subject::milestone(milestone),
+            closure.kind,
+            actor,
+            session,
+            Some(milestone::AUTOMATIC_CLOSE_BODY.to_owned()),
+            at_ms,
+        )
+        .await?;
+
+        self.find_milestone(milestone).await
     }
 
     /// Returns how many ideas the project took from `from_ms` up to, not

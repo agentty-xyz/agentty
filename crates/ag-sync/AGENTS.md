@@ -56,6 +56,11 @@ values, limits, and pure rules every store and reader computes alike live in
   because the store keeps its hash. A login is unique whatever its letter case, and
   removing a member who belongs to a project is refused. `migrations/002_roster.sql` and
   `migrations/sqlite/002_roster.sql` only add its tables.
+- A milestone closes by itself inside `finish_task` and `cancel_task` when no task under
+  it is left open (`domain::milestone::automatic_closure`), recording a notice for its
+  owner in `closure_notices` (`migrations/003_closure_notices.sql` and
+  `migrations/sqlite/003_closure_notice.sql`). `src/question_notices.rs` delivers both
+  kinds of notice.
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's
@@ -65,9 +70,10 @@ values, limits, and pure rules every store and reader computes alike live in
   program supplies. The texts a model reads are instructions: list each in
   `evaluations/inventory.toml`, which `src/mcp/inventory_test.rs` compares.
 - A port is a trait with a fake used by the tests: `notifier::Notifier` delivers a
-  question notice, `planner::Planner` plans an idea, `embedding::Embedder` turns text
-  into a vector, and `access::AccessTokens` verifies a credential the core cannot check.
-  A missing port switches its feature off; it never changes another rule.
+  question notice and a milestone-closed notice, `planner::Planner` plans an idea,
+  `embedding::Embedder` turns text into a vector, and `access::AccessTokens` verifies a
+  credential the core cannot check. A missing port switches its feature off; it never
+  changes another rule.
 - `planner::PlanningScope` is the host's say over which projects plan; without one,
   every project does while a planner runs (`SyncService::plans`). A project that does
   not plan lists no idea tool, refuses every idea use case with `Refusal::PlanningOff`,

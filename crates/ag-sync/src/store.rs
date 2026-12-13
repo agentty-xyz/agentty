@@ -23,7 +23,7 @@ pub mod postgres;
 pub mod sqlite;
 
 pub use port::{
-    Acceptance, Accepted, Changes, Claimed, Counts, DoneLife, Filing, Found, Listed,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, DoneLife, Filing, Found, Listed,
     MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
     Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
     TIMING_EVENT_KINDS, TakenIdea, TaskView,

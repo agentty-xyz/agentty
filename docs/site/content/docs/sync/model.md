@@ -84,6 +84,18 @@ work is for and where a new task belongs. It is named `M3`, by a number that cou
 - A status, `open`, `done`, or `canceled`. Closing a milestone leaves its tasks as they
   are, and reopening it makes it take new tasks again. Only an open milestone takes a
   new task or changes its title, goal, criteria, position, or dependencies.
+- A milestone closes by itself when the last open task under it finishes or is canceled,
+  in the same step. It closes as `done` when any of its tasks is done and as `canceled`
+  when all were canceled, and its `milestone_done` or `milestone_canceled` event carries
+  the body `Closed automatically: its last open task closed.` It reads its criteria as
+  confirmed when it has some and every done task that has criteria confirmed its own.
+  The answer of `finish_task` or `cancel_task` says that it closed. A milestone with no
+  task never closes on its own, `close_milestone` still closes one by hand, and
+  `reopen_milestone` opens one again for a follow-up. Each automatic close queues one
+  notice for the project's owner through the host's notifier, which a host without one
+  never sends and which the host delivers with its own settings and retries; a milestone
+  reopened before the notice goes out ends it without a call, and a later close sends
+  its own.
 
 ## Tasks
 

@@ -1,5 +1,6 @@
-//! The notifier boundary: the call that tells a task's creator that an
-//! unanswered question is about to stop the work. The program that embeds
+//! The notifier boundary: the calls that tell a task's creator that an
+//! unanswered question is about to stop the work, and a project's owner that
+//! Sync closed a milestone. The program that embeds
 //! Sync chooses the adapter, and none is built when it configures no
 //! destination. A failure names what went wrong and never a credential, the
 //! answer, or any task text, because failures are logged.
@@ -9,9 +10,9 @@ use std::fmt::{self, Display, Formatter};
 
 use async_trait::async_trait;
 
-use crate::notice::{NoticeOutcome, QuestionNotice};
+use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice};
 
-/// A port that delivers a question notice.
+/// A port that delivers the notices Sync sends.
 #[async_trait]
 pub trait Notifier: Send + Sync {
     /// Returns what the delivery did with `notice`, which ends it.
@@ -21,6 +22,18 @@ pub trait Notifier: Send + Sync {
     /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
     /// was not answered with an outcome. Every failure is retried.
     async fn send(&self, notice: &QuestionNotice) -> Result<NoticeOutcome, NotifyFailure>;
+
+    /// Returns what the delivery did with `notice`, which tells the owner of
+    /// a project that Sync closed one of its milestones. It ends the notice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
+    /// was not answered with an outcome. Every failure is retried.
+    async fn send_milestone_closed(
+        &self,
+        notice: &MilestoneClosedNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure>;
 }
 
 /// A call that ended no notice: it is tried again.

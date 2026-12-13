@@ -1037,11 +1037,11 @@ fn work_tools() -> Vec<Tool> {
              A task more than 10 open tasks deep must be a checkpoint. File a defect found in \
              merged code, in CI, or by a user as kind=bug with found_in; a finding on unmerged \
              work is a note on that work's task. A done or canceled task never reopens: file a \
-             follow-up with follows_up naming it. It is refused while open tasks look similar: \
-             read them, then claim one, or call again with their numbers in not_duplicates. A \
-             created task's answer may add `Possibly related`, at most 3 open tasks close in \
-             meaning; it never refuses a task, so depend on, link, or follow up one if it is the \
-             same work.",
+             follow-up with follows_up naming it, under an open milestone: reopen_milestone the \
+             task's first if Sync closed it. It is refused while open tasks look similar: read \
+             them, then claim one, or call again with their numbers in not_duplicates. A created \
+             task's answer may add `Possibly related`, at most 3 open tasks close in meaning; it \
+             never refuses a task, so depend on, link, or follow up one if it is the same work.",
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1104,7 +1104,9 @@ fn holding_tools() -> Vec<Tool> {
              nothing_needed=true. A task with acceptance criteria is finished only with \
              criteria_met naming every one of them, and is refused while one is unmet: finish the \
              work, or correct the criteria with edit_task when what done means changed. A done \
-             task never reopens.",
+             task never reopens. When it is the last open task of its milestone, Sync closes the \
+             milestone by itself, as done, and the answer says so: do not call close_milestone \
+             for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(
@@ -1161,12 +1163,15 @@ fn planning_tools(model: &str) -> Vec<Tool> {
             CLOSE_MILESTONE,
             "Close an open milestone as done when its goal is achieved, or as canceled when it is \
              abandoned. Its tasks stay as they are. A milestone with acceptance criteria is \
-             closed as done only with criteria_met naming every one of them.",
+             closed as done only with criteria_met naming every one of them. Sync closes a \
+             milestone by itself when its last open task is finished or canceled, so call this \
+             for any other close, such as a milestone that has no task.",
             schema_for_type::<CloseMilestoneArguments>(),
         ),
         writing(
             REOPEN_MILESTONE,
-            "Open a closed milestone again, so it takes new tasks.",
+            "Open a closed milestone again, so it takes new tasks, such as a follow-up of a task \
+             that Sync closed the milestone with.",
             schema_for_type::<MilestoneArguments>(),
         ),
         writing(
@@ -1284,7 +1289,9 @@ fn correcting_tools() -> Vec<Tool> {
              canceled task is final and never reopens, and the tasks that depend on it are left \
              with a broken dependency. Cancel only work that will not be done: finish_task for \
              work that is done, release_task to stop without abandoning it. Ends the claim and \
-             clears the block. Works with or without a claim.",
+             clears the block. Works with or without a claim. When it is the last open task of \
+             its milestone, Sync closes the milestone by itself, as done if any of its tasks is \
+             done and otherwise as canceled, and the answer says so.",
             schema_for_type::<CancelArguments>(),
         ),
     ]
