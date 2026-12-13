@@ -59,8 +59,8 @@ impl TurnInput {
     /// Its joined text is `shared`, a blank line, and `own`, as for any
     /// two text blocks; a model that caches at content-block boundaries
     /// receives the two as separate blocks and marks `shared` for caching.
-    /// Context compaction, which renders every block-carrying input as one
-    /// line, joins the two with a space instead.
+    /// Context compaction joins the blocks of such input with a space
+    /// instead.
     pub fn with_shared_text(shared: impl Into<String>, own: impl Into<String>) -> Self {
         Self {
             blocks: vec![
@@ -153,9 +153,10 @@ impl TurnInput {
     ///
     /// Text-only input normalizes to [`ModelMessage::User`]; image-bearing
     /// input and input with a shared prefix keep their exact blocks in
-    /// [`ModelMessage::UserInput`]. Stores persist this message's blocks for
-    /// the current turn; the shared prefix is a caching hint for this
-    /// request only, so a reloaded input sends the same blocks unmarked.
+    /// [`ModelMessage::UserInput`]. The shared prefix is a caching hint that
+    /// `StoredTurnInput` does not persist: text-only input reloaded from
+    /// SQLite becomes one joined [`ModelMessage::User`], while `MemoryStore`
+    /// returns the message as it was stored.
     pub fn into_user_message(self) -> ModelMessage {
         if self.has_images() || self.shared_prefix > 0 {
             ModelMessage::UserInput(self)

@@ -201,6 +201,27 @@ fn stored_input_round_trips_through_json() {
 
 #[cfg(feature = "sqlite")]
 #[test]
+fn stored_shared_text_reloads_as_one_joined_user_message() {
+    // Arrange
+    let input = TurnInput::with_shared_text("Shared prompt", "Own instruction");
+
+    // Act
+    let payload = serde_json::to_string(&StoredTurnInput::from(&input)).expect("encode");
+    let reloaded = serde_json::from_str::<StoredTurnInput>(&payload)
+        .expect("decode")
+        .into_input()
+        .expect("valid stored input")
+        .into_user_message();
+
+    // Assert
+    assert_eq!(
+        reloaded,
+        ModelMessage::User("Shared prompt\n\nOwn instruction".to_string())
+    );
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
 fn stored_input_decodes_beyond_current_input_bounds() {
     // Arrange
     let image = png_image(4);
