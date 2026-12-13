@@ -1002,17 +1002,20 @@ fn inspection_cases() -> Vec<Case> {
             name: "unchanged-import-is-not-missing",
             orchestration: None,
             permission_mode: PermissionMode::ReadOnly,
-            prompt: include_str!("../src/app/template/review_assist_prompt.md")
-                .replace("{{ review_rules }}", "[]")
-                .replace(
-                    "{{ session_chat_history }}",
-                    "````text\nNo scope changes.\n````",
-                )
-                .replace(
-                    "{{ fenced_diff }}",
-                    "````diff\ndiff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ \
-                     b/src/lib.rs\n@@ -4 +4 @@\n-    None\n+    Some(Duration::from_secs(1))\n````",
-                ),
+            prompt: single_batch_review_prompt(
+                &include_str!("../src/app/template/review_assist_prompt.md")
+                    .replace("{{ review_rules }}", "[]")
+                    .replace(
+                        "{{ session_chat_history }}",
+                        "````text\nNo scope changes.\n````",
+                    )
+                    .replace(
+                        "{{ fenced_diff }}",
+                        "````diff\ndiff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ \
+                         b/src/lib.rs\n@@ -4 +4 @@\n-    None\n+    \
+                         Some(Duration::from_secs(1))\n````",
+                    ),
+            ),
             review_expectations: Vec::new(),
             session_turn_kind: SessionTurnKind::Chat,
             request_kind: AgentRequestKind::FocusedReview,
@@ -5358,6 +5361,16 @@ const REPORT_SOURCE: &str = r##"pub fn title_line(title: &str) -> String {
 }
 "##;
 
+/// Ends a rendered review prompt as a single-batch discovery request does:
+/// the cross-file guidance follows the shared review prompt.
+fn single_batch_review_prompt(prompt: &str) -> String {
+    format!(
+        "{}\n\n{}",
+        prompt.trim_end(),
+        include_str!("../src/app/template/review_single_batch_cross_file_prompt.txt").trim_end()
+    )
+}
+
 pub(crate) fn positive_review_cases() -> Vec<Case> {
     [
         (
@@ -5430,24 +5443,27 @@ pub(crate) fn positive_review_cases() -> Vec<Case> {
             name,
             orchestration: None,
             permission_mode: PermissionMode::ReadOnly,
-            prompt: include_str!("../src/app/template/review_assist_prompt.md")
-                .replace(
-                    "{{ review_rules }}",
-                    &json!([
-                        "Rust: trace callers and compound conditions across paused and immediate \
-                         paths.",
-                        "Tests: verify setup preconditions and fixture no-op paths.",
-                        "Reuse and simplification: search the repository for existing functions, \
-                         types, and helpers that already provide added behavior, and check \
-                         whether added code repeats itself or has a materially simpler equivalent."
-                    ])
-                    .to_string(),
-                )
-                .replace(
-                    "{{ session_chat_history }}",
-                    &format!("````text\n{requirement}\n````"),
-                )
-                .replace("{{ fenced_diff }}", &format!("{fence}diff\n{diff}{fence}")),
+            prompt: single_batch_review_prompt(
+                &include_str!("../src/app/template/review_assist_prompt.md")
+                    .replace(
+                        "{{ review_rules }}",
+                        &json!([
+                            "Rust: trace callers and compound conditions across paused and \
+                             immediate paths.",
+                            "Tests: verify setup preconditions and fixture no-op paths.",
+                            "Reuse and simplification: search the repository for existing \
+                             functions, types, and helpers that already provide added behavior, \
+                             and check whether added code repeats itself or has a materially \
+                             simpler equivalent."
+                        ])
+                        .to_string(),
+                    )
+                    .replace(
+                        "{{ session_chat_history }}",
+                        &format!("````text\n{requirement}\n````"),
+                    )
+                    .replace("{{ fenced_diff }}", &format!("{fence}diff\n{diff}{fence}")),
+            ),
             captured_diff: Some(diff),
             request_kind: AgentRequestKind::FocusedReview,
             required: vec!["suggestions"],

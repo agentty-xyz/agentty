@@ -715,6 +715,7 @@ async fn malformed_pinned_inputs_fail_the_join_without_provider_work() {
         progress: Arc::new(|_| {}),
         render: Arc::new(render()),
         request: request(),
+        single_batch: true,
         state: Arc::new(ReviewState::new(String::new(), 1, Arc::new(|_| {}))),
     };
 

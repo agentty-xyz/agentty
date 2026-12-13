@@ -169,14 +169,19 @@ async fn every_review_pass_repeats_the_shared_prompt_before_its_instruction() {
 
     // Assert
     let prompts = prompts.lock().expect("prompts");
-    assert_eq!(prompts.len(), 3, "discovery, cross-file, and reduce");
-    let (discovery, cross_file, reduction) = (&prompts[0], &prompts[1], &prompts[2]);
-    let instruction = cross_file
-        .strip_prefix(discovery.as_str())
-        .expect("the cross-file pass repeats the discovery prompt");
     assert_eq!(
-        instruction,
-        format!("\n\n{}", crate::app::review_prompt::CROSS_FILE_INSTRUCTION)
+        prompts.len(),
+        2,
+        "a single batch sends discovery and reduce, without a cross-file pass"
+    );
+    let (discovery, reduction) = (&prompts[0], &prompts[1]);
+    let shared = discovery
+        .strip_suffix(crate::app::review_prompt::single_batch_instruction())
+        .and_then(|prompt| prompt.strip_suffix("\n\n"))
+        .expect("discovery ends with the cross-file guidance");
+    assert!(
+        shared.trim_end().ends_with("```"),
+        "the shared prompt ends with the fenced diff: {shared}"
     );
     let (history_prefix, _) = discovery
         .split_once("Unified diff:")
@@ -1854,7 +1859,7 @@ async fn spawn_review_assist_task_with_client_emits_completed_review() {
     let request_id = uuid::Uuid::new_v4();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let mut run_client = ag_worker::MockRunClient::new();
-    run_client.expect_submit().times(2).returning(|request| {
+    run_client.expect_submit().times(1).returning(|request| {
         assert_eq!(request.harness, (AgentKind::Antigravity).to_string());
         assert_eq!(
             request.permission_mode,
@@ -1919,15 +1924,8 @@ async fn spawn_review_assist_task_with_client_emits_completed_review() {
                 ..
             }
         ));
-        let boundary = app_event_rx.recv().await.expect("boundary progress");
-        assert!(matches!(
-            boundary,
-            AppEvent::ReviewProgressUpdated {
-                progress: crate::app::review::ReviewProgress::CrossFile,
-                ..
-            }
-        ));
-        // A single batch without candidates settles without a reduce request.
+        // A single batch sends no cross-file request, and without candidates
+        // it settles without a reduce request.
         app_event_rx.recv().await.expect("completed review")
     })
     .await
@@ -2127,8 +2125,9 @@ fn focused_review_phases_share_a_thirty_minute_deadline() {
 
 #[tokio::test(start_paused = true)]
 async fn one_deadline_allows_every_phase_within_it_but_caps_their_total() {
-    // Scaled from the production budget: 3 x 6 of 30 minutes completes, while
-    // 3 x 11 stops consolidation at the shared deadline. The paused clock
+    // Scaled from the production budget: a single batch has two timed phases,
+    // discovery and consolidation. 2 x 6 of 30 minutes completes, while
+    // 2 x 18 stops consolidation at the shared deadline. The paused clock
     // moves only while a provider call sleeps, so persistence latency never
     // counts against the deadline. The short scale keeps the clock far below
     // the store pool's acquire and idle timeouts. The cases share one clock,
@@ -2143,11 +2142,11 @@ async fn one_deadline_allows_every_phase_within_it_but_caps_their_total() {
     let (complete_elapsed, complete) =
         review_with_phase_delay(&clock, complete_delay, deadline).await;
     let (partial_elapsed, partial) =
-        review_with_phase_delay(&clock, Duration::from_millis(450), deadline).await;
+        review_with_phase_delay(&clock, Duration::from_millis(600), deadline).await;
 
     // Assert
     assert!(
-        complete_elapsed >= complete_delay * 3,
+        complete_elapsed >= complete_delay * 2,
         "{complete_elapsed:?}"
     );
     assert!(complete_elapsed < deadline, "{complete_elapsed:?}");
@@ -2594,7 +2593,7 @@ async fn completed_review_retains_checkpoints_until_persistence() {
         .await
         .expect("session");
     let mut client = ag_worker::MockRunClient::new();
-    client.expect_submit().times(2).returning(|_| {
+    client.expect_submit().times(1).returning(|_| {
         Ok(OneShotSubmission {
             response: AgentResponse::plain(
                 r#"{"project_impact":["Completed review retained"],"suggestions":[]}"#,
@@ -2637,7 +2636,7 @@ async fn completed_review_retains_checkpoints_until_persistence() {
         .await
         .expect("retained checkpoints");
     assert_eq!(
-        checkpoints, 2,
+        checkpoints, 1,
         "publishing the event must not discard durable evidence"
     );
     database

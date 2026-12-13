@@ -1780,6 +1780,19 @@ cases = [
 ]
 
 [[instruction]]
+id = "review_single_batch_cross_file_prompt"
+kind = "template"
+source = "apps/agentty/src/app/template/review_single_batch_cross_file_prompt.txt"
+owner = "agentty"
+sha256 = "2de8bc201171a8610960ee07d7c68eda4de30cf2ca13321daed6cf01d07a6fb4"
+cases = [
+    "unchanged-import-is-not-missing",
+    "immediate-review-bypasses-question",
+    "fixture-rewrite-silently-noops",
+    "added-code-duplicates-existing-helper",
+]
+
+[[instruction]]
 id = "session_checkpoint_prompt"
 kind = "template"
 source = "apps/agentty/src/app/template/session_checkpoint_prompt.md"
