@@ -37,8 +37,9 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"{\"project_impact\
 "#;
 
 /// Verifies project criteria, host source anchors, and individual warnings for
-/// unverified citations in the TUI. The independent single-batch pass finds
-/// a supported risk omitted by the first pass.
+/// unverified citations in the TUI. The single-batch discovery request
+/// carries the cross-file guidance, and reduce rejects its unsupported
+/// candidate while keeping the supported risks.
 #[tokio::test]
 async fn test_focused_review_evidence_and_project_rules() -> E2eResult {
     // Arrange, Act, Assert
@@ -52,7 +53,6 @@ async fn test_focused_review_evidence_and_project_rules() -> E2eResult {
             std::fs::write(worktree.join("src/main.rs"), "fn main() {\n    run();\n}\n")?;
             std::fs::create_dir_all(worktree.join(".agentty"))?;
             std::fs::write(worktree.join(".agentty/review-rules.json"), r#"{"rules":[{"extensions":["rs"],"path_prefix":"src/","instructions":"Check request authorization"}]}"#)?;
-            let candidates = serde_json::json!({"project_impact":[],"suggestions":[{"details":"Unverified candidate","severity":"high"}]});
             let mut verified = serde_json::json!({"project_impact":[],"suggestions":[{
                 "details":"src/main.rs:999:12: Verified authorization risk; enclosing function at src/main.rs:1", "severity":"high",
                 "evidence": {"correction":"Restore validation", "end_line":999,
@@ -62,7 +62,12 @@ async fn test_focused_review_evidence_and_project_rules() -> E2eResult {
             }, {
                 "details":"src/missing.rs:888: No matching source", "severity":"medium", "evidence":null
             }]});
-            let boundary = verified.clone();
+            // Discovery returns the unsupported candidate before both risks.
+            let mut candidates = verified.clone();
+            candidates["suggestions"]
+                .as_array_mut()
+                .expect("suggestions")
+                .insert(0, serde_json::json!({"details":"Unverified candidate","severity":"high"}));
             verified["candidate_decisions"] = serde_json::json!([
                 {"candidate_index":0,"suggestion_index":null,"reason":"The original candidate has no source support"},
                 {"candidate_index":1,"suggestion_index":0,"reason":"Verified request authorization path"},
@@ -83,16 +88,16 @@ esac
 printf '%s\n' '{{"type":"system","subtype":"init"}}'
 case "$prompt" in
   *"Reduce review:"*) printf '%s\n' '{}' ;;
-  *"Cross-file review:"*)
+  *"Single-batch review:"*)
     case "$prompt" in
       *"+    run();"*) ;;
-      *) printf 'original source missing from boundary pass\n' >&2; exit 1 ;;
+      *) printf 'original source missing from discovery\n' >&2; exit 1 ;;
     esac
     printf '%s\n' '{}'
     ;;
-  *) printf '%s\n' '{}' ;;
+  *) printf 'unexpected review request\n' >&2; exit 1 ;;
 esac
-"#, envelope(verified), envelope(boundary), envelope(candidates));
+"#, envelope(verified), envelope(candidates));
             let path = env.stub_bin.join("claude");
             std::fs::write(&path, script)?;
             #[cfg(unix)]
