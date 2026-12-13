@@ -53,7 +53,7 @@ client that platform serves. Agentty accepts no inbound connections for it. A pa
 device can send prompts that agents run with the session's permissions, so pairing, the
 limited set of things a paired device may do, and the encryption between a device and
 Agentty are security boundaries. See
-[Remote Control](https://agentty.xyz/docs/usage/remote-control/) for how to use it and
+[Agentty Remote](https://agentty.xyz/docs/usage/remote-control/) for how to use it and
 [Remote Control Design](https://agentty.xyz/docs/architecture/remote-control-design/)
 for its trust model.
 

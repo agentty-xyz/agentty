@@ -87,7 +87,7 @@ Claude or Codex, speed. See [Settings Scope](@/docs/usage/workflow.md#settings-s
 ## Platform
 
 See [Agentty Platform](@/docs/usage/platform.md) and
-[Remote Control](@/docs/usage/remote-control.md).
+[Agentty Remote](@/docs/usage/remote-control.md).
 
 | Key                 | Action                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------ |

@@ -19,8 +19,8 @@ boundaries, orchestration, and change paths.
   paths for common contribution scenarios.
 - [Testability Boundaries](@/docs/architecture/testability-boundaries.md) documents
   trait boundaries and deterministic testing guidance for external integrations.
-- [`ag-harness` Design](@/docs/architecture/ag-harness-design.md) documents the native
-  model loop, durable sessions, tools, and provider transports.
+- [Agentty Harness Design](@/docs/architecture/ag-harness-design.md) documents the
+  native model loop, durable sessions, tools, and provider transports.
 - [Execution Graphs](@/docs/architecture/execution-graphs.md) documents the design
   reasons behind graph snapshots, dispatch, exact result handoffs, and recovery.
 - [Remote Control Design](@/docs/architecture/remote-control-design.md) documents the

@@ -8,7 +8,7 @@ weight = 10
 device drive sessions through one frame protocol carried by a relay. Agentty keeps an
 outbound connection to the relay that its [Agentty Platform](@/docs/usage/platform.md)
 names, and the platform serves the web client that devices run. This page records the
-design and the decisions behind it. [Remote Control](@/docs/usage/remote-control.md)
+design and the decisions behind it. [Agentty Remote](@/docs/usage/remote-control.md)
 covers how to use it.
 
 <!-- more -->

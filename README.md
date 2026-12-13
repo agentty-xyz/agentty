@@ -79,8 +79,8 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   remote control.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
   authentication, and models.
-- [Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and configuration,
-  with guides to running it locally and on Fly.io.
+- [Agentty Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and
+  configuration, with guides to running it locally and on Fly.io.
 - [Architecture](https://agentty.xyz/docs/architecture/) and
   [core components](https://agentty.xyz/docs/core-components/), including the
   programmatic session API's

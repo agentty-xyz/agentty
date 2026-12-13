@@ -50,7 +50,7 @@ Packages that ship binaries (`agentty`, `ag-harness-cli`, `ag-release`, `sync-se
 library, and an app keeps only logic nothing else uses. Repository maintenance checks
 are the root `xtask/` package; release planning, packaging, the release workflow, and
 the published-crate checks are the `ag-release` app under `apps/`. See
-[`ag-harness` Design](@/docs/architecture/ag-harness-design.md) for its component
+[Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
 harness sessions calls first in `main` so its executable serves as the native sandbox
 helper; see the
