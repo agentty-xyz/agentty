@@ -782,6 +782,7 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
                 "plan entry, step number, or another tracker's numbering",
                 "One task is one pull request or one change's commits",
                 "file kind=checkpoint",
+                "file no task that waits on it, directly or through other tasks",
                 "more than 10 open tasks deep must be a checkpoint",
                 "kind=bug with found_in",
                 "a note on that work's task",
