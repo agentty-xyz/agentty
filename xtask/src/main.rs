@@ -69,8 +69,7 @@ enum Command {
     ModuleRouters,
     /// Validates that `standards.toml` names existing exports, that
     /// exported instructions, skills, and rules name nothing only this
-    /// workspace has, and that the exported protocol schema and types stand
-    /// alone and name one protocol version.
+    /// workspace has, and that every shared tool is pinned and locked.
     #[command(name = "check-standards")]
     Standards,
     /// Compares repeated CI timing artifacts with matching provenance.

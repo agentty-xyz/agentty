@@ -11,16 +11,15 @@ use std::{env, fs, io};
 use tempfile::{TempDir, tempdir};
 
 /// Repository files the fixture writes and its stub `git ls-files` lists.
-const FILES: [(&str, &str); 17] = [
+const FILES: [(&str, &str); 15] = [
     (
         "standards.toml",
-        "version = 5\nfiles = [\"clippy.toml\"]\nskills = []\n\n[toolchain]\nfile = \
+        "version = 6\nfiles = [\"clippy.toml\"]\nskills = []\n\n[toolchain]\nfile = \
          \"rust-toolchain.toml\"\n\n[lints]\nmanifest = \"Cargo.toml\"\n\n[rules]\ndirectory = \
          \"lint/rules/shared\"\ntests = \"lint/rule-tests/shared\"\n\n[[instructions]]\nfile = \
          \"AGENTS.md\"\nsections = [\"Shared\"]\n\n[design]\nguide = \"design/DESIGN.md\"\nfiles \
          = [\"design/tokens.css\"]\ntokens = \"design/tokens.json\"\nassets = \
-         [\"design/mark.svg\"]\n\n[protocol]\nschema = \"schema/protocol.json\"\ntypes = \
-         \"schema/protocol.ts\"\n\n[tools]\nconfig = \"mise.toml\"\nlock = \"mise.lock\"\nnames = \
+         [\"design/mark.svg\"]\n\n[tools]\nconfig = \"mise.toml\"\nlock = \"mise.lock\"\nnames = \
          [\"prek\"]\n",
     ),
     ("mise.toml", "[tools]\nprek = \"0.4.14\"\n"),
@@ -29,15 +28,6 @@ const FILES: [(&str, &str); 17] = [
         "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = \
          [\"0.4.14\"]\n\n[tools.prek.\"platforms.linux-x64\"]\nchecksum = \
          \"sha256:00\"\n\n[tools.prek.\"platforms.macos-arm64\"]\nchecksum = \"sha256:01\"\n",
-    ),
-    (
-        "schema/protocol.json",
-        "{ \"x-protocol-version\": 1, \"$ref\": \"#/$defs/Frame\", \"$defs\": { \"Frame\": {} } \
-         }\n",
-    ),
-    (
-        "schema/protocol.ts",
-        "// Generated from `ag-demo`.\nexport type ProtocolVersion = 1;\n",
     ),
     ("design/DESIGN.md", "# Design\n\nLoad `tokens.css` first.\n"),
     ("design/tokens.css", ":root {\n  --color-bg: #000000;\n}\n"),
@@ -149,9 +139,6 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
         )
         .expect("unportable guide");
     fixture
-        .write("schema/protocol.ts", "export type ProtocolVersion = 2;\n")
-        .expect("protocol types out of step");
-    fixture
         .write(
             "mise.lock",
             "[[tools.prek]]\nversion = \"0.4.14\"\nspecifiers = [\"0.4.14\"]\n",
@@ -163,7 +150,7 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
     assert!(valid.status.success(), "{valid:?}");
     assert!(
         String::from_utf8_lossy(&valid.stdout)
-            .contains("Standards manifest passed (11 exported documents).")
+            .contains("Standards manifest passed (9 exported documents).")
     );
     assert!(!invalid.status.success());
     let report = String::from_utf8_lossy(&invalid.stdout);
@@ -177,13 +164,6 @@ fn cli_reports_success_and_the_location_of_unportable_exports() {
     );
     assert!(
         report.contains("mise.lock: prek 0.4.14 has no checksummed linux-x64 entry"),
-        "{report}"
-    );
-    assert!(
-        report.contains(
-            "schema/protocol.ts: ProtocolVersion 2 differs from x-protocol-version 1 in \
-             schema/protocol.json"
-        ),
         "{report}"
     );
 }
