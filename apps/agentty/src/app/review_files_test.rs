@@ -1,11 +1,15 @@
 //! Changed-file section tests: which changed files a review prompt carries,
 //! their size bounds, and the room left for each pass's instruction.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use ag_protocol::fenced_file;
 use tempfile::{TempDir, tempdir};
 
-use super::{MAX_FILE_BYTES, MAX_TOTAL_BYTES, PASS_INSTRUCTION_ROOM, fits, render_with, section};
+use super::{
+    MAX_FILE_BYTES, MAX_TOTAL_BYTES, MIN_FILE_ROOM, PASS_INSTRUCTION_ROOM, fits, render_with,
+    section,
+};
 use crate::app::diff_prompt::PROMPT_BUDGET;
 use crate::app::review_prompt::{
     CROSS_FILE_INSTRUCTION, REDUCE_INSTRUCTION, single_batch_instruction,
@@ -44,19 +48,23 @@ async fn section_carries_changed_text_files_in_diff_order() {
     );
 
     // Act
-    let section = section(&RealFsClient, folder.path(), &diff).await;
+    let section = section(&RealFsClient, folder.path(), &diff, PROMPT_BUDGET).await;
 
     // Assert
     assert!(section.starts_with("Changed file contents"), "{section}");
     assert!(
-        section.contains(
-            "File \"src/b.rs\":\n\n```text\nfn b() {}\n```\n\nFile \"src/a.md\":\n\n````text\nUse \
-             ```rust``` fences.\n````"
-        ),
+        section.contains(&format!(
+            "{}\n\n{}",
+            fenced_file("src/b.rs", "fn b() {}\n"),
+            fenced_file("src/a.md", "Use ```rust``` fences.\n")
+        )),
         "{section}"
     );
     assert_eq!(section.matches("File \"src/b.rs\"").count(), 1);
-    assert!(section.ends_with("existing\nhelpers."), "{section}");
+    assert!(
+        section.ends_with("earlier versions of these files.\n\n"),
+        "{section}"
+    );
 }
 
 #[tokio::test]
@@ -106,7 +114,7 @@ async fn section_leaves_out_files_that_are_not_small_current_source_text() {
     .concat();
 
     // Act
-    let section = section(&RealFsClient, folder.path(), &diff).await;
+    let section = section(&RealFsClient, folder.path(), &diff, PROMPT_BUDGET).await;
 
     // Assert
     assert!(section.contains("File \"kept.rs\""), "{section}");
@@ -114,10 +122,11 @@ async fn section_leaves_out_files_that_are_not_small_current_source_text() {
 }
 
 #[tokio::test]
-async fn section_skips_files_beyond_the_total_bound_but_keeps_later_smaller_ones() {
+async fn section_skips_files_beyond_the_total_bound_and_stops_when_room_runs_out() {
     // Arrange
     let large = "a".repeat(MAX_FILE_BYTES);
-    let fill = "b".repeat(MAX_TOTAL_BYTES - MAX_FILE_BYTES - 4);
+    let after_first = MAX_TOTAL_BYTES - fenced_file("first.rs", &large).len() - 2;
+    let fill = "b".repeat(after_first - fenced_file("third.rs", "").len() - 2 - MIN_FILE_ROOM);
     let folder = worktree(&[
         ("first.rs", large.as_bytes()),
         ("second.rs", large.as_bytes()),
@@ -130,7 +139,7 @@ async fn section_skips_files_beyond_the_total_bound_but_keeps_later_smaller_ones
         .concat();
 
     // Act
-    let section = section(&RealFsClient, folder.path(), &diff).await;
+    let section = section(&RealFsClient, folder.path(), &diff, PROMPT_BUDGET).await;
 
     // Assert
     for (path, kept) in [
@@ -149,6 +158,34 @@ async fn section_skips_files_beyond_the_total_bound_but_keeps_later_smaller_ones
 }
 
 #[tokio::test]
+async fn section_reads_no_more_than_the_room_left_allows() {
+    // Arrange
+    let first = "a".repeat(16_000);
+    let left = MAX_TOTAL_BYTES - fenced_file("first.rs", &first).len() - 2;
+    let mut fs = MockFsClient::new();
+    fs.expect_canonicalize()
+        .returning(|path| Box::pin(async move { Ok(path) }));
+    fs.expect_read_file_prefix()
+        .times(2)
+        .returning(move |path: PathBuf, max_bytes| {
+            let (expected, text) = if path.ends_with("first.rs") {
+                (MAX_FILE_BYTES + 1, first.clone())
+            } else {
+                (left + 1, "fn second() {}\n".to_string())
+            };
+            assert_eq!(max_bytes, u64::try_from(expected).expect("limit"));
+            Box::pin(async move { Ok(text.into_bytes()) })
+        });
+    let diff = format!("{}{}", modified("first.rs"), modified("second.rs"));
+
+    // Act
+    let section = section(&fs, Path::new("/worktree"), &diff, PROMPT_BUDGET).await;
+
+    // Assert
+    assert!(section.contains("File \"second.rs\""), "{section}");
+}
+
+#[tokio::test]
 async fn section_is_empty_without_carried_files() {
     // Arrange
     let folder = worktree(&[("big.rs", "a".repeat(MAX_FILE_BYTES + 1).as_bytes())]);
@@ -157,24 +194,26 @@ async fn section_is_empty_without_carried_files() {
     fs.expect_read_file_prefix().never();
 
     // Act
-    let without_hunks = section(&fs, Path::new("project"), "+change\n").await;
-    let large_diff = format!(
-        "{}{}",
-        modified("src/x.rs"),
-        "+line\n".repeat(PROMPT_BUDGET / 6)
-    );
-    let beyond_one_batch = section(&fs, Path::new("project"), &large_diff).await;
+    let without_hunks = section(&fs, Path::new("project"), "+change\n", PROMPT_BUDGET).await;
+    let without_room = section(&fs, Path::new("project"), &modified("x.rs"), MIN_FILE_ROOM).await;
     let missing_worktree = section(
         &RealFsClient,
         &folder.path().join("missing"),
         &modified("big.rs"),
+        PROMPT_BUDGET,
     )
     .await;
-    let oversized = section(&RealFsClient, folder.path(), &modified("big.rs")).await;
+    let oversized = section(
+        &RealFsClient,
+        folder.path(),
+        &modified("big.rs"),
+        PROMPT_BUDGET,
+    )
+    .await;
 
     // Assert
     assert_eq!(without_hunks, "");
-    assert_eq!(beyond_one_batch, "");
+    assert_eq!(without_room, "");
     assert_eq!(missing_worktree, "");
     assert_eq!(oversized, "");
 }

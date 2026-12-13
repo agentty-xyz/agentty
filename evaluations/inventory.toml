@@ -1732,7 +1732,7 @@ id = "review_assist_prompt"
 kind = "template"
 source = "apps/agentty/src/app/template/review_assist_prompt.md"
 owner = "agentty"
-sha256 = "e97b8cc4b71c13f312823c62809acca46ca3348d13ef1a4be251c0385fe102f8"
+sha256 = "e4ceaf7863739e5baa862a39c1d2223a5e7a4abec55a56c6a0fddde3ba293941"
 cases = [
     "unchanged-import-is-not-missing",
     "immediate-review-bypasses-question",
@@ -1745,7 +1745,7 @@ id = "review_changed_files_prompt"
 kind = "template"
 source = "apps/agentty/src/app/template/review_changed_files_prompt.md"
 owner = "agentty"
-sha256 = "5e1cc54740f43f03bd6ff44ee6e94f3a49a81e3bbd96e9ea28ffcb496f937c70"
+sha256 = "0080a5cd0b143e1636810c12c36e6bc0cf0e001586f4fd491b42223374d174a7"
 cases = [
     "unchanged-import-is-not-missing",
     "immediate-review-bypasses-question",

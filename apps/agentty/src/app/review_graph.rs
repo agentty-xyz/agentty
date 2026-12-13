@@ -50,9 +50,10 @@ const CROSS_FILE_NODE: &str = "cross-file";
 /// Each node publishes its complete focused review under this name.
 const OUTPUT: &str = "review";
 
-/// Renders review content, history, and the diff defining criteria scope.
+/// Renders review content, history, and the diff defining criteria scope,
+/// carrying the changed files' text when the flag allows it.
 pub(super) type ReviewRender =
-    Arc<dyn Fn(&str, &str, &str) -> Result<String, OneShotError> + Send + Sync>;
+    Arc<dyn Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + Send + Sync>;
 
 /// Receives live phase progress for one review generation.
 pub(super) type ReviewProgressSink = Arc<dyn Fn(ReviewProgress) + Send + Sync>;
@@ -593,15 +594,17 @@ impl ReviewPhase {
 
     /// Reviews one original fragment, subdividing it on provider size limits.
     /// A lone fragment's prompt ends with the cross-file guidance, after the
-    /// shared review prompt, only while it is sent whole; parts split off by
-    /// a provider limit get the separate cross-file pass instead.
+    /// shared review prompt, and may carry the changed files' text, only
+    /// while it is sent whole; parts split off by a provider limit get the
+    /// separate cross-file pass instead.
     async fn discover(&self, fragment: Fragment) -> Result<FocusedReview, OneShotError> {
         let mut context = self.state.lock().context.clone();
         let whole = fragment.1.clone();
-        let render = |part: &str, history: &str, scope: &str| {
-            let prompt = (self.render)(part, history, scope)?;
+        let render = |part: &str, history: &str, scope: &str, carry_files: bool| {
+            let lone = self.single_batch && part == whole;
+            let prompt = (self.render)(part, history, scope, carry_files && lone)?;
 
-            Ok::<_, OneShotError>(if self.single_batch && part == whole {
+            Ok::<_, OneShotError>(if lone {
                 review_prompt::single_batch_prompt(&prompt)
             } else {
                 prompt
@@ -695,13 +698,17 @@ impl ReviewPhase {
             Ok(settled)
         } else {
             (self.progress)(ReviewProgress::Reducing);
+            // Only a review that discovery completed as one batch carries
+            // the changed files' text into its reduction.
             review_prompt::reduce_review(
                 self.client.as_ref(),
                 &self.request,
                 &review,
                 &self.diff,
                 &mut context,
-                self.render.as_ref(),
+                &|content: &str, history: &str, scope: &str, carry_files: bool| {
+                    (self.render)(content, history, scope, carry_files && batches == 1)
+                },
                 &self.budget,
             )
             .await

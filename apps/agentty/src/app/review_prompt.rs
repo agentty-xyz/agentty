@@ -197,6 +197,16 @@ pub(super) enum BatchProgress {
     Added(usize),
 }
 
+/// Renders review content, history, and the diff defining criteria scope;
+/// the flag says whether the shared prompt may carry the changed files'
+/// text, which only a whole single-batch diff and its reduction do.
+pub(super) trait RenderReview:
+    Fn(&str, &str, &str, bool) -> Result<String, OneShotError>
+{
+}
+
+impl<F: Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + ?Sized> RenderReview for F {}
+
 /// Summarizes history before the diff when the complete review, sent as one
 /// batch with its cross-file guidance, cannot fit the prompt budget. Render
 /// failures for the complete diff propagate.
@@ -205,11 +215,11 @@ pub(super) async fn prepare_context(
     request: &OneShotRequest,
     diff: &str,
     context: &str,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + ?Sized),
+    render: &(impl RenderReview + ?Sized),
     budget: &ProviderCallBudget,
     progress: &(impl Fn(ReviewProgress) + ?Sized),
 ) -> Result<String, OneShotError> {
-    if single_batch_prompt(&render(diff, context, diff)?).len() <= PROMPT_BUDGET {
+    if single_batch_prompt(&render(diff, context, diff, true)?).len() <= PROMPT_BUDGET {
         return Ok(context.to_string());
     }
     if context.len() > 7_500 {
@@ -227,7 +237,7 @@ pub(super) async fn prepare_context(
 pub(super) fn partition(
     diff: &str,
     context: &str,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + ?Sized),
+    render: &(impl RenderReview + ?Sized),
 ) -> Vec<Fragment> {
     let mut pending = VecDeque::from([(Vec::new(), diff.to_string())]);
     let mut leaves = Vec::new();
@@ -242,7 +252,7 @@ pub(super) fn partition(
             prompt.len() > PROMPT_BUDGET
         };
         if fragment.len() > MIN_CHUNK_BYTES
-            && render(&fragment, context, &fragment).is_ok_and(oversized)
+            && render(&fragment, context, &fragment, position.is_empty()).is_ok_and(oversized)
         {
             for child in split_fragment(&fragment, &position).into_iter().rev() {
                 pending.push_front(child);
@@ -340,7 +350,7 @@ pub(super) async fn review_batches(
     request: &OneShotRequest,
     mut pending: VecDeque<Fragment>,
     context: &mut String,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
+    render: &(impl RenderReview + Sync + ?Sized),
     budget: &ProviderCallBudget,
     progress: &(impl Fn(BatchProgress) + Sync + ?Sized),
 ) -> BatchOutcome {
@@ -432,7 +442,7 @@ async fn review_batch(
     request: &OneShotRequest,
     pending: &mut VecDeque<(Vec<usize>, String)>,
     context: &str,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
+    render: &(impl RenderReview + Sync + ?Sized),
     budget: &ProviderCallBudget,
     completed: &(impl Fn() + Sync),
 ) -> [Option<FragmentReview>; REVIEW_CONCURRENCY] {
@@ -474,24 +484,29 @@ fn split_fragment(fragment: &str, position: &[usize]) -> VecDeque<(Vec<usize>, S
         .collect()
 }
 
-/// Adapts history to a provider's smaller input limit before splitting the
-/// original diff. Failures return to the batch loop so earlier findings
-/// survive.
+/// Adapts to a provider's smaller input limit before splitting the original
+/// diff: first drops any carried changed-file text, then condenses history.
+/// Failures return to the batch loop so earlier findings survive.
 async fn review_fragment(
     client: &dyn RunClient,
     request: &OneShotRequest,
     fragment: &str,
     context: &mut String,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + ?Sized),
+    render: &(impl RenderReview + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
     let mut request = request.clone();
+    let mut carry_files = true;
     loop {
-        request.prompt = render(fragment, context, fragment)?;
+        request.prompt = render(fragment, context, fragment, carry_files)?;
         let result = submit_review(client, &request, budget).await;
-        if result
+        let rejected = result
             .as_ref()
-            .is_err_and(|error| is_input_size_error(&error.to_string()))
+            .is_err_and(|error| is_input_size_error(&error.to_string()));
+        if rejected && carry_files && render(fragment, context, fragment, false)? != request.prompt
+        {
+            carry_files = false;
+        } else if rejected
             && request.prompt.len() <= PROMPT_BUDGET
             && context.len() > MIN_CHUNK_BYTES
         {
@@ -565,7 +580,7 @@ pub(super) async fn cross_file_review(
     diff: &str,
     context: &mut String,
     discovery: &FocusedReview,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
+    render: &(impl RenderReview + Sync + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<ReviewedBatches, OneShotError> {
     let input = format!(
@@ -586,10 +601,12 @@ pub(super) async fn cross_file_review(
         request,
         VecDeque::from([(Vec::new(), diff.to_string())]),
         context,
-        &|fragment: &str, history: &str, _: &str| {
+        // This pass follows several discovery batches, so it never carries
+        // the changed files' text.
+        &|fragment: &str, history: &str, _: &str, _: bool| {
             Ok(format!(
                 "{}{overview_section}\n\n{CROSS_FILE_INSTRUCTION}",
-                render(fragment, history, diff)?
+                render(fragment, history, diff, false)?
             ))
         },
         budget,
@@ -623,20 +640,21 @@ pub(super) fn settled_review(candidates: &FocusedReview, batches: usize) -> Opti
 
 /// Reconciles every candidate into the final review. Never summarize or
 /// truncate candidates: an oversized prompt fails safely to the unreconciled
-/// findings.
+/// findings. `render` decides whether the prompt may carry changed files;
+/// a size rejection drops them before condensing headers and history.
 pub(super) async fn reduce_review(
     client: &dyn RunClient,
     request: &OneShotRequest,
     review: &FocusedReview,
     diff: &str,
     context: &mut String,
-    render: &(impl Fn(&str, &str, &str) -> Result<String, OneShotError> + Sync + ?Sized),
+    render: &(impl RenderReview + Sync + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
     let mut headers =
         diff_prompt::summarize(client, request, &file_headers(diff), 4_000, budget).await?;
     let mut candidates = review.clone();
-    let render_all = |content: &str, history: &str| render(content, history, diff);
+    let mut carry_files = true;
     loop {
         let previous_size = serde_json::json!(&candidates).to_string().len();
         let mut pending = VecDeque::from([candidates]);
@@ -653,7 +671,7 @@ pub(super) async fn reduce_review(
                 &group,
                 &headers,
                 context,
-                &render_all,
+                &|content: &str, history: &str| render(content, history, diff, carry_files),
                 budget,
             )
             .await;
@@ -664,7 +682,12 @@ pub(super) async fn reduce_review(
                 }
                 Err(error) if is_input_size_error(&error.to_string()) => {
                     budget.ensure_available()?;
-                    if headers.len() > MIN_CHUNK_BYTES || context.len() > MIN_CHUNK_BYTES {
+                    if carry_files
+                        && render("", context, diff, true)? != render("", context, diff, false)?
+                    {
+                        carry_files = false;
+                        pending.push_front(group);
+                    } else if headers.len() > MIN_CHUNK_BYTES || context.len() > MIN_CHUNK_BYTES {
                         headers = diff_prompt::summarize(
                             client,
                             request,

@@ -23,7 +23,7 @@ pub use envelope::{
     prepend_harness_protocol_instructions, prepend_protocol_instructions,
     prepend_protocol_refresh_reminder, prepend_response_contract, workspace_instructions,
 };
-pub use fence::diff_fence;
+pub use fence::{diff_fence, fenced_file};
 pub use graph_proposal::{
     GraphProposal, GraphProposalContext, GraphProposalDependency, GraphProposalEnvironment,
     GraphProposalExecution, GraphProposalGate, GraphProposalInput, GraphProposalNode,

@@ -5370,23 +5370,21 @@ pub(crate) const LIB_SOURCE: &str = "use std::time::Duration;\n\npub fn delay() 
                                      Option<Duration> {\n    Some(Duration::from_secs(1))\n}\n";
 
 /// Renders the changed-file section a small review's prompt carries for
-/// `files`, path and current text, as the host renders it.
+/// `files`, path and current text, as the host renders it: empty without
+/// files, and otherwise ending with a blank line.
 pub(crate) fn changed_files_section(files: &[(&str, &str)]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
     let entries = files
         .iter()
-        .map(|(path, text)| {
-            let text = text.trim_end_matches('\n');
-            let fence = ag_protocol::diff_fence(text);
-
-            format!("File {}:\n\n{fence}text\n{text}\n{fence}", json!(path))
-        })
+        .map(|(path, text)| ag_protocol::fenced_file(path, text))
         .collect::<Vec<_>>()
         .join("\n\n");
+    let section = include_str!("../src/app/template/review_changed_files_prompt.md")
+        .replace("{{ files }}", &entries);
 
-    include_str!("../src/app/template/review_changed_files_prompt.md")
-        .replace("{{ files }}", &entries)
-        .trim_end()
-        .to_string()
+    format!("{}\n\n", section.trim_end())
 }
 
 /// The criteria the host selects for the positive review cases' Rust and

@@ -27,6 +27,19 @@ pub fn diff_fence(content: &str) -> String {
     "`".repeat(fence_length)
 }
 
+/// Labels the text of the file at `path` with its JSON-encoded path and
+/// wraps it, without its trailing newlines, in a `text` fence sized by
+/// [`diff_fence`], so neither the path nor the text can end the block.
+pub fn fenced_file(path: &str, text: &str) -> String {
+    let text = text.trim_end_matches('\n');
+    let fence = diff_fence(text);
+
+    format!(
+        "File {}:\n\n{fence}text\n{text}\n{fence}",
+        serde_json::json!(path)
+    )
+}
+
 #[cfg(test)]
 #[path = "fence_test.rs"]
 mod tests;

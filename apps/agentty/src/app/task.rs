@@ -306,11 +306,11 @@ pub(super) struct ReviewAssistTaskInput {
 
 /// One review generation's captured inputs, independent of event delivery.
 pub(super) struct ReviewAssistLaunch {
-    /// Prompt section holding the current text of small changed files, or
-    /// empty; a review carries it only when its whole diff fits one batch.
-    pub(super) changed_files: String,
     /// Total elapsed time shared by every review phase and provider call.
     pub(super) deadline: Duration,
+    /// Reads the changed files a review whose whole diff fits one batch
+    /// carries in its shared prompt.
+    pub(super) fs_client: Arc<dyn FsClient>,
     /// Unique graph identity for this generation.
     pub(super) graph_id: String,
     pub(super) review_agent: crate::app::review::ReviewAgent,
@@ -965,17 +965,11 @@ impl TaskService {
                 (Ok(client), Ok(rules)) => {
                     let progress_session_id = session_id.clone();
                     let progress_tx = app_event_tx.clone();
-                    let changed_files = super::review_files::section(
-                        fs_client.as_ref(),
-                        &session_folder,
-                        &review_diff,
-                    )
-                    .await;
                     Self::review_assist_text_with_client(
                         &graph_host,
                         ReviewAssistLaunch {
-                            changed_files,
                             deadline: REVIEW_DEADLINE,
+                            fs_client,
                             graph_id: format!("focused-review:{request_id}"),
                             review_agent: (review_selection, reasoning_level, speed_mode),
                             review_diff,
@@ -1029,8 +1023,8 @@ impl TaskService {
         progress: impl Fn(crate::app::review::ReviewProgress) + Send + Sync + 'static,
     ) -> Result<String, AppError> {
         let ReviewAssistLaunch {
-            changed_files,
             deadline,
+            fs_client,
             graph_id,
             review_agent: (review_selection, reasoning_level, speed_mode),
             review_diff,
@@ -1041,32 +1035,37 @@ impl TaskService {
         let client = Arc::new(ReviewDeadlineClient::new(run_client, deadline));
         let deadline = client.deadline();
         let all_criteria = rules.for_diff(&review_diff)?;
-        // Changed files ride only on a review whose whole diff, with its full
-        // history, still fits one discovery batch beside them, so they never
+        // Changed files are read only into the room the whole diff, with its
+        // full history, leaves within one discovery batch, so they never
         // split the diff or summarize the history.
-        let changed_files = if Self::review_assist_prompt(
+        let without_files = crate::app::diff_prompt::render_result(Self::review_assist_prompt(
             &review_diff,
             session_chat_history.as_deref(),
             &all_criteria,
-            &changed_files,
-        )
-        .is_ok_and(|prompt| super::review_files::fits(&prompt))
-        {
-            changed_files
-        } else {
-            String::new()
-        };
+            "",
+        ))?;
+        let room = crate::app::diff_prompt::PROMPT_BUDGET
+            .saturating_sub(without_files.len() + super::review_files::PASS_INSTRUCTION_ROOM);
+        let changed_files =
+            super::review_files::section(fs_client.as_ref(), &session_folder, &review_diff, room)
+                .await;
         let captured_diff = review_diff.clone();
-        // Prompts scoped to the whole diff carry the changed files; parts
-        // split off by a provider limit do not.
-        let render = move |diff: &str, history: &str, criteria_diff: &str| {
-            let whole = criteria_diff == captured_diff;
-            let criteria = if whole || crate::app::review_diff::paths(criteria_diff).is_empty() {
+        // The graph decides which prompts carry the changed files: a whole
+        // single-batch discovery and its reduction, never split parts or the
+        // cross-file pass.
+        let render = move |diff: &str, history: &str, criteria_diff: &str, carry_files: bool| {
+            let criteria = if criteria_diff == captured_diff
+                || crate::app::review_diff::paths(criteria_diff).is_empty()
+            {
                 all_criteria.clone()
             } else {
                 rules.for_diff(criteria_diff)?
             };
-            let files = if whole { changed_files.as_str() } else { "" };
+            let files = if carry_files {
+                changed_files.as_str()
+            } else {
+                ""
+            };
             crate::app::diff_prompt::render_result(super::review_files::render_with(
                 files,
                 |files| Self::review_assist_prompt(diff, Some(history), &criteria, files),

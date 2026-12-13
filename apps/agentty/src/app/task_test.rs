@@ -54,8 +54,8 @@ async fn review_assist_text(
     TaskService::review_assist_text_with_client(
         &fixture.host,
         ReviewAssistLaunch {
-            changed_files: String::new(),
             deadline: REVIEW_DEADLINE,
+            fs_client: Arc::new(crate::infra::fs::RealFsClient),
             graph_id: "focused-review:task".into(),
             review_agent,
             review_diff: review_diff.to_string(),
@@ -286,24 +286,26 @@ async fn small_review_carries_the_changed_file_text_in_every_pass_prompt() {
     assert!(prompts[1].starts_with(shared_prefix));
 }
 
-#[tokio::test]
-async fn changed_file_text_stays_out_of_a_review_it_would_not_fit_beside() {
-    // Arrange
+/// Reviews a one-file diff of `lines` added lines in `worktree` through
+/// `fs`, returning every review prompt sent.
+async fn review_prompts_with_files(
+    fs: Arc<dyn crate::infra::fs::FsClient>,
+    worktree: &Path,
+    lines: usize,
+) -> Vec<String> {
     let fixture = ReviewGraphFixture::new().await;
     let prompts = Arc::new(Mutex::new(Vec::new()));
     let client = recording_candidate_client(Arc::clone(&prompts));
     let diff = format!(
-        "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1 +1,3000 \
+        "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1 +1,{lines} \
          @@\n-old\n{}",
-        "+new line\n".repeat(3_000)
+        "+new line\n".repeat(lines)
     );
-
-    // Act
     TaskService::review_assist_text_with_client(
         &fixture.host,
         ReviewAssistLaunch {
-            changed_files: format!("Changed file contents\n\n{}", "x".repeat(24_000)),
             deadline: REVIEW_DEADLINE,
+            fs_client: fs,
             graph_id: "focused-review:files".into(),
             review_agent: (
                 AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),
@@ -312,7 +314,7 @@ async fn changed_file_text_stays_out_of_a_review_it_would_not_fit_beside() {
             ),
             review_diff: diff,
             session_chat_history: None,
-            session_folder: PathBuf::from("project"),
+            session_folder: worktree.to_path_buf(),
             session_id: SESSION_ID.into(),
         },
         ReviewRules::default(),
@@ -322,15 +324,38 @@ async fn changed_file_text_stays_out_of_a_review_it_would_not_fit_beside() {
     .await
     .expect("review output");
 
+    prompts.lock().expect("prompts").clone()
+}
+
+#[tokio::test]
+async fn changed_file_text_stays_out_of_a_review_it_would_not_fit_beside() {
+    // Arrange
+    let worktree = tempfile::tempdir().expect("worktree");
+    std::fs::create_dir(worktree.path().join("src")).expect("source directory");
+    std::fs::write(worktree.path().join("src/x.rs"), "x".repeat(16_000)).expect("changed file");
+    let mut no_reads = MockFsClient::new();
+    no_reads.expect_canonicalize().never();
+    no_reads.expect_read_file_prefix().never();
+
+    // Act
+    let tight = review_prompts_with_files(
+        Arc::new(crate::infra::fs::RealFsClient),
+        worktree.path(),
+        3_800,
+    )
+    .await;
+    let full = review_prompts_with_files(Arc::new(no_reads), worktree.path(), 5_000).await;
+
     // Assert
-    let prompts = prompts.lock().expect("prompts");
-    assert_eq!(prompts.len(), 2, "the diff alone still fits one batch");
-    assert!(
-        prompts
-            .iter()
-            .all(|prompt| !prompt.contains("Changed file contents")),
-        "the changed files are left out"
-    );
+    for prompts in [tight, full] {
+        assert_eq!(prompts.len(), 2, "the diff alone still fits one batch");
+        assert!(
+            prompts
+                .iter()
+                .all(|prompt| !prompt.contains("Changed file contents")),
+            "the changed file is left out"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2303,8 +2328,8 @@ async fn review_with_phase_delay(
     let text = TaskService::review_assist_text_with_client(
         &fixture.host,
         ReviewAssistLaunch {
-            changed_files: String::new(),
             deadline,
+            fs_client: Arc::new(crate::infra::fs::RealFsClient),
             graph_id: "focused-review:deadline".into(),
             review_agent: (
                 AgentSelection::new(AgentKind::Claude, AgentModel::ClaudeSonnet55),

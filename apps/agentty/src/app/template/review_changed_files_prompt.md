@@ -4,6 +4,5 @@ generated files are left out):
 
 {{ files }}
 
-The files listed above are complete, so do not read them again with a tool. Use the
-tools only for other files, such as callers, dependent state, tests, or existing
-helpers.
+Their current text above is complete, so do not reread it. Use tools for other files,
+and for the history or earlier versions of these files.

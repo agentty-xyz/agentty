@@ -16,10 +16,14 @@ use crate::infra::fs::FsClient;
 /// of it costs more than the reads it saves.
 pub(super) const MAX_FILE_BYTES: usize = 16_384;
 
-/// Most changed-file text one prompt carries: two fifths of
-/// [`PROMPT_BUDGET`], leaving the rest for the instructions, criteria,
-/// history, and diff of a review that still fits one discovery batch.
+/// Most changed-file entries, with their labels and fences, one prompt
+/// carries: two fifths of [`PROMPT_BUDGET`], leaving the rest for the
+/// instructions, criteria, history, and diff of a review that still fits one
+/// discovery batch.
 pub(super) const MAX_TOTAL_BYTES: usize = 24_576;
+
+/// Room below which no further changed file is read: a few lines of code.
+pub(super) const MIN_FILE_ROOM: usize = 256;
 
 /// Room a shared prompt carrying changed files leaves within
 /// [`PROMPT_BUDGET`] for the longest text a pass appends after it: the
@@ -47,18 +51,19 @@ struct ChangedFilesTemplate<'a> {
 }
 
 /// Renders the review prompt section holding the current text of the
-/// changed files in `diff`, read from the worktree `folder`, or an empty
-/// string when none qualifies or `diff` alone reaches [`PROMPT_BUDGET`].
-/// Files keep diff order while their total stays
-/// within [`MAX_TOTAL_BYTES`]. Files without hunks, deleted files, symbolic
-/// links, lock files, files resolving outside `folder`, and files that are
-/// unreadable, larger than [`MAX_FILE_BYTES`], binary, non-UTF-8, or
-/// generated are left out.
-pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str) -> String {
-    // A diff this large never fits one batch, so its files are never carried.
-    if diff.len() >= PROMPT_BUDGET {
-        return String::new();
-    }
+/// changed files in `diff`, read from the worktree `folder`, ending with a
+/// blank line, or an empty string when none qualifies. The section takes at
+/// most `space` bytes, and its files at most [`MAX_TOTAL_BYTES`]; files keep
+/// diff order, and reading stops once less than [`MIN_FILE_ROOM`] is left.
+/// Files without hunks, deleted files, symbolic links, lock files, files
+/// resolving outside `folder`, and files that are unreadable, larger than
+/// [`MAX_FILE_BYTES`] or the space left, binary, non-UTF-8, or generated are
+/// left out.
+pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str, space: usize) -> String {
+    let frame = ChangedFilesTemplate { files: "" }
+        .render()
+        .map_or(usize::MAX, |frame| frame.trim_end().len() + 2);
+    let mut remaining = space.saturating_sub(frame).min(MAX_TOTAL_BYTES);
     let mut candidates = BTreeSet::new();
     let paths: Vec<String> = DiffFile::parse(diff)
         .into_iter()
@@ -66,28 +71,22 @@ pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str) -> Str
         .map(|file| file.new_path)
         .filter(|path| candidates.insert(path.clone()))
         .collect();
-    if paths.is_empty() {
+    if paths.is_empty() || remaining < MIN_FILE_ROOM {
         return String::new();
     }
     let Ok(root) = fs.canonicalize(folder.to_path_buf()).await else {
         return String::new();
     };
     let mut entries = Vec::new();
-    let mut total = 0;
     for path in paths {
-        let Some(text) = read(fs, &root, &path).await else {
-            continue;
-        };
-        if total + text.len() > MAX_TOTAL_BYTES {
-            continue;
+        if remaining < MIN_FILE_ROOM {
+            break;
         }
-        total += text.len();
-        let text = text.trim_end_matches('\n');
-        let fence = ag_protocol::diff_fence(text);
-        entries.push(format!(
-            "File {}:\n\n{fence}text\n{text}\n{fence}",
-            serde_json::json!(path)
-        ));
+        if let Some(entry) = read(fs, &root, &path, remaining).await {
+            // The blank line joining entries counts against the room too.
+            remaining = remaining.saturating_sub(entry.len() + 2);
+            entries.push(entry);
+        }
     }
     if entries.is_empty() {
         return String::new();
@@ -97,7 +96,7 @@ pub(super) async fn section(fs: &dyn FsClient, folder: &Path, diff: &str) -> Str
         files: &entries.join("\n\n"),
     }
     .render()
-    .map_or_default(|section| section.trim_end().to_string())
+    .map_or_default(|section| format!("{}\n\n", section.trim_end()))
 }
 
 /// Whether `prompt`, a shared review prompt carrying changed files, leaves
@@ -145,23 +144,27 @@ fn changed_text(file: &DiffFile<'_>) -> bool {
         && !LOCK_FILES.contains(&name)
 }
 
-/// Reads the text of `path` under the canonical worktree `root`, or `None`
-/// when it resolves outside `root`, cannot be read, or is oversized,
-/// non-UTF-8, binary, or generated.
-async fn read(fs: &dyn FsClient, root: &Path, path: &str) -> Option<String> {
+/// Reads `path` under the canonical worktree `root` as one fenced section
+/// entry of at most `space` bytes, or `None` when it resolves outside
+/// `root`, cannot be read, or is oversized, non-UTF-8, binary, or generated.
+/// Reads no more than one byte beyond the text that could fit.
+async fn read(fs: &dyn FsClient, root: &Path, path: &str, space: usize) -> Option<String> {
     let resolved = fs.canonicalize(root.join(path)).await.ok()?;
     if !resolved.starts_with(root) {
         return None;
     }
-    let limit = u64::try_from(MAX_FILE_BYTES + 1).unwrap_or(u64::MAX);
+    let max_bytes = MAX_FILE_BYTES.min(space);
+    let limit = u64::try_from(max_bytes + 1).unwrap_or(u64::MAX);
     let bytes = fs.read_file_prefix(resolved, limit).await.ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let generated = text
         .lines()
         .take(5)
         .any(|line| GENERATED_MARKERS.iter().any(|marker| line.contains(marker)));
+    let entry = ag_protocol::fenced_file(path, &text);
 
-    (text.len() <= MAX_FILE_BYTES && !text.contains('\0') && !generated).then_some(text)
+    (text.len() <= max_bytes && entry.len() <= space && !text.contains('\0') && !generated)
+        .then_some(entry)
 }
 
 #[cfg(test)]

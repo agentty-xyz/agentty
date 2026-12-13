@@ -218,14 +218,17 @@ overview in a fenced section after the diff, not in the history, so the history 
 condenses for a provider limit is written back and the reduce pass reuses it. The reduce
 pass sends candidate findings in place of the diff, so it shares the prompt up to the
 diff section. When the whole diff, with its full history and the changed files' current
-worktree text, still fits one fragment, the shared prompt also carries that text before
-the diff, so a pass need not read those files before it starts. Only files of at most 16
-KiB, 24 KiB together, are carried; deleted, binary, non-UTF-8, symbolic-link, lock, and
-generated files, and files outside the worktree, are left out, and parts a provider
-limit splits off go without it. Providers that cache the longest matching token prefix
-can then read that shared part instead of processing it again. Anthropic's cache matches
-only at marked content-block boundaries, and each prompt is still one block, so there
-the later passes still write the whole prompt to the cache.
+worktree text, still fits one fragment, the discovery prompt and its reduction also
+carry that text before the diff, so a pass need not read those files before it starts.
+Files are read only into the room the prompt leaves: at most 16 KiB each and 24 KiB
+together; deleted, binary, non-UTF-8, symbolic-link, lock, and generated files, and
+files outside the worktree, are left out. A provider size rejection drops the files
+before history is condensed or the fragment split, and parts split off, the cross-file
+pass, and the reduction of several batches never carry them. Providers that cache the
+longest matching token prefix can then read that shared part instead of processing it
+again. Anthropic's cache matches only at marked content-block boundaries, and each
+prompt is still one block, so there the later passes still write the whole prompt to the
+cache.
 
 ## Lifecycle and Explicit Recovery
 
