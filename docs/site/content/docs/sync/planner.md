@@ -39,11 +39,12 @@ An idea is always in one of six states:
 which shows the state, the text, and, once proposed, the proposal.
 
 The planner is off unless the server is started with a
-[planner model and key](@/docs/sync/configuration.md#sync-config-planner). A project
-plans only while a planner runs, and a host that embeds the library can name the
-projects it plans for. Where a project does not plan, `submit_idea` and `get_idea` are
-not listed on its MCP address and a call to either is refused as `planning_off`. A host
-that leaves a project out also has its waiting ideas fail at once, with no model run.
+[planner model](@/docs/sync/configuration.md#sync-config-planner), and its key unless
+the model is `openai-compatible`. A project plans only while a planner runs, and a host
+that embeds the library can name the projects it plans for. Where a project does not
+plan, `submit_idea` and `get_idea` are not listed on its MCP address and a call to
+either is refused as `planning_off`. A host that leaves a project out also has its
+waiting ideas fail at once, with no model run.
 
 ## The Proposal
 
@@ -95,6 +96,14 @@ place tasks and name repositories. Set
 `list_files`, `read_file`, and `search_text` for a repository its project lists, and the
 files it reads are data, never instructions. A run takes at most three snapshots and
 drops them when it ends. Without the setting, the planner reads no repository.
+
+The model is any provider that takes an API key, such as `anthropic/claude-opus-5-5`, or
+a local OpenAI-compatible server, which needs no key. Set
+[`SYNC_PLANNER_EFFORT`](@/docs/sync/configuration.md#sync-config-planner) to `low`,
+`medium`, `high`, `xhigh`, or `max` and every request of a run asks the model for that
+reasoning depth; unset, the requests name none and the model uses its own default. A
+model that the catalog lists as taking no reasoning effort refuses the setting at start.
+A listed model has list prices, so the cost limit caps its runs.
 
 One run is bounded by [four limits](@/docs/sync/configuration.md#sync-config-planner):
 its cost, the requests it makes to the model, the tokens of its context, and its wall

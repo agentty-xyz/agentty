@@ -10,7 +10,7 @@ use std::time::Duration;
 use ag_router::{ModelError, OpenAiEmbeddings};
 use ag_sync::BoxError;
 use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
-use ag_sync::planner::model::Limits;
+use ag_sync::planner::model::{Limits, ReasoningEffort};
 use ag_sync_types::repository;
 use axum::http::Uri;
 use clap::{Args, Parser, Subcommand};
@@ -481,7 +481,9 @@ pub(crate) struct Serve {
         value_name = "MODEL"
     )]
     pub(crate) planner_model: Option<String>,
-    /// The key of the planner model's API. It is a secret: prefer the
+    /// The key of the planner model's API. Every provider but
+    /// `openai-compatible` needs it; a local server of that provider needs
+    /// none, and an empty value is refused. It is a secret: prefer the
     /// environment variable, as for the database URL. It is never logged or
     /// printed, even when it is invalid.
     #[arg(
@@ -492,11 +494,11 @@ pub(crate) struct Serve {
     )]
     pub(crate) planner_api_key: Option<String>,
     /// The planner API's base URL, instead of the provider's own: an `https`
-    /// URL, or an `http` one for a loopback address, without credentials,
-    /// query, or fragment. Only `qwen` needs it, since it has no endpoint of
-    /// its own; `openai-compatible` defaults to Ollama's
-    /// `http://127.0.0.1:11434/v1`. Set a placeholder key for a server that
-    /// needs none. A value that is refused is never quoted.
+    /// URL, or an `http` one for a loopback address (for any address when no
+    /// key is set), without credentials, query, or fragment. Only `qwen`
+    /// needs it, since it has no endpoint of its own; `openai-compatible`
+    /// defaults to Ollama's `http://127.0.0.1:11434/v1`. A value that is
+    /// refused is never quoted.
     #[arg(
         long = "planner-base-url",
         env = "SYNC_PLANNER_BASE_URL",
@@ -504,6 +506,17 @@ pub(crate) struct Serve {
         hide_env_values = true
     )]
     pub(crate) planner_base_url: Option<String>,
+    /// The reasoning depth the planner asks its model for on every request:
+    /// `low`, `medium`, `high`, `xhigh`, or `max`. Without it the model uses
+    /// its own default. A model that the catalog says takes none refuses it
+    /// at start, and an unknown value is a usage error.
+    #[arg(
+        long = "planner-effort",
+        env = "SYNC_PLANNER_EFFORT",
+        value_name = "EFFORT",
+        value_parser = parse_effort
+    )]
+    pub(crate) planner_effort: Option<ReasoningEffort>,
     /// The most one attempt of a planning run may cost, in millionths of a
     /// US dollar at the model's list prices; an idea whose run fails for a
     /// reason that may pass is tried up to three times. A model with no list
@@ -589,27 +602,32 @@ impl Serve {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidPlanner`] for a model without a key or a key without
-    /// a model, an empty value, a model that is not `provider/model` of a
-    /// provider that takes a key, or a base URL that is refused.
+    /// Returns [`InvalidPlanner`] for a model of a provider that needs a key
+    /// without one, a key without a model, an empty value, a model that is
+    /// not `provider/model` of a provider that takes a key, or a base URL
+    /// that is refused.
     fn planner(&self) -> Result<Option<PlannerSettings>, InvalidPlanner> {
-        let (model, key) = match (
+        let model = match (
             self.planner_model.as_deref(),
             self.planner_api_key.as_deref(),
         ) {
             (None, None) if self.planner_checkouts.is_empty() => return Ok(None),
             (None, None) => return Err(InvalidPlanner::CheckoutsWithoutPlanner),
-            (Some(_), None) => return Err(InvalidPlanner::MissingKey),
             (None, Some(_)) => return Err(InvalidPlanner::MissingModel),
-            (Some(""), Some(_)) => return Err(InvalidPlanner::EmptyModel),
-            (Some(_), Some("")) => return Err(InvalidPlanner::EmptyKey),
-            (Some(model), Some(key)) => (model, key),
+            (Some(""), _) => return Err(InvalidPlanner::EmptyModel),
+            (Some(model), _) => model,
         };
         let choice = model.parse::<ModelChoice>()?;
+        let key = match self.planner_api_key.as_deref() {
+            Some("") => return Err(InvalidPlanner::EmptyKey),
+            Some(key) => Some(key),
+            None if choice.requires_api_key() => return Err(InvalidPlanner::MissingKey),
+            None => None,
+        };
         let base_url = self
             .planner_base_url
             .as_deref()
-            .map(|text| checked_base_url(text, true))
+            .map(|text| checked_base_url(text, key.is_some()))
             .transpose()
             .map_err(|fault| match fault {
                 UrlFault::Malformed => InvalidPlanner::BaseUrl,
@@ -619,10 +637,11 @@ impl Serve {
         let checkouts = self.checkouts()?;
 
         Ok(Some(PlannerSettings {
-            api_key: ApiKey::new(key.to_owned()),
+            api_key: key.map(|key| ApiKey::new(key.to_owned())),
             base_url: base_url.map(str::to_owned),
             checkouts,
             choice,
+            effort: self.planner_effort,
             limits: Limits {
                 context_tokens: NonZeroU64::new(self.planner_context_tokens)
                     .unwrap_or(NonZeroU64::MIN),
@@ -777,6 +796,14 @@ enum UrlFault {
     Cleartext,
 }
 
+/// Returns the reasoning effort `text` names.
+fn parse_effort(text: &str) -> Result<ReasoningEffort, String> {
+    ReasoningEffort::ALL
+        .into_iter()
+        .find(|effort| effort.as_str() == text)
+        .ok_or_else(|| "expected low, medium, high, xhigh, or max".to_owned())
+}
+
 /// Returns `text` without a trailing slash when it is a base URL: an `http`
 /// or `https` URL with an authority and without credentials, query, or
 /// fragment, and, when a key goes with it, not plain `http` beyond loopback.
@@ -803,8 +830,12 @@ fn checked_base_url(text: &str, has_key: bool) -> Result<&str, UrlFault> {
 /// names the key, a URL, or anything else that was set.
 #[derive(Debug, Eq, Error, PartialEq)]
 pub(crate) enum InvalidPlanner {
-    /// `SYNC_PLANNER_MODEL` is set without `SYNC_PLANNER_API_KEY`.
-    #[error("SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY: set it, or unset the model")]
+    /// `SYNC_PLANNER_MODEL` names a provider that needs a key, and
+    /// `SYNC_PLANNER_API_KEY` is not set.
+    #[error(
+        "SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY unless it is an openai-compatible model: \
+         set it, or unset the model"
+    )]
     MissingKey,
     /// `SYNC_PLANNER_API_KEY` is set without `SYNC_PLANNER_MODEL`.
     #[error("SYNC_PLANNER_API_KEY needs SYNC_PLANNER_MODEL: set it, or unset the key")]
@@ -831,10 +862,7 @@ pub(crate) enum InvalidPlanner {
     )]
     CleartextKey,
     /// `SYNC_PLANNER_CHECKOUTS` is set without a planner to use it.
-    #[error(
-        "SYNC_PLANNER_CHECKOUTS needs SYNC_PLANNER_MODEL and SYNC_PLANNER_API_KEY: set them, or \
-         unset the checkouts"
-    )]
+    #[error("SYNC_PLANNER_CHECKOUTS needs SYNC_PLANNER_MODEL: set it, or unset the checkouts")]
     CheckoutsWithoutPlanner,
     /// An entry of `SYNC_PLANNER_CHECKOUTS` is not `owner/name=directory`.
     /// It is never quoted.

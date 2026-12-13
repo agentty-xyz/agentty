@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
+use ag_harness::model::ReasoningEffort;
 use ag_harness::provider::RetryPolicy;
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::model::TaskKind;
@@ -82,6 +83,18 @@ async fn run_on(
     replies: Vec<ScriptedReply>,
     limits: Limits,
 ) -> TestResult<Run> {
+    run_with_effort(model, None, text, replies, limits).await
+}
+
+/// Plans `text` on `model` like [`run`], asking for `effort` when there is
+/// one.
+async fn run_with_effort(
+    model: &ModelChoice,
+    effort: Option<ReasoningEffort>,
+    text: &str,
+    replies: Vec<ScriptedReply>,
+    limits: Limits,
+) -> TestResult<Run> {
     capture_logs();
     let (server, base_url) = ScriptedModel::serve(replies).await?;
     let harness = Harness::new().await.map_err(debug)?;
@@ -92,7 +105,7 @@ async fn run_on(
         .map_err(debug)?;
     // The provider's own retries wait seconds, which a test that scripts a
     // busy server has no use for.
-    let planner = ModelPlanner::from_provider(
+    let mut planner = ModelPlanner::from_provider(
         model
             .provider_spec(Some(&base_url), KEY.to_owned())?
             .with_retry(RetryPolicy::none()),
@@ -100,6 +113,9 @@ async fn run_on(
         Arc::clone(&harness.service),
         limits,
     )?;
+    if let Some(effort) = effort {
+        planner = planner.with_effort(effort)?;
+    }
     let result = planner
         .plan(PlanningInput {
             access: harness.project.clone(),
@@ -381,6 +397,96 @@ async fn only_a_priced_model_has_a_cost_cap() -> TestResult {
         // Assert
         assert_eq!(planner.has_cost_cap(), capped, "{text}");
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_request_asks_for_the_configured_effort_and_none_without_one() -> TestResult {
+    for (effort, expected) in [
+        (Some(ReasoningEffort::Medium), Some("medium")),
+        (Some(ReasoningEffort::Low), Some("low")),
+        (None, None),
+    ] {
+        // Arrange
+        let replies = vec![
+            ScriptedReply::tool_call("list_milestones", &json!({}), 10_000, 0),
+            ScriptedReply::answer(&answer(), 11_000, 10_000),
+        ];
+
+        // Act
+        let run = run_with_effort(&priced(), effort, "Add search", replies, limits()).await?;
+
+        // Assert
+        assert!(run.result.is_ok(), "{:?}", run.result);
+        assert_eq!(run.requests.len(), 2);
+        for request in &run.requests {
+            assert_eq!(
+                request.get("reasoning_effort").and_then(Value::as_str),
+                expected,
+                "{effort:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_effort_is_refused_for_a_cataloged_model_that_takes_none_and_trusted_for_others()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await.map_err(debug)?;
+    let build = |text: &str| -> TestResult<ModelPlanner> {
+        let model: ModelChoice = text.parse().expect("a valid choice");
+
+        ModelPlanner::new(
+            KEY.to_owned(),
+            Some("http://127.0.0.1:9/v1"),
+            &model,
+            Arc::clone(&harness.service),
+            limits(),
+        )
+    };
+
+    // Act
+    let refused = build("qwen/qwen3.7-flash")?.with_effort(ReasoningEffort::High);
+    let cataloged = build("anthropic/claude-opus-5-5")?.with_effort(ReasoningEffort::Medium);
+    let unlisted = build("openai-compatible/example-model")?.with_effort(ReasoningEffort::Low);
+
+    // Assert
+    assert_eq!(
+        refused.err().map(|error| error.to_string()).as_deref(),
+        Some("qwen/qwen3.7-flash takes no reasoning effort")
+    );
+    assert!(cataloged.is_ok());
+    assert!(unlisted.is_ok());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_opus_5_5_is_in_the_catalog_with_list_prices_so_the_cost_cap_applies() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await.map_err(debug)?;
+    let model: ModelChoice = "anthropic/claude-opus-5-5".parse().expect("a valid choice");
+
+    // Act
+    let planner = ModelPlanner::new(
+        KEY.to_owned(),
+        None,
+        &model,
+        Arc::clone(&harness.service),
+        limits(),
+    )?;
+
+    // Assert
+    assert_eq!(model.to_string(), "anthropic/claude-opus-5-5");
+    assert!(model.is_cataloged());
+    assert!(model.catalog_spec().pricing().is_some());
+    assert!(model.catalog_spec().capabilities().reasoning());
+    assert!(planner.has_cost_cap());
 
     Ok(())
 }

@@ -18,7 +18,7 @@ use ag_sync::embedding::worker::Worker;
 use ag_sync::embedding::{Embedder, FakeEmbedder, on_own_thread};
 use ag_sync::entropy::OsEntropy;
 use ag_sync::planner::choice::ModelChoice;
-use ag_sync::planner::model::{Limits, ModelPlanner};
+use ag_sync::planner::model::{Limits, ModelPlanner, ReasoningEffort};
 use ag_sync::planner::worker::{Timing, Worker as PlanningWorker};
 use ag_sync::service::SyncService;
 use ag_sync::snapshot::LocalCheckouts;
@@ -93,8 +93,8 @@ impl ApiKey {
 
 /// The planner the service plans submitted ideas with.
 pub(crate) struct PlannerSettings {
-    /// The key of the model's API.
-    pub(crate) api_key: ApiKey,
+    /// The key of the model's API, or none for a server that needs none.
+    pub(crate) api_key: Option<ApiKey>,
     /// The API's base URL, or none for the provider's own.
     pub(crate) base_url: Option<String>,
     /// The repositories the planner may read, each with the directory of its
@@ -102,6 +102,9 @@ pub(crate) struct PlannerSettings {
     pub(crate) checkouts: Vec<(String, PathBuf)>,
     /// The model.
     pub(crate) choice: ModelChoice,
+    /// The reasoning depth every request asks for, or none for the model's
+    /// own.
+    pub(crate) effort: Option<ReasoningEffort>,
     /// What one run may use.
     pub(crate) limits: Limits,
 }
@@ -239,7 +242,8 @@ pub(crate) async fn open(choice: StoreChoice) -> Result<Opened, BoxError> {
 }
 
 /// Starts the worker that plans each submitted idea on `planner`'s model, and
-/// returns its task. The model's key goes into its client and nowhere else.
+/// returns its task. The model's key, if any, goes into its client and nowhere
+/// else.
 ///
 /// # Errors
 ///
@@ -255,15 +259,19 @@ fn start_planning(
         base_url,
         checkouts,
         choice,
+        effort,
         limits,
     } = planner;
     let mut model = ModelPlanner::new(
-        api_key.0,
+        api_key.map_or_default(|key| key.0),
         base_url.as_deref(),
         &choice,
         Arc::clone(service),
         limits,
     )?;
+    if let Some(effort) = effort {
+        model = model.with_effort(effort)?;
+    }
     if !checkouts.is_empty() {
         tracing::info!(count = checkouts.len(), "the planner reads local checkouts");
         let adapter = checkouts

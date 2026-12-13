@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use ag_harness::budget::SharedBudget;
 use ag_harness::catalog::{ModelCatalog, ModelId};
+pub use ag_harness::model::ReasoningEffort;
 use ag_harness::model::{ContextBudget, ModelClient};
 use ag_harness::provider::ProviderSpec;
 use ag_harness::tool::{ToolContext, ToolDefinition, ToolEffects, ToolError, ToolOutput};
@@ -65,6 +66,8 @@ pub struct Limits {
 /// Plans ideas on the configured model.
 pub struct ModelPlanner {
     catalog: Arc<ModelCatalog>,
+    declares_no_reasoning: bool,
+    effort: Option<ReasoningEffort>,
     limits: Limits,
     model: ModelId,
     priced: bool,
@@ -107,18 +110,38 @@ impl ModelPlanner {
         let client = ModelClient::from_spec(provider)?;
         let model = spec.id().clone();
         let priced = spec.pricing().is_some();
+        let declares_no_reasoning = choice.is_cataloged() && !spec.capabilities().reasoning();
         let catalog = ModelCatalog::builder()
             .model(spec, Arc::new(client))
             .build()?;
 
         Ok(Self {
             catalog: Arc::new(catalog),
+            declares_no_reasoning,
+            effort: None,
             limits,
             model,
             priced,
             service,
             snapshots: None,
         })
+    }
+
+    /// Returns the planner that asks the model for `effort`, a reasoning
+    /// depth, on every request. Without it, no request names one and the
+    /// model uses its own default.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the catalog says the model takes no reasoning
+    /// effort. A model the catalog does not list is trusted to take one.
+    pub fn with_effort(mut self, effort: ReasoningEffort) -> Result<Self, BoxError> {
+        if self.declares_no_reasoning {
+            return Err(format!("{} takes no reasoning effort", self.model).into());
+        }
+        self.effort = Some(effort);
+
+        Ok(self)
     }
 
     /// Returns the planner that also reads the repositories a project lists,
@@ -162,12 +185,15 @@ impl ModelPlanner {
         }
         let budget = ContextBudget::new(self.limits.context_tokens)
             .with_reserved_output(u64::from(MAX_OUTPUT_TOKENS.get()))?;
-        let harness = Harness::builder()
+        let mut harness = Harness::builder()
             .catalog(Arc::clone(&self.catalog))
             .model_selector(self.model.clone())
             .context_budget(budget)
-            .tools(tools.build()?)
-            .build();
+            .tools(tools.build()?);
+        if let Some(effort) = self.effort {
+            harness = harness.model_reasoning_effort(effort);
+        }
+        let harness = harness.build();
 
         Ok((
             harness?,

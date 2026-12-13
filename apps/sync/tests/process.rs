@@ -713,6 +713,7 @@ async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_n
         ("SYNC_PLANNER_MODEL", "muse/muse-spark-1.3-contributor"),
         ("SYNC_PLANNER_BASE_URL", base_url.as_str()),
         ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+        ("SYNC_PLANNER_EFFORT", "medium"),
     ];
     let mut server = Server::start(&[], &environment)?;
     let address = server.listening_address()?;
@@ -745,6 +746,12 @@ async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_n
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0]["model"], "muse-spark-1.3-contributor");
     assert!(
+        requests
+            .iter()
+            .all(|request| request["reasoning_effort"] == "medium"),
+        "every request asks for the configured effort"
+    );
+    assert!(
         !requests[0].to_string().contains("list_files"),
         "without a checkout, the planner has no repository tool"
     );
@@ -761,6 +768,41 @@ async fn a_configured_planner_proposes_a_plan_over_the_scripted_model_and_logs_n
         .iter()
         .any(|secret| logs.contains(secret));
     assert!(!logged, "the logs carry content that must not be logged");
+
+    Ok(())
+}
+
+// The scripted model is served by this test's runtime, which must keep running
+// while the test waits for the process's log lines.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_openai_compatible_planner_runs_without_a_key() -> TestResult {
+    // Arrange
+    let (model, base_url) =
+        ScriptedModel::serve(vec![ScriptedReply::answer(&proposal(), 3_000, 0)]).await?;
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+    let environment = [
+        ("SYNC_SQLITE", file.to_str().ok_or("a UTF-8 path")?),
+        ("SYNC_EMBEDDING_MODEL", "off"),
+        ("SYNC_PLANNER_MODEL", "openai-compatible/example-model"),
+        ("SYNC_PLANNER_BASE_URL", base_url.as_str()),
+        ("SYNC_PLANNER_EFFORT", "high"),
+    ];
+    let mut server = Server::start(&[], &environment)?;
+    let address = server.listening_address()?;
+
+    // Act
+    submit_idea(address, &token).await?;
+    let planned = server.log_line("idea planned")?;
+    let status = server.stop()?;
+
+    // Assert
+    assert!(status.success(), "exit status: {status}");
+    assert_eq!(planned["fields"]["outcome"], "proposed", "{planned}");
+    let requests = model.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["model"], "example-model");
 
     Ok(())
 }
@@ -893,7 +935,7 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
 -> TestResult {
     // Arrange
     let url = format!("http://planner:{PLANNER_KEY}@mirror.example.invalid/v1");
-    let cases: [(&[(&str, &str)], &str); 8] = [
+    let cases: [(&[(&str, &str)], &str); 9] = [
         (
             &[("SYNC_PLANNER_MODEL", "openai/example-model")],
             "SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY",
@@ -947,6 +989,18 @@ fn a_planner_that_cannot_be_built_fails_before_serving_without_printing_its_key_
                 ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
             ],
             "qwen has no endpoint of its own: give the planner a base URL",
+        ),
+        (
+            &[
+                ("SYNC_PLANNER_MODEL", "qwen/qwen3.7-flash"),
+                ("SYNC_PLANNER_API_KEY", PLANNER_KEY),
+                (
+                    "SYNC_PLANNER_BASE_URL",
+                    "https://planner.example.invalid/v1",
+                ),
+                ("SYNC_PLANNER_EFFORT", "high"),
+            ],
+            "qwen/qwen3.7-flash takes no reasoning effort",
         ),
     ];
 

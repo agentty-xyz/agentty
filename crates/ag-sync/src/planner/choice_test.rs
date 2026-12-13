@@ -187,3 +187,49 @@ fn a_provider_that_signs_in_has_no_preset() {
     let message = refused.err().map(|error| error.to_string());
     assert_eq!(message.as_deref(), Some("chatgpt has no preset"));
 }
+
+#[test]
+fn only_an_openai_compatible_model_goes_without_an_api_key() {
+    for (text, requires) in [
+        ("openai-compatible/qwen3:latest", false),
+        ("openai/gpt-6", true),
+        ("anthropic/claude-opus-5-5", true),
+        ("muse/muse-spark-1.3", true),
+    ] {
+        // Act
+        let required = choice(text).requires_api_key();
+
+        // Assert
+        assert_eq!(required, requires, "{text}");
+    }
+}
+
+#[test]
+fn a_cataloged_model_is_told_from_one_the_catalog_does_not_list() {
+    // Act
+    let listed = choice("anthropic/claude-opus-5-5").is_cataloged();
+    let unlisted = choice("anthropic/claude-unlisted").is_cataloged();
+    let local = choice("openai-compatible/qwen3:latest").is_cataloged();
+
+    // Assert
+    assert_eq!((listed, unlisted, local), (true, false, false));
+}
+
+#[test]
+fn an_empty_key_of_an_openai_compatible_model_sends_no_authorization() {
+    // Arrange
+    let model = choice("openai-compatible/llama3");
+
+    // Act
+    let keyless = model.provider_spec(None, String::new());
+    let keyed = model.provider_spec(None, "key".to_owned());
+
+    // Assert
+    let auth = |spec: Result<ProviderSpec, crate::BoxError>| {
+        let text = format!("{:?}", spec.expect("a preset"));
+
+        (text.contains("Bearer"), text.contains("auth: None"))
+    };
+    assert_eq!(auth(keyless), (false, true));
+    assert_eq!(auth(keyed), (true, false));
+}
