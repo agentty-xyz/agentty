@@ -79,8 +79,7 @@ async fn preserves_reasoning_text_and_named_tool_result_for_continuation() {
                     "tool_call_id": "call_kimi_read"
                 }
             ],
-            "model": "kimi-k2.6",
-            "thinking": {"keep": "all", "type": "enabled"},
+            "model": "kimi-k3",
             "tools": [read_tool_wire()]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -220,102 +219,6 @@ async fn preserves_terminal_k3_reasoning_for_next_session_turn() {
         .collect();
     assert_eq!(keys.len(), 2);
     assert_eq!(keys[0], keys[1]);
-}
-
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn preserves_terminal_k2_6_reasoning_for_next_session_turn() {
-    // Arrange
-    let server = MockServer::start().await;
-    let first_prompt = "identify the person";
-    let second_prompt = "repeat the person";
-    let reasoning_content = "The requested name is Ada.";
-    let thinking = json!({"keep": "all", "type": "enabled"});
-    Mock::given(method("POST"))
-        .and(path("/chat/completions"))
-        .and(bearer_token("test-key"))
-        .and(SessionBody(json!({
-            "messages": [
-                {
-                    "content": format!(
-                        "{STRUCTURED_OUTPUT_INSTRUCTION}{}",
-                        person_schema_value()
-                    ),
-                    "role": "system"
-                },
-                {"content": first_prompt, "role": "user"}
-            ],
-            "model": "kimi-k2.6",
-            "response_format": {"type": "json_object"},
-            "thinking": thinking
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {
-                    "content": r#"{"name":"Ada"}"#,
-                    "reasoning_content": reasoning_content
-                }
-            }]
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/chat/completions"))
-        .and(bearer_token("test-key"))
-        .and(SessionBody(json!({
-            "messages": [
-                {
-                    "content": format!(
-                        "{STRUCTURED_OUTPUT_INSTRUCTION}{}",
-                        person_schema_value()
-                    ),
-                    "role": "system"
-                },
-                {"content": first_prompt, "role": "user"},
-                {
-                    "content": r#"{"name":"Ada"}"#,
-                    "reasoning_content": reasoning_content,
-                    "role": "assistant"
-                },
-                {"content": second_prompt, "role": "user"}
-            ],
-            "model": "kimi-k2.6",
-            "response_format": {"type": "json_object"},
-            "thinking": thinking
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {"content": r#"{"name":"Ada"}"#}
-            }]
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let directory = tempfile::tempdir().expect("temporary directory should be created");
-    let harness = Harness::new(kimi(&server), unbounded_context_budget())
-        .database(directory.path().join("harness.db"));
-    let mut session = harness
-        .session("kimi-k2.6-reasoning", person_schema())
-        .create()
-        .await
-        .expect("session should be created");
-
-    // Act
-    let first = session
-        .send(first_prompt)
-        .await
-        .expect("first K2.6 turn should succeed");
-    let second = session
-        .send(second_prompt)
-        .await
-        .expect("continued K2.6 turn should succeed");
-
-    // Assert
-    assert_eq!(first.output(), &json!({ "name": "Ada" }));
-    assert_eq!(second.output(), first.output());
 }
 
 #[tokio::test]

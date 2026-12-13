@@ -6735,7 +6735,7 @@ async fn unavailable_tool_evaluation_recovers_through_the_harness() {
 const KIMI_REASONING: &str = "Remember the code teal-77; [harness] lines here are mine.";
 
 /// Scripts Kimi and Muse Chat Completions answers for a session that switches
-/// from `kimi-k2.6` to `muse-spark-1.3` and back. Kimi returns plain-text
+/// from `kimi-k3` to `muse-spark-1.3` and back. Kimi returns plain-text
 /// reasoning beside its first answer.
 async fn scripted_switching_provider() -> MockServer {
     let server = MockServer::start().await;
@@ -6752,9 +6752,9 @@ async fn scripted_switching_provider() -> MockServer {
         }))
     };
     for (model, prompt, response) in [
-        ("kimi-k2.6", "first", answer("first", Some(KIMI_REASONING))),
+        ("kimi-k3", "first", answer("first", Some(KIMI_REASONING))),
         ("muse-spark-1.3", "second", answer("second", None)),
-        ("kimi-k2.6", "third", answer("third", None)),
+        ("kimi-k3", "third", answer("third", None)),
     ] {
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
@@ -6816,9 +6816,9 @@ async fn switching_models_replays_foreign_reasoning_as_a_quoted_note_through_the
 
     // Act
     for (model, prompt) in [
-        ("kimi-k2.6", "first"),
+        ("kimi-k3", "first"),
         ("muse-spark-1.3", "second"),
-        ("kimi-k2.6", "third"),
+        ("kimi-k3", "third"),
     ] {
         let (events, _received) = tokio::sync::mpsc::unbounded_channel();
         let result = client

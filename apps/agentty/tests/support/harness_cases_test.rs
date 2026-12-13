@@ -1245,7 +1245,7 @@ async fn reasoning_of_an_earlier_model_reaches_the_next_one_as_a_quoted_cut_note
     let rules = vec![
         Rule::when(&[r#""model":"muse-spark-1.3""#], answer("amber")),
         Rule::when(
-            &[r#""model":"kimi-k2.6""#],
+            &[r#""model":"kimi-k3""#],
             answer_with_reasoning("noted", &reasoning),
         ),
     ];
@@ -1260,7 +1260,7 @@ async fn reasoning_of_an_earlier_model_reaches_the_next_one_as_a_quoted_cut_note
         &case,
         &environment,
         rules,
-        &[("kimi-k2.6", history), (MUSE, case.prompt.as_str())],
+        &[("kimi-k3", history), (MUSE, case.prompt.as_str())],
     )
     .await;
 
@@ -1408,7 +1408,7 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
     let rules = vec![
         Rule::when(&[&case.prompt], answer("amber")),
         Rule::when(
-            &[r#""model":"kimi-k2.6""#],
+            &[r#""model":"kimi-k3""#],
             answer_with_reasoning("noted", &reasoning),
         ),
     ];
@@ -1436,7 +1436,7 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
         &environment,
         rules,
         &[
-            ("kimi-k2.6", first.as_str()),
+            ("kimi-k3", first.as_str()),
             (SMALL_WINDOW, case.prompt.as_str()),
         ],
     )
@@ -1493,7 +1493,7 @@ async fn the_usage_of_a_run_counts_the_turns_before_its_last() {
         &case,
         &environment,
         rules,
-        &[("kimi-k2.6", history), ("kimi-k2.6", case.prompt.as_str())],
+        &[("kimi-k3", history), ("kimi-k3", case.prompt.as_str())],
     )
     .await;
 

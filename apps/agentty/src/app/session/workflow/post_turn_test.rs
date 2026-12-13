@@ -801,7 +801,7 @@ async fn insert_review_session(db: &AppRepositories, session_id: &str) {
         .await
         .expect("project");
     db.sessions()
-        .insert_session(session_id, "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("session");
 }

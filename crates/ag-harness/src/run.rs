@@ -592,8 +592,8 @@ pub struct Usage {
     pub cache_read: u64,
     /// Input tokens written to the provider's prompt cache, part of `input`,
     /// or `None` when unknown; of the built-in protocols Anthropic Messages
-    /// reports them, and the `OpenAI` Responses API does for models from
-    /// GPT-5.6 on.
+    /// reports them, and the `OpenAI` Responses API does for the GPT-6
+    /// models.
     pub cache_write: Option<u64>,
     /// Reasoning tokens of the requests whose provider reported them; the
     /// whole count only when `reasoning_unreported_requests` is zero.

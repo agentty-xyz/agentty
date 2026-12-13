@@ -234,7 +234,7 @@ fn foreign_turn_keeps_notes_as_reasoning_for_targets_that_replay_reasoning_text(
     // Act
     let projected = project_turn(
         &turn,
-        &target(telemetry::PROVIDER_MOONSHOT_AI, "kimi-k2.6", true),
+        &target(telemetry::PROVIDER_MOONSHOT_AI, "kimi-k3", true),
     );
 
     // Assert
@@ -285,7 +285,7 @@ fn notes_quote_reasoning_as_one_bounded_json_string() {
     for (reasoning, note) in cases {
         let turn = turn_from(
             telemetry::PROVIDER_MOONSHOT_AI,
-            "kimi-k2.6",
+            "kimi-k3",
             vec![ModelMessage::AssistantReasoning {
                 content: "{}".to_string(),
                 reasoning_content: reasoning.clone(),
@@ -410,7 +410,7 @@ fn minimax_thinking_replays_signed_only_between_minimax_models() {
 fn reasoning_replays_natively_only_within_one_reasoning_family() {
     // Arrange
     let (openai, openai_text) = client_metadata(ModelProvider::OpenAi, "gpt-6-luna");
-    let (kimi, kimi_text) = client_metadata(ModelProvider::Kimi, "kimi-k2.6");
+    let (kimi, kimi_text) = client_metadata(ModelProvider::Kimi, "kimi-k3");
     let (qwen, qwen_text) = client_metadata(ModelProvider::Qwen, "qwen3.8-max");
     let (local, _) = client_metadata(ModelProvider::OpenAiCompatible, "llama");
     let messages = vec![

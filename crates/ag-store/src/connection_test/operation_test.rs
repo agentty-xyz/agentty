@@ -316,7 +316,7 @@ async fn test_persist_session_turn_metadata_and_review_operation_are_restart_ato
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     let turn_metadata = |resolution: &str| SessionTurnMetadata {

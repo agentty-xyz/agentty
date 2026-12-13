@@ -22,7 +22,7 @@ async fn session_archived_diff_round_trips_nonempty_values_and_clears_blank_ones
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 
@@ -66,7 +66,7 @@ async fn test_session_review_request_round_trip_and_clear() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     let review_request = review_request_fixture();
@@ -117,7 +117,7 @@ async fn test_load_session_focused_reviews_for_project_returns_persisted_review(
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     database
@@ -162,7 +162,7 @@ async fn review_diff_baseline_survives_output_clear_and_database_reopen() {
         .expect("project should persist");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("session should persist");
 
@@ -256,7 +256,7 @@ async fn clearing_unfinished_review_discards_its_diff_baseline() {
     for session_id in ["finished", "unfinished"] {
         database
             .sessions()
-            .insert_session(session_id, "gpt-5.6-sol", "main", "Review", project_id)
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project_id)
             .await
             .expect("session should persist");
         database
@@ -311,7 +311,7 @@ async fn review_diff_claim_failure_rolls_back_baseline() {
         .expect("project should persist");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("session should persist");
     database
@@ -362,7 +362,7 @@ async fn test_update_session_focused_review_clears_persisted_review() {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     database
@@ -405,7 +405,7 @@ async fn test_defer_session_focused_review_requires_eligible_existing_session() 
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     database
@@ -430,7 +430,7 @@ async fn test_defer_session_focused_review_requires_eligible_existing_session() 
             base_branch: "main",
             id: "draft",
             is_draft: false,
-            model: "gpt-5.6-sol",
+            model: "gpt-6.1-sol",
             project_id,
             reasoning_level: ReasoningLevel::default(),
             response_style: ag_session::ResponseStyle::default(),
@@ -818,7 +818,7 @@ async fn watching_session_accepts_and_lists_deferred_focused_review() {
         .expect("failed to insert project");
     database
         .sessions()
-        .insert_session("watching", "gpt-5.6-sol", "main", "Watching", project_id)
+        .insert_session("watching", "gpt-6.1-sol", "main", "Watching", project_id)
         .await
         .expect("failed to insert watching session");
 

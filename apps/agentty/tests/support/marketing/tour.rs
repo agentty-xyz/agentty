@@ -135,7 +135,7 @@ const TOUR_SESSIONS: [TourSessionSeed; 7] = [
     TourSessionSeed {
         id: "a1b2c3d4-0005",
         input_tokens: 0,
-        model: "gpt-5.6-terra",
+        model: "gpt-6.1-sol",
         output_tokens: 0,
         size: "XS",
         status: "Done",

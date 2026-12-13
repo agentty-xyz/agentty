@@ -1170,7 +1170,7 @@ async fn scheduled_refresh_pass_polls_the_active_page_node_pull_requests() {
         .await
         .expect("project");
     db.sessions()
-        .insert_session("session-1", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("session-1", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
     let worktree = ag_session::TaskWorktreeId {

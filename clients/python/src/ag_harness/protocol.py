@@ -1154,8 +1154,8 @@ class Usage(TypedDict):
     cache_write: NotRequired[int | None]
     """Input tokens written to the provider's prompt cache, part of `input`,
     or `None` when unknown; of the built-in protocols Anthropic Messages
-    reports them, and the `OpenAI` Responses API does for models from
-    GPT-5.6 on.
+    reports them, and the `OpenAI` Responses API does for the GPT-6
+    models.
     """
 
     reasoning: int

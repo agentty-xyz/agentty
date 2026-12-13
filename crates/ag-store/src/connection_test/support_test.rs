@@ -72,7 +72,7 @@ pub(super) async fn insert_session_fixture(
 ) {
     database
         .sessions()
-        .insert_session(session_id, "gpt-5.6-sol", base_branch, status, project_id)
+        .insert_session(session_id, "gpt-6.1-sol", base_branch, status, project_id)
         .await
         .expect("failed to insert session fixture");
 }

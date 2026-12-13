@@ -75,7 +75,7 @@ fn request() -> OneShotRequest {
         execution_policy: ExecutionPolicy::default(),
         folder: PathBuf::from("."),
         harness: "codex".to_string(),
-        model: "gpt-5.6-sol".to_string(),
+        model: "gpt-6.1-sol".to_string(),
         permission_mode: PermissionMode::default(),
         prompt: "Summarize changes".to_string(),
         provider_call_budget: None,

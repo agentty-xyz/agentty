@@ -15,7 +15,7 @@ async fn test_insert_session_creation_activity_at_persists_timestamp() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 
@@ -48,7 +48,7 @@ async fn test_insert_session_creation_activity_at_ignores_duplicates_per_session
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session");
 
@@ -86,7 +86,7 @@ async fn test_load_session_activity_timestamps_keeps_deleted_session_history() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert first session");
     database
@@ -96,7 +96,7 @@ async fn test_load_session_activity_timestamps_keeps_deleted_session_history() {
         .expect("failed to persist first activity event");
     database
         .sessions()
-        .insert_session("session-b", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-b", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert second session");
     database
@@ -134,17 +134,17 @@ async fn test_load_session_activity_timestamps_preserves_event_order() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert first session");
     database
         .sessions()
-        .insert_session("session-b", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-b", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert second session");
     database
         .sessions()
-        .insert_session("session-c", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-c", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert third session");
 

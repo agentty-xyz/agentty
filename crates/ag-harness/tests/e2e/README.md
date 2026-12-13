@@ -129,7 +129,7 @@ not know that id, so it sends no reasoning effort; OpenRouter returns its
 
 ## Kimi
 
-`KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro`, `kimi-k3`, or `kimi-k2.6`.
+`KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro` or `kimi-k3`, the default.
 
 ```sh
 KIMI_API_KEY=... \

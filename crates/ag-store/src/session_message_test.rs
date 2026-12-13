@@ -61,7 +61,7 @@ async fn append_failure_reports_semantic_operation_context() {
         .expect("failed to insert project");
     repositories
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("failed to insert session");
     sqlx::query("DROP TABLE session_message")

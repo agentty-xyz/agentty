@@ -20,7 +20,7 @@ async fn test_load_projects_with_stats_returns_session_counts_tokens_and_last_up
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session-a");
     database
@@ -42,7 +42,7 @@ async fn test_load_projects_with_stats_returns_session_counts_tokens_and_last_up
         .expect("failed to persist session-a token metadata");
     database
         .sessions()
-        .insert_session("session-b", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("session-b", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("failed to insert session-b");
     database

@@ -195,7 +195,7 @@ fn summary_model_falls_back_to_the_session_model() {
         // Unset: the session model compacts.
         (None, true, None),
         // A ready model with structured output compacts.
-        (Some("gpt-5.6-terra"), false, Some("openai/gpt-5.6-terra")),
+        (Some("gpt-6.1-sol"), false, Some("openai/gpt-6.1-sol")),
         // Credentials missing.
         (Some("claude-haiku-5-5"), true, None),
         // Ready, but without structured output.
@@ -271,7 +271,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
     let unkeyed_summary = environment(&[("MODEL_API_KEY", "key"), ("PATH", &real_path)]);
     let repository = repository(worktree.path(), &keyed).expect("repository");
     let session = ModelSelection::resolve("muse-spark-1.3", &keyed).expect("session");
-    let summary = ModelSelection::resolve("gpt-5.6-terra", &keyed).expect("summary");
+    let summary = ModelSelection::resolve("gpt-6.1-sol", &keyed).expect("summary");
     let context = |environment| HarnessContext {
         approval: None,
         compacts: true,
@@ -302,7 +302,7 @@ fn harness_summarizes_on_a_usable_summary_model() {
     let unsummarized = unsummarized.expect("harness without a summary model");
     assert_eq!(
         summarizing.summary_model().map(ModelId::as_str),
-        Some("openai/gpt-5.6-terra")
+        Some("openai/gpt-6.1-sol")
     );
     assert_eq!(unsummarized.summary_model(), None);
     assert!(refused);
@@ -403,7 +403,6 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::MuseSpark13Contributor, ModelCost::Cheap, ready),
             // Kimi defaults to Moonshot AI's international endpoint.
             (AgentModel::KimiK3, ModelCost::Premium, ready),
-            (AgentModel::KimiK26, ModelCost::Standard, ready),
             (AgentModel::Qwen38Max, ModelCost::Standard, dashscope),
             (AgentModel::QwenPlus, ModelCost::Cheap, dashscope),
             (AgentModel::Qwen38Flash, ModelCost::Cheap, dashscope),
@@ -415,15 +414,11 @@ async fn harness_models_list_local_then_paid_models_with_their_status() {
             (AgentModel::ChatGptGpt6Astra, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt6Sol, ModelCost::Plan, sign_in),
             (AgentModel::ChatGptGpt6Luna, ModelCost::Plan, sign_in),
-            (AgentModel::ChatGptGpt56Sol, ModelCost::Plan, sign_in),
-            (AgentModel::ChatGptGpt56Terra, ModelCost::Plan, sign_in),
-            (AgentModel::ChatGptGpt56Luna, ModelCost::Plan, sign_in),
             (AgentModel::Gpt61Sol, ModelCost::Standard, openai),
             (AgentModel::Gpt62Sol, ModelCost::Standard, openai),
             (AgentModel::Gpt62Astra, ModelCost::Premium, openai),
             (AgentModel::Gpt6Astra, ModelCost::Premium, openai),
             (AgentModel::Gpt6Luna, ModelCost::Cheap, openai),
-            (AgentModel::Gpt56Terra, ModelCost::Standard, openai),
             (AgentModel::ClaudeSonnet55, ModelCost::Standard, anthropic),
             (AgentModel::ClaudeOpus55, ModelCost::Premium, anthropic),
             (AgentModel::ClaudeFable52, ModelCost::Premium, anthropic),
@@ -452,25 +447,25 @@ async fn harness_models_name_their_providers_and_windows() {
     // The harness catalog declares the DeepSeek, GLM, MiniMax, Tencent, and
     // Gemini windows.
     for (index, provider, window) in [
-        (29, "DeepSeek", 1_048_576),
-        (30, "DeepSeek", 1_048_576),
-        (31, "Z.ai", 1_000_000),
-        (32, "Z.ai", 1_000_000),
-        (33, "MiniMax", 1_000_000),
-        (34, "Tencent TokenHub", 1_048_576),
-        (35, "Google AI Studio", 1_048_576),
-        (36, "Google AI Studio", 1_048_576),
+        (24, "DeepSeek", 1_048_576),
+        (25, "DeepSeek", 1_048_576),
+        (26, "Z.ai", 1_000_000),
+        (27, "Z.ai", 1_000_000),
+        (28, "MiniMax", 1_000_000),
+        (29, "Tencent TokenHub", 1_048_576),
+        (30, "Google AI Studio", 1_048_576),
+        (31, "Google AI Studio", 1_048_576),
     ] {
         assert_eq!(options[index].provider, provider, "{index}");
         assert_eq!(options[index].context_window, Some(window), "{index}");
     }
     assert_eq!(options[1].provider, "Muse");
     assert_eq!(options[3].provider, "Kimi");
-    assert_eq!(options[5].provider, "Qwen");
-    assert_eq!(options[9].provider, "ChatGPT plan");
-    assert_eq!(options[19].provider, "OpenAI");
-    assert_eq!(options[20].provider, "OpenAI");
-    assert_eq!(options[21].provider, "OpenAI");
+    assert_eq!(options[4].provider, "Qwen");
+    assert_eq!(options[8].provider, "ChatGPT plan");
+    assert_eq!(options[15].provider, "OpenAI");
+    assert_eq!(options[16].provider, "OpenAI");
+    assert_eq!(options[17].provider, "OpenAI");
     let sonnet = options
         .iter()
         .find(|option| option.model == AgentModel::ClaudeSonnet55)
@@ -486,22 +481,22 @@ async fn harness_models_name_their_providers_and_windows() {
         [AgentModel::MuseSpark13Contributor]
     );
     // The harness catalog declares the ChatGPT-plan windows.
-    assert_eq!(options[9].context_window, Some(500_000));
-    assert_eq!(options[11].context_window, Some(500_000));
-    assert_eq!(options[12].context_window, Some(272_000));
+    assert_eq!(options[8].context_window, Some(500_000));
+    assert_eq!(options[10].context_window, Some(500_000));
+    assert_eq!(options[11].context_window, Some(272_000));
     // The harness catalog declares the Qwen flash window, and Agentty its
     // fitted Qwen3.8-Max and Qwen-Plus profiles.
-    assert_eq!(options[7].context_window, Some(1_000_000));
-    assert_eq!(options[5].context_window, Some(1_000_000));
     assert_eq!(options[6].context_window, Some(1_000_000));
+    assert_eq!(options[4].context_window, Some(1_000_000));
+    assert_eq!(options[5].context_window, Some(1_000_000));
     // The harness catalog declares the Muse and Kimi windows.
     assert_eq!(options[1].context_window, Some(1_048_576));
-    assert_eq!(options[4].context_window, Some(262_144));
+    assert_eq!(options[3].context_window, Some(1_048_576));
     // Shared Codex models show the window the harness runs them with.
     for (index, model) in [
-        (19, "gpt-6.1-sol"),
-        (20, "gpt-6.2-sol"),
-        (21, "gpt-6.2-astra"),
+        (15, "gpt-6.1-sol"),
+        (16, "gpt-6.2-sol"),
+        (17, "gpt-6.2-astra"),
     ] {
         assert_eq!(
             options[index].context_window,
@@ -552,10 +547,10 @@ async fn harness_models_report_the_chatgpt_sign_in() {
     let signed_out = harness_models(&environment, |_| false).await;
 
     // Assert
-    assert_eq!(plan_statuses(signed_in), [HarnessModelStatus::Ready; 10]);
+    assert_eq!(plan_statuses(signed_in), [HarnessModelStatus::Ready; 7]);
     assert_eq!(
         plan_statuses(signed_out),
-        [HarnessModelStatus::SignInRequired("ag-harness login chatgpt"); 10]
+        [HarnessModelStatus::SignInRequired("ag-harness login chatgpt"); 7]
     );
 }
 

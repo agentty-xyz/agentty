@@ -93,10 +93,7 @@ fn catalog_exposes_every_provider_and_known_model() {
             "gpt-6.1-terra",
             "gpt-6-astra",
             "gpt-6-sol",
-            "gpt-6-luna",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna"
+            "gpt-6-luna"
         ]
     );
     assert_eq!(
@@ -126,7 +123,6 @@ fn catalog_exposes_every_provider_and_known_model() {
             "gpt-6.1-sol",
             "gpt-6-astra",
             "gpt-6-luna",
-            "gpt-5.6-terra",
             "gpt-5.3-codex"
         ]
     );
@@ -145,7 +141,7 @@ fn catalog_exposes_every_provider_and_known_model() {
     assert!(ModelProvider::OpenAi.requires_api_key());
     assert_eq!(
         ModelProvider::Kimi.known_models(),
-        &["kimi-k3.1-pro", "kimi-k3", "kimi-k2.6"]
+        &["kimi-k3.1-pro", "kimi-k3"]
     );
     assert_eq!(
         ModelProvider::Qwen.known_models(),
@@ -328,7 +324,6 @@ fn declares_profiles_for_openai_models_and_from_the_compatible_environment() {
         ),
         (ModelProvider::Kimi, kimi::KIMI_K3_1_PRO, 1_048_576),
         (ModelProvider::Kimi, kimi::KIMI_K3, 1_048_576),
-        (ModelProvider::Kimi, kimi::KIMI_K2_6, 262_144),
     ]
     .map(|(provider, model, window)| {
         let profile = provider
@@ -929,9 +924,6 @@ fn chatgpt_models_are_plan_billed_and_profiled() {
             Some(500_000),
             Some(272_000),
             Some(272_000),
-            Some(272_000),
-            Some(272_000),
-            Some(272_000),
             Some(272_000)
         ]
     );
@@ -1134,7 +1126,7 @@ fn configuration_requires_non_default_base_url() {
 #[test]
 fn kimi_defaults_to_moonshot_ai_and_declares_its_profile() {
     // Arrange
-    let configuration = ModelConfiguration::new(ModelProvider::Kimi, kimi::KIMI_K2_6);
+    let configuration = ModelConfiguration::new(ModelProvider::Kimi, kimi::KIMI_K3);
 
     // Act
     let client = configuration
@@ -1151,7 +1143,7 @@ fn kimi_defaults_to_moonshot_ai_and_declares_its_profile() {
     assert_eq!(client.metadata().provider(), "moonshot_ai");
     assert_eq!(
         client.profile().map(ModelProfile::context_window_tokens),
-        Some(262_144)
+        Some(1_048_576)
     );
 }
 
@@ -1480,11 +1472,6 @@ fn every_per_token_model_has_sane_built_in_pricing() {
                 [3_000_000, 15_000_000, 300_000, 3_000_000]
             ),
             (
-                ModelProvider::Kimi,
-                kimi::KIMI_K2_6,
-                [950_000, 4_000_000, 160_000, 950_000]
-            ),
-            (
                 ModelProvider::Qwen,
                 qwen::QWEN3_8_MAX,
                 [2_000_000, 6_000_000, 2_000_000, 2_000_000]
@@ -1518,11 +1505,6 @@ fn every_per_token_model_has_sane_built_in_pricing() {
                 ModelProvider::OpenAi,
                 openai::GPT_6_LUNA,
                 [100_000, 500_000, 10_000, 125_000]
-            ),
-            (
-                ModelProvider::OpenAi,
-                openai::GPT_5_6_TERRA,
-                [2_000_000, 12_000_000, 200_000, 2_500_000]
             ),
             (
                 ModelProvider::OpenAi,

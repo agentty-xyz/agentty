@@ -19,7 +19,7 @@ fn metadata_exposes_provider_and_model() {
     let model = model::ModelClient::kimi(KimiConfig {
         api_key: "test-key".to_string(),
         base_url: "https://api.moonshot.example/v1".to_string(),
-        model: "kimi-k2.6".to_string(),
+        model: "kimi-k3".to_string(),
     })
     .expect("fixture configuration should be valid");
 
@@ -28,7 +28,7 @@ fn metadata_exposes_provider_and_model() {
 
     // Assert
     assert_eq!(metadata.provider(), "moonshot_ai");
-    assert_eq!(metadata.model(), "kimi-k2.6");
+    assert_eq!(metadata.model(), "kimi-k3");
 }
 
 #[test]

@@ -39,7 +39,7 @@ async fn deleting_or_canceling_sessions_waits_for_utilities_before_removing_reso
         db.sessions()
             .insert_session(
                 "deletion",
-                "gpt-5.6",
+                "gpt-6.1-sol",
                 "main",
                 "Review",
                 app.projects.active_project_id(),

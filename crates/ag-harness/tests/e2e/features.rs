@@ -130,7 +130,7 @@ impl Provider {
     /// `OPENAI_COMPATIBLE_MODEL` the local one.
     pub(crate) fn model(self) -> String {
         match self {
-            Self::Kimi => std::env::var("KIMI_MODEL").unwrap_or_else(|_| "kimi-k2.6".into()),
+            Self::Kimi => std::env::var("KIMI_MODEL").unwrap_or_else(|_| "kimi-k3".into()),
             Self::Muse => MUSE_SPARK_1_3.to_string(),
             Self::Qwen => std::env::var("QWEN_MODEL").unwrap_or_else(|_| QWEN_PLUS.into()),
             Self::DeepSeek => {

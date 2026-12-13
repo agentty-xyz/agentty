@@ -36,12 +36,6 @@ pub const CHATGPT_GPT_6_ASTRA: &str = "gpt-6-astra";
 pub const CHATGPT_GPT_6_SOL: &str = "gpt-6-sol";
 /// GPT-6 Luna on a `ChatGPT` plan, the fastest model for small tasks.
 pub const CHATGPT_GPT_6_LUNA: &str = "gpt-6-luna";
-/// GPT-5.6 Sol on a `ChatGPT` plan.
-pub const CHATGPT_GPT_5_6_SOL: &str = "gpt-5.6-sol";
-/// GPT-5.6 Terra on a `ChatGPT` plan.
-pub const CHATGPT_GPT_5_6_TERRA: &str = "gpt-5.6-terra";
-/// GPT-5.6 Luna on a `ChatGPT` plan.
-pub const CHATGPT_GPT_5_6_LUNA: &str = "gpt-5.6-luna";
 
 /// Percent by which the default estimator may under-count `OpenAI` tokens.
 const ESTIMATE_UNDER_COUNT_PERCENT: u64 = 50;
@@ -162,13 +156,9 @@ pub fn is_signed_in(auth_file: &Path) -> bool {
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
     match model {
         CHATGPT_GPT_6_2_SOL | CHATGPT_GPT_6_1_SOL | CHATGPT_GPT_6_1_TERRA => Some(GPT_6_1_PROFILE),
-        CHATGPT_GPT_6_2_ASTRA
-        | CHATGPT_GPT_6_ASTRA
-        | CHATGPT_GPT_6_SOL
-        | CHATGPT_GPT_6_LUNA
-        | CHATGPT_GPT_5_6_SOL
-        | CHATGPT_GPT_5_6_TERRA
-        | CHATGPT_GPT_5_6_LUNA => Some(PLAN_PROFILE),
+        CHATGPT_GPT_6_2_ASTRA | CHATGPT_GPT_6_ASTRA | CHATGPT_GPT_6_SOL | CHATGPT_GPT_6_LUNA => {
+            Some(PLAN_PROFILE)
+        }
         _ => None,
     }
 }

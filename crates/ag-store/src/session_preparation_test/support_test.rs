@@ -38,7 +38,7 @@ pub(super) fn reservation(id: &str, project_id: i64) -> PersistedSessionCreation
         base_branch: "main",
         id,
         is_draft: false,
-        model: "gpt-5.6-sol",
+        model: "gpt-6.1-sol",
         project_id,
         reasoning_level: ReasoningLevel::default(),
         response_style: ResponseStyle::default(),

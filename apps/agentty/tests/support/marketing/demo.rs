@@ -390,7 +390,7 @@ async fn seed_pre_existing_sessions(
         (
             "bbbb2222-bbbb-2222-bbbb-222222222222",
             "Add dark mode",
-            "gpt-5.6-terra",
+            "gpt-6.1-sol",
             "Done",
             "main",
             127,
@@ -466,7 +466,7 @@ async fn seed_dashboard_activity(
 INSERT INTO session (
     id, agent, model, base_branch, status, title, prompt, created_at, updated_at
 )
-VALUES (?, 'codex', 'gpt-5.6-sol', 'main', 'Done', 'Dashboard activity seed', '', ?, ?)
+VALUES (?, 'codex', 'gpt-6.1-sol', 'main', 'Done', 'Dashboard activity seed', '', ?, ?)
 ON CONFLICT(id) DO NOTHING
 ",
                 &session_id,

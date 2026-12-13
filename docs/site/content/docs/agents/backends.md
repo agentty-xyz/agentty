@@ -311,7 +311,6 @@ finished sessions keep their historical model.
 - `gpt-6.2-sol`: Latest Codex Sol model for everyday coding work.
 - `gpt-6.2-astra`: Most capable GPT-6.2 model for the hardest end-to-end work.
 - `gpt-6-luna`: Efficient Codex model for focused, high-volume tasks.
-- `gpt-5.6-terra`: Current Codex model for balanced coding performance.
 - `gpt-5.3-codex-spark`: Codex spark model for quick coding iterations.
 
 ### Harness Models
@@ -320,14 +319,13 @@ Listed under [`ag-harness`](@/docs/agents/backends.md#backends-harness) in `/mod
 alongside local models stored as `openai-compatible/<model>`:
 
 - Muse: `muse-spark-1.3` and the discounted `muse-spark-1.3-contributor`.
-- Kimi: `kimi-k3` (latest) and `kimi-k2.6`.
+- Kimi: `kimi-k3`.
 - Qwen: `qwen3.8-max`, `qwen-plus`, `qwen3.8-flash`, and `qwen3.7-flash`.
 - ChatGPT plan: `chatgpt/gpt-6.1-sol`, `chatgpt/gpt-6.1-terra`, `chatgpt/gpt-6.2-sol`,
-  `chatgpt/gpt-6.2-astra`, `chatgpt/gpt-6-astra`, `chatgpt/gpt-6-sol`,
-  `chatgpt/gpt-6-luna`, `chatgpt/gpt-5.6-sol`, `chatgpt/gpt-5.6-terra`, and
-  `chatgpt/gpt-5.6-luna`.
-- OpenAI API: `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6-astra`,
-  `gpt-6-luna`, and `gpt-5.6-terra`.
+  `chatgpt/gpt-6.2-astra`, `chatgpt/gpt-6-astra`, `chatgpt/gpt-6-sol`, and
+  `chatgpt/gpt-6-luna`.
+- OpenAI API: `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6-astra`, and
+  `gpt-6-luna`.
 - Anthropic API: `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`, and
   `claude-haiku-5-5`.
 - DeepSeek: `deepseek-v4-pro` (DeepSeek V4 Pro) and `deepseek-flash` (DeepSeek V4.1
@@ -661,10 +659,9 @@ remembered paid model whose key is gone gives way to the next ready model.
 ### OpenAI Models
 
 <a id="backends-harness-openai"></a> The harness runs `gpt-6.1-sol`, `gpt-6.2-sol`,
-`gpt-6.2-astra`, `gpt-6-astra`, `gpt-6-luna`, and `gpt-5.6-terra` through OpenAI's
-Responses API with a paid OpenAI Platform API key: choose a `gpt-*` model under
-`ag-harness` in `/model` and paste the key, or export `OPENAI_API_KEY` before the first
-launch to import it.
+`gpt-6.2-astra`, `gpt-6-astra`, and `gpt-6-luna` through OpenAI's Responses API with a
+paid OpenAI Platform API key: choose a `gpt-*` model under `ag-harness` in `/model` and
+paste the key, or export `OPENAI_API_KEY` before the first launch to import it.
 
 - Usage is billed to the key's organization. To use a ChatGPT subscription instead, pick
   a `chatgpt/` model

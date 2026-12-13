@@ -18,7 +18,7 @@ async fn test_load_session_rejects_unknown_status() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("failed to insert session");
     sqlx::query("UPDATE session SET status = 'Unknown' WHERE id = 'session-a'")
@@ -54,7 +54,7 @@ async fn test_load_session_collections_skip_unknown_status() {
     for session_id in ["session-valid", "session-invalid"] {
         database
             .sessions()
-            .insert_session(session_id, "gpt-5.6-sol", "main", "Draft", project_id)
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Draft", project_id)
             .await
             .expect("failed to insert session");
     }
@@ -107,7 +107,7 @@ async fn test_insert_session_starts_with_unknown_diff() {
     // Act
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("failed to insert session");
     let session = database
@@ -136,7 +136,7 @@ async fn test_session_response_style_defaults_and_round_trips_updates() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_session("session-a", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("session-a", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("failed to insert session");
     let default_style = database
@@ -176,7 +176,7 @@ async fn test_load_sessions_uses_created_at_to_break_updated_at_ties() {
     for session_id in ["a-older", "z-newer"] {
         database
             .sessions()
-            .insert_session(session_id, "gpt-5.6-sol", "main", "Review", project_id)
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project_id)
             .await
             .expect("failed to insert session");
     }
@@ -228,7 +228,7 @@ async fn test_clear_session_draft_flag_marks_draft_session_live() {
         .expect("failed to upsert project");
     database
         .sessions()
-        .insert_draft_session("draft-session", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_draft_session("draft-session", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("failed to insert draft session");
 
@@ -264,7 +264,7 @@ async fn session_loaders_report_archived_diff_availability() {
         .expect("project");
     database
         .sessions()
-        .insert_session("archive-session", "gpt-5.6-sol", "main", "Done", project_id)
+        .insert_session("archive-session", "gpt-6.1-sol", "main", "Done", project_id)
         .await
         .expect("session");
     database

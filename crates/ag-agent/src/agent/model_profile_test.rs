@@ -10,11 +10,10 @@ use crate::agent::model_profile::declared;
 /// Harness models whose profiles the harness catalog declares itself: the
 /// Kimi, Muse, Qwen flash, `DeepSeek`, GLM, `MiniMax`, Tencent, Gemini,
 /// ChatGPT-plan, and Claude models.
-const CATALOG_PROFILED: [AgentModel; 28] = [
+const CATALOG_PROFILED: [AgentModel; 24] = [
     AgentModel::MuseSpark13,
     AgentModel::MuseSpark13Contributor,
     AgentModel::KimiK3,
-    AgentModel::KimiK26,
     AgentModel::Qwen38Flash,
     AgentModel::Qwen37Flash,
     AgentModel::DeepSeekV4Pro,
@@ -32,9 +31,6 @@ const CATALOG_PROFILED: [AgentModel; 28] = [
     AgentModel::ChatGptGpt6Astra,
     AgentModel::ChatGptGpt6Sol,
     AgentModel::ChatGptGpt6Luna,
-    AgentModel::ChatGptGpt56Sol,
-    AgentModel::ChatGptGpt56Terra,
-    AgentModel::ChatGptGpt56Luna,
     AgentModel::ClaudeFable52,
     AgentModel::ClaudeOpus55,
     AgentModel::ClaudeSonnet55,

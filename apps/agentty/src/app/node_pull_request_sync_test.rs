@@ -185,7 +185,7 @@ async fn store() -> AppRepositories {
         .expect("project");
     for session_id in [SESSION, OTHER_SESSION] {
         db.sessions()
-            .insert_session(session_id, "gpt-5.6-sol", "main", "Review", project)
+            .insert_session(session_id, "gpt-6.1-sol", "main", "Review", project)
             .await
             .expect("session");
     }

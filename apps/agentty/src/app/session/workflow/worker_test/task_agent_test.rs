@@ -504,7 +504,7 @@ async fn assert_unloaded_claim_fails(
     app.services
         .db()
         .sessions()
-        .insert_session("unloaded", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("unloaded", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("persist unloaded owner");
     let mut orphan = request("orphan");
@@ -1610,7 +1610,7 @@ async fn execution_context() -> (SessionWorkerContext, SqlitePool) {
         .await
         .expect("project");
     db.sessions()
-        .insert_session("sess", "gpt-5.6-sol", "main", "Review", project)
+        .insert_session("sess", "gpt-6.1-sol", "main", "Review", project)
         .await
         .expect("session");
     context.db = db;

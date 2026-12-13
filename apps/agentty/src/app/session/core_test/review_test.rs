@@ -259,7 +259,7 @@ async fn test_periodic_session_refresh_preserves_focused_review_states() {
     );
     crate::app::review::hydrate_review_transients(&app.review_cache, app.sessions.state_mut());
     app.settings.default_review_selection =
-        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt56Terra);
+        AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Sol);
     app.settings.default_review_reasoning_level = ReasoningLevel::Low;
     app.settings.default_review_speed_mode = SpeedMode::Fast;
     let clock = Arc::new(TestClock::new(Instant::now(), SystemTime::now()));

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\nINSERT INTO session (\n    id, agent, model, base_branch, status, title, prompt, created_at, updated_at\n)\nVALUES (?, 'codex', 'gpt-6.1-sol', 'main', 'Done', 'Dashboard activity seed', '', ?, ?)\nON CONFLICT(id) DO NOTHING\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b4eb34c21eb89444608e52d269866ad3b4b33267d5b296ee4ff4ae9f550d1124"
+}

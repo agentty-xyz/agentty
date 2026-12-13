@@ -24,7 +24,7 @@ async fn database_with_sessions(sessions: &[(&str, &str)]) -> (Database, i64) {
     for (id, status) in sessions {
         database
             .sessions()
-            .insert_session(id, "gpt-5.6-sol", "main", status, project_id)
+            .insert_session(id, "gpt-6.1-sol", "main", status, project_id)
             .await
             .expect("session should insert");
     }
@@ -218,7 +218,7 @@ async fn a_held_tasks_milestone_survives_a_restart() {
         .expect("project should insert");
     database
         .sessions()
-        .insert_session("first", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("first", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("session should insert");
     begin(&database, "first").await;
@@ -649,7 +649,7 @@ async fn a_kept_prompt_moves_to_its_preparation_unless_it_is_canceled() {
                 base_branch: "main",
                 id,
                 is_draft: false,
-                model: "gpt-5.6-sol",
+                model: "gpt-6.1-sol",
                 project_id,
                 reasoning_level: ag_session::ReasoningLevel::default(),
                 response_style: ag_session::ResponseStyle::default(),
@@ -660,7 +660,7 @@ async fn a_kept_prompt_moves_to_its_preparation_unless_it_is_canceled() {
             .expect("session should reserve");
     }
     sessions
-        .insert_session("unprepared", "gpt-5.6-sol", "main", "Draft", project_id)
+        .insert_session("unprepared", "gpt-6.1-sol", "main", "Draft", project_id)
         .await
         .expect("session should insert");
     sessions
@@ -835,7 +835,7 @@ async fn a_held_tasks_context_survives_restart_and_forks_without_claiming() {
         .expect("project should insert");
     database
         .sessions()
-        .insert_session("first", "gpt-5.6-sol", "main", "Review", project_id)
+        .insert_session("first", "gpt-6.1-sol", "main", "Review", project_id)
         .await
         .expect("session should insert");
     begin(&database, "first").await;

@@ -26,7 +26,7 @@ fn test_parse_model_parses_current_codex_models() {
     let parsed_astra = codex_kind.parse_model("gpt-6-astra");
     let parsed_gpt_61_sol = codex_kind.parse_model("gpt-6.1-sol");
     let parsed_gpt_6_luna = codex_kind.parse_model("gpt-6-luna");
-    let parsed_terra = codex_kind.parse_model("gpt-5.6-terra");
+    let parsed_gpt_62_sol = codex_kind.parse_model("gpt-6.2-sol");
     let parsed_spark = codex_kind.parse_model("gpt-5.3-codex-spark");
     let gpt_61_sol_description = AgentModel::Gpt61Sol.description();
     let gpt_6_luna_description = AgentModel::Gpt6Luna.description();
@@ -35,7 +35,7 @@ fn test_parse_model_parses_current_codex_models() {
     assert_eq!(parsed_astra, Some(AgentModel::Gpt6Astra));
     assert_eq!(parsed_gpt_61_sol, Some(AgentModel::Gpt61Sol));
     assert_eq!(parsed_gpt_6_luna, Some(AgentModel::Gpt6Luna));
-    assert_eq!(parsed_terra, Some(AgentModel::Gpt56Terra));
+    assert_eq!(parsed_gpt_62_sol, Some(AgentModel::Gpt62Sol));
     assert_eq!(parsed_spark, Some(AgentModel::Gpt53CodexSpark));
     assert_eq!(
         gpt_61_sol_description,
@@ -202,7 +202,6 @@ fn test_codex_models_are_supported_by_codex() {
         AgentModel::Gpt6Astra,
         AgentModel::Gpt61Sol,
         AgentModel::Gpt6Luna,
-        AgentModel::Gpt56Terra,
         AgentModel::Gpt53CodexSpark,
     ];
 
@@ -211,8 +210,8 @@ fn test_codex_models_are_supported_by_codex() {
     let unsupported = models.map(|model| AgentKind::Claude.supports_model(model));
 
     // Assert
-    assert_eq!(supported, [true; 7]);
-    assert_eq!(unsupported, [false; 7]);
+    assert_eq!(supported, [true; 6]);
+    assert_eq!(unsupported, [false; 6]);
     assert_eq!(AgentModel::Gpt62Astra.owner_kind(), AgentKind::Codex);
     assert!(AgentSelection::new(AgentKind::Codex, AgentModel::Gpt62Astra).supports_fast_mode());
 }
