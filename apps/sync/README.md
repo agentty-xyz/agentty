@@ -1,4 +1,4 @@
-# `sync-server`
+# Agentty Sync (`sync-server`)
 
 The self-hosted Sync server. Sync is the record of the work happening in a project:
 tasks filed under milestones that agents take, note on, and finish over MCP. This

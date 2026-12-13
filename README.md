@@ -28,28 +28,29 @@ ______________________________________________________________________
 
 ### Apps
 
-- **[Agentty](https://agentty.xyz/docs/getting-started/overview/)**: the terminal ADE
-  (Agentic Development Environment). It runs AI coding agents in sessions, each on its
-  own Git worktree branch, and shows every session's output and diff for review before
-  you merge. It needs [Git](https://git-scm.com/) and a signed-in agent CLI (Codex,
-  Claude, or Antigravity).
+- **[Agentty ADE](https://agentty.xyz/docs/getting-started/overview/)** (`agentty`): the
+  terminal ADE (Agentic Development Environment). It runs AI coding agents in sessions,
+  each on its own Git worktree branch, and shows every session's output and diff for
+  review before you merge. It needs [Git](https://git-scm.com/) and a signed-in agent
+  CLI (Codex, Claude, or Antigravity).
   [Install it](https://agentty.xyz/docs/getting-started/installation/) with
   `npm install -g agentty`, then see its
   [workflow](https://agentty.xyz/docs/usage/workflow/),
   [supported agents](https://agentty.xyz/docs/agents/backends/), and
   [headless runs](https://agentty.xyz/docs/usage/headless-runs/).
-  - **[Remote control](https://agentty.xyz/docs/usage/remote-control/)** (preview):
+  - **[Agentty Remote](https://agentty.xyz/docs/usage/remote-control/)** (preview):
     follow and steer sessions from a browser or phone, encrypted end to end.
-- **[`ag-harness` CLI](apps/ag-harness-cli/README.md)**: a terminal chat with a model
-  over a repository, with an unstable `serve` protocol for clients.
-- **[`sync-server`](apps/sync/README.md)**: Sync's self-hosted server. Sync is the
-  record of the work in a project, as tasks under milestones that agents take, note, and
-  finish over MCP; run it [locally](https://agentty.xyz/docs/sync/local/) or on
+- **[Agentty Harness](apps/ag-harness-cli/README.md)** (`ag-harness`): a terminal chat
+  with a model over a repository, with an unstable `serve` protocol for clients.
+- **[Agentty Sync](apps/sync/README.md)** (`sync-server`): Sync's self-hosted server.
+  Sync is the record of the work in a project, as tasks under milestones that agents
+  take, note, and finish over MCP; run it
+  [locally](https://agentty.xyz/docs/sync/local/) or on
   [Fly.io](https://agentty.xyz/docs/sync/fly/).
-- **[`testty`](apps/testty/README.md)**: a framework for end-to-end tests of terminal
-  apps through a real PTY.
-- **[`ag-release`](apps/ag-release/README.md)**: plans and packages GitHub releases of
-  the binaries in a Cargo workspace, for any project.
+- **[Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end tests of
+  terminal apps through a real PTY.
+- **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
+  GitHub releases of the binaries in a Cargo workspace, for any project.
 
 ### Libraries
 

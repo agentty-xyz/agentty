@@ -1,4 +1,4 @@
-# `ag-harness-cli`
+# Agentty Harness (`ag-harness`)
 
 Chat with models through a repository-aware, durable terminal harness.
 

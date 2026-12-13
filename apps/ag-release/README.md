@@ -1,4 +1,4 @@
-# ag-release
+# Agentty Release (`ag-release`)
 
 `ag-release` plans and packages GitHub releases of the binaries in a Cargo workspace. It
 reads its configuration from `Cargo.toml`, bumps the release version, prints a release
