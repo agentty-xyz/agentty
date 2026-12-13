@@ -1399,6 +1399,58 @@ async fn switching_to_a_smaller_window_fits_history_to_the_new_budget() {
 }
 
 #[tokio::test]
+async fn session_recorded_on_a_model_the_catalog_dropped_switches_to_the_picked_model() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond(&server, "Second question", answer("Second answer"), 1).await;
+    respond(&server, "First question", answer("First answer"), 2).await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let mut environment = environment(&server);
+    environment.insert("KIMI_API_KEY".to_string(), "kimi-key".to_string());
+    environment.insert("KIMI_BASE_URL".to_string(), server.uri());
+    let config = config(data_root.path(), environment);
+    let first_channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let (first, _) = run_turn(
+        &first_channel,
+        "session-retired",
+        turn_request(worktree.path(), "kimi-k3", "First question"),
+    )
+    .await;
+    let first = first.expect("first turn should succeed");
+    drop(first_channel);
+    // Record the session as created on a Kimi model the catalog no longer
+    // lists, as sessions from an earlier release are.
+    let pool = sqlx::SqlitePool::connect_with(session_database_options(
+        &data_root.path().join("session-retired/harness.db"),
+    ))
+    .await
+    .expect("session database");
+    sqlx::query(
+        "UPDATE session SET model = 'kimi-k2.6', registration_key = 'kimi/kimi-k2.6' WHERE id = \
+         'session-retired'",
+    )
+    .execute(&pool)
+    .await
+    .expect("retired registration");
+    pool.close().await;
+    let channel = create_agent_channel(AgentKind::Harness, None, Some(&config));
+    let mut request = turn_request(worktree.path(), "kimi-k3", "Second question");
+    request.request_kind = AgentRequestKind::SessionResume;
+    request.continuation = continuing(first.provider_conversation_id);
+
+    // Act
+    let (second, _) = run_turn(&channel, "session-retired", request).await;
+
+    // Assert
+    second.expect("the session should switch off the dropped model");
+    let bodies = request_bodies(&server).await;
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[1].contains(r#""model":"kimi-k3""#));
+    assert!(bodies[1].contains("First answer"));
+}
+
+#[tokio::test]
 async fn image_attachments_are_rejected_before_any_provider_call() {
     // Arrange
     let server = MockServer::start().await;

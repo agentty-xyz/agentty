@@ -940,6 +940,21 @@ impl ModelSelection {
             .filter(|selection| selection.key() == key)
     }
 
+    /// Resolves the registration key a stored session was recorded under,
+    /// such as `kimi/kimi-k3`, to its provider and model, even when the
+    /// catalog no longer lists the model, so a session recorded on a
+    /// retired model can still be resumed and switched. `None` for a key
+    /// without a known provider or a model.
+    pub(crate) fn from_recorded_key(key: &str) -> Option<Self> {
+        let (provider, model) = key.split_once('/')?;
+        let provider = provider.parse::<ModelProvider>().ok()?;
+
+        (!model.trim().is_empty()).then(|| Self {
+            model: model.to_string(),
+            provider,
+        })
+    }
+
     /// Resolves a catalog model id to the built-in provider listing it. A
     /// `chatgpt/<model>` id resolves only to [`ModelProvider::ChatGpt`], and
     /// a bare id never does, so the `ChatGPT` plan and API-billed `OpenAI`

@@ -1272,6 +1272,44 @@ fn chatgpt_selection_never_shares_ids_with_openai() {
 }
 
 #[test]
+/// Resolves recorded registration keys whose model the catalog no longer
+/// lists, keeping the key they were recorded under.
+fn recorded_keys_resolve_without_the_catalog() {
+    // Arrange
+    let keys = [
+        "kimi/kimi-k2.6",
+        "chatgpt/gpt-5.6-terra",
+        "openai/gpt-5.6-terra",
+        "kimi/kimi-k3",
+    ];
+
+    // Act
+    let resolved = keys.map(ModelSelection::from_recorded_key);
+
+    // Assert
+    for (key, selection) in keys.iter().zip(&resolved) {
+        assert_eq!(
+            selection.as_ref().map(ModelSelection::key).as_deref(),
+            Some(*key)
+        );
+    }
+    assert_eq!(
+        resolved[0].as_ref().map(|it| it.provider),
+        Some(ModelProvider::Kimi)
+    );
+    assert_eq!(
+        resolved[1].as_ref().map(|it| it.model.as_str()),
+        Some("gpt-5.6-terra")
+    );
+    assert_eq!(ModelSelection::from_recorded_key("kimi-k2.6"), None);
+    assert_eq!(
+        ModelSelection::from_recorded_key("moonshot/kimi-k2.6"),
+        None
+    );
+    assert_eq!(ModelSelection::from_recorded_key("kimi/ "), None);
+}
+
+#[test]
 /// Resolves each picked GPT-6.2 model to the provider its id names and to
 /// that provider's catalog entry, so a plan pick never bills API credits.
 fn gpt_6_2_picks_resolve_to_their_provider_and_catalog_entry() {

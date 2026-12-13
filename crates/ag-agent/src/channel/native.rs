@@ -792,7 +792,8 @@ impl SessionOpener<'_> {
             Err(SessionError::RegistrationMismatch {
                 stored: Some(identity),
                 ..
-            }) if let Some(stored_selection) = ModelSelection::from_key(identity.key())
+            }) if let Some(stored_selection) =
+                ModelSelection::from_recorded_key(identity.key())
                 && stored_selection != *selection =>
             {
                 self.switch(&stored_selection, selection).await?
