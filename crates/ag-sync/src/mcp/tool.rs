@@ -932,6 +932,17 @@ pub(crate) struct EditMilestoneDependenciesArguments {
     pub(crate) session: Option<String>,
 }
 
+/// Returns the definitions of the tools an address lists, in the order of the
+/// workflow: the idea tools only where `plans` says ideas have a planner.
+pub(crate) fn listed(model: &str, plans: bool) -> Vec<Tool> {
+    let mut listed = tools(model);
+    if !plans {
+        listed.retain(|tool| ![SUBMIT_IDEA, GET_IDEA].contains(&&*tool.name));
+    }
+
+    listed
+}
+
 /// Returns the definitions of every tool, in the order of the workflow.
 pub(crate) fn tools(model: &str) -> Vec<Tool> {
     let mut tools = work_tools();

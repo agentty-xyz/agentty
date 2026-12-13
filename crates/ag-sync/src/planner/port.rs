@@ -9,7 +9,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::proposal::Proposal;
 use async_trait::async_trait;
 
-use crate::domain::project::ProjectAccess;
+use crate::domain::project::{ProjectAccess, ProjectId};
 
 /// What one planner run reads: the idea, and the access to its own project,
 /// which is the only project the run may read.
@@ -56,4 +56,31 @@ pub trait Planner: Send + Sync {
     /// Returns [`PlanFailure`] when the run failed or ended without a
     /// proposal. The worker retries it only when it is retryable.
     async fn plan(&self, input: PlanningInput) -> Result<Proposal, PlanFailure>;
+}
+
+/// Decides which projects plan: a host that serves many projects names the
+/// ones whose ideas go to a model. A project plans only when a planner is
+/// configured and its scope allows it; the scope never starts a planner.
+pub trait PlanningScope: Send + Sync {
+    /// Returns whether the project `project` plans its ideas.
+    fn plans(&self, project: &ProjectId) -> bool;
+}
+
+/// The scope of a host that names none: every project plans.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EveryProject;
+
+impl PlanningScope for EveryProject {
+    fn plans(&self, _project: &ProjectId) -> bool {
+        true
+    }
+}
+
+impl<F> PlanningScope for F
+where
+    F: Fn(&ProjectId) -> bool + Send + Sync,
+{
+    fn plans(&self, project: &ProjectId) -> bool {
+        self(project)
+    }
 }

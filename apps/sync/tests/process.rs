@@ -848,7 +848,7 @@ fn a_planner_model_without_a_list_price_is_warned_about_at_start() -> TestResult
 }
 
 #[tokio::test]
-async fn without_a_planner_a_submitted_idea_waits_and_the_service_says_so() -> TestResult {
+async fn without_a_planner_an_idea_is_refused_and_the_service_says_so() -> TestResult {
     // Arrange
     let directory = TempDir::new()?;
     let file = directory.path().join("sync.db");
@@ -862,14 +862,14 @@ async fn without_a_planner_a_submitted_idea_waits_and_the_service_says_so() -> T
 
     // Act
     let submitted = submit_idea(address, &token).await?;
-    server.log_line("planner is off: submitted ideas wait")?;
+    server.log_line("planner is off: ideas are refused")?;
     let read = tool_text(
         &mcp(
             address,
             PROJECT,
             Some(&token),
             "get_idea",
-            &json!({ "id": idea_id(&submitted)? }),
+            &json!({ "id": "idea_000000000000000000000000" }),
         )
         .await?,
     )?;
@@ -877,11 +877,12 @@ async fn without_a_planner_a_submitted_idea_waits_and_the_service_says_so() -> T
 
     // Assert
     assert!(status.success(), "exit status: {status}");
-    assert!(read.contains("[submitted]"), "{read}");
-    assert!(
-        read.contains("No planner run has started on it yet."),
-        "{read}"
-    );
+    for text in [&submitted, &read] {
+        assert!(
+            text.starts_with("This project does not plan ideas"),
+            "{text}"
+        );
+    }
     assert!(!server.all_logs().contains("idea planned"));
 
     Ok(())

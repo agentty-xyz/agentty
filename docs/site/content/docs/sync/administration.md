@@ -91,6 +91,9 @@ project takes are in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
 
 <a id="sync-admin-ideas"></a>
 
+These commands work whether or not a planner runs, because they decide the ideas that a
+running server's planner proposed.
+
 | Command                              | Does                                                                                                            |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | `sync-server idea list PROJECT`      | Lists the latest ideas, the newest first, as identifier, state, submitter, and text.                            |

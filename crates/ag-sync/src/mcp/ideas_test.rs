@@ -9,12 +9,8 @@ use tokio::sync::Notify;
 use super::super::{McpCaller, SyncMcp};
 use super::{TestResult, answer, idea_id_of};
 use crate::body::InviteMember;
-use crate::entropy::test_support::CountingEntropy;
-use crate::service::SyncService;
-use crate::service::test_support::{
-    Harness, OWNER, PROJECT_KEY, STALE_AFTER_MS, access, hubot, octocat,
-};
-use crate::store::Store;
+use crate::domain::project::ProjectId;
+use crate::service::test_support::{Harness, OWNER, PROJECT_KEY, access, hubot, octocat};
 
 /// A server over a fresh project, the project's owner as its caller, and the
 /// clock the server reads.
@@ -119,14 +115,11 @@ async fn an_idea_is_answered_at_once_and_read_back_by_any_member() -> TestResult
 async fn both_idea_tools_answer_with_the_model_the_service_is_configured_with() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
-    let service = SyncService::new(
-        Arc::clone(&fixture.harness.store) as Arc<dyn Store>,
-        Arc::new(fixture.harness.clock.clone()),
-        Arc::new(CountingEntropy::default()),
-        STALE_AFTER_MS,
-        Arc::new(Notify::new()),
-    )
-    .with_planner_model("acme-ai/planner-1");
+    let service = fixture
+        .harness
+        .unplanned_service()
+        .with_planner_wake(Some(Arc::new(Notify::new())))
+        .with_planner_model("acme-ai/planner-1");
     let server = SyncMcp::new(Arc::new(service), true);
     let disclosure = "The idea goes to acme-ai/planner-1, whose provider may train on it and on \
                       the project data the planner reads.";
@@ -259,6 +252,95 @@ async fn an_idea_that_is_not_there_or_not_the_projects_or_not_an_id_is_not_found
         "{}",
         empty.1
     );
+
+    Ok(())
+}
+
+/// Returns the names of the idea tools that `server` lists to `caller`.
+fn idea_tools_listed(server: &SyncMcp, caller: &McpCaller) -> Vec<String> {
+    server
+        .listed_tools(caller)
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .filter(|name| name.ends_with("_idea"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_idea_tools_are_listed_and_taken_only_where_the_project_plans() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let planner = || Some(Arc::new(Notify::new()));
+    let without_planner = SyncMcp::new(Arc::new(fixture.harness.unplanned_service()), true);
+    let excluded = SyncMcp::new(
+        Arc::new(
+            fixture
+                .harness
+                .unplanned_service()
+                .with_planner_wake(planner())
+                .with_planning_scope(Arc::new(|_: &ProjectId| false)),
+        ),
+        true,
+    );
+    let included = SyncMcp::new(
+        Arc::new(
+            fixture
+                .harness
+                .unplanned_service()
+                .with_planner_wake(planner())
+                .with_planning_scope(Arc::new(|id: &ProjectId| id.key.as_str() == PROJECT_KEY)),
+        ),
+        true,
+    );
+    let keyless = McpCaller {
+        project: None,
+        ..fixture.caller.clone()
+    };
+    let refusal = (
+        true,
+        "This project does not plan ideas: no planner runs for it, so it takes none.".to_owned(),
+    );
+
+    // Act
+    let listed = [
+        (&without_planner, &fixture.caller),
+        (&excluded, &fixture.caller),
+        (&included, &fixture.caller),
+        (&without_planner, &keyless),
+        (&included, &keyless),
+    ]
+    .map(|(server, caller)| idea_tools_listed(server, caller));
+    let mut refused = Vec::new();
+    for server in [&without_planner, &excluded] {
+        for (tool, arguments) in [
+            ("submit_idea", json!({ "text": "Resend the last frame" })),
+            ("get_idea", json!({ "id": "idea_000000000000000000000000" })),
+        ] {
+            let result = server
+                .call(&fixture.caller, tool, arguments.as_object().cloned())
+                .await?;
+            refused.push(answer(&result));
+        }
+    }
+    let taken = included
+        .call(
+            &fixture.caller,
+            "submit_idea",
+            json!({ "text": "Resend the last frame" })
+                .as_object()
+                .cloned(),
+        )
+        .await?;
+
+    // Assert
+    let both = vec!["submit_idea".to_owned(), "get_idea".to_owned()];
+    assert_eq!(listed[0], Vec::<String>::new());
+    assert_eq!(listed[1], Vec::<String>::new());
+    assert_eq!(listed[2], both);
+    assert_eq!(listed[3], Vec::<String>::new());
+    assert_eq!(listed[4], both);
+    assert_eq!(refused, vec![refusal; 4]);
+    assert!(!answer(&taken).0, "{}", answer(&taken).1);
 
     Ok(())
 }

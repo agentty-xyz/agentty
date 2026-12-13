@@ -125,7 +125,7 @@ pub(crate) struct Settings {
     pub(crate) embedding: EmbeddingChoice,
     /// The address to listen on.
     pub(crate) listen: SocketAddr,
-    /// The planner, or none when ideas wait `submitted`.
+    /// The planner, or none when the server takes no idea.
     pub(crate) planner: Option<PlannerSettings>,
     /// The stale threshold, in milliseconds.
     pub(crate) stale_after_ms: u64,
@@ -184,7 +184,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         .map(|(planner, wake)| start_planning(planner, &service, &opened.store, wake))
         .transpose()?;
     if planning.is_none() {
-        tracing::info!("planner is off: submitted ideas wait");
+        tracing::info!("planner is off: ideas are refused");
     }
     let sweeper = tokio::spawn(sweep(Arc::clone(&wake), EMBEDDING_SWEEP_EVERY));
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);

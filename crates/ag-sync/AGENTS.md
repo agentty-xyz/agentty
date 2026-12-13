@@ -68,6 +68,11 @@ values, limits, and pure rules every store and reader computes alike live in
   question notice, `planner::Planner` plans an idea, `embedding::Embedder` turns text
   into a vector, and `access::AccessTokens` verifies a credential the core cannot check.
   A missing port switches its feature off; it never changes another rule.
+- `planner::PlanningScope` is the host's say over which projects plan; without one,
+  every project does while a planner runs (`SyncService::plans`). A project that does
+  not plan lists no idea tool, refuses every idea use case with `Refusal::PlanningOff`,
+  and has its waiting ideas failed by the worker with no model run. The operator's
+  commands treat every project as one that plans.
 - `src/embedding/worker.rs`, `src/planner/worker.rs`, and `src/question_notices.rs` are
   the background workers: each is one task a program starts and wakes with a `Notify`.
   `embedding::routed::Routed` embeds through any `ag-router` embedding provider. The

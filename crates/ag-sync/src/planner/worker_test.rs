@@ -14,6 +14,7 @@ use super::{MAX_ATTEMPTS, Round, Timing, Worker};
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
 use crate::domain::idea::{IdeaId, PLANNER_SESSION};
+use crate::domain::project::ProjectId;
 use crate::domain::refusal::SyncError;
 use crate::logging::{capture_logs, logged};
 use crate::planner::test_support::{
@@ -737,6 +738,97 @@ async fn logs_name_an_idea_and_an_outcome_and_never_its_text_or_reason() -> Test
     assert!(lines.iter().any(|line| line.contains("proposed")));
     assert!(lines.iter().any(|line| line.contains("failed")));
     assert!(lines.iter().any(|line| line.contains("invalid")));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_idea_of_a_project_the_scope_leaves_out_fails_at_once_and_reaches_no_model() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await?;
+    let submitted = submit(&harness, "Add search").await?;
+    let planner = Arc::new(FakePlanner::answering(vec![Ok(valid_proposal())]));
+    let worker = worker(&harness, &planner).with_scope(Arc::new(|_: &ProjectId| false));
+
+    // Act
+    let round = worker.round().await;
+    let idea = read(&harness, &submitted).await?;
+    let again = worker.round().await;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round {
+            unplanned: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(idea.state, IdeaState::Failed);
+    assert_eq!(
+        idea.failure.as_deref(),
+        Some("This project does not plan ideas")
+    );
+    assert!(planner.seen().is_empty(), "no model sees the idea");
+    assert_eq!(again, Round::default());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_scope_that_allows_the_project_plans_its_ideas() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    submit(&harness, "Add search").await?;
+    let planner = Arc::new(FakePlanner::answering(vec![Ok(valid_proposal())]));
+    let worker = worker(&harness, &planner).with_scope(Arc::new(|_: &ProjectId| true));
+
+    // Act
+    let round = worker.round().await;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round {
+            proposed: 1,
+            ..Round::default()
+        }
+    );
+    assert_eq!(planner.seen().len(), 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unplanned_idea_the_store_refuses_to_fail_is_logged_as_lost_and_not_counted()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    submit(&harness, "Add search").await?;
+    let planner = Arc::new(FakePlanner::answering(Vec::new()));
+    let worker = worker(&harness, &planner).with_scope(Arc::new(|_: &ProjectId| false));
+    let lease_ms = u64::try_from(TIMING.lease().as_millis()).unwrap_or_default();
+    let store = Arc::clone(&harness.store);
+    let clock = harness.clock.clone();
+    let taken = store.take_idea(clock.now_ms()).await?;
+    clock.advance(lease_ms);
+    store.recover_ideas(clock.now_ms(), lease_ms).await?;
+    let mut round = Round::default();
+
+    // Act
+    let outcome = match taken {
+        Some(taken) => worker.plan(taken, 0, &mut round).await,
+        None => Ok(()),
+    };
+
+    // Assert
+    assert!(outcome.is_ok());
+    assert_eq!(
+        round,
+        Round::default(),
+        "the refused failure is not counted"
+    );
+    assert!(planner.seen().is_empty(), "no model sees the idea");
 
     Ok(())
 }

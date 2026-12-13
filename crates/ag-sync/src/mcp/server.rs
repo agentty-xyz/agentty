@@ -9,7 +9,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Extensions,
     GetPromptRequestParams, GetPromptResponse, Implementation, InitializeRequestParams,
     InitializeResult, JsonObject, ListPromptsResult, ListToolsResult, PaginatedRequestParams,
-    ServerCapabilities, ServerConfig,
+    ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{MaybeSendFuture, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -305,6 +305,18 @@ impl SyncMcp {
             }
             _ => return self.repository_reply_to(caller, name, arguments).await,
         })
+    }
+
+    /// Returns the tools the address of `caller` lists: the idea tools only
+    /// where ideas have a planner, that is where its project plans, or on the
+    /// address that names no project where a planner runs.
+    pub(crate) fn listed_tools(&self, caller: &McpCaller) -> Vec<Tool> {
+        let plans = caller.project.as_ref().map_or_else(
+            || self.service.planner_runs(),
+            |project| self.service.plans(project),
+        );
+
+        tool::listed(self.service.planner_model(), plans)
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`
@@ -1096,11 +1108,12 @@ impl ServerHandler for SyncMcp {
     fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + MaybeSendFuture + '_ {
-        std::future::ready(Ok(ListToolsResult::with_all_items(tool::tools(
-            self.service.planner_model(),
-        ))))
+        std::future::ready(
+            caller(&context.extensions)
+                .map(|caller| ListToolsResult::with_all_items(self.listed_tools(&caller))),
+        )
     }
 
     async fn initialize(

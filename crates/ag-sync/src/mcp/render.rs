@@ -1204,6 +1204,9 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
         Refusal::IdeaNotFound => "There is no such idea.".to_owned(),
+        Refusal::PlanningOff => {
+            "This project does not plan ideas: no planner runs for it, so it takes none.".to_owned()
+        }
         Refusal::IdeaNotProposed => "The idea has no proposal waiting for the owner, who decides \
                                      on the project's page."
             .to_owned(),

@@ -7,12 +7,13 @@
 //! lease, the worker runs again once the earliest lease ends. A run that fails
 //! or times out is tried again after a backoff, unless the failure is final;
 //! after the last attempt, at once for a final failure, or at once for a
-//! proposal the project could not apply, the idea is `failed`. A
-//! proposal is never applied: the owner's accept does that. It logs an idea's
-//! identifier, an outcome, and counts, never an idea's text, a proposal, or a
-//! failure's reason. An outcome the store refused, because a recovery ended the
-//! run, is neither counted nor logged as planned: the run logs that it lost the
-//! idea.
+//! proposal the project could not apply, the idea is `failed`. An idea of a
+//! project the worker's scope leaves out is `failed` at once, with no model
+//! run. A proposal is never applied: the owner's accept does that. It logs an
+//! idea's identifier, an outcome, and counts, never an idea's text, a proposal,
+//! or a failure's reason. An outcome the store refused, because a recovery
+//! ended the run, is neither counted nor logged as planned: the run logs that
+//! it lost the idea.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,11 +25,14 @@ use crate::clock::Clock;
 use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::SyncError;
-use crate::planner::{PlanFailure, Planner, PlanningInput};
+use crate::planner::{EveryProject, PlanFailure, Planner, PlanningInput, PlanningScope};
 use crate::store::{Store, TakenIdea};
 
 /// How many attempts an idea's run gets in all, counting the first.
 pub const MAX_ATTEMPTS: u32 = 3;
+
+/// Why an idea of a project the scope leaves out failed.
+const UNPLANNED: &str = "This project does not plan ideas";
 
 /// What one round did, which it logs: counts only.
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -41,6 +45,9 @@ pub struct Round {
     /// Ideas whose proposal the project could not apply, which failed at
     /// once.
     pub invalid: u64,
+    /// Ideas of a project the scope leaves out, which failed at once without
+    /// a model run.
+    pub unplanned: u64,
     /// Whether the store failed, which ends the round.
     pub interrupted: bool,
     /// Ideas that now wait for the owner.
@@ -80,10 +87,11 @@ impl Timing {
     }
 }
 
-/// Plans the ideas of every project.
+/// Plans the ideas of every project its scope allows.
 pub struct Worker {
     clock: Arc<dyn Clock>,
     planner: Arc<dyn Planner>,
+    scope: Arc<dyn PlanningScope>,
     store: Arc<dyn Store>,
     timing: Timing,
     wake: Arc<Notify>,
@@ -100,10 +108,20 @@ impl Worker {
         Self {
             clock,
             planner,
+            scope: Arc::new(EveryProject),
             store,
             timing,
             wake,
         }
+    }
+
+    /// Returns the worker that plans only the projects `scope` allows; it
+    /// fails an idea of any other at once, without a model run.
+    /// Give the service the same scope, which refuses new ideas of a project
+    /// the worker leaves out.
+    #[must_use]
+    pub fn with_scope(self, scope: Arc<dyn PlanningScope>) -> Self {
+        Self { scope, ..self }
     }
 
     /// Runs a round at once, then one after each wake, after `retry_after`
@@ -186,6 +204,16 @@ impl Worker {
             member: taken.project.owner,
             project: taken.project,
         };
+        if !self.scope.plans(&access.project) {
+            let stored = self
+                .store
+                .fail_idea(&access, &id, run_ms, UNPLANNED, self.clock.now_ms())
+                .await?;
+            round.unplanned += u64::from(stored);
+            report(&id, "unplanned", stored);
+
+            return Ok(());
+        }
         let input = PlanningInput {
             access: access.clone(),
             idea: taken.idea,
