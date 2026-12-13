@@ -99,6 +99,26 @@ delete the lock file. Separate `AGENTTY_ROOT` directories run independently.
 <a id="installation-review-changes"></a> In session view, press `d` to inspect the diff
 before you merge, publish, or discard the changes.
 
+## Launch Options
+
+<a id="installation-launch-options"></a> Run these from the repository you want to work
+in:
+
+```sh
+agentty                      # Launch with auto-update enabled (default)
+agentty --no-update          # Launch without automatic updates
+agentty self update          # Update to the latest release without the terminal UI
+agentty --disable-telemetry  # Launch without PostHog usage telemetry
+agentty --otlp-endpoint http://localhost:4318/v1/traces  # Export session traces
+agentty --help               # Show supported command-line options
+agentty --version            # Show the installed Agentty version
+```
+
+See [Auto-Update](@/docs/usage/workflow.md#auto-update) and
+[Telemetry](@/docs/usage/workflow.md#telemetry) for what each option changes, and
+[Headless Runs](@/docs/usage/headless-runs.md) to run one session without the terminal
+UI.
+
 ## Next Steps
 
 - [Overview](@/docs/getting-started/overview.md) — understand sessions, projects, and
