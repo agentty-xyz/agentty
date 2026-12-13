@@ -1,5 +1,5 @@
 +++
-title = "ag-harness Design"
+title = "Agentty Harness Design"
 description = "Model loop, durable sessions, and repository policy."
 weight = 6
 +++
