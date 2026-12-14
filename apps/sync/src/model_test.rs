@@ -60,7 +60,7 @@ fn source(server: &MockServer) -> Source {
 
 /// Returns the client that downloads from `source`.
 fn client_of(source: &Source) -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     client(source).expect("the client builds")
 }
@@ -383,7 +383,7 @@ async fn run_fetch_fetches_into_the_model_directory_of_the_command_line() {
     // Arrange
     let server = serving().await;
     let directory = TempDir::new().expect("temporary directory");
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let fetch = fetch_command(&server.uri(), directory.path());
     let refused = fetch_command(
         "https://user:pw-in-the-url@mirror.invalid",

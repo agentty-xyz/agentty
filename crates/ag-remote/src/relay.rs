@@ -166,7 +166,7 @@ fn retry_delay_after(previous: Duration, was_registered: bool) -> Duration {
 /// is slow to read. Certificates that do not parse are skipped.
 fn tls_config() -> Arc<ClientConfig> {
     // Idempotent: TLS connections need a process-wide provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
 

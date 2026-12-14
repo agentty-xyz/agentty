@@ -229,7 +229,7 @@ fn observed_client_reads_only_the_count_of_a_partial_success() {
 #[test]
 fn observed_client_tells_a_refused_connection_from_a_timeout() {
     // Arrange
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // The host's proxy settings must not reroute the local requests.
     let client = reqwest::blocking::Client::builder()
         .no_proxy()

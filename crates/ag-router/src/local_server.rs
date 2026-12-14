@@ -217,7 +217,7 @@ impl LocalServer {
         api_key: Option<String>,
         builder: reqwest::ClientBuilder,
     ) -> Result<Self, HttpClientError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         Ok(Self {
             api_key: api_key.filter(|key| !key.trim().is_empty()),

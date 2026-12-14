@@ -83,7 +83,7 @@ regex = "1"
 rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 roxmltree = "0.21"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustc-demangle = "0.1.28"
 rustc-hash = "2"
