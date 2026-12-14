@@ -21,6 +21,7 @@ use super::support::{
 };
 use crate::app::prompt_intent::ReviewCommentResolutionOutcome;
 use crate::app::review::{review_failure_message, review_loading_message};
+use crate::app::session::TurnAppliedState;
 use crate::app::test_support::TestSessionRunFactory;
 use crate::app::{App, AppEvent, ReviewCacheEntry, SessionManager};
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, ReasoningLevel, SpeedMode};
@@ -1076,4 +1077,39 @@ async fn a_read_only_automatic_turn_keeps_the_review_that_finished_before_it_sta
     // Assert: only a turn that may change the diff ends its review.
     assert!(kept_through_automatic_turn);
     assert!(!app.review_cache.contains_key(&session_id));
+}
+
+#[tokio::test]
+async fn a_read_only_automatic_turn_keeps_the_review_that_finished_while_it_ran() {
+    // Arrange: the focused review finished while an automatic orchestrator
+    // turn ran.
+    let dir = tempdir().expect("test directory");
+    let mut app = new_test_app_with_git(dir.path()).await;
+    let session_id = prepare_review_comment_resolution_session(&mut app).await;
+    app.set_review_ready_output(&session_id, 7, "Graph change reviewed.".to_string());
+    let complete = |keeps_review| AppEvent::AgentResponseReceived {
+        session_id: session_id.clone(),
+        turn_applied_state: TurnAppliedState {
+            follow_up_tasks: Vec::new(),
+            keeps_review,
+            questions: Vec::new(),
+        },
+    };
+
+    // Act: the automatic turn completes, then a turn that edits.
+    app.services.emit_app_event(complete(true));
+    app.process_pending_app_events().await;
+    let kept_through_automatic_turn = matches!(
+        app.review_cache.get(&session_id),
+        Some(ReviewCacheEntry::Ready { text, .. }) if text == "Graph change reviewed."
+    );
+    app.services.emit_app_event(complete(false));
+    app.process_pending_app_events().await;
+
+    // Assert: only a turn that may change the diff ends its review.
+    assert!(kept_through_automatic_turn);
+    assert!(!matches!(
+        app.review_cache.get(&session_id),
+        Some(ReviewCacheEntry::Ready { .. })
+    ));
 }

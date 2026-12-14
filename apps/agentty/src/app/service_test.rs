@@ -1076,6 +1076,7 @@ fn session_event_labels_preserve_variant_identity() {
             session_id: session_id.clone(),
             turn_applied_state: TurnAppliedState {
                 follow_up_tasks: Vec::new(),
+                keeps_review: false,
                 questions: Vec::new(),
             },
         },
