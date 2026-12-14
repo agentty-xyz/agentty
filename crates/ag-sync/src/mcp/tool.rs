@@ -16,6 +16,8 @@ use schemars::JsonSchema;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
+use super::render;
+
 /// Reads the project's state.
 pub(crate) const PROJECT_CONTEXT: &str = "project_context";
 
@@ -946,9 +948,9 @@ pub(crate) struct EditMilestoneDependenciesArguments {
 pub(crate) enum MemoryPressureArgument {
     /// Memory is plentiful.
     Normal,
-    /// Memory is getting short; the machine still takes work.
+    /// Memory is getting short, so the machine takes no more work.
     Warn,
-    /// Memory is short enough that the machine takes no more work.
+    /// Memory is short enough that more work would swap or be killed.
     Critical,
 }
 
@@ -966,9 +968,23 @@ impl MemoryPressureArgument {
 /// Arguments of `report_worker`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct ReportWorkerArguments {
-    /// Free disk on the machine, in whole gigabytes, as you measured it: at
-    /// most 1000000.
-    pub(crate) free_disk_gb: u64,
+    /// The machine's logical CPU cores, 1 to 4096.
+    pub(crate) cores: u32,
+    /// Free disk, in whole gigabytes, below which the machine takes no more
+    /// work, at most 1000000. Leave it out for Sync's default.
+    #[serde(default)]
+    pub(crate) disk_floor_gb: Option<u64>,
+    /// Free disk on the volume that holds your checkouts, in whole
+    /// gigabytes, at most `disk_total_gb`.
+    pub(crate) disk_free_gb: u64,
+    /// Size of that volume, in whole gigabytes, at most 1000000.
+    pub(crate) disk_total_gb: u64,
+    /// The load average over the last minute, 0 to 100000.
+    pub(crate) load_1m: f64,
+    /// The load average over the last 5 minutes, 0 to 100000.
+    pub(crate) load_5m: f64,
+    /// The load average over the last 15 minutes, 0 to 100000.
+    pub(crate) load_15m: f64,
     /// The most tasks the machine runs at once, 1 to 32.
     pub(crate) max_slots: u32,
     /// The machine's memory pressure as you measured it: `normal`, `warn`,
@@ -990,7 +1006,13 @@ impl ReportWorkerArguments {
     /// Returns the report they make.
     pub(crate) fn report(self) -> WorkerReport {
         WorkerReport {
-            free_disk_gb: self.free_disk_gb,
+            cores: self.cores,
+            disk_floor_gb: self.disk_floor_gb,
+            disk_free_gb: self.disk_free_gb,
+            disk_total_gb: self.disk_total_gb,
+            load_1m: self.load_1m,
+            load_5m: self.load_5m,
+            load_15m: self.load_15m,
             max_slots: self.max_slots,
             memory_pressure: self.memory_pressure.pressure(),
             name: self.name,
@@ -1055,19 +1077,25 @@ fn account_tools() -> Vec<Tool> {
         REPORT_WORKER,
         format!(
             "Report the machine you run on as a worker of your account, in a pool you name, and \
-             read back its free slots. Measure the machine yourself: free disk in gigabytes, the \
-             memory pressure (on macOS `memory_pressure`, on Linux the pressure stall information \
-             of /proc/pressure/memory), and how many tasks it may run at once; list the GitHub \
-             repositories checked out on it. A report replaces the worker of that name, whatever \
-             its letter case, and an account keeps at most {WORKERS_MAX} workers. Sync derives \
-             the tasks a worker runs from the claims, so never report them. A worker has no free \
-             slot while its memory pressure is critical or its free disk is under {DISK_FLOOR_GB} \
-             GB. Report every {} seconds: a worker that stays silent for {} seconds reads offline \
-             and takes no work. The name is visible to the members of your projects, so leave \
-             private details out of it. It works with any token that is not limited to one \
-             project, takes no project argument, and works on the address that names no project.",
-            WORKER_REPORT_INTERVAL_MS / 1_000,
-            WORKER_OFFLINE_AFTER_MS / 1_000
+             read back its free slots. Measure the machine yourself each time: its logical cores \
+             (`nproc`, or `sysctl -n hw.ncpu` on macOS), its load averages over 1, 5, and 15 \
+             minutes (`uptime`), its memory pressure, and the free and total disk of the volume \
+             that holds your checkouts in whole gigabytes (`df -k`); list the GitHub repositories \
+             checked out on it. Memory pressure is `normal`, `warn`, or `critical`: on macOS \
+             `sysctl -n kern.memorystatus_vm_pressure_level` answers 1, 2, or 4 for them; on \
+             Linux, `some avg10` of /proc/pressure/memory above 10 is `warn` and above 40 \
+             `critical`. A report replaces the worker of that name, whatever its letter case, and \
+             an account keeps at most {WORKERS_MAX} workers; choose a neutral name, not the \
+             hostname. A report never lists the tasks the machine runs. A worker has no free slot \
+             while its load over the last minute is at or above its cores, its memory pressure is \
+             not `normal`, or its free disk is under `disk_floor_gb`, {DISK_FLOOR_GB} GB unless \
+             you set it. Report when you start, again when a task starts or ends on the machine, \
+             and otherwise every {} minutes; retry once if a report times out. A worker that \
+             stays silent for {} minutes reads offline and takes no work. It works with any token \
+             that is not limited to one project, takes no project argument, and works on the \
+             address that names no project.",
+            WORKER_REPORT_INTERVAL_MS / render::MINUTE_MS,
+            WORKER_OFFLINE_AFTER_MS / render::MINUTE_MS
         ),
         schema_for_type::<ReportWorkerArguments>(),
     )]

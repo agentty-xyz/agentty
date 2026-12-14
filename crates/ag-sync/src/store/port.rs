@@ -1898,8 +1898,8 @@ pub trait Store: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Refuses with `Invalid` naming `name` for an online worker and for a
-    /// name the account has no worker of.
+    /// Refuses with `WorkerOnline` for an online worker and with
+    /// `WorkerNotFound` for a name the account has no worker of.
     async fn remove_worker(&self, github_id: u64, name: &str, now_ms: u64)
     -> Result<(), SyncError>;
 }

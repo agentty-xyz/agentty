@@ -310,7 +310,13 @@ static WORKER: Table = Table {
     columns: &[
         ("github_id", Int),
         ("name_key", Text),
-        ("free_disk_gb", Int),
+        ("cores", Int),
+        ("disk_floor_gb", Int),
+        ("disk_free_gb", Int),
+        ("disk_total_gb", Int),
+        ("load_1m", Text),
+        ("load_5m", Text),
+        ("load_15m", Text),
         ("max_slots", Int),
         ("memory_pressure", Text),
         ("name", Text),
@@ -614,7 +620,8 @@ pub(super) async fn load_workers(
 ///
 /// # Errors
 ///
-/// Returns an error when a worker's repositories have no JSON form.
+/// Returns an error when a worker's load averages or repositories have no
+/// JSON form.
 pub(super) fn dump_workers(
     workers: &BTreeMap<(u64, String), Reported>,
     snapshot: &mut Snapshot,
@@ -626,7 +633,13 @@ pub(super) fn dump_workers(
             Row::new()
                 .int(*github_id)
                 .text(name_key)
-                .int(report.free_disk_gb)
+                .int(u64::from(report.cores))
+                .opt_int(report.disk_floor_gb)
+                .int(report.disk_free_gb)
+                .int(report.disk_total_gb)
+                .json(&report.load_1m)?
+                .json(&report.load_5m)?
+                .json(&report.load_15m)?
                 .int(u64::from(report.max_slots))
                 .text(report.memory_pressure.as_str())
                 .text(&report.name)
@@ -1154,7 +1167,13 @@ fn worker(row: &Row) -> Result<((u64, String), Reported), SqliteError> {
     let mut cells = row.cells();
     let github_id = cells.int()?;
     let name_key = cells.text()?;
-    let free_disk_gb = cells.int()?;
+    let cores = u32::try_from(cells.int()?)
+        .ok()
+        .ok_or(SqliteError::Malformed)?;
+    let disk_floor_gb = cells.opt_int()?;
+    let disk_free_gb = cells.int()?;
+    let disk_total_gb = cells.int()?;
+    let loads: [f64; 3] = [cells.json()?, cells.json()?, cells.json()?];
     let max_slots = u32::try_from(cells.int()?)
         .ok()
         .ok_or(SqliteError::Malformed)?;
@@ -1168,7 +1187,13 @@ fn worker(row: &Row) -> Result<((u64, String), Reported), SqliteError> {
         (github_id, name_key),
         Reported {
             report: WorkerReport {
-                free_disk_gb,
+                cores,
+                disk_floor_gb,
+                disk_free_gb,
+                disk_total_gb,
+                load_1m: loads[0],
+                load_5m: loads[1],
+                load_15m: loads[2],
                 max_slots,
                 memory_pressure,
                 name,

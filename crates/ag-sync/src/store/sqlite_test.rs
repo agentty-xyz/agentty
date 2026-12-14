@@ -247,7 +247,13 @@ async fn the_workers_of_an_account_outlive_the_store_over_a_file() -> TestResult
     let path = directory.path().join("sync.db");
     let store = SqliteStore::open(&path).await?;
     let report = WorkerReport {
-        free_disk_gb: u64::MAX,
+        cores: 4_096,
+        disk_floor_gb: Some(u64::MAX),
+        disk_free_gb: u64::MAX,
+        disk_total_gb: u64::MAX,
+        load_1m: 0.1,
+        load_5m: 100_000.0,
+        load_15m: 1.0 / 3.0,
         max_slots: 32,
         memory_pressure: MemoryPressure::Critical,
         name: "Studio".to_owned(),

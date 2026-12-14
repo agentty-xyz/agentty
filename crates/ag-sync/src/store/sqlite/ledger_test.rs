@@ -140,11 +140,17 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
 #[test]
 fn a_worker_row_with_a_value_the_domain_refuses_is_malformed() {
     // Arrange
-    let row = |slots: u64, pressure: &str, repositories: &str| {
+    let row = |cores: u64, load: &str, slots: u64, pressure: &str, repositories: &str| {
         Row::new()
             .int(1)
             .text("studio")
+            .int(cores)
+            .opt_int(None)
             .int(50)
+            .int(100)
+            .text(load)
+            .text("1.5")
+            .text("1")
             .int(slots)
             .text(pressure)
             .text("Studio")
@@ -154,13 +160,19 @@ fn a_worker_row_with_a_value_the_domain_refuses_is_malformed() {
     };
 
     // Act
-    let sound = worker(&row(4, "warn", "[\"octo/widgets\"]"));
-    let many_slots = worker(&row(u64::MAX, "warn", "[]"));
-    let unknown_pressure = worker(&row(4, "Warn", "[]"));
-    let no_list = worker(&row(4, "warn", "octo/widgets"));
+    let sound = worker(&row(8, "2.25", 4, "warn", "[\"octo/widgets\"]"));
+    let many_cores = worker(&row(u64::MAX, "2", 4, "warn", "[]"));
+    let no_load = worker(&row(8, "high", 4, "warn", "[]"));
+    let many_slots = worker(&row(8, "2", u64::MAX, "warn", "[]"));
+    let unknown_pressure = worker(&row(8, "2", 4, "Warn", "[]"));
+    let no_list = worker(&row(8, "2", 4, "warn", "octo/widgets"));
 
     // Assert
-    assert!(sound.is_ok());
+    assert!(
+        sound.is_ok_and(|(_, reported)| reported.report.load_1m.to_bits() == 2.25_f64.to_bits())
+    );
+    assert!(is_malformed(&many_cores));
+    assert!(matches!(no_load, Err(SqliteError::Json)));
     assert!(is_malformed(&many_slots));
     assert!(is_malformed(&unknown_pressure));
     assert!(matches!(no_list, Err(SqliteError::Json)));

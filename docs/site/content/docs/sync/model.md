@@ -235,27 +235,31 @@ name that groups the machines of one account. Sync measures nothing: the harness
 what it measures with `report_worker`, and Sync keeps the latest report.
 
 - A worker belongs to the account that reported it, not to a project, so a report needs
-  a personal token and no project. A token limited to one project is refused. Choose a
-  name that is fine for project members to see, because it labels the tasks the worker
-  takes.
+  a personal token and no project. A token limited to one project is refused. Only the
+  account reads its workers. Choose a neutral name, not the machine's hostname.
 - An account keeps one worker per `name`, whatever its letter case, and a new report of
   a name replaces the old one, spelling included. A `name` and a `pool` are 1 to
   64<!--=WORKER_NAME_MAX_CHARS--> characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-`.
   An account keeps up to 50<!--=WORKERS_MAX--> workers, and the 51st name is refused.
   Pool names that differ only in letter case name one pool.
-- A report states `max_slots`, the most tasks the machine runs at once, 1 to
-  32<!--=WORKER_SLOTS_MAX-->; `free_disk_gb`, up to 1,000,000<!--=WORKER_DISK_GB_MAX-->;
-  `memory_pressure`, `normal`, `warn`, or `critical`; and up to
+- A report states what the machine has and uses: `cores`, 1 to
+  4,096<!--=WORKER_CORES_MAX-->; `load_1m`, `load_5m`, and `load_15m`, the load
+  averages, 0 to 100,000<!--=WORKER_LOAD_MAX-->; `memory_pressure`, `normal`, `warn`, or
+  `critical`; `disk_free_gb` and `disk_total_gb`, whole gigabytes up to
+  1,000,000<!--=WORKER_DISK_GB_MAX-->, free at most total; and up to
   20<!--=PROJECT_REPOSITORIES_MAX--> `repositories` checked out on the machine, as
-  `owner/name`, each once.
-- A worker's free slots are its `max_slots` less its running tasks, and none while its
-  memory pressure is `critical` or its free disk is below 10<!--=DISK_FLOOR_GB--> GB.
-  The harness never reports running tasks: Sync derives them from the live claims that
-  name the worker.
-- A worker is online when its latest report is less than
-  300,000<!--=WORKER_OFFLINE_AFTER_MS--> milliseconds old, five missed reports of the
-  60,000<!--=WORKER_REPORT_INTERVAL_MS--> a harness sends. An offline worker stays
-  listed with its last report, and it takes no work.
+  `owner/name`, each once. It states what the machine may take on: `max_slots`, the most
+  tasks it runs at once, 1 to 32<!--=WORKER_SLOTS_MAX-->, and optionally
+  `disk_floor_gb`, the free disk below which it takes no task, 50<!--=DISK_FLOOR_GB-->
+  GB when left out. A report never lists tasks.
+- A worker's free slots are its `max_slots` less the tasks it runs, and none while its
+  `load_1m` is at or above its `cores`, its memory pressure is not `normal`, or its free
+  disk is below its floor. No claim names a worker yet, so Sync counts no running task.
+- A harness reports when it starts, again when a task starts or ends on the machine, and
+  otherwise every 3,600,000<!--=WORKER_REPORT_INTERVAL_MS--> milliseconds, an hour. A
+  worker is online while its latest report is at most
+  5,400,000<!--=WORKER_OFFLINE_AFTER_MS--> milliseconds old, 90 minutes. An offline
+  worker stays listed with its last report, and it takes no work.
 - Removing a worker is refused while it is online, and removing an offline one deletes
   only its record: no task, claim, or event changes.
 

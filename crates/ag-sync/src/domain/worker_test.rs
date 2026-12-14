@@ -1,14 +1,21 @@
 use ag_sync_types::limit::{
-    WORKER_DISK_GB_MAX, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX, WORKERS_MAX,
+    WORKER_CORES_MAX, WORKER_DISK_GB_MAX, WORKER_LOAD_MAX, WORKER_OFFLINE_AFTER_MS,
+    WORKER_SLOTS_MAX, WORKERS_MAX,
 };
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 
 use crate::domain::refusal::Refusal;
-use crate::domain::worker::{Reported, check, check_removal, check_room, key, not_found};
+use crate::domain::worker::{Reported, check, check_removal, check_room, key};
 
 fn report() -> WorkerReport {
     WorkerReport {
-        free_disk_gb: 120,
+        cores: 8,
+        disk_floor_gb: None,
+        disk_free_gb: 120,
+        disk_total_gb: 500,
+        load_1m: 2.5,
+        load_5m: 2.0,
+        load_15m: 1.5,
         max_slots: 4,
         memory_pressure: MemoryPressure::Normal,
         name: "Studio-1".to_owned(),
@@ -109,25 +116,119 @@ fn the_slots_are_one_to_the_limit() {
     }
 }
 
+fn refused(report: WorkerReport) -> String {
+    check(report).map_err(message).err().unwrap_or_default()
+}
+
 #[test]
-fn the_free_disk_is_at_most_the_limit() {
+fn the_cores_are_one_to_the_limit() {
     // Arrange
-    let refused = WorkerReport {
-        free_disk_gb: WORKER_DISK_GB_MAX + 1,
+    let refused_cores = [0, WORKER_CORES_MAX + 1];
+
+    for cores in refused_cores {
+        // Act
+        let text = refused(WorkerReport { cores, ..report() });
+
+        // Assert
+        assert!(text.starts_with("cores must be 1 to 4096"), "{text}");
+    }
+    for cores in [1, WORKER_CORES_MAX] {
+        assert!(check(WorkerReport { cores, ..report() }).is_ok());
+    }
+}
+
+#[test]
+fn each_load_average_is_zero_to_the_limit_and_named_when_it_is_not() {
+    // Arrange
+    let over = f64::from(WORKER_LOAD_MAX) + 1.0;
+    let cases = [
+        (
+            "load_1m",
+            WorkerReport {
+                load_1m: -0.1,
+                ..report()
+            },
+        ),
+        (
+            "load_5m",
+            WorkerReport {
+                load_5m: over,
+                ..report()
+            },
+        ),
+        (
+            "load_15m",
+            WorkerReport {
+                load_15m: f64::NAN,
+                ..report()
+            },
+        ),
+    ];
+
+    for (field, report) in cases {
+        // Act
+        let text = refused(report);
+
+        // Assert
+        assert!(
+            text.starts_with(&format!("{field} must be 0 to 100000")),
+            "{text}"
+        );
+    }
+    let edges = WorkerReport {
+        load_1m: 0.0,
+        load_5m: f64::from(WORKER_LOAD_MAX),
         ..report()
     };
-    let accepted = WorkerReport {
-        free_disk_gb: WORKER_DISK_GB_MAX,
+    assert!(check(edges).is_ok());
+}
+
+#[test]
+fn the_disk_is_at_most_the_limit_and_its_free_part_at_most_its_size() {
+    // Arrange
+    let too_large = WorkerReport {
+        disk_total_gb: WORKER_DISK_GB_MAX + 1,
+        ..report()
+    };
+    let more_free_than_total = WorkerReport {
+        disk_free_gb: 501,
+        ..report()
+    };
+    let high_floor = WorkerReport {
+        disk_floor_gb: Some(WORKER_DISK_GB_MAX + 1),
+        ..report()
+    };
+    let largest = WorkerReport {
+        disk_floor_gb: Some(WORKER_DISK_GB_MAX),
+        disk_free_gb: WORKER_DISK_GB_MAX,
+        disk_total_gb: WORKER_DISK_GB_MAX,
         ..report()
     };
 
     // Act
-    let refusal = check(refused);
+    let texts = [
+        refused(too_large),
+        refused(more_free_than_total),
+        refused(high_floor),
+    ];
 
     // Assert
-    let text = refusal.map_err(message).err().unwrap_or_default();
-    assert!(text.starts_with("free_disk_gb must be at most"), "{text}");
-    assert!(check(accepted).is_ok());
+    assert!(
+        texts[0].starts_with("disk_total_gb must be at most 1000000"),
+        "{}",
+        texts[0]
+    );
+    assert!(
+        texts[1].starts_with("disk_free_gb must be at most disk_total_gb"),
+        "{}",
+        texts[1]
+    );
+    assert!(
+        texts[2].starts_with("disk_floor_gb must be at most 1000000"),
+        "{}",
+        texts[2]
+    );
+    assert!(check(largest).is_ok());
 }
 
 #[test]
@@ -212,26 +313,12 @@ fn an_online_worker_is_not_removed_and_an_offline_one_is() {
     };
 
     // Act
-    let online = check_removal(&reported, 1_000 + WORKER_OFFLINE_AFTER_MS - 1);
-    let offline = check_removal(&reported, 1_000 + WORKER_OFFLINE_AFTER_MS);
+    let online = check_removal(&reported, 1_000 + WORKER_OFFLINE_AFTER_MS);
+    let offline = check_removal(&reported, 1_000 + WORKER_OFFLINE_AFTER_MS + 1);
 
     // Assert
-    assert!(
-        matches!(online, Err(Refusal::Invalid(text)) if text.starts_with("name \"Studio-1\" is an online worker"))
-    );
+    assert_eq!(online, Err(Refusal::WorkerOnline("Studio-1".to_owned())));
     assert_eq!(offline, Ok(()));
-}
-
-#[test]
-fn a_missing_worker_names_the_field() {
-    // Arrange
-    let refusal = not_found();
-
-    // Act
-    let text = message(refusal);
-
-    // Assert
-    assert!(text.starts_with("name "));
 }
 
 #[test]
@@ -244,7 +331,7 @@ fn the_view_of_a_report_counts_its_free_slots_and_whether_it_is_online() {
 
     // Act
     let fresh = reported.view(1_000, 1);
-    let silent = reported.view(1_000 + WORKER_OFFLINE_AFTER_MS, 4);
+    let silent = reported.view(1_000 + WORKER_OFFLINE_AFTER_MS + 1, 4);
 
     // Assert
     assert_eq!(

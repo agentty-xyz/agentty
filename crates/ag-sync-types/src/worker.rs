@@ -16,10 +16,9 @@ use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
 pub enum MemoryPressure {
     /// Memory is plentiful.
     Normal,
-    /// Memory is getting short; the machine still takes work.
+    /// Memory is getting short, so the machine takes no more work.
     Warn,
-    /// Memory is short enough that more work would swap or be killed, so the
-    /// machine takes no more.
+    /// Memory is short enough that more work would swap or be killed.
     Critical,
 }
 
@@ -44,12 +43,30 @@ impl MemoryPressure {
     }
 }
 
-/// What a harness reports of its machine.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// What a harness reports of its machine: what it has, what it uses, and
+/// what it may take on.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WorkerReport {
-    /// Free disk, in gigabytes, at most
+    /// Logical CPU cores, 1 to
+    /// [`WORKER_CORES_MAX`](crate::limit::WORKER_CORES_MAX).
+    pub cores: u32,
+    /// Free disk, in gigabytes, below which the machine takes no task;
+    /// [`DISK_FLOOR_GB`] when the report leaves it out. Read it with
+    /// [`WorkerReport::floor_gb`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_floor_gb: Option<u64>,
+    /// Free disk, in gigabytes, at most `disk_total_gb`.
+    pub disk_free_gb: u64,
+    /// Disk size, in gigabytes, at most
     /// [`WORKER_DISK_GB_MAX`](crate::limit::WORKER_DISK_GB_MAX).
-    pub free_disk_gb: u64,
+    pub disk_total_gb: u64,
+    /// Load average over the last minute, 0 to
+    /// [`WORKER_LOAD_MAX`](crate::limit::WORKER_LOAD_MAX).
+    pub load_1m: f64,
+    /// Load average over the last 5 minutes, as `load_1m` is bounded.
+    pub load_5m: f64,
+    /// Load average over the last 15 minutes, as `load_1m` is bounded.
+    pub load_15m: f64,
     /// Most tasks the machine runs at once, 1 to
     /// [`WORKER_SLOTS_MAX`](crate::limit::WORKER_SLOTS_MAX).
     pub max_slots: u32,
@@ -66,18 +83,26 @@ pub struct WorkerReport {
     pub repositories: Vec<String>,
 }
 
+impl WorkerReport {
+    /// Returns the free disk, in gigabytes, below which the machine takes no
+    /// task: the report's `disk_floor_gb`, or [`DISK_FLOOR_GB`].
+    #[must_use]
+    pub fn floor_gb(&self) -> u64 {
+        self.disk_floor_gb.unwrap_or(DISK_FLOOR_GB)
+    }
+}
+
 /// A worker as Sync answers it: its latest report and what follows from it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Worker {
     /// How many more tasks it takes now, by [`free_slots`].
     pub free_slots: u32,
     /// Whether it reported recently enough, by [`is_online`].
     pub online: bool,
+    /// The latest report.
+    pub report: WorkerReport,
     /// When Sync took the report, in Unix epoch milliseconds.
     pub reported_at_ms: u64,
-    /// The latest report.
-    #[serde(flatten)]
-    pub report: WorkerReport,
 }
 
 /// Why a worker has no free slot.
@@ -86,20 +111,24 @@ pub struct Worker {
 pub enum NoSlots {
     /// Every slot runs a task.
     Busy,
-    /// Free disk is below [`DISK_FLOOR_GB`].
+    /// Free disk is below the report's floor, [`WorkerReport::floor_gb`].
     Disk,
-    /// Memory pressure is critical.
+    /// The load average over the last minute is at or above the cores.
+    Load,
+    /// Memory pressure is not `normal`.
     Memory,
 }
 
 /// Returns why `report`'s worker takes no task while it runs `running`, or
-/// none when it has a free slot. A full disk or memory is named before busy
-/// slots, because it stays after a task ends.
+/// none when it has a free slot. A busy processor, memory, or disk is named
+/// before busy slots, because it can stay after a task ends.
 #[must_use]
 pub fn no_slots(report: &WorkerReport, running: u32) -> Option<NoSlots> {
-    if report.memory_pressure == MemoryPressure::Critical {
+    if report.load_1m >= f64::from(report.cores) {
+        Some(NoSlots::Load)
+    } else if report.memory_pressure != MemoryPressure::Normal {
         Some(NoSlots::Memory)
-    } else if report.free_disk_gb < DISK_FLOOR_GB {
+    } else if report.disk_free_gb < report.floor_gb() {
         Some(NoSlots::Disk)
     } else if running >= report.max_slots {
         Some(NoSlots::Busy)
@@ -120,11 +149,11 @@ pub fn free_slots(report: &WorkerReport, running: u32) -> u32 {
 }
 
 /// Returns whether a worker whose latest report came at `reported_at_ms` is
-/// online at `now_ms`: it reported less than [`WORKER_OFFLINE_AFTER_MS`]
-/// ago, or its report is in the future.
+/// online at `now_ms`: it reported at most [`WORKER_OFFLINE_AFTER_MS`] ago,
+/// or its report is in the future.
 #[must_use]
 pub fn is_online(reported_at_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(reported_at_ms) < WORKER_OFFLINE_AFTER_MS
+    now_ms.saturating_sub(reported_at_ms) <= WORKER_OFFLINE_AFTER_MS
 }
 
 #[cfg(test)]

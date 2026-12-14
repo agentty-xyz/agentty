@@ -344,7 +344,12 @@ fn schemas_require_what_each_tool_needs() {
             (
                 "report_worker",
                 json!([
-                    "free_disk_gb",
+                    "cores",
+                    "disk_free_gb",
+                    "disk_total_gb",
+                    "load_15m",
+                    "load_1m",
+                    "load_5m",
                     "max_slots",
                     "memory_pressure",
                     "name",
@@ -888,7 +893,13 @@ fn report_worker_belongs_to_the_account_and_names_its_rules() {
     assert!(!properties.contains_key("project"), "{schema}");
     assert!(!properties.contains_key("working_repository"), "{schema}");
     for name in [
-        "free_disk_gb",
+        "cores",
+        "disk_floor_gb",
+        "disk_free_gb",
+        "disk_total_gb",
+        "load_1m",
+        "load_5m",
+        "load_15m",
         "max_slots",
         "memory_pressure",
         "name",
@@ -899,11 +910,16 @@ fn report_worker_belongs_to_the_account_and_names_its_rules() {
     }
     for words in [
         "at most 50 workers",
-        "derives the tasks a worker runs from the claims",
-        "under 10 GB",
-        "Report every 60 seconds",
-        "silent for 300 seconds reads offline",
-        "visible to the members of your projects",
+        "never lists the tasks the machine runs",
+        "at or above its cores",
+        "is not `normal`",
+        "50 GB unless you set it",
+        "kern.memorystatus_vm_pressure_level",
+        "/proc/pressure/memory above 10 is `warn` and above 40",
+        "Report when you start, again when a task starts or ends",
+        "otherwise every 60 minutes",
+        "silent for 90 minutes reads offline",
+        "not the hostname",
         "not limited to one project",
         "names no project",
     ] {
@@ -916,7 +932,13 @@ fn the_arguments_of_report_worker_make_the_report_they_name() {
     // Arrange
     let arguments = |pressure: &str| -> ReportWorkerArguments {
         serde_json::from_value(json!({
-            "free_disk_gb": 120,
+            "cores": 8,
+            "disk_floor_gb": 30,
+            "disk_free_gb": 120,
+            "disk_total_gb": 500,
+            "load_1m": 2.5,
+            "load_5m": 2,
+            "load_15m": 1.5,
             "max_slots": 4,
             "memory_pressure": pressure,
             "name": "studio",
@@ -933,7 +955,12 @@ fn the_arguments_of_report_worker_make_the_report_they_name() {
         .collect();
     let report = arguments("normal").report();
     let bare: Result<ReportWorkerArguments, _> = serde_json::from_value(json!({
-        "free_disk_gb": 1,
+        "cores": 1,
+        "disk_free_gb": 1,
+        "disk_total_gb": 1,
+        "load_1m": 0,
+        "load_5m": 0,
+        "load_15m": 0,
         "max_slots": 1,
         "memory_pressure": "normal",
         "name": "a",
@@ -951,13 +978,24 @@ fn the_arguments_of_report_worker_make_the_report_they_name() {
     );
     assert_eq!(
         (
-            report.free_disk_gb,
+            report.cores,
+            report.disk_floor_gb,
+            report.disk_free_gb,
+            report.disk_total_gb,
             report.max_slots,
             report.name.as_str(),
             report.pool.as_str()
         ),
-        (120, 4, "studio", "home")
+        (8, Some(30), 120, 500, 4, "studio", "home")
+    );
+    assert_eq!(
+        [report.load_1m, report.load_5m, report.load_15m],
+        [2.5, 2.0, 1.5]
     );
     assert_eq!(report.repositories, ["octo/widgets"]);
-    assert_eq!(bare.map(|bare| bare.repositories).ok(), Some(Vec::new()));
+    assert_eq!(
+        bare.map(|bare| (bare.repositories, bare.disk_floor_gb))
+            .ok(),
+        Some((Vec::new(), None))
+    );
 }

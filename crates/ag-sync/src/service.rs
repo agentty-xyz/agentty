@@ -392,8 +392,8 @@ struct Settled<'entry> {
     excluded: BTreeSet<u64>,
 }
 
-/// The tasks a worker runs, which Sync derives from the live claims that name
-/// the worker. A claim names none yet, so no worker runs any.
+/// The tasks a worker runs as Sync counts them. No claim names a worker
+/// yet, so Sync counts none.
 const RUNNING_TASKS: u32 = 0;
 
 /// The use cases of Sync over a store, a clock, and a random source.
@@ -2146,9 +2146,9 @@ impl SyncService {
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: `Invalid` naming `name` for an online worker
-    /// and for a name the account has no worker of, or an internal failure
-    /// of the store.
+    /// Returns [`SyncError`]: `WorkerOnline` for a worker that still
+    /// reports, `WorkerNotFound` for a name the account has no worker of, or
+    /// an internal failure of the store.
     pub async fn remove_worker(&self, github_id: u64, name: &str) -> Result<(), SyncError> {
         self.store
             .remove_worker(github_id, name, self.clock.now_ms())

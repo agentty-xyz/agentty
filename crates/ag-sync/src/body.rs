@@ -611,7 +611,7 @@ pub struct TokenList {
 
 /// What a report of a worker answers: the worker as Sync now keeps it, and the
 /// workers of its pool, itself included.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WorkerReported {
     /// The pool's workers by name without regard to letter case, whether or
     /// not they are online.

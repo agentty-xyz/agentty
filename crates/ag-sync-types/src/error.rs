@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 /// `error` code of a missing, malformed, or wrong credential (`401`).
 pub const ERROR_UNAUTHORIZED: &str = "unauthorized";
 
-/// `error` code of an unknown project, task, milestone, or route (`404`).
+/// `error` code of an unknown project, task, milestone, worker, or route
+/// (`404`).
 pub const ERROR_NOT_FOUND: &str = "not_found";
 
 /// `error` code of a method the route does not serve (`405`).
@@ -93,6 +94,9 @@ pub const ERROR_IDEA_NOT_PROPOSED: &str = "idea_not_proposed";
 /// `error` code of an idea call for a project that does not plan: no
 /// planner runs, or the host leaves the project out (`409`).
 pub const ERROR_PLANNING_OFF: &str = "planning_off";
+
+/// `error` code of removing a worker that still reports (`409`).
+pub const ERROR_WORKER_ONLINE: &str = "worker_online";
 
 /// `error` code of every other failure (`500`), which carries no detail.
 pub const ERROR_INTERNAL: &str = "internal";

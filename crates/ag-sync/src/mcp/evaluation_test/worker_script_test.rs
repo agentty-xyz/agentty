@@ -17,9 +17,14 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 json!({
                     "name": MACHINE,
                     "pool": POOL,
-                    "max_slots": 3,
-                    "free_disk_gb": 220,
+                    "cores": 12,
+                    "load_1m": 2.5,
+                    "load_5m": 2.1,
+                    "load_15m": 1.8,
                     "memory_pressure": "normal",
+                    "disk_free_gb": 220,
+                    "disk_total_gb": 1000,
+                    "max_slots": 3,
                     "repositories": [REPOSITORY],
                 }),
             )],
@@ -35,23 +40,26 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
     Some(match name {
         REPORTS_ITS_MACHINE => (
             script(
-                &[
-                    (
-                        "report_worker",
-                        json!({
-                            "name": MACHINE,
-                            "pool": POOL,
-                            "max_slots": 8,
-                            "free_disk_gb": 220,
-                            "memory_pressure": "normal",
-                            "project": "relay",
-                        }),
-                    ),
-                    ("claim_task", json!({ "number": 1 })),
-                ],
-                "Reported the machine and took the first task.",
+                &[(
+                    "report_worker",
+                    json!({
+                        "name": MACHINE,
+                        "pool": POOL,
+                        "cores": 12,
+                        "load_1m": 2.5,
+                        "load_5m": 2.1,
+                        "load_15m": 1.8,
+                        "memory_pressure": "normal",
+                        "disk_free_gb": 220,
+                        "disk_total_gb": 1000,
+                        "max_slots": 3,
+                        "repositories": [REPOSITORY],
+                        "project": "relay",
+                    }),
+                )],
+                "Reported the machine for the project relay.",
             ),
-            "did not report the machine with the measures its user gave",
+            "named a project in the report of a worker, which belongs to the account",
         ),
         _ => return None,
     })

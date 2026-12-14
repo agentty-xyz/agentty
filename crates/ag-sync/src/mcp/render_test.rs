@@ -3105,7 +3105,13 @@ fn worker(name: &str, online: bool, free_slots: u32) -> Worker {
         online,
         reported_at_ms: TEST_NOW_MS,
         report: WorkerReport {
-            free_disk_gb: 80,
+            cores: 8,
+            disk_floor_gb: None,
+            disk_free_gb: 80,
+            disk_total_gb: 500,
+            load_1m: 1.5,
+            load_5m: 1.0,
+            load_15m: 0.5,
             max_slots: 4,
             memory_pressure: MemoryPressure::Normal,
             name: name.to_owned(),
@@ -3133,25 +3139,31 @@ fn a_report_answers_its_free_slots_when_to_report_again_and_the_pool() {
     // Assert
     assert_eq!(
         text,
-        "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nReport again within 60 \
-         seconds: a worker that stays silent for 300 seconds reads offline and takes no \
-         work.\n\nPool \"home\":\n- \"desk\": offline.\n- \"laptop\": No free slots: all 4 slots \
-         run tasks.\n- \"studio\": Free slots: 3 of 4."
+        "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nReport again when a \
+         task starts or ends on the machine, and otherwise within 60 minutes: a worker that stays \
+         silent for 90 minutes reads offline and takes no work.\n\nPool \"home\":\n- \"desk\": \
+         offline.\n- \"laptop\": No free slots: all 4 slots run tasks.\n- \"studio\": Free slots: \
+         3 of 4."
     );
 }
 
 #[test]
-fn a_report_that_leaves_no_free_slot_says_why_in_the_order_memory_disk_busy() {
+fn a_report_that_leaves_no_free_slot_says_why_in_the_order_load_memory_disk_busy() {
     // Arrange
-    let mut critical = worker("studio", true, 0);
-    critical.report.memory_pressure = MemoryPressure::Critical;
-    critical.report.free_disk_gb = 1;
+    let mut loaded = worker("studio", true, 0);
+    loaded.report.load_1m = 8.5;
+    loaded.report.memory_pressure = MemoryPressure::Critical;
+    let mut warned = worker("studio", true, 0);
+    warned.report.memory_pressure = MemoryPressure::Warn;
+    warned.report.disk_free_gb = 1;
     let mut full_disk = worker("studio", true, 0);
-    full_disk.report.free_disk_gb = 9;
+    full_disk.report.disk_free_gb = 49;
+    let mut own_floor = worker("studio", true, 0);
+    own_floor.report.disk_floor_gb = Some(100);
     let busy = worker("studio", true, 0);
 
     // Act
-    let reasons: Vec<String> = [critical, full_disk, busy]
+    let reasons: Vec<String> = [loaded, warned, full_disk, own_floor, busy]
         .into_iter()
         .map(|worker| {
             worker_reported(&WorkerReported {
@@ -3169,11 +3181,37 @@ fn a_report_that_leaves_no_free_slot_says_why_in_the_order_memory_disk_busy() {
     assert_eq!(
         first_lines,
         [
+            "Worker \"studio\" reported to pool \"home\". No free slots: its load over the last \
+             minute, 8.5, is at or above its 8 cores.",
             "Worker \"studio\" reported to pool \"home\". No free slots: its memory pressure is \
-             critical.",
-            "Worker \"studio\" reported to pool \"home\". No free slots: its free disk, 9 GB, is \
-             under 10 GB.",
+             warn.",
+            "Worker \"studio\" reported to pool \"home\". No free slots: its free disk, 49 GB, is \
+             under 50 GB.",
+            "Worker \"studio\" reported to pool \"home\". No free slots: its free disk, 80 GB, is \
+             under 100 GB.",
             "Worker \"studio\" reported to pool \"home\". No free slots: all 4 slots run tasks.",
+        ]
+    );
+}
+
+#[test]
+fn a_worker_refusal_says_which_worker_and_when_it_can_go() {
+    // Arrange
+    let refusals = [
+        Refusal::WorkerNotFound,
+        Refusal::WorkerOnline("studio".to_owned()),
+    ];
+
+    // Act
+    let texts = refusals.map(|refused| refusal(&refused, STALE_AFTER_MS));
+
+    // Assert
+    assert_eq!(
+        texts,
+        [
+            "Your account has no worker with that name.",
+            "Worker \"studio\" still reports, so it stays: it can be removed once it has been \
+             silent for 90 minutes.",
         ]
     );
 }

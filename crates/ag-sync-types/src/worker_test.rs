@@ -5,7 +5,13 @@ use crate::worker::{
 
 fn report() -> WorkerReport {
     WorkerReport {
-        free_disk_gb: 120,
+        cores: 8,
+        disk_floor_gb: None,
+        disk_free_gb: 120,
+        disk_total_gb: 500,
+        load_1m: 2.5,
+        load_5m: 2.0,
+        load_15m: 1.5,
         max_slots: 4,
         memory_pressure: MemoryPressure::Normal,
         name: "studio".to_owned(),
@@ -44,47 +50,58 @@ fn more_running_tasks_than_slots_leave_none_free() {
 }
 
 #[test]
-fn warning_memory_pressure_still_takes_work() {
+fn a_load_at_the_cores_leaves_no_slot_before_any_other_reason() {
     // Arrange
-    let report = WorkerReport {
-        memory_pressure: MemoryPressure::Warn,
-        ..report()
-    };
-
-    // Act
-    let free = free_slots(&report, 1);
-
-    // Assert
-    assert_eq!(free, 3);
-    assert_eq!(no_slots(&report, 1), None);
-}
-
-#[test]
-fn critical_memory_pressure_leaves_no_slot_before_any_other_reason() {
-    // Arrange
-    let report = WorkerReport {
-        free_disk_gb: 0,
+    let saturated = WorkerReport {
+        load_1m: 8.0,
         memory_pressure: MemoryPressure::Critical,
+        disk_free_gb: 0,
+        ..report()
+    };
+    let below = WorkerReport {
+        load_1m: 7.99,
         ..report()
     };
 
     // Act
-    let free = free_slots(&report, 4);
+    let (saturated_free, below_free) = (free_slots(&saturated, 0), free_slots(&below, 0));
 
     // Assert
-    assert_eq!(free, 0);
-    assert_eq!(no_slots(&report, 4), Some(NoSlots::Memory));
+    assert_eq!(saturated_free, 0);
+    assert_eq!(no_slots(&saturated, 4), Some(NoSlots::Load));
+    assert_eq!(below_free, 4);
 }
 
 #[test]
-fn disk_below_the_floor_leaves_no_slot_and_the_floor_itself_takes_work() {
+fn memory_pressure_that_is_not_normal_leaves_no_slot_before_disk() {
+    // Arrange
+    let pressures = [MemoryPressure::Warn, MemoryPressure::Critical];
+
+    for memory_pressure in pressures {
+        let report = WorkerReport {
+            disk_free_gb: 0,
+            memory_pressure,
+            ..report()
+        };
+
+        // Act
+        let free = free_slots(&report, 0);
+
+        // Assert
+        assert_eq!(free, 0);
+        assert_eq!(no_slots(&report, 4), Some(NoSlots::Memory));
+    }
+}
+
+#[test]
+fn disk_below_the_default_floor_leaves_no_slot_and_the_floor_itself_takes_work() {
     // Arrange
     let low = WorkerReport {
-        free_disk_gb: DISK_FLOOR_GB - 1,
+        disk_free_gb: DISK_FLOOR_GB - 1,
         ..report()
     };
     let floor = WorkerReport {
-        free_disk_gb: DISK_FLOOR_GB,
+        disk_free_gb: DISK_FLOOR_GB,
         ..report()
     };
 
@@ -92,20 +109,44 @@ fn disk_below_the_floor_leaves_no_slot_and_the_floor_itself_takes_work() {
     let (low_free, floor_free) = (free_slots(&low, 0), free_slots(&floor, 0));
 
     // Assert
+    assert_eq!(low.floor_gb(), DISK_FLOOR_GB);
     assert_eq!(low_free, 0);
     assert_eq!(no_slots(&low, 4), Some(NoSlots::Disk));
     assert_eq!(floor_free, 4);
 }
 
 #[test]
-fn a_worker_is_online_until_five_reports_are_missed() {
+fn a_report_sets_its_own_disk_floor() {
+    // Arrange
+    let lower = WorkerReport {
+        disk_floor_gb: Some(20),
+        disk_free_gb: 30,
+        ..report()
+    };
+    let higher = WorkerReport {
+        disk_floor_gb: Some(200),
+        ..report()
+    };
+
+    // Act
+    let (lower_free, higher_free) = (free_slots(&lower, 0), free_slots(&higher, 0));
+
+    // Assert
+    assert_eq!(lower.floor_gb(), 20);
+    assert_eq!(lower_free, 4);
+    assert_eq!(higher_free, 0);
+    assert_eq!(no_slots(&higher, 0), Some(NoSlots::Disk));
+}
+
+#[test]
+fn a_worker_is_online_until_the_offline_window_has_passed() {
     // Arrange
     let reported_at_ms = 1_000_000;
 
     // Act
     let fresh = is_online(reported_at_ms, reported_at_ms);
-    let last_moment = is_online(reported_at_ms, reported_at_ms + WORKER_OFFLINE_AFTER_MS - 1);
-    let offline = is_online(reported_at_ms, reported_at_ms + WORKER_OFFLINE_AFTER_MS);
+    let last_moment = is_online(reported_at_ms, reported_at_ms + WORKER_OFFLINE_AFTER_MS);
+    let offline = is_online(reported_at_ms, reported_at_ms + WORKER_OFFLINE_AFTER_MS + 1);
 
     // Assert
     assert!(fresh);
@@ -142,7 +183,7 @@ fn a_worker_is_its_report_beside_what_follows_from_it() -> Result<(), serde_json
     // Assert
     assert_eq!(
         json,
-        r#"{"free_slots":3,"online":true,"reported_at_ms":42,"free_disk_gb":120,"max_slots":4,"memory_pressure":"normal","name":"studio","pool":"home","repositories":["octo/widgets"]}"#
+        r#"{"free_slots":3,"online":true,"report":{"cores":8,"disk_free_gb":120,"disk_total_gb":500,"load_1m":2.5,"load_5m":2.0,"load_15m":1.5,"max_slots":4,"memory_pressure":"normal","name":"studio","pool":"home","repositories":["octo/widgets"]},"reported_at_ms":42}"#
     );
     assert_eq!(back, worker);
 
@@ -150,17 +191,22 @@ fn a_worker_is_its_report_beside_what_follows_from_it() -> Result<(), serde_json
 }
 
 #[test]
-fn a_report_without_repositories_lists_none_and_pressure_is_snake_case()
+fn a_report_without_repositories_or_floor_lists_none_and_pressure_is_snake_case()
 -> Result<(), serde_json::Error> {
     // Arrange
-    let json =
-        r#"{"free_disk_gb":50,"max_slots":2,"memory_pressure":"critical","name":"a","pool":"b"}"#;
+    let json = r#"{"cores":2,"disk_free_gb":50,"disk_total_gb":60,"load_1m":0,"load_5m":0,"load_15m":0,"max_slots":2,"memory_pressure":"critical","name":"a","pool":"b"}"#;
+    let floored = r#"{"cores":2,"disk_floor_gb":5,"disk_free_gb":50,"disk_total_gb":60,"load_1m":0,"load_5m":0,"load_15m":0,"max_slots":2,"memory_pressure":"normal","name":"a","pool":"b"}"#;
 
     // Act
     let report: WorkerReport = serde_json::from_str(json)?;
+    let floored: WorkerReport = serde_json::from_str(floored)?;
 
     // Assert
     assert_eq!(report.repositories, Vec::<String>::new());
+    assert_eq!(report.disk_floor_gb, None);
+    assert_eq!(floored.disk_floor_gb, Some(5));
+    assert!(serde_json::to_string(&floored)?.contains(r#""disk_floor_gb":5"#));
+    assert_eq!(serde_json::to_string(&NoSlots::Load)?, r#""load""#);
     assert_eq!(report.memory_pressure, MemoryPressure::Critical);
     assert_eq!(serde_json::to_string(&NoSlots::Disk)?, r#""disk""#);
     assert_eq!(serde_json::to_string(&MemoryPressure::Warn)?, r#""warn""#);

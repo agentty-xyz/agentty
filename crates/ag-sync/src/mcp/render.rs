@@ -8,9 +8,7 @@ use std::fmt::Write;
 
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
-use ag_sync_types::limit::{
-    DISK_FLOOR_GB, READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS,
-};
+use ag_sync_types::limit::{READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS};
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
     OwnerQueueTask, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
@@ -867,6 +865,10 @@ pub(crate) const WORKER_NEEDS_ACCOUNT_TOKEN: &str =
     "report_worker needs a token that is not limited to one project, because a worker belongs to \
      your account. Report with your personal token.";
 
+/// Milliseconds in a minute, which the cadence of `report_worker` is told
+/// in.
+pub(crate) const MINUTE_MS: u64 = 60_000;
+
 /// Returns the answer of `report_worker`: the worker as Sync keeps it, why
 /// it has no free slot if it has none, when to report again, and the workers
 /// of its pool.
@@ -874,13 +876,14 @@ pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
     let worker = &reported.worker;
     let report = &worker.report;
     let mut text = format!(
-        "Worker \"{}\" reported to pool \"{}\". {}\nReport again within {} seconds: a worker that \
-         stays silent for {} seconds reads offline and takes no work.\n\nPool \"{}\":",
+        "Worker \"{}\" reported to pool \"{}\". {}\nReport again when a task starts or ends on \
+         the machine, and otherwise within {} minutes: a worker that stays silent for {} minutes \
+         reads offline and takes no work.\n\nPool \"{}\":",
         report.name,
         report.pool,
         worker_slots(worker),
-        WORKER_REPORT_INTERVAL_MS / 1_000,
-        WORKER_OFFLINE_AFTER_MS / 1_000,
+        WORKER_REPORT_INTERVAL_MS / MINUTE_MS,
+        WORKER_OFFLINE_AFTER_MS / MINUTE_MS,
         report.pool,
     );
     for member in &reported.pool {
@@ -901,16 +904,24 @@ pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
 
 /// Returns the free slots of an online `worker`, or why it has none.
 fn worker_slots(worker: &Worker) -> String {
-    let max = worker.report.max_slots;
+    let report = &worker.report;
+    let max = report.max_slots;
     if worker.free_slots > 0 {
         return format!("Free slots: {} of {max}.", worker.free_slots);
     }
-    let why = match no_slots(&worker.report, max) {
-        Some(NoSlots::Disk) => format!(
-            "its free disk, {} GB, is under {DISK_FLOOR_GB} GB",
-            worker.report.free_disk_gb
+    let why = match no_slots(report, max) {
+        Some(NoSlots::Load) => format!(
+            "its load over the last minute, {}, is at or above its {} cores",
+            report.load_1m, report.cores
         ),
-        Some(NoSlots::Memory) => "its memory pressure is critical".to_owned(),
+        Some(NoSlots::Memory) => {
+            format!("its memory pressure is {}", report.memory_pressure.as_str())
+        }
+        Some(NoSlots::Disk) => format!(
+            "its free disk, {} GB, is under {} GB",
+            report.disk_free_gb,
+            report.floor_gb()
+        ),
         Some(NoSlots::Busy) | None => format!("all {max} slots run tasks"),
     };
 
@@ -1290,6 +1301,12 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
         Refusal::IdeaNotFound => "There is no such idea.".to_owned(),
+        Refusal::WorkerNotFound => "Your account has no worker with that name.".to_owned(),
+        Refusal::WorkerOnline(name) => format!(
+            "Worker \"{name}\" still reports, so it stays: it can be removed once it has been \
+             silent for {} minutes.",
+            WORKER_OFFLINE_AFTER_MS / MINUTE_MS
+        ),
         Refusal::PlanningOff => {
             "This project does not plan ideas: no planner runs for it, so it takes none.".to_owned()
         }

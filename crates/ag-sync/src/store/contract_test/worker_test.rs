@@ -15,7 +15,13 @@ use crate::store::Store;
 /// Returns the report of the worker `name` in the pool `pool`.
 fn report(name: &str, pool: &str) -> WorkerReport {
     WorkerReport {
-        free_disk_gb: 120,
+        cores: 8,
+        disk_floor_gb: None,
+        disk_free_gb: 120,
+        disk_total_gb: 500,
+        load_1m: 2.5,
+        load_5m: 2.0,
+        load_15m: 1.5,
         max_slots: 4,
         memory_pressure: MemoryPressure::Normal,
         name: name.to_owned(),
@@ -46,7 +52,13 @@ pub(crate) async fn a_report_adds_a_worker_and_a_later_report_of_its_name_replac
         .report_worker(account, report("Studio", "home"), 1_000)
         .await?;
     let moved = WorkerReport {
-        free_disk_gb: 40,
+        cores: 4,
+        disk_floor_gb: Some(20),
+        disk_free_gb: 40,
+        disk_total_gb: 256,
+        load_1m: 0.25,
+        load_5m: 0.5,
+        load_15m: 1.0 / 3.0,
         max_slots: 2,
         memory_pressure: MemoryPressure::Warn,
         repositories: Vec::new(),
@@ -198,29 +210,26 @@ pub(crate) async fn an_online_worker_is_not_removed_and_an_offline_one_loses_onl
             .report_worker(owner, report(name, "home"), 1_000)
             .await?;
     }
-    let invalid = |refusal: &Refusal| matches!(refusal, Refusal::Invalid(message) if message.starts_with("name"));
+    let silent_ms = 1_000 + WORKER_OFFLINE_AFTER_MS + 1;
+    let online_refusal =
+        |refusal: &Refusal| matches!(refusal, Refusal::WorkerOnline(name) if name == "Studio");
+    let not_found = |refusal: &Refusal| matches!(refusal, Refusal::WorkerNotFound);
 
     // Act
     let online = store
-        .remove_worker(account, "STUDIO", 1_000 + WORKER_OFFLINE_AFTER_MS - 1)
-        .await;
-    let unknown = store
-        .remove_worker(account, "desktop", 1_000 + WORKER_OFFLINE_AFTER_MS)
-        .await;
-    let after_online = store.workers(account).await?;
-    let offline = store
         .remove_worker(account, "STUDIO", 1_000 + WORKER_OFFLINE_AFTER_MS)
         .await;
-    let again = store
-        .remove_worker(account, "Studio", 1_000 + WORKER_OFFLINE_AFTER_MS)
-        .await;
+    let unknown = store.remove_worker(account, "desktop", silent_ms).await;
+    let after_online = store.workers(account).await?;
+    let offline = store.remove_worker(account, "STUDIO", silent_ms).await;
+    let again = store.remove_worker(account, "Studio", silent_ms).await;
 
     // Assert
-    assert!(refused(&online, invalid));
-    assert!(refused(&unknown, invalid));
+    assert!(refused(&online, online_refusal));
+    assert!(refused(&unknown, not_found));
     assert_eq!(names(&after_online), ["laptop", "Studio"]);
     assert!(offline.is_ok());
-    assert!(refused(&again, invalid));
+    assert!(refused(&again, not_found));
     assert_eq!(names(&store.workers(account).await?), ["laptop"]);
     assert_eq!(names(&store.workers(hubot().github_id).await?), ["studio"]);
 

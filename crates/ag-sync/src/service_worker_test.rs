@@ -11,7 +11,13 @@ type TestResult = Result<(), SyncError>;
 
 fn report(name: &str, pool: &str) -> WorkerReport {
     WorkerReport {
-        free_disk_gb: 120,
+        cores: 8,
+        disk_floor_gb: None,
+        disk_free_gb: 120,
+        disk_total_gb: 500,
+        load_1m: 2.5,
+        load_5m: 2.0,
+        load_15m: 1.5,
         max_slots: 4,
         memory_pressure: MemoryPressure::Normal,
         name: name.to_owned(),
@@ -35,7 +41,7 @@ async fn a_report_answers_the_worker_and_the_workers_of_its_pool() -> TestResult
     service
         .report_worker(hubot().github_id, report("tower", "home"))
         .await?;
-    harness.clock.advance(WORKER_OFFLINE_AFTER_MS);
+    harness.clock.advance(WORKER_OFFLINE_AFTER_MS + 1);
 
     // Act
     let reported = service
@@ -114,7 +120,7 @@ async fn workers_read_online_and_offline_and_an_offline_one_is_removed() -> Test
     service
         .report_worker(account, report("laptop", "home"))
         .await?;
-    harness.clock.advance(WORKER_OFFLINE_AFTER_MS - 1);
+    harness.clock.advance(WORKER_OFFLINE_AFTER_MS);
     service
         .report_worker(account, report("desk", "home"))
         .await?;
@@ -129,7 +135,7 @@ async fn workers_read_online_and_offline_and_an_offline_one_is_removed() -> Test
     // Assert
     assert!(matches!(
         online,
-        Err(SyncError::Refused(Refusal::Invalid(_)))
+        Err(SyncError::Refused(Refusal::WorkerOnline(name))) if name == "laptop"
     ));
     let states: Vec<(&str, bool)> = listed
         .iter()

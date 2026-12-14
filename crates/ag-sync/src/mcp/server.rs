@@ -310,14 +310,19 @@ impl SyncMcp {
 
     /// Returns the tools the address of `caller` lists: the idea tools only
     /// where ideas have a planner, that is where its project plans, or on the
-    /// address that names no project where a planner runs.
+    /// address that names no project where a planner runs; and
+    /// `report_worker` only to a caller that acts for its whole account.
     pub(crate) fn listed_tools(&self, caller: &McpCaller) -> Vec<Tool> {
         let plans = caller.project.as_ref().map_or_else(
             || self.service.planner_runs(),
             |project| self.service.plans(project),
         );
+        let mut listed = tool::listed(self.service.planner_model(), plans);
+        if caller.project_scope.is_some() {
+            listed.retain(|listed| listed.name != tool::REPORT_WORKER);
+        }
 
-        tool::listed(self.service.planner_model(), plans)
+        listed
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`

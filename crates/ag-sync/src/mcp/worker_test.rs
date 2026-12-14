@@ -17,7 +17,12 @@ fn debug(error: impl std::fmt::Debug) -> Box<dyn std::error::Error> {
 /// What a report of the worker `studio` says.
 fn report(name: &str, pool: &str, extra: &Value) -> Value {
     let mut report = json!({
-        "free_disk_gb": 120,
+        "cores": 8,
+        "disk_free_gb": 120,
+        "disk_total_gb": 500,
+        "load_1m": 2.5,
+        "load_5m": 2.0,
+        "load_15m": 1.5,
         "max_slots": 4,
         "memory_pressure": "normal",
         "name": name,
@@ -88,9 +93,10 @@ async fn a_report_works_on_the_keyless_address_without_project_arguments() -> Te
     assert!(!keyless.0, "{}", keyless.1);
     assert!(
         keyless.1.starts_with(
-            "Worker \"studio\" reported to pool \"home\". Free slots: 4 of 4.\nReport again \
-             within 60 seconds: a worker that stays silent for 300 seconds reads offline and \
-             takes no work.\n\nPool \"home\":\n- \"studio\": Free slots: 4 of 4."
+            "Worker \"studio\" reported to pool \"home\". Free slots: 4 of 4.\nReport again when \
+             a task starts or ends on the machine, and otherwise within 60 minutes: a worker that \
+             stays silent for 90 minutes reads offline and takes no work.\n\nPool \"home\":\n- \
+             \"studio\": Free slots: 4 of 4."
         ),
         "{}",
         keyless.1
@@ -133,6 +139,35 @@ async fn a_token_limited_to_one_project_is_refused_and_stores_nothing() -> TestR
 }
 
 #[tokio::test]
+async fn only_a_caller_that_acts_for_its_account_is_offered_the_tool() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let scoped = McpCaller {
+        project_scope: Some(ProjectKey::parse(PROJECT_KEY).map_err(debug)?),
+        ..fixture.keyed.clone()
+    };
+    let offers = |caller: &McpCaller| {
+        fixture
+            .server
+            .listed_tools(caller)
+            .iter()
+            .any(|tool| tool.name == "report_worker")
+    };
+
+    // Act
+    let offered = [
+        offers(&fixture.keyless),
+        offers(&fixture.keyed),
+        offers(&scoped),
+    ];
+
+    // Assert
+    assert_eq!(offered, [true, true, false]);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_malformed_report_is_refused_naming_its_field() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
@@ -144,9 +179,19 @@ async fn a_malformed_report_is_refused_naming_its_field() -> TestResult {
             json!({ "repositories": ["widgets"] }),
             "repositories must name",
         ),
+        (json!({ "cores": 0 }), "cores must be 1 to 4096"),
+        (json!({ "load_5m": 100_001 }), "load_5m must be 0 to 100000"),
         (
-            json!({ "free_disk_gb": 2_000_000 }),
-            "free_disk_gb must be at most",
+            json!({ "disk_total_gb": 2_000_000 }),
+            "disk_total_gb must be at most",
+        ),
+        (
+            json!({ "disk_free_gb": 501 }),
+            "disk_free_gb must be at most disk_total_gb",
+        ),
+        (
+            json!({ "disk_floor_gb": 2_000_000 }),
+            "disk_floor_gb must be at most",
         ),
     ];
 
@@ -211,12 +256,20 @@ async fn the_answer_says_why_a_worker_has_no_free_slot() -> TestResult {
     let fixture = Fixture::new().await?;
     let cases = [
         (
-            json!({ "memory_pressure": "critical" }),
-            "No free slots: its memory pressure is critical.",
+            json!({ "load_1m": 8 }),
+            "No free slots: its load over the last minute, 8, is at or above its 8 cores.",
         ),
         (
-            json!({ "free_disk_gb": 3 }),
-            "No free slots: its free disk, 3 GB, is under 10 GB.",
+            json!({ "memory_pressure": "warn" }),
+            "No free slots: its memory pressure is warn.",
+        ),
+        (
+            json!({ "disk_free_gb": 3 }),
+            "No free slots: its free disk, 3 GB, is under 50 GB.",
+        ),
+        (
+            json!({ "disk_floor_gb": 200 }),
+            "No free slots: its free disk, 120 GB, is under 200 GB.",
         ),
     ];
 

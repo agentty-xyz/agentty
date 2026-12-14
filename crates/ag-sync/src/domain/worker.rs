@@ -6,7 +6,7 @@
 //! removed.
 
 use ag_sync_types::limit::{
-    WORKER_DISK_GB_MAX, WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX,
+    WORKER_CORES_MAX, WORKER_DISK_GB_MAX, WORKER_LOAD_MAX, WORKER_NAME_MAX_CHARS, WORKER_SLOTS_MAX,
     WORKERS_MAX,
 };
 use ag_sync_types::repository;
@@ -15,7 +15,7 @@ use ag_sync_types::worker::{self, Worker, WorkerReport};
 use crate::domain::refusal::Refusal;
 
 /// The latest report of a worker, and when Sync took it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Reported {
     /// What the harness reported, validated.
     pub report: WorkerReport,
@@ -48,20 +48,52 @@ pub fn key(name: &str) -> String {
 ///
 /// Returns [`Refusal::Invalid`] naming the first field that is not: `name`
 /// or `pool` unless 1 to [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits,
-/// `.`, `_`, and `-`; `max_slots` unless 1 to [`WORKER_SLOTS_MAX`];
-/// `free_disk_gb` above [`WORKER_DISK_GB_MAX`]; `repositories` unless each
-/// names a repository, at most as many as a project lists.
+/// `.`, `_`, and `-`; `cores` unless 1 to [`WORKER_CORES_MAX`]; a load
+/// average unless 0 to [`WORKER_LOAD_MAX`]; `disk_total_gb` or
+/// `disk_floor_gb` above [`WORKER_DISK_GB_MAX`]; `disk_free_gb` above
+/// `disk_total_gb`; `max_slots` unless 1 to [`WORKER_SLOTS_MAX`];
+/// `repositories` unless each names a repository, at most as many as a
+/// project lists.
 pub fn check(report: WorkerReport) -> Result<WorkerReport, Refusal> {
     identifier("name", &report.name)?;
     identifier("pool", &report.pool)?;
+    if !(1..=WORKER_CORES_MAX).contains(&report.cores) {
+        return Err(Refusal::invalid(format!(
+            "cores must be 1 to {WORKER_CORES_MAX}"
+        )));
+    }
+    for (field, load) in [
+        ("load_1m", report.load_1m),
+        ("load_5m", report.load_5m),
+        ("load_15m", report.load_15m),
+    ] {
+        if !(0.0..=f64::from(WORKER_LOAD_MAX)).contains(&load) {
+            return Err(Refusal::invalid(format!(
+                "{field} must be 0 to {WORKER_LOAD_MAX}"
+            )));
+        }
+    }
+    if report.disk_total_gb > WORKER_DISK_GB_MAX {
+        return Err(Refusal::invalid(format!(
+            "disk_total_gb must be at most {WORKER_DISK_GB_MAX}"
+        )));
+    }
+    if report.disk_free_gb > report.disk_total_gb {
+        return Err(Refusal::invalid(
+            "disk_free_gb must be at most disk_total_gb",
+        ));
+    }
+    if report
+        .disk_floor_gb
+        .is_some_and(|floor| floor > WORKER_DISK_GB_MAX)
+    {
+        return Err(Refusal::invalid(format!(
+            "disk_floor_gb must be at most {WORKER_DISK_GB_MAX}"
+        )));
+    }
     if !(1..=WORKER_SLOTS_MAX).contains(&report.max_slots) {
         return Err(Refusal::invalid(format!(
             "max_slots must be 1 to {WORKER_SLOTS_MAX}"
-        )));
-    }
-    if report.free_disk_gb > WORKER_DISK_GB_MAX {
-        return Err(Refusal::invalid(format!(
-            "free_disk_gb must be at most {WORKER_DISK_GB_MAX}"
         )));
     }
     let repositories =
@@ -105,23 +137,13 @@ pub fn check_room(held: usize) -> Result<(), Refusal> {
 ///
 /// # Errors
 ///
-/// Refuses with [`Refusal::Invalid`] naming `name` while the worker is
-/// online.
+/// Refuses with [`Refusal::WorkerOnline`] while the worker is online.
 pub fn check_removal(reported: &Reported, now_ms: u64) -> Result<(), Refusal> {
     if worker::is_online(reported.reported_at_ms, now_ms) {
-        return Err(Refusal::invalid(format!(
-            "name \"{}\" is an online worker; it can be removed once it has not reported for \
-             {WORKER_OFFLINE_AFTER_MS} milliseconds",
-            reported.report.name
-        )));
+        return Err(Refusal::WorkerOnline(reported.report.name.clone()));
     }
 
     Ok(())
-}
-
-/// Returns the refusal for a name that no worker of the account has.
-pub fn not_found() -> Refusal {
-    Refusal::invalid("name names no worker of this account")
 }
 
 #[cfg(test)]

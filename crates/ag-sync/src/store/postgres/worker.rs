@@ -7,7 +7,7 @@ use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::PgPool;
 use sqlx::postgres::PgRow;
 
-use crate::domain::refusal::SyncError;
+use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::worker::{self, Reported};
 use crate::store::postgres::failure::undecodable;
 use crate::store::postgres::invitation::lock_account;
@@ -16,7 +16,8 @@ use crate::store::postgres::record::{self, column};
 /// The columns of `workers` that [`reported_of`] reads.
 macro_rules! worker_columns {
     () => {
-        "name, pool, max_slots, free_disk_gb, memory_pressure, repositories, reported_at_ms"
+        "name, pool, cores, load_1m, load_5m, load_15m, memory_pressure, disk_free_gb, \
+         disk_total_gb, disk_floor_gb, max_slots, repositories, reported_at_ms"
     };
 }
 
@@ -39,20 +40,29 @@ pub(super) async fn report(
         worker::check_room(held.len())?;
     }
     let row = sqlx::query(concat!(
-        "INSERT INTO workers (github_id, name, pool, max_slots, free_disk_gb, memory_pressure, \
-         repositories, reported_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT \
-         (github_id, name_key) DO UPDATE SET name = excluded.name, pool = excluded.pool, \
-         max_slots = excluded.max_slots, free_disk_gb = excluded.free_disk_gb, memory_pressure = \
-         excluded.memory_pressure, repositories = excluded.repositories, reported_at_ms = \
-         excluded.reported_at_ms RETURNING ",
+        "INSERT INTO workers (github_id, name, pool, cores, load_1m, load_5m, load_15m, \
+         memory_pressure, disk_free_gb, disk_total_gb, disk_floor_gb, max_slots, repositories, \
+         reported_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON \
+         CONFLICT (github_id, name_key) DO UPDATE SET name = excluded.name, pool = excluded.pool, \
+         cores = excluded.cores, load_1m = excluded.load_1m, load_5m = excluded.load_5m, load_15m \
+         = excluded.load_15m, memory_pressure = excluded.memory_pressure, disk_free_gb = \
+         excluded.disk_free_gb, disk_total_gb = excluded.disk_total_gb, disk_floor_gb = \
+         excluded.disk_floor_gb, max_slots = excluded.max_slots, repositories = \
+         excluded.repositories, reported_at_ms = excluded.reported_at_ms RETURNING ",
         worker_columns!()
     ))
     .bind(record::bound(github_id))
     .bind(&report.name)
     .bind(&report.pool)
-    .bind(report.max_slots.cast_signed())
-    .bind(record::bound(report.free_disk_gb))
+    .bind(report.cores.cast_signed())
+    .bind(report.load_1m)
+    .bind(report.load_5m)
+    .bind(report.load_15m)
     .bind(report.memory_pressure.as_str())
+    .bind(record::bound(report.disk_free_gb))
+    .bind(record::bound(report.disk_total_gb))
+    .bind(report.disk_floor_gb.map(record::bound))
+    .bind(report.max_slots.cast_signed())
     .bind(&report.repositories)
     .bind(record::bound(now_ms))
     .fetch_one(&mut *transaction)
@@ -98,7 +108,7 @@ pub(super) async fn remove(
     .bind(worker::key(name))
     .fetch_optional(&mut *transaction)
     .await?
-    .ok_or_else(worker::not_found)?;
+    .ok_or(Refusal::WorkerNotFound)?;
     worker::check_removal(&reported_of(&row)?, now_ms)?;
     sqlx::query("DELETE FROM workers WHERE github_id = $1 AND name_key = $2")
         .bind(record::bound(github_id))
@@ -112,14 +122,23 @@ pub(super) async fn remove(
 
 /// Returns the worker a row of `workers` holds.
 fn reported_of(row: &PgRow) -> Result<Reported, SyncError> {
+    let cores: i32 = column(row, "cores")?;
     let max_slots: i32 = column(row, "max_slots")?;
-    let free_disk_gb: i64 = column(row, "free_disk_gb")?;
+    let disk_free_gb: i64 = column(row, "disk_free_gb")?;
+    let disk_total_gb: i64 = column(row, "disk_total_gb")?;
+    let disk_floor_gb: Option<i64> = column(row, "disk_floor_gb")?;
     let pressure: String = column(row, "memory_pressure")?;
     let reported_at_ms: i64 = column(row, "reported_at_ms")?;
 
     Ok(Reported {
         report: WorkerReport {
-            free_disk_gb: free_disk_gb.cast_unsigned(),
+            cores: cores.cast_unsigned(),
+            disk_floor_gb: disk_floor_gb.map(i64::cast_unsigned),
+            disk_free_gb: disk_free_gb.cast_unsigned(),
+            disk_total_gb: disk_total_gb.cast_unsigned(),
+            load_1m: column(row, "load_1m")?,
+            load_5m: column(row, "load_5m")?,
+            load_15m: column(row, "load_15m")?,
             max_slots: max_slots.cast_unsigned(),
             memory_pressure: MemoryPressure::parse(&pressure).ok_or(undecodable())?,
             name: column(row, "name")?,

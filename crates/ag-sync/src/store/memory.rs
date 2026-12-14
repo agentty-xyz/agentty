@@ -2192,7 +2192,7 @@ impl Store for MemoryStore {
     ) -> Result<(), SyncError> {
         let mut state = self.state();
         let key = (github_id, worker::key(name));
-        let reported = state.workers.get(&key).ok_or_else(worker::not_found)?;
+        let reported = state.workers.get(&key).ok_or(Refusal::WorkerNotFound)?;
         worker::check_removal(reported, now_ms)?;
         state.workers.remove(&key);
 
