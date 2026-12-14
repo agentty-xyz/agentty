@@ -24,10 +24,11 @@ pub enum InvalidBaseUrl {
 }
 
 /// Returns `text` without a trailing slash when it is a base URL: an `http`
-/// or `https` URL with a host and without credentials, query, or fragment,
-/// and, when a key goes with it, not plain `http` beyond loopback. An empty
-/// `text` is malformed; a host that treats an empty setting as unset filters
-/// it first.
+/// or `https` URL written as `<scheme>://<host>`, with no whitespace, control
+/// character, or backslash the parser would rewrite, without credentials,
+/// query, or fragment, and, when a key goes with it, not plain `http` beyond
+/// loopback. An empty `text` is malformed; a host that treats an empty
+/// setting as unset filters it first.
 ///
 /// # Errors
 ///
@@ -35,7 +36,14 @@ pub enum InvalidBaseUrl {
 pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUrl> {
     let url = Url::parse(text).map_err(|_| InvalidBaseUrl::Malformed)?;
     let host = url.host_str().ok_or(InvalidBaseUrl::Malformed)?;
-    let valid = matches!(url.scheme(), "http" | "https")
+    let written_as_parsed = !text
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control() || character == '\\')
+        && text
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(url.scheme()));
+    let valid = written_as_parsed
+        && matches!(url.scheme(), "http" | "https")
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()

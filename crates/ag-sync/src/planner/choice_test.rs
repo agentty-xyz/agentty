@@ -75,7 +75,11 @@ fn every_provider_with_an_api_key_parses_and_builds_a_preset() {
         let spec = choice(&text).provider_spec(Some("https://models.example/v1"), "key".to_owned());
 
         // Assert
-        assert!(parsed.is_ok(), "{provider}");
+        assert_eq!(
+            parsed.map(|choice| choice.to_string()),
+            Ok(text),
+            "{provider}"
+        );
         assert!(spec.is_ok(), "{provider}");
     }
 }

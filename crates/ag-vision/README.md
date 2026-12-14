@@ -15,7 +15,7 @@ the first message to the Markdown body a program posts.
   typed review or an `agent::Failure`.
 - **Model.** `model::ModelChoice` wraps `ag-harness`'s `provider/model` choice of any
   provider that takes an API key and builds the agent for it with the key and base URL
-  the program passes.
+  the program passes; `model::checked_base_url` is the shared check for that base URL.
 - **Body.** `render::review_body` turns the answer into a Markdown review in which every
   string the model wrote is one inert inline code span.
 - **Reports.** `report` says what of the repository a review read, why it failed, and

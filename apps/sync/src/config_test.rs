@@ -384,6 +384,9 @@ fn a_base_url_is_an_http_url_without_credentials_query_or_fragment() {
         "https://api.example.com/v1#frag",
         "https://",
         "",
+        " https://api.example.com/v1",
+        "https://api.example.com/v1\n",
+        "https:api.example.com/v1",
     ];
 
     // Act

@@ -15,9 +15,10 @@ model, limits, name, and notice it passes in.
 - `github` is the crate's only network code: the pull request, its diff, its reviews,
   and posting one, behind the `github::PullRequestHost` port. Programs test against its
   fake, and its own tests answer from a local fake server, never from GitHub.
-- `agent::ReviewAgent`, and `model::ModelChoice`, which builds one, are the crate's only
-  use of `ag-harness`: a read-only, one-shot review tool loop that starts no agent CLI,
-  which the execution-boundary check allows.
+- `agent::ReviewAgent`, and `model`, whose `ModelChoice` builds one and which re-exports
+  the shared base-URL check for programs, are the crate's only use of `ag-harness`: a
+  read-only, one-shot review tool loop that starts no agent CLI, which the
+  execution-boundary check allows.
 - The tools only read. Every path a tool receives is untrusted model output and stays
   inside the tree, every result is bounded, and nothing from the repository runs: never
   add a tool that writes, runs a command, or reaches the network.

@@ -61,6 +61,13 @@ fn text_that_is_not_a_base_url_is_refused() {
         "https://api.example.com/v1#section",
         "https://api.example.com/v1#",
         "https://",
+        " https://api.example.com/v1",
+        "https://api.example.com/v1 ",
+        "https://api.example.com/v1\n",
+        "https://api.exa\tmple.com/v1",
+        "https:api.example.com/v1",
+        "https:/api.example.com/v1",
+        "https:\\\\api.example.com/v1",
     ] {
         // Act
         let checked = checked_base_url(text, false);
