@@ -342,7 +342,7 @@ fn main() -> ExitCode {
 /// database.
 #[tokio::main]
 async fn application() -> Exit {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cli = Cli::parse();
     if let Some(Command::Run(args)) = &cli.command
         && let Err(error) = args.validate()

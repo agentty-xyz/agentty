@@ -69,7 +69,7 @@ pub(super) fn http_client_with_timeout(
 /// # Errors
 /// Returns [`ChatGptAuthError::HttpClient`] when the client cannot be built.
 fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, ChatGptAuthError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     builder.build().map_err(ChatGptAuthError::HttpClient)
 }

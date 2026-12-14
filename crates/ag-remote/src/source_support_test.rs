@@ -18,7 +18,7 @@ use ag_session::{
     SessionSettings, SessionSettingsChange, SessionStatus, SessionSummary, SpeedMode,
 };
 use async_trait::async_trait;
-use rustls::crypto::ring;
+use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ClientConfig, ConfigBuilder, RootCertStore, ServerConfig, WantsVerifier};
 use tokio::net::TcpListener;
@@ -769,9 +769,9 @@ impl TlsFixture {
         roots
             .add(certificate.clone())
             .expect("certificate should be a valid root");
-        let server = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        let server = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
-            .expect("ring should support the default protocol versions")
+            .expect("aws-lc-rs should support the default protocol versions")
             .with_no_client_auth()
             .with_single_cert(vec![certificate], key)
             .expect("certificate and key should match");
@@ -787,10 +787,10 @@ impl TlsFixture {
     }
 }
 
-/// Client settings builder on the `ring` provider, which the crate's TLS
+/// Client settings builder on the `aws-lc-rs` provider, which the crate's TLS
 /// settings use.
 fn client_config_builder() -> ConfigBuilder<ClientConfig, WantsVerifier> {
-    ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
-        .expect("ring should support the default protocol versions")
+        .expect("aws-lc-rs should support the default protocol versions")
 }

@@ -25,7 +25,7 @@ mod fixture;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cli = Cli::parse();
     logging::init(!matches!(cli.command, Command::Serve(_)));
 

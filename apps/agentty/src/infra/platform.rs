@@ -856,7 +856,7 @@ impl HttpPlatformClient {
     /// built.
     pub fn new(base_url: &str) -> Result<Self, PlatformError> {
         // Idempotent: TLS connections need a process-wide provider.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let builder = Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("agentty/", env!("CARGO_PKG_VERSION")))

@@ -269,7 +269,7 @@ impl HttpTransport {
         mut builder: reqwest::ClientBuilder,
         bound: RequestBound,
     ) -> Result<Self, HttpClientError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         if let RequestBound::Progress { idle, .. } = bound {
             builder = builder.read_timeout(idle);
         }

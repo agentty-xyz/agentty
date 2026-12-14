@@ -1041,7 +1041,7 @@ fn batch_aborted_response(id: Option<Value>) -> Value {
 /// Builds the upstream HTTP client with redirect following disabled so `ags_`
 /// tokens are never redirected off the validated Sync endpoint.
 fn build_http_client() -> Result<Client, ProxyError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let builder = Client::builder()
         .timeout(UPSTREAM_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());

@@ -317,7 +317,7 @@ impl OtlpExport {
         service: Service,
         routes: ExportRoutes,
     ) -> Result<Self, OtlpError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let failures = ExportFailures::new();
         // One client serves every signal; each signal observes its own
         // responses through an `ObservedClient`.

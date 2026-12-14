@@ -28,7 +28,7 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["tls-rustls-ring-webpki"] }
+sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
