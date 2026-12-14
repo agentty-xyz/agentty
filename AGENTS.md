@@ -145,16 +145,23 @@ Follow the nearest documentation guide for exact routing and integrity rules.
 
 - The repository is public. Keep commit messages, PR descriptions, and review comments
   free of sensitive information: secrets, credentials, personal data such as names,
-  emails, or usernames, home-directory paths, private or session links, and details
-  about individual users from telemetry. Describe affected users by role instead.
-- When a task includes merging a pull request that the agent's authenticated GitHub
-  account (`gh api user --jq .login`) authored, and that account is a code owner in
-  `.github/CODEOWNERS` on `origin/main`, the agent may bypass the missing approval
-  without asking again. Everything else still holds: every required check succeeded on
-  the head commit, with none pending or missing, and no requested changes or unresolved
-  review threads remain. Any other agent leaves merging to a maintainer.
-- Use `skills/bump-version/SKILL.md` for release preparation. Local work stops at the
-  ordinary version-bump change; create and publish no release tags locally.
+  emails, or usernames, home-directory paths, private or session links, the names, task
+  numbers, and links of a private tracker or repository, and details about individual
+  users from telemetry. Describe affected users by role, and the need behind a change as
+  that of a user, an embedder, or a self-hosting operator: never name a private consumer
+  of this code or describe how one is built.
+- An agent merges a pull request only when its task includes merging it, with a plain
+  `gh pr merge <pull request>`, or for a stack the command
+  `skills/deliver-changes/SKILL.md` gives, and only once every required check succeeded
+  on the head commit, with none pending or missing, and no requested changes or
+  unresolved review threads remain. Never pass `--admin` or bypass a requirement another
+  way. Fix or answer each review thread, an automated reviewer's included, then resolve
+  it. `main` requires no approval, so when a green pull request still cannot merge, look
+  first for an unresolved thread or an open code-scanning or code-quality finding: fix
+  the finding, never dismiss it.
+- A release starts only when a maintainer asks for that release; one request covers one
+  release. Use `skills/bump-version/SKILL.md` to prepare it: local work stops at the
+  ordinary version-bump change, and no release tag is created or published locally.
 - After that change lands, create its `v`-prefixed tag for the exact commit in the
   GitHub UI; the release workflows publish from that tag.
 - `.github/workflows/release.yml` drives releases through `ag-release`

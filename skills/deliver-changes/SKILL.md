@@ -36,10 +36,7 @@ or review steps directly in a checkout.
   extension is missing, say so and ask for it; do not leave the stack unlinked silently.
 - Merge a stack from the top so the whole stack enters the merge queue at once:
   `gh stack merge <top pull request> --yes`. A bare number resolves to a stack number
-  before a pull request number, so check that it names the intended pull request. Stacks
-  cannot bypass merge requirements, so the approval bypass in "Git and Releases" of the
-  root `AGENTS.md` covers single pull requests only; an unapproved stack waits for a
-  maintainer's approval.
+  before a pull request number, so check that it names the intended pull request.
 - Review a branch locally before its pull request exists, never by opening a draft to
   review it there. Once its checks pass and its work is committed, run Agentty's focused
   review on `git diff <base branch>...HEAD`, such as `origin/main` or a stack layer's

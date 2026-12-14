@@ -3,10 +3,10 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "d89f1b21e3cb05033e1ca1da94d62c3fe0a8792b0741f6f9d3b12fa98637196e"
+sha256 = "227c87371ece74ed6e3867ecda2c9a7a6a8982827504a84b4faa328f6924e841"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
-    "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
+    "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
     "guide-root-model-work-goes-through-the-worker-runtime-and-harness",
 ]
 
@@ -2093,7 +2093,7 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "8cedeba0d84e36a5c034cc2ab4e0374048550388b8eb2788402de896925d76aa"
+sha256 = "6612e7dc53527de005d372474c4f07213e637b53df1412fffc38fc4fd8e506a5"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
