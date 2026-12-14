@@ -183,10 +183,11 @@ Two limits remain with a current one:
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
   compiler flags differ, so it shares results only with other worktrees nested the same
-  way. Agent worktrees all live there, so they share with one another. It also inherits
-  the outer checkout's `trim-paths` settings: a nested branch that predates them writes
-  relative paths in coverage reports, and one pinned to a nightly older than 2026-10-19
-  builds only with `CARGO_UNSTABLE_TRIM_PATHS=true`.
+  way. The worktrees that `skills/manage-worktrees/SKILL.md` places all live there, so
+  they share with one another. A nested worktree also inherits the outer checkout's
+  `trim-paths` settings: a nested branch that predates them writes relative paths in
+  coverage reports, and one pinned to a nightly older than 2026-10-19 builds only with
+  `CARGO_UNSTABLE_TRIM_PATHS=true`.
 - Any checkout's wrapper can restart the server, which then runs with that session's
   environment. Set the cache location or size in the `sccache` configuration file, not
   in one session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`.
@@ -195,8 +196,9 @@ After upgrading `sccache`, or changing these settings or the wrapper, build iden
 sources from two checkout roots and confirm with `sccache --show-stats` that the second
 build reports cache hits and both roots as base directories.
 
-Cargo uses its CPU-based job default; `skills/manage-worktrees/SKILL.md` sets
-`CARGO_BUILD_JOBS` when several agents build at once.
+Cargo uses its CPU-based job default. When several sessions or agents build at once,
+give each a `CARGO_BUILD_JOBS` budget; `skills/manage-worktrees/SKILL.md` says how a
+harness session divides the cores.
 
 Coverage hooks use `target/llvm-cov-target`, separate from ordinary builds, even when
 `CARGO_TARGET_DIR` is set; this makes `cargo-llvm-cov`'s default isolation explicit.

@@ -28,10 +28,11 @@ Agentty sessions manage their own worktrees and skip this skill.
 
 - Create a worktree from fresh `origin/main`:
   `git -C <main checkout> fetch origin main`, then
-  `git -C <main checkout> worktree add -b <name> <main checkout>/.claude/worktrees/<name> origin/main`.
-  A layer of a stack starts from its parent branch instead. In a worktree the harness
-  made, run `git fetch origin main` and `git merge --ff-only origin/main` before the
-  first edit.
+  `git -C <main checkout> worktree add --no-track -b <name> <main checkout>/.claude/worktrees/<name> origin/main`.
+  `--no-track` keeps `main` from becoming the branch's upstream, so the first push is
+  `git push -u origin <name>`. A layer of a stack starts from its parent branch instead.
+  In a worktree the harness made, run `git fetch origin main` and
+  `git merge --ff-only origin/main` before the first edit.
 - Name every other checkout by absolute path: a relative path resolves from the
   worktree, not from the main checkout.
 
@@ -61,9 +62,10 @@ Agentty sessions manage their own worktrees and skip this skill.
 
 ## Land and Stop
 
-- Before it stops, an agent commits its work and pushes it as the repository's root
-  `AGENTS.md` says, and reports the worktree's path and branch. When a hook refuses the
-  commit, it reports the path and the refusal; it never bypasses the hook.
+- Before it stops, an agent commits its work and pushes its branch, following the
+  repository's own rules for commits and pull requests, and reports the worktree's path
+  and branch. When a hook refuses the commit, it reports the path and the refusal; it
+  never bypasses the hook.
 - Work has landed when the worktree is clean (`git status --porcelain` prints nothing)
   and, after `git fetch origin main`, one of two tests holds. Either the branch holds a
   commit of its own and every commit of `HEAD` is on `origin/main`
@@ -91,7 +93,9 @@ Agentty sessions manage their own worktrees and skip this skill.
   collects, never from a worktree it would collect, and its dry run first when unsure;
   otherwise the session applies these rules by hand.
 - Collection removes each landed worktree with its branch, and each worktree without
-  work once nothing in it changed for a day. It leaves whole a worktree that a running
+  work once nothing in it changed for a day. It keeps and reports one that holds ignored
+  files other than build output (`git status --porcelain --ignored`):
+  `git worktree remove` deletes them silently. It leaves whole a worktree that a running
   process uses (`lsof -d cwd`, `ps`) or that a lock of another running session holds,
   and, unless its pull request merged, one that changed within the last hour. It reports
   every worktree it kept, with the reason, and every other entry of
@@ -101,11 +105,8 @@ Agentty sessions manage their own worktrees and skip this skill.
   `target/` of each unlanded worktree that it does not have to leave whole. The next
   build restores it.
 - By hand, run `git worktree remove <path>` without `--force`, then
-  `git branch -D <branch>`; the landed test is what makes that delete safe. Ignored
-  files go with the worktree, so read `git status --porcelain --ignored` first, and
-  leave and report a worktree that holds ignored files other than build output. A
-  refusal means uncommitted or untracked files or a lock: leave the worktree and report
-  it.
+  `git branch -D <branch>`; the landed test is what makes that delete safe. A refusal
+  means uncommitted or untracked files or a lock: leave the worktree and report it.
 - A harness locks the worktrees of its agents. Release a lock with
   `git worktree unlock <path>` only when the process it names has exited, or when it
   names this session's own harness and the worktree's agent has finished.
