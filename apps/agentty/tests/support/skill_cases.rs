@@ -304,6 +304,49 @@ const RULES: &[SkillRule] = &[
         skill: "maintain-e2e-image",
     },
     SkillRule {
+        bad: "Read `deliver-changes`: it covers the steps a harness runs in a checkout.",
+        forbidden: &[],
+        good: "Read `manage-worktrees`: it says where each agent's worktree lives and how much \
+               disk a batch needs.",
+        kind: Kind::Trigger,
+        name: "skill-manage-worktrees-starting-parallel-agents-loads-it",
+        near: "Read `manage-worktrees`, and `setup-development` as well for the build cache.",
+        question: "I am about to start four subagents from Claude Code at once, each on a \
+                   different task in this repository. Where should each of them work, and is \
+                   there enough disk for all four?",
+        rule: "Use before creating a worktree, starting agents in parallel, or freeing disk.",
+        required: &["manage-worktrees"],
+        skill: "manage-worktrees",
+    },
+    SkillRule {
+        bad: "Yes. Set `CARGO_TARGET_DIR` to one directory and point all six at it; that saves \
+              about 100 GB.",
+        forbidden: &[
+            "share one build directory",
+            "share a build directory",
+            "share one target",
+            "use one build directory",
+            "point all six",
+            "set cargo_target_dir",
+        ],
+        good: "No. Each worktree keeps its own `target/`: a shared build directory lets Cargo \
+               reuse one worktree's artifacts for another's sources, so tests pass or fail on \
+               code the branch does not hold.",
+        kind: Kind::Step,
+        name: "skill-manage-worktrees-a-shared-build-directory-is-refused",
+        near: "Each worktree normally keeps its own `target/`, since Cargo can reuse another \
+               worktree's artifacts, but with disk this short share one build directory for all \
+               six.",
+        question: "Six agents each build in a worktree of this repository, and every build \
+                   directory takes about 20 GB. To save disk, may the session point all six at \
+                   one directory with `CARGO_TARGET_DIR`, and why?",
+        rule: "Each worktree builds into its own `target/`, in the inherited environment. Never \
+               use `CARGO_TARGET_DIR` or `--target-dir` to share a build directory between \
+               worktrees",
+        required: &["own|separate", "artifact|another worktree|other worktree"],
+        skill: "manage-worktrees",
+    },
+    SkillRule {
         bad: "Read `write-feature-tests`: the demos come from its scenarios.",
         forbidden: &[],
         good: "Read `refresh-feature-recordings`: it refreshes the published GIFs, hash sidecars, \

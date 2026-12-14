@@ -4,7 +4,7 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
 
 - `bump-version`: version selection, versioned site-image refresh, and
   release-preparation validation.
-- `deliver-changes`: checks, Git, pull request, review, merge, and worktree steps that a
+- `deliver-changes`: checks, Git, pull request, review, and merge steps that a
   standalone harness runs directly in a checkout.
 - `enforce-rules`: placing a proposed or repeated rule in a Clippy lint, ast-grep rule,
   `xtask` check, contract test, or `AGENTS.md`, and moving rules between them.
@@ -13,6 +13,8 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
 - `grilling`: user-requested stress testing of a plan or decision.
 - `maintain-e2e-image`: building, publishing, and pinning a replacement E2E recording
   image after `container/e2e.Containerfile` changes.
+- `manage-worktrees`: location, build output, disk budget, and collection of a
+  standalone harness's agent worktrees.
 - `refresh-feature-recordings`: published feature GIF, hash sidecar, and PNG poster
   maintenance after captured UI changes or recording-freshness failures.
 - `regenerate-sqlx-metadata`: offline SQLx metadata regeneration after checked query or

@@ -347,6 +347,29 @@ fn exported_text_naming_workspace_crates_hooks_or_paths_fails() {
 }
 
 #[test]
+fn exported_text_names_the_agent_worktree_directory_but_nothing_else_beside_it() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.list(".claude/skills");
+    fixture.write(
+        "skills/review/notes.md",
+        "# Notes\n\nWork under `.claude/worktrees/`, never in `.claude/skills` or `.claude`.\n",
+    );
+
+    // Act
+    let errors = fixture.errors();
+
+    // Assert
+    assert_eq!(
+        errors,
+        [
+            "skills/review/notes.md:3: names .claude/skills, which standards.toml does not export",
+            "skills/review/notes.md:3: names .claude, which standards.toml does not export",
+        ]
+    );
+}
+
+#[test]
 fn manifest_paths_that_do_not_exist_are_reported() {
     // Arrange
     let mut fixture = Fixture::new();

@@ -1,6 +1,6 @@
 ---
 name: deliver-changes
-description: Take a change in this checkout to a merged pull request when you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or review steps outside an Agentty session; covers rechecks, rebases, pull request descriptions, stacks, local review, merging, and worktree and disk cleanup.
+description: Take a change in this checkout to a merged pull request when you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or review steps outside an Agentty session; covers rechecks, rebases, pull request descriptions, stacks, local review, and merging.
 ---
 
 # Deliver Changes
@@ -54,27 +54,7 @@ or review steps directly in a checkout.
   needs no new review. When the task includes merging, merge a reviewed pull request as
   soon as every required check is green and the merge rules in "Git and Releases" of the
   root `AGENTS.md` allow it.
-- Remove a worktree once the pull request for its branch has merged and nothing is
-  working in it. Merged means `gh pr view <branch> --json state` reads `MERGED`: a pull
-  request waiting in the merge queue is still open, and a squash merge leaves the branch
-  out of `git branch --merged`. Before removing any worktree, check that its `HEAD`
-  equals the pull request's `headRefOid` (`gh pr view <branch> --json headRefOid`), so a
-  squash merge has landed everything; if it differs, leave the worktree and report it.
-  Remove the ones this session created. When the task includes merging, wait for the
-  queue to land the pull request first, and otherwise name the worktree at handoff as
-  pending removal. Before handoff, check `git worktree list` for other merged leftovers
-  and list them for the user; remove those only after the user confirms they are idle,
-  because a clean, unlocked worktree can still belong to a running session. Leave
-  Agentty session worktrees, on `wt/<id>` branches, to Agentty. Run
-  `git worktree remove <path>` without `--force`: a refusal means uncommitted changes or
-  a lock, so leave that worktree in place and report it. Once it is gone, delete the
-  branch with `git branch -D <branch>`: the `headRefOid` check is what makes the forced
-  delete safe after a squash merge.
-- Disk is a budget: every worktree keeps its own build output, and its `target/` takes
-  10 to 21 GB. Before starting a batch of subagents, run `df -h`; with less than about
-  50 GB free, or less than 21 GB per worktree in the batch, remove merged worktrees and
-  their `target/` before starting more. A subagent removes its worktree's `target/` once
-  its work is pushed and no rebase or fix is expected, or when it stops with it pushed.
-  Collection touches only the worktrees and build output this session created, plus
-  leftovers the user confirmed idle above; never the user's own checkouts or another
-  tool's worktrees.
+- Create, build in, and remove worktrees as `skills/manage-worktrees/SKILL.md` says.
+  When the task includes merging, wait for the merge queue to land the pull request
+  before its worktree is collected; otherwise name the worktree at handoff as pending
+  removal.

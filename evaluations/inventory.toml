@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "77b417406860abd0aff92381a1084ab5ee134caba7c44438696751d64f4ab9ba"
+sha256 = "d89f1b21e3cb05033e1ca1da94d62c3fe0a8792b0741f6f9d3b12fa98637196e"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-an-agent-merges-its-own-pull-request-only-as-a-code-owner",
@@ -2071,7 +2071,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "bd6d548895e2553db852d1d8d023526b461ed9c4ac13d911d78c35a4319a80bb"
+sha256 = "461a01c863b5d845d3415fabfdbb72401d8c22afbf48aa8391e8f5fcc59e7d8b"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -2090,7 +2090,7 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "46e4cf91ef0b2d04b99edb22faad28869f0efc40ffe91ae07a62bf03810d0f5b"
+sha256 = "8cedeba0d84e36a5c034cc2ab4e0374048550388b8eb2788402de896925d76aa"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
@@ -2141,6 +2141,17 @@ cases = [
 ]
 
 [[instruction]]
+id = "skill-manage-worktrees"
+kind = "skill"
+source = "skills/manage-worktrees/SKILL.md"
+owner = "skills"
+sha256 = "9704f3457c0cc594a58d8bf912a215209041cf7d0069fe194624b5ce959cbb5a"
+cases = [
+    "skill-manage-worktrees-starting-parallel-agents-loads-it",
+    "skill-manage-worktrees-a-shared-build-directory-is-refused",
+]
+
+[[instruction]]
 id = "skill-refresh-feature-recordings"
 kind = "skill"
 source = "skills/refresh-feature-recordings/SKILL.md"
@@ -2167,7 +2178,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "d2a4f71bb7c7c12b68c5be050c7c4f49bc5b0bd23b6e7ea389d4166b9e2d3e6d"
+sha256 = "c81f0a2f0ce207e27e2bd79ead2528a9bc11eb70ac5cf0a4469a0cdf56a8ab3c"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",
