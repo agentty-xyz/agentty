@@ -64,6 +64,8 @@ ______________________________________________________________________
   remote-control protocol, pairing, and encryption.
 - **[`ag-relay`](https://agentty.xyz/docs/architecture/remote-control-design/)**: joins
   devices to Agentty instances, for a platform to embed.
+- **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
+  read-only pull-request reviewer on any model, for embedding in your own program.
 
 Sync has no release yet, so it installs from source, as its guides describe. The
 [module map](https://agentty.xyz/docs/architecture/module-map/) lists the other `ag-*`

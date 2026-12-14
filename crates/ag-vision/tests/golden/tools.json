@@ -1,0 +1,63 @@
+[
+  {
+    "name": "list_directory",
+    "description": "List the files and directories in one directory of the repository at the pull request's head commit. Paths are relative to the repository root.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Directory; empty for the root."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "read_file",
+    "description": "Read lines of one text file of the repository at the pull request's head commit. Returns at most 1000 lines or 32 KiB and the next line to read.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "start_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_text",
+    "description": "Search the text files of the repository at the pull request's head commit for a fixed string, or a regular expression when `regex` is true. Returns at most 100 matching lines.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string",
+          "description": "Directory or file to search; empty for the root."
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

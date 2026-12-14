@@ -1,0 +1,31 @@
+[package]
+name = "ag-vision"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agentty Vision's review core: the prompt, read-only tools, agent, and inert review body"
+repository.workspace = true
+readme = "README.md"
+# Programs that review pull requests depend on it from this repository; it
+# has no crates.io release.
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+ag-harness.workspace = true
+askama.workspace = true
+async-trait.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+unicode-general-category.workspace = true
+
+[dev-dependencies]
+ag-evaluation = { workspace = true, features = ["scripted-model"] }
+ag-harness = { workspace = true, features = ["providers-compat"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

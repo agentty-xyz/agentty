@@ -481,6 +481,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-vision"
+version = "0.25.0"
+dependencies = [
+ "ag-evaluation",
+ "ag-harness",
+ "askama",
+ "async-trait",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "unicode-general-category",
+]
+
+[[package]]
 name = "ag-worker"
 version = "0.25.0"
 dependencies = [
