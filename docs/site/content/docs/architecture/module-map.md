@@ -40,7 +40,7 @@ the module docstrings directly.
 | `ag-sync-types`  | Sync values, limits, and pure rules for stores and front ends     |
 | `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
-| `ag-vision`      | Pull-request review core: prompt, read-only tools, agent, body    |
+| `ag-vision`      | Pull-request review core: prompt, tools, agent, body, GitHub API  |
 | `agentty`        | Application composition and TUI                                   |
 | `sync-server`    | Self-hosted Sync binary: serving, and member and token commands   |
 | `testty`         | PTY assertions and visual recordings                              |

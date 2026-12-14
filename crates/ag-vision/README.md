@@ -17,8 +17,13 @@ the first message to the Markdown body a program posts.
 - **Reports.** `report` says what of the repository a review read, why it failed, and
   why a pull request gets none, under the name the program passes and with its optional
   data-use notice.
+- **GitHub.** `github::GithubClient` reads the pull request and its diff and posts the
+  review as `COMMENT` or `APPROVE` with a token, such as a GitHub Actions job's
+  `GITHUB_TOKEN`, against `https://api.github.com` or a GitHub Enterprise Server API.
+  Every posted body ends with a hidden marker of its head commit, by which the client
+  finds an earlier review of that commit, so a rerun posts no second review.
 
 The crate reads no configuration or environment, names no model provider, and keeps no
-state: the program that embeds it reads the pull request, prepares the head commit's
-files, chooses the model and limits, and posts the review. It has no crates.io release;
-depend on it from this repository.
+state: the program that embeds it passes GitHub's token and API URL, prepares the head
+commit's files, and chooses the model and limits. It has no GitHub App identity or
+check-run code. It has no crates.io release; depend on it from this repository.

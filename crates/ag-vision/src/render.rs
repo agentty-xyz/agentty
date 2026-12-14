@@ -9,6 +9,10 @@
 //! GitHub's reference filters looked inside code. A finding's file must be
 //! a [`plain_path`] or the finding is dropped, and the number and length of
 //! bullets and the whole body are capped.
+//!
+//! A posted body ends with the hidden marker of the head commit it reviews,
+//! [`with_head_marker`], by which a program finds its own earlier review of
+//! that commit even when every program posts under one shared account.
 
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -94,6 +98,47 @@ pub fn plain_path(path: &str) -> Option<PathBuf> {
             .all(|component| matches!(component, Component::Normal(_)));
 
     plain.then(|| parsed.to_path_buf())
+}
+
+/// Returns `body` with the hidden marker of `head` on a last line of its
+/// own. A [`review_body`] stays within GitHub's body limit with it.
+pub fn with_head_marker(body: &str, head: &HeadSha) -> String {
+    format!("{body}\n\n{}", head.marker())
+}
+
+/// Returns whether `body` carries the hidden marker of `head` on a line of
+/// its own, as [`with_head_marker`] writes it.
+pub fn has_head_marker(body: &str, head: &HeadSha) -> bool {
+    let marker = head.marker();
+
+    body.lines().any(|line| line.trim() == marker)
+}
+
+/// The commit a review addresses: 40 (SHA-1) or 64 (SHA-256) hexadecimal
+/// digits, lowercase.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct HeadSha(String);
+
+impl HeadSha {
+    /// Returns `sha`, lowercased, when it is 40 or 64 hexadecimal digits,
+    /// so a marker never carries other text.
+    pub fn parse(sha: &str) -> Option<Self> {
+        let hexadecimal =
+            matches!(sha.len(), 40 | 64) && sha.bytes().all(|byte| byte.is_ascii_hexdigit());
+
+        hexadecimal.then(|| Self(sha.to_ascii_lowercase()))
+    }
+
+    /// Returns the digits.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Returns the hidden marker of this commit: an HTML comment, which
+    /// GitHub's Markdown does not show.
+    fn marker(&self) -> String {
+        format!("<!-- agentty-vision head {} -->", self.0)
+    }
 }
 
 /// Returns the body: `lead` when there is one, then the review's sections.
