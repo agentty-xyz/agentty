@@ -10,7 +10,7 @@ use crate::dependency::{Change, Cycle, Edge, Subject, closes_cycle};
 use crate::limit::{DEPENDENCIES_MAX, PLANNING_HORIZON};
 use crate::link::is_pull_request;
 use crate::model::TaskKind;
-use crate::roadmap::waves;
+use crate::roadmap::{implied, waves};
 
 /// A project's open tasks and the dependencies between them, as the
 /// planning horizon reads them; an edge to a task outside `tasks` counts
@@ -47,6 +47,30 @@ impl OpenGraph {
     /// it waits on, which is its wave.
     pub fn depths(&self) -> BTreeMap<u64, u64> {
         waves(&self.tasks, &self.edges)
+    }
+
+    /// Returns the implied dependencies of each open task that has one, by
+    /// [`implied`]: the open tasks it depends on directly that it already
+    /// reaches through another open task it depends on.
+    pub fn implied(&self) -> BTreeMap<u64, Vec<u64>> {
+        implied(&self.tasks, &self.edges, &self.depths())
+    }
+
+    /// Returns whether `edge`, between two open tasks, is implied once this
+    /// graph holds it, as it may already: whether its dependent reaches the
+    /// task it depends on through another open task it depends on, so the
+    /// edge orders nothing that path does not. An edge whose dependent is
+    /// in a cycle or waits on one, or that would close a cycle, counts for
+    /// nothing, so it is not.
+    pub fn implies(&self, edge: Edge) -> bool {
+        let mut with = self.clone();
+        if !with.edges.contains(&edge) {
+            with.edges.push(edge);
+        }
+
+        with.implied()
+            .get(&edge.task)
+            .is_some_and(|implied| implied.contains(&edge.depends_on))
     }
 }
 
