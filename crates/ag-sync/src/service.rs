@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ag_sync_types::checkpoint::OpenGraph;
-use ag_sync_types::dependency::Edge;
+use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Forecast;
@@ -25,7 +25,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
-use ag_sync_types::roadmap::{self, LaneMilestone, RoadmapLimits, Unmet};
+use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
 
@@ -242,6 +242,10 @@ pub struct MilestoneRead {
     /// Its closed tasks, most recently changed first, at most
     /// [`MILESTONE_GROUP_ROWS`].
     pub closed: Vec<TaskSummary>,
+    /// The pairs of the tasks of `open` that no dependency orders and whose
+    /// ideas may conflict, as [`related::conflicting_pairs`] picks them;
+    /// none under overflow.
+    pub conflicts: related::Pairs,
     /// The milestone with its counts and its latest [`TASK_EVENTS`] events;
     /// its `tasks` are empty.
     pub detail: MilestoneDetail,
@@ -2722,22 +2726,97 @@ impl SyncService {
         limits: RoadmapLimits,
     ) -> Result<Roadmap, SyncError> {
         let staleness = self.staleness();
-        let limits = RoadmapLimits {
-            tasks: limits.open_tasks,
-            ..limits
-        };
         let read = self
-            .store
-            .roadmap(project, scope, Some(DoneWork::Fold), limits, staleness)
+            .whole_roadmap_read(project, scope, limits, staleness)
             .await?;
 
-        Ok(roadmap::build(
-            read,
-            scope,
-            Some(DoneWork::Fold),
-            limits,
-            domain_roadmap::read_time(staleness),
-        ))
+        Ok(build_whole_roadmap(read, scope, limits, staleness))
+    }
+
+    /// Returns what a store reads for the roadmap of `scope` over every open
+    /// task of `project` that `limits` lets a roadmap read, at `staleness`,
+    /// folding done work away, for [`build_whole_roadmap`] to build.
+    async fn whole_roadmap_read(
+        &self,
+        project: &ProjectAccess,
+        scope: RoadmapScope,
+        limits: RoadmapLimits,
+        staleness: Staleness,
+    ) -> Result<RoadmapRead, SyncError> {
+        self.store
+            .roadmap(
+                project,
+                scope,
+                Some(DoneWork::Fold),
+                whole_limits(limits),
+                staleness,
+            )
+            .await
+    }
+
+    /// Returns the pairs of `shown`, the open tasks of a milestone its read
+    /// shows, that no dependency path of `read` orders and whose ideas may
+    /// conflict, by [`related::conflicting_pairs`], so that every paired
+    /// task is listed with its title. Meaning compares by the vectors the
+    /// store keeps of the model that embeds, when it has loaded and the
+    /// store answers; the model embeds nothing for it. Fewer than two shown
+    /// tasks, or a project past the roadmap's limit, read nothing more and
+    /// have none.
+    async fn milestone_conflicts(
+        &self,
+        project: &ProjectAccess,
+        shown: &[TaskSummary],
+        read: &RoadmapRead,
+    ) -> related::Pairs {
+        let OpenRead::Tasks(open) = &read.open else {
+            return related::Pairs::default();
+        };
+        if shown.len() < 2 {
+            return related::Pairs::default();
+        }
+        let mut tasks: Vec<related::Open> = shown
+            .iter()
+            .map(|task| related::Open {
+                number: task.number,
+                title: task.title.clone(),
+                vector: None,
+            })
+            .collect();
+        let follows_up: BTreeMap<u64, u64> = shown
+            .iter()
+            .filter_map(|task| Some((task.number, task.follows_up?)))
+            .collect();
+        if let Ok(model) = self.queries.model() {
+            match self.store.open_embeddings(project, &model).await {
+                Ok(embedded) => {
+                    let mut vectors: BTreeMap<u64, Vec<f32>> = embedded
+                        .into_iter()
+                        .map(|task| (task.number, task.vector))
+                        .collect();
+                    for task in &mut tasks {
+                        task.vector = vectors.remove(&task.number);
+                    }
+                }
+                Err(_) => {
+                    tracing::warn!("possibly conflicting pairs compared by title: no vectors");
+                }
+            }
+        }
+        let graph = OpenGraph {
+            edges: read
+                .dependencies
+                .iter()
+                .filter(|dependency| dependency.status == Status::Open)
+                .map(|dependency| Edge {
+                    depends_on: dependency.depends_on,
+                    task: dependency.task,
+                })
+                .collect(),
+            tasks: open.iter().map(|task| task.number).collect(),
+        };
+        let common = guard::common_words(open.iter().map(|task| task.title.as_str()));
+
+        related::conflicting_pairs(&tasks, &follows_up, &graph, &common)
     }
 
     /// Returns milestone `number` as an agent reads it: its open and closed
@@ -2773,13 +2852,13 @@ impl SyncService {
         };
         let more_open = left_out(detail.counts.open(), &open);
         let more_closed = left_out(detail.counts.closed, &closed);
-        let roadmap = self
-            .whole_roadmap(
-                project,
-                RoadmapScope::Milestone(number),
-                RoadmapLimits::ANSWER,
-            )
+        let scope = RoadmapScope::Milestone(number);
+        let staleness = self.staleness();
+        let read = self
+            .whole_roadmap_read(project, scope, RoadmapLimits::ANSWER, staleness)
             .await?;
+        let conflicts = self.milestone_conflicts(project, &open, &read).await;
+        let roadmap = build_whole_roadmap(read, scope, RoadmapLimits::ANSWER, staleness);
         let (chain, chain_length, chain_passes_checkpoint) = if roadmap.chain_length > 1 {
             (
                 roadmap.chain.iter().map(|step| step.number).collect(),
@@ -2796,6 +2875,7 @@ impl SyncService {
             chain_length,
             chain_passes_checkpoint,
             closed,
+            conflicts,
             detail,
             more_closed,
             more_open,
@@ -3827,6 +3907,33 @@ fn waiting_summaries(
         .iter()
         .map(|entry| entry.to_waiting_summary(staleness, unmet))
         .collect()
+}
+
+/// Returns the limits of a roadmap over every open task that `limits` lets
+/// a roadmap read: as many tasks as open tasks.
+fn whole_limits(limits: RoadmapLimits) -> RoadmapLimits {
+    RoadmapLimits {
+        tasks: limits.open_tasks,
+        ..limits
+    }
+}
+
+/// Returns the roadmap of `scope` that `read`, read within
+/// [`whole_limits`] of `limits` at `staleness`, holds, folding done work
+/// away.
+fn build_whole_roadmap(
+    read: RoadmapRead,
+    scope: RoadmapScope,
+    limits: RoadmapLimits,
+    staleness: Staleness,
+) -> Roadmap {
+    roadmap::build(
+        read,
+        scope,
+        Some(DoneWork::Fold),
+        whole_limits(limits),
+        domain_roadmap::read_time(staleness),
+    )
 }
 
 /// Returns the graph of the open tasks `open` and what each waits on by

@@ -141,14 +141,14 @@ repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, "Ready to take", blocked tasks, and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, and its latest 20 events.                                                       |
-| `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20 events.                                     |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                       |
-| `list_changes`    | The events after a `seq`, oldest first, 50 by default and at most 200 at a time.                                                                    |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                 |
+| Tool              | Reads                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, "Ready to take", blocked tasks, and the latest event `seq`.                             |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20 events. |
+| `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20 events.                                                                 |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                   |
+| `list_changes`    | The events after a `seq`, oldest first, 50 by default and at most 200 at a time.                                                                                                |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                             |
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:

@@ -25,7 +25,7 @@ use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::{Reason, Related};
+use crate::domain::related::{Pair, Pairs, Reason, Related};
 use crate::domain::task::TaskStatus;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
@@ -832,6 +832,7 @@ fn a_milestone_names_the_longest_chain_left_through_it_when_it_has_one() {
         chain_length,
         chain_passes_checkpoint: passes,
         closed: Vec::new(),
+        conflicts: Pairs::default(),
         detail: MilestoneDetail {
             counts: TaskCounts::default(),
             dependencies: Vec::new(),
@@ -1058,6 +1059,7 @@ fn a_milestone_says_how_much_of_its_work_can_run_at_once() {
         chain,
         chain_passes_checkpoint: false,
         closed: Vec::new(),
+        conflicts: Pairs::default(),
         detail: MilestoneDetail {
             counts: TaskCounts::default(),
             dependencies: if waits {
@@ -1127,6 +1129,80 @@ fn a_milestone_says_how_much_of_its_work_can_run_at_once() {
         blocked.contains("all can run at once, apart from 1 blocked.\nGoal:\n"),
         "{blocked}"
     );
+}
+
+#[test]
+fn a_milestone_lists_the_pairs_of_its_open_tasks_that_may_conflict_and_what_to_do() {
+    // Arrange
+    let pair = |older: u64, newer: u64, reason: Reason| Pair {
+        older,
+        newer,
+        reason,
+    };
+    let read = |pairs: Vec<Pair>, unchecked: usize| MilestoneRead {
+        blocked: 0,
+        chain: Vec::new(),
+        chain_length: 0,
+        chain_passes_checkpoint: false,
+        closed: Vec::new(),
+        conflicts: Pairs { pairs, unchecked },
+        detail: MilestoneDetail {
+            counts: TaskCounts::default(),
+            dependencies: Vec::new(),
+            dependents: Vec::new(),
+            events: Vec::new(),
+            milestone: oven_milestone(),
+            more_tasks: 0,
+            tasks: Vec::new(),
+        },
+        more_closed: 0,
+        more_open: 0,
+        open: Vec::new(),
+        parallel: None,
+        read_at_ms: READ_AT_MS,
+    };
+    let listed = vec![
+        pair(2, 5, Reason::CloseInMeaning),
+        pair(
+            1,
+            3,
+            Reason::SharesWords(vec!["relay".to_owned(), "token".to_owned()]),
+        ),
+    ];
+
+    // Act
+    let checked = milestone(&read(listed.clone(), 0));
+    let by_title = milestone(&read(listed, 1));
+    let none_by_title = milestone(&read(Vec::new(), 3));
+    let none = milestone(&read(Vec::new(), 0));
+
+    // Assert
+    assert!(
+        checked.contains(
+            "\nOpen tasks: none\n\nMay conflict: #2 and #5 (close in meaning) run in parallel; if \
+             their ideas conflict, depend one on the other or reconcile them.\nMay conflict: #1 \
+             and #3 (sharing the title words relay and token) run in parallel; if their ideas \
+             conflict, depend one on the other or reconcile them.\nIf two only touch the same \
+             files, leave both to run in parallel.\n\nClosed tasks: none\n"
+        ),
+        "{checked}"
+    );
+    assert!(
+        by_title.contains(
+            "reconcile them.\nMeaning not checked for 1 pair of open tasks that run in parallel: \
+             only uncommon title words were compared.\nIf two only touch"
+        ),
+        "{by_title}"
+    );
+    assert!(
+        none_by_title.contains(
+            "\nOpen tasks: none\n\nMay conflict: none. Meaning not checked for 3 pairs of open \
+             tasks that run in parallel, and no pair shares 2 uncommon title words.\n\nClosed \
+             tasks: none\n"
+        ),
+        "{none_by_title}"
+    );
+    assert!(!none.contains("May conflict"), "{none}");
 }
 
 #[test]
@@ -2270,6 +2346,7 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
         chain_length: 0,
         chain_passes_checkpoint: false,
         closed: vec![in_milestone(summary(3, TaskState::Done, "Remove the flag"))],
+        conflicts: Pairs::default(),
         detail: MilestoneDetail {
             counts: TaskCounts {
                 closed: 1,
@@ -2304,6 +2381,7 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
         chain_length: 0,
         chain_passes_checkpoint: false,
         closed: Vec::new(),
+        conflicts: Pairs::default(),
         detail: MilestoneDetail {
             counts: TaskCounts::default(),
             dependencies: Vec::new(),
@@ -2972,6 +3050,7 @@ fn a_milestone_lists_its_criteria_after_its_goal_under_what_its_close_confirmed(
         chain_length: 0,
         chain_passes_checkpoint: false,
         closed: Vec::new(),
+        conflicts: Pairs::default(),
         detail: MilestoneDetail {
             counts: TaskCounts::default(),
             dependencies: Vec::new(),

@@ -102,6 +102,23 @@ async fn a_source_without_a_model_is_off_and_stays_off_when_one_arrives_late() {
     assert_eq!(given_up.err(), Some(Unavailable::Off));
 }
 
+#[test]
+fn a_source_names_its_model_once_loaded_without_embedding() {
+    // Arrange
+    let off = Queries::off(LIMIT);
+    let queries = Queries::loading(LIMIT);
+
+    // Act
+    let loading = queries.model();
+    queries.ready(Arc::new(Engine::new(Arc::new(FailingModel))));
+    let loaded = queries.model();
+
+    // Assert
+    assert_eq!(off.model(), Err(Unavailable::Off));
+    assert_eq!(loading, Err(Unavailable::Loading));
+    assert_eq!(loaded.as_deref(), Ok("failing@1"));
+}
+
 #[tokio::test]
 async fn a_model_that_fails_or_is_busy_is_no_reason_to_refuse_a_search() {
     // Arrange

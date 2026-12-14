@@ -4,7 +4,7 @@ description = "How Sync finds tasks by words and by meaning, how its duplicate g
 weight = 5
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs"]
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs", "crates/ag-sync/src/service.rs"]
 +++
 
 <a id="sync-search"></a> Several sessions work on one project, so each one must find out
@@ -102,6 +102,26 @@ refuses a task.
 The answer tells the agent to depend on or reconcile a task whose idea the new one needs
 or conflicts with, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says,
 and to leave one that only touches the same files to run in parallel.
+
+`get_milestone` lists the conflicts already filed the same way: at most 5<!--=PAIRS-->
+pairs of the milestone's open tasks that may conflict, each as `May conflict` with its
+reason. It refuses nothing.
+
+- A pair is two open tasks of the milestone that no task dependency path orders, in
+  either direction, through any open task of the project, and neither of which follows
+  up the other.
+- The two are compared as a new task is compared with an open one: close in meaning by
+  the vectors Sync keeps, or sharing at least 2<!--=SHARED_WORDS--> uncommon title
+  words. The read embeds nothing.
+- Pairs close in meaning come first. Only the open tasks the answer lists, the
+  50<!--=MILESTONE_GROUP_ROWS--> oldest, are paired, and a project with more open tasks
+  than a roadmap reads lists no pair.
+- When meaning cannot be compared, because the embedding model is off or loading, the
+  store does not answer, or a task has no vector yet, the answer says how many pairs
+  were compared by title alone, even when none is listed.
+
+Each pair says to depend one on the other or reconcile the two when their ideas
+conflict; a pair that only touches the same files is left to run in parallel.
 
 ## Embeddings
 

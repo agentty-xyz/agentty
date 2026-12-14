@@ -74,6 +74,21 @@ impl Queries {
         let _ = self.engine.set(None);
     }
 
+    /// Returns the identifier of the model that embeds, which the stored
+    /// vectors it compares with were made by, without embedding anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unavailable::Loading`] while the model loads, and
+    /// [`Unavailable::Off`] when there is none.
+    pub fn model(&self) -> Result<String, Unavailable> {
+        match self.engine.get() {
+            None => Err(Unavailable::Loading),
+            Some(None) => Err(Unavailable::Off),
+            Some(Some(engine)) => Ok(engine.model().to_owned()),
+        }
+    }
+
     /// Returns the vector of `query`, with the model that made it.
     ///
     /// # Errors
