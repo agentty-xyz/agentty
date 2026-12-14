@@ -24,6 +24,7 @@ use sqlx::{Postgres, Transaction};
 
 use crate::domain::account::Account;
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
+use crate::domain::dependency::Cost;
 use crate::domain::event::Subject;
 use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, Milestone, MilestoneText};
@@ -35,7 +36,7 @@ use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus, follo
 use crate::domain::{checkpoint, dependency, guard, repository};
 use crate::store::postgres::invitation;
 use crate::store::postgres::record::{self, bound, column, decision_columns};
-use crate::store::{NewMilestone, NewTask, PlannedTask};
+use crate::store::{Costed, NewMilestone, NewTask, PlannedTask};
 
 /// A project's change in progress. Dropping it without
 /// [`Ledger::commit`] rolls everything back.
@@ -1455,14 +1456,14 @@ impl Ledger {
 
     /// Creates the `tasks` of one call, all or none as the transaction
     /// commits, as [`crate::store::Store::create_tasks`] says, and returns
-    /// them in order.
+    /// them in order with what their dependencies cost.
     pub(crate) async fn insert_planned(
         &mut self,
         tasks: &mut [PlannedTask],
-    ) -> Result<Vec<TaskEntry>, SyncError> {
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError> {
         self.file_repositories(tasks.iter_mut().map(|planned| &mut planned.task), true)
             .await?;
-        let dependencies = self.check_call(tasks).await?;
+        let (dependencies, costs) = self.check_call(tasks).await?;
         let mut entries = Vec::with_capacity(tasks.len());
         for (planned, depends_on) in tasks.iter().zip(dependencies) {
             let number = self.insert_task(&planned.task).await?;
@@ -1473,18 +1474,22 @@ impl Ledger {
             entries.push(self.entry(number).await?);
         }
 
-        Ok(entries)
+        Ok(Costed {
+            costs,
+            value: entries,
+        })
     }
 
     /// Checks every task of one `create_tasks` call as
     /// [`crate::store::Store::create_tasks`] says, before any is created,
-    /// and returns each one's dependencies. The open titles are read once.
+    /// and returns each one's dependencies and what they cost. The open
+    /// titles are read once.
     pub(crate) async fn check_call(
         &mut self,
         tasks: &[PlannedTask],
-    ) -> Result<Vec<Vec<u64>>, SyncError> {
+    ) -> Result<(Vec<Vec<u64>>, Vec<Cost>), SyncError> {
         let Some(staleness) = tasks.first().map(|planned| planned.task.staleness) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
         for (planned, position) in tasks.iter().zip(1..) {
             let task = &planned.task;
@@ -1517,7 +1522,7 @@ impl Ledger {
         let dependencies = dependency::plan_call(self.next_number, &planned, |other| {
             statuses.get(&other).copied()
         })?;
-        self.check_call_horizon(tasks, &dependencies).await?;
+        let costs = self.check_call_horizon(tasks, &dependencies).await?;
         let open: Vec<(i64, String)> = sqlx::query_as(
             "SELECT number, title FROM tasks WHERE project_id = $1 AND status = 'open'",
         )
@@ -1539,7 +1544,7 @@ impl Ledger {
             })
             .collect();
         let Err(blocked) = guard::bulk(&new, &open) else {
-            return Ok(dependencies);
+            return Ok((dependencies, costs));
         };
         let numbers: Vec<u64> = blocked
             .iter()
@@ -1566,14 +1571,15 @@ impl Ledger {
     }
 
     /// Refuses a `create_tasks` call whose `tasks`, with `dependencies`,
-    /// would take one that is no checkpoint past the planning horizon.
+    /// would take one that is no checkpoint past the planning horizon, and
+    /// returns what the dependencies cost.
     async fn check_call_horizon(
         &mut self,
         tasks: &[PlannedTask],
         dependencies: &[Vec<u64>],
-    ) -> Result<(), SyncError> {
+    ) -> Result<Vec<Cost>, SyncError> {
         if dependencies.iter().all(Vec::is_empty) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let (before, _) = self.open_graph().await?;
         let first = self.next_number;
@@ -1592,7 +1598,7 @@ impl Ledger {
         };
 
         // A call deepens none of the tasks it does not create.
-        Ok(checkpoint::check_horizon(
+        checkpoint::check_horizon(
             &before,
             &after,
             |number| {
@@ -1601,7 +1607,9 @@ impl Ledger {
             },
             "depends_on",
             |number| position(number).map(|offset| offset + 1),
-        )?)
+        )?;
+
+        Ok(dependency::costs(&before, &after))
     }
 
     /// Stores `task` as the project's next task, appending `task_created`,

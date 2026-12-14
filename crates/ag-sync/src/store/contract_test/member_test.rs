@@ -270,7 +270,10 @@ pub(crate) async fn a_member_finds_a_joined_project_by_its_key_and_no_other(
     let not_theirs = store
         .find_project(OWNER, &ProjectKey::parse("gamma")?)
         .await?;
-    let created = store.create_task(&shared, new_task("Shared work")?).await?;
+    let created = store
+        .create_task(&shared, new_task("Shared work")?)
+        .await?
+        .value;
     let listed = store.list_projects(STRANGER, at(0)).await?;
     let as_owner = store.task(&key()?, created.task.number, None).await?;
 

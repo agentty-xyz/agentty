@@ -117,7 +117,8 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
     }
     let created = store
         .create_task(&key()?, task_with("Ordered", &order)?)
-        .await?;
+        .await?
+        .value;
     store.create_task(&key()?, task_with("Full", &ten)?).await?;
     store.create_task(&key()?, new_task("Plain")?).await?;
     let planned = store
@@ -134,7 +135,8 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
                 },
             ],
         )
-        .await?;
+        .await?
+        .value;
     let read = |number| async move { store.task(&key()?, number, None).await };
     let tasks = [
         read(1).await?,

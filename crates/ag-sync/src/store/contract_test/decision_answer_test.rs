@@ -130,7 +130,8 @@ pub(crate) async fn a_decision_answers_a_matching_task_at_filing_and_at_a_foreca
             &key()?,
             task_with("Gated", &merge(Level::Required, When::BeforeStart))?,
         )
-        .await?;
+        .await?
+        .value;
     let call = store
         .create_tasks(
             &key()?,
@@ -148,7 +149,8 @@ pub(crate) async fn a_decision_answers_a_matching_task_at_filing_and_at_a_foreca
                 planned(new_task("Unset")?)?,
             ],
         )
-        .await?;
+        .await?
+        .value;
     store
         .create_task(&key()?, new_task("Changed later")?)
         .await?;

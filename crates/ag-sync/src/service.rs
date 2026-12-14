@@ -44,7 +44,7 @@ use crate::body::{
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::claim::{self, ClaimRequest};
-use crate::domain::dependency::DependencyChange;
+use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::{self, LinkChange};
@@ -66,8 +66,8 @@ use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailab
 use crate::entropy::Entropy;
 use crate::planner::{EveryProject, PlanningScope};
 use crate::store::{
-    Acceptance, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask, Overview,
-    PlannedTask, Releaser, StatusLimits, Store, TaskView,
+    Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
+    Overview, PlannedTask, Releaser, StatusLimits, Store, TaskView,
 };
 
 /// What idea answers call the model ideas go to, until a host names it.
@@ -393,6 +393,9 @@ pub struct PlannedRequest {
 pub struct CreatedTask {
     /// The new claim's secret, when the agent claimed the task.
     pub claim_id: Option<String>,
+    /// What its dependencies cost, by
+    /// [`crate::domain::dependency::costs`].
+    pub costs: Vec<Cost>,
     /// The tasks it depends on, by number, as they were when it was
     /// created.
     pub dependencies: Vec<TaskSummary>,
@@ -406,6 +409,16 @@ pub struct CreatedTask {
     /// compared: no model embedded it in time, the store did not answer, or
     /// the open task has no vector yet.
     pub unchecked: usize,
+}
+
+/// A task whose dependencies an agent changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EditedDependencies {
+    /// What the added dependencies cost, by
+    /// [`crate::domain::dependency::costs`].
+    pub costs: Vec<Cost>,
+    /// The task with what it now depends on.
+    pub detail: TaskDetail,
 }
 
 /// Returns the request `create_tasks` would take for the task `task` of a
@@ -1808,7 +1821,7 @@ impl SyncService {
             session: claim::session_label(request.session.as_deref())?,
             staleness: self.staleness(),
         };
-        let entry = self.store.create_task(project, task).await?;
+        let entry = self.store.create_task(project, task).await?.value;
         self.embedding_wake.notify_one();
 
         self.detail(project, entry.task.number, None).await
@@ -3231,7 +3244,10 @@ impl SyncService {
             session: claim::session_label(request.session.as_deref())?,
             staleness,
         };
-        let entry = self.store.create_task(project, task).await?;
+        let Costed {
+            costs,
+            value: entry,
+        } = self.store.create_task(project, task).await?;
         self.embedding_wake.notify_one();
         let mut settled = BTreeSet::from_iter(request.not_duplicates.iter().copied());
         settled.extend(&request.depends_on);
@@ -3257,6 +3273,7 @@ impl SyncService {
 
         Ok(CreatedTask {
             claim_id,
+            costs,
             dependencies,
             related: listing.related,
             task: entry.to_summary(staleness),
@@ -3282,7 +3299,10 @@ impl SyncService {
     ) -> Result<Vec<CreatedTask>, SyncError> {
         let staleness = self.staleness();
         let tasks = Self::plan_tasks(caller, planned, staleness)?;
-        let entries = self.store.create_tasks(project, tasks).await?;
+        let Costed {
+            costs,
+            value: entries,
+        } = self.store.create_tasks(project, tasks).await?;
         self.embedding_wake.notify_one();
         let mut related = self
             .related(project, settled_call(&entries, planned))
@@ -3301,6 +3321,11 @@ impl SyncService {
             let listing = related.next().unwrap_or_default();
             created.push(CreatedTask {
                 claim_id: None,
+                costs: costs
+                    .iter()
+                    .filter(|cost| cost.edge().task == entry.task.number)
+                    .copied()
+                    .collect(),
                 dependencies,
                 related: listing.related,
                 task: entry.to_summary(staleness),
@@ -3458,7 +3483,8 @@ impl SyncService {
     }
 
     /// Changes what task `number` depends on by `change` as `caller`,
-    /// labeled `session`, and returns the task with what it now depends on.
+    /// labeled `session`, and returns the task with what it now depends on
+    /// and what the added dependencies cost.
     ///
     /// # Errors
     ///
@@ -3470,12 +3496,13 @@ impl SyncService {
         caller: &Account,
         number: u64,
         (change, session): (DependencyChange, Option<&str>),
-    ) -> Result<TaskDetail, SyncError> {
+    ) -> Result<EditedDependencies, SyncError> {
         if change.add.is_empty() && change.remove.is_empty() {
             return Err(Refusal::invalid("add or remove must name at least one task").into());
         }
         let session = claim::session_label(session)?;
-        self.store
+        let changed = self
+            .store
             .change_task_dependencies(
                 project,
                 number,
@@ -3486,7 +3513,10 @@ impl SyncService {
             )
             .await?;
 
-        self.detail(project, number, Some(0)).await
+        Ok(EditedDependencies {
+            costs: changed.costs,
+            detail: self.detail(project, number, Some(0)).await?,
+        })
     }
 
     /// Claims task `number` for `caller`'s session labeled `session`, for

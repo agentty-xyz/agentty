@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use ag_sync_types::dependency::Edge;
 use ag_sync_types::model::EventKind;
 use ag_sync_types::roadmap::Unmet;
 use futures_util::future::join;
@@ -11,13 +12,13 @@ use super::support_test::{
     STRANGER, TestResult, admin, at, cancellation, claim, create_tasks, key, new_task, owned, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
-use crate::domain::dependency::DependencyChange;
+use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskEntry, TaskStatus};
 use crate::service::test_support::{PROJECT_KEY, octocat};
-use crate::store::{MilestoneLimits, NewTask, Store};
+use crate::store::{MilestoneLimits, NewTask, PlannedTask, Store};
 
 /// Changes what task `number` depends on as `admin` with the label
 /// `planner`, `offset_ms` after [`TEST_NOW_MS`].
@@ -227,7 +228,7 @@ pub(crate) async fn a_task_is_created_with_its_dependencies_in_one_step(
     };
 
     // Act
-    let created = store.create_task(&key()?, planned).await?;
+    let created = store.create_task(&key()?, planned).await?.value;
     let view = store.task(&key()?, 4, None).await?;
     let target = store.task(&key()?, 1, None).await?;
     change(store, 2, &[1], &[], 5).await?;
@@ -495,6 +496,132 @@ pub(crate) async fn every_read_says_what_a_task_waits_on_as_its_dependencies_clo
         "a done dependency is met, a canceled one broken"
     );
     assert_eq!(milestone, expected);
+
+    Ok(())
+}
+
+/// Makes task `number` also depend on `add` as `admin`, and answers what
+/// the change's new dependencies cost.
+async fn costs_of_change(
+    store: &dyn Store,
+    number: u64,
+    add: &[u64],
+    remove: &[u64],
+) -> TestResult<Vec<Cost>> {
+    let change = DependencyChange {
+        add: add.to_vec(),
+        remove: remove.to_vec(),
+    };
+
+    Ok(store
+        .change_task_dependencies(&key()?, number, change, &admin(), None, TEST_NOW_MS)
+        .await?
+        .costs)
+}
+
+pub(crate) async fn each_new_dependency_answers_what_it_costs(store: &dyn Store) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["One", "Two", "Three", "Four"]).await?;
+    let edge = |task, depends_on| Edge { depends_on, task };
+
+    // Act: #2 waits on #1, then #5 on both, then #7 on #5 and on #6, which
+    // the same call files, then #4 on #3, #7 on #1, and #6 on #4; last #4
+    // moves from #3 to #5.
+    let changed = costs_of_change(store, 2, &[1], &[]).await?;
+    let created = store
+        .create_task(
+            &key()?,
+            NewTask {
+                depends_on: vec![2, 1],
+                ..new_task("Five")?
+            },
+        )
+        .await?
+        .costs;
+    let call = store
+        .create_tasks(
+            &key()?,
+            vec![
+                PlannedTask {
+                    depends_on_new: Vec::new(),
+                    task: NewTask {
+                        depends_on: vec![3],
+                        ..new_task("Six")?
+                    },
+                },
+                PlannedTask {
+                    depends_on_new: vec![1],
+                    task: NewTask {
+                        depends_on: vec![5],
+                        ..new_task("Seven")?
+                    },
+                },
+            ],
+        )
+        .await?
+        .costs;
+    let parallel = costs_of_change(store, 4, &[3], &[]).await?;
+    let implied = costs_of_change(store, 7, &[1], &[]).await?;
+    let level = costs_of_change(store, 6, &[4], &[]).await?;
+    let moved = costs_of_change(store, 4, &[5], &[3]).await?;
+
+    // Assert
+    assert_eq!(
+        changed,
+        [Cost::Lengthens {
+            edge: edge(2, 1),
+            now: 2,
+            was: 1,
+        }]
+    );
+    assert_eq!(
+        created,
+        [
+            Cost::Implied {
+                by: 2,
+                edge: edge(5, 1),
+            },
+            Cost::Lengthens {
+                edge: edge(5, 2),
+                now: 3,
+                was: 2,
+            },
+        ]
+    );
+    assert_eq!(
+        call,
+        [Cost::Lengthens {
+            edge: edge(7, 5),
+            now: 4,
+            was: 3,
+        }]
+    );
+    assert_eq!(
+        parallel,
+        [],
+        "a dependency beside the longest chain costs nothing"
+    );
+    assert_eq!(
+        implied,
+        [Cost::Implied {
+            by: 5,
+            edge: edge(7, 1),
+        }]
+    );
+    assert_eq!(
+        level,
+        [],
+        "a dependency that makes a chain as long as the longest costs nothing"
+    );
+    assert_eq!(
+        moved,
+        [Cost::Lengthens {
+            edge: edge(4, 5),
+            now: 6,
+            was: 4,
+        }]
+    );
 
     Ok(())
 }

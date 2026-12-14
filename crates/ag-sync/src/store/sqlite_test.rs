@@ -300,7 +300,7 @@ async fn simultaneous_writes_of_stores_over_one_file_take_turns() -> TestResult 
     // Assert
     let mut numbers = Vec::new();
     for entry in created {
-        numbers.push(entry?.task.number);
+        numbers.push(entry?.value.task.number);
     }
     numbers.sort_unstable();
     assert_eq!(numbers, (1..=16).collect::<Vec<u64>>());

@@ -45,9 +45,9 @@ use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Listed, MilestoneLimits, MilestoneView,
-    NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started,
-    Status, StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Listed, MilestoneLimits,
+    MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched,
+    Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -304,7 +304,7 @@ impl Store for SqliteStore {
         &self,
         project: &ProjectAccess,
         task: NewTask,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         delegate!(
             self,
             Scope::project(project).with_workers(task.creator.github_id),
@@ -317,7 +317,7 @@ impl Store for SqliteStore {
         &self,
         project: &ProjectAccess,
         tasks: Vec<PlannedTask>,
-    ) -> Result<Vec<TaskEntry>, SyncError> {
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError> {
         delegate!(
             self,
             Scope::project(project),
@@ -350,7 +350,7 @@ impl Store for SqliteStore {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         delegate!(
             self,
             Scope::project(project),

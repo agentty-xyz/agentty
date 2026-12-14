@@ -60,19 +60,23 @@ pub(crate) async fn a_follow_up_names_a_done_or_canceled_task_and_may_be_followe
     let unknown = invalid(store.create_task(&key()?, follow_up("Again", 99)?).await);
     let of_done = store
         .create_task(&key()?, follow_up("Draw the board", 1)?)
-        .await?;
+        .await?
+        .value;
     let of_canceled = store
         .create_task(&key()?, follow_up("Rank it again", 2)?)
-        .await?;
+        .await?
+        .value;
     store
         .cancel_task(&key()?, 4, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
     let chained = store
         .create_task(&key()?, follow_up("Draw it once more", 4)?)
-        .await?;
+        .await?
+        .value;
     let second = store
         .create_task(&key()?, follow_up("Board columns", 1)?)
-        .await?;
+        .await?
+        .value;
     let followed = store.task(&key()?, 1, None).await?;
     let first = store.task(&key()?, 4, None).await?;
     let plain = store.task(&key()?, 3, None).await?;

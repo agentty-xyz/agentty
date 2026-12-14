@@ -17,8 +17,8 @@ pub(crate) async fn tasks_are_numbered_from_one_and_logged(store: &dyn Store) ->
     seed(store).await?;
 
     // Act
-    let first = store.create_task(&key()?, new_task("First")?).await?;
-    let second = store.create_task(&key()?, new_task("Second")?).await?;
+    let first = store.create_task(&key()?, new_task("First")?).await?.value;
+    let second = store.create_task(&key()?, new_task("Second")?).await?.value;
     let changes = store.changes(&key()?, 0, 10).await?;
 
     // Assert
@@ -54,7 +54,7 @@ pub(crate) async fn a_task_created_with_a_claim_is_held_at_once(store: &dyn Stor
     };
 
     // Act
-    let created = store.create_task(&key()?, task).await?;
+    let created = store.create_task(&key()?, task).await?.value;
     let changes = store.changes(&key()?, 1, 10).await?;
 
     // Assert
@@ -90,8 +90,11 @@ pub(crate) async fn a_task_stores_the_account_identifier_of_its_creator(
     };
 
     // Act
-    let by_octocat = store.create_task(&key()?, new_task("By octocat")?).await?;
-    let by_hubot = store.create_task(&key()?, by_hubot).await?;
+    let by_octocat = store
+        .create_task(&key()?, new_task("By octocat")?)
+        .await?
+        .value;
+    let by_hubot = store.create_task(&key()?, by_hubot).await?.value;
     let read = store.task(&key()?, by_hubot.task.number, None).await?;
 
     // Assert
@@ -174,10 +177,14 @@ pub(crate) async fn the_guard_refuses_similar_open_tasks_until_each_is_named(
 
     // Act
     let refused = store.create_task(&key()?, guarded(vec![4])?).await;
-    let created = store.create_task(&key()?, guarded(vec![2, 4])?).await?;
+    let created = store
+        .create_task(&key()?, guarded(vec![2, 4])?)
+        .await?
+        .value;
     let unguarded = store
         .create_task(&key()?, new_task("Rate limits for login")?)
-        .await?;
+        .await?
+        .value;
 
     // Assert
     let Err(SyncError::Refused(Refusal::PossibleDuplicates { blocking, named })) = refused else {
@@ -235,7 +242,10 @@ pub(crate) async fn a_retry_with_the_printed_list_passes_unless_new_work_appeare
     store
         .cancel_task(&key()?, 3, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
-    let created = store.create_task(&key()?, guarded(vec![2, 1, 3])?).await?;
+    let created = store
+        .create_task(&key()?, guarded(vec![2, 1, 3])?)
+        .await?
+        .value;
 
     // Assert
     assert!(
@@ -284,7 +294,8 @@ pub(crate) async fn the_guard_ignores_the_words_a_projects_open_titles_share(
     // Act
     let distinct = store
         .create_task(&key()?, guarded("Plan PR 11: order node reviews")?)
-        .await?;
+        .await?
+        .value;
     let same_work = store
         .create_task(&key()?, guarded("Plan PR 12: restack the node branch")?)
         .await;

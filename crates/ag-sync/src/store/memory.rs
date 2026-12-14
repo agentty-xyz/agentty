@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
-use crate::domain::dependency::{self, DependencyChange};
+use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
 use crate::domain::idea::{IdeaId, Recovery};
@@ -56,7 +56,7 @@ use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, DoneLife, Filing, Listed,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Filing, Listed,
     MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
     Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
     TIMING_EVENT_KINDS, TakenIdea, TaskView,
@@ -505,7 +505,7 @@ impl Store for MemoryStore {
         &self,
         project: &ProjectAccess,
         mut task: NewTask,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         let mut state = self.state();
         let workers = state.worker_names(task.creator.github_id);
         let ledger = state.ledger_mut(project)?;
@@ -525,6 +525,7 @@ impl Store for MemoryStore {
         let depends_on = dependency::plan_new(next_number, &task.depends_on, |other| {
             ledger.status_of(other)
         })?;
+        let mut costs = Vec::new();
         if !depends_on.is_empty() {
             let before = ledger.open_graph();
             let after = checkpoint::with_created(&before, [(next_number, depends_on.as_slice())]);
@@ -538,6 +539,7 @@ impl Store for MemoryStore {
                 "depends_on",
                 |_| None,
             )?;
+            costs = dependency::costs(&before, &after);
         }
         if let Some(not_duplicates) = &task.guard {
             ledger.guard(&task, not_duplicates)?;
@@ -550,14 +552,17 @@ impl Store for MemoryStore {
             });
         }
 
-        Ok(ledger.entry(number)?)
+        Ok(Costed {
+            costs,
+            value: ledger.entry(number)?,
+        })
     }
 
     async fn create_tasks(
         &self,
         project: &ProjectAccess,
         mut tasks: Vec<PlannedTask>,
-    ) -> Result<Vec<TaskEntry>, SyncError> {
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
 
@@ -600,7 +605,7 @@ impl Store for MemoryStore {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let task = ledger.entry(number)?.task;
@@ -610,9 +615,11 @@ impl Store for MemoryStore {
         dependency::check_cycle(number, &planned, &edges, |other| {
             ledger.status_of(other) == Some(TaskStatus::Open)
         })?;
-        checkpoint::check_change(&ledger.open_graph(), number, &planned, |other| {
+        let before = ledger.open_graph();
+        checkpoint::check_change(&before, number, &planned, |other| {
             ledger.is_checkpoint(other)
         })?;
+        let costs = dependency::costs(&before, &before.with_change(number, &planned));
         for removed in planned.removed {
             ledger.dependencies.remove(&Edge {
                 depends_on: removed,
@@ -642,7 +649,10 @@ impl Store for MemoryStore {
             );
         }
 
-        Ok(ledger.entry(number)?)
+        Ok(Costed {
+            costs,
+            value: ledger.entry(number)?,
+        })
     }
 
     async fn change_task_links(
@@ -2654,14 +2664,18 @@ impl Ledger {
     }
 
     /// Creates the `tasks` of one call, all or none, as
-    /// [`Store::create_tasks`] says, and returns them in order.
-    fn insert_planned(&mut self, tasks: &mut [PlannedTask]) -> Result<Vec<TaskEntry>, Refusal> {
+    /// [`Store::create_tasks`] says, and returns them in order with what
+    /// their dependencies cost.
+    fn insert_planned(
+        &mut self,
+        tasks: &mut [PlannedTask],
+    ) -> Result<Costed<Vec<TaskEntry>>, Refusal> {
         for (planned, position) in tasks.iter_mut().zip(1..) {
             let requested = planned.task.repository.as_deref();
             planned.task.repository = repository::file(&self.project.repositories, requested)
                 .map_err(|refusal| refusal.at(position))?;
         }
-        let dependencies = self.check_call(tasks)?;
+        let (dependencies, costs) = self.check_call(tasks)?;
         let mut entries = Vec::with_capacity(tasks.len());
         for (planned, depends_on) in tasks.iter().zip(dependencies) {
             let number = self.insert(planned.task.clone());
@@ -2674,7 +2688,10 @@ impl Ledger {
             entries.push(self.entry(number)?);
         }
 
-        Ok(entries)
+        Ok(Costed {
+            costs,
+            value: entries,
+        })
     }
 
     /// Applies `acceptance` to the idea `id` as [`Store::accept_idea`] says,
@@ -2696,7 +2713,7 @@ impl Ledger {
         for planned in &mut tasks {
             planned.task.draft.milestone = number;
         }
-        let entries = self.insert_planned(&mut tasks)?;
+        let entries = self.insert_planned(&mut tasks)?.value;
         let created: Vec<u64> = entries.iter().map(|entry| entry.task.number).collect();
         self.append(
             Subject::project(),
@@ -3001,15 +3018,16 @@ impl Ledger {
 
     /// Refuses a `create_tasks` call whose tasks, the first numbered
     /// `next_number`, with `dependencies`, would take one that is no
-    /// checkpoint past the planning horizon.
+    /// checkpoint past the planning horizon, and returns what the
+    /// dependencies cost.
     fn check_call_horizon(
         &self,
         tasks: &[PlannedTask],
         next_number: u64,
         dependencies: &[Vec<u64>],
-    ) -> Result<(), Refusal> {
+    ) -> Result<Vec<Cost>, Refusal> {
         if dependencies.iter().all(Vec::is_empty) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let before = self.open_graph();
         let after = checkpoint::with_created(
@@ -3036,14 +3054,17 @@ impl Ledger {
             },
             "depends_on",
             |number| position(number).map(|offset| offset + 1),
-        )
+        )?;
+
+        Ok(dependency::costs(&before, &after))
     }
 
     /// Checks every task of one `create_tasks` call as [`Store::create_tasks`]
-    /// says, before any is created, and returns each one's dependencies.
-    fn check_call(&self, tasks: &[PlannedTask]) -> Result<Vec<Vec<u64>>, Refusal> {
+    /// says, before any is created, and returns each one's dependencies and
+    /// what they cost.
+    fn check_call(&self, tasks: &[PlannedTask]) -> Result<(Vec<Vec<u64>>, Vec<Cost>), Refusal> {
         let Some(staleness) = tasks.first().map(|planned| planned.task.staleness) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         };
         let next_number = self.next_number();
         for (planned, position) in tasks.iter().zip(1..) {
@@ -3070,7 +3091,7 @@ impl Ledger {
             .collect();
         let dependencies =
             dependency::plan_call(next_number, &planned, |other| self.status_of(other))?;
-        self.check_call_horizon(tasks, next_number, &dependencies)?;
+        let costs = self.check_call_horizon(tasks, next_number, &dependencies)?;
         let open: Vec<(u64, &str)> = self
             .tasks
             .iter()
@@ -3099,7 +3120,7 @@ impl Ledger {
             }));
         }
 
-        Ok(dependencies)
+        Ok((dependencies, costs))
     }
 
     /// Stores `milestone` as the project's next milestone, open, with the

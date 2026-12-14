@@ -13,7 +13,7 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange, TaskEntry};
 use crate::service::test_support::{hubot, octocat};
-use crate::store::{NewTask, PlannedTask, Store};
+use crate::store::{Costed, NewTask, PlannedTask, Store};
 
 /// Returns a new task titled `title` of `kind` that depends on
 /// `depends_on` and follows up `follows_up`.
@@ -120,7 +120,10 @@ async fn chain(store: &dyn Store, last: u64) -> TestResult {
 /// it with `clm_1`, the second as hubot.
 async fn seed_checkpoint(
     store: &dyn Store,
-) -> TestResult<(Result<TaskEntry, SyncError>, Result<TaskEntry, SyncError>)> {
+) -> TestResult<(
+    Result<Costed<TaskEntry>, SyncError>,
+    Result<Costed<TaskEntry>, SyncError>,
+)> {
     seed(store).await?;
     store
         .create_task(
@@ -217,7 +220,7 @@ pub(crate) async fn a_held_checkpoint_produces_tasks_and_its_finish_rewires_its_
         "follows_up names #1, a checkpoint you do not hold: claim it, then file the tasks it \
          produces while you hold it"
     );
-    assert_eq!(produced.len(), 2);
+    assert_eq!(produced.value.len(), 2);
     assert_eq!(
         message(pull_request),
         "result_url names a pull request, and checkpoint #1 leads to none: give the plan or no \
@@ -442,7 +445,8 @@ pub(crate) async fn a_task_past_the_planning_horizon_must_be_a_checkpoint(
             &key()?,
             task_of("Plan the rest", TaskKind::Checkpoint, &[11], None)?,
         )
-        .await?;
+        .await?
+        .value;
     let past = store
         .create_task(&key()?, task_of("Past it", TaskKind::Task, &[13], None)?)
         .await;
@@ -463,7 +467,8 @@ pub(crate) async fn a_task_past_the_planning_horizon_must_be_a_checkpoint(
             &key()?,
             task_of("After alone", TaskKind::Task, &[12], None)?,
         )
-        .await?;
+        .await?
+        .value;
     let lengthened = depend(store, 12, 10).await?;
     let shallow = depend(store, 12, 9).await?;
     let call = message(

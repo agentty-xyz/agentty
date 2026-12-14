@@ -528,15 +528,20 @@ async fn a_plan_is_filed_in_order_then_changed_and_another_account_cannot_reach_
         "{first:?} {second:?} {third:?}"
     );
     assert!(
-        second
-            .1
-            .ends_with("#2 can land only after #1 [unclaimed]; it waits on #1."),
+        second.1.ends_with(
+            "#2 can land only after #1 [unclaimed]; it waits on #1.\n#2 waiting on #1 makes the \
+             longest chain 2 tasks (was 1). Keep it only if #2's idea needs or conflicts with \
+             #1's; shared files are never a reason."
+        ),
         "{}",
         second.1
     );
     assert!(
         third.1.ends_with(
-            "#3 can land only after #1 [unclaimed] and #2 [unclaimed]; it waits on #1 and #2."
+            "#3 can land only after #1 [unclaimed] and #2 [unclaimed]; it waits on #1 and #2.\n#3 \
+             waiting on #1 is implied by #3 waiting on #2: it adds no order.\n#3 waiting on #2 \
+             makes the longest chain 3 tasks (was 2). Keep it only if #3's idea needs or \
+             conflicts with #2's; shared files are never a reason."
         ),
         "{}",
         third.1

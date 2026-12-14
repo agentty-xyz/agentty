@@ -43,6 +43,22 @@ impl OpenGraph {
         after
     }
 
+    /// Returns the graph after `change` of task `number`'s dependencies:
+    /// without the ones it removes and with the ones it adds.
+    #[must_use]
+    pub fn with_change(&self, number: u64, change: &Change) -> Self {
+        let mut after = self.clone();
+        after
+            .edges
+            .retain(|edge| edge.task != number || !change.removed.contains(&edge.depends_on));
+        after.edges.extend(change.added.iter().map(|added| Edge {
+            depends_on: *added,
+            task: number,
+        }));
+
+        after
+    }
+
     /// Returns the depth of every open task: the longest chain of open tasks
     /// it waits on, which is its wave.
     pub fn depths(&self) -> BTreeMap<u64, u64> {
@@ -168,16 +184,7 @@ pub fn check_change(
     if change.added_open.is_empty() {
         return Ok(());
     }
-    let mut after = before.clone();
-    after
-        .edges
-        .retain(|edge| edge.task != number || !change.removed.contains(&edge.depends_on));
-    after.edges.extend(change.added.iter().map(|added| Edge {
-        depends_on: *added,
-        task: number,
-    }));
-
-    check_horizon(before, &after, is_checkpoint)
+    check_horizon(before, &before.with_change(number, change), is_checkpoint)
 }
 
 /// Returns task `task` of `graph` when it is deeper than

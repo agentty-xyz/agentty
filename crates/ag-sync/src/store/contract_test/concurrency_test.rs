@@ -166,7 +166,7 @@ pub(crate) async fn simultaneous_creates_number_tasks_and_events_without_gaps(
     // Assert
     let mut numbers = Vec::new();
     for outcome in outcomes {
-        numbers.push(outcome?.task.number);
+        numbers.push(outcome?.value.task.number);
     }
     numbers.sort_unstable();
     let expected: Vec<u64> = (1..=8).collect();
