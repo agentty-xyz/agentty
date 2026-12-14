@@ -50,11 +50,14 @@ Describe a feature in its doc comments and in the pages under
   once it is on `main`: a database that applied it refuses to start against a changed
   file. Add a new file, and for Postgres its line in the pins of
   `src/store/postgres_test/applied_test.rs`.
+- Something new the in-memory store keeps needs its column or table and a new migration
+  in `migrations/sqlite/`: the SQLite store drops a row its tables lack when it writes
+  back.
 - Both database stores check their queries at run time, never with `query!`, so a build
   needs no database.
 - A change to a store, the `Store` port, a scenario, or a migration runs the Postgres
-  store tests against the throwaway server that the `test-db-start` hook starts. They
-  fail without it and never skip.
+  store tests against the throwaway server that the manual-stage `test-db-start` hook
+  starts (`CONTRIBUTING.md` has the command). They fail without it and never skip.
 - Keep fixtures synthetic: invented projects, people, and repositories.
 
 ## Integration
