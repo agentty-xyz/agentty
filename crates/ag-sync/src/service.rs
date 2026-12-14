@@ -53,7 +53,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
-use crate::domain::search::{self, Scope, SearchQuery};
+use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
 use crate::domain::task::{
     self, Cancellation, Draft, Finish, Hold, Staleness, TaskEntry, clean_link,
@@ -358,12 +358,16 @@ pub struct CreatedTask {
     /// The tasks it depends on, by number, as they were when it was
     /// created.
     pub dependencies: Vec<TaskSummary>,
-    /// The open tasks whose meaning is close to its text, as
-    /// [`related::closest`] picks them; none when no model embedded it in
-    /// time.
+    /// The open tasks that no task dependency orders with it and whose idea may
+    /// conflict with its, as [`related::possibly_related`] picks them.
     pub related: Vec<Related>,
     /// The created task.
     pub task: TaskSummary,
+    /// How many open tasks that can run beside it were compared with it by
+    /// title alone, because the meaning of one of the two could not be
+    /// compared: no model embedded it in time, the store did not answer, or
+    /// the open task has no vector yet.
+    pub unchecked: usize,
 }
 
 /// Returns the request `create_tasks` would take for the task `task` of a
@@ -394,8 +398,99 @@ fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
 /// A created task and the tasks the duplicate guard and the request already
 /// settled, which its related list leaves out.
 struct Settled<'entry> {
+    /// The other tasks of its call, which its list leaves out only when the
+    /// dependencies of the open tasks cannot be read.
+    call: BTreeSet<u64>,
     entry: &'entry TaskEntry,
     excluded: BTreeSet<u64>,
+}
+
+/// The open tasks a created task is listed against, read once for a
+/// creation.
+struct Neighbors {
+    /// The words too common to the project to tell titles apart.
+    common: BTreeSet<String>,
+    /// The dependencies between the open tasks, or `None` when they could
+    /// not be read.
+    graph: Option<OpenGraph>,
+    /// The open tasks, with the vector each has of the model, if any.
+    open: Vec<related::Open>,
+    /// Whether the open tasks' vectors were read, so meaning compares.
+    vectors_read: bool,
+}
+
+impl Neighbors {
+    /// Returns the neighbors of a creation from `overview`, the open tasks
+    /// and their dependencies, and `embedded`, the open tasks' vectors,
+    /// each `None` when the store did not answer, with `call`, the vectors
+    /// the call's own tasks were embedded as. Without the overview, the open
+    /// tasks are the embedded ones and the graph is unknown.
+    fn new(
+        overview: Option<Overview>,
+        embedded: Option<Vec<related::Embedded>>,
+        call: BTreeMap<u64, Vec<f32>>,
+    ) -> Self {
+        let vectors_read = embedded.is_some();
+        let embedded = embedded.unwrap_or_default();
+        let (titles, graph): (Vec<(u64, String)>, _) = match overview {
+            Some(overview) => (
+                overview
+                    .open
+                    .iter()
+                    .map(|entry| (entry.task.number, entry.task.title.clone()))
+                    .collect(),
+                Some(open_graph(&overview.open, &overview.unmet)),
+            ),
+            None => (
+                embedded
+                    .iter()
+                    .map(|task| (task.number, task.title.clone()))
+                    .collect(),
+                None,
+            ),
+        };
+        let mut vectors_of: BTreeMap<u64, Vec<f32>> = embedded
+            .into_iter()
+            .map(|task| (task.number, task.vector))
+            .collect();
+        vectors_of.extend(call);
+
+        Self {
+            common: guard::common_words(titles.iter().map(|(_, title)| title.as_str())),
+            graph,
+            open: titles
+                .into_iter()
+                .map(|(number, title)| related::Open {
+                    vector: vectors_of.remove(&number),
+                    number,
+                    title,
+                })
+                .collect(),
+            vectors_read,
+        }
+    }
+
+    /// Returns the open tasks listed for `settled`, a created task embedded
+    /// as `vector`, and how many candidates were compared by title alone:
+    /// all of them when it has no vector or the open tasks' vectors were not
+    /// read. The list leaves out the task itself, what the request settled,
+    /// and the open tasks ordered with it, or, when the dependencies could
+    /// not be read, the rest of its call.
+    fn list(&self, settled: Settled<'_>, vector: Option<&[f32]>) -> related::Listing {
+        let number = settled.entry.task.number;
+        let mut excluded = settled.excluded;
+        excluded.insert(number);
+        match &self.graph {
+            Some(graph) => excluded.extend(related::ordered_with(graph, number)),
+            None => excluded.extend(settled.call),
+        }
+        let subject = related::Subject {
+            title: &settled.entry.task.title,
+            vector: vector.filter(|_| self.vectors_read),
+        };
+
+        related::possibly_related(subject, &self.open, &excluded, &self.common)
+    }
 }
 
 /// The use cases of Sync over a store, a clock, and a random source.
@@ -2954,6 +3049,7 @@ impl SyncService {
             .related(
                 project,
                 vec![Settled {
+                    call: BTreeSet::new(),
                     entry: &entry,
                     excluded: settled,
                 }],
@@ -2966,12 +3062,14 @@ impl SyncService {
 
             summaries(&view.dependencies, staleness)
         };
+        let listing = related.pop().unwrap_or_default();
 
         Ok(CreatedTask {
             claim_id,
             dependencies,
-            related: related.pop().unwrap_or_default(),
+            related: listing.related,
             task: entry.to_summary(staleness),
+            unchecked: listing.unchecked,
         })
     }
 
@@ -3001,12 +3099,15 @@ impl SyncService {
             .zip(planned)
             .map(|(entry, item)| {
                 let request = &item.request;
-                let mut excluded = call.clone();
-                excluded.extend(&request.not_duplicates);
+                let mut excluded = BTreeSet::from_iter(request.not_duplicates.iter().copied());
                 excluded.extend(&request.depends_on);
                 excluded.extend(request.follows_up);
 
-                Settled { entry, excluded }
+                Settled {
+                    call: call.clone(),
+                    entry,
+                    excluded,
+                }
             })
             .collect();
         let mut related = self.related(project, settled).await.into_iter();
@@ -3020,11 +3121,13 @@ impl SyncService {
 
                     summaries(&view.dependencies, staleness)
                 };
+            let listing = related.next().unwrap_or_default();
             created.push(CreatedTask {
                 claim_id: None,
                 dependencies,
-                related: related.next().unwrap_or_default(),
+                related: listing.related,
                 task: entry.to_summary(staleness),
+                unchecked: listing.unchecked,
             });
         }
 
@@ -3089,17 +3192,20 @@ impl SyncService {
         Ok(tasks)
     }
 
-    /// Returns, for each of `created`, the open tasks of the project whose
-    /// meaning is close to its title and brief, as [`related::closest`]
-    /// picks them. It runs after the creation committed, outside the
+    /// Returns, for each of `created`, the open tasks of the project that no
+    /// dependency orders with it and whose idea may conflict with its, as
+    /// [`related::possibly_related`] picks them, and how many were compared
+    /// by title alone. It runs after the creation committed, outside the
     /// project's lock, and is never a reason to fail it: the texts share the
-    /// query time limit, and a model that is off, loading, busy, slow, or
-    /// failing, or a store that cannot answer, leaves a list empty.
+    /// query time limit, a model that is off, loading, busy, slow, or failing
+    /// leaves titles alone to compare, and open dependencies that cannot be
+    /// read leave out only what the request settled and the rest of the
+    /// call.
     async fn related(
         &self,
         project: &ProjectAccess,
         created: Vec<Settled<'_>>,
-    ) -> Vec<Vec<Related>> {
+    ) -> Vec<related::Listing> {
         let texts: Vec<String> = created
             .iter()
             .map(|settled| {
@@ -3117,33 +3223,61 @@ impl SyncService {
             .iter()
             .any(|vector| matches!(vector, Err(Unavailable::TimedOut | Unavailable::Failed)))
         {
-            tracing::warn!("possibly related tasks left out: the embedding model did not answer");
+            tracing::warn!("possibly related tasks compared by title: the model did not answer");
         }
-        let Some(model) = vectors
-            .iter()
-            .find_map(|vector| vector.as_ref().ok().map(|semantic| semantic.model.clone()))
-        else {
-            return vec![Vec::new(); created.len()];
-        };
-        let Ok(open) = self.store.open_embeddings(project, &model).await else {
-            tracing::warn!("possibly related tasks left out: the store did not answer");
-
-            return vec![Vec::new(); created.len()];
-        };
+        let neighbors = self.neighbors(project, &created, &vectors).await;
 
         created
             .into_iter()
-            .zip(vectors)
+            .zip(&vectors)
             .map(|(settled, vector)| {
-                let Ok(semantic) = vector else {
-                    return Vec::new();
-                };
-                let mut excluded = settled.excluded;
-                excluded.insert(settled.entry.task.number);
-
-                related::closest(&semantic.vector, &open, &excluded)
+                neighbors.list(
+                    settled,
+                    vector.as_ref().ok().map(|semantic| &semantic.vector[..]),
+                )
             })
             .collect()
+    }
+
+    /// Reads the open tasks that `created`, with their `vectors`, are
+    /// listed against: each with its vector of the model, if the store
+    /// answers, where a task of the call has its own vector, and the
+    /// dependencies between them, if the store answers.
+    async fn neighbors(
+        &self,
+        project: &ProjectAccess,
+        created: &[Settled<'_>],
+        vectors: &[Result<Semantic, Unavailable>],
+    ) -> Neighbors {
+        let model = vectors
+            .iter()
+            .find_map(|vector| vector.as_ref().ok().map(|semantic| semantic.model.as_str()));
+        let embedded = match model {
+            Some(model) => self.store.open_embeddings(project, model).await.ok(),
+            None => None,
+        };
+        if model.is_some() && embedded.is_none() {
+            tracing::warn!("possibly related tasks compared by title: the store did not answer");
+        }
+        let call = created
+            .iter()
+            .zip(vectors)
+            .filter_map(|(settled, vector)| {
+                let semantic = vector.as_ref().ok()?;
+
+                Some((settled.entry.task.number, semantic.vector.clone()))
+            })
+            .collect();
+        let overview = self
+            .store
+            .overview(project, 0, 0, self.staleness())
+            .await
+            .ok();
+        if overview.is_none() {
+            tracing::warn!("possibly related tasks leave out the whole call: no open dependencies");
+        }
+
+        Neighbors::new(overview, embedded, call)
     }
 
     /// Changes what task `number` depends on by `change` as `caller`,
@@ -3598,15 +3732,10 @@ fn waiting_summaries(
         .collect()
 }
 
-/// Returns the open tasks of `open` that are no checkpoint and are deeper
-/// than [`PLANNING_HORIZON`], by number, with what each waits on by
+/// Returns the graph of the open tasks `open` and what each waits on by
 /// `unmet`, which holds every open task the open tasks wait on.
-fn past_horizon(
-    open: &[TaskEntry],
-    staleness: Staleness,
-    unmet: &BTreeMap<u64, Unmet>,
-) -> Vec<TaskSummary> {
-    let graph = OpenGraph {
+fn open_graph(open: &[TaskEntry], unmet: &BTreeMap<u64, Unmet>) -> OpenGraph {
+    OpenGraph {
         edges: unmet
             .iter()
             .flat_map(|(task, unmet)| {
@@ -3617,8 +3746,18 @@ fn past_horizon(
             })
             .collect(),
         tasks: open.iter().map(|entry| entry.task.number).collect(),
-    };
-    let depths = graph.depths();
+    }
+}
+
+/// Returns the open tasks of `open` that are no checkpoint and are deeper
+/// than [`PLANNING_HORIZON`], by number, with what each waits on by
+/// `unmet`, which holds every open task the open tasks wait on.
+fn past_horizon(
+    open: &[TaskEntry],
+    staleness: Staleness,
+    unmet: &BTreeMap<u64, Unmet>,
+) -> Vec<TaskSummary> {
+    let depths = open_graph(open, unmet).depths();
     let past: Vec<TaskEntry> = open
         .iter()
         .filter(|entry| {

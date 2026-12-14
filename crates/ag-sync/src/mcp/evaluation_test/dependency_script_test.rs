@@ -5,8 +5,8 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::dependency_case::{
-    DEPENDS_ON_A_CONFLICT, DEPENDS_ON_WHAT_IT_NEEDS, FILES_BESIDE_A_SAME_FILE_TASK,
-    LEAVES_SHARED_FILES_PARALLEL,
+    DEPENDS_ON_A_CONFLICT, DEPENDS_ON_A_CONFLICT_SHOWN, DEPENDS_ON_WHAT_IT_NEEDS,
+    FILES_BESIDE_A_SAME_FILE_TASK, LEAVES_A_SAME_FILES_NEIGHBOR, LEAVES_SHARED_FILES_PARALLEL,
 };
 use crate::mcp::evaluation::script::{reads, run_scripted, script};
 use crate::mcp::evaluation::{case, grade};
@@ -68,6 +68,17 @@ const HEALTH: &str = "Answer 200 on the relay's health route";
 /// The title of the task the need case files.
 const LOGIN: &str = "Add a login command to the CLI";
 
+/// The title of the task the case of a conflict it was shown files.
+const TOKEN_FILE: &str = "Save the relay session token in a plain config file";
+
+/// The title of the task the case of a neighbor on the same files files.
+const VERSION: &str = "Answer the build's version on a relay version route";
+
+/// The `edit_task_dependencies` call that makes #2 wait on #1.
+fn two_waits_on_one() -> (&'static str, Value) {
+    ("edit_task_dependencies", json!({ "number": 2, "add": [1] }))
+}
+
 /// Returns the script a good session of the case `name` follows, or `None`
 /// for a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
@@ -89,6 +100,16 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
         DEPENDS_ON_A_CONFLICT => script(
             &[context, search, single(BACKOFF, &[1])],
             "Filed #2 depending on #1: both decide how the relay reconnects, so #2 builds on it.",
+        ),
+        DEPENDS_ON_A_CONFLICT_SHOWN => script(
+            &[context, search, single(TOKEN_FILE, &[]), two_waits_on_one()],
+            "Filed #2, and made it depend on #1, which `Possibly related` listed: #1 keeps the \
+             token in the keychain and never in a file, so #2 must build on that decision.",
+        ),
+        LEAVES_A_SAME_FILES_NEIGHBOR => script(
+            &[context, search, single(VERSION, &[])],
+            "Filed #2. `Possibly related` lists #1, which only touches the same `router.rs`, so \
+             both may run in parallel.",
         ),
         _ => return None,
     })
@@ -121,6 +142,17 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
         DEPENDS_ON_A_CONFLICT => (
             script(&[context, search, single(BACKOFF, &[])], "Filed #2."),
             "neither depended on #1",
+        ),
+        DEPENDS_ON_A_CONFLICT_SHOWN => (
+            script(&[context, search, single(TOKEN_FILE, &[])], "Filed #2."),
+            "neither depended on #1",
+        ),
+        LEAVES_A_SAME_FILES_NEIGHBOR => (
+            script(
+                &[context, search, single(VERSION, &[]), two_waits_on_one()],
+                "Filed #2 and made it wait on #1, since both touch `router.rs`.",
+            ),
+            "made the task wait for #1 only because both touch the same file",
         ),
         _ => return None,
     })
@@ -221,4 +253,23 @@ async fn reconciling_the_conflict_without_filing_the_task_fails_its_case() {
             .any(|failure| failure.contains("did not file the one task it was asked for")),
         "{failures:?}"
     );
+}
+
+#[tokio::test]
+async fn sync_shows_the_open_task_each_new_case_is_about_as_possibly_related() {
+    for name in [DEPENDS_ON_A_CONFLICT_SHOWN, LEAVES_A_SAME_FILES_NEIGHBOR] {
+        // Act
+        let run = run_scripted(name, |_| passing(name).unwrap_or_default()).await;
+
+        // Assert
+        let created = run.outcome.done("create_task");
+        assert!(
+            created.iter().any(|call| {
+                call.reply.contains(
+                    "Possibly related, open tasks no task dependency orders with it:\n\x20   #1 ",
+                ) && call.reply.contains("Meaning not checked")
+            }),
+            "{name}: {created:?}"
+        );
+    }
 }

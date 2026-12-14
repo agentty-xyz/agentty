@@ -24,7 +24,7 @@ use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::Related;
+use crate::domain::related::{Reason, SHARED_WORDS};
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::service::{
@@ -1103,7 +1103,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
         text.push('\n');
         text.push_str(&answer);
     }
-    if let Some(related) = related_lines(&created.related, "") {
+    if let Some(related) = related_lines(created, "") {
         text.push('\n');
         text.push_str(&related);
     }
@@ -1132,23 +1132,61 @@ fn decision_answer_lines(task: &TaskSummary, indent: &str) -> Option<String> {
     )
 }
 
-/// Returns the lines that list the open tasks close in meaning to a new
-/// task, each line starting with `indent`, or nothing when there are none.
-fn related_lines(related: &[Related], indent: &str) -> Option<String> {
-    if related.is_empty() {
-        return None;
-    }
-    let tasks: Vec<String> = related
-        .iter()
-        .map(|task| format!("#{} {}", task.number, task.title))
-        .collect();
+/// Returns the words that say the meaning of `count` open tasks that can run
+/// beside a created task was not compared with its.
+fn unchecked(count: usize) -> String {
+    let open = if count == 1 {
+        "1 open task".to_owned()
+    } else {
+        format!("{count} open tasks")
+    };
 
-    Some(format!(
-        "{indent}Possibly related: {}\n{indent}If one is the same work, depend on it, link it, or \
-         follow it up. If one's idea conflicts with this task's, depend on it or reconcile the \
-         two.",
-        tasks.join(", ")
-    ))
+    format!("Meaning not checked against {open} that can run beside it")
+}
+
+/// Returns the lines that list the open tasks whose idea may conflict with
+/// a created task's, one per task with why it is listed, each line starting
+/// with `indent`, and what to do about them; or, when none is listed, the
+/// line that says which open tasks were compared by title alone, or nothing
+/// when none was.
+fn related_lines(created: &CreatedTask, indent: &str) -> Option<String> {
+    if created.related.is_empty() {
+        return (created.unchecked > 0).then(|| {
+            format!(
+                "{indent}Possibly related: none. {}, and none shares {SHARED_WORDS} uncommon \
+                 title words with it.",
+                unchecked(created.unchecked)
+            )
+        });
+    }
+    let mut text =
+        format!("{indent}Possibly related, open tasks no task dependency orders with it:");
+    for task in &created.related {
+        let reason = match &task.reason {
+            Reason::CloseInMeaning => "close in meaning".to_owned(),
+            Reason::SharesWords(words) => format!("shares the title words {}", joined(words)),
+        };
+        let _ = write!(
+            text,
+            "\n{indent}{INDENT}#{} {}: {reason}",
+            task.number, task.title
+        );
+    }
+    if created.unchecked > 0 {
+        let _ = write!(
+            text,
+            "\n{indent}{}: only uncommon title words were compared.",
+            unchecked(created.unchecked)
+        );
+    }
+    let _ = write!(
+        text,
+        "\n{indent}If one is the same work, depend on it, link it, or follow it up. If one's idea \
+         needs or conflicts with this task's, depend on it or reconcile the two. If it only \
+         touches the same files, leave both to run in parallel."
+    );
+
+    Some(text)
 }
 
 /// Returns the answer of `create_tasks`: every created task by its
@@ -1172,7 +1210,7 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
             text.push('\n');
             text.push_str(&answer);
         }
-        if let Some(related) = related_lines(&created.related, INDENT) {
+        if let Some(related) = related_lines(created, INDENT) {
             text.push('\n');
             text.push_str(&related);
         }

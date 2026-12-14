@@ -24,7 +24,7 @@ use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::Related;
+use crate::domain::related::{Reason, Related};
 use crate::domain::task::TaskStatus;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
@@ -1335,6 +1335,7 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
         dependencies,
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Add search"),
+        unchecked: 0,
     };
     let edited = |dependencies: Option<Vec<TaskSummary>>| TaskDetail {
         dependencies,
@@ -1537,12 +1538,14 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         dependencies: Vec::new(),
         related: Vec::new(),
         task: held_summary(15, "Add search"),
+        unchecked: 0,
     };
     let without_claim = CreatedTask {
         claim_id: None,
         dependencies: Vec::new(),
         related: Vec::new(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
+        unchecked: 0,
     };
     let fresh = GrantedClaim {
         claim_id: claim_id.to_owned(),
@@ -2263,6 +2266,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             dependencies: Vec::new(),
             related: Vec::new(),
             task: summary(52, TaskState::Unclaimed, "Draw the roadmap"),
+            unchecked: 0,
         },
         CreatedTask {
             claim_id: None,
@@ -2272,6 +2276,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             ],
             related: Vec::new(),
             task: summary(53, TaskState::Unclaimed, "Rank the ready tasks"),
+            unchecked: 0,
         },
     ];
 
@@ -2294,10 +2299,12 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
     let related = vec![
         Related {
             number: 12,
+            reason: Reason::CloseInMeaning,
             title: "Rate limit login attempts".to_owned(),
         },
         Related {
             number: 40,
+            reason: Reason::SharesWords(vec!["throttle".to_owned(), "sign".to_owned()]),
             title: "Throttle sign-in".to_owned(),
         },
     ];
@@ -2306,12 +2313,14 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         dependencies: Vec::new(),
         related: related.clone(),
         task: held_summary(15, "Add search"),
+        unchecked: 0,
     };
     let unclaimed = CreatedTask {
         claim_id: None,
         dependencies: vec![summary(3, TaskState::InProgress, "Lay the base")],
         related: related[..1].to_vec(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
+        unchecked: 0,
     };
 
     // Act
@@ -2323,21 +2332,26 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         with_claim,
         "Created #15 Add search.\nclaim_id: clm_0123\nPass this claim_id to add_note, \
          finish_task, and release_task for #15. Keep it to this session: no other answer shows it \
-         again.\nPossibly related: #12 Rate limit login attempts, #40 Throttle sign-in\nIf one is \
-         the same work, depend on it, link it, or follow it up. If one's idea conflicts with this \
-         task's, depend on it or reconcile the two."
+         again.\nPossibly related, open tasks no task dependency orders with it:\n\x20   #12 Rate \
+         limit login attempts: close in meaning\n\x20   #40 Throttle sign-in: shares the title \
+         words throttle and sign\nIf one is the same work, depend on it, link it, or follow it \
+         up. If one's idea needs or conflicts with this task's, depend on it or reconcile the \
+         two. If it only touches the same files, leave both to run in parallel."
     );
     assert_eq!(
         without_claim,
         "Created #15 Add search. It is unclaimed: call claim_task with number=15 before you work \
-         on it.\n#15 can land only after #3 [in_progress]; it waits on #3.\nPossibly related: #12 \
-         Rate limit login attempts\nIf one is the same work, depend on it, link it, or follow it \
-         up. If one's idea conflicts with this task's, depend on it or reconcile the two."
+         on it.\n#15 can land only after #3 [in_progress]; it waits on #3.\nPossibly related, \
+         open tasks no task dependency orders with it:\n\x20   #12 Rate limit login attempts: \
+         close in meaning\nIf one is the same work, depend on it, link it, or follow it up. If \
+         one's idea needs or conflicts with this task's, depend on it or reconcile the two. If it \
+         only touches the same files, leave both to run in parallel."
     );
 }
 
 #[test]
-fn a_call_lists_the_related_tasks_of_each_created_task_under_it() {
+fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_meaning_was_not_checked()
+ {
     // Arrange
     let created = [
         CreatedTask {
@@ -2345,15 +2359,25 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it() {
             dependencies: Vec::new(),
             related: vec![Related {
                 number: 12,
-                title: "Rate limit login attempts".to_owned(),
+                reason: Reason::SharesWords(vec!["roadmap".to_owned(), "draw".to_owned()]),
+                title: "Draw the roadmap's lanes".to_owned(),
             }],
             task: summary(52, TaskState::Unclaimed, "Draw the roadmap"),
+            unchecked: 2,
         },
         CreatedTask {
             claim_id: None,
             dependencies: Vec::new(),
             related: Vec::new(),
             task: summary(53, TaskState::Unclaimed, "Rank the ready tasks"),
+            unchecked: 1,
+        },
+        CreatedTask {
+            claim_id: None,
+            dependencies: Vec::new(),
+            related: Vec::new(),
+            task: summary(54, TaskState::Unclaimed, "Show the ready tasks"),
+            unchecked: 0,
         },
     ];
 
@@ -2363,12 +2387,19 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it() {
     // Assert
     assert_eq!(
         text,
-        "Created 2 tasks, all unclaimed: call claim_task with the number of the one you start.
+        "Created 3 tasks, all unclaimed: call claim_task with the number of the one you start.
 @1 is #52 Draw the roadmap
-    Possibly related: #12 Rate limit login attempts
-    If one is the same work, depend on it, link it, or follow it up. If one's idea conflicts with \
-         this task's, depend on it or reconcile the two.
-@2 is #53 Rank the ready tasks"
+    Possibly related, open tasks no task dependency orders with it:
+        #12 Draw the roadmap's lanes: shares the title words roadmap and draw
+    Meaning not checked against 2 open tasks that can run beside it: only uncommon title words \
+         were compared.
+    If one is the same work, depend on it, link it, or follow it up. If one's idea needs or \
+         conflicts with this task's, depend on it or reconcile the two. If it only touches the \
+         same files, leave both to run in parallel.
+@2 is #53 Rank the ready tasks
+    Possibly related: none. Meaning not checked against 1 open task that can run beside it, and \
+         none shares 2 uncommon title words with it.
+@3 is #54 Show the ready tasks"
     );
 }
 
@@ -2882,9 +2913,11 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         dependencies: Vec::new(),
         related: vec![Related {
             number: 12,
+            reason: Reason::CloseInMeaning,
             title: "Rate limit login attempts".to_owned(),
         }],
         task,
+        unchecked: 0,
     };
 
     // Act
@@ -2900,16 +2933,18 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         single,
         "Created #52 Draw the roadmap. It is unclaimed: call claim_task with number=52 before you \
          work on it.\nAnswered by the standing decision on merge, set by octocat at \
-         2026-11-24T10:00:00Z; follow it:\n\x20   Merge it\nPossibly related: #12 Rate limit \
-         login attempts\nIf one is the same work, depend on it, link it, or follow it up. If \
-         one's idea conflicts with this task's, depend on it or reconcile the two."
+         2026-11-24T10:00:00Z; follow it:\n\x20   Merge it\nPossibly related, open tasks no task \
+         dependency orders with it:\n\x20   #12 Rate limit login attempts: close in meaning\nIf \
+         one is the same work, depend on it, link it, or follow it up. If one's idea needs or \
+         conflicts with this task's, depend on it or reconcile the two. If it only touches the \
+         same files, leave both to run in parallel."
     );
     assert!(!by_person.contains("Answered by"), "{by_person}");
     assert!(
         call.contains(
             "@1 is #52 Draw the roadmap\n\x20   Answered by the standing decision on takeover, \
              set by octocat at 2026-11-24T10:00:00Z; follow it:\n\x20   \x20   Merge it\n\x20   \
-             Possibly related: #12"
+             Possibly related, open tasks no task dependency orders with it:\n\x20   \x20   #12"
         ),
         "{call}"
     );
@@ -3200,6 +3235,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
         dependencies: Vec::new(),
         related: Vec::new(),
         task,
+        unchecked: 0,
     };
 
     // Act

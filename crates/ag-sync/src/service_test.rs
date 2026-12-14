@@ -1,9 +1,11 @@
 //! Use cases over the in-memory store, a manual clock, and counting
 //! randomness.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
@@ -36,6 +38,7 @@ use crate::domain::dependency::DependencyChange;
 use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::related::{self, Reason, Related};
 use crate::domain::search::Scope;
 use crate::embedding::engine::Engine;
 use crate::embedding::query::{Queries, Unavailable};
@@ -1581,13 +1584,14 @@ async fn a_created_task_lists_the_open_tasks_close_in_meaning_and_is_never_refus
     assert_eq!(related_numbers(&with_named), [4]);
     assert_eq!(related_numbers(&with_linked), [3]);
     assert_eq!(created.related[0].title, "Sign-in audit log");
+    assert_eq!(created.related[0].reason, Reason::CloseInMeaning);
+    assert_eq!(created.unchecked, 0);
 
     Ok(())
 }
 
 #[tokio::test]
-async fn a_call_lists_the_related_tasks_of_each_created_task_without_its_own_siblings() -> TestResult
-{
+async fn a_call_compares_its_tasks_with_each_other_and_with_the_open_tasks() -> TestResult {
     // Arrange
     let (harness, engine) = embedding(Arc::new(Topics)).await?;
     let service = &harness.service;
@@ -1622,14 +1626,70 @@ async fn a_call_lists_the_related_tasks_of_each_created_task_without_its_own_sib
 
     // Assert
     let lists: Vec<Vec<u64>> = created.iter().map(related_numbers).collect();
-    assert_eq!(lists, [vec![2], vec![2], vec![1]]);
+    assert_eq!(lists, [vec![4, 2], vec![3, 2], vec![1]]);
     assert_eq!(related_numbers(&again[0]), [4, 3, 2]);
 
     Ok(())
 }
 
 #[tokio::test]
-async fn a_model_that_is_off_or_fails_never_stops_a_creation_or_adds_a_list() -> TestResult {
+async fn a_task_ordered_with_a_new_one_through_other_tasks_is_never_listed() -> TestResult {
+    // Arrange
+    let (harness, engine) = embedding(Arc::new(Topics)).await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(project, &octocat(), &request("Reset a password", false))
+        .await?;
+    let throttle = TaskRequest {
+        depends_on: vec![1],
+        ..request("Throttle login", false)
+    };
+    service.create_task(project, &octocat(), &throttle).await?;
+    embed_waiting(&harness, Arc::clone(&engine)).await?;
+    let audit = TaskRequest {
+        depends_on: vec![2],
+        ..request("Audit sign-in", false)
+    };
+    let planned = |title: &str, depends_on_new: &[u64]| PlannedRequest {
+        depends_on_new: depends_on_new.to_vec(),
+        request: request(title, false),
+    };
+
+    // Act
+    let after_a_chain = service.create_task(project, &octocat(), &audit).await?;
+    let chain = service
+        .create_tasks(
+            project,
+            &octocat(),
+            &[
+                planned("Lock out after failed logins", &[]),
+                planned("Email a sign-in alert", &[1]),
+                planned("Expire login sessions", &[2]),
+                planned("Rotate passwords", &[]),
+            ],
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(
+        related_numbers(&after_a_chain),
+        Vec::<u64>::new(),
+        "#2 is its dependency and #1 is #2's"
+    );
+    let lists: Vec<Vec<u64>> = chain.iter().map(related_numbers).collect();
+    assert_eq!(
+        lists,
+        [vec![7, 2, 1], vec![7, 2, 1], vec![7, 2, 1], vec![6, 5, 4]],
+        "@1 and @3 are ordered through @2, and @4 by nothing"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_model_that_is_off_or_fails_never_stops_a_creation_and_titles_still_list_tasks()
+-> TestResult {
     // Arrange
     let off = Harness::new().await?;
     let (failing, _) = embedding(Arc::new(Failing)).await?;
@@ -1642,7 +1702,7 @@ async fn a_model_that_is_off_or_fails_never_stops_a_creation_or_adds_a_list() ->
             .create_task(
                 &harness.project,
                 &octocat(),
-                &request("Login rate limit", true),
+                &request("Reconnect the relay at once", true),
             )
             .await?;
         let call = harness
@@ -1652,15 +1712,60 @@ async fn a_model_that_is_off_or_fails_never_stops_a_creation_or_adds_a_list() ->
                 &octocat(),
                 &[PlannedRequest {
                     depends_on_new: Vec::new(),
-                    request: request("Reset a password", false),
+                    request: request(
+                        "Wait a growing delay between relay reconnect attempts",
+                        false,
+                    ),
                 }],
             )
             .await?;
 
         // Assert
         assert_eq!(created.related, Vec::new());
-        assert_eq!(call[0].related, Vec::new());
+        assert_eq!(created.unchecked, 0, "no open task to compare");
+        assert_eq!(
+            call[0].related,
+            [Related {
+                number: 1,
+                reason: Reason::SharesWords(vec!["relay".to_owned(), "reconnect".to_owned()]),
+                title: "Reconnect the relay at once".to_owned(),
+            }]
+        );
+        assert_eq!(call[0].unchecked, 1);
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_without_a_vector_yet_is_compared_by_title() -> TestResult {
+    // Arrange
+    let (harness, _) = embedding(Arc::new(Topics)).await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(
+            project,
+            &octocat(),
+            &request("Reconnect the relay at once", false),
+        )
+        .await?;
+
+    // Act
+    let created = service
+        .create_task(
+            project,
+            &octocat(),
+            &request(
+                "Wait a growing delay between relay reconnect attempts",
+                false,
+            ),
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(related_numbers(&created), [1]);
+    assert_eq!(created.unchecked, 1, "#1 has no vector yet");
 
     Ok(())
 }
@@ -1680,6 +1785,7 @@ async fn a_task_is_never_listed_for_itself_or_for_its_siblings_even_with_vectors
     let entry = harness.store.task(project, 2, Some(0)).await?.entry;
     let settled = |excluded: &[u64]| {
         vec![super::Settled {
+            call: BTreeSet::new(),
             entry: &entry,
             excluded: excluded.iter().copied().collect(),
         }]
@@ -1690,10 +1796,10 @@ async fn a_task_is_never_listed_for_itself_or_for_its_siblings_even_with_vectors
     let without_sibling = service.related(project, settled(&[3])).await;
 
     // Assert
-    let numbers = |lists: Vec<Vec<super::Related>>| -> Vec<Vec<u64>> {
+    let numbers = |lists: Vec<related::Listing>| -> Vec<Vec<u64>> {
         lists
             .iter()
-            .map(|list| list.iter().map(|task| task.number).collect())
+            .map(|listing| listing.related.iter().map(|task| task.number).collect())
             .collect()
     };
     assert_eq!(
@@ -1768,6 +1874,141 @@ async fn a_text_the_model_fails_on_leaves_only_its_own_list_out() -> TestResult 
     // Assert
     let lists: Vec<Vec<u64>> = created.iter().map(related_numbers).collect();
     assert_eq!(lists, [vec![1], Vec::new()]);
+    let unchecked: Vec<usize> = created.iter().map(|task| task.unchecked).collect();
+    assert_eq!(
+        unchecked,
+        [1, 2],
+        "@2 has no vector, and @2 none to compare"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_the_open_dependencies_a_task_leaves_out_its_whole_call() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &request("Relay reconnect retry", false),
+        )
+        .await?;
+    let entry = harness
+        .store
+        .task(&harness.project, 1, Some(0))
+        .await?
+        .entry;
+    let open = |number: u64, title: &str| related::Open {
+        number,
+        title: title.to_owned(),
+        vector: None,
+    };
+    let neighbors = |graph| super::Neighbors {
+        common: BTreeSet::new(),
+        graph,
+        open: vec![
+            open(7, "Relay reconnect backoff"),
+            open(8, "Relay reconnect jitter"),
+        ],
+        vectors_read: true,
+    };
+    let settled = || super::Settled {
+        call: BTreeSet::from([1, 8]),
+        entry: &entry,
+        excluded: BTreeSet::new(),
+    };
+    let graph = OpenGraph {
+        edges: Vec::new(),
+        tasks: BTreeSet::from([1, 7, 8]),
+    };
+
+    // Act
+    let without_graph = neighbors(None).list(settled(), None);
+    let with_graph = neighbors(Some(graph)).list(settled(), Some(&[1.0, 0.0]));
+
+    // Assert
+    let numbers = |list: &[Related]| -> Vec<u64> { list.iter().map(|task| task.number).collect() };
+    assert_eq!(numbers(&without_graph.related), [7]);
+    assert_eq!(without_graph.unchecked, 1);
+    assert_eq!(numbers(&with_graph.related), [8, 7]);
+    assert_eq!(with_graph.unchecked, 2, "neither open task has a vector");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_the_open_dependencies_the_embedded_tasks_are_compared_by_meaning() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let planned = |title: &str| PlannedRequest {
+        depends_on_new: Vec::new(),
+        request: request(title, false),
+    };
+    let call = harness
+        .service
+        .create_tasks(
+            &harness.project,
+            &octocat(),
+            &[planned("Throttle login"), planned("Throttle sign-in")],
+        )
+        .await?;
+    let entry = harness
+        .store
+        .task(&harness.project, call[0].task.number, Some(0))
+        .await?
+        .entry;
+    let embedded = |number: u64, title: &str, vector: Vec<f32>| related::Embedded {
+        number,
+        title: title.to_owned(),
+        vector,
+    };
+    let neighbors = super::Neighbors::new(
+        None,
+        Some(vec![
+            embedded(7, "Rate limit login attempts", vec![1.0, 0.0]),
+            embedded(8, "Release notes", vec![0.0, 1.0]),
+            embedded(call[1].task.number, "Throttle sign-in", vec![0.0, 1.0]),
+        ]),
+        BTreeMap::from([(call[1].task.number, vec![1.0, 0.0])]),
+    );
+    let settled = super::Settled {
+        call: BTreeSet::from([call[1].task.number]),
+        entry: &entry,
+        excluded: BTreeSet::new(),
+    };
+
+    // Act
+    let listing = neighbors.list(settled, Some(&[1.0, 0.0]));
+
+    // Assert
+    assert!(neighbors.graph.is_none());
+    let pool: Vec<(u64, Option<Vec<f32>>)> = neighbors
+        .open
+        .iter()
+        .map(|task| (task.number, task.vector.clone()))
+        .collect();
+    assert_eq!(
+        pool,
+        [
+            (7, Some(vec![1.0, 0.0])),
+            (8, Some(vec![0.0, 1.0])),
+            (2, Some(vec![1.0, 0.0])),
+        ],
+        "only the embedded tasks, a task of the call with its own vector"
+    );
+    assert_eq!(
+        listing.related,
+        [Related {
+            number: 7,
+            reason: Reason::CloseInMeaning,
+            title: "Rate limit login attempts".to_owned(),
+        }],
+        "the other task of the call is left out"
+    );
+    assert_eq!(listing.unchecked, 0, "meaning was compared");
 
     Ok(())
 }
@@ -1791,8 +2032,9 @@ async fn a_store_that_cannot_answer_leaves_the_related_lists_out() -> TestResult
         .await?
         .entry;
     let settled = vec![super::Settled {
+        call: BTreeSet::new(),
         entry: &entry,
-        excluded: std::collections::BTreeSet::new(),
+        excluded: BTreeSet::new(),
     }];
 
     // Act
@@ -1800,7 +2042,7 @@ async fn a_store_that_cannot_answer_leaves_the_related_lists_out() -> TestResult
 
     // Assert
     assert_eq!(created.related, Vec::new());
-    assert_eq!(lists, [Vec::new()]);
+    assert_eq!(lists, [related::Listing::default()]);
 
     Ok(())
 }

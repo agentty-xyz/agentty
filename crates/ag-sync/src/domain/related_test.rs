@@ -1,24 +1,40 @@
 //! Which open tasks a new task lists as possibly related.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use super::{Embedded, FLOOR, LIMIT, Related, closest};
+use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::dependency::Edge;
+
+use super::{
+    FLOOR, LIMIT, Listing, Open, Reason, Related, SHARED_WORDS, Strength, Subject, ordered_with,
+    possibly_related,
+};
 
 /// An open task whose vector points at `angle` radians in a plane.
-fn at(number: u64, angle: f32) -> Embedded {
-    Embedded {
+fn at(number: u64, angle: f32) -> Open {
+    Open {
         number,
         title: format!("Task {number}"),
-        vector: vec![angle.cos(), angle.sin()],
+        vector: Some(vec![angle.cos(), angle.sin()]),
     }
 }
 
 /// An open task whose cosine similarity to [`NEW`] is `cosine`.
-fn with_cosine(number: u64, cosine: f32) -> Embedded {
-    Embedded {
+fn with_cosine(number: u64, cosine: f32) -> Open {
+    Open {
         number,
         title: format!("Task {number}"),
-        vector: vec![cosine, (1.0 - cosine * cosine).sqrt()],
+        vector: Some(vec![cosine, (1.0 - cosine * cosine).sqrt()]),
+    }
+}
+
+/// An open task titled `title` without a vector.
+fn titled(number: u64, title: &str) -> Open {
+    Open {
+        number,
+        title: title.to_owned(),
+        vector: None,
     }
 }
 
@@ -30,8 +46,54 @@ fn numbers(related: &[Related]) -> Vec<u64> {
 /// The vector the tests compare with.
 const NEW: [f32; 2] = [1.0, 0.0];
 
+/// A new task titled `title` with the vector [`NEW`].
+fn embedded(title: &str) -> Subject<'_> {
+    Subject {
+        title,
+        vector: Some(&NEW),
+    }
+}
+
+/// A new task titled `title` that no model embedded.
+fn unembedded(title: &str) -> Subject<'_> {
+    Subject {
+        title,
+        vector: None,
+    }
+}
+
+/// Lists `open` for `subject` with nothing excluded and no common word.
+fn listing(subject: Subject<'_>, open: &[Open]) -> Listing {
+    possibly_related(subject, open, &BTreeSet::new(), &BTreeSet::new())
+}
+
+/// The tasks [`listing`] lists.
+fn listed(subject: Subject<'_>, open: &[Open]) -> Vec<Related> {
+    listing(subject, open).related
+}
+
+/// The words of `words`, owned.
+fn owned(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// A graph of the open tasks `tasks` with each pair of `edges`, a task and
+/// what it depends on.
+fn graph(tasks: &[u64], edges: &[(u64, u64)]) -> OpenGraph {
+    OpenGraph {
+        edges: edges
+            .iter()
+            .map(|(task, depends_on)| Edge {
+                depends_on: *depends_on,
+                task: *task,
+            })
+            .collect(),
+        tasks: tasks.iter().copied().collect(),
+    }
+}
+
 #[test]
-fn the_floor_and_the_cut_are_the_values_the_evaluation_set_chose() {
+fn the_floor_the_cut_and_the_shared_words_are_the_values_the_evaluation_set_chose() {
     // Arrange
     let floor = FLOOR;
 
@@ -41,6 +103,7 @@ fn the_floor_and_the_cut_are_the_values_the_evaluation_set_chose() {
     // Assert
     assert!((floor - 0.65).abs() < f64::EPSILON);
     assert_eq!(cut, 3);
+    assert_eq!(SHARED_WORDS, 2);
 }
 
 #[test]
@@ -49,10 +112,11 @@ fn only_tasks_at_or_above_the_floor_are_close() {
     let open = [with_cosine(1, 0.66), with_cosine(2, 0.64), at(3, 1.5)];
 
     // Act
-    let related = closest(&NEW, &open, &BTreeSet::new());
+    let related = listed(embedded("Task 9"), &open);
 
     // Assert
     assert_eq!(numbers(&related), [1]);
+    assert_eq!(related[0].reason, Reason::CloseInMeaning);
 }
 
 #[test]
@@ -61,7 +125,7 @@ fn the_most_similar_come_first_then_the_newer_and_at_most_three_are_kept() {
     let open = [at(1, 0.3), at(2, 0.1), at(3, 0.1), at(4, 0.2), at(5, 0.0)];
 
     // Act
-    let related = closest(&NEW, &open, &BTreeSet::new());
+    let related = listed(embedded("New"), &open);
 
     // Assert
     assert_eq!(numbers(&related), [5, 3, 2]);
@@ -75,38 +139,205 @@ fn excluded_tasks_are_never_listed_and_the_next_close_one_takes_their_place() {
     let excluded: BTreeSet<u64> = [1, 3].into_iter().collect();
 
     // Act
-    let related = closest(&NEW, &open, &excluded);
+    let listing = possibly_related(embedded("New"), &open, &excluded, &BTreeSet::new());
 
     // Assert
-    assert_eq!(numbers(&related), [2, 4]);
+    assert_eq!(numbers(&listing.related), [2, 4]);
+    assert_eq!(listing.unchecked, 0);
 }
 
 #[test]
-fn a_vector_of_another_length_or_without_length_is_never_close() {
+fn a_vector_of_another_length_or_without_length_is_never_close_and_counts_as_unchecked() {
+    // Arrange
+    let vector = |number, title: &str, vector: Vec<f32>| Open {
+        number,
+        title: title.to_owned(),
+        vector: Some(vector),
+    };
+    let open = [
+        vector(1, "Login rate limit", vec![1.0, 0.0, 0.0]),
+        vector(2, "Relay reconnect backoff", Vec::new()),
+        vector(3, "Release notes", vec![0.0, 0.0]),
+    ];
+
+    // Act
+    let listing = listing(embedded("Relay reconnect jitter"), &open);
+    let none = listed(embedded("Relay reconnect backoff"), &[]);
+
+    // Assert
+    assert_eq!(numbers(&listing.related), [2], "only by its title words");
+    assert_eq!(listing.unchecked, 3);
+    assert_eq!(none, Vec::new());
+}
+
+#[test]
+fn a_task_below_the_floor_is_still_listed_for_the_title_words_it_shares() {
     // Arrange
     let open = [
-        Embedded {
-            number: 1,
-            title: "Longer".to_owned(),
-            vector: vec![1.0, 0.0, 0.0],
+        Open {
+            title: "Relay reconnect backoff".to_owned(),
+            ..with_cosine(1, 0.2)
         },
-        Embedded {
-            number: 2,
-            title: "Empty".to_owned(),
-            vector: Vec::new(),
-        },
-        Embedded {
-            number: 3,
-            title: "Zero".to_owned(),
-            vector: vec![0.0, 0.0],
+        Open {
+            title: "Login rate limit".to_owned(),
+            ..with_cosine(2, 0.2)
         },
     ];
 
     // Act
-    let related = closest(&NEW, &open, &BTreeSet::new());
-    let none = closest(&NEW, &[], &BTreeSet::new());
+    let listing = listing(embedded("Relay reconnect jitter"), &open);
 
     // Assert
-    assert_eq!(related, Vec::new());
-    assert_eq!(none, Vec::new());
+    assert_eq!(
+        listing.related,
+        [Related {
+            number: 1,
+            reason: Reason::SharesWords(owned(&["relay", "reconnect"])),
+            title: "Relay reconnect backoff".to_owned(),
+        }]
+    );
+    assert_eq!(listing.unchecked, 0, "its meaning was compared");
+}
+
+#[test]
+fn one_word_of_an_open_title_counts_once_toward_the_shared_words() {
+    // Arrange
+    let open = [titled(1, "Count the tasks")];
+
+    // Act
+    let related = listed(unembedded("Show task counts in tasks"), &open);
+
+    // Assert
+    assert_eq!(
+        related,
+        [Related {
+            number: 1,
+            reason: Reason::SharesWords(owned(&["task", "counts"])),
+            title: "Count the tasks".to_owned(),
+        }],
+        "`tasks` matches `task` alone, and `count` matches `counts`"
+    );
+    assert_eq!(listed(unembedded("Task tasks"), &open), Vec::new());
+}
+
+#[test]
+fn without_a_vector_a_task_sharing_two_uncommon_title_words_is_listed_with_them() {
+    // Arrange
+    let open = [
+        titled(1, "Reconnect the relay at once"),
+        titled(2, "Relay login command"),
+        titled(3, "Release notes"),
+    ];
+    let common: BTreeSet<String> = ["relay".to_owned()].into_iter().collect();
+
+    // Act
+    let related = listed(unembedded("Back off relay reconnects"), &open);
+    let without_common = possibly_related(
+        unembedded("Back off relay reconnects"),
+        &open,
+        &BTreeSet::new(),
+        &common,
+    );
+
+    // Assert
+    assert_eq!(
+        related,
+        [Related {
+            number: 1,
+            reason: Reason::SharesWords(owned(&["relay", "reconnects"])),
+            title: "Reconnect the relay at once".to_owned(),
+        }]
+    );
+    assert_eq!(
+        without_common.related,
+        Vec::new(),
+        "a common word is never shared"
+    );
+}
+
+#[test]
+fn a_task_without_a_vector_is_compared_by_title_even_when_the_new_task_has_one() {
+    // Arrange
+    let open = [
+        titled(1, "Relay reconnect backoff"),
+        with_cosine(2, 0.9),
+        with_cosine(3, 0.1),
+    ];
+
+    // Act
+    let listing = listing(embedded("Relay reconnect jitter"), &open);
+    let related = listing.related;
+
+    // Assert
+    assert_eq!(numbers(&related), [2, 1], "meaning comes before words");
+    assert_eq!(listing.unchecked, 1);
+    assert_eq!(related[0].reason, Reason::CloseInMeaning);
+    assert_eq!(
+        related[1].reason,
+        Reason::SharesWords(owned(&["relay", "reconnect"]))
+    );
+}
+
+#[test]
+fn tasks_sharing_more_words_come_first_then_the_newer() {
+    // Arrange
+    let open = [
+        titled(1, "Relay reconnect"),
+        titled(2, "Relay reconnect backoff"),
+        titled(3, "Relay reconnect"),
+    ];
+
+    // Act
+    let related = listed(unembedded("Relay reconnect backoff jitter"), &open);
+
+    // Assert
+    assert_eq!(numbers(&related), [2, 3, 1]);
+}
+
+#[test]
+fn meaning_is_stronger_than_words_whichever_comes_first() {
+    // Arrange
+    let meaning = Strength::Meaning(0.7);
+
+    // Act
+    let words = Strength::Words(5);
+
+    // Assert
+    assert_eq!(meaning.stronger_first(words), Ordering::Less);
+    assert_eq!(words.stronger_first(meaning), Ordering::Greater);
+}
+
+#[test]
+fn the_tasks_ordered_with_a_task_are_those_it_waits_on_and_those_waiting_on_it() {
+    // Arrange
+    let graph = graph(
+        &[1, 2, 3, 4, 5, 6, 7],
+        &[(2, 1), (3, 2), (4, 3), (5, 1), (6, 9), (7, 3)],
+    );
+
+    // Act
+    let ordered = ordered_with(&graph, 3);
+    let root = ordered_with(&graph, 1);
+    let alone = ordered_with(&graph, 6);
+
+    // Assert
+    assert_eq!(ordered, BTreeSet::from([1, 2, 4, 7]));
+    assert_eq!(root, BTreeSet::from([2, 3, 4, 5, 7]));
+    assert_eq!(
+        alone,
+        BTreeSet::new(),
+        "an edge to a closed task counts for nothing"
+    );
+}
+
+#[test]
+fn a_cycle_never_orders_a_task_with_itself() {
+    // Arrange
+    let graph = graph(&[1, 2], &[(1, 2), (2, 1)]);
+
+    // Act
+    let ordered = ordered_with(&graph, 1);
+
+    // Assert
+    assert_eq!(ordered, BTreeSet::from([2]));
 }

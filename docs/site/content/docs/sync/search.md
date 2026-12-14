@@ -79,10 +79,29 @@ new one without regard to case is named apart, and two tasks of one call must no
 a title. The task a new one `follows_up` never counts as its duplicate.
 
 When a task is created, its answer may add `Possibly related`: at most 3<!--=LIMIT-->
-open tasks whose vector is close to the new task's, by a cosine similarity of at least
-0.65. It never refuses a task, and needs a running embedding model. The answer tells the
-agent to depend on one whose idea conflicts with the new task's, or to reconcile the
-two.
+open tasks whose idea may conflict with the new task's, each with its reason. It never
+refuses a task.
+
+- It looks only at work that can run beside the new task: an open task the new task
+  waits on, directly or through other open tasks, or that waits on it, is left out, and
+  so are the tasks its request names in `depends_on`, `follows_up`, or `not_duplicates`.
+- A task is close in meaning when its vector and the new task's have a cosine similarity
+  of at least 0.65.
+- A task that is not close in meaning is listed when its title shares at least
+  2<!--=SHARED_WORDS--> words of the new title, matched as above with the words common
+  to the project left out, each word of its title matching one word at most. This also
+  holds when meaning cannot be compared, because the embedding model is off, loading,
+  slow, or failing, the store does not answer, or the task has no vector yet; the answer
+  then says how many open tasks were compared by title alone, even when none is listed.
+- Tasks close in meaning come first. `create_tasks` also compares the tasks of one call
+  that neither waits on, directly or through other tasks.
+- When the dependencies of the open tasks cannot be read, the list compares only the
+  open tasks that have a vector, leaves out the whole call and the tasks the request
+  names, and the creation still succeeds.
+
+The answer tells the agent to depend on or reconcile a task whose idea the new one needs
+or conflicts with, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says,
+and to leave one that only touches the same files to run in parallel.
 
 ## Embeddings
 

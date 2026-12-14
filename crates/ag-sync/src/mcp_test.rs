@@ -443,6 +443,43 @@ async fn a_second_session_is_refused_and_told_how_to_proceed() -> TestResult {
 }
 
 #[tokio::test]
+async fn without_a_model_a_created_task_lists_the_open_tasks_sharing_its_title_words() -> TestResult
+{
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let task = |title: &str| json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": title, "brief": "", "milestone": 1, "claim": false });
+    fixture
+        .ok(
+            "create_task",
+            task("Keep relay session tokens in the system keychain"),
+        )
+        .await?;
+
+    // Act
+    let created = fixture
+        .ok(
+            "create_task",
+            task("Save the relay session token in a plain config file"),
+        )
+        .await?;
+
+    // Assert
+    assert!(
+        created.ends_with(
+            "\nPossibly related, open tasks no task dependency orders with it:\n\x20   #1 Keep \
+             relay session tokens in the system keychain: shares the title words relay, session \
+             and token\nMeaning not checked against 1 open task that can run beside it: only \
+             uncommon title words were compared.\nIf one is the same work, depend on it, link it, \
+             or follow it up. If one's idea needs or conflicts with this task's, depend on it or \
+             reconcile the two. If it only touches the same files, leave both to run in parallel."
+        ),
+        "{created}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn search_takes_each_state_and_list_changes_a_limit() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
