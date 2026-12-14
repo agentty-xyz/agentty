@@ -13,29 +13,26 @@ Applies to site configuration, templates, content, and static assets.
 
 - Design values and the self-hosted monospace face live in `design/tokens.json`.
   `docs/site/sass/_tokens.scss` and `docs/site/sass/_fonts.scss` are generated from it,
-  and `docs/site/sass/site.scss` loads them with `@use`; keep only site-specific layout
-  sizes and tokens derived from other tokens in `site.scss`, and take type, spacing,
-  widths, and control heights from the token scales. Load no font from another origin
-  except the home page's display face.
-- Shared foundations and components live in `design/base.css`, which
-  `docs/site/sass/_base.scss` copies for `site.scss` to `@use` after the tokens and
-  fonts. Change a rule there when another workspace shares it, and keep site-only rules
-  in `site.scss`. Use the shared components' classes in templates, and mark rendered
-  Markdown containers with `prose`. `site.scss` may place a shared component (margins,
-  position, flex or grid placement, width) but not restyle it; the `design-gallery` hook
-  compares the compiled stylesheet with `design/gallery.html` and names any rule that
-  does.
-- `docs/site/static/mark.svg`, `docs/site/static/favicon.ico`, and the `theme-color`
-  value in `docs/site/templates/partials/seo.html` are generated from `design/`; change
-  them there. Scripts and templates read colors and fonts from the custom properties at
-  runtime. The theme switch leaves the `theme-color` meta at the default theme's value.
+  `docs/site/sass/_base.scss` from `design/base.css`, and `docs/site/static/mark.svg`,
+  `docs/site/static/favicon.ico`, and the `theme-color` value in
+  `docs/site/templates/partials/seo.html` from `design/`. Change the source and run
+  `cargo run -p xtask -- design-tokens`.
+- `docs/site/sass/site.scss` holds only site rules: layout sizes, tokens derived from
+  other tokens, and where a shared component sits. Take type, spacing, widths, and
+  control heights from the token scales, and change a rule another workspace shares in
+  `design/base.css`. `design/DESIGN.md` says what placing a component allows; the
+  `design-gallery` hook names a rule that restyles one.
+- Use the shared components' classes in templates, and mark rendered Markdown containers
+  with `prose`. Scripts and templates read colors and fonts from the custom properties
+  at runtime.
+- Load no font from another origin except the home page's display face. The theme switch
+  leaves the `theme-color` meta at the default theme's value.
 
 ## Header
 
-- The repository widget shows `extra.agentty_version` from `docs/site/config.toml` as
-  the version. The `bump-version` skill sets the value, and the `docs-site-tests` hook,
-  which runs `docs/site/tests`, fails while it differs from the workspace version in the
-  root `Cargo.toml`.
+- The repository widget shows `extra.agentty_version` from `docs/site/config.toml`,
+  which the `bump-version` skill sets; the `docs-site-tests` hook fails while it differs
+  from the workspace version in the root `Cargo.toml`.
 - The star count is the one thing the header asks GitHub for, from the browser after the
   page loads. It stays hidden until the request succeeds; never render a placeholder or
   a build-time number.

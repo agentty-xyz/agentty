@@ -18,5 +18,4 @@ Ratatui pages, components, layout, and formatting.
 - When measurement and painting need the same expensive representation, share one cached
   snapshot.
 
-Test pure layout and formatting behavior in its owning module. For visible behavior,
-follow the root feature-test gate and keep workflow/keybinding docs synchronized.
+Test pure layout and formatting behavior in its owning module.
