@@ -22,8 +22,9 @@ Agentty is a Rust workspace of open-source tools for agentic development: a term
 - Follow `crates/AGENTS.md` for Rust conventions, including workspace dependency rules
   when editing the root `Cargo.toml`.
 - Read `design/DESIGN.md` before changing how a web page or the terminal palette looks.
-- Edit files with the harness's edit or patch tool. Do not write ad hoc scripts, such as
-  Python heredocs, to edit sources or inspect processes.
+- Edit files with the harness's edit or patch tool, not ad hoc scripts such as Python
+  heredocs. A mechanical change across files, such as a rename, may use `sed` or
+  `ast-grep`; read the whole diff afterwards.
 
 ## Product vs Repository Scope
 
@@ -96,8 +97,6 @@ apply only here.
   `evaluations/inventory.toml`. Never call an external model API to validate it. A live
   run is optional and only against a local model, as `skills/evaluate-prompts/SKILL.md`
   describes.
-- CI enforces the coverage gate with the `coverage` hook, which generates a fresh report
-  and lists every gap; `coverage-focused` checks one package locally.
 
 ## Quality Gates
 
@@ -118,9 +117,10 @@ exceptions; keep those commands there.
 - Run hooks in the inherited environment. Do not override `CARGO_HOME`, `PREK_HOME`,
   `RUSTC_WRAPPER`, `TMPDIR`, or `CARGO_TARGET_DIR`, or copy registries, toolchains, or
   caches into the worktree: the final validation refuses a build directory outside the
-  checkout, and worktrees share compilations through the compiler cache, never through a
-  build directory. Report environment failures instead of building a replacement
-  environment.
+  checkout; a check in one shared between worktrees can run another branch's build as if
+  it were fresh; and worktrees share compilations only through the compiler cache that
+  `skills/setup-development/SKILL.md` describes. Report environment failures instead of
+  building a replacement environment.
 - Render browser screenshots through Playwright, Puppeteer, or `chrome-headless-shell`.
   Launch a full Chrome or Chromium binary directly only with `--use-mock-keychain` and
   `--password-store=basic`; otherwise each macOS launch requests the user's login
@@ -219,6 +219,3 @@ source routers and doc comments:
 - `docs/site/content/docs/architecture/runtime-flow.md`: orchestration and channels.
 - `docs/site/content/docs/architecture/testability-boundaries.md`: external boundaries.
 - `docs/site/content/docs/architecture/change-recipes.md`: contributor change paths.
-
-Prompt changes follow `skills/evaluate-prompts/SKILL.md` for ownership routing, contract
-checks, and behavioral evaluation.
