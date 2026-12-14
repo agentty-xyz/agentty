@@ -46,6 +46,7 @@ jobs:
         test-sync-server-src
         test-ag-sync-types-src
         test-ag-tui-text-src
+        test-ag-worktree-src
         test-agentty-src
         test-xtask-src
         test-testty-src

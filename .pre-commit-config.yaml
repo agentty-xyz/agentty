@@ -387,6 +387,14 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: test-ag-worktree-src
+        name: cargo nextest ag-worktree src
+        description: Source tests for `crates/ag-worktree/src`.
+        entry: cargo nextest run --locked --timings --profile ci -p ag-worktree --lib
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: test-agentty-src
         name: cargo nextest agentty src
         description: Source tests for `apps/agentty/src`.

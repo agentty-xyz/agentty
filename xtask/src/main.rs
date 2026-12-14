@@ -19,6 +19,7 @@ mod repository;
 mod slow_test;
 mod timing;
 mod validation;
+mod worktree_gc;
 
 use std::process::ExitCode;
 
@@ -92,6 +93,10 @@ enum Command {
     SlowTests(slow_test::Options),
     /// Runs cataloged checks with package selection and target coordination.
     Validate(validation::Options),
+    /// Collects the agent worktrees under `.claude/worktrees/` whose work has
+    /// landed and reports the rest.
+    #[command(name = "worktree-gc")]
+    WorktreeGc(worktree_gc::Options),
 }
 
 /// Runs the selected maintenance command and returns the process exit code.
@@ -117,6 +122,7 @@ fn main() -> ExitCode {
         Some(Command::Fmt(options)) => format_changed::run(&options),
         Some(Command::SlowTests(options)) => slow_test::run(&options),
         Some(Command::Validate(options)) => validation::run(options),
+        Some(Command::WorktreeGc(options)) => worktree_gc::run(&options),
     };
 
     if let Err(err) = result {

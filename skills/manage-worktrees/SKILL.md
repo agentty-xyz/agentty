@@ -68,17 +68,20 @@ Agentty sessions manage their own worktrees and skip this skill.
   never bypasses the hook.
 - Work has landed when the worktree is clean (`git status --porcelain` prints nothing)
   and, after `git fetch origin main`, one of two tests holds. Either the branch holds a
-  commit of its own and every commit of `HEAD` is on `origin/main`
-  (`git rev-list --count HEAD --not origin/main` prints `0`); or the pull request of the
-  branch is `MERGED` and its `headRefOid` equals `HEAD`
-  (`gh pr view <branch> --json state,headRefOid`), which is how a squash merge shows. A
-  pull request in a merge queue is still open.
+  commit of its own, every commit of `HEAD` is on `origin/main`
+  (`git rev-list --count HEAD --not origin/main` prints `0`), and so are the changes of
+  its last work; or the pull request of the branch is `MERGED` and its `headRefOid`
+  equals `HEAD` (`gh pr view <branch> --json state,headRefOid`), which is how a squash
+  merge shows. A pull request in a merge queue is still open.
 - A branch holds a commit of its own when its reflog
-  (`git reflog show --format=%gs <branch>`) has an entry that starts with `commit`,
+  (`git reflog show --format='%H %gs' <branch>`) has an entry that starts with `commit`,
   `cherry-pick`, `revert`, or `am`, or a `merge` or `pull` entry that does not end in
-  `Fast-forward`. A clean worktree with nothing ahead of `origin/main` holds no work
-  when its branch holds no such commit or its `HEAD` is detached: it goes when its agent
-  has finished, or when nothing in it changed for a day.
+  `Fast-forward`. Its last work is the newest entry, of that reflog or of `HEAD`'s when
+  detached, that does not start with `reset:`, `checkout:`, or `branch:`; its changes
+  are on `origin/main` when `git cherry origin/main <hash>` prints no `+` line. A clean
+  worktree with nothing ahead of `origin/main` and its last work on it holds no work
+  when its branch holds no commit of its own or its `HEAD` is detached: it goes when its
+  agent has finished, or when nothing in it changed for a day.
 - A landed worktree goes together with its local branch. Everything else stays until it
   lands or the user says to discard it: uncommitted or untracked files, commits that are
   not on `origin/main`, and a pull request that is open, closed unmerged, or merged from

@@ -524,6 +524,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-worktree"
+version = "0.25.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "agentty"
 version = "0.25.0"
 dependencies = [
@@ -6909,6 +6916,7 @@ name = "xtask"
 version = "0.25.0"
 dependencies = [
  "ag-layout",
+ "ag-worktree",
  "base64 0.23.1",
  "clap",
  "mockall",

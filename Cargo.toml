@@ -38,6 +38,7 @@ ag-telemetry = { path = "crates/ag-telemetry", version = "0.25.0", default-featu
 ag-tui-text = { path = "crates/ag-tui-text", version = "0.25.0" }
 ag-vision = { path = "crates/ag-vision" }
 ag-worker = { path = "crates/ag-worker", version = "0.25.0" }
+ag-worktree = { path = "crates/ag-worktree" }
 testty = { path = "apps/testty", version = "0.25.0" }
 async-trait = "0.1"
 anyhow = "1"

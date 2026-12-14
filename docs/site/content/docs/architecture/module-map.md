@@ -41,6 +41,7 @@ the module docstrings directly.
 | `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
 | `ag-vision`      | Pull-request review core: prompt, tools, agent, body, GitHub API  |
+| `ag-worktree`    | Collector of landed agent worktrees under `.claude/worktrees/`    |
 | `agentty`        | Application composition and TUI                                   |
 | `agentty-vision` | One-shot pull-request review binary for a GitHub Actions job      |
 | `sync-server`    | Self-hosted Sync binary: serving, and member and token commands   |
