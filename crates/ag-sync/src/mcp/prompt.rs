@@ -2,11 +2,15 @@
 //! follows. Each one points to the tools' descriptions for the rules of
 //! filing and recording, so no rule has a second home here.
 
+use ag_sync_types::limit::{WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX};
 use ag_sync_types::onboarding::WORK_TRACKING;
 use ag_sync_types::repository;
 use rmcp::ErrorData;
 use rmcp::model::{GetPromptResult, JsonObject, Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::Value;
+
+use crate::domain::worker;
+use crate::mcp::render::MINUTE_MS;
 
 /// The name of the planning prompt.
 pub(super) const PLAN_GOAL: &str = "plan_goal";
@@ -16,6 +20,9 @@ pub(super) const SETUP_REPOSITORY: &str = "setup_repository";
 
 /// The name of the prompt that imports a repository's open issues.
 pub(super) const IMPORT_ISSUES: &str = "import_issues";
+
+/// The name of the prompt that runs the machine as a worker of a pool.
+pub(super) const RUN_WORKER: &str = "run_worker";
 
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
@@ -66,6 +73,35 @@ pub(super) fn prompts() -> Vec<Prompt> {
             ]),
         )
         .with_title("Import open issues"),
+        Prompt::new(
+            RUN_WORKER,
+            Some(
+                "Run this machine as a worker of a pool: measure and report it, claim each task \
+                 the report answers with the worker's name, start one subagent per task, and keep \
+                 the loop running on a recurring wake.",
+            ),
+            Some(vec![
+                PromptArgument::new("worker")
+                    .with_title("Worker")
+                    .with_description(format!(
+                        "The machine's name, neutral and its own: {}.",
+                        name_rule()
+                    ))
+                    .with_required(true),
+                PromptArgument::new("pool")
+                    .with_title("Pool")
+                    .with_description("The pool the machine belongs to, spelled as a name is.")
+                    .with_required(true),
+                PromptArgument::new("max_slots")
+                    .with_title("Most tasks at once")
+                    .with_description(format!(
+                        "The most tasks the machine runs at once, 1 to {WORKER_SLOTS_MAX}. Leave \
+                         it out for 1."
+                    ))
+                    .with_required(false),
+            ]),
+        )
+        .with_title("Run a worker"),
     ]
 }
 
@@ -77,8 +113,10 @@ pub(super) fn prompts() -> Vec<Prompt> {
 ///
 /// Returns an invalid-params protocol error for a name that is no prompt's,
 /// for a `goal` of the planning prompt that is missing, no text, blank, or too
-/// long, and for a `repository` of the import prompt that is no text or names
-/// no repository.
+/// long, for a `repository` of the import prompt that is no text or names no
+/// repository, and for a `worker` or `pool` of the worker prompt that is
+/// missing or no name, or a `max_slots` that is no whole number of 1 to
+/// [`WORKER_SLOTS_MAX`].
 pub(super) fn get(
     name: &str,
     arguments: Option<&JsonObject>,
@@ -93,6 +131,7 @@ pub(super) fn get(
         )])
         .with_description("Set up the repository for the project, and open the change.")),
         IMPORT_ISSUES => import(arguments),
+        RUN_WORKER => run(arguments),
         _ => Err(ErrorData::invalid_params(
             format!("There is no prompt named {name}."),
             None,
@@ -142,6 +181,53 @@ fn import(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> 
         import_issues(repository.as_deref()),
     )])
     .with_description("Import a repository's open issues after the user confirms a preview."))
+}
+
+/// Returns what a worker's or a pool's name is made of, as
+/// [`worker::identifier`] checks it.
+fn name_rule() -> String {
+    format!(
+        "1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and '-', other than '.' \
+         and '..'"
+    )
+}
+
+/// Returns the worker prompt for the `worker`, `pool`, and optional
+/// `max_slots` of `arguments`.
+fn run(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
+    let argument = |name: &str| arguments.and_then(|arguments| arguments.get(name));
+    let name = |field: &str| {
+        argument(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| worker::identifier(field, value).is_ok())
+            .ok_or_else(|| {
+                ErrorData::invalid_params(
+                    format!("The argument {field} is required: {}.", name_rule()),
+                    None,
+                )
+            })
+    };
+    let worker = name("worker")?;
+    let pool = name("pool")?;
+    let slots = match argument("max_slots") {
+        None | Some(Value::Null) => Some(1),
+        Some(Value::String(text)) => text.trim().parse().ok(),
+        Some(value) => value.as_u64().and_then(|slots| u32::try_from(slots).ok()),
+    }
+    .filter(|slots| (1..=WORKER_SLOTS_MAX).contains(slots))
+    .ok_or_else(|| {
+        ErrorData::invalid_params(
+            format!("The argument max_slots must be a whole number of 1 to {WORKER_SLOTS_MAX}."),
+            None,
+        )
+    })?;
+
+    Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+        Role::User,
+        run_worker(worker, pool, slots),
+    )])
+    .with_description("Run this machine as a worker of its pool, one subagent per task."))
 }
 
 /// Returns the planning prompt's text for `goal`.
@@ -296,6 +382,39 @@ fn import_issues(repository: Option<&str>) -> String {
          answer with record_input, in their words.\n9. End with a summary: the milestones and \
          tasks you filed, each with its issue number, the issues left out, what the guard \
          refused, and the questions still open."
+    )
+}
+
+/// Returns the worker prompt's text for the machine `worker` of the pool
+/// `pool`, which runs at most `slots` tasks at once.
+fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
+    let offline = WORKER_OFFLINE_AFTER_MS / MINUTE_MS;
+
+    format!(
+        "Run this machine as the worker `{worker}` of the pool `{pool}` of your account in Sync, \
+         through the agentty-sync tools, so that it takes ready tasks of your projects and works \
+         on them. The tools' descriptions and answers hold the rules of reporting, claiming, \
+         noting, and finishing: follow them. Never print a token or write one into a file, an \
+         answer, or a commit message.\n\n1. Measure the machine the way report_worker's \
+         description says, including the repositories checked out on it, as owner/name from their \
+         origin remotes.\n2. Call report_worker with the name `{worker}`, the pool `{pool}`, \
+         max_slots {slots}, and what you measured.\n3. When the answer names a task, make the \
+         claim_task call it gives, which names the worker `{worker}`. Then start one subagent for \
+         that task alone, in a checkout of its repository of its own, and hand it the task's \
+         project, its number, and the claim_id. Never claim a task no answer named, and never do \
+         a task's work yourself. Tell the subagent to add a note at least once an hour, also \
+         while it waits on CI; to work until the checks of its pull request are green and only \
+         then finish the task, with the pull request as result_url; never to merge the pull \
+         request; and to release the claim when it cannot go on.\n4. Measure anew and report \
+         again whenever the answer says to. An answer with no task, because no slot is free or \
+         nothing is ready, is no reason to stop: wait for the next report.\n5. Keep this loop \
+         running with your harness's recurring facility, such as Claude Code's /loop, self-paced, \
+         or a scheduled wake-up, and set it up before you wait. When your harness has none, say \
+         so: then the worker reads offline {offline} minutes after its last report and takes no \
+         work until someone runs this again.\n6. Run `{worker}` on this machine alone and give \
+         every other machine a name of its own, because the members of every project the worker \
+         takes a task in see its name.\n7. Each time you wait, say what the worker runs, its free \
+         slots, and when it reports next."
     )
 }
 

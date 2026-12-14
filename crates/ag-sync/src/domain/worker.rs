@@ -142,7 +142,7 @@ pub fn check(report: WorkerReport) -> Result<WorkerReport, Refusal> {
 /// Returns an error unless `value`, the field `field`, is 1 to
 /// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`, and
 /// not `.` or `..`, which a URL path cannot carry as one segment.
-fn identifier(field: &str, value: &str) -> Result<(), Refusal> {
+pub(crate) fn identifier(field: &str, value: &str) -> Result<(), Refusal> {
     let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
     if value.is_empty()
         || value.len() > WORKER_NAME_MAX_CHARS

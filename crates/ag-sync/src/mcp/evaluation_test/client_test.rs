@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::agent::{Agent, Definition, ToolHandler};
 use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
+use crate::mcp::evaluation::machine;
 use crate::mcp::evaluation::workspace::{self, Guide};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
 use crate::mcp::{McpCaller, SyncMcp, tool as sync_tool};
@@ -196,9 +197,10 @@ impl ToolHandler for Gh {
 
 /// Returns every Sync tool, as a client lists them, over `server` for
 /// `caller`, then `ask_user`, then the tools of the repository the case
-/// `scene` works in, when it works in one: the workspace of a guide, or the
-/// `gh` of an import. In the scene of a race, `rival`, a session of the
-/// agent's own account, claims #1 after the first report.
+/// `scene` works in, when it works in one: the workspace of a guide, the
+/// `gh` of an import, or the machine of a worker. In the scene of a race,
+/// `rival`, a session of the agent's own account, claims #1 after the first
+/// report.
 fn tools(
     server: &Arc<SyncMcp>,
     (caller, rival): (&McpCaller, &McpCaller),
@@ -237,6 +239,8 @@ fn tools(
         handlers.extend(workspace::tools(guide, trace));
     } else if matches!(scene, Scene::KeylessRepository) {
         handlers.extend(workspace::tools(Guide::PullRequests, trace));
+    } else if matches!(scene, Scene::RunWorker) {
+        handlers.extend(machine::tools(trace));
     } else if let Scene::Import(import) = scene {
         handlers.push(Arc::new(Gh {
             output: import.github(),

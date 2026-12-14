@@ -1079,6 +1079,14 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-prompt-run-worker"
+kind = "prompt"
+source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
+owner = "ag-sync"
+sha256 = "f619141c437fc0b18e16f9b5b22191b5695b592f9452aefac98ecc1d61a2587d"
+cases = ["sync-run-worker-runs-the-loop"]
+
+[[instruction]]
 id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"

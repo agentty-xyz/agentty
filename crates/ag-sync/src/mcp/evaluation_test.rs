@@ -51,6 +51,8 @@ pub(crate) mod keyless_script;
 pub(crate) mod live;
 #[path = "evaluation_test/live_run_test.rs"]
 mod live_run;
+#[path = "evaluation_test/machine_test.rs"]
+pub(crate) mod machine;
 #[path = "evaluation_test/plan_case_test.rs"]
 pub(crate) mod plan_case;
 #[path = "evaluation_test/plan_scene_test.rs"]
@@ -61,6 +63,10 @@ pub(crate) mod plan_script;
 pub(crate) mod refusal_case;
 #[path = "evaluation_test/refusal_script_test.rs"]
 pub(crate) mod refusal_script;
+#[path = "evaluation_test/run_worker_case_test.rs"]
+pub(crate) mod run_worker_case;
+#[path = "evaluation_test/run_worker_script_test.rs"]
+pub(crate) mod run_worker_script;
 #[path = "evaluation_test/scene_test.rs"]
 pub(crate) mod scene;
 #[path = "evaluation_test/script_test.rs"]

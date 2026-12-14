@@ -358,7 +358,8 @@ async fn the_official_client_lists_no_idea_tool_for_a_project_that_does_not_plan
 }
 
 #[tokio::test]
-async fn the_official_client_lists_and_gets_the_planning_setup_and_import_prompts() -> TestResult {
+async fn the_official_client_lists_and_gets_the_planning_setup_import_and_worker_prompts()
+-> TestResult {
     // Arrange
     let (harness, token) = with_token().await?;
     let url = serve(harness.service).await?;
@@ -392,13 +393,30 @@ async fn the_official_client_lists_and_gets_the_planning_setup_and_import_prompt
     let imported = client
         .get_prompt(GetPromptRequestParams::new("import_issues").with_arguments(repository))
         .await?;
+    let machine = json!({ "worker": "studio", "pool": "home", "max_slots": "2" })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let worker = client
+        .get_prompt(GetPromptRequestParams::new("run_worker").with_arguments(machine))
+        .await?;
     client.cancel().await?;
 
     // Assert
-    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts.len(), 4);
     assert_eq!(prompts[0].name, "plan_goal");
     assert_eq!(prompts[1].name, "setup_repository");
     assert_eq!(prompts[2].name, "import_issues");
+    assert_eq!(prompts[3].name, "run_worker");
+    let worker_text = worker.messages[0]
+        .content
+        .as_text()
+        .map_or_default(|text| text.text.clone());
+    assert!(
+        worker_text.contains("the worker `studio` of the pool `home`")
+            && worker_text.contains("max_slots 2,"),
+        "{worker_text}"
+    );
     assert_eq!(imported.messages.len(), 1);
     let imported_text = imported.messages[0]
         .content
