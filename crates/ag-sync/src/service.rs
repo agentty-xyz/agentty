@@ -2299,7 +2299,7 @@ impl SyncService {
         let OpenGroups {
             mut blocked,
             mut in_progress,
-            ready,
+            ready: _,
             mut ready_to_plan,
             mut waiting,
         } = open_groups(&overview, staleness);
@@ -2312,7 +2312,9 @@ impl SyncService {
             order,
             positions,
             tasks: mut unclaimed,
-        } = self.ready_tasks(project, &overview, ready, limits).await?;
+        } = self
+            .ready_tasks(project, &overview, staleness, limits)
+            .await?;
         let lanes = lane_milestones(&overview.milestones);
         let runway = queue_runway(&overview, &positions);
         let queue = owner_queue(
@@ -2381,16 +2383,17 @@ impl SyncService {
         })
     }
 
-    /// Returns the tasks ready to take of `project`, which `ready` holds
-    /// unordered from the same `overview`, with the order they follow:
-    /// none cut, sorted by the effective position of their milestones, then
-    /// by [`ReadyOrder`]. The second read that derives the order is skipped
+    /// Returns the tasks ready to take of `project`, read from its
+    /// `overview` at `staleness`, with the order they follow: the unclaimed
+    /// tasks that are neither blocked nor waiting nor checkpoints, none cut,
+    /// sorted by the effective position of their milestones, then by
+    /// [`ReadyOrder`]. The second read that derives the order is skipped
     /// when no open task waits on another.
     async fn ready_tasks(
         &self,
         project: &ProjectAccess,
         overview: &Overview,
-        ready: Vec<TaskSummary>,
+        staleness: Staleness,
         limits: RoadmapLimits,
     ) -> Result<ReadyTasks, SyncError> {
         let order = if has_waiting_tasks(&overview.unmet) {
@@ -2399,7 +2402,7 @@ impl SyncService {
             ReadyOrder::Number
         };
         let positions = effective_positions(&lane_milestones(&overview.milestones));
-        let mut tasks = ready;
+        let mut tasks = open_groups(overview, staleness).ready;
         sort_ready(&mut tasks, &order, &positions);
 
         Ok(ReadyTasks {
