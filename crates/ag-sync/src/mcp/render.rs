@@ -22,14 +22,15 @@ use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 
 use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
+use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pairs, Reason, SHARED_WORDS};
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::service::{
-    Context, CreatedTask, FinishedWork, GrantedClaim, MilestoneRead, ParallelWork, ReadyOrder,
-    SearchAnswer, SearchHit,
+    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, MilestoneRead,
+    ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -1089,12 +1090,44 @@ fn joined(items: &[String]) -> String {
     }
 }
 
+/// Returns the lines that say what each of `costs` is, each on a line of
+/// its own after a line break and starting with `indent`, or nothing when
+/// there are none: a dependency that makes the project's longest open
+/// chain longer, with the rule for keeping it, and one another open path
+/// already implies.
+fn cost_lines(costs: &[Cost], indent: &str) -> String {
+    let mut lines = String::new();
+    for cost in costs {
+        let edge = cost.edge();
+        let (task, other) = (edge.task, edge.depends_on);
+        let _ = match cost {
+            Cost::Lengthens { now, was, .. } => write!(
+                lines,
+                "\n{indent}#{task} waiting on #{other} makes the longest chain {now} tasks (was \
+                 {was}). Keep it only if #{task}'s idea needs or conflicts with #{other}'s; \
+                 shared files are never a reason."
+            ),
+            Cost::Implied { by, .. } => write!(
+                lines,
+                "\n{indent}#{task} waiting on #{other} is implied by #{task} waiting on #{by}: it \
+                 adds no order."
+            ),
+        };
+    }
+
+    lines
+}
+
 /// Returns the answer of `edit_task_dependencies`.
-pub(crate) fn dependencies_edited(detail: &TaskDetail) -> String {
-    dependency_sentence(
+pub(crate) fn dependencies_edited(edited: &EditedDependencies) -> String {
+    let detail = &edited.detail;
+    let mut text = dependency_sentence(
         detail.task.number,
         detail.dependencies.as_deref().unwrap_or_default(),
-    )
+    );
+    text.push_str(&cost_lines(&edited.costs, ""));
+
+    text
 }
 
 /// Returns the answer of `create_task`.
@@ -1122,6 +1155,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
             dependency_sentence(task.number, &created.dependencies)
         );
     }
+    text.push_str(&cost_lines(&created.costs, ""));
     if let Some(answer) = decision_answer_lines(task, "") {
         text.push('\n');
         text.push_str(&answer);
@@ -1281,6 +1315,7 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
                 dependency_sentence(task.number, &created.dependencies)
             );
         }
+        text.push_str(&cost_lines(&created.costs, INDENT));
         if let Some(answer) = decision_answer_lines(task, INDENT) {
             text.push('\n');
             text.push_str(&answer);

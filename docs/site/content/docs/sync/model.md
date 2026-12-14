@@ -168,6 +168,13 @@ lands. Unclaimed tasks that wait on an open task or milestone read as `waiting`,
 `blocked` when it is [blocked](#sync-model-blocks), gated by a required person's answer,
 or depends on a canceled task.
 
+When `create_task`, `create_tasks`, or `edit_task_dependencies` adds a dependency on an
+open task, the answer says what it costs the work that can run in parallel: a dependency
+that is a step of the project's longest open chain, when the change made that chain
+longer, is named with the chain's old and new length and the rule above for keeping it,
+and one already [implied](#sync-model-roadmap) is named as adding no order. Any other
+dependency adds no note, and the note never refuses the change.
+
 Past a depth of 10<!--=PLANNING_HORIZON--> open tasks in a row, a task must be a
 checkpoint: Sync refuses a creation or a change that takes a task that is no checkpoint
 deeper than that.

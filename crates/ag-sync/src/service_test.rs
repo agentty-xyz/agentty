@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
@@ -37,7 +38,7 @@ use crate::body::{
     ReportActivity, StartWork, SubmitIdea, TaskAction,
 };
 use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
-use crate::domain::dependency::DependencyChange;
+use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::{Refusal, SyncError};
@@ -688,7 +689,8 @@ async fn agents_create_with_dependencies_and_change_them_later() -> TestResult {
                 Some(" planner "),
             ),
         )
-        .await?;
+        .await?
+        .detail;
     let history = service.task_detail(&own(PROJECT_KEY)?, 4).await?;
     let target = service.task_detail(&own(PROJECT_KEY)?, 1).await?;
 
@@ -2244,6 +2246,96 @@ async fn a_claim_says_what_it_waits_on_and_a_finish_what_it_made_ready() -> Test
     assert_eq!(numbers(&finished.still_open), [1]);
     assert_eq!(numbers(&finished.ready), [3]);
     assert_eq!(free.waits_on, Vec::new(), "a done dependency is met");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_dependency_answers_what_it_costs_on_the_task_it_names() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let edge = |task, depends_on| Edge { depends_on, task };
+    service
+        .create_task(project, &octocat(), &request("Lay the base", false))
+        .await?;
+
+    // Act: #2 waits on #1; #3 on #2 and #4 on #3 in one call; then #4 on #1.
+    let created = service
+        .create_task(
+            project,
+            &octocat(),
+            &TaskRequest {
+                depends_on: vec![1],
+                ..request("Build on it", false)
+            },
+        )
+        .await?;
+    let call = service
+        .create_tasks(
+            project,
+            &octocat(),
+            &[
+                PlannedRequest {
+                    depends_on_new: Vec::new(),
+                    request: TaskRequest {
+                        depends_on: vec![2],
+                        ..request("Ship it", false)
+                    },
+                },
+                planned("Announce the release", &[1]),
+            ],
+        )
+        .await?;
+    let edited = service
+        .edit_task_dependencies(
+            project,
+            &octocat(),
+            4,
+            (
+                DependencyChange {
+                    add: vec![1],
+                    remove: Vec::new(),
+                },
+                None,
+            ),
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(
+        created.costs,
+        [Cost::Lengthens {
+            edge: edge(2, 1),
+            now: 2,
+            was: 1,
+        }]
+    );
+    let costs: Vec<Vec<Cost>> = call.into_iter().map(|created| created.costs).collect();
+    assert_eq!(
+        costs,
+        [
+            vec![Cost::Lengthens {
+                edge: edge(3, 2),
+                now: 4,
+                was: 2,
+            }],
+            vec![Cost::Lengthens {
+                edge: edge(4, 3),
+                now: 4,
+                was: 2,
+            }],
+        ]
+    );
+    assert_eq!(
+        edited.costs,
+        [Cost::Implied {
+            by: 3,
+            edge: edge(4, 1),
+        }]
+    );
+    assert_eq!(edited.detail.task.depends_on, Some(vec![1, 3]));
 
     Ok(())
 }

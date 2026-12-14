@@ -1,7 +1,8 @@
+use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::{Change, Edge};
 
 use crate::domain::dependency::{
-    DependencyChange, check_cycle, event_body, plan, plan_call, plan_new,
+    Cost, DependencyChange, check_cycle, costs, event_body, plan, plan_call, plan_new,
 };
 use crate::domain::refusal::Refusal;
 use crate::domain::task::test_support::open_task;
@@ -194,4 +195,135 @@ fn a_call_resolves_earlier_positions_and_refuses_the_rest() {
         twenty_exactly.map(|all| all.last().map(Vec::len)),
         Ok(Some(20))
     );
+}
+
+fn edge(task: u64, depends_on: u64) -> Edge {
+    Edge { depends_on, task }
+}
+
+/// Returns open tasks 1 to `last`, where each of 2 to `chain` depends on
+/// the one before and the rest stand alone.
+fn graph(chain: u64, last: u64) -> OpenGraph {
+    OpenGraph {
+        edges: (2..=chain).map(|task| edge(task, task - 1)).collect(),
+        tasks: (1..=last).collect(),
+    }
+}
+
+/// Returns `before` with `added` and what they cost.
+fn costs_of(before: &OpenGraph, added: &[Edge]) -> Vec<Cost> {
+    let mut after = before.clone();
+    after.edges.extend(added);
+
+    costs(before, &after)
+}
+
+#[test]
+fn a_dependency_that_lengthens_the_longest_chain_costs_its_old_and_new_length() {
+    // Arrange: #1 <- #2 <- #3, and #4 and #5 on their own.
+    let before = graph(3, 5);
+
+    // Act
+    let longer = costs_of(&before, &[edge(4, 3)]);
+    let shorter = costs_of(&before, &[edge(4, 1)]);
+    let beside = costs_of(&before, &[edge(5, 1), edge(4, 3)]);
+    let steps = costs_of(&before, &[edge(5, 4), edge(5, 1), edge(4, 3)]);
+
+    // Assert
+    let lengthens = |edge, now| Cost::Lengthens { edge, now, was: 3 };
+    assert_eq!(longer, vec![lengthens(edge(4, 3), 4)]);
+    assert_eq!(longer[0].edge(), edge(4, 3));
+    assert_eq!(shorter, Vec::new());
+    assert_eq!(beside, vec![lengthens(edge(4, 3), 4)]);
+    assert_eq!(
+        steps,
+        vec![
+            lengthens(edge(4, 3), 5),
+            Cost::Implied {
+                by: 4,
+                edge: edge(5, 1),
+            },
+            lengthens(edge(5, 4), 5),
+        ]
+    );
+}
+
+#[test]
+fn a_dependency_another_open_path_implies_adds_no_order() {
+    // Arrange: #1 <- #2 <- #3, and #3 also depends on #4, which reaches #7
+    // through both #5 and #6 and never reaches #1.
+    let mut before = graph(3, 7);
+    before
+        .edges
+        .extend([edge(3, 4), edge(4, 5), edge(4, 6), edge(5, 7), edge(6, 7)]);
+
+    // Act
+    let implied = costs_of(&before, &[edge(3, 1)]);
+
+    // Assert
+    let cost = Cost::Implied {
+        by: 2,
+        edge: edge(3, 1),
+    };
+    assert_eq!(implied, vec![cost]);
+    assert_eq!(cost.edge(), edge(3, 1));
+}
+
+#[test]
+fn a_dependency_on_a_closed_task_or_with_no_cost_adds_nothing() {
+    // Arrange: #1 <- #2, and #3 on its own; #9 is closed.
+    let before = graph(2, 3);
+
+    // Act
+    let closed = costs_of(&before, &[edge(3, 9)]);
+    let none = costs_of(&before, &[]);
+    let parallel = costs_of(&before, &[edge(3, 1)]);
+
+    // Assert
+    assert_eq!(closed, Vec::new());
+    assert_eq!(none, Vec::new());
+    assert_eq!(parallel, Vec::new());
+}
+
+#[test]
+fn a_projects_first_dependency_lengthens_a_chain_of_one() {
+    // Arrange: a project with no open task before a call that files #1 and
+    // #2, the second waiting on the first.
+    let before = OpenGraph::default();
+    let after = OpenGraph {
+        edges: vec![edge(2, 1)],
+        tasks: [1, 2].into(),
+    };
+
+    // Act
+    let first = costs(&before, &after);
+
+    // Assert
+    assert_eq!(
+        first,
+        vec![Cost::Lengthens {
+            edge: edge(2, 1),
+            now: 2,
+            was: 1,
+        }]
+    );
+}
+
+#[test]
+fn a_change_that_moves_a_task_to_an_equal_chain_costs_nothing() {
+    // Arrange: #1 <- #2 <- #3 <- #6 and #7 <- #4 <- #5; #6 moves from #3 to
+    // #5, so the longest chain holds four tasks before and after.
+    let mut before = graph(3, 7);
+    before.edges.extend([edge(6, 3), edge(4, 7), edge(5, 4)]);
+    let change = Change {
+        added: vec![5],
+        added_open: vec![5],
+        removed: vec![3],
+    };
+
+    // Act
+    let moved = costs(&before, &before.with_change(6, &change));
+
+    // Assert
+    assert_eq!(moved, Vec::new());
 }

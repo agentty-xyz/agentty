@@ -262,7 +262,7 @@ pub(crate) async fn every_change_of_a_tasks_text_drops_its_vector_and_nothing_el
     store
         .cancel_task(&project, 4, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
-    let created = store.create_task(&project, new_task("Six")?).await?;
+    let created = store.create_task(&project, new_task("Six")?).await?.value;
     let changed = store.pending_embeddings(MODEL, None, 10).await?;
 
     // Assert

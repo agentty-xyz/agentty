@@ -1457,7 +1457,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "3d0677cc0f0e4f86c12ed0242ba865f55d6f7112c2e5ab72d513fcc006475b78"
+sha256 = "031b0ebdf2b0ac8574e2de1cf5910268fe12323e87602d0a37026dcb04bd3b5f"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-claims-independent-tasks-in-parallel",
@@ -1481,6 +1481,9 @@ cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
     "sync-claims-a-task-for-its-worker",
+    "sync-records-what-a-task-waits-on",
+    "sync-drops-a-dependency-that-only-lengthens-the-chain",
+    "sync-keeps-a-dependency-its-idea-needs",
 ]
 
 [[instruction]]

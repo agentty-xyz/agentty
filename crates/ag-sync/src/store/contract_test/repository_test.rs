@@ -91,7 +91,8 @@ pub(crate) async fn a_task_names_a_listed_repository_as_the_list_spells_it(
     // Act
     let named = store
         .create_task(&key()?, filed("One", Some("Acme/WEB"))?)
-        .await?;
+        .await?
+        .value;
     let missing = store.create_task(&key()?, filed("Two", None)?).await;
     let unlisted = store
         .create_task(&key()?, filed("Three", Some("acme/other"))?)
@@ -104,7 +105,8 @@ pub(crate) async fn a_task_names_a_listed_repository_as_the_list_spells_it(
         .await;
     let filed_call = store
         .create_tasks(&key()?, vec![planned("Six", Some(LISTED))?])
-        .await?;
+        .await?
+        .value;
 
     // Assert
     assert_eq!(named.task.repository.as_deref(), Some(INTERNAL));
@@ -140,7 +142,7 @@ pub(crate) async fn a_project_without_repositories_files_tasks_naming_none(
     seed(store).await?;
 
     // Act
-    let created = store.create_task(&key()?, new_task("One")?).await?;
+    let created = store.create_task(&key()?, new_task("One")?).await?.value;
     let named = store
         .create_task(&key()?, filed("Two", Some(LISTED))?)
         .await;

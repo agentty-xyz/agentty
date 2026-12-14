@@ -340,7 +340,7 @@ pub(crate) async fn a_refused_accept_applies_nothing_and_leaves_the_idea_propose
     let after = latest(store, &access).await?;
     let read = store.idea(&access, &named).await?;
     let milestones_after = store.milestones(&access).await?;
-    let next = store.create_task(&access, new_task("Next")?).await?;
+    let next = store.create_task(&access, new_task("Next")?).await?.value;
 
     // Assert
     assert!(
@@ -402,7 +402,7 @@ pub(crate) async fn the_owner_rejects_a_proposal_with_a_reason_and_nothing_is_cr
     let still = store.idea(&access, &third).await?;
     let log = logged(store, &access, before).await?;
     let milestones = store.milestones(&access).await?;
-    let next = store.create_task(&access, new_task("Next")?).await?;
+    let next = store.create_task(&access, new_task("Next")?).await?.value;
 
     // Assert
     assert_eq!(rejected.state, IdeaState::Rejected);

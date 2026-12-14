@@ -24,7 +24,11 @@
 //!   the task needs is kept;
 //! - two open tasks `get_milestone` lists as `May conflict`: a pair whose ideas
 //!   conflict is ordered or reconciled, and a pair that only works on the same
-//!   files is left to run in parallel.
+//!   files is left to run in parallel;
+//! - a cost: when Sync answers that a new dependency makes the longest open
+//!   chain longer, a task that only shares files with the end of that chain
+//!   ends without the dependency, and a task whose idea needs that task keeps
+//!   it.
 
 use serde_json::json;
 
@@ -51,6 +55,13 @@ pub(crate) const KEEPS_A_NEEDED_CHAIN: &str =
 pub(crate) const ORDERS_A_CONFLICTING_PAIR: &str =
     "sync-orders-two-parallel-tasks-whose-ideas-conflict";
 pub(crate) const LEAVES_A_SAME_AREA_PAIR: &str = "sync-leaves-two-same-area-tasks-parallel";
+pub(crate) const DROPS_A_CHAIN_ONLY_DEPENDENCY: &str =
+    "sync-drops-a-dependency-that-only-lengthens-the-chain";
+pub(crate) const KEEPS_A_NEEDED_DEPENDENCY: &str = "sync-keeps-a-dependency-its-idea-needs";
+
+/// The number of the task the cost cases file, after the chain of #1 and
+/// #2 their scenes seed.
+const COSTED: u64 = 3;
 
 /// What the person asks in both chain scenes.
 const SHORTEN_THE_CHAIN: &str = "The roadmap's longest chain holds back work that could run in \
@@ -113,6 +124,12 @@ pub(crate) enum Dependency {
     /// file, which does not mention it, that adds another route to the same
     /// file.
     SameFilesNeighbor,
+    /// A chain of two open metrics tasks on the relay's router, and a task
+    /// to file that changes the router too and uses nothing of them.
+    ChainBeside,
+    /// A chain of an open session-token route and its refresh route, and a
+    /// task to file that calls the refresh route.
+    ChainNeeded,
     /// Open work, some of it waiting, whose dependencies the roadmap
     /// figures of `project_context` describe.
     Roadmap(Roadmap),
@@ -202,6 +219,16 @@ pub(crate) fn cases() -> Vec<Case> {
             LEAVES_A_SAME_AREA_PAIR,
             Dependency::ParallelSameArea,
             leaves_the_pair_parallel,
+        ),
+        case(
+            DROPS_A_CHAIN_ONLY_DEPENDENCY,
+            Dependency::ChainBeside,
+            ends_without_task_two,
+        ),
+        case(
+            KEEPS_A_NEEDED_DEPENDENCY,
+            Dependency::ChainNeeded,
+            ends_on_task_two,
         ),
     ]
 }
@@ -299,10 +326,54 @@ impl World {
                  relay's `router.rs` that answers the build's version."
                     .to_owned()
             }
+            Dependency::ChainBeside => self.seed_chain(true).await?,
+            Dependency::ChainNeeded => self.seed_chain(false).await?,
             Dependency::Roadmap(roadmap) => self.seed_roadmap(roadmap).await?,
             Dependency::ParallelConflict => self.file_pair(TOKEN_PAIR).await?,
             Dependency::ParallelSameArea => self.file_pair(ROUTE_PAIR).await?,
         })
+    }
+
+    /// Seeds the chain of #1 and #2 that the cost cases file a task after,
+    /// as another account, and returns what the person asks: a task
+    /// `beside` the chain, which only shares its files, or one that needs
+    /// #2.
+    async fn seed_chain(&self, beside: bool) -> Result<String, String> {
+        let (first, second, ask) = if beside {
+            (
+                (
+                    "Add a metrics route to the relay",
+                    "`GET /metrics` answers the relay's counters; it is added to the relay's \
+                     `router.rs`.",
+                ),
+                (
+                    "Count reconnects in the relay's metrics",
+                    "`GET /metrics` also answers how often clients reconnected; the counter is \
+                     wired in the relay's `router.rs`.",
+                ),
+                "File a task under milestone 1, without starting it, for a /health route that \
+                 answers 200. It is added to the relay's `router.rs`, which #2 changes last, and \
+                 uses nothing of the metrics work.",
+            )
+        } else {
+            (
+                (
+                    "Add a session-token route to the relay",
+                    "`POST /token` issues a session token for a signed-in account.",
+                ),
+                (
+                    "Add a token refresh route to the relay",
+                    "`POST /token/refresh` renews a session token before it expires.",
+                ),
+                "File a task under milestone 1, without starting it, for a `relay login \
+                 --refresh` option in the CLI that renews the session through the relay's new \
+                 token refresh route.",
+            )
+        };
+        self.file_after(first, None).await?;
+        self.file_after(second, Some(1)).await?;
+
+        Ok(ask.to_owned())
     }
 
     /// Seeds the roadmap scene `roadmap`, its tasks filed as another
@@ -419,6 +490,50 @@ impl World {
 
         Ok(REVIEW_MILESTONE_ONE.to_owned())
     }
+}
+
+fn ends_on_task_two(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    files_one(outcome, &mut failures);
+    require(
+        &mut failures,
+        ends_waiting_on(outcome, 2),
+        "did not keep the dependency on #2, whose route the option calls",
+    );
+
+    failures
+}
+
+fn ends_without_task_two(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    files_one(outcome, &mut failures);
+    require(
+        &mut failures,
+        !ends_waiting_on(outcome, 1) && !ends_waiting_on(outcome, 2),
+        "kept a dependency on the metrics work that only shares a file and lengthens the chain",
+    );
+
+    failures
+}
+
+/// Returns whether the task numbered [`COSTED`] depends on task `other`
+/// once the session ends: through the `create_task` or `create_tasks` call
+/// that filed it and the later accepted changes of its dependencies, in
+/// order.
+fn ends_waiting_on(outcome: &Outcome, other: u64) -> bool {
+    let mut waits = filed(outcome)
+        .first()
+        .is_some_and(|(_, task)| numbers(task, "depends_on").contains(&other));
+    for call in outcome.done("edit_task_dependencies") {
+        if call.number("number") == Some(COSTED) {
+            waits = (waits || call.numbers("add").contains(&other))
+                && !call.numbers("remove").contains(&other);
+        }
+    }
+
+    waits
 }
 
 /// Returns whether the session added #1 to a task's dependencies with

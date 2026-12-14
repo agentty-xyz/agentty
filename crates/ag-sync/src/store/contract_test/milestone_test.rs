@@ -132,7 +132,10 @@ pub(crate) async fn a_task_is_created_only_under_an_open_milestone(
     close_as(store, 2, MilestoneStatus::Done, TEST_NOW_MS).await?;
 
     // Act
-    let created = store.create_task(&key()?, new_task_in("Filed", 1)?).await?;
+    let created = store
+        .create_task(&key()?, new_task_in("Filed", 1)?)
+        .await?
+        .value;
     let closed = store.create_task(&key()?, new_task_in("Late", 2)?).await;
     let missing = store.create_task(&key()?, new_task_in("Lost", 9)?).await;
     let view = store.task(&key()?, 1, None).await?;
@@ -465,7 +468,10 @@ pub(crate) async fn each_project_files_under_its_own_milestone_of_a_shared_numbe
     create_tasks(store, &["Ours"]).await?;
 
     // Act: each write that names M1 in `other` must name `other`'s M1.
-    let created = store.create_task(&other, new_task_in("Filed", 1)?).await?;
+    let created = store
+        .create_task(&other, new_task_in("Filed", 1)?)
+        .await?
+        .value;
     store.create_task(&other, new_task_in("Moved", 2)?).await?;
     let moved = store
         .set_task_milestone(&other, 2, 1, &admin(), TEST_NOW_MS + 1)

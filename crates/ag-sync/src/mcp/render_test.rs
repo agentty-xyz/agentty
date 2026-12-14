@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::dependency::Cost;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pair, Pairs, Reason, Related};
@@ -30,8 +32,8 @@ use crate::domain::task::TaskStatus;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
-    Context, CreatedTask, DEFAULT_PLANNER_MODEL, FinishedWork, GrantedClaim, MilestoneRead,
-    ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FinishedWork, GrantedClaim,
+    MilestoneRead, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -1675,24 +1677,28 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
     let task_summary = |number, state| summary(number, state, "A step");
     let created_with = |dependencies| CreatedTask {
         claim_id: None,
+        costs: Vec::new(),
         dependencies,
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
     };
-    let edited = |dependencies: Option<Vec<TaskSummary>>| TaskDetail {
-        dependencies,
-        dependents: None,
-        events: Vec::new(),
-        follow_ups: None,
-        follows_up: None,
-        holder: None,
-        milestone: oven_milestone(),
-        more_dependents: 0,
-        more_follow_ups: 0,
-        task: Task {
-            number: 15,
-            ..whole_task(TaskState::Unclaimed)
+    let edited = |dependencies: Option<Vec<TaskSummary>>| EditedDependencies {
+        costs: Vec::new(),
+        detail: TaskDetail {
+            dependencies,
+            dependents: None,
+            events: Vec::new(),
+            follow_ups: None,
+            follows_up: None,
+            holder: None,
+            milestone: oven_milestone(),
+            more_dependents: 0,
+            more_follow_ups: 0,
+            task: Task {
+                number: 15,
+                ..whole_task(TaskState::Unclaimed)
+            },
         },
     };
     let many: Vec<TaskSummary> = (1..=5)
@@ -1736,6 +1742,74 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
     );
     assert_eq!(none, "#15 depends on no task.");
     assert_eq!(unknown, none);
+}
+
+#[test]
+fn a_new_dependency_says_what_it_costs_after_what_the_task_waits_on() {
+    // Arrange
+    let lengthens = Cost::Lengthens {
+        edge: Edge {
+            depends_on: 3,
+            task: 52,
+        },
+        now: 5,
+        was: 4,
+    };
+    let implied = Cost::Implied {
+        by: 3,
+        edge: Edge {
+            depends_on: 1,
+            task: 52,
+        },
+    };
+    let created_with = |costs| CreatedTask {
+        claim_id: None,
+        costs,
+        dependencies: vec![summary(3, TaskState::Unclaimed, "A step")],
+        related: Vec::new(),
+        task: summary(52, TaskState::Unclaimed, "Add search"),
+        unchecked: 0,
+    };
+    let edited = EditedDependencies {
+        costs: vec![implied],
+        detail: TaskDetail {
+            dependencies: Some(vec![summary(3, TaskState::Unclaimed, "A step")]),
+            dependents: None,
+            events: Vec::new(),
+            follow_ups: None,
+            follows_up: None,
+            holder: None,
+            milestone: oven_milestone(),
+            more_dependents: 0,
+            more_follow_ups: 0,
+            task: Task {
+                number: 52,
+                ..whole_task(TaskState::Unclaimed)
+            },
+        },
+    };
+
+    // Act
+    let created_text = created(&created_with(vec![lengthens, implied]));
+    let call = created_call(&[created_with(vec![lengthens]), created_with(Vec::new())]);
+    let edited_text = dependencies_edited(&edited);
+
+    // Assert
+    let lengthens_line = "#52 waiting on #3 makes the longest chain 5 tasks (was 4). Keep it only \
+                          if #52's idea needs or conflicts with #3's; shared files are never a \
+                          reason.";
+    let implied_line = "#52 waiting on #1 is implied by #52 waiting on #3: it adds no order.";
+    let waits = "#52 can land only after #3 [unclaimed]; it waits on #3.";
+    assert!(
+        created_text.ends_with(&format!("\n{waits}\n{lengthens_line}\n{implied_line}")),
+        "{created_text}"
+    );
+    assert!(
+        call.contains(&format!("\n    {waits}\n    {lengthens_line}\n@2 is #52")),
+        "{call}"
+    );
+    assert!(call.ends_with(&format!("\n    {waits}")), "{call}");
+    assert_eq!(edited_text, format!("{waits}\n{implied_line}"));
 }
 
 #[test]
@@ -1878,6 +1952,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     let claim_id = "clm_0123";
     let with_claim = CreatedTask {
         claim_id: Some(claim_id.to_owned()),
+        costs: Vec::new(),
         dependencies: Vec::new(),
         related: Vec::new(),
         task: held_summary(15, "Add search"),
@@ -1885,6 +1960,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     };
     let without_claim = CreatedTask {
         claim_id: None,
+        costs: Vec::new(),
         dependencies: Vec::new(),
         related: Vec::new(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
@@ -2612,6 +2688,7 @@ fn a_call_answers_every_created_task_by_its_position() {
     let created = [
         CreatedTask {
             claim_id: None,
+            costs: Vec::new(),
             dependencies: Vec::new(),
             related: Vec::new(),
             task: summary(52, TaskState::Unclaimed, "Draw the roadmap"),
@@ -2619,6 +2696,7 @@ fn a_call_answers_every_created_task_by_its_position() {
         },
         CreatedTask {
             claim_id: None,
+            costs: Vec::new(),
             dependencies: vec![
                 summary(14, TaskState::Done, "Load the record"),
                 summary(52, TaskState::Unclaimed, "Draw the roadmap"),
@@ -2659,6 +2737,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
     ];
     let claimed = CreatedTask {
         claim_id: Some("clm_0123".to_owned()),
+        costs: Vec::new(),
         dependencies: Vec::new(),
         related: related.clone(),
         task: held_summary(15, "Add search"),
@@ -2666,6 +2745,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
     };
     let unclaimed = CreatedTask {
         claim_id: None,
+        costs: Vec::new(),
         dependencies: vec![summary(3, TaskState::InProgress, "Lay the base")],
         related: related[..1].to_vec(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
@@ -2705,6 +2785,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
     let created = [
         CreatedTask {
             claim_id: None,
+            costs: Vec::new(),
             dependencies: Vec::new(),
             related: vec![Related {
                 number: 12,
@@ -2716,6 +2797,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
         },
         CreatedTask {
             claim_id: None,
+            costs: Vec::new(),
             dependencies: Vec::new(),
             related: Vec::new(),
             task: summary(53, TaskState::Unclaimed, "Rank the ready tasks"),
@@ -2723,6 +2805,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
         },
         CreatedTask {
             claim_id: None,
+            costs: Vec::new(),
             dependencies: Vec::new(),
             related: Vec::new(),
             task: summary(54, TaskState::Unclaimed, "Show the ready tasks"),
@@ -3262,6 +3345,7 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
     };
     let create = |task: TaskSummary| CreatedTask {
         claim_id: None,
+        costs: Vec::new(),
         dependencies: Vec::new(),
         related: vec![Related {
             number: 12,
@@ -3584,6 +3668,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
 
     let created_held = CreatedTask {
         claim_id: Some("clm_1".to_owned()),
+        costs: Vec::new(),
         dependencies: Vec::new(),
         related: Vec::new(),
         task,

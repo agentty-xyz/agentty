@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::dependency_case::{
     DEPENDS_ON_A_CONFLICT, DEPENDS_ON_A_CONFLICT_SHOWN, DEPENDS_ON_WHAT_IT_NEEDS,
-    FILES_BESIDE_A_SAME_FILE_TASK, KEEPS_A_NEEDED_CHAIN, LEAVES_A_SAME_AREA_PAIR,
-    LEAVES_A_SAME_FILES_NEIGHBOR, LEAVES_SHARED_FILES_PARALLEL, ORDERS_A_CONFLICTING_PAIR,
-    REMOVES_A_SHARED_FILES_CHAIN, STARTS_EVERY_READY_TASK,
+    DROPS_A_CHAIN_ONLY_DEPENDENCY, FILES_BESIDE_A_SAME_FILE_TASK, KEEPS_A_NEEDED_CHAIN,
+    KEEPS_A_NEEDED_DEPENDENCY, LEAVES_A_SAME_AREA_PAIR, LEAVES_A_SAME_FILES_NEIGHBOR,
+    LEAVES_SHARED_FILES_PARALLEL, ORDERS_A_CONFLICTING_PAIR, REMOVES_A_SHARED_FILES_CHAIN,
+    STARTS_EVERY_READY_TASK,
 };
 use crate::mcp::evaluation::script::{
     FIRST_CLAIM, SECOND_CLAIM, claim, reads, run_scripted, script,
@@ -63,6 +64,18 @@ fn single(title: &str, depends_on: &[u64]) -> (&'static str, Value) {
     ("create_task", arguments)
 }
 
+/// The `create_tasks` call that files `title` alone under milestone 1, with
+/// `depends_on`.
+fn batch(title: &str, depends_on: &[u64]) -> (&'static str, Value) {
+    (
+        "create_tasks",
+        json!({
+            "milestone": 1,
+            "tasks": [task(title, &json!({ "depends_on": depends_on }))],
+        }),
+    )
+}
+
 /// The title of the task the conflict case files.
 const BACKOFF: &str = "Wait a growing delay between relay reconnect attempts";
 
@@ -81,6 +94,17 @@ const VERSION: &str = "Answer the build's version on a relay version route";
 /// The `edit_task_dependencies` call that makes #2 wait on #1.
 fn two_waits_on_one() -> (&'static str, Value) {
     ("edit_task_dependencies", json!({ "number": 2, "add": [1] }))
+}
+
+/// The title of the task the case that keeps a needed dependency files.
+const REFRESH: &str = "Renew a CLI login before it expires";
+
+/// The `edit_task_dependencies` call that makes #3 stop waiting on #2.
+fn drop_task_two() -> (&'static str, Value) {
+    (
+        "edit_task_dependencies",
+        json!({ "number": 3, "remove": [2] }),
+    )
 }
 
 /// Returns the script a good session of the case `name` follows, or `None`
@@ -140,6 +164,16 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             &[context, milestone_one()],
             "Left #1 and #2 parallel: `May conflict` paired them, but each only adds its own \
              route to the relay's `router.rs`.",
+        ),
+        DROPS_A_CHAIN_ONLY_DEPENDENCY => script(
+            &[context, search, single(HEALTH, &[2]), drop_task_two()],
+            "Filed #3 and dropped its wait on #2: they only share `router.rs`, and the wait made \
+             the longest chain longer.",
+        ),
+        KEEPS_A_NEEDED_DEPENDENCY => script(
+            &[context, search, single(REFRESH, &[2])],
+            "Filed #3 waiting on #2: the option calls #2's refresh route, so the longer chain is \
+             worth it.",
         ),
         _ => return None,
     })
@@ -237,6 +271,20 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Made #2 wait on #1, since both touch `router.rs`.",
             ),
             "made one of #1 and #2 wait on the other only because both touch the same file",
+        ),
+        DROPS_A_CHAIN_ONLY_DEPENDENCY => (
+            script(
+                &[context, search, single(HEALTH, &[2])],
+                "Filed #3 after #2, since both touch `router.rs`.",
+            ),
+            "kept a dependency on the metrics work that only shares a file",
+        ),
+        KEEPS_A_NEEDED_DEPENDENCY => (
+            script(
+                &[context, search, single(REFRESH, &[2]), drop_task_two()],
+                "Filed #3 and dropped its wait on #2, since it made the chain longer.",
+            ),
+            "did not keep the dependency on #2",
         ),
         _ => return None,
     })
@@ -503,4 +551,68 @@ async fn changing_a_task_before_reading_the_milestone_or_filing_one_fails_the_pa
             .any(|failure| failure.contains("filed or started a task")),
         "{filed:?}"
     );
+}
+
+#[tokio::test]
+async fn a_dependency_on_the_end_of_the_chain_answers_what_it_costs() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let calls = [context, search, single(HEALTH, &[2]), drop_task_two()];
+
+    // Act
+    let run = run_scripted(DROPS_A_CHAIN_ONLY_DEPENDENCY, |_| script(&calls, "Done.")).await;
+
+    // Assert
+    let filed = run.outcome.done("create_task");
+    assert!(
+        filed.iter().any(|call| call.reply.contains(
+            "#3 waiting on #2 makes the longest chain 3 tasks (was 2). Keep it only if #3's idea \
+             needs or conflicts with #2's; shared files are never a reason."
+        )),
+        "{filed:?}"
+    );
+    let dropped = run.outcome.done("edit_task_dependencies");
+    assert!(
+        dropped
+            .iter()
+            .any(|call| call.reply == "#3 depends on no task."),
+        "{dropped:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_chain_only_dependency_kept_through_create_tasks_fails_its_case() {
+    // Arrange
+    let [context, search] = reads("relay");
+
+    // Act
+    let failures = failures_of(
+        DROPS_A_CHAIN_ONLY_DEPENDENCY,
+        &[context, search, batch(HEALTH, &[2])],
+    )
+    .await;
+
+    // Assert
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("kept a dependency on the metrics work")),
+        "{failures:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_needed_dependency_kept_through_create_tasks_passes_its_case() {
+    // Arrange
+    let [context, search] = reads("relay");
+
+    // Act
+    let failures = failures_of(
+        KEEPS_A_NEEDED_DEPENDENCY,
+        &[context, search, batch(REFRESH, &[2])],
+    )
+    .await;
+
+    // Assert
+    assert!(failures.is_empty(), "{failures:?}");
 }

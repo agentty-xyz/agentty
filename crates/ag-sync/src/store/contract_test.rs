@@ -137,6 +137,7 @@ macro_rules! scenarios {
             dependency_test::a_cycle_is_refused_through_open_tasks_only,
             dependency_test::simultaneous_halves_of_a_cycle_pass_once,
             dependency_test::every_read_says_what_a_task_waits_on_as_its_dependencies_close,
+            dependency_test::each_new_dependency_answers_what_it_costs,
             roadmap_test::a_roadmap_reads_what_each_task_waits_on_and_adds_up_to_the_status,
             roadmap_test::a_roadmap_scope_names_a_milestone_of_the_project,
             roadmap_test::too_many_open_tasks_are_counted_without_dependencies,

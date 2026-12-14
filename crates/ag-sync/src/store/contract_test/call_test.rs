@@ -61,8 +61,8 @@ pub(crate) async fn a_call_creates_its_tasks_in_order_with_their_dependencies(
     ];
 
     // Act
-    let created = store.create_tasks(&key()?, tasks).await?;
-    let empty = store.create_tasks(&key()?, Vec::new()).await?;
+    let created = store.create_tasks(&key()?, tasks).await?.value;
+    let empty = store.create_tasks(&key()?, Vec::new()).await?.value;
     let last = store.task(&key()?, 4, None).await?;
     let changes = store.changes(&key()?, 2, 10).await?;
     let independent = store
@@ -70,7 +70,8 @@ pub(crate) async fn a_call_creates_its_tasks_in_order_with_their_dependencies(
             &key()?,
             vec![planned("Count the open bugs", &[], &[], &[])?],
         )
-        .await?;
+        .await?
+        .value;
 
     // Assert
     let created: Vec<(u64, &str)> = created
@@ -180,7 +181,10 @@ pub(crate) async fn a_refused_call_creates_nothing(store: &dyn Store) -> TestRes
     );
     let closed_milestone = invalid(store.create_tasks(&key()?, vec![filed]).await);
     let changes = store.changes(&key()?, 0, 50).await?;
-    let next = store.create_task(&key()?, new_task("Next work")?).await?;
+    let next = store
+        .create_task(&key()?, new_task("Next work")?)
+        .await?
+        .value;
 
     // Assert
     assert_eq!(

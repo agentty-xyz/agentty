@@ -458,6 +458,29 @@ fn created_tasks_join_the_graph_with_their_dependencies() {
 }
 
 #[test]
+fn a_change_leaves_the_graph_without_its_removed_edges_and_with_its_added_ones() {
+    // Arrange: #3 depends on #2, which depends on #1, and #4 depends on #2.
+    let mut before = chain(3);
+    before.tasks.insert(4);
+    before.edges.push(edge(4, 2));
+    let change = Change {
+        added: vec![1, 9],
+        added_open: vec![1],
+        removed: vec![2],
+    };
+
+    // Act
+    let after = before.with_change(3, &change);
+
+    // Assert
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(
+        after.edges,
+        vec![edge(2, 1), edge(4, 2), edge(3, 1), edge(3, 9)]
+    );
+}
+
+#[test]
 fn a_graph_answers_whether_a_new_edge_would_be_implied() {
     // Arrange: #1 <- #2 <- #3, #4 on its own, and #5 depending on #3.
     let mut graph = chain(3);

@@ -56,10 +56,10 @@ use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{invitation, record, roster, worker};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, Filing, Listed, MilestoneEntry,
-    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
-    Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store, TakenIdea,
-    TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Filing, Listed,
+    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
+    Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
+    TakenIdea, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -710,7 +710,7 @@ impl Store for PostgresStore {
         &self,
         project: &ProjectAccess,
         mut task: NewTask,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         if let Some(request) = task.claim.take() {
             task.claim = Some(ledger.checked_worker(request).await?);
@@ -728,6 +728,7 @@ impl Store for PostgresStore {
         let depends_on = dependency::plan_new(next_number, &task.depends_on, |other| {
             statuses.get(&other).copied()
         })?;
+        let mut costs = Vec::new();
         if !depends_on.is_empty() {
             let (before, checkpoints) = ledger.open_graph().await?;
             let after = checkpoint::with_created(&before, [(next_number, depends_on.as_slice())]);
@@ -741,6 +742,7 @@ impl Store for PostgresStore {
                 "depends_on",
                 |_| None,
             )?;
+            costs = dependency::costs(&before, &after);
         }
         if let Some(not_duplicates) = &task.guard {
             ledger.guard(&task, not_duplicates).await?;
@@ -757,14 +759,17 @@ impl Store for PostgresStore {
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(Costed {
+            costs,
+            value: entry,
+        })
     }
 
     async fn create_tasks(
         &self,
         project: &ProjectAccess,
         mut tasks: Vec<PlannedTask>,
-    ) -> Result<Vec<TaskEntry>, SyncError> {
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let entries = ledger.insert_planned(&mut tasks).await?;
         ledger.commit().await?;
@@ -810,7 +815,7 @@ impl Store for PostgresStore {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let task = ledger.entry(number).await?.task;
         let current = ledger.dependencies(number).await?;
@@ -821,11 +826,13 @@ impl Store for PostgresStore {
         let edges = ledger.open_edges_from(&planned.added_open).await?;
         // The read holds only dependencies whose task is open.
         dependency::check_cycle(number, &planned, &edges, |_| true)?;
+        let mut costs = Vec::new();
         if !planned.added_open.is_empty() {
             let (before, checkpoints) = ledger.open_graph().await?;
             checkpoint::check_change(&before, number, &planned, |other| {
                 checkpoints.contains(&other)
             })?;
+            costs = dependency::costs(&before, &before.with_change(number, &planned));
         }
         for removed in planned.removed {
             ledger.delete_dependency(number, removed).await?;
@@ -856,7 +863,10 @@ impl Store for PostgresStore {
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(Costed {
+            costs,
+            value: entry,
+        })
     }
 
     async fn change_task_links(
@@ -1364,7 +1374,7 @@ impl Store for PostgresStore {
         for planned in &mut tasks {
             planned.task.draft.milestone = number;
         }
-        let entries = ledger.insert_planned(&mut tasks).await?;
+        let entries = ledger.insert_planned(&mut tasks).await?.value;
         let created: Vec<u64> = entries.iter().map(|entry| entry.task.number).collect();
         ledger
             .append(

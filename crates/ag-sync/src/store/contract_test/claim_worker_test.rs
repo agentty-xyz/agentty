@@ -116,7 +116,7 @@ pub(crate) async fn a_claim_names_one_of_the_accounts_workers_and_refuses_any_ot
     assert!(refuses_worker(&another_accounts));
     assert_eq!(second.entry.hold, None);
     assert_eq!(
-        created.hold.and_then(|hold| hold.worker).as_deref(),
+        created.value.hold.and_then(|hold| hold.worker).as_deref(),
         Some("laptop")
     );
     assert!(refuses_worker(&not_created));

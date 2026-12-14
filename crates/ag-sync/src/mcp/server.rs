@@ -881,7 +881,7 @@ impl SyncMcp {
             add: arguments.add,
             remove: arguments.remove,
         };
-        let detail = self
+        let edited = self
             .service
             .edit_task_dependencies(
                 &caller.project,
@@ -891,7 +891,7 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(detail.map(|detail| render::dependencies_edited(&detail)))
+        self.reply(edited.map(|edited| render::dependencies_edited(&edited)))
     }
 
     async fn set_task_milestone(&self, caller: &On, arguments: SetMilestoneArguments) -> Reply {

@@ -12,9 +12,9 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Listed, MilestoneLimits, MilestoneView,
-    NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started,
-    Status, StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Listed, MilestoneLimits,
+    MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched,
+    Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
@@ -172,7 +172,7 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _task: NewTask,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         Err(unavailable())
     }
 
@@ -180,7 +180,7 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _tasks: Vec<PlannedTask>,
-    ) -> Result<Vec<TaskEntry>, SyncError> {
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError> {
         Err(unavailable())
     }
 
@@ -203,7 +203,7 @@ impl Store for FailingStore {
         _actor: &Account,
         _session: Option<String>,
         _at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Costed<TaskEntry>, SyncError> {
         Err(unavailable())
     }
 

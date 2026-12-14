@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
 use crate::domain::claim::ClaimRequest;
-use crate::domain::dependency::DependencyChange;
+use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -614,6 +614,16 @@ pub struct PlannedTask {
     pub task: NewTask,
 }
 
+/// What a change that may add dependencies wrote, with what each dependency
+/// it added costs, by [`crate::domain::dependency::costs`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Costed<T> {
+    /// What each added dependency costs; none for one that costs nothing.
+    pub costs: Vec<Cost>,
+    /// What the change wrote.
+    pub value: T,
+}
+
 /// What granting a claim replaced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Claimed {
@@ -891,12 +901,14 @@ pub trait Store: Send + Sync {
     /// [`crate::domain::task::check_follow_up`], and
     /// [`crate::domain::dependency::plan_new`], or `PossibleDuplicates`. The
     /// task's dependencies are stored in the same step and append no event
-    /// of their own.
+    /// of their own. It answers what they cost, by
+    /// [`crate::domain::dependency::costs`] over the open tasks read under
+    /// the same lock.
     async fn create_task(
         &self,
         project: &ProjectAccess,
         task: NewTask,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<Costed<TaskEntry>, SyncError>;
 
     /// Creates every task of `tasks` in order, all or none, as one change
     /// under the project's lock: each checked as [`Store::create_task`]
@@ -904,7 +916,9 @@ pub trait Store: Send + Sync {
     /// [`crate::domain::dependency::plan_call`], and the duplicate guard
     /// applied by [`crate::domain::guard::bulk`] against the open titles
     /// read once before the first is created. Each appends its own
-    /// `task_created`; none is claimed. Returns the created tasks in order.
+    /// `task_created`; none is claimed. Returns the created tasks in order,
+    /// with what the call's dependencies cost, as [`Store::create_task`]
+    /// answers it.
     ///
     /// # Errors
     ///
@@ -915,7 +929,7 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
         tasks: Vec<PlannedTask>,
-    ) -> Result<Vec<TaskEntry>, SyncError>;
+    ) -> Result<Costed<Vec<TaskEntry>>, SyncError>;
 
     /// Files task `number` under the milestone `milestone` as `actor` at
     /// `at_ms`, and appends `task_milestone_set`. Setting the
@@ -944,7 +958,8 @@ pub trait Store: Send + Sync {
     /// adds and appends one `task_dependency_removed` or
     /// `task_dependency_added` naming the task per dependency, in that
     /// order, each by ascending number; a change that leaves the task as it
-    /// was appends nothing.
+    /// was appends nothing. It answers what the added dependencies cost, as
+    /// [`Store::create_task`] answers it.
     ///
     /// # Errors
     ///
@@ -958,7 +973,7 @@ pub trait Store: Send + Sync {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<Costed<TaskEntry>, SyncError>;
 
     /// Changes the links of task `number` by `change`, as `actor` with the
     /// `session` label at `at_ms`, under the project's lock, as decided by
