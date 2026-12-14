@@ -28,27 +28,18 @@ prerequisites and backend authentication; this skill covers contributor tooling 
    prek install -f
    ```
 
-   `mise install` is the one supported way to get `prek`, `uv`, Bun, `ast-grep`,
-   `cargo-nextest`, `cargo-llvm-cov`, `cargo-audit`, `cargo-machete`,
-   `cargo-semver-checks`, `cargo-public-api`, Zola, and `sccache`. It installs only the
-   versions and checksums `mise.lock` records for Linux and macOS on x64 and arm64. Run
-   it after the Rust step: `cargo-public-api` publishes no binary, so mise builds it
-   with the toolchain's Cargo, and the lock holds no checksum for it. Do not install
-   these tools by another route; a second copy on `PATH` shadows the pinned one.
+   `mise install` is the one supported way to get the tools `mise.toml` pins, at the
+   versions and checksums `mise.lock` records. Run it after the Rust step: mise builds
+   `cargo-public-api` with the toolchain's Cargo. Do not install these tools by another
+   route; a second copy on `PATH` shadows the pinned one.
 
-   Hooks run these tools as system tools from `PATH` and pin no version of their own:
-   `ast-grep` and `ast-grep-test` use `ast-grep`, the Bun and Zola hooks use `bun` and
-   `zola`, `validate-prek-config` uses `prek`, the nextest and coverage hooks use
-   `cargo-nextest` and `cargo-llvm-cov`, and the Cargo-subcommand hooks use
-   `cargo-audit`, `cargo-machete`, `cargo-semver-checks`, and `cargo-public-api`. Run
-   them from a shell where mise is activated or through `mise exec -- prek run`. Hooks
-   whose tool `mise.toml` does not pin, such as `mdformat`, `djlint-reformat`, and the
-   `pre-commit-hooks` checks, are installed by `prek` from pins in
+   Hooks take these tools from `PATH` and pin no version of their own, so run hooks from
+   a shell where mise is activated or through `mise exec -- prek run`. `prek` installs
+   the hook tools `mise.toml` does not pin, such as `mdformat`, from pins in
    `.pre-commit-config.yaml`; `rustfmt` and Clippy come from Rustup.
 
    `prek install -f` installs the fast `pre-commit` checks; CI runs the full validation
-   gates. `.config/nextest.toml` requires `cargo-nextest` 0.9.115 or newer, so the local
-   profile inherits CI's resource limits and timeouts.
+   gates.
 
 1. Launch the application from the workspace with `cargo run -p agentty --bin agentty`.
 
@@ -93,18 +84,12 @@ hook checks the file; run it with
 
 ## Tooling for Specific Hooks
 
-- **Coverage:** the coverage hook needs both Cargo subcommands. It also runs the native
-  `ag-harness` sandbox qualification, which fails closed without enforcement: Linux
-  hosts need Bubblewrap at `/usr/bin/bwrap` with unprivileged user namespaces, as CI
-  provisions in `.github/actions/setup-native-sandbox/action.yml`. CI installs its tools
-  with `mise install` from `mise.toml`, as `.github/actions/setup-rust-prek/action.yml`
-  does, so a local `mise install` reproduces them.
-
-- **Published-crate checks:** the `cargo-semver-checks` hook needs the `mise.toml` pin;
-  a newer nightly can require a newer release to read its rustdoc JSON.
-
-- **Public API snapshots:** the `public-api` hook needs the `cargo-public-api` pin in
-  `mise.toml`, which moves together with the nightly the same way.
+- **Coverage:** the coverage hook also runs the native `ag-harness` sandbox
+  qualification, which fails closed without enforcement: Linux hosts need Bubblewrap at
+  `/usr/bin/bwrap` with unprivileged user namespaces, as CI provisions in
+  `.github/actions/setup-native-sandbox/action.yml`. CI installs its tools with
+  `mise install` from `mise.toml`, as `.github/actions/setup-rust-prek/action.yml` does,
+  so a local `mise install` reproduces them.
 
 - **`ag-release` tests:** its npm package tests install and run the package with Node.js
   18 or newer and `npm`, which GitHub-hosted runners provide.
@@ -140,72 +125,35 @@ hook checks the file; run it with
 
 ## Build Cache and Parallelism
 
-`mise install` provides `sccache` 0.20.1 or newer, which shares compiled crates across
-worktrees. The Cargo wrapper, `.cargo/rustc-wrapper.sh`, uses `sccache` when its server
-is available and otherwise invokes the compiler directly. It also retries directly when
-`sccache` returns status `254`, such as when its server retains a deleted temporary
-directory, and preserves other exit statuses. Keep the wrapper enabled for routine and
-agent sessions; set `RUSTC_WRAPPER=` only to diagnose the cache itself.
+Worktrees keep separate `target/` directories and share compiled crates through
+`sccache`, which Cargo reaches through `.cargo/rustc-wrapper.sh`. A fresh worktree takes
+its dependencies and unchanged workspace crates from the cache and compiles only what
+`sccache` never stores: procedural macros, build scripts, and linked binaries. The
+comments in the wrapper and in `.cargo/config.toml` say how a result becomes reusable
+from another checkout.
 
-Worktrees keep separate `target/` directories and share compilations through the cache.
-A fresh worktree takes its dependencies and unchanged workspace crates from it and
-compiles only what `sccache` never stores: procedural macros, build scripts, and linked
-binaries. Three parts make a result reusable from another checkout root:
-
-- **Registered roots:** the `sccache` server shares results between the checkout roots
-  it listed as base directories when it started. The first compilation in a checkout
-  restarts the server to add its root and keeps the listed roots that still exist;
-  builds running elsewhere continue. A session that cannot write the cache directory,
-  such as a sandboxed one, leaves the server alone and uses the cache without sharing
-  its workspace crates. Leave `SCCACHE_BASEDIRS` to the wrapper: a root listed by hand
-  also shares builds from a checkout whose wrapper lacks the next rule.
-- **Relative source paths:** the `dev` profile's `trim-paths` settings in
-  `.cargo/config.toml` record workspace sources relative to the root, and the wrapper
-  sends a workspace crate through the cache only then. Builds that keep absolute paths
-  compile workspace crates directly: the coverage hooks, which set
-  `CARGO_PROFILE_DEV_TRIM_PATHS=none`, and the `debugging`, `release`, and `dist`
-  profiles. A Cargo older than 1.101 accepts those settings only with
-  `CARGO_UNSTABLE_TRIM_PATHS=true`, which the E2E container commands set for the image's
-  pinned nightly.
-- **Cached workspace crates:** Cargo still compiles workspace crates incrementally, and
-  the wrapper lets `sccache` store the results. After a cache hit, the first edit of
-  that crate compiles it once without incremental state. While its server runs,
-  `sccache` reuses the list of files it found a crate reads, and a new file that only a
-  macro reads, such as a migration for `sqlx::migrate!`, does not appear on it. The
-  wrapper therefore passes a digest of the crate's file names, so that adding or
-  removing a file makes `sccache` list the crate again.
-
-An older `sccache` keeps working, but it stores no workspace crates and shares no result
-that depends on the checkout path. The wrapper registers checkouts only with 0.20 or
-newer, because earlier servers report base directories without applying them to Rust.
-Two limits remain with a current one:
-
+- Keep the wrapper enabled for routine and agent sessions; set `RUSTC_WRAPPER=` only to
+  diagnose the cache itself.
+- Leave `SCCACHE_BASEDIRS` to the wrapper, and set the cache location or size in the
+  `sccache` configuration file, not in one session's `SCCACHE_DIR` or
+  `SCCACHE_CACHE_SIZE`: any checkout's wrapper can restart the server, which then runs
+  with that session's environment.
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
   compiler flags differ, so it shares results only with other worktrees nested the same
   way. The worktrees that `skills/manage-worktrees/SKILL.md` places all live there, so
-  they share with one another. A nested worktree also inherits the outer checkout's
-  `trim-paths` settings: a nested branch that predates them writes relative paths in
-  coverage reports, and one pinned to a nightly older than 2026-10-19 builds only with
-  `CARGO_UNSTABLE_TRIM_PATHS=true`.
-- Any checkout's wrapper can restart the server, which then runs with that session's
-  environment. Set the cache location or size in the `sccache` configuration file, not
-  in one session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`.
+  they share with one another.
+- After upgrading `sccache`, or changing the wrapper or these settings, build identical
+  sources from two checkout roots and confirm with `sccache --show-stats` that the
+  second build reports cache hits and both roots as base directories.
 
-After upgrading `sccache`, or changing these settings or the wrapper, build identical
-sources from two checkout roots and confirm with `sccache --show-stats` that the second
-build reports cache hits and both roots as base directories.
+Cargo uses its CPU-based job default and nextest runs one test per CPU. When several
+sessions build or test at once, set `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS` in
+each to its share of the cores; `skills/manage-worktrees/SKILL.md` gives the formula.
 
-Cargo uses its CPU-based job default. When several sessions or agents build at once,
-give each a `CARGO_BUILD_JOBS` budget; `skills/manage-worktrees/SKILL.md` says how a
-harness session divides the cores.
-
-Coverage hooks use `target/llvm-cov-target`, separate from ordinary builds, even when
-`CARGO_TARGET_DIR` is set; this makes `cargo-llvm-cov`'s default isolation explicit.
-Override `CARGO_LLVM_COV_TARGET_DIR` to relocate coverage artifacts, keeping it separate
-from the ordinary build directory. Each coverage hook pools its raw `.profraw` profiles
-into a few files per test binary and deletes them when it exits; the report it wrote is
-what later steps read.
+Coverage hooks build under the worktree's own `target/llvm-cov-target`, even when
+`CARGO_TARGET_DIR` is set. To relocate that directory, set `CARGO_LLVM_COV_TARGET_DIR`
+and keep it separate from the ordinary build directory.
 
 ## Handoff
 

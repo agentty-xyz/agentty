@@ -2170,7 +2170,7 @@ id = "skill-regenerate-sqlx-metadata"
 kind = "skill"
 source = "skills/regenerate-sqlx-metadata/SKILL.md"
 owner = "skills"
-sha256 = "e50fd815a771bd4991faafd3fac766679ab79f87da80c8c64ca1afd46dc408c2"
+sha256 = "cd4a6f34ef4e64b4f085f82d5cc22d0a00a3fe886027a3e65679f15fd7670a01"
 cases = [
     "skill-regenerate-sqlx-metadata-a-stale-query-cache-loads-it",
     "skill-regenerate-sqlx-metadata-a-store-migration-also-moves-the-app-queries",
@@ -2181,7 +2181,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "c920ed31e2d70f92a44cc03b01bb44480dbb6e75de9071e9953f1a7927d0ba8d"
+sha256 = "113db0c34850534ca8e23a9f9fad2bedb17046dfcdd591225c9070f0619face8"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",
