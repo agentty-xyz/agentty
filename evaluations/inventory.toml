@@ -1504,7 +1504,7 @@ id = "guide-crates-ag-vision"
 kind = "guide"
 source = "crates/ag-vision/AGENTS.md"
 owner = "ag-vision"
-sha256 = "50d69580ff2fdbf7b4cbb073a8c0da07afff507f6ff3e1a92515ce428a14ae5d"
+sha256 = "92a77379e755b0776c6b8bcc960f27488e6fda89c43e58d769a86002ef2d43e5"
 cases = ["guide-crates-ag-vision-review-tools-only-read"]
 
 [[instruction]]

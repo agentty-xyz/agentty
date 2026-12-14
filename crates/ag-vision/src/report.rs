@@ -84,6 +84,11 @@ pub enum Skip {
     },
     /// The pull request was closed before its review started.
     Closed,
+    /// The pull request's head lives in a fork, or in a repository that no
+    /// longer exists.
+    Fork,
+    /// GitHub does not render the diff because it is too large.
+    DiffNotRendered,
 }
 
 impl Skip {
@@ -96,6 +101,10 @@ impl Skip {
                 format!("The diff is {bytes} bytes, more than the {limit} bytes {name} reviews.")
             }
             Self::Closed => "The pull request was closed before its review started.".to_owned(),
+            Self::Fork => format!("{name} does not review pull requests from forks."),
+            Self::DiffNotRendered => {
+                format!("GitHub does not render a diff this large, so {name} does not review it.")
+            }
         }
     }
 }
