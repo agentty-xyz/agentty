@@ -110,8 +110,10 @@ exceptions; keep those commands there.
   single failing hook.
 - Run hooks in the inherited environment. Do not override `CARGO_HOME`, `PREK_HOME`,
   `RUSTC_WRAPPER`, `TMPDIR`, or `CARGO_TARGET_DIR`, or copy registries, toolchains, or
-  caches into the worktree. Report environment failures instead of building a
-  replacement environment.
+  caches into the worktree: the final validation refuses a build directory outside the
+  checkout, and worktrees share compilations through the compiler cache, never through a
+  build directory. Report environment failures instead of building a replacement
+  environment.
 - Render browser screenshots through Playwright, Puppeteer, or `chrome-headless-shell`.
   Launch a full Chrome or Chromium binary directly only with `--use-mock-keychain` and
   `--password-store=basic`; otherwise each macOS launch requests the user's login
@@ -166,7 +168,9 @@ Follow the nearest documentation guide for exact routing and integrity rules.
 
 When you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or
 review steps directly in a checkout, read and follow `skills/deliver-changes/SKILL.md`
-first; Agentty sessions skip it.
+first, and `skills/manage-worktrees/SKILL.md` before creating, building in, or removing
+a worktree; Agentty sessions skip both. Agentty keeps its own session worktrees under
+`~/.agentty/wt` on `wt/` branches: never create, change, or remove one.
 
 ## Instruction Files
 

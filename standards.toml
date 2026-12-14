@@ -8,7 +8,7 @@ version = 6
 files = [".rustfmt.toml", "clippy.toml"]
 
 # Skills copied as whole directories under `skills/`.
-skills = ["grilling"]
+skills = ["grilling", "manage-worktrees"]
 
 # The pinned toolchain; a consumer takes its channel.
 [toolchain]

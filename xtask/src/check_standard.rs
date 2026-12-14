@@ -44,9 +44,15 @@ const CATALOG: &str = ".pre-commit-config.yaml";
 
 /// Root paths exported text may name without exporting them, because every
 /// workspace following these standards keeps them: instruction guides and
-/// their aliases, and the `apps` and `crates` directories of the repository
-/// layout.
-const UNIVERSAL_PATHS: [&str; 4] = ["AGENTS.md", "CLAUDE.md", "apps", "crates"];
+/// their aliases, the `apps` and `crates` directories of the repository
+/// layout, and the directory that holds the worktrees of agents.
+const UNIVERSAL_PATHS: [&str; 5] = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "apps",
+    "crates",
+    ".claude/worktrees",
+];
 
 /// Validates the standards manifest using read-only Git inventory and
 /// filesystem operations.
