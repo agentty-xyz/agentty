@@ -2115,7 +2115,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "126b03717fefb22cf788a2c60b78790f497c4d9e523a6a9e8dc6152fc687f544"
+sha256 = "cda071eeb4ec94cb363ba1b57b6ed2a1ec60811836a7a25687b8b241054ae0cc"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
