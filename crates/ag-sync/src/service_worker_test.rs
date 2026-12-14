@@ -1,10 +1,17 @@
 //! The use cases of workers over the in-memory store and a manual clock.
 
-use ag_sync_types::limit::{WORKER_OFFLINE_AFTER_MS, WORKERS_MAX};
-use ag_sync_types::worker::{MemoryPressure, WorkerReport};
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::limit::{WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKERS_MAX};
+use ag_sync_types::model::TaskKind;
+use ag_sync_types::worker::{MemoryPressure, NoSlots, WorkerReport};
 
-use super::test_support::{Harness, hubot, octocat};
+use super::TaskRequest;
+use super::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
+use crate::body::{CreateProject, WorkerNext, WorkerTask};
+use crate::clock::Clock;
+use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
+use crate::store::{Seed, Store};
 
 /// Result type of the suite.
 type TestResult = Result<(), SyncError>;
@@ -144,6 +151,365 @@ async fn workers_read_online_and_offline_and_an_offline_one_is_removed() -> Test
     assert_eq!(states, [("desk", true), ("laptop", false)]);
     assert!(removed.is_ok());
     assert_eq!(after.len(), 1);
+
+    Ok(())
+}
+
+/// The repository the workers of the next-task tests have checked out.
+const WIDGETS: &str = "octo/widgets";
+
+/// Returns a task of milestone 1 titled `title`, done in `repository`.
+fn task(title: &str, repository: Option<&str>) -> TaskRequest {
+    TaskRequest {
+        acceptance_criteria: vec!["It works".to_owned()],
+        brief: format!("Goal of {title}"),
+        claim: false,
+        depends_on: Vec::new(),
+        follows_up: None,
+        found_in: None,
+        human_input: Some(Forecast::none()),
+        kind: TaskKind::Task,
+        links: Vec::new(),
+        milestone: 1,
+        not_duplicates: Vec::new(),
+        repository: repository.map(str::to_owned),
+        session: None,
+        title: title.to_owned(),
+    }
+}
+
+/// Returns a forecast that a person must answer before the task starts.
+fn required_first() -> Forecast {
+    Forecast {
+        kind: Some(Kind::Decision),
+        level: Level::Required,
+        topic: None,
+        what: Some("Which flag name should it use?".to_owned()),
+        when: Some(When::BeforeStart),
+    }
+}
+
+/// Files `request` in `project` as `octocat` and returns its number.
+async fn file(
+    harness: &Harness,
+    project: &ProjectAccess,
+    request: TaskRequest,
+) -> Result<u64, SyncError> {
+    let created = harness
+        .service
+        .create_task(project, &octocat(), &request)
+        .await?;
+
+    Ok(created.task.number)
+}
+
+/// Creates the project `key` of `octocat` that lists `repositories`, with
+/// its open milestone 1.
+async fn project(
+    harness: &Harness,
+    key: &str,
+    repositories: &[&str],
+) -> Result<ProjectAccess, SyncError> {
+    let created = Project::new(
+        OWNER,
+        &CreateProject {
+            actor: actor(),
+            key: key.to_owned(),
+            name: key.to_owned(),
+            repositories: repositories.iter().map(|name| (*name).to_owned()).collect(),
+        },
+        harness.clock.now_ms(),
+    )?;
+    harness
+        .store
+        .create_project(created, Seed::default())
+        .await?;
+    let access = ProjectAccess {
+        member: OWNER,
+        project: ProjectId {
+            key: ProjectKey::parse(key)?,
+            owner: OWNER,
+        },
+    };
+    harness
+        .service
+        .create_milestone(
+            &access,
+            &octocat(),
+            ("Work", "Do it", &[]),
+            &[],
+            (None, None),
+        )
+        .await?;
+
+    Ok(access)
+}
+
+/// Makes the harness's project list `repositories`.
+async fn list(harness: &Harness, repositories: &[&str]) -> TestResult {
+    let add: Vec<String> = repositories.iter().map(|name| (*name).to_owned()).collect();
+    harness
+        .service
+        .change_repositories(&harness.project, &octocat(), (&add, &[]), None)
+        .await?;
+
+    Ok(())
+}
+
+/// Returns the number the answer of a report names, or none.
+fn taken(next: &WorkerNext) -> Option<(&str, u64)> {
+    match next {
+        WorkerNext::Take(task) => Some((task.project.as_str(), task.number)),
+        WorkerNext::NoSlots(_) | WorkerNext::NothingReady => None,
+    }
+}
+
+#[tokio::test]
+async fn without_a_free_slot_a_report_answers_why_and_reads_no_project() -> TestResult {
+    // Arrange
+    let service = failing_service(None);
+    let loaded = WorkerReport {
+        load_1m: 8.0,
+        ..report("studio", "home")
+    };
+    let pressed = WorkerReport {
+        memory_pressure: MemoryPressure::Warn,
+        ..report("studio", "home")
+    };
+    let full = WorkerReport {
+        disk_free_gb: 10,
+        ..report("studio", "home")
+    };
+
+    // Act
+    let answers = [
+        service.next_for_worker(OWNER, &loaded, 0).await?,
+        service.next_for_worker(OWNER, &pressed, 0).await?,
+        service.next_for_worker(OWNER, &full, 0).await?,
+        service
+            .next_for_worker(OWNER, &report("studio", "home"), 4)
+            .await?,
+    ];
+    let with_a_slot = service
+        .next_for_worker(OWNER, &report("studio", "home"), 3)
+        .await;
+
+    // Assert
+    assert_eq!(
+        answers,
+        [
+            WorkerNext::NoSlots(NoSlots::Load),
+            WorkerNext::NoSlots(NoSlots::Memory),
+            WorkerNext::NoSlots(NoSlots::Disk),
+            WorkerNext::NoSlots(NoSlots::Busy),
+        ]
+    );
+    assert!(matches!(with_a_slot, Err(SyncError::Internal(_))));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_answers_the_top_ready_task_the_worker_takes_in_the_contexts_order() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await?;
+    let project = harness.project.clone();
+    file(&harness, &project, task("Write the onboarding guide", None)).await?;
+    list(&harness, &[WIDGETS, "acme/app"]).await?;
+    file(
+        &harness,
+        &project,
+        TaskRequest {
+            kind: TaskKind::Checkpoint,
+            acceptance_criteria: Vec::new(),
+            ..task("Decide the keepalive design", Some(WIDGETS))
+        },
+    )
+    .await?;
+    file(
+        &harness,
+        &project,
+        task("Speed up the recipe view", Some("acme/app")),
+    )
+    .await?;
+    file(
+        &harness,
+        &project,
+        TaskRequest {
+            human_input: Some(required_first()),
+            ..task("Rotate the signing key", Some(WIDGETS))
+        },
+    )
+    .await?;
+    let plain = file(
+        &harness,
+        &project,
+        task("Cache the oven state", Some(WIDGETS)),
+    )
+    .await?;
+    let chained = file(
+        &harness,
+        &project,
+        task("Add a widget export", Some(WIDGETS)),
+    )
+    .await?;
+    file(
+        &harness,
+        &project,
+        TaskRequest {
+            depends_on: vec![chained],
+            ..task("Publish the export format", Some(WIDGETS))
+        },
+    )
+    .await?;
+    let service = &harness.service;
+    let before = service.context(&project, "octocat").await?;
+
+    // Act
+    let first = service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+    service
+        .claim_task(&project, &octocat(), chained, Some("studio"), false)
+        .await?;
+    let after = service.context(&project, "octocat").await?;
+    let second = service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+
+    // Assert
+    let ready = |context: &super::Context| -> Vec<u64> {
+        context
+            .board
+            .unclaimed
+            .iter()
+            .map(|task| task.number)
+            .collect()
+    };
+    assert_eq!(ready(&before), [chained, 1, 3, plain]);
+    assert_eq!(ready(&after), [1, 3, plain]);
+    assert_eq!(
+        first.next,
+        WorkerNext::Take(WorkerTask {
+            number: chained,
+            project: "acme".to_owned(),
+            repository: WIDGETS.to_owned(),
+            title: "Add a widget export".to_owned(),
+        })
+    );
+    assert_eq!(taken(&second.next), Some(("acme", plain)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_answers_a_task_of_the_next_project_by_key_that_it_serves() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    file(
+        &harness,
+        &harness.project.clone(),
+        task("Write the guide", None),
+    )
+    .await?;
+    list(&harness, &[WIDGETS]).await?;
+    let unserved = project(&harness, "aaa", &["acme/app"]).await?;
+    file(
+        &harness,
+        &unserved,
+        task("Speed up the view", Some("acme/app")),
+    )
+    .await?;
+    let served = project(&harness, "beta", &["Octo/Widgets"]).await?;
+    let number = file(
+        &harness,
+        &served,
+        task("Cache the oven", Some("octo/WIDGETS")),
+    )
+    .await?;
+
+    // Act
+    let reported = harness
+        .service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+
+    // Assert
+    assert_eq!(taken(&reported.next), Some(("beta", number)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_reads_at_most_ten_served_projects_and_then_says_nothing_is_ready() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    for index in 0..WORKER_PROJECTS_READ_MAX {
+        project(&harness, &format!("p{index:02}"), &[WIDGETS]).await?;
+    }
+    let last = project(&harness, "pzz", &[WIDGETS]).await?;
+    file(&harness, &last, task("Cache the oven", Some(WIDGETS))).await?;
+    let elsewhere = WorkerReport {
+        repositories: vec!["acme/app".to_owned()],
+        ..report("desk", "home")
+    };
+
+    // Act
+    let reported = harness
+        .service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+    let unserved = harness.service.report_worker(OWNER, elsewhere).await?;
+
+    // Assert
+    assert_eq!(reported.next, WorkerNext::NothingReady);
+    assert_eq!(unserved.next, WorkerNext::NothingReady);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_reports_answer_the_same_task_until_one_claim_takes_it() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let project = harness.project.clone();
+    list(&harness, &[WIDGETS]).await?;
+    let first = file(
+        &harness,
+        &project,
+        task("Cache the oven state", Some(WIDGETS)),
+    )
+    .await?;
+    let second = file(
+        &harness,
+        &project,
+        task("Add a widget export", Some(WIDGETS)),
+    )
+    .await?;
+    let service = &harness.service;
+    let studio = service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+    let desk = service.report_worker(OWNER, report("desk", "home")).await?;
+    service
+        .claim_task(&project, &octocat(), first, Some("studio"), false)
+        .await?;
+
+    // Act
+    let lost = service
+        .claim_task(&project, &octocat(), first, Some("desk"), false)
+        .await;
+    let again = service.report_worker(OWNER, report("desk", "home")).await?;
+
+    // Assert
+    assert_eq!(taken(&studio.next), Some(("acme", first)));
+    assert_eq!(taken(&desk.next), Some(("acme", first)));
+    assert!(matches!(
+        lost,
+        Err(SyncError::Refused(Refusal::TaskHeld { .. }))
+    ));
+    assert_eq!(taken(&again.next), Some(("acme", second)));
 
     Ok(())
 }

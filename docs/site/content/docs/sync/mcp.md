@@ -195,9 +195,9 @@ owner's. Every limit the arguments state, such as a title of 200 characters or a
 
 ### Reporting a Worker
 
-| Tool            | Does                                                                                                                                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers its free slots and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
+| Tool            | Does                                                                                                                                                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
 `report_worker` works on every address, takes neither `project` nor
 `working_repository`, and is refused for a token limited to one project.

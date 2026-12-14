@@ -10,7 +10,7 @@ use ag_sync_types::model::{
     TaskCounts, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
 use ag_sync_types::proposal::Proposal;
-use ag_sync_types::worker::Worker;
+use ag_sync_types::worker::{NoSlots, Worker};
 use serde::{Deserialize, Serialize};
 
 /// Cancels an open task for a reason.
@@ -609,15 +609,43 @@ pub struct TokenList {
     pub tokens: Vec<TokenSummary>,
 }
 
-/// What a report of a worker answers: the worker as Sync now keeps it, and the
-/// workers of its pool, itself included.
+/// What a report of a worker answers: the worker as Sync now keeps it, the
+/// workers of its pool, itself included, and what it takes next.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WorkerReported {
+    /// The one task the worker takes next, or why there is none.
+    pub next: WorkerNext,
     /// The pool's workers by name without regard to letter case, whether or
     /// not they are online.
     pub pool: Vec<Worker>,
     /// The reporting worker.
     pub worker: Worker,
+}
+
+/// What a worker takes next: at most one task per report.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerNext {
+    /// The task to claim, the first one ready that the worker takes.
+    Take(WorkerTask),
+    /// No slot is free, for this reason, so Sync read no project.
+    NoSlots(NoSlots),
+    /// A slot is free, and no project the worker serves has a ready task
+    /// it takes.
+    NothingReady,
+}
+
+/// A task a worker's report answers it to take.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorkerTask {
+    /// The task's number in its project.
+    pub number: u64,
+    /// The key of its project.
+    pub project: String,
+    /// The repository its work is done in, as the task names it.
+    pub repository: String,
+    /// Its title.
+    pub title: String,
 }
 
 /// The owner applies the proposal for the idea.

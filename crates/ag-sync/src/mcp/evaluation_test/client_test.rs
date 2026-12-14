@@ -9,6 +9,7 @@
 //! conversation with the person the session works for, which a case answers
 //! with a fixed text or leaves unavailable.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -29,8 +30,42 @@ pub(crate) type Trace = Arc<Mutex<Vec<Call>>>;
 struct SyncTool {
     caller: McpCaller,
     definition: Definition,
+    /// Another worker that wins the race for the task a report answers.
+    rival: Option<Arc<Rival>>,
     server: Arc<SyncMcp>,
     trace: Trace,
+}
+
+/// A session of another account that claims task #1 right after the first
+/// report Sync accepts, as a worker that reported at the same time wins the
+/// race for the task both reports answered.
+struct Rival {
+    caller: McpCaller,
+    claimed: AtomicBool,
+}
+
+impl Rival {
+    /// Claims #1 once, after the first report Sync accepted.
+    async fn race(&self, server: &SyncMcp, tool: &str, refused: bool) {
+        if tool != sync_tool::REPORT_WORKER || refused || self.claimed.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let claimed = server
+            .call(
+                &self.caller,
+                "claim_task",
+                json!({ "number": 1 }).as_object().cloned(),
+            )
+            .await
+            .expect("test operation should succeed");
+
+        assert_ne!(
+            claimed.is_error,
+            Some(true),
+            "the rival's claim was refused"
+        );
+    }
 }
 
 #[async_trait]
@@ -58,6 +93,9 @@ impl ToolHandler for SyncTool {
             ),
             Err(error) => (true, error.message.to_string()),
         };
+        if let Some(rival) = &self.rival {
+            rival.race(&self.server, &name, refused).await;
+        }
         self.trace
             .lock()
             .expect("test operation should succeed")
@@ -155,13 +193,20 @@ impl ToolHandler for Gh {
 /// Returns every Sync tool, as a client lists them, over `server` for
 /// `caller`, then `ask_user`, then the tools of the repository the case
 /// `scene` works in, when it works in one: the workspace of a guide, or the
-/// `gh` of an import.
+/// `gh` of an import. In the scene of a race, `rival` claims #1 after the
+/// first report.
 fn tools(
     server: &Arc<SyncMcp>,
-    caller: &McpCaller,
+    (caller, rival): (&McpCaller, &McpCaller),
     (answer, scene): (Option<&'static str>, Scene),
     trace: &Trace,
 ) -> Vec<Arc<dyn ToolHandler>> {
+    let rival = matches!(scene, Scene::WorkerRace).then(|| {
+        Arc::new(Rival {
+            caller: rival.clone(),
+            claimed: AtomicBool::new(false),
+        })
+    });
     let mut handlers: Vec<Arc<dyn ToolHandler>> = sync_tool::tools(DEFAULT_PLANNER_MODEL)
         .into_iter()
         .map(|tool| {
@@ -174,6 +219,7 @@ fn tools(
             Arc::new(SyncTool {
                 caller: caller.clone(),
                 definition,
+                rival: rival.clone(),
                 server: Arc::clone(server),
                 trace: Arc::clone(trace),
             }) as Arc<dyn ToolHandler>
@@ -261,7 +307,12 @@ pub(crate) async fn setup(case: &Case, world: &World, seed: Seed) -> Setup {
     let trace: Trace = Arc::new(Mutex::new(Vec::new()));
     let server = world.shared_server();
     let caller = world.caller(case.scene);
-    let tools = tools(&server, caller, (case.user, case.scene), &trace);
+    let tools = tools(
+        &server,
+        (caller, &world.hubot),
+        (case.user, case.scene),
+        &trace,
+    );
     let instructions = server.instructions_for(caller).await;
 
     Setup {

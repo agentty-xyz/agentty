@@ -1414,9 +1414,10 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "fa69b2accfc48296c565fd409db38c7239474f0c66c3bcf2dee13f44e030b62b"
+sha256 = "c2c0891b53a378b6c9b3f4db4ef3bc2338ca127ae86c000002888339523cd08b"
 cases = [
     "sync-reports-its-machine-as-a-worker",
+    "sync-worker-takes-the-task-its-report-answers",
 ]
 
 [[instruction]]
@@ -1424,7 +1425,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "376d3aa12389fc0fa91cd8d587cf5f5a7223769c922172039722dcb4ce0df8ae"
+sha256 = "98149e3e8025d5af5ffb39eb4f625f7b6623566053f8845d3135cf3c38e37f34"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",
@@ -1438,6 +1439,7 @@ cases = [
     "sync-relies-on-a-decision-and-asks-for-a-release",
     "sync-names-the-project-when-two-list-its-repository",
     "sync-reports-its-machine-as-a-worker",
+    "sync-worker-takes-the-task-its-report-answers",
 ]
 
 [[instruction]]
