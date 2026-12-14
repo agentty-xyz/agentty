@@ -48,7 +48,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
-use crate::domain::worker::Reported;
+use crate::domain::worker::{Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
@@ -712,6 +712,9 @@ impl Store for PostgresStore {
         mut task: NewTask,
     ) -> Result<TaskEntry, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
+        if let Some(request) = task.claim.take() {
+            task.claim = Some(ledger.checked_worker(request).await?);
+        }
         ledger.file_repositories([&mut task], false).await?;
         let number = task.draft.milestone;
         let found = ledger.find_milestone(number).await?;
@@ -1874,6 +1877,7 @@ impl Store for PostgresStore {
         request: ClaimRequest,
     ) -> Result<Claimed, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let request = ledger.checked_worker(request).await?;
         let current = ledger.entry(number).await?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
         ledger.grant(number, &request, decision).await?;
@@ -2592,6 +2596,10 @@ impl Store for PostgresStore {
 
     async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError> {
         worker::list(&self.pool, github_id).await
+    }
+
+    async fn worker_claims(&self, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
+        worker::claims(&self.pool, github_id).await
     }
 
     async fn remove_worker(

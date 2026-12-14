@@ -334,6 +334,9 @@ pub struct TaskRequest {
     pub session: Option<String>,
     /// The title.
     pub title: String,
+    /// The name of the caller's worker the claim is for, which only a
+    /// request that claims names.
+    pub worker: Option<String>,
 }
 
 /// A task of the plan an agent files with `create_tasks`: a request
@@ -383,6 +386,7 @@ fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
             repository: task.repository.clone(),
             session: None,
             title: task.title.clone(),
+            worker: None,
         },
     }
 }
@@ -393,10 +397,6 @@ struct Settled<'entry> {
     entry: &'entry TaskEntry,
     excluded: BTreeSet<u64>,
 }
-
-/// The tasks a worker runs as Sync counts them. No claim names a worker
-/// yet, so Sync counts none.
-const RUNNING_TASKS: u32 = 0;
 
 /// The use cases of Sync over a store, a clock, and a random source.
 pub struct SyncService {
@@ -2095,7 +2095,8 @@ impl SyncService {
 
     /// Takes the report of a worker of the account `github_id`, which
     /// replaces the account's worker of that name, and answers it with the
-    /// workers of its pool and the one task it takes next, by
+    /// workers of its pool, each with the tasks its live claims hold, and the
+    /// one task it takes next while its fresh claims use their slots, by
     /// [`SyncService::next_for_worker`].
     ///
     /// # Errors
@@ -2110,25 +2111,30 @@ impl SyncService {
         report: WorkerReport,
     ) -> Result<WorkerReported, SyncError> {
         let report = worker::check(report)?;
-        let now_ms = self.clock.now_ms();
-        let stored = self.store.report_worker(github_id, report, now_ms).await?;
+        let staleness = self.staleness();
+        let stored = self
+            .store
+            .report_worker(github_id, report, staleness.now_ms)
+            .await?;
+        let claims = self.store.worker_claims(github_id).await?;
         let pool = self
             .store
             .workers(github_id)
             .await?
             .iter()
             .filter(|other| other.report.pool.eq_ignore_ascii_case(&stored.report.pool))
-            .map(|other| other.view(now_ms, RUNNING_TASKS))
+            .map(|other| other.view(staleness, &claims))
             .collect();
+        let worker = stored.view(staleness, &claims);
         let next = self
-            .next_for_worker(github_id, &stored.report, RUNNING_TASKS)
+            .next_for_worker(
+                github_id,
+                &stored.report,
+                worker_rule::slots_used(&worker.running),
+            )
             .await?;
 
-        Ok(WorkerReported {
-            next,
-            pool,
-            worker: stored.view(now_ms, RUNNING_TASKS),
-        })
+        Ok(WorkerReported { next, pool, worker })
     }
 
     /// Returns what the worker of `report`, of the account `github_id`,
@@ -2178,21 +2184,28 @@ impl SyncService {
         Ok(WorkerNext::NothingReady)
     }
 
-    /// Returns the workers of the account `github_id`, by name.
+    /// Returns the workers of the account `github_id`, by name, each with
+    /// the tasks its live claims hold, with the time Sync took before it
+    /// read them.
     ///
     /// # Errors
     ///
     /// Returns an internal failure of the store.
-    pub async fn workers(&self, github_id: u64) -> Result<Vec<Worker>, SyncError> {
-        let now_ms = self.clock.now_ms();
-
-        Ok(self
+    pub async fn workers(&self, github_id: u64) -> Result<Timed<Vec<Worker>>, SyncError> {
+        let staleness = self.staleness();
+        let claims = self.store.worker_claims(github_id).await?;
+        let value = self
             .store
             .workers(github_id)
             .await?
             .iter()
-            .map(|reported| reported.view(now_ms, RUNNING_TASKS))
-            .collect())
+            .map(|reported| reported.view(staleness, &claims))
+            .collect();
+
+        Ok(Timed {
+            read_at_ms: staleness.now_ms,
+            value,
+        })
     }
 
     /// Removes the worker `name` of the account `github_id`, and only its
@@ -2906,12 +2919,16 @@ impl SyncService {
             .with_criteria(&request.acceptance_criteria)?
             .with_human_input(request.human_input.as_ref())?;
         task::check_claimable(request.claim, draft.human_input.as_ref())?;
+        claim::check_worker_claims(request.claim, request.worker.as_deref())?;
         let staleness = self.staleness();
         let (claim, claim_id) = if request.claim {
             let (claim, claim_id) =
                 self.claim_request(caller, request.session.as_deref(), staleness, false)?;
 
-            (Some(claim), Some(claim_id))
+            (
+                Some(claim.for_worker(request.worker.as_deref())),
+                Some(claim_id),
+            )
         } else {
             (None, None)
         };
@@ -3161,13 +3178,14 @@ impl SyncService {
         self.detail(project, number, Some(0)).await
     }
 
-    /// Claims task `number` for `caller`'s session labeled `session`, ending
-    /// a live claim when `takeover` asks for it and the rules allow it.
+    /// Claims task `number` for `caller`'s session labeled `session`, for
+    /// its worker `worker` when it names one, ending a live claim when
+    /// `takeover` asks for it and the rules allow it.
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: a refusal by the rules or the store, `Invalid`
+    /// naming `worker` among them, or an internal failure of the store.
     pub async fn claim_task(
         &self,
         project: &ProjectAccess,
@@ -3175,9 +3193,11 @@ impl SyncService {
         number: u64,
         session: Option<&str>,
         takeover: bool,
+        worker: Option<&str>,
     ) -> Result<GrantedClaim, SyncError> {
         let staleness = self.staleness();
         let (request, claim_id) = self.claim_request(caller, session, staleness, takeover)?;
+        let request = request.for_worker(worker);
         let claimed = self.store.claim_task(project, number, request).await?;
         let detail = self.detail(project, number, Some(0)).await?;
 

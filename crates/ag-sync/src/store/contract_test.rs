@@ -12,6 +12,8 @@ pub(crate) mod call_test;
 pub(crate) mod checkpoint_test;
 #[path = "contract_test/claim_test.rs"]
 pub(crate) mod claim_test;
+#[path = "contract_test/claim_worker_test.rs"]
+pub(crate) mod claim_worker_test;
 #[path = "contract_test/closure_test.rs"]
 pub(crate) mod closure_test;
 #[path = "contract_test/concurrency_test.rs"]
@@ -231,6 +233,9 @@ macro_rules! scenarios {
             worker_test::the_fifty_first_worker_is_refused_and_a_known_name_still_reports,
             worker_test::simultaneous_reports_of_new_names_keep_to_the_limit,
             worker_test::an_online_worker_is_not_removed_and_an_offline_one_loses_only_its_row,
+            claim_worker_test::a_claim_names_one_of_the_accounts_workers_and_refuses_any_other,
+            claim_worker_test::one_worker_never_takes_over_another_workers_live_claim,
+            claim_worker_test::an_accounts_worker_claims_are_its_live_claims_that_name_a_worker,
             roster_test::members_get_ascending_identifiers_and_a_login_is_held_once_in_any_case,
             roster_test::a_removed_members_identifier_is_never_issued_again,
             roster_test::a_roster_token_acts_as_its_member_until_the_member_is_removed,
@@ -294,6 +299,7 @@ pub(crate) use scenarios;
 macro_rules! joinable_scenarios {
     ($adapter:ident) => {
         $adapter! {
+            claim_worker_test::worker_claims_are_the_accounts_own_in_its_projects_quiet_ones_included,
             member_test::a_member_finds_a_joined_project_by_its_key_and_no_other,
             member_test::no_account_creates_a_project_under_a_taken_key,
             member_test::an_owner_without_its_row_creates_its_project_again_nowhere,

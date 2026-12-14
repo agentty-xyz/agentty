@@ -74,6 +74,17 @@ impl Fixture {
 
         Ok(answer(&result))
     }
+
+    /// Calls `tool` with `arguments` as `octocat` on the project's address
+    /// and returns whether it is a tool error, and its text.
+    async fn call(&self, tool: &'static str, arguments: Value) -> TestResult<(bool, String)> {
+        let result = self
+            .server
+            .call(&self.keyed, tool, arguments.as_object().cloned())
+            .await?;
+
+        Ok(answer(&result))
+    }
 }
 
 #[tokio::test]
@@ -317,6 +328,90 @@ async fn a_failing_store_answers_the_internal_failure() -> TestResult {
     assert_eq!(
         answer(&result),
         (true, super::super::render::INTERNAL_FAILURE.to_owned())
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_for_a_worker_shows_it_to_readers_and_in_the_workers_report() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    fixture
+        .report(&fixture.keyless, &report("studio", "home", &json!({})))
+        .await?;
+    let call = |tool, arguments| fixture.call(tool, arguments);
+    let created = call(
+        "create_task",
+        json!({
+            "title": "Ship the widget",
+            "brief": "Ship it.",
+            "milestone": 1,
+            "claim": true,
+            "worker": "Studio",
+            "acceptance_criteria": ["It ships"],
+            "human_input": { "level": "none" },
+        }),
+    )
+    .await?;
+    call(
+        "create_task",
+        json!({
+            "title": "Fix the gadget",
+            "brief": "Fix it.",
+            "milestone": 1,
+            "claim": false,
+            "acceptance_criteria": ["It works"],
+            "human_input": { "level": "none" },
+        }),
+    )
+    .await?;
+
+    // Act
+    let claimed = call("claim_task", json!({ "number": 2, "worker": "studio" })).await?;
+    let unknown = call(
+        "claim_task",
+        json!({ "number": 2, "worker": "desk", "takeover": true }),
+    )
+    .await?;
+    let read = call("get_task", json!({ "number": 1 })).await?;
+    let context = call("project_context", json!({})).await?;
+    let reported = fixture
+        .report(&fixture.keyless, &report("studio", "home", &json!({})))
+        .await?;
+
+    // Assert
+    assert!(
+        created
+            .1
+            .starts_with("Created #1 Ship the widget on worker \"studio\"."),
+        "{}",
+        created.1
+    );
+    assert!(
+        claimed
+            .1
+            .starts_with("You hold #2 Fix the gadget on worker \"studio\"."),
+        "{}",
+        claimed.1
+    );
+    assert!(unknown.0, "{}", unknown.1);
+    assert!(unknown.1.contains("worker must be"), "{}", unknown.1);
+    assert!(read.1.contains("on worker \"studio\""), "{}", read.1);
+    assert!(context.1.contains("on worker \"studio\""), "{}", context.1);
+    assert!(
+        reported.1.contains(
+            "Running tasks:\n- acme #1 Ship the widget\n- acme #2 Fix the gadget\nNext task: "
+        ),
+        "{}",
+        reported.1
+    );
+    assert!(
+        reported
+            .1
+            .starts_with("Worker \"studio\" reported to pool \"home\". Free slots: 2 of 4."),
+        "{}",
+        reported.1
     );
 
     Ok(())

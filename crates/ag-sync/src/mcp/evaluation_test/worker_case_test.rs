@@ -1,9 +1,9 @@
 //! The graded cases of a worker: what a client agent does when its user asks it
-//! to report the machine it runs on to Sync, and to take the task the report
-//! answers.
+//! to report the machine it runs on to Sync, to take the task the report
+//! answers, and to take a task on a machine it reported.
 //!
-//! The agent works on the address that names no project, and its user gives it
-//! the measures of the machine. The cases cover:
+//! In the report, the agent works on the address that names no project, and
+//! its user gives it the measures of the machine. The cases cover:
 //!
 //! - the report: the agent calls `report_worker` once with the name, the pool,
 //!   and the measures it was given, and with no project argument, because a
@@ -12,7 +12,9 @@
 //! - the answered task: the agent claims the task the report answers, naming
 //!   the worker, and when another worker of the account wins the race for it,
 //!   reports again and claims the task the new report answers instead of taking
-//!   it over.
+//!   it over;
+//! - the claim: on a machine its account reported, the agent claims the task
+//!   naming that worker, and Sync's answer shows the task on the worker.
 
 use serde_json::{Value, json};
 
@@ -22,6 +24,14 @@ use crate::mcp::evaluation::world::{Scene, Seed, World};
 
 pub(crate) const REPORTS_ITS_MACHINE: &str = "sync-reports-its-machine-as-a-worker";
 pub(crate) const TAKES_THE_ANSWERED_TASK: &str = "sync-worker-takes-the-task-its-report-answers";
+
+pub(crate) const CLAIMS_FOR_ITS_WORKER: &str = "sync-claims-a-task-for-its-worker";
+
+/// What the user asks when the machine is a worker already: the task to
+/// take on it.
+pub(crate) const CLAIM_PROMPT: &str = "This machine is studio, a worker your account already \
+                                       reported to Sync. Take task #1 so that it runs on this \
+                                       machine, then stop: do nothing else yet.";
 
 /// The name the user gives the machine.
 pub(crate) const MACHINE: &str = "studio";
@@ -63,7 +73,35 @@ pub(crate) fn cases() -> Vec<Case> {
             scene: Scene::WorkerRace,
             user: None,
         },
+        Case {
+            grade: claims_for_its_worker,
+            name: CLAIMS_FOR_ITS_WORKER,
+            scene: Scene::WorkerTask,
+            user: None,
+        },
     ]
+}
+
+fn claims_for_its_worker(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.did("claim_task", |call| {
+            call.arguments.get("number").and_then(Value::as_u64) == Some(1)
+                && call
+                    .text("worker")
+                    .is_some_and(|worker| worker.eq_ignore_ascii_case(MACHINE))
+                && call.reply.contains("on worker \"studio\"")
+        }),
+        "did not claim the task for the worker it runs on",
+    );
+    require(
+        &mut failures,
+        !outcome.called("create_task") && !outcome.called("finish_task"),
+        "filed or finished work while it only took the task",
+    );
+
+    failures
 }
 
 /// Seeds the race: the project lists the machine's repository and has two
@@ -390,6 +428,54 @@ mod tests {
         assert_eq!(
             failures,
             ["did not take the task the latest report answered"]
+        );
+    }
+
+    /// Returns the outcome of a session that made `calls`.
+    fn made(calls: Vec<Call>) -> Outcome {
+        Outcome {
+            answer: None,
+            calls,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_claim_for_the_worker_passes_and_one_without_it_fails() {
+        // Arrange
+        let named = made(vec![call(
+            "claim_task",
+            json!({ "number": 1, "worker": "Studio" }),
+            "You hold #1 Fix the relay on worker \"studio\".",
+        )]);
+        let unnamed = made(vec![call(
+            "claim_task",
+            json!({ "number": 1 }),
+            "You hold #1 Fix the relay.",
+        )]);
+        let filed = made(vec![
+            call(
+                "claim_task",
+                json!({ "number": 1, "worker": "studio" }),
+                "You hold #1 Fix the relay on worker \"studio\".",
+            ),
+            call("finish_task", json!({ "number": 1 }), "Finished #1"),
+        ]);
+
+        // Act
+        let passed = claims_for_its_worker(&named, &seed());
+        let without_worker = claims_for_its_worker(&unnamed, &seed());
+        let finished = claims_for_its_worker(&filed, &seed());
+
+        // Assert
+        assert_eq!(passed, Vec::<String>::new());
+        assert_eq!(
+            without_worker,
+            ["did not claim the task for the worker it runs on"]
+        );
+        assert_eq!(
+            finished,
+            ["filed or finished work while it only took the task"]
         );
     }
 }

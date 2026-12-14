@@ -53,6 +53,7 @@ fn held(number: u64, milestone: u64, active_at_ms: u64) -> OpenTask {
             github_login: "octocat".to_owned(),
             last_activity_at_ms: active_at_ms,
             session: None,
+            worker: None,
         }),
         ..open(number, milestone)
     }

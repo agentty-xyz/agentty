@@ -2,10 +2,13 @@ use ag_sync_types::limit::{
     WORKER_CORES_MAX, WORKER_DISK_GB_MAX, WORKER_LOAD_MAX, WORKER_OFFLINE_AFTER_MS,
     WORKER_SLOTS_MAX, WORKERS_MAX,
 };
-use ag_sync_types::worker::{MemoryPressure, WorkerReport};
+use ag_sync_types::worker::{MemoryPressure, RunningTask, WorkerReport};
 
+use crate::domain::account::Account;
+use crate::domain::project::ProjectKey;
 use crate::domain::refusal::Refusal;
-use crate::domain::worker::{Reported, check, check_removal, check_room, key};
+use crate::domain::task::{Hold, Staleness};
+use crate::domain::worker::{Reported, WorkerClaim, check, check_removal, check_room, key};
 
 fn report() -> WorkerReport {
     WorkerReport {
@@ -53,6 +56,8 @@ fn a_name_and_a_pool_are_plain_ascii_of_a_bounded_length() {
         "slash/name",
         "ålice",
         "tab\t",
+        ".",
+        "..",
         long.as_str(),
     ];
 
@@ -330,8 +335,8 @@ fn the_view_of_a_report_counts_its_free_slots_and_whether_it_is_online() {
     };
 
     // Act
-    let fresh = reported.view(1_000, 1);
-    let silent = reported.view(1_000 + WORKER_OFFLINE_AFTER_MS + 1, 4);
+    let fresh = reported.view(at(1_000), &[claim(1, Some("studio-1"), 1_000)]);
+    let silent = reported.view(at(1_000 + WORKER_OFFLINE_AFTER_MS + 1), &[]);
 
     // Assert
     assert_eq!(
@@ -339,5 +344,74 @@ fn the_view_of_a_report_counts_its_free_slots_and_whether_it_is_online() {
         (3, true, 1_000)
     );
     assert_eq!(fresh.report, report());
-    assert_eq!((silent.free_slots, silent.online), (0, false));
+    assert_eq!((silent.free_slots, silent.online), (4, false));
+}
+
+#[test]
+fn a_worker_runs_the_live_claims_that_name_it_and_only_fresh_ones_use_a_slot() {
+    // Arrange
+    let reported = Reported {
+        report: report(),
+        reported_at_ms: 10_000,
+    };
+    let claims = [
+        claim(1, Some("STUDIO-1"), 10_000),
+        claim(2, Some("laptop"), 10_000),
+        claim(3, None, 10_000),
+        claim(4, Some("Studio-1"), 10_000 - STALE_AFTER_MS - 1),
+    ];
+
+    // Act
+    let worker = reported.view(at(10_000), &claims);
+
+    // Assert
+    assert_eq!(
+        worker.running,
+        [
+            RunningTask {
+                number: 1,
+                project: "acme".to_owned(),
+                stale: false,
+                title: "Task 1".to_owned(),
+            },
+            RunningTask {
+                number: 4,
+                project: "acme".to_owned(),
+                stale: true,
+                title: "Task 4".to_owned(),
+            },
+        ]
+    );
+    assert_eq!(worker.free_slots, 3);
+}
+
+/// The stale threshold of the views these tests read.
+const STALE_AFTER_MS: u64 = 5_000;
+
+/// Returns the staleness at `now_ms` with [`STALE_AFTER_MS`].
+fn at(now_ms: u64) -> Staleness {
+    Staleness {
+        now_ms,
+        stale_after_ms: STALE_AFTER_MS,
+    }
+}
+
+/// Returns a live claim of task `number` of the project `acme`, for the
+/// worker `worker`, last active at `active_at_ms`.
+fn claim(number: u64, worker: Option<&str>, active_at_ms: u64) -> WorkerClaim {
+    WorkerClaim {
+        hold: Hold {
+            account: Account {
+                github_id: 7,
+                github_login: "octocat".to_owned(),
+            },
+            claimed_at_ms: active_at_ms,
+            last_activity_at_ms: active_at_ms,
+            session: None,
+            worker: worker.map(str::to_owned),
+        },
+        number,
+        project: ProjectKey::parse("acme").expect("a key"),
+        title: format!("Task {number}"),
+    }
 }

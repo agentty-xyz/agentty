@@ -4,8 +4,9 @@
 //! reports.
 //!
 //! The harness measures; Sync keeps the latest report. Which tasks a worker
-//! runs is never reported: Sync derives it from the claims, and passes the
-//! count to [`free_slots`].
+//! runs is never reported: Sync derives it from the live claims that name the
+//! worker, and passes the count of those that are not stale, [`slots_used`],
+//! to [`free_slots`].
 
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +108,33 @@ pub struct Worker {
     pub report: WorkerReport,
     /// When Sync took the report, in Unix epoch milliseconds.
     pub reported_at_ms: u64,
+    /// The tasks its live claims hold, by project key and number. Only the
+    /// ones that are not stale use a slot.
+    #[serde(default)]
+    pub running: Vec<RunningTask>,
+}
+
+/// A task a worker runs: one of its account's live claims that names the
+/// worker.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RunningTask {
+    /// The task's number within its project.
+    pub number: u64,
+    /// The key of the task's project.
+    pub project: String,
+    /// Whether the claim has been quiet past the stale threshold. A stale
+    /// task uses no slot.
+    pub stale: bool,
+    /// The task's title.
+    pub title: String,
+}
+
+/// Returns how many of `running` use a slot: those that are not stale.
+#[must_use]
+pub fn slots_used(running: &[RunningTask]) -> u32 {
+    let used = running.iter().filter(|task| !task.stale).count();
+
+    u32::try_from(used).unwrap_or(u32::MAX)
 }
 
 /// Why a worker has no free slot.

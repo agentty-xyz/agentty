@@ -145,22 +145,22 @@ repeated below.
 
 ### Filing Tasks
 
-| Tool           | Does                                                                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_task`  | Files one task under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once. |
-| `create_tasks` | Files 1 to 25 tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                   |
+| Tool           | Does                                                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_task`  | Files one task under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
+| `create_tasks` | Files 1 to 25 tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                |
 
 ### Holding and Finishing a Task
 
-| Tool           | Does                                                                                    |
-| -------------- | --------------------------------------------------------------------------------------- |
-| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes a stale task over. |
-| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.           |
-| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`.  |
-| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.        |
-| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                  |
-| `block_task`   | Blocks an open task on something no session can do, with a one-line reason.             |
-| `unblock_task` | Clears a block, with an optional note.                                                  |
+| Tool           | Does                                                                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes a stale task over, and `worker` names the caller's worker that runs it. |
+| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.                                                                |
+| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`.                                                       |
+| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                             |
+| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                       |
+| `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                  |
+| `unblock_task` | Clears a block, with an optional note.                                                                                                       |
 
 ### Correcting a Task
 
@@ -197,9 +197,9 @@ owner's. Every limit the arguments state, such as a title of 200 characters or a
 
 ### Reporting a Worker
 
-| Tool            | Does                                                                                                                                                                                                                                                                                  |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
+| Tool            | Does                                                                                                                                                                                                                                                                                                     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
 `report_worker` works on every address, takes neither `project` nor
 `working_repository`, and is refused for a token limited to one project.

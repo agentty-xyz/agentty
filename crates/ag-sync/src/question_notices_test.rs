@@ -62,6 +62,7 @@ async fn file(harness: &Harness, title: &str, forecast: Option<Forecast>) -> Tes
                 repository: None,
                 session: None,
                 title: title.to_owned(),
+                worker: None,
             },
         )
         .await?;
@@ -682,6 +683,7 @@ async fn finish_the_last_task(harness: &Harness, title: &str) -> TestResult<u64>
                 repository: None,
                 session: None,
                 title: title.to_owned(),
+                worker: None,
             },
         )
         .await?;

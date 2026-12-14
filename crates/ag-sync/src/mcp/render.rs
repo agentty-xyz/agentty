@@ -872,18 +872,20 @@ pub(crate) const WORKER_NEEDS_ACCOUNT_TOKEN: &str =
 pub(crate) const MINUTE_MS: u64 = 60_000;
 
 /// Returns the answer of `report_worker`: the worker as Sync keeps it, why
-/// it has no free slot if it has none, the one task it takes next or why
-/// there is none, when to report again, and the workers of its pool.
+/// it has no free slot if it has none, the tasks it runs, the one task it
+/// takes next or why there is none, when to report again, and the workers of
+/// its pool.
 pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
     let worker = &reported.worker;
     let report = &worker.report;
     let mut text = format!(
-        "Worker \"{}\" reported to pool \"{}\". {}\n{}\nReport again when a task starts or ends \
+        "Worker \"{}\" reported to pool \"{}\". {}{}\n{}\nReport again when a task starts or ends \
          on the machine, and otherwise within {} minutes: a worker that stays silent for {} \
          minutes reads offline and takes no work.\n\nPool \"{}\":",
         report.name,
         report.pool,
         worker_slots(worker),
+        running_lines(worker),
         worker_next(&reported.next, &report.name),
         WORKER_REPORT_INTERVAL_MS / MINUTE_MS,
         WORKER_OFFLINE_AFTER_MS / MINUTE_MS,
@@ -929,6 +931,26 @@ fn worker_next(next: &WorkerNext, name: &str) -> String {
              them that needs no person's answer before it starts or while it runs."
         ),
     }
+}
+
+/// Returns the lines of the tasks `worker` runs, each after a line break, or
+/// nothing when it runs none. A stale task is marked, because it uses no
+/// slot.
+fn running_lines(worker: &Worker) -> String {
+    if worker.running.is_empty() {
+        return String::new();
+    }
+    let mut text = "\nRunning tasks:".to_owned();
+    for task in &worker.running {
+        let _ = write!(text, "\n- {} #{} {}", task.project, task.number, task.title);
+        if task.stale {
+            text.push_str(
+                " (stale, so it uses no slot: add a note if its work goes on, or release it)",
+            );
+        }
+    }
+
+    text
 }
 
 /// Returns the free slots of an online `worker`, or why it has none.
@@ -1057,9 +1079,10 @@ pub(crate) fn created(created: &CreatedTask) -> String {
     let task = &created.task;
     let mut text = match &created.claim_id {
         Some(claim_id) => format!(
-            "Created #{} {}.\n{}",
+            "Created #{} {}{}.\n{}",
             task.number,
             task.title,
+            on_worker(task.holder.as_ref()),
             claim_lines(task.number, claim_id)
         ),
         None => format!(
@@ -1161,7 +1184,12 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
 /// Returns the answer of `claim_task`.
 pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
     let task = &claimed.task;
-    let mut text = format!("You hold #{} {}.\n", task.number, task.title);
+    let mut text = format!(
+        "You hold #{} {}{}.\n",
+        task.number,
+        task.title,
+        on_worker(task.holder.as_ref())
+    );
     if let Some(replaced) = &claimed.replaced {
         let _ = writeln!(text, "You took it over from {}.", holder_text(replaced));
     }
@@ -1813,12 +1841,14 @@ fn numbers_text(numbers: &[u64]) -> String {
         .join(", ")
 }
 
-/// Returns who holds a task and how recently they were active.
+/// Returns who holds a task, on which of its account's workers, and how
+/// recently they were active.
 fn holder_text(holder: &Holder) -> String {
     let mut text = holder.github_login.clone();
     if let Some(session) = &holder.session {
         let _ = write!(text, " in session \"{session}\"");
     }
+    text.push_str(&on_worker(Some(holder)));
     let _ = write!(
         text,
         ", last active {}",
@@ -1826,6 +1856,14 @@ fn holder_text(holder: &Holder) -> String {
     );
 
     text
+}
+
+/// Returns ` on worker "<name>"` for a holder whose claim names a worker,
+/// and nothing otherwise.
+fn on_worker(holder: Option<&Holder>) -> String {
+    holder
+        .and_then(|holder| holder.worker.as_deref())
+        .map_or_else(String::new, |worker| format!(" on worker \"{worker}\""))
 }
 
 /// Appends a task's forecast of the input a person must give, and the
@@ -1981,12 +2019,17 @@ fn held(
     stale_after_ms: u64,
 ) -> String {
     let quiet = quiet_time(stale_after_ms);
+    let whose = if holder.worker.is_some() {
+        "held by another account or by another of your workers"
+    } else {
+        "not your account's claim"
+    };
     let holder = holder_text(holder);
     if takeover_refused {
         return format!(
-            "#{number} is held by {holder}. It is not stale and not your account's claim, so it \
-             cannot be taken over: a claim becomes stale after {quiet} without activity. Pick \
-             another task or wait for this one to be released."
+            "#{number} is held by {holder}. It is not stale and {whose}, so it cannot be taken \
+             over: a claim becomes stale after {quiet} without activity. Pick another task or \
+             wait for this one to be released."
         );
     }
     if state == TaskState::Stale {

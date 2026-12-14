@@ -413,6 +413,11 @@ pub(crate) struct CreateArguments {
     pub(crate) session: Option<String>,
     /// What the work is, in one line of 1 to 200 characters.
     pub(crate) title: String,
+    /// With `claim`, the name of your worker that does the work, one that
+    /// `report_worker` reported for your account. Leave it out when no
+    /// worker runs it.
+    #[serde(default)]
+    pub(crate) worker: Option<String>,
 }
 
 /// Arguments of `create_tasks`.
@@ -520,9 +525,14 @@ pub(crate) struct ClaimArguments {
     #[serde(default)]
     pub(crate) session: Option<String>,
     /// End the live claim and take a new one: allowed when the task is
-    /// stale, or when your account holds it and you lost its `claim_id`.
+    /// stale, or when your account holds it and you lost its `claim_id`,
+    /// unless another of your workers holds it.
     #[serde(default)]
     pub(crate) takeover: bool,
+    /// The name of your worker that does the work, one that `report_worker`
+    /// reported for your account. Leave it out when no worker runs it.
+    #[serde(default)]
+    pub(crate) worker: Option<String>,
 }
 
 /// Arguments of `add_note`.
@@ -996,8 +1006,9 @@ pub(crate) struct ReportWorkerArguments {
     /// or `critical`.
     pub(crate) memory_pressure: MemoryPressureArgument,
     /// What the machine is called, 1 to 64 ASCII letters, digits, `.`, `_`,
-    /// and `-`. One name is one worker of your account, whatever its letter
-    /// case, and a new report of it replaces the old one.
+    /// and `-`, other than `.` and `..`. One name is one worker of your
+    /// account, whatever its letter case, and a new report of it replaces the
+    /// old one.
     pub(crate) name: String,
     /// The pool the machine belongs to, spelled as a name is.
     pub(crate) pool: String,
@@ -1155,30 +1166,31 @@ fn work_tools() -> Vec<Tool> {
             "Create a task for work that no task covers, filed under the open milestone whose \
              goal it serves: every task names its milestone, so create one with create_milestone \
              first for a new initiative that none covers. Name the repository its work is done in \
-             when the project lists repositories. With claim=true you hold it at once and the \
-             answer carries its claim_id. Give depends_on the numbers of the tasks whose idea it \
-             needs or conflicts with, never one that only touches the same files: [3] means #3 \
-             must be done before it can land. Give acceptance_criteria, 1 to 10, unless it is a \
-             checkpoint: what must be true for it to count as done. Give human_input unless it is \
-             a checkpoint: { \"level\": \"none\" } if none is needed. When its forecast is above \
-             none and your user is here, ask them its question and record the answer with \
-             record_input; a required before_start task cannot be created with claim=true: create \
-             it, record the answer, then claim it. Title it in plain words, with no prefix such \
-             as Bug:, plan entry, step number, or another tracker's numbering. One task is one \
-             pull request or one change's commits: work that needs several is one task each. Do \
-             not break work down past what is known: file kind=checkpoint for each unknown part, \
-             whose brief states the goal and the question to answer, with depends_on the known \
-             step it follows; file no task that waits on it, directly or through other tasks, \
-             since the session that takes it plans what follows. A task more than 10 open tasks \
-             deep must be a checkpoint. File a defect found in merged code, in CI, or by a user \
-             as kind=bug with found_in; a finding on unmerged work is a note on that work's task. \
-             A done or canceled task never reopens: file a follow-up with follows_up naming it, \
-             under an open milestone: reopen_milestone the task's first if Sync closed it. It is \
-             refused while open tasks look similar: read them, then claim one, or call again with \
-             their numbers in not_duplicates. A created task's answer may add `Possibly related`, \
-             at most 3 open tasks close in meaning; it never refuses a task, so depend on, link, \
-             or follow up one if it is the same work, and depend on or reconcile one whose idea \
-             conflicts with this task's.",
+             when the project lists repositories. With claim=true you hold it at once, for the \
+             worker you name if any, and the answer carries its claim_id. Give depends_on the \
+             numbers of the tasks whose idea it needs or conflicts with, never one that only \
+             touches the same files: [3] means #3 must be done before it can land. Give \
+             acceptance_criteria, 1 to 10, unless it is a checkpoint: what must be true for it to \
+             count as done. Give human_input unless it is a checkpoint: { \"level\": \"none\" } \
+             if none is needed. When its forecast is above none and your user is here, ask them \
+             its question and record the answer with record_input; a required before_start task \
+             cannot be created with claim=true: create it, record the answer, then claim it. \
+             Title it in plain words, with no prefix such as Bug:, plan entry, step number, or \
+             another tracker's numbering. One task is one pull request or one change's commits: \
+             work that needs several is one task each. Do not break work down past what is known: \
+             file kind=checkpoint for each unknown part, whose brief states the goal and the \
+             question to answer, with depends_on the known step it follows; file no task that \
+             waits on it, directly or through other tasks, since the session that takes it plans \
+             what follows. A task more than 10 open tasks deep must be a checkpoint. File a \
+             defect found in merged code, in CI, or by a user as kind=bug with found_in; a \
+             finding on unmerged work is a note on that work's task. A done or canceled task \
+             never reopens: file a follow-up with follows_up naming it, under an open milestone: \
+             reopen_milestone the task's first if Sync closed it. It is refused while open tasks \
+             look similar: read them, then claim one, or call again with their numbers in \
+             not_duplicates. A created task's answer may add `Possibly related`, at most 3 open \
+             tasks close in meaning; it never refuses a task, so depend on, link, or follow up \
+             one if it is the same work, and depend on or reconcile one whose idea conflicts with \
+             this task's.",
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1215,12 +1227,14 @@ fn holding_tools() -> Vec<Tool> {
             "Hold an open task before you work on it; read the recorded answer to its human_input \
              that the answer shows, and follow it. The answer carries the claim_id that add_note, \
              finish_task, and release_task need: keep it. A session may hold several claims, and \
-             each claim_id belongs to the worker doing that task: claim ready tasks that do not \
+             each claim_id belongs to the agent doing that task: claim ready tasks that do not \
              depend on one another, even when they touch the same files, and hand each claim_id \
              to its own subagent or session. Claiming a checkpoint means planning it: file its \
              tasks with follows_up naming it while you hold it, ask your user their forecast \
-             questions, and finish it. It is refused while another session holds the task; \
-             takeover=true takes over a stale task, or your own claim when you lost its claim_id.",
+             questions, and finish it. When a machine you reported with report_worker runs the \
+             task, name it as worker. It is refused while another session holds the task; \
+             takeover=true takes over a stale task, or your own claim when you lost its claim_id, \
+             unless another of your workers holds it.",
             schema_for_type::<ClaimArguments>(),
         ),
         writing(

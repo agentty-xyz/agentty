@@ -53,10 +53,27 @@ pub(crate) fn held(task: Task, account: Account, active_at_ms: u64) -> TaskEntry
             claimed_at_ms: active_at_ms,
             last_activity_at_ms: active_at_ms,
             session: Some("api".to_owned()),
+            worker: None,
         }),
         link: None,
         task,
     }
+}
+
+/// Returns `task` held by `account`'s worker `worker`, last active at
+/// `active_at_ms`.
+pub(crate) fn held_by_worker(
+    task: Task,
+    account: Account,
+    worker: &str,
+    active_at_ms: u64,
+) -> TaskEntry {
+    let mut entry = held(task, account, active_at_ms);
+    if let Some(hold) = &mut entry.hold {
+        hold.worker = Some(worker.to_owned());
+    }
+
+    entry
 }
 
 /// Returns the staleness at [`TEST_NOW_MS`] with the default threshold.

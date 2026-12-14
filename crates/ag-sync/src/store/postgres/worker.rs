@@ -7,11 +7,44 @@ use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::PgPool;
 use sqlx::postgres::PgRow;
 
+use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::worker::{self, Reported};
+use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::store::postgres::failure::undecodable;
 use crate::store::postgres::invitation::lock_account;
 use crate::store::postgres::record::{self, column};
+
+/// Returns the account's live claims that name a worker, in the projects it
+/// is a member of, by project key and task number, through the index
+/// `claims_live_by_worker`.
+pub(super) async fn claims(pool: &PgPool, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
+    let rows = sqlx::query(
+        "SELECT p.key, c.task_number, t.title, c.github_id AS holder_github_id, c.github_login AS \
+         holder_github_login, c.session AS holder_session, c.claimed_at_ms AS \
+         holder_claimed_at_ms, c.last_activity_at_ms AS holder_last_activity_at_ms, c.worker AS \
+         holder_worker FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = \
+         c.task_number JOIN projects p ON p.id = c.project_id JOIN project_members m ON \
+         m.project_id = c.project_id AND m.github_id = c.github_id WHERE c.github_id = $1 AND \
+         c.worker IS NOT NULL AND c.ended_at_ms IS NULL ORDER BY p.key, c.task_number",
+    )
+    .bind(record::bound(github_id))
+    .fetch_all(pool)
+    .await?;
+
+    rows.iter()
+        .map(|row| {
+            let key: String = column(row, "key")?;
+            let number: i64 = column(row, "task_number")?;
+
+            Ok(WorkerClaim {
+                hold: record::hold_of(row)?.ok_or_else(undecodable)?,
+                number: number.cast_unsigned(),
+                project: ProjectKey::parse(&key).ok().ok_or_else(undecodable)?,
+                title: column(row, "title")?,
+            })
+        })
+        .collect()
+}
 
 /// The columns of `workers` that [`reported_of`] reads.
 macro_rules! worker_columns {

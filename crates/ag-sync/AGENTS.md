@@ -68,7 +68,11 @@ values, limits, and pure rules every store and reader computes alike live in
   `with_project_arguments` and refused for a project-scoped token. The store keeps the
   latest report per account and lowercase name, and counts the account's workers under
   the account's lock (`migrations/004_workers.sql` and
-  `migrations/sqlite/004_worker.sql`).
+  `migrations/sqlite/004_worker.sql`). A claim may name one of its account's workers,
+  checked by `domain::claim::check_worker` against the names a store reads in the
+  claim's own step, and a worker's running tasks are the account's live claims that name
+  it, which `Store::worker_claims` reads (`migrations/005_claim_worker.sql` and
+  `migrations/sqlite/005_claim_worker.sql`).
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's

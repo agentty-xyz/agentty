@@ -39,6 +39,7 @@ fn holder() -> Holder {
         github_login: "octocat".to_owned(),
         last_activity_at_ms: 3_000,
         session: Some("api".to_owned()),
+        worker: None,
     }
 }
 
@@ -360,6 +361,37 @@ fn an_owner_queue_task_leaves_out_what_it_holds_up_when_no_dependency_was_read()
     // Assert
     assert_eq!(json.get("holds_up"), None);
     assert_eq!(serde_json::from_value::<OwnerQueueTask>(json)?, row);
+
+    Ok(())
+}
+
+#[test]
+fn a_holder_without_a_worker_serializes_as_before_and_one_with_a_worker_names_it() -> TestResult {
+    // Arrange
+    let without = holder();
+    let with = Holder {
+        worker: Some("studio".to_owned()),
+        ..holder()
+    };
+
+    // Act
+    let without_text = serde_json::to_string(&without)?;
+    let with_json = serde_json::to_value(&with)?;
+
+    // Assert
+    assert_eq!(
+        without_text,
+        r#"{"claimed_at_ms":2000,"github_login":"octocat","last_activity_at_ms":3000,"session":"api"}"#
+    );
+    assert_eq!(serde_json::from_str::<Holder>(&without_text)?, without);
+    assert_eq!(
+        with_json,
+        json!({
+            "claimed_at_ms": 2000, "github_login": "octocat", "last_activity_at_ms": 3000,
+            "session": "api", "worker": "studio"
+        })
+    );
+    assert_eq!(serde_json::from_value::<Holder>(with_json)?, with);
 
     Ok(())
 }

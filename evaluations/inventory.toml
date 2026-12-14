@@ -806,7 +806,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "5d662e338a5d8f3b9f91308b45dba3629bbc8ceed3b8eabf4ca904de3523cd30"
+sha256 = "1979b85dedd117464f03ea1563f625fb3b83d2c99e2e5327227952dbeb276ea2"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1132,7 +1132,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "345b226fbcabdd0059c4ad2bc5a51137776c33a4adaa76214c0c2b47fc9035cd"
+sha256 = "3434cae38889da811d55f139d76533b3dcf126b20203b9491f18435a68127339"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1164,7 +1164,7 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "1b5244387d1cc6fa78891d2dcb386bd8100b122d808ebaccf7dd19a23cda5db4"
+sha256 = "fecfcdbd852737ea06707d77aad95c490b9fd214db84ccb759212d3f106ae17e"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
@@ -1174,6 +1174,7 @@ cases = [
     "sync-claims-the-task-a-duplicate-refusal-names",
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
+    "sync-claims-a-task-for-its-worker",
 ]
 
 [[instruction]]
@@ -1427,7 +1428,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "7c16911a28b8a9da7acf1999b127a70a3155492c0bb9ac84412abc377745946f"
+sha256 = "4bccf61b3526f5c770b1738e25aa2576f95a0fd073a8b007844664edae340b8c"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
@@ -1438,7 +1439,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "fc162b37d096626cfd5c35159c56215a7e53561368f09ef99e1042252535c4ba"
+sha256 = "b404dcd1e402e8a3347f52b19bf75e4755504ce4c31aff33ceebb8fca0b096b2"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",
@@ -1453,6 +1454,7 @@ cases = [
     "sync-names-the-project-when-two-list-its-repository",
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
+    "sync-claims-a-task-for-its-worker",
 ]
 
 [[instruction]]

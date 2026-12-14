@@ -891,9 +891,11 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
             vec![
                 "keep it",
                 "A session may hold several claims",
-                "each claim_id belongs to the worker doing that task",
+                "each claim_id belongs to the agent doing that task",
                 "its own subagent or session",
                 "Claiming a checkpoint means planning it",
+                "name it as worker",
+                "unless another of your workers holds it",
             ],
         ),
         (

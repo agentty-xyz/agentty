@@ -52,7 +52,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
-use crate::domain::worker::{self, Reported};
+use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
@@ -507,7 +507,12 @@ impl Store for MemoryStore {
         mut task: NewTask,
     ) -> Result<TaskEntry, SyncError> {
         let mut state = self.state();
+        let workers = state.worker_names(task.creator.github_id);
         let ledger = state.ledger_mut(project)?;
+        task.claim = task
+            .claim
+            .map(|request| claim::check_worker(request, &workers))
+            .transpose()?;
         task.repository =
             repository::file(&ledger.project.repositories, task.repository.as_deref())?;
         let number = task.draft.milestone;
@@ -1435,7 +1440,9 @@ impl Store for MemoryStore {
         request: ClaimRequest,
     ) -> Result<Claimed, SyncError> {
         let mut state = self.state();
+        let workers = state.worker_names(request.account.github_id);
         let ledger = state.ledger_mut(project)?;
+        let request = claim::check_worker(request, &workers)?;
         let decision = claim::decide(&ledger.entry(number)?, &request, &project.project.key)?;
         let replaced = ledger.grant(number, &request, decision);
 
@@ -2175,13 +2182,37 @@ impl Store for MemoryStore {
     }
 
     async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError> {
-        Ok(self
-            .state()
-            .workers
-            .range((github_id, String::new())..)
-            .take_while(|((account, _), _)| *account == github_id)
-            .map(|(_, reported)| reported.clone())
-            .collect())
+        Ok(self.state().workers_of(github_id).cloned().collect())
+    }
+
+    async fn worker_claims(&self, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
+        let state = self.state();
+        let mut claims: Vec<WorkerClaim> = state
+            .joined(github_id)
+            .flat_map(|ledger| {
+                ledger
+                    .claims
+                    .iter()
+                    .filter(|(_, live)| {
+                        live.hold.account.github_id == github_id && live.hold.worker.is_some()
+                    })
+                    .filter_map(|(number, live)| {
+                        let entry = ledger.entry(*number).ok()?;
+
+                        Some(WorkerClaim {
+                            hold: live.hold.clone(),
+                            number: *number,
+                            project: ledger.project.id.key.clone(),
+                            title: entry.task.title,
+                        })
+                    })
+            })
+            .collect();
+        claims.sort_by(|left, right| {
+            (left.project.as_str(), left.number).cmp(&(right.project.as_str(), right.number))
+        });
+
+        Ok(claims)
     }
 
     async fn remove_worker(
@@ -2217,6 +2248,22 @@ pub(super) struct State {
 }
 
 impl State {
+    /// Returns the workers of the account `github_id`, by lowercase name.
+    fn workers_of(&self, github_id: u64) -> impl Iterator<Item = &Reported> {
+        self.workers
+            .range((github_id, String::new())..)
+            .take_while(move |((account, _), _)| *account == github_id)
+            .map(|(_, reported)| reported)
+    }
+
+    /// Returns the names of the account `github_id`'s workers, which a claim
+    /// that names a worker is checked against.
+    fn worker_names(&self, github_id: u64) -> Vec<String> {
+        self.workers_of(github_id)
+            .map(|reported| reported.report.name.clone())
+            .collect()
+    }
+
     /// Stores `token`, after dropping the expired ephemeral tokens of its
     /// account.
     fn store_token(&mut self, token: NewToken) -> Token {

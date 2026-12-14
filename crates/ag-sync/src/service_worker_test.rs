@@ -3,12 +3,13 @@
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::limit::{WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKERS_MAX};
 use ag_sync_types::model::TaskKind;
-use ag_sync_types::worker::{MemoryPressure, NoSlots, WorkerReport};
+use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, WorkerReport};
 
 use super::TaskRequest;
-use super::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
+use super::test_support::{Harness, OWNER, STALE_AFTER_MS, actor, failing_service, hubot, octocat};
 use crate::body::{CreateProject, WorkerNext, WorkerTask};
 use crate::clock::Clock;
+use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::store::{Seed, Store};
@@ -86,7 +87,33 @@ async fn a_malformed_report_is_refused_naming_its_field_and_stores_nothing() -> 
     assert!(
         matches!(refused, Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with("name "))
     );
-    assert_eq!(listed, Vec::new());
+    assert_eq!(listed.value, Vec::new());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dot_segment_name_is_refused_naming_its_field() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let account = octocat().github_id;
+
+    for (name, pool, field) in [
+        (".", "home", "name "),
+        ("..", "home", "name "),
+        ("laptop", "..", "pool "),
+    ] {
+        // Act
+        let refused = service.report_worker(account, report(name, pool)).await;
+
+        // Assert
+        assert!(
+            matches!(&refused, Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with(field)),
+            "{name:?} {pool:?}: {refused:?}"
+        );
+    }
+    assert_eq!(service.workers(account).await?.value, Vec::new());
 
     Ok(())
 }
@@ -113,7 +140,7 @@ async fn the_fifty_first_worker_is_refused() -> TestResult {
         refused,
         Err(SyncError::Refused(Refusal::LimitReached(_)))
     ));
-    assert_eq!(service.workers(account).await?.len(), WORKERS_MAX);
+    assert_eq!(service.workers(account).await?.value.len(), WORKERS_MAX);
 
     Ok(())
 }
@@ -144,13 +171,15 @@ async fn workers_read_online_and_offline_and_an_offline_one_is_removed() -> Test
         online,
         Err(SyncError::Refused(Refusal::WorkerOnline(name))) if name == "laptop"
     ));
+    assert_eq!(listed.read_at_ms, TEST_NOW_MS + WORKER_OFFLINE_AFTER_MS + 1);
     let states: Vec<(&str, bool)> = listed
+        .value
         .iter()
         .map(|worker| (worker.report.name.as_str(), worker.online))
         .collect();
     assert_eq!(states, [("desk", true), ("laptop", false)]);
     assert!(removed.is_ok());
-    assert_eq!(after.len(), 1);
+    assert_eq!(after.value.len(), 1);
 
     Ok(())
 }
@@ -175,6 +204,17 @@ fn task(title: &str, repository: Option<&str>) -> TaskRequest {
         repository: repository.map(str::to_owned),
         session: None,
         title: title.to_owned(),
+        worker: None,
+    }
+}
+
+/// Returns a task of milestone 1 titled `title` that `octocat` claims for
+/// its worker `worker`.
+fn held(title: &str, worker: &str) -> TaskRequest {
+    TaskRequest {
+        claim: true,
+        worker: Some(worker.to_owned()),
+        ..task(title, None)
     }
 }
 
@@ -371,7 +411,14 @@ async fn a_report_answers_the_top_ready_task_the_worker_takes_in_the_contexts_or
         .report_worker(OWNER, report("studio", "home"))
         .await?;
     service
-        .claim_task(&project, &octocat(), chained, Some("studio-session"), false)
+        .claim_task(
+            &project,
+            &octocat(),
+            chained,
+            Some("studio-session"),
+            false,
+            None,
+        )
         .await?;
     let after = service.context(&project, "octocat").await?;
     let second = service
@@ -521,12 +568,26 @@ async fn two_reports_answer_the_same_task_until_one_claim_takes_it() -> TestResu
         .await?;
     let desk = service.report_worker(OWNER, report("desk", "home")).await?;
     service
-        .claim_task(&project, &octocat(), first, Some("studio-session"), false)
+        .claim_task(
+            &project,
+            &octocat(),
+            first,
+            Some("studio-session"),
+            false,
+            None,
+        )
         .await?;
 
     // Act
     let lost = service
-        .claim_task(&project, &octocat(), first, Some("desk-session"), false)
+        .claim_task(
+            &project,
+            &octocat(),
+            first,
+            Some("desk-session"),
+            false,
+            None,
+        )
         .await;
     let again = service.report_worker(OWNER, report("desk", "home")).await?;
 
@@ -538,6 +599,133 @@ async fn two_reports_answer_the_same_task_until_one_claim_takes_it() -> TestResu
         Err(SyncError::Refused(Refusal::TaskHeld { .. }))
     ));
     assert_eq!(taken(&again.next), Some(("acme", second)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_runs_its_live_claims_and_a_stale_one_uses_no_slot() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let account = octocat().github_id;
+    service
+        .report_worker(account, report("Studio", "home"))
+        .await?;
+    service
+        .create_task(project, &octocat(), &held("Quiet", "studio"))
+        .await?;
+    service
+        .create_task(project, &octocat(), &task("Busy", None))
+        .await?;
+    harness.clock.advance(STALE_AFTER_MS + 1);
+    let claimed = service
+        .claim_task(project, &octocat(), 2, None, false, Some("STUDIO"))
+        .await?;
+
+    // Act
+    let reported = service
+        .report_worker(account, report("Studio", "home"))
+        .await?;
+    let listed = service.workers(account).await?;
+
+    // Assert
+    assert_eq!(
+        claimed
+            .task
+            .holder
+            .and_then(|holder| holder.worker)
+            .as_deref(),
+        Some("Studio")
+    );
+    assert_eq!(
+        reported.worker.running,
+        [
+            RunningTask {
+                number: 1,
+                project: "acme".to_owned(),
+                stale: true,
+                title: "Quiet".to_owned(),
+            },
+            RunningTask {
+                number: 2,
+                project: "acme".to_owned(),
+                stale: false,
+                title: "Busy".to_owned(),
+            },
+        ]
+    );
+    assert_eq!(reported.worker.free_slots, 3);
+    assert_eq!(reported.pool[0].running, reported.worker.running);
+    assert_eq!(listed.value[0].running, reported.worker.running);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_counts_only_the_fresh_claims_of_its_worker_toward_its_slots() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let full = WorkerReport {
+        max_slots: 1,
+        ..report("Studio", "home")
+    };
+    service.report_worker(OWNER, full.clone()).await?;
+    service
+        .create_task(project, &octocat(), &held("Busy", "studio"))
+        .await?;
+
+    // Act
+    let busy = service.report_worker(OWNER, full.clone()).await?;
+    harness.clock.advance(STALE_AFTER_MS + 1);
+    let quiet = service.report_worker(OWNER, full).await?;
+
+    // Assert
+    assert_eq!(busy.next, WorkerNext::NoSlots(NoSlots::Busy));
+    assert_eq!(quiet.next, WorkerNext::NothingReady);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_or_creation_naming_a_worker_the_account_lacks_is_refused() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .report_worker(hubot().github_id, report("tower", "home"))
+        .await?;
+    service
+        .create_task(project, &octocat(), &task("Open", None))
+        .await?;
+    let loose = TaskRequest {
+        worker: Some("tower".to_owned()),
+        ..task("Loose", None)
+    };
+
+    // Act
+    let claimed = service
+        .claim_task(project, &octocat(), 1, None, false, Some("tower"))
+        .await;
+    let created = service
+        .create_task(project, &octocat(), &held("Held", "tower"))
+        .await;
+    let unclaimed = service.create_task(project, &octocat(), &loose).await;
+
+    // Assert
+    let names_worker = |outcome: &Result<_, SyncError>| {
+        matches!(
+            outcome,
+            Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with("worker ")
+        )
+    };
+    assert!(names_worker(&claimed.map(|_| ())));
+    assert!(names_worker(&created.map(|_| ())));
+    assert!(names_worker(&unclaimed.map(|_| ())));
 
     Ok(())
 }

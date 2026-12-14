@@ -40,7 +40,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
-use crate::domain::worker::Reported;
+use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
 
 /// An idea a planner run took, with the project it belongs to.
@@ -869,9 +869,11 @@ pub trait Store: Send + Sync {
 
     /// Creates a task numbered next in the project, appending
     /// `task_created`, and, when `task.claim` is set, claims it for that
-    /// session, appending `task_claimed`. When `task.guard` is set, it
-    /// first compares the title with every open task by
-    /// [`crate::domain::guard::similar`] and refuses while
+    /// session, appending `task_claimed`. A claim that names a worker
+    /// records it as [`crate::domain::claim::check_worker`] spells it from
+    /// the names of the creator's workers, read in the same step. When
+    /// `task.guard` is set, it first compares the title with every open task
+    /// by [`crate::domain::guard::similar`] and refuses while
     /// [`crate::domain::guard::blocking`] says so, all under the project's
     /// lock, so two sessions cannot both create the same work. Comparing
     /// reads every open task's title; an index of title words replaces that
@@ -879,7 +881,8 @@ pub trait Store: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`, `Invalid` naming `repository` by
+    /// Refuses with `ProjectNotFound`, `Invalid` naming `worker` by
+    /// [`crate::domain::claim::check_worker`], `Invalid` naming `repository` by
     /// [`crate::domain::repository::file`], `Invalid` naming `milestone` for
     /// a milestone that is not an open milestone of the project by
     /// [`crate::domain::milestone::check_filing`], `Invalid` naming
@@ -1452,12 +1455,15 @@ pub trait Store: Send + Sync {
 
     /// Gives task `number` the claim `request` asks for, as
     /// [`crate::domain::claim::decide`] allows, ending a live claim on a
-    /// takeover, and appends `task_claimed` or `claim_taken_over`.
+    /// takeover, and appends `task_claimed` or `claim_taken_over`. A request
+    /// that names a worker is first checked by
+    /// [`crate::domain::claim::check_worker`] against the names of the
+    /// account's workers, read in the same step.
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
-    /// `TaskHeld`.
+    /// Refuses with `ProjectNotFound`, `Invalid` naming `worker`,
+    /// `TaskNotFound`, `TaskClosed`, or `TaskHeld`.
     async fn claim_task(
         &self,
         project: &ProjectAccess,
@@ -1890,6 +1896,11 @@ pub trait Store: Send + Sync {
     /// Returns the workers of the account `github_id`, by name without
     /// regard to letter case, whether or not they are online.
     async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError>;
+
+    /// Returns the live claims of the account `github_id` that name a
+    /// worker, in the projects it is a member of, by project key and task
+    /// number, stale ones included: what its workers run.
+    async fn worker_claims(&self, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError>;
 
     /// Removes the worker of the account `github_id` that bears `name` in
     /// any letter case, and only its record, unless it is online at `now_ms`
