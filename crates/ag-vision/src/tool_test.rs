@@ -119,7 +119,6 @@ async fn lists_directories_without_their_links() {
         json!({
             "path": "",
             "entries": [
-                { "name": ".git", "type": "directory", "bytes": entry_bytes(&fixture, ".git") },
                 { "name": "logo.png", "type": "file", "bytes": 17 },
                 { "name": "src", "type": "directory", "bytes": entry_bytes(&fixture, "src") },
             ],
@@ -322,6 +321,100 @@ async fn confines_every_path_to_the_tree() {
         let error = answer.expect_err("test operation should fail");
         assert!(error.contains(problem), "{path}: {error}");
         assert!(!error.contains("secret\n"));
+    }
+}
+
+#[tokio::test]
+async fn never_reveals_a_token_planted_in_git_metadata() {
+    // Arrange
+    let fixture = Fixture::new();
+    let token = "planted-checkout-token";
+    fs::write(
+        fixture.root().join(".git/config"),
+        format!("[http]\n\textraheader = AUTHORIZATION: bearer {token}\n"),
+    )
+    .expect("test operation should succeed");
+    fs::write(fixture.root().join("src/.git"), format!("{token}\n"))
+        .expect("test operation should succeed");
+    fs::create_dir_all(fixture.root().join("docs/.Git")).expect("test operation should succeed");
+    fs::write(
+        fixture.root().join("docs/.Git/config"),
+        format!("{token}\n"),
+    )
+    .expect("test operation should succeed");
+    let refused = [
+        ".git",
+        ".git/config",
+        "./.git/config",
+        ".GIT/config",
+        ".Git",
+        "src/.git",
+        "docs/.Git/config",
+        "src/../.git/config",
+        ".git/missing",
+    ];
+
+    // Act
+    let mut refusals = Vec::new();
+    for path in refused {
+        for tool in [READ_FILE, LIST_DIRECTORY, SEARCH_TEXT] {
+            let args = if tool == SEARCH_TEXT {
+                json!({ "pattern": token, "path": path })
+            } else {
+                json!({ "path": path })
+            };
+            refusals.push((path, fixture.call(tool, args).await));
+        }
+    }
+    let root = fixture.call(LIST_DIRECTORY, json!({})).await;
+    let source = fixture.call(LIST_DIRECTORY, json!({ "path": "src" })).await;
+    let docs = fixture
+        .call(LIST_DIRECTORY, json!({ "path": "docs" }))
+        .await;
+    let search = fixture.call(SEARCH_TEXT, json!({ "pattern": token })).await;
+    let docs_search = fixture
+        .call(SEARCH_TEXT, json!({ "pattern": token, "path": "docs" }))
+        .await;
+    let regex = fixture
+        .call(SEARCH_TEXT, json!({ "pattern": "bearer", "regex": true }))
+        .await;
+
+    // Assert
+    for (path, answer) in refusals {
+        let error = answer.expect_err("test operation should fail");
+        assert!(!error.contains(token), "{path}: {error}");
+        let problem = if path.contains("..") {
+            "must not leave the repository"
+        } else {
+            "is Git metadata, which no tool reads"
+        };
+        assert!(error.contains(problem), "{path}: {error}");
+    }
+    let names = |listing: Value| {
+        listing["entries"]
+            .as_array()
+            .expect("test operation should succeed")
+            .iter()
+            .map(|entry| entry["name"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(root.expect("test operation should succeed")),
+        [json!("docs"), json!("logo.png"), json!("src")]
+    );
+    assert_eq!(
+        names(source.expect("test operation should succeed")),
+        [json!("a.b.rs"), json!("login.rs")]
+    );
+    assert_eq!(
+        names(docs.expect("test operation should succeed")),
+        Vec::<Value>::new()
+    );
+    for found in [search, docs_search, regex] {
+        assert_eq!(
+            found.expect("test operation should succeed"),
+            json!({ "matches": [], "truncated": false })
+        );
     }
 }
 

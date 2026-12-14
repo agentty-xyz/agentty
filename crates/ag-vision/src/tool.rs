@@ -5,10 +5,14 @@
 //! Every path a tool receives is untrusted model output. It must be
 //! relative, made of plain names, and lead to no symbolic link at any
 //! component, and its canonical form must stay inside the tree root, so
-//! no argument reaches outside the repository. Every result is bounded so
-//! it stays well under the harness's 64 KiB tool result limit, and the
-//! contents it returns are data the prompt tells the model never to obey.
+//! no argument reaches outside the repository. No tool reads, lists, or
+//! searches Git's metadata: a component named `.git`, in any letter case,
+//! is refused, because a checkout's `.git/config` may hold a token. Every
+//! result is bounded so it stays well under the harness's 64 KiB tool
+//! result limit, and the contents it returns are data the prompt tells the
+//! model never to obey.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
@@ -96,6 +100,9 @@ impl ReviewTree {
             match component {
                 Component::CurDir => {}
                 Component::Normal(name) => {
+                    if is_git_metadata(name) {
+                        return Err(rejected(path, "is Git metadata, which no tool reads"));
+                    }
                     resolved.push(name);
                     let metadata = fs::symlink_metadata(&resolved)
                         .map_err(|_| rejected(path, "does not exist"))?;
@@ -134,6 +141,7 @@ impl ReviewTree {
         })?;
         let mut entries = read
             .filter_map(Result::ok)
+            .filter(|entry| !is_git_metadata(&entry.file_name()))
             .filter_map(|entry| {
                 let file_type = entry.file_type().ok()?;
                 let kind = if file_type.is_dir() {
@@ -233,7 +241,7 @@ impl ReviewTree {
                     .flatten()
                     .filter_map(Result::ok)
                     .map(|entry| entry.path())
-                    .filter(|child| child.file_name().is_some_and(|name| name != ".git"))
+                    .filter(|child| child.file_name().is_some_and(|name| !is_git_metadata(name)))
                     .collect::<Vec<_>>();
                 children.sort();
                 children.reverse();
@@ -515,6 +523,13 @@ fn encoded_len(value: &Value) -> usize {
 fn arguments<T: DeserializeOwned>(args: Value) -> Result<T, ToolError> {
     serde_json::from_value(args)
         .map_err(|error| ToolError::rejected(format!("invalid arguments: {error}")))
+}
+
+/// Returns whether the path component `name` is Git's metadata directory
+/// or file, `.git` in any letter case, since a case-insensitive file system
+/// opens `.git` under `.GIT` too.
+fn is_git_metadata(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(".git")
 }
 
 fn rejected(path: &str, problem: &str) -> ToolError {
