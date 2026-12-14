@@ -4,8 +4,6 @@ description = "Model loop, durable sessions, and repository policy."
 weight = 6
 +++
 
-# `ag-harness` — a light LLM harness
-
 `ag-harness` is the base layer between an application and an LLM. It is Rust-native,
 app-facing, and lightweight: an agent loop, three built-in tools selected by `ToolSet`,
 durable sessions, and content-free lifecycle events. Product decisions stay in the
@@ -15,6 +13,8 @@ application. Agentty runs it as the `AgentKind::Harness` backend, following the
 This page describes the design and its boundaries. `crates/ag-harness/README.md`
 introduces construction and usage, `crates/ag-harness/docs/guide.md` covers the full
 integration contract, and module documentation holds thresholds and algorithms.
+
+<!-- more -->
 
 ```mermaid
 flowchart LR
@@ -34,8 +34,9 @@ flowchart LR
   harness offers none until the host gives it one.
 - **Host approvals** — an optional `ApprovalHandler` decides every call that changes
   state, within a bounded decision timeout.
-- **Validated output** — every turn validates against a caller-supplied JSON schema, or
-  as bounded plain text on models that support text output.
+- **Validated output** — every turn has an `OutputMode`: `OutputMode::Json` validated
+  against a caller-supplied schema, or `OutputMode::Text` as bounded plain text on
+  models that support it.
 - **Durable sessions** — SQLite by default, or a memory store for one process.
 - **Provider-neutral models** — built-in Muse, Kimi, Qwen, DeepSeek, Z.ai GLM, MiniMax,
   Tencent Hy, Gemini, OpenAI, ChatGPT-plan, Claude, and generic OpenAI-compatible
@@ -54,33 +55,27 @@ clients/
 └── python           # async Python client of that protocol, with client-run tools
 ```
 
-`ag-harness` gates its optional backends behind Cargo features that are all on by
-default: `sqlite` (the SQLite store and migrations), `native-sandbox` (the native Bash
-executor and `sandbox::dispatch`, which makes the host executable its own helper; the
-standalone helper binary only calls it), `otel` (OpenTelemetry metrics, traces, and
-context propagation), `providers-openai`, `providers-compat`, and `providers-anthropic`
-(the Anthropic Messages client). The core without default features keeps the memory
-store, the `Model` boundary, and host-selected executors; a provider whose family is off
-fails before reading credentials. Features are additive, and CI covers the core and each
-provider family on their own. Dependents enable the features they use explicitly.
-`ag-router` stays unsplit: it compiles every provider transport either way.
+`ag-harness` gates its optional backends behind additive Cargo features, all on by
+default: `sqlite`, `native-sandbox`, `otel`, and one per provider family
+(`providers-openai`, `providers-compat`, `providers-anthropic`). The core without
+default features keeps the memory store, the `Model` boundary, and host-selected
+executors; a provider whose family is off fails before reading credentials. CI covers
+the core and each provider family on their own, and dependents enable the features they
+use explicitly. `ag-router` stays unsplit: it compiles every provider transport either
+way.
 
 ## Public boundary
 
 - `Harness` owns the model and its required `ContextBudget`, validated repository,
   configured defaults, lifecycle observers, and the selected session store. It is a
   `Clone + Send + Sync` handle, so clones share one SQLite pool and calibration;
-  `Harness::builder` checks the model, the budget, and the repository required by the
-  default set's built-in tools at `build`; storage still opens on first session use.
+  `Harness::builder` validates at `build`, and storage opens on first session use.
 - `Session` is the only multi-turn abstraction; `run_once` executes a stateless turn.
-  `Session::transcript` reads settled turns in full (all, the newest N, or a span), and
-  `SqliteStore::transcript` reads them without a model for read-only hosts;
-  `Session::replayed_range` is the span the handle replays ahead of its next input.
-  `Harness::fork` copies a session's configuration and settled turns through one index
-  into a new session atomically, with their write, command, and host request records,
-  and gives it its own prompt-cache key; the source is never changed. Transcripts reuse
-  the live `event::Item` shape. Durable and stateless turns can be awaited or started
-  for a `TurnControl`.
+  Transcripts reuse the live `event::Item` shape, and `SqliteStore::transcript` reads
+  them without a model for read-only hosts. `Harness::fork` copies a session's settled
+  turns atomically into a new session, which gets its own prompt-cache key; the source
+  is never changed. Durable and stateless turns can be awaited or started for a
+  `TurnControl`.
 - `TurnOptions` fixes the output mode, `ToolSet`, and optional `ComparisonBase` for one
   execution. Explicit options replace defaults; they are never merged. The engine binds
   each built-in in the set to the turn's repository and dispatches every call by name to
@@ -89,11 +84,8 @@ provider family on their own. Dependents enable the features they use explicitly
 - `Model` is the object-safe provider boundary. `ModelRegistry` resolves built-in or
   injected models by stable host keys; each registration's `ModelProfile` declares its
   context window and estimator parameters. Hosts own per-model values; the harness holds
-  none. A `ModelCatalog` entry becomes a registration keyed by its `ModelId` under a
-  host revision, through `ModelRegistry::register_catalog_entry` or
-  `HarnessBuilder::registration_revision`; it records the same identity as an equal
-  manual registration, so durable sessions resume across both, and it keeps the entry's
-  prices and concurrency cap.
+  none. A `ModelCatalog` entry records the same identity as an equal manual
+  registration, so durable sessions resume across both.
 - `BashExecutor` (command execution) accepts host implementations. `SessionStore` is
   sealed: the memory and SQLite stores expose atomic record operations internally, and
   the harness applies admission rules.
@@ -105,26 +97,14 @@ provider family on their own. Dependents enable the features they use explicitly
 ## Agent loop
 
 A turn continues until the model responds without requesting a tool, and that terminal
-response must satisfy the caller's schema. There is no tool-call limit: cancellation and
-the required `ContextBudget` bound a turn.
+response must satisfy the turn's output mode: the caller's schema, or bounded plain
+text. There is no tool-call limit: cancellation and the required `ContextBudget` bound a
+turn.
 
-A run's optional `RunLimits` (requests, reported tokens, tool calls, wall clock) are
-checked before each request and tool batch, so a stopped turn never starts work beyond
-its limit; a refused batch replays as never run. It fails with `TurnError::LimitReached`
-and is journaled as failed, or as interrupted when the deadline dropped a running tool
-call, so the session continues normally. Limits are never stored in snapshots or session
-defaults.
-
-Budgets shared across runs go through a `BudgetLedger`. Before every model request the
-engine takes the request's concurrency permit, then reserves an estimate of its tokens
-and cost. A refused reservation fails the turn with `TurnError::BudgetRefused` before
-anything is sent. Once sent, a request is always charged: its reported usage, or the
-whole estimate when the provider reports none or the request fails or is dropped. The
-harness keeps one ledger, default `Unlimited`; a run's own ledger replaces it for that
-run. `SharedBudget` decides admission atomically, and a refusal by its total caps is
-final; its optional window quota refuses at once, without waiting, until the window
-resets. A catalog entry's `max_concurrency` becomes one semaphore shared by everything
-built from that catalog; it bounds requests in flight, not runs.
+Optional `RunLimits` and a shared `BudgetLedger` bound a run's requests, tokens, cost,
+tool calls, and wall clock. Both are checked before work starts, so a stopped or refused
+turn never begins work beyond its limit, and the session continues normally. Limits are
+never stored in snapshots or session defaults; the guide holds their semantics.
 
 ```mermaid
 flowchart TD
@@ -150,47 +130,31 @@ keep the original content.
 
 - **Append-only requests.** A request within budget is the previous request plus new
   messages, so provider prompt caches reuse the shared prefix. An over-budget request is
-  reduced, and then deeply, so several later rounds append again before the next
-  reduction. A request within budget is reduced only to drop stale tool results: once
-  the results later calls superseded (a file read or write result before the model
-  rewrote the file, a repeated read, a rerun command) would save a quarter of the
-  request once cleared, they all become notices naming the newer call, so the model
-  stops acting on outdated text. A reduced message is never rewritten twice.
-- **Reduction order.** Superseded tool results are cleared first, then the latest
-  round's oversized results are cut, then older results become tool-aware notices and
-  older assistant messages lose reasoning and patches. Recent rounds and their reasoning
-  are kept longest. Only when clearing is not enough are the oldest replayed turns and
-  tool rounds dropped whole, with a bounded note listing the files, commands, and reads
-  they covered. If nothing fits, the turn fails with a typed error.
+  reduced deeply, so several later rounds append again before the next reduction. A
+  reduced message is never rewritten twice.
+- **Reduction order.** The least valuable content goes first: results that later calls
+  superseded, oversized results, older results as tool-aware notices, then older
+  reasoning and patches. Recent rounds are kept longest. Only when clearing is not
+  enough are the oldest turns and tool rounds dropped whole, with a bounded note listing
+  what they covered. If nothing fits, the turn fails with a typed error.
 - **Optional round summaries.** With `ContextSummaryPolicy::Enabled`, earlier tool
   rounds can instead be summarized by a model request that becomes a note in sent copies
   only. Summaries are disabled by default.
 - **Bounded reads.** Every `read` result is bounded as it runs against the request it
-  joins, and states the window it shows and how to fetch the next page. Reads that would
-  overflow one response's share are deferred with their exact arguments.
+  joins, and states the window it shows and how to fetch the next page.
 - **Repetition guards.** An identical `read` whose result is still shown whole is
-  answered with a short `unchanged` note. Repeated identical calls first receive
-  request-only feedback and eventually fail the turn with
-  `TurnError::RepeatedToolCalls`. Calls to tools the turn does not make available share
-  one repetition key, so a model that keeps calling invented or denied tools still
-  reaches the stop.
-- **No-progress guard across reductions.** A task larger than the context window makes
-  the model fetch again results that fitting removed, which fitting then removes again.
-  A call that returns the same result as an earlier identical call whose result was
-  removed or cut to fit counts as fetching it again. New results earn a small capped
-  credit that refetches spend; once it is spent, the third fetch of one result adds
-  request-only feedback, and the fifth fails the turn with
-  `TurnError::RemovedResultsRefetched`. An applied `write` restarts the counts. The
-  guard bounds repeated work, not a turn's length or duration: a loop that starts late
-  is still caught within the cap, and a turn that reaches a new result for each refetch,
-  however cheap, is never stopped.
+  answered with a short note. Repeated identical calls, and calls that fetch again
+  results that fitting removed, first receive request-only feedback and eventually fail
+  the turn with `TurnError::RepeatedToolCalls` or `TurnError::RemovedResultsRefetched`;
+  calls to tools the turn does not offer share one repetition key. An applied `write`
+  restarts the counts. The guards bound repeated work, not a turn's length or duration:
+  a turn that reaches a new result for each refetch is never stopped.
 
 ### Estimation and overflow
 
 Request weight is estimated from payload bytes with per-model parameters, then
 calibrated from provider-reported usage as an upper envelope, so later requests fit the
-real window more closely. A model's input budget holds back its maximum output plus a
-declared estimate margin. When a provider rejects a request as exceeding its context
+real window more closely. When a provider rejects a request as exceeding its context
 window, the engine lowers a persistent cap and refits and resends the request a bounded
 number of times before failing with `ModelErrorType::ContextOverflow`. Calibration and
 the cap reset on `switch_model` or estimator replacement. `TurnReport` and
@@ -200,31 +164,29 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 
 - The selected store is canonical. Every request replays projected history; providers
   never hold conversation state. Tool calls are stored and replayed with the argument
-  keys, key order, and values the model sent. A call whose provider reuses an identifier
-  the session already holds, such as `read:0` in a later response, is recorded as that
-  identifier with a numbered suffix (`read:0-2`), so each result pairs with one call.
+  keys, key order, and values the model sent, and a call whose provider reuses an
+  identifier the session already holds is recorded under a numbered suffix, so each
+  result pairs with one call.
 - One active turn per session. Renewable leases fence concurrent processes; expired
   leases mark turns `interrupted`.
 - Failed and interrupted turns re-enter model context with what they recorded and a
   closing stop note, never as completed history.
 - A stopped turn stores the `ErrorKind` its run reported, so transcripts, host-turn
-  recovery, and the stop note read the same classification as the live run. A turn
-  failed by a model request also stores that request's attempts and retry wait, when it
-  reported them. The telemetry label `TurnErrorType` is never stored.
+  recovery, and the stop note read the same classification as the live run. The
+  telemetry label `TurnErrorType` is never stored.
 - Reservation and model switching run in one store-owned atomic section. Within one
   process, a single reservation lifecycle owns admission, lease renewal, finalization,
   and recovery of abandoned owners.
-- A session stores a default output mode: a JSON schema, or none for plain text. A run
-  or turn may select another mode without changing it.
+- A session stores a default output mode: `OutputMode::Json` with its schema, or
+  `OutputMode::Text`, stored as no schema. A run or turn may select another mode without
+  changing it.
 - Per-turn host instructions follow the turn's input, after the system prompt and
   replayed history, so they never change the cached prompt prefix. They are journaled
   with the turn and sent with each of its requests, but later turns replay it without
   them, so they never steer another turn.
-- Every durable turn records its usage and cost when it starts and after each completed
-  model request, so stopped turns keep what they used, and forks copy it.
-  `Session::usage` sums settled turns; turns stored before usage was recorded take
-  unpriced usage from a stored host-request outcome, or else count as unknown, never as
-  zero.
+- Every durable turn records its usage and cost as it goes, so stopped turns keep what
+  they used and forks copy it. Turns stored before usage was recorded take unpriced
+  usage from a stored host-request outcome, or else count as unknown, never as zero.
 - Each turn records its effective options, comparison identity, and model provenance
   before execution. Write and command intents persist before their effects.
 - `host_id`/`recover` bind host-assigned request IDs to a fingerprint of the effective
@@ -232,52 +194,31 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
   instead of executing again.
 - `switch_model` selects another registration for an idle session. It refuses only
   history the target cannot replay (tools or images it lacks); stored turns stay native,
-  and requests replay another reasoning family's reasoning (all `OpenAI` Responses
-  models form one family) as `[harness]` notes of at most 1 KiB, so switching back
-  restores it. `compact` publishes a schema-validated summary checkpoint that replays
-  ahead of the remaining recent turns.
+  and requests replay another reasoning family's reasoning as bounded `[harness]` notes,
+  so switching back restores it. `compact` publishes a schema-validated summary
+  checkpoint that replays ahead of the remaining recent turns.
 - Compaction checkpoints and in-turn round summaries run on the summary model: a
-  selector the host sets, a catalog entry it names on a registry-built harness, or by
-  default the catalog's first cheap model with structured output on the session model's
-  provider (host models only when their metadata names the same provider) that is priced
-  when the session model is, else the session model. It sizes requests with the host's
-  explicit estimator and budget, never above its own profile's budget, or with its own
-  profile, calibrates only its own estimates, and asks for low reasoning effort only
-  when it declares reasoning. Only the session model continues a turn's cached prefix; a
-  round summary that does not fit the summary model, including after a correction, goes
-  to the session model. A summary model request is priced at that model's prices within
-  the run's cost, reserves that model's estimate from the run's budget ledger, holds
-  that model's concurrency permit, and counts toward the run's limits. Checkpoint
-  provenance, lifecycle events, run events, and reports attribute each request to the
-  model that answered it.
+  selector the host sets, a catalog entry it names, or by default a cheap
+  structured-output model of the session model's provider, else the session model. Only
+  the session model continues a turn's cached prefix. A summary request is priced,
+  budgeted, concurrency-limited, and counted like any other request of the run, and
+  checkpoint provenance, lifecycle events, run events, and reports attribute it to the
+  model that answered.
 - History replays through a sticky `HistoryProjection` that omits, abbreviates, or
   elides older turns only when they outgrow the byte or budget limits. Boundaries only
   advance, so the next turn's first request usually repeats the previous request's
   prefix. Each `TurnReport` carries a `HistoryActivity` describing what was replayed.
-- Unless the host sets the history byte limit, a session created for a model with a
-  declared context window stores what that window leaves after the fixed request parts,
-  at the estimator's rate and at most 256 KiB; other sessions store 256 KiB. A round
-  summary's byte limit converts its share of the capacity at the same measured rate.
 - `ContextPolicy` decides what happens before history would be re-projected. `Evict`,
-  the default, re-projects without a model call. `AutoCompact` runs after admission and
-  before the turn's first request, under its lease and cancellable: when the uncovered
-  history weighs more than the threshold share of the weight left for it, or the
-  replayed history already leaves out turns no checkpoint covers (whether the history
-  byte limit, re-projection, or an earlier request's fitting left them out), the turn
-  runs `compact` on the summary model, leaving the newest loaded turn uncovered, and
-  builds its request against the published checkpoint. Its source comes from the store
-  and covers what fits the history byte limit, so a long uncovered history can take one
-  compaction per turn until the checkpoint reaches the replayed history. A failed
-  compaction keeps the previous checkpoint, the turn evicts as before, and the session
-  backs off for a doubling number of turns, up to 32. The store keeps the backoff with
-  the session and a handle reads it when it resumes; a successful automatic compaction
-  or a model switch clears it, while a manual `compact` or a changed summary model
-  leaves it. Compaction requests reserve from the run's budget ledger and spend at most
-  all but one of its model requests and half its tokens, so the turn keeps room to
-  answer; the ledger refusing a request, the wall-clock limit, or a store failure fails
-  the turn instead. They lead its `TurnReport` as `Compaction` requests and keep their
-  usage when the run stops during compaction; a streamed run emits each one's
-  `ModelRequestCompleted` event as it completes and then `Compacted`.
+  the default, re-projects without a model call. `AutoCompact` runs `compact` on the
+  summary model after admission and before the turn's first request, under the turn's
+  lease and cancellable, when history no checkpoint covers outgrows the share of the
+  budget left for it or replayed history already leaves out turns no checkpoint covers.
+  A failed compaction keeps the previous checkpoint, the turn evicts as before, and the
+  session backs off for a growing number of turns, which the store keeps with the
+  session. Compaction requests reserve from the run's budget ledger and leave the turn
+  room to answer; the ledger refusing a request, the wall-clock limit, or a store
+  failure fails the turn instead. They lead its `TurnReport` as `Compaction` requests,
+  and a streamed run emits `Compacted` after their `ModelRequestCompleted` events.
 
 ## Cancellation and settlement
 
@@ -288,31 +229,20 @@ retries. Retained work survives caller drop, and unresolved effects block new du
 turns. Settlement provides neither rollback nor distributed workspace fencing.
 
 `Session::run` and `Harness::run` wrap the same controlled turn in a `Run`. Its
-`RunOutcome` resolves only after settlement, retrying failed cleanup once and reporting
-a cleanup that still fails beside the run's own result as a retryable `Unsettled`, so
-embedders need no `TurnControl`. The engine records its partial report on the control
-when a turn ends without an outcome, so the outcome sums provider usage over every
-completed model request, including those of cancelled and interrupted turns. It reads
-the run's write and command records from the store by turn position; `Harness::run` uses
-a fresh in-memory store for that.
+`RunOutcome` resolves only after settlement, retrying failed cleanup and reporting a
+cleanup that still fails beside the run's own result as a retryable `Unsettled`, so
+embedders need no `TurnControl`. The outcome sums provider usage over every completed
+model request, including those of cancelled and interrupted turns.
 
-`Run::into_parts` attaches an event sink to the turn's control. The engine sends events
-from its existing await points into a bounded channel, numbering an event only once it
-has a slot, so a dropped engine leaves no sequence gap. A full channel holds the turn
-back, and a dropped stream makes sends no-ops. The outcome future owns the sink, and the
-control only holds a weak reference to it, so dropping the run ends the stream. After
-settlement the run sends a successful run's committed `Output` item and `Completed`
-through slots reserved when the channel was created, so cancellation resolves a run
-whose stream is full and unread, and then closes the sink, so no engine event can follow
-it. Each tool call emits `ToolCallRequested` with its name and arguments after the
-call's `ItemStarted` and before it runs, under the same item `id`, so a consumer can
-show the call in order while it runs. Its completed `ToolCall` item adds its duration
-and a tagged `outcome`: a command's `CommandExit` (termination, exit code, signal, and
-pipeline statuses, so a timed-out command does not read as a success) or a write's line
-counts, absent in transcript items. Run events carry content. The `LifecycleObserver`
-stays content-free: its `ToolCompleted` adds only a command's `CommandExit`, whose exit
-code and pipeline statuses `execute_tool` spans report without marking a nonzero exit as
-an error.
+`Run::into_parts` attaches an event sink to the turn's control. Delivery is lossless:
+the engine numbers an event only once it has a slot, so a dropped engine leaves no
+sequence gap, and a full channel holds the turn back. A successful run's committed
+`Output` item and `Completed` use slots reserved when the channel was created, so
+cancellation resolves a run whose stream is full and unread, and no engine event can
+follow `Completed`. Run events carry content. The `LifecycleObserver` stays
+content-free: its `ToolCompleted` adds only a command's `CommandExit`, whose exit code
+and pipeline statuses `execute_tool` spans report without marking a nonzero exit as an
+error.
 
 ## Permissions and tools
 
@@ -325,111 +255,64 @@ names its call, since it did not run.
 With an `ApprovalHandler` configured, a call to a tool whose `ToolEffects` are not
 `ReadOnly` waits for the handler's `Decision` after its arguments decode and its
 `ApprovalRequested` event is emitted; read-only calls never ask, and without a handler
-every offered tool runs unasked. The wait is bounded by the harness's approval timeout:
-a timeout fails the turn with `ErrorKind::ApprovalTimeout`, which settles it like any
-failure, so the session's turn lease is released rather than renewed indefinitely.
-Cancellation drops the pending decision. `AllowWith` arguments are validated against the
-tool's parameters schema before the handler runs; the session keeps the model's call,
-its result carries the arguments that ran as `approved_arguments`, and context reduction
-still describes the call by the model's arguments. A denial answers the model with a
+every offered tool runs unasked. The wait is bounded by the harness's approval timeout,
+which fails the turn with `ErrorKind::ApprovalTimeout`, so the session's turn lease is
+never renewed indefinitely. Cancellation drops the pending decision. `AllowWith`
+arguments are validated against the tool's parameters schema before the handler runs,
+and the session keeps the model's call. A denial answers the model with a
 `"status": "denied"` result carrying the feedback.
 
-Before a call's arguments are decoded, they are repaired where the tool's parameters
-schema leaves one reading: a string holding JSON of the declared type is decoded, and an
-optional property sent as a `null` or empty string the schema excludes is left out. The
-tool runs with the repaired arguments, while the session records and replays the model's
-own. The turn report lists each repaired call with the kinds of repair made, and its
-live tool-call item carries the same kinds as `argument_repairs`; neither names an
-argument or its value, and sessions do not store them. Undeclared properties are never
-dropped: a built-in tool rejects them by name. Arguments that still fail are answered
-with a rejected result that names the problem, repeats the arguments received, lists the
-tool's fields, and asks for a corrected call. Built-in schemas declare optional fields
-without `null`, since no transport sends tool schemas in strict mode. For the same
-reason, a built-in schema is sent without the keywords that only constrain values, such
-as `pattern`, `minLength`, and `maximum`: the Harness still repairs and approves
-arguments against the full schema, and decoding checks the same rules with the same
-errors.
+Before a call's arguments are decoded, they are repaired only where the tool's
+parameters schema leaves one reading. The tool runs with the repaired arguments, while
+the session records and replays the model's own; the turn report lists the kinds of
+repair made without naming an argument or its value. Undeclared properties are never
+dropped, and arguments that still fail are answered with a rejected result that names
+the problem and asks for a corrected call. Built-in schemas declare optional fields
+without `null` and are sent without the keywords that only constrain values, since no
+transport sends tool schemas in strict mode; the harness still repairs and approves
+arguments against the full schema.
 
-- `read` — bounded file, list, search, and `show(head)` inspection. A `list` or `search`
-  path that matches no repository file returns a corrective error instead of an empty
-  result. An absolute path inside the repository is resolved to its relative path before
-  validation, and a search that matches nothing returns a hint on what to search for.
+- `read` — bounded file, list, search, and `show(head)` inspection. A path that matches
+  no repository file returns a corrective error instead of an empty result.
 - `write` — applies one bounded git-style unified diff atomically. Hunks may be
   relocated only to a unique match; ambiguous or unmatched hunks reject the patch, and
-  the result reports every adjusted hunk. An applied write also returns the written
-  lines around each change, numbered like a `read` result and bounded in lines and
-  bytes, so the model need not read the file again to check it. A hunk that matches
-  nowhere returns the file's current lines where it most nearly matches, so the model
-  can retry without reading the file again. The tool also accepts patch forms models
-  trained on other harnesses send: a diff without file headers or with blank context
-  lines, a diff inside Codex's `*** Begin Patch` envelope, and Codex's `apply_patch`
-  format for one added or updated file. Codex hunks carry no line numbers: one after an
-  `@@` line applies at the first match after it, as in Codex, and any other must match
-  exactly one place after the previous hunk. A missing `path` is taken from the patch
-  headers. The activity counts the applied hunks' added and removed lines, in every
-  patch form. `bash` likewise accepts and ignores a `timeout` or `timeout_ms` argument;
-  the host sets the deadline.
+  the result reports every adjusted hunk and the written lines, so the model need not
+  read the file again to check it. The tool also accepts the patch forms models trained
+  on other harnesses send, including Codex's envelope.
 - Comparisons (`diff`, `show(base)`) additionally require a host-pinned `ComparisonBase`
   commit; no base is ever chosen implicitly.
 - `bash` — requires an explicit per-turn `BashConfig` naming an executor: the native
   sandbox launcher (Bubblewrap, Landlock, and seccomp on Linux; Seatbelt on macOS), a
   host-supplied `BashExecutor`, or the shipped unsandboxed executor for hosts already
   inside a container or VM. Writes, external and system reads, a temporary directory,
-  networking, environment values, and host information require explicit grants. The
-  native sandbox applies grants by path at launch, without walking granted directories,
-  and resolves links at access time, so links can reach only granted targets. The
-  workspace repository's Git metadata stays read-only under every grant, as in Codex:
-  commands can inspect the repository but cannot stage, commit, or move references, and
-  the host commits what they change. `sandbox::run_command` runs one host-chosen command
-  under the same configuration outside a turn, so a host can run programs that read
-  command-written content, such as Git hooks, inside the sandbox rather than with its
-  own access. Unsupported policy fails closed on enforcing executors, and a command the
-  native sandbox refuses to start returns to the model as a rejected tool call. For
-  coding sessions the policy follows Claude Code's and Codex's sandboxes: optional
-  full-disk reads minus hidden paths, which always include the keychain, credential
-  stores, browser profiles, and other sessions' temporary directories, and which fail
-  closed without a known home directory; writable roots kept out of home and system
-  directories, since host tools would run what commands plant there, with host
-  dependency caches as the one explicit, narrowly checked exception a host grants only
-  when the user accepts that risk; a per-path Unix-socket allowlist that Seatbelt
-  enforces on macOS and Landlock on Linux 7.1 or later (ABI 9), which confines
-  connections to the granted paths and keeps abstract sockets outside the sandbox out of
-  reach, while seccomp opens only Unix-domain stream and sequenced-packet sockets, and
-  only without the network grant, whose shared network namespace would let commands
-  listen on abstract names host programs connect to (commands can also create and listen
-  on socket files in directories they may write to); older Linux kernels, and Linux
-  beside the network grant, keep every Unix-domain socket closed and report the grant
-  through the sandbox warning; and excluded programs whose plain-word commands run
-  without a shell, outside the sandbox, only when the `ApprovalHandler` explicitly
-  decides `Decision::AllowUnsandboxed` after seeing the exact argument vector; a plain
-  allow keeps them sandboxed. A host that grants unsandboxed requests also lets the
-  model ask to run any command outside the sandbox by adding an
-  `outside_sandbox_reason`: the approval shows the reason and the exact shell
-  invocation, and only `Decision::AllowUnsandboxed` runs it, through the shell, with the
-  excluded programs' minimal environment and no temporary directory. Hidden paths are
-  the policy's only narrowing field, so host executors receive them only by declaring
-  support. A sandboxed command whose failure reads like an operating-system denial gets
-  an advisory `likely_sandbox_denial` flag; it never triggers an unsandboxed rerun by
-  itself. Each executor reports its `Enforcement` (none, filesystem, or filesystem and
-  network), and the model-facing `bash` description states exactly that, names the
-  excluded programs, and offers `outside_sandbox_reason` only where it is honoured, so
-  an unsandboxed command is never presented as sandboxed. Output is captured within one
-  bounded budget. A command whose source ends in a pipeline runs behind an `EXIT` trap
-  that writes Bash's `PIPESTATUS` to a randomly named file in the turn's temporary
-  directory, which the harness reads and deletes once the command settles. No descriptor
-  outlives the shell, and the command's output never carries the status, so the result's
-  `pipe_status` names the failing stage of `cargo test | tail` without `pipefail` or any
-  change to the exit status or output. A turn without a temporary directory reports no
-  stages. The command can forge or suppress the value, so it is display-only.
+  networking, environment values, and host information require explicit grants, applied
+  by path at launch. The workspace repository's Git metadata stays read-only under every
+  grant, as in Codex: commands can inspect the repository but cannot stage, commit, or
+  move references, and the host commits what they change. `sandbox::run_command` runs
+  one host-chosen command under the same configuration outside a turn, so a host can run
+  programs that read command-written content, such as Git hooks, inside the sandbox.
+  Unsupported policy fails closed on enforcing executors, and a command the native
+  sandbox refuses to start returns to the model as a rejected tool call. For coding
+  sessions the policy follows Claude Code's and Codex's sandboxes: credential stores
+  stay hidden from full-disk reads, writable roots stay out of home and system
+  directories since host tools would run what commands plant there, and Unix sockets
+  need a per-path grant. A command runs outside the sandbox only when the
+  `ApprovalHandler` explicitly decides `Decision::AllowUnsandboxed` after seeing the
+  exact command, whether it is an excluded program or one the model asked for with an
+  `outside_sandbox_reason`; a plain allow keeps it sandboxed. A sandboxed command whose
+  failure reads like an operating-system denial gets an advisory `likely_sandbox_denial`
+  flag; it never triggers an unsandboxed rerun by itself. Each executor reports its
+  `Enforcement` (none, filesystem, or filesystem and network), and the model-facing
+  `bash` description states exactly that, so an unsandboxed command is never presented
+  as sandboxed. A pipeline's failing stage is reported as `pipe_status`, display-only
+  since the command can forge it. Output is captured within one bounded budget.
 - Native sandbox availability — the harness's `Sandbox` choice decides what a native
-  configuration does where the sandbox cannot run (missing helper or `bwrap`, user
-  namespaces disabled, no usable Seatbelt, or another platform). The harness checks
-  before admitting a turn that offers `bash`, until one check succeeds for its
-  configuration. By default the turn continues without isolation and reports a
-  `SandboxWarning` with the reason and an end-user remedy, on its `TurnReport` and as
-  `RunEventKind::SandboxUnavailable` when streamed; `IfUnavailable::Refuse` fails it
-  with `ErrorKind::SandboxUnavailable` before it is admitted. The helper is the host
-  executable calling `sandbox::dispatch` or the standalone `ag-harness-sandbox` binary.
+  configuration does where the sandbox cannot run. By default the turn continues without
+  isolation and reports a `SandboxWarning` with the reason and an end-user remedy, on
+  its `TurnReport` and as `RunEventKind::SandboxUnavailable` when streamed;
+  `IfUnavailable::Refuse` fails it with `ErrorKind::SandboxUnavailable` before it is
+  admitted. The helper is the host executable calling `sandbox::dispatch` or the
+  standalone `ag-harness-sandbox` binary.
 
 Repository tools receive a validated `Repository` with a trusted Git executable outside
 the containing worktree; the library never searches `PATH`.
@@ -441,9 +324,9 @@ subfolder loading are combined:
 
 - When a session is created, its stored system prompt gains the host's optional global
   file and the repository root's `AGENTS.md`, or `CLAUDE.md` when there is none,
-  together cut to 32 KiB. Resumes reuse that text, so edits reach only new sessions; a
-  one-shot turn reads the files for its own request.
-- A folder below the root contributes its file, cut to 32 KiB, to the
+  together cut to a bounded size. Resumes reuse that text, so edits reach only new
+  sessions; a one-shot turn reads the files for its own request.
+- A folder below the root contributes its file, cut to a bounded size, to the
   `instruction_files` key of the next successful file `read` or `write` in that folder
   or below. A result the request still carries marks that folder's file as shown. Once
   context reduction clears that result, the next file call there attaches the file
@@ -456,40 +339,27 @@ subfolder loading are combined:
 
 `ag-router` owns the built-in Chat Completions, `OpenAI` Responses, and Anthropic
 Messages transports, provider wire policies, and local JSON Schema validation. Every
-request names a `provider/model` and a `JsonSchemaFormat`; terminal output is validated
-JSON, while function calls return to the harness for execution. The harness keeps tool
-permissions, sessions, lifecycle events, and telemetry. The router streams every
-protocol's deltas to an observer but has no automatic provider fallback.
+request names a `provider/model` and, unless the turn asks for plain text, a
+`JsonSchemaFormat`; structured terminal output is validated JSON, while function calls
+return to the harness for execution. The harness keeps tool permissions, sessions,
+lifecycle events, and telemetry. The router streams every protocol's deltas to an
+observer but has no automatic provider fallback.
 
 Providers are data, not code. A `ProviderSpec` names its `WireProtocol`, base URL,
-authentication (none, a bearer key, a named header, or a refreshing credential), extra
-headers and query parameters, and request policy: structured-output mode, reasoning
-mapping and reasoning-text replay, output-bound field, image input, prompt cache key,
-and overflow markers. Hosts pass resolved keys; the harness never reads the environment
-for a specification. The built-in providers are presets of the same type, one per model
-where policy depends on the model, and per-protocol conformance suites pin their
-requests byte for byte with golden fixtures. The router keeps the first of duplicate
-specifications and replaces one only through `Router::with_override`, and its transport
-follows no redirect, so authentication and extra headers stay with the configured host.
-`ag-harness` wraps the type as `provider::ProviderSpec`, served by
-`ModelClient::from_spec` for the model the specification names, with presets behind
-`providers-openai`, `providers-compat`, and `providers-anthropic`. Each specification
-also carries a `ReasoningFamily`, derived from its provider name unless the host sets
-one, which decides whose recorded reasoning a model replays natively after a model
-switch. A thought signature that a Chat Completions provider, such as Gemini, attaches
-to a tool call is stored with the call and survives resume. So does the
-`reasoning_details` array that OpenRouter returns on a reasoning model's tool step,
-stored with the step's first call and kept unchanged through context fitting. Both
-replay only to the specification, model, and server that returned them; the server is
-stored as a digest of its base URL, never the URL itself. Context fitting cannot shrink
-the array, since the provider requires it back unchanged; it can clear the step's
-reasoning text but still counts the array's full size. The array as JSON has the same 2
-MiB bound as a response's content, which it can exceed while the reasoning text stays
-under its own; the step then fails with `ResponseContentTooLarge` rather than replay
-part of it. In `ForcedTool` structured output, when the dropped answer was the step's
-first call, the whole array replays with the kept calls, so an encrypted entry tied to
-that call may not match them; the Gemini provider work will check this against
-OpenRouter live.
+authentication, extra headers and query parameters, and request policy: structured
+output, reasoning mapping, output bound, image input, prompt cache key, and overflow
+markers. Hosts pass resolved keys; the harness never reads the environment for a
+specification. The built-in providers are presets of the same type, and per-protocol
+conformance suites pin their requests byte for byte with golden fixtures. The router's
+transport follows no redirect, so authentication and extra headers stay with the
+configured host. `ag-harness` wraps the type as `provider::ProviderSpec`, served by
+`ModelClient::from_spec`, with presets behind `providers-openai`, `providers-compat`,
+and `providers-anthropic`. Each specification also carries a `ReasoningFamily`, which
+decides whose recorded reasoning a model replays natively after a model switch.
+Provider-specific reasoning payloads, such as a Chat Completions thought signature or
+OpenRouter's `reasoning_details`, are stored with the call and replay only to the
+specification, model, and server that returned them. Context fitting never shrinks them,
+since the provider requires them back unchanged.
 
 - **`openai`** uses the stateless Responses API, so the harness still owns history.
   Encrypted reasoning items are stored with the response and replayed verbatim; run
@@ -502,55 +372,27 @@ OpenRouter live.
   Studio, vLLM) under one conservative Chat Completions policy. Because such servers may
   silently truncate input, the host asks the server for its running context window
   through `LocalServer` before declaring the model's profile.
-- The provider catalog declares each hosted model's list prices (micro-USD per million
-  tokens) and capabilities, and derives its price class (`ModelProvider::cost_tier`)
-  from those prices. Runs price each request in integer micro-USD; a model without
-  prices reports no cost rather than a guess. The one exception is a request to such a
-  model whose Chat Completions endpoint reports what it charged, as `OpenRouter` does
-  unasked in `usage.cost`: that amount, taken to be US dollars, is the request's cost.
-  Reading it is a per-specification opt-in (`ProviderSpec::with_reported_cost`), on only
-  for `openai-compatible`, the endpoint the user configures, so no other built-in
-  provider surfaces a cost; `OPENAI_COMPATIBLE_REPORTED_COST=0` turns it off for an
-  endpoint that reports another unit. A model with prices ignores it, since a gateway's
-  figure need not be the whole charge. For the same reason a bring-your-own-key response
-  (`is_byok: true`) reports no cost: its `cost` leaves out what the provider bills
-  directly. No request field asks for it, so other servers see no unknown field, and the
-  amount is converted to micro-USD from its decimal text, rounded half up. The optional
+- The provider catalog declares each hosted model's list prices and capabilities. Runs
+  price each request in integer micro-USD; a model without prices reports no cost rather
+  than a guess, except where a specification opts in to the cost its endpoint reports
+  (`ProviderSpec::with_reported_cost`, on only for `openai-compatible`). The optional
   `ModelCatalog` maps open roles, such as smart or cheap, to ordered candidate models
-  with replaceable defaults and resolves a selector to a model and its request budget.
-  Candidates must have the role's required capabilities, and defaults assign only models
-  with a declared context profile; choosing a model for a task stays the host's
-  decision.
+  and resolves a selector to a model and its request budget; choosing a model for a task
+  stays the host's decision.
 
 Durable sessions send a stable prompt-cache key where the provider policy enables it.
 Requests have bounded timeouts and retry under each provider specification's
-`RetryPolicy`: by default connection failures, `429`, `500`, `502`-`504`, and `529`
-responses, and streams that drop before any output, with jittered backoff and a capped
-`Retry-After` as delta-seconds or an HTTP date; a spent quota (`402`, or a `429`
-reporting an exhausted quota), a timed-out request, and a stream that drops after it
-delivered output are not retried. A transient failure a provider reports inside a stream
-is retried as the status it stands for, even after output, and so is a Chat Completions
-response that ends with an error it gives no detail for, as a server error: the response
-is discarded before anything of it is journaled or run, and its reported usage is
-charged to the request. A rate-limit `429` is waited out until the reset its headers or
-error body report. One request waits on rate limits for at most fifteen minutes in
-total, five of them when no reset is reported, and fails at once when a reported reset
-lies past what is left of that total. The router's transport reports each retry before
-waiting, and the engine scopes the run's event sink around every model request, so a
+`RetryPolicy` for transient failures, with jittered backoff and a capped `Retry-After`;
+a spent quota, a timed-out request, and a stream that drops after it delivered output
+are not retried. A retried response is discarded before anything of it is journaled or
+run, and its reported usage is charged to the request. Waiting out a rate limit is
+bounded in total. The router's transport reports each retry before waiting, so a
 streamed run emits it as `Retrying`; cancelling the run drops the request future and its
-wait. The transport also measures each request's attempts, the waits between them, and
-the time until the attempt that answered started streaming output; they travel in the
-completion metadata, and `ModelRequestActivity` reports them. A request that failed
-without a response carries its attempts and waits on its error instead, which the
-`ModelRequestFailed` event repeats. Responses, Chat Completions, and Anthropic Messages
-requests stream with no wall-clock limit, but fail after 5 minutes of silence, or after
-30 minutes without model progress when they send only keepalives. For each turn request
-the engine also scopes a per-response item tracker, so a built-in client reports the
-router's deltas as `ItemDelta` events. They are awaited sends under the stream's
-lossless backpressure, into reasoning, message, and tool-call items opened at their
-first fragment. After the response, the engine completes those same items instead of
-starting new ones. Summary and compaction requests do not stream into items. The harness
-`ErrorKind`, exposed through `RunError` and `HarnessError`, maps these failures to
+wait. Attempts, waits, and time to first output travel in the completion metadata, and
+`ModelRequestActivity` reports them. Built-in clients stream every protocol's deltas
+into reasoning, message, and tool-call items as `ItemDelta` events under the stream's
+lossless backpressure, and the engine completes those same items after the response. The
+harness `ErrorKind`, exposed through `RunError` and `HarnessError`, maps failures to
 `RateLimited`, `Overloaded`, `QuotaExceeded`, `Auth`, and `InvalidRequest` with a
 retryable flag and the capped `Retry-After`. Provider context-overflow rejections map to
 `ErrorClass::ContextOverflow` so the engine can refit. Invalid final output is
@@ -562,30 +404,31 @@ response. Diagnostics never include model content.
 
 - `TurnInput` carries ordered, bounded text and image blocks.
 - Image support is opt-in per model and validated before any provider request.
-- Every turn requires an `OutputSchema`. The harness validates the terminal response
-  locally and returns typed errors instead of falling back to unstructured text.
+- Every turn has an `OutputMode`: `OutputMode::Json` with an `OutputSchema`, which the
+  harness validates locally and never relaxes to unstructured text, or
+  `OutputMode::Text` on a model that supports text output. Any other model fails the
+  turn with `ModelError::UnsupportedOutputMode`.
 - Claude models state the schema in the prompt rather than constraining decoding, which
   can loop inside long JSON strings. The router stops any streamed answer that starts
-  repeating itself. Rejected answers get two corrections; a model with a fallback
-  structured-output mode then gets one last attempt in it, or switches at once when a
-  constrained answer repeated itself, and the turn report records each request's mode
-  and the switch. OpenAI-compatible models fall back, on a turn that offers tools, to a
-  `final_output` tool whose arguments are the answer.
+  repeating itself. Rejected answers get a bounded number of corrections; a model with a
+  fallback structured-output mode then gets one last attempt in it, or switches at once
+  when a constrained answer repeated itself, and the turn report records each request's
+  mode and the switch. OpenAI-compatible models fall back, on a turn that offers tools,
+  to a `final_output` tool whose arguments are the answer.
 - Validation forgives weak models without weakening the schema: leading `<think>`
   reasoning is dropped, and under a schema requiring only `answer` a plain-text reply
   stands as that answer.
 - A response cut off at its output-token limit, or an Anthropic paused turn, is a
   truncated response rather than a failure. The engine journals its partial answer and
   asks the model to finish in smaller pieces, and answers each cut-off tool call with an
-  error result instead of running it. After two such responses in a row, a third
+  error result instead of running it. After repeated truncated responses, the next
   completes the turn with its partial answer as `RunOutput::Incomplete`, which skips
   schema validation and is flagged in the turn report. The report counts the responses
   cut off inside a tool call as `truncated_tool_call_responses`, apart from
   `malformed_tool_calls`, so an output limit that is too small is told apart from a
   model that writes invalid arguments.
-- A response that finishes with neither an answer nor a tool call is asked again once,
-  with the turn's history kept and its usage recorded; a second one in a row fails the
-  turn.
+- A response that finishes with neither an answer nor a tool call is asked again, with
+  the turn's history kept and its usage recorded, before it fails the turn.
 
 ## Observability
 
@@ -604,10 +447,8 @@ standard input and output, one JSON message per line. The protocol is unstable: 
 methods and wire types may change in any release.
 
 - `initialize` is the handshake: it reports the protocol version, which every
-  incompatible change raises, the server version, and the tools runs offer. Every other
-  method except `shutdown` fails with `-32002` until a client sends it, so an outdated
-  client fails loudly instead of misreading messages. The request and its
-  `protocol_version` field never change, and unknown parameters are ignored.
+  incompatible change raises, so an outdated client fails loudly instead of misreading
+  messages. Every other method except `shutdown` fails until a client sends it.
 - The Rust API stays the source of truth. Requests map to `Harness::session`,
   `Harness::resume`, `Session::run`, `CancelToken::cancel`, `Session::transcript`, and
   `Session::usage`; models come from the environment's `ModelCatalog` by role or ID, or
@@ -618,20 +459,15 @@ methods and wire types may change in any release.
 - Runs execute on their own tasks, so several sessions and runs can be in flight. Their
   events reach one writer through a bounded channel, so lines never interleave and a
   slow reader holds runs back instead of dropping events.
-- Failures become JSON-RPC errors: unreadable lines, invalid envelopes, unknown methods,
-  and invalid parameters use the standard codes without stopping the server; harness
-  failures use `-32000` with the `ErrorKind` name and retry flag as `data`. Client
-  notifications are executed but never answered.
+- Failures become JSON-RPC errors without stopping the server; harness failures carry
+  the `ErrorKind` name and retry flag as `data`.
 - The server offers built-in tools only when started with a repository: `read`, plus
   `write` when writes are allowed. Clients may declare their own tools per session or
   run; each becomes a `ToolHandler` after the built-ins in the run's `ToolSet`.
-- Approvals and client tool calls are server-to-client requests. The server's
-  `ApprovalHandler` and client tool handlers hand each call to the task forwarding its
-  run's events, which reads events first, so the `approval/decide` request always
-  follows the run's `ApprovalRequested` event, and the `tool/call` request its
-  `ToolCallRequested` event. The client's answer, matched by request `id`, resolves the
-  waiting run; a late answer is dropped. The harness's approval timeout fails a run
-  whose approval never arrives, while a tool call waits until its run ends.
+- Approvals and client tool calls are server-to-client requests that follow the run's
+  `ApprovalRequested` and `ToolCallRequested` events, matched to the waiting run by
+  request `id`. The harness's approval timeout fails a run whose approval never arrives,
+  while a tool call waits until its run ends.
 - `shutdown` and the end of input cancel runs in flight and wait for their `Completed`
   events before exiting.
 
@@ -658,11 +494,10 @@ sessions start on a harness model only once its provider is configured.
   `agentty` executable calls `ag_worker::dispatch_sandbox_helper`, which wraps the
   harness's `sandbox::dispatch`, first in `main`, so it is its own sandbox helper. Where
   the sandbox cannot run, session commands run unsandboxed and each turn reports
-  `SandboxUnavailable`, which the session view shows once per session, or again when the
-  reason changes or the sandbox worked in between; utility prompts refuse instead.
-  `ag-git` runs Git with `GIT_NO_REPLACE_OBJECTS` and without grafts. Agentty commits
-  and publishes nothing after a Harness turn that moves its base branch; a session turn
-  keeps its response, which the harness history already holds, and other turns fail.
+  `SandboxUnavailable`; utility prompts refuse instead. `ag-git` runs Git with
+  `GIT_NO_REPLACE_OBJECTS` and without grafts. Agentty commits and publishes nothing
+  after a Harness turn that moves its base branch; a session turn keeps its response,
+  which the harness history already holds, and other turns fail.
 - Harnesses read
   [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
   the global `AGENTS.md` in the Agentty data root.
@@ -673,32 +508,21 @@ sessions start on a harness model only once its provider is configured.
   twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
 - Each session's database lives under the Agentty data root, outside the session
   worktree; session deletion removes it.
-- Session turns compact automatically with `ContextPolicy::auto_compact()`, summarizing
-  on the project's Default Fast Model when it is a Harness model and otherwise on the
-  session's own model.
+- Session turns compact automatically, as
+  [Context Compaction](@/docs/core-components/execution-components/harness.md#context-compaction)
+  describes.
 - A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
   settled worktree.
 - Each session turn runs under a host request ID: the ID of the Agentty operation that
-  submits it and the turn's position in that operation, which the run worker assigns. A
-  turn sent again under the same ID, as when a failed or canceled operation is claimed
-  again after its reply was lost, gets the recorded answer with no model request, no
-  usage, and no report, and Agentty adds the answer to its transcript only when it is
-  not there yet. The record answers only while its turn is the session's newest: once
-  the session ran another turn, the turn sent again asks the model. An ID whose turn
-  failed, was interrupted, or recorded a different request also runs as the operation's
-  next attempt, under the ID with the attempt's number. Two cases count as a different
-  request and so ask the model again: the recorded request names every variable its
-  commands receive, so a host restarted from a shell that exports one more or one fewer
-  variable no longer matches it; and a turn that carried the full session contract is
-  sent again without it once Agentty stored that turn's conversation marker. Utility
-  runs keep no session and carry no ID.
+  submits it and the turn's position in that operation. A turn sent again under the same
+  ID gets the recorded answer with no model request while it is the session's newest
+  turn; a failed, interrupted, or changed turn runs again as the operation's next
+  attempt. [Runtime Flow](@/docs/architecture/runtime-flow.md) describes the operation
+  side. Utility runs keep no session and carry no ID.
 - Session chat turns, task agents, and graph nodes pin the `ComparisonBase` to the
-  session's base commit, which `TurnRequest::base_commit` carries: where the session
-  branch forked from its base branch, or the commit a task worktree recorded when it
-  started. New commits on the base branch leave it in place, so `read` diffs show only
-  the session's changes, as Agentty's review diff does. A base that does not name a
-  commit in the worktree leaves the turn without comparisons. Rebase-assist and utility
-  runs carry no base.
+  session's base commit, so `read` diffs show only the session's changes, as
+  [Comparison Base](@/docs/core-components/execution-components/harness.md#comparison-base)
+  describes. Rebase-assist and utility runs carry no base.
 - Deterministic `FeatureTest` coverage uses a scripted provider.
 
 ## Next iterations
@@ -719,8 +543,8 @@ Open decisions; **(recommended)** marks the suggested option:
   - **(recommended)** Host-provided tools: `ag-harness` forwards a delegation call to
     the host, which runs it as a graph node on any worker and returns the result.
   - Built-in subagents inside `ag-harness`. The
-    [subagent experiment](#proposed-experiment-subagents-in-one-runtime) measures this
-    option for read-only work before the decision is made.
+    [subagent experiment](@/docs/architecture/ag-harness-design.md#proposed-experiment-subagents-in-one-runtime)
+    measures this option for read-only work before the decision is made.
   - No model-requested delegation; only graphs the host plans.
 - **Worker contract.**
   - **(recommended)** One contract for vendor CLIs and `ag-harness`: a task in, a
