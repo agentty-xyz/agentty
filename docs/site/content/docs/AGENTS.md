@@ -36,9 +36,9 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - A table between `api-docs` markers is generated from its committed schema or its
   crate's Rust source, and a number followed by `<!--=Name-->` is bound to a Rust
   constant; change the source and regenerate them as
-  `contributing/managing-docs-with-zola.md` describes. Give a number a Rust constant
-  owns its marker on every mention, or link to the page that owns it instead of
-  repeating it.
+  `contributing/managing-docs-with-zola.md` describes. On a page that opts in, give
+  every prose mention of a number a Rust constant owns its marker; elsewhere, link to
+  the page that owns the number instead of repeating it.
 
 ## Change Routing
 
