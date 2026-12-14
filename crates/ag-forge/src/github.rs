@@ -153,6 +153,10 @@ impl GitHubReviewRequestAdapter {
     }
 
     /// Builds the `gh auth status` command for one GitHub host.
+    ///
+    /// Seen with `gh` 2.105 on 2026-12-03: the command needs the network, since
+    /// it calls the API, one `GET https://api.github.com/` per account, as
+    /// `GH_DEBUG=api gh auth status` shows.
     fn auth_status_command(remote: &ForgeRemote) -> ForgeCommand {
         Self::github_command(
             remote,

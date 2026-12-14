@@ -1,4 +1,23 @@
 //! `GitHub` stacked pull requests linked through the `gh stack` extension.
+//!
+//! Seen on 2026-12-03 with `gh` 2.105 and `gh stack` 0.3: `gh stack link`
+//! exits 0 with its answer on stderr and nothing on stdout. Pull requests
+//! linked by URL get the first or the second line, and the third, which holds
+//! no stack number, when the same ones are linked again; a stack number given
+//! first gets one of the last two:
+//!
+//! ```text
+//! Created stack with 2 PRs (stack #54 (https://github.com/<owner>/<repo>/stack/54))
+//! Updated stack to 4 PRs (stack #54 (https://github.com/<owner>/<repo>/stack/54))
+//! Stack with 4 PRs is already up to date
+//! Added 1 PR to stack #54 (...)
+//! Stack #54 (...) is already up to date
+//! ```
+//!
+//! Pull request and stack numbers share one sequence, and a stack number that
+//! names no stack is read as a pull request, with exit 4 and `failed to look
+//! up PR #1: ... Could not resolve to a PullRequest with the number of 1`. One
+//! argument exits 1 with `requires at least 2 arg(s), only received 1`.
 
 use std::iter::Peekable;
 use std::str::Chars;

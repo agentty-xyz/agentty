@@ -14,12 +14,23 @@
 //! and refuses none of these.
 //!
 //! Verified with Git 2.54 against a local bare remote and, on 2026-12-03,
-//! against GitHub: under `LC_ALL=C` Git prints the porcelain summaries
-//! `[up to date]`, for a branch that already holds the commit whatever the
-//! lease expected, and `[rejected] (stale info)`, for a branch that is not
-//! where the lease expected it, also when the lease expects no branch and one
-//! exists; GitHub's own checks changed neither. To verify against GitLab
-//! before its first use: the same two summaries.
+//! against GitHub: under `LC_ALL=C` Git prints `To <url>`, one porcelain line
+//! for the destination, and `Done`. The line holds a flag,
+//! `<commit>:refs/heads/<branch>`, and a summary, with a tab between them:
+//! - `!` and `[rejected] (stale info)`, with exit 1 and `error: failed to push
+//!   some refs to '<url>'` on standard error, for a branch that is not where
+//!   the lease expected it, also when the lease expects no branch and one
+//!   exists;
+//! - `=` and `[up to date]`, with exit 0, for a branch that already holds the
+//!   commit, whatever the lease expected;
+//! - a space and `<old>..<new>`, or `*` and `[new branch]`, for a push the
+//!   lease allows; one that creates a branch on GitHub also prints `remote:`
+//!   lines that offer a pull request.
+//!
+//! GitHub's own checks changed neither `[rejected] (stale info)` nor `[up to
+//! date]`. GitLab 19.7.0-pre answered with both and the same exit statuses on
+//! 2026-12-04; a push that creates a branch there prints `remote: To create a
+//! merge request for <branch>, visit:` and a link.
 
 use std::path::PathBuf;
 

@@ -1482,6 +1482,10 @@ impl GitLabPipeline {
     /// `success` succeeded and `skipped` ran no job. `canceled` is held as
     /// cancelled. `manual`, which waits for a person to start a job, and any
     /// status this adapter does not know are held for a person, never green.
+    ///
+    /// Seen with `glab` 1.133.0 on GitLab 19.7.0-pre on 2026-12-04: a pipeline
+    /// with an optional manual job ends `success` while the job reads
+    /// `manual`, and a finished pipeline that is canceled stays `success`.
     fn settled_outcome(&self) -> Option<GitLabSettledPipeline> {
         let reason = match self.status.as_str() {
             "success" => return Some(GitLabSettledPipeline::Succeeded),
@@ -1500,6 +1504,9 @@ impl GitLabPipeline {
     }
 
     /// Returns whether the pipeline has not reached a final status yet.
+    ///
+    /// Seen with `glab` 1.133.0 on GitLab 19.7.0-pre on 2026-12-04: a running
+    /// pipeline that is canceled reads `canceling`, then `canceled`.
     fn is_pending(&self) -> bool {
         matches!(
             self.status.as_str(),
@@ -1519,7 +1526,11 @@ impl GitLabPipeline {
 enum GitLabSettledPipeline {
     /// The pipeline succeeded.
     Succeeded,
-    /// The pipeline ran no job.
+    /// The pipeline ran no job. Seen with `glab` 1.133.0 on GitLab 19.7.0-pre
+    /// on 2026-12-04: GitLab lists such a pipeline, with status `skipped` and
+    /// source `push` or `merge_request_event`, for `[skip ci]` or `[ci skip]`
+    /// in any case, on the first or a later line of a commit message or in a
+    /// merge request title, and for the push option `ci.skip`.
     Skipped,
     /// The pipeline was canceled or waits for a person.
     Held(ReviewCheckHold),

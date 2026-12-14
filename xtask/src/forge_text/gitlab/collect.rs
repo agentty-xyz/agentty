@@ -296,6 +296,15 @@ impl<'job> Sender<'job> {
     /// did to the merge request's title and target, and merges. A merge
     /// request merged by an earlier run that stopped before saving is read,
     /// not merged again.
+    ///
+    /// The merge goes through the API. Seen with `glab` 1.133.0 on GitLab
+    /// 19.7.0-pre on 2026-12-04: `glab mr merge <n> --yes` prints `! No
+    /// pipeline has been run on <branch>` and `✓ Merged!`, and may answer `All
+    /// attempts fail: #1: PUT .../merge_requests/<n>/merge: 405 {message: 405
+    /// Method Not Allowed}` while GitLab has not settled whether the merge
+    /// request can merge (`detailed_merge_status` flips between `unchecked`
+    /// and `mergeable`); the same request through `glab api -X PUT` then
+    /// merges.
     fn merge(&self, role: Role, record: &mut Record) -> Result<(), String> {
         let number = record.number.unwrap_or_default();
         let pre = record

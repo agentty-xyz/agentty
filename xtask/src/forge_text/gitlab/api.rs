@@ -14,6 +14,10 @@ const GRAPHQL_ATTEMPTS: u64 = 6;
 const PAGE_SIZE: usize = 100;
 
 /// Reads a failed call's output.
+///
+/// Seen with `glab` 1.133.0 on GitLab 19.7.0-pre on 2026-12-04: requests that
+/// come too fast get `glab: HTTP 429` and `glab: rate limited by
+/// burst_traffic_per_user_free_plan, retry after 38s`.
 pub(super) fn failure(message: &str) -> Failure {
     let message = message.to_lowercase();
     let status = |code: &str| message.contains(&format!("http {code}"));

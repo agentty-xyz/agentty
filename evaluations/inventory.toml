@@ -2214,7 +2214,7 @@ id = "skill-verify-forge-text"
 kind = "skill"
 source = "skills/verify-forge-text/SKILL.md"
 owner = "skills"
-sha256 = "76b9486149dc7d6ccd98ec0160ce4bf2954c7b5c6fd14123c188f2f1c1839639"
+sha256 = "52dc1a089d09178cf3354e8af7e76ddfa6a2dca2b56c7bdb74949c10c131e190"
 cases = [
     "skill-verify-forge-text-stale-forge-observations-load-it",
     "skill-verify-forge-text-the-check-runs-only-in-a-private-throwaway-repository",

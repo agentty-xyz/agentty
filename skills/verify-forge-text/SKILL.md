@@ -40,8 +40,7 @@ lists what differs there.
   the case even raw, `forges` limits a case to the forges it can affect, `gaps` lists,
   by forge and channel, the effects a live run found that the cleaners do not stop yet
   (an entry is deleted once the cleaners stop the effect, and the test fails while one
-  stays that the run no longer shows; none is listed at present), and `needle` is text
-  that must stay visible.
+  stays that the run no longer shows), and `needle` is text that must stay visible.
 - `crates/ag-session/tests/contract/forge_text/observed/github.json` and
   `observed/gitlab.json`: per case, its `input`, the cleaned text `sent` per channel,
   and the effects of each variant in each channel; for GitLab also the `versions` of
@@ -163,58 +162,18 @@ rendered mention or a timeline entry stands in for one.
 1. Run `mise exec -- cargo test -p ag-session --test contract forge_text_live`, then
    delete the repository and confirm it is gone.
 
-## Recorded behavior of GitHub
+## Record
 
-Seen on 2026-12-04 with `gh` 2.105, `gh stack` 0.3, and Git 2.54.
+An observation of either forge lives where it is used:
 
-- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool
-  versions: it hid its line in a pull request body, which the body cleaner already
-  escapes, and hid nothing in the squash commit or a pushed commit message, which GitHub
-  does not render as Markdown; the cleaned cases showed nothing hidden and no link.
+- what a case did: the corpus and the observation files, as "Files" describes;
+- what the cleaners stop, and what is still to verify: the module documentation of
+  `crates/ag-session/src/forge_text.rs`;
+- a `gh`, `glab`, or `git push` answer that code reads or works around: that item's doc
+  comment;
+- any other answer: `skills/verify-forge-text/references/observations.md`.
 
-- Rendering: a mention in a pull request title is plain text, but the squash commit made
-  of it links it; `&#64;name` is a mention in a body and not in a commit message; a name
-  behind a zero-width character and a `WIP:` or `fixup!` title do nothing. A team
-  mention was not sent: a user's repository has no team to name, so it is still to
-  verify. `skip-checks:` skipped the checks only with two blank lines before it, which
-  the cleaners collapse, so no cleaned case shows the break on its own. `/issues/12`,
-  `/pull/12`, and `/discussions/12` link to the issue with no host before them, and
-  `host/owner/repo/issues/12` links even without its scheme.
-
-- `gh stack link` writes its answer to stderr and nothing to stdout, and exits 0:
-
-  - `Created stack with 2 PRs (stack #54 (https://github.com/<owner>/<repo>/stack/54))`
-  - `Updated stack to 4 PRs (stack #54 (https://github.com/<owner>/<repo>/stack/54))`
-  - `Stack with 4 PRs is already up to date`, with no stack number, when the same pull
-    requests are linked again by URL.
-  - Given a stack number first, `Added 1 PR to stack #54 (...)` and
-    `Stack #54 (...) is already up to date`.
-  - Pull request and stack numbers share one sequence. A stack number that names no
-    stack is read as a pull request:
-    `failed to look up PR #1: ... Could not resolve to a PullRequest with the number of 1`,
-    exit 4. One argument: `requires at least 2 arg(s), only received 1`, exit 1.
-  - `gh pr create` prints `hint:` lines about `gh event listen` on stderr.
-
-- `gh auth status` calls the API: one `GET https://api.github.com/` per account, as
-  `GH_DEBUG=api gh auth status` shows. It needs the network.
-
-- A refused lease,
-  `git -c push.pushOption= push --porcelain --no-recurse-submodules --no-follow-tags --no-signed --force-with-lease=refs/heads/<branch>:<expected> -- <url> <commit>:refs/heads/<branch>`
-  with `LC_ALL=C`, exits 1 when the branch is not where the lease expected it, and also
-  when the lease expects no branch and one exists. Standard error is
-  `error: failed to push some refs to '<url>'`; standard output is
-
-  ```text
-  To <url>
-  !	<commit>:refs/heads/<branch>	[rejected] (stale info)
-  Done
-  ```
-
-  A branch that already holds the commit prints
-  `=	<commit>:refs/heads/<branch>	[up to date]` and exits 0 whatever the lease expected,
-  and a push the lease allows prints ` 	<commit>:refs/heads/<branch>	<old>..<new>` (`*`
-  and `[new branch]` for a new one). A new branch's push also prints `remote:` lines
-  offering a pull request.
+Outside the fixtures, give its date and the versions of the tools and the forge.
 
 ## GitLab
 
@@ -299,69 +258,3 @@ reference forms, merge templates, draft and autosquash markers) run only here.
   commit it must have one for (a pipeline listed as `skipped` counts), or when the edit
   has not been read; with `--only` it needs no edit and keeps the earlier facts and
   versions.
-
-### Recorded behavior of GitLab
-
-Seen on 2026-12-04 with GitLab 19.7.0-pre, `glab` 1.133.0, and Git 2.54.
-
-- A person's edit of a cleaned description in the rich text editor (one letter added to
-  its first line, then saved) kept every escaped line-leading `/` and ran no quick
-  action: no label, title, state, or target branch changed. Recorded as
-  `rich_edit_escapes_kept` and `rich_edit_quick_action` in `observed/gitlab.json`.
-- A raw text is inert on GitLab, as the corpus records with `inert`, for: a name behind
-  a hidden character, `GH-12`, `/issues/12`, `/pull/12`, `/discussions/12` and relative
-  or protocol-relative links to an issue (GitLab links none of them without its host),
-  `[no ci]`, `[skip actions]`, `[actions skip]`, a `skip-checks:` trailer, a `WIP:`
-  title, `Fixup!` (only lowercase `fixup!` and `squash!` mark a draft), `%{...}` merge
-  template placeholders in a title or description, and GeoJSON. A quick action is run
-  only from the start of a line outside a list, a block quote, a table, and a fence;
-  indented text, a lazy continuation, a line separator, and a no-break space before it
-  stop it.
-- Found in cleaned text: `GL-12` after a letter, `[issue:12]` and `[work_item:12]` (the
-  first closes an issue after a closing keyword), and `/issues/incident/12` linked an
-  issue; the cleaners now break them. GitLab also renders a squash or merge commit's
-  message as Markdown: a title or a commit message kept as written showed an image, an
-  HTML element, or math in a merge commit's description. The cleaners now break that
-  markup in titles and commit messages, and both forges were seen again with it.
-- A link reference definition, `[x]: dest`, seen on 2026-12-05 with the same tool and
-  GitLab versions, checked by hand since a partial run does not rewrite them: a
-  description, the squash commit, and the merge commit rendered nothing for a line that
-  was one, even a subject, and linked a later `[x]` to `dest`. A title and a commit
-  message now break every `]:` as `] :`, and the cleaned cases showed no hidden text and
-  no link on GitLab. GitHub hid the line only in a pull request body, which already
-  escapes it, and rendered no commit message or squash commit as Markdown.
-- A skipped pipeline is listed, with status `skipped` and source `push` or
-  `merge_request_event`, for `[skip ci]` and `[ci skip]` in any case, on the first or a
-  later line of a commit message or in a merge request title, and for the push option
-  `-o ci.skip`; it is the sign of a skipped check, so a listed pipeline counts only when
-  its status is not `skipped`.
-- `glab mr create --draft` titles the merge request `Draft: <title>` (`draft: true`);
-  `glab mr update <n> --ready` and `--draft` remove and add the prefix and each prints
-  `- Updating merge request !<n>`, `✓ marked as ready` or `✓ marked as Draft`, and the
-  URL, whether or not the state changes.
-- A merge request closed with `glab mr close` prints `✓ Closed merge request !<n>.`; a
-  second one for its branch opens. While one is open, a third fails with exit 1 and
-  `POST .../merge_requests: 409 {message: [Another open merge request already exists for this source branch: !<n>]}`,
-  after `Created recovery file: <path>`.
-- A stack: merging the first merge request with `--remove-source-branch` (the API's
-  `should_remove_source_branch`) retargets the second to the default branch; merging it
-  without removal leaves the second aimed at the merged branch until
-  `glab mr update <n> --target-branch main` prints `✓ set target branch to "main"`.
-- `glab mr merge <n> --yes` prints `! No pipeline has been run on <branch>` and
-  `✓ Merged!`, and may answer
-  `All attempts fail: #1: PUT .../merge_requests/<n>/merge: 405 {message: 405 Method Not Allowed}`
-  while GitLab has not settled whether the merge request can merge
-  (`detailed_merge_status` flips between `unchecked` and `mergeable`); the same request
-  through `glab api -X PUT` then merges, which `collect` uses.
-- A pipeline with an optional manual job ends `success` while the job reads `manual` and
-  `glab ci status` lists it as `(manual) • not started`. `glab ci cancel pipeline <id>`
-  prints `✓ Pipeline #<id> is canceled successfully.` with exit 0 even for a finished
-  pipeline, which stays `success`; a running one reads `canceling`, then `canceled`.
-- `glab` prints `glab: HTTP 429` and
-  `glab: rate limited by burst_traffic_per_user_free_plan, retry after 38s` when
-  requests come too fast.
-- A refused lease, with the same `git push` as above, exits 1 with
-  `[rejected] (stale info)`, also when the lease expects no branch and one exists; a
-  branch that already holds the commit prints `[up to date]` and exits 0; a push that
-  creates a branch also prints `remote: To create a merge request for <branch>, visit:`
-  and a link.
