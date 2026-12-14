@@ -24,8 +24,7 @@ use super::test_support::{
 };
 use super::{
     CONTEXT_CLOSED_TASKS, CONTEXT_GROUP_ROWS, CONTEXT_MILESTONES, MILESTONE_GROUP_ROWS,
-    PlannedRequest, ReadyOrder, ReadyTasks, SyncService, TASK_EVENTS, TaskRequest, open_groups,
-    sort_ready,
+    PlannedRequest, ReadyOrder, ReadyTasks, SyncService, TASK_EVENTS, TaskRequest, sort_ready,
 };
 use crate::access::test_support::FakeAccessTokens;
 use crate::body::{
@@ -1203,18 +1202,17 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
 }
 
 /// Returns what `service` answers as the tasks ready to take of the test
-/// project, read as the context reads them.
-async fn ready_tasks_of(harness: &Harness) -> Result<ReadyTasks, SyncError> {
+/// project within `limits`, over the overview the context reads.
+async fn ready_tasks_of(harness: &Harness, limits: RoadmapLimits) -> Result<ReadyTasks, SyncError> {
     let service = &harness.service;
     let staleness = service.staleness();
     let overview = service
         .store
         .overview(&harness.project, CONTEXT_CLOSED_TASKS, 0, staleness)
         .await?;
-    let ready = open_groups(&overview, staleness).ready;
 
     service
-        .ready_tasks(&harness.project, &overview, ready, RoadmapLimits::ANSWER)
+        .ready_tasks(&harness.project, &overview, staleness, limits)
         .await
 }
 
@@ -1252,7 +1250,7 @@ async fn ready_tasks_are_the_unclaimed_tasks_that_wait_on_nothing_in_the_context
     }
 
     // Act
-    let ready = ready_tasks_of(&harness).await?;
+    let ready = ready_tasks_of(&harness, RoadmapLimits::ANSWER).await?;
     let context = service.context(project, "octocat").await?;
 
     // Assert
@@ -1281,8 +1279,15 @@ async fn ready_tasks_are_not_cut_where_the_context_cuts_them() -> TestResult {
             .await?;
     }
 
-    // Act
-    let ready = ready_tasks_of(&harness).await?;
+    // Act: a roadmap read within these limits would answer `TooMany`
+    let ready = ready_tasks_of(
+        &harness,
+        RoadmapLimits {
+            open_tasks: 0,
+            ..RoadmapLimits::ANSWER
+        },
+    )
+    .await?;
     let context = service.context(project, "octocat").await?;
 
     // Assert
@@ -1293,7 +1298,11 @@ async fn ready_tasks_are_not_cut_where_the_context_cuts_them() -> TestResult {
         ready.tasks[..CONTEXT_GROUP_ROWS]
     );
     assert_eq!(context.more_unclaimed, 3);
-    assert_eq!(ready.order, ReadyOrder::Number);
+    assert_eq!(
+        ready.order,
+        ReadyOrder::Number,
+        "no task waits, so no roadmap is read"
+    );
 
     Ok(())
 }
