@@ -1,6 +1,7 @@
 //! The settings: what the flags parse to, what a review runs with, and every
 //! refusal, which names the setting to fix and quotes no secret.
 
+use std::ffi::OsStr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,12 +10,16 @@ use ag_vision::github::PullRequestRef;
 use ag_vision::model::InvalidModelChoice;
 use ag_vision::render::HeadSha;
 use ag_vision::report::Notice;
-use clap::{CommandFactory, Parser};
+use clap::{Arg, CommandFactory, Parser};
+use serde_yaml_ng::{Mapping, Value};
 use tempfile::TempDir;
 
 use super::{Cli, Command, InvalidSettings, Review, Source};
 use crate::review::Limits;
 use crate::test_support::{self, KEY};
+
+/// The Agentty Vision action, whose inputs set the flags of `review`.
+const ACTION: &str = include_str!("../../../actions/vision/action.yml");
 
 /// A change to the flags, the refusal it causes, and a phrase of its
 /// message.
@@ -23,6 +28,49 @@ type RefusalCase = (fn(&mut Review), InvalidSettings, &'static str);
 /// The flags of a review over `tree`.
 fn review(tree: &TempDir) -> Review {
     test_support::review(tree.path())
+}
+
+/// The flags of `agentty-vision review`, built, so that a switch has its
+/// default too.
+fn review_flags() -> Vec<Arg> {
+    let mut command = Cli::command();
+    command.build();
+    command
+        .find_subcommand("review")
+        .expect("the review command")
+        .get_arguments()
+        .cloned()
+        .collect()
+}
+
+/// The flag `--<name>` of `flags`.
+fn flag<'flags>(flags: &'flags [Arg], name: &str) -> Option<&'flags Arg> {
+    flags.iter().find(|flag| flag.get_long() == Some(name))
+}
+
+/// The action's inputs, and the environment and script of its review step.
+fn action() -> (Mapping, Mapping, String) {
+    let action: Value = serde_yaml_ng::from_str(ACTION).expect("the action's YAML");
+    let inputs = action["inputs"].as_mapping().expect("inputs").clone();
+    let step = action["runs"]["steps"]
+        .as_sequence()
+        .expect("steps")
+        .iter()
+        .find(|step| step["id"].as_str() == Some("review"))
+        .expect("the review step");
+    let environment = step["env"].as_mapping().expect("an environment").clone();
+    let script = step["run"].as_str().expect("a script").to_owned();
+
+    (inputs, environment, script)
+}
+
+/// The input that `${{ inputs.<name> }}` or `${{ inputs['<name>'] }}` reads.
+fn input_name(expression: &str) -> Option<&str> {
+    let reference = expression.strip_prefix("${{ inputs")?.strip_suffix(" }}")?;
+
+    reference
+        .strip_prefix('.')
+        .or_else(|| reference.strip_prefix("['")?.strip_suffix("']"))
 }
 
 fn refusal(review: Review) -> InvalidSettings {
@@ -482,5 +530,87 @@ fn the_tree_and_token_must_be_set() {
         // Assert
         assert_eq!(error, expected);
         assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn each_action_input_names_a_flag_and_keeps_its_default() {
+    // Arrange
+    let flags = review_flags();
+    let (inputs, _, _) = action();
+
+    // Act
+    // Each input's name and default, and the default of the flag it names,
+    // its values joined by commas.
+    let defaults: Vec<_> = inputs
+        .iter()
+        .map(|(name, input)| {
+            let name = name.as_str().expect("an input name");
+            let flag_default = flag(&flags, name).map(|flag| {
+                flag.get_default_values()
+                    .iter()
+                    .map(|value| value.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            });
+
+            (name, input["default"].as_str(), flag_default)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(inputs["approve"]["default"].as_str(), Some("false"));
+    for (name, input_default, flag_default) in defaults {
+        assert!(flag_default.is_some(), "the input `{name}` names no flag");
+        let flag_default = flag_default.unwrap_or_default();
+        match input_default {
+            // The job's own value, such as its token.
+            Some(expression) if expression.starts_with("${{") => {}
+            Some(value) if !flag_default.is_empty() => assert_eq!(value, flag_default, "{name}"),
+            other => assert!(matches!(other, None | Some("")), "{name}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_action_passes_each_input_to_its_flag() {
+    // Arrange
+    let flags = review_flags();
+    let (inputs, environment, script) = action();
+
+    // Act
+    let passed: Vec<(&str, &str)> = environment
+        .iter()
+        .filter_map(|(variable, value)| Some((input_name(value.as_str()?)?, variable.as_str()?)))
+        .collect();
+
+    // Assert
+    let mut read: Vec<&str> = passed.iter().map(|(input, _)| *input).collect();
+    read.sort_unstable();
+    let mut declared: Vec<&str> = inputs.keys().filter_map(Value::as_str).collect();
+    declared.sort_unstable();
+    assert_eq!(read, declared);
+    for (input, variable) in passed {
+        let by_variable = flag(&flags, input)
+            .and_then(Arg::get_env)
+            .is_some_and(|name| name.to_str() == Some(variable));
+        let by_flag =
+            script.contains(&format!("--{input}")) && script.contains(&format!("\"${variable}\""));
+        assert!(
+            by_variable || by_flag,
+            "the input `{input}` reaches no flag through `{variable}`"
+        );
+    }
+    for variable in environment
+        .keys()
+        .filter_map(Value::as_str)
+        .filter(|variable| variable.starts_with("VISION_") || variable.starts_with("GITHUB_"))
+    {
+        assert!(
+            flags
+                .iter()
+                .any(|flag| flag.get_env().and_then(OsStr::to_str) == Some(variable)),
+            "no flag reads `{variable}`"
+        );
     }
 }

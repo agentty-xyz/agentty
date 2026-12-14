@@ -1,0 +1,4 @@
+# The `test-vision-smoke-fakes` hook loads this file with `bun --config`: every line and
+# function of the Vision smoke test's fakes and their entry stays covered.
+[test]
+coverageThreshold = { lines = 1.0, functions = 1.0 }

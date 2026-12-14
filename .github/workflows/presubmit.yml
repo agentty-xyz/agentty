@@ -130,3 +130,111 @@ jobs:
     with:
       cargo-audit: true
       cargo-machete: true
+
+  # Runs the Agentty Vision action from this checkout against a fake GitHub
+  # and a fake model, as a dry run. The job always runs, so its check name
+  # stays stable; the action runs only on a pull request that touches its
+  # inputs, and that the action reviews: one from this repository, not a
+  # bot's.
+  vision-action:
+    name: Agentty Vision action
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The first parent is the target branch for a pull request's merge
+          # commit and for a merge-queue candidate.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide whether the action runs
+        id: changes
+        env:
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          run=false
+          if [[ "$EVENT_NAME" == pull_request && "$HEAD_REPOSITORY" == "$REPOSITORY" && "$AUTHOR_TYPE" != Bot ]] &&
+            ! git diff --quiet HEAD^1 HEAD -- \
+              .cargo \
+              .github/vision-smoke \
+              .github/workflows/presubmit.yml \
+              Cargo.lock \
+              Cargo.toml \
+              actions/vision \
+              apps/vision \
+              crates/ag-harness \
+              crates/ag-router \
+              crates/ag-sqlite \
+              crates/ag-vision \
+              rust-toolchain.toml; then
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Start the fake GitHub and model
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SMOKE: ${{ runner.temp }}/vision-smoke
+        # The fakes serve HTTPS with a certificate from a throwaway authority,
+        # which the rest of the job trusts besides the runner's own.
+        run: |
+          mkdir -p "$SMOKE"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Agentty Vision smoke authority" \
+            -keyout "$SMOKE/authority.key" -out "$SMOKE/authority.pem" 2> /dev/null
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" \
+            -keyout "$SMOKE/server.key" -out "$SMOKE/server.csr" 2> /dev/null
+          printf '%s\n' "basicConstraints=CA:FALSE" "extendedKeyUsage=serverAuth" \
+            "subjectAltName=IP:127.0.0.1" > "$SMOKE/server.ext"
+          openssl x509 -req -in "$SMOKE/server.csr" -days 1 -CA "$SMOKE/authority.pem" \
+            -CAkey "$SMOKE/authority.key" -CAcreateserial -extfile "$SMOKE/server.ext" \
+            -out "$SMOKE/server.pem" 2> /dev/null
+          cat /etc/ssl/certs/ca-certificates.crt "$SMOKE/authority.pem" > "$SMOKE/roots.pem"
+          echo "SSL_CERT_FILE=$SMOKE/roots.pem" >> "$GITHUB_ENV"
+          node .github/vision-smoke/serve.mjs 8787 "$HEAD_SHA" "$SMOKE/server.pem" "$SMOKE/server.key" \
+            > "$SMOKE/fakes.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl --silent --fail --cacert "$SMOKE/authority.pem" https://127.0.0.1:8787/_smoke > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$SMOKE/fakes.log"
+          exit 1
+
+      - name: Run the action as a dry run
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        uses: $/actions/vision
+        with:
+          model: openai-compatible/smoke
+          api-key: smoke-model-key
+          base-url: https://127.0.0.1:8787/v1
+          github-token: smoke-github-token
+          github-api-url: https://127.0.0.1:8787
+          actions: opened,synchronize,reopened
+          dry-run: "true"
+
+      # The head was checked out with no credentials kept, the model
+      # answered, and the dry run posted nothing.
+      - name: Check the checkout and what the fakes received
+        if: ${{ steps.changes.outputs.run == 'true' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SMOKE: ${{ runner.temp }}/vision-smoke
+        run: |
+          test "$(git -C .agentty-vision rev-parse HEAD)" = "$HEAD_SHA"
+          if git -C .agentty-vision config --local --name-only --list | grep -Ei 'extraheader|includeif'; then
+            echo "::error::The head's checkout kept credentials."
+            exit 1
+          fi
+          received="$(curl --silent --fail --cacert "$SMOKE/authority.pem" https://127.0.0.1:8787/_smoke)"
+          echo "$received"
+          python3 -c 'import json, sys; counts = json.loads(sys.argv[1]); sys.exit(0 if counts["model_requests"] >= 1 and counts["review_posts"] == 0 else 1)' "$received"

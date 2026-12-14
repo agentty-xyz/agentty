@@ -1,0 +1,166 @@
+name: Agentty Vision
+description: >-
+  Review a pull request with a model of your choice and post one read-only review
+  as a comment, or as an approval when asked.
+author: Agentty
+
+inputs:
+  model:
+    description: >-
+      The model that reviews, as `provider/model`, such as `openai/<model>` or
+      `openai-compatible/<model>`. There is no default.
+    required: true
+  api-key:
+    description: >-
+      The model API's key, from a repository secret. Every provider but
+      `openai-compatible` needs one.
+    required: false
+    default: ""
+  base-url:
+    description: The model API's base URL, instead of the provider's own; `qwen` needs one.
+    required: false
+    default: ""
+  approve:
+    description: >-
+      Post an approval instead of a comment. GitHub Actions' token may approve only
+      where the repository lets GitHub Actions approve pull requests.
+    required: false
+    default: "false"
+  notice:
+    description: >-
+      A sentence every review leads with, such as what the model's provider may do
+      with what it reads.
+    required: false
+    default: ""
+  github-token:
+    description: >-
+      The token that reads the pull request and posts the review. It needs
+      `pull-requests: write`.
+    required: false
+    default: ${{ github.token }}
+  reviewer:
+    description: >-
+      The login `github-token` posts as, by which a rerun finds the review it
+      already posted.
+    required: false
+    default: github-actions[bot]
+  github-api-url:
+    description: GitHub's REST API, or a GitHub Enterprise Server's.
+    required: false
+    default: ${{ github.api_url }}
+  actions:
+    description: >-
+      The `pull_request` actions to review, separated by commas, such as
+      `opened,ready_for_review`. Any other action gets no review.
+    required: false
+    default: opened
+  cost-limit:
+    description: The most one review may cost, in millionths of a US dollar at the model's list prices.
+    required: false
+    default: "250000"
+  max-turns:
+    description: The most requests to the model one review may make.
+    required: false
+    default: "24"
+  context-tokens:
+    description: The tokens of context one review keeps its conversation within.
+    required: false
+    default: "128000"
+  max-diff-bytes:
+    description: The largest diff reviewed, in bytes; a larger pull request gets no review.
+    required: false
+    default: "1048576"
+  time-limit:
+    description: Seconds the model may take for one review.
+    required: false
+    default: "540"
+  dry-run:
+    description: Print the review in the log instead of posting it.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # A fork's pull request and a bot's get no secrets under `pull_request`,
+    # and the review skips them anyway, so they end here before the build.
+    - name: Decide whether the pull request gets a review
+      id: gate
+      shell: bash
+      env:
+        AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        EVENT_NAME: ${{ github.event_name }}
+        HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        REPOSITORY: ${{ github.repository }}
+      run: |
+        if [[ "$EVENT_NAME" != pull_request ]]; then
+          echo "::error title=Agentty Vision::Agentty Vision runs only on pull_request events, never on pull_request_target."
+          exit 1
+        fi
+        review=true
+        if [[ "$HEAD_REPOSITORY" != "$REPOSITORY" ]]; then
+          echo "::notice title=Agentty Vision::No review: the pull request comes from a fork."
+          review=false
+        elif [[ "$AUTHOR_TYPE" == Bot ]]; then
+          echo "::notice title=Agentty Vision::No review: a bot opened the pull request."
+          review=false
+        fi
+        echo "review=$review" >> "$GITHUB_OUTPUT"
+
+    # The head is data the review reads; nothing in the job runs it. Without
+    # persisted credentials, its `.git` holds no token.
+    - name: Check out the pull request's head
+      id: checkout
+      if: ${{ steps.gate.outputs.review == 'true' }}
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        path: .agentty-vision
+        fetch-depth: 1
+        persist-credentials: false
+
+    # Until `agentty-vision` has a release, it builds from this action's own
+    # source, with the toolchain and lockfile of the same commit.
+    - name: Install agentty-vision
+      if: ${{ steps.gate.outputs.review == 'true' }}
+      shell: bash
+      env:
+        INSTALL_ROOT: ${{ runner.temp }}/agentty-vision
+      run: |
+        cd "$GITHUB_ACTION_PATH/../.."
+        rustup toolchain install --profile minimal --no-self-update
+        cargo install --locked --profile dist --path apps/vision \
+          --root "$INSTALL_ROOT" --target-dir "$INSTALL_ROOT/target"
+
+    # The head the review checks against is the one checked out above, so a
+    # push during the build ends the run without a review of the wrong tree.
+    # `GITHUB_API_URL` is GitHub's own variable, so the API goes as a flag.
+    - name: Review the pull request
+      id: review
+      if: ${{ steps.gate.outputs.review == 'true' }}
+      shell: bash
+      env:
+        API_URL: ${{ inputs['github-api-url'] }}
+        DRY_RUN: ${{ inputs['dry-run'] }}
+        GITHUB_TOKEN: ${{ inputs['github-token'] }}
+        VISION: ${{ runner.temp }}/agentty-vision/bin/agentty-vision
+        VISION_ACTIONS: ${{ inputs.actions }}
+        VISION_API_KEY: ${{ inputs['api-key'] }}
+        VISION_APPROVE: ${{ inputs.approve }}
+        VISION_BASE_URL: ${{ inputs['base-url'] }}
+        VISION_CONTEXT_TOKENS: ${{ inputs['context-tokens'] }}
+        VISION_COST_LIMIT: ${{ inputs['cost-limit'] }}
+        VISION_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        VISION_MAX_DIFF_BYTES: ${{ inputs['max-diff-bytes'] }}
+        VISION_MAX_TURNS: ${{ inputs['max-turns'] }}
+        VISION_MODEL: ${{ inputs.model }}
+        VISION_NOTICE: ${{ inputs.notice }}
+        VISION_REVIEWER: ${{ inputs.reviewer }}
+        VISION_TIME_LIMIT: ${{ inputs['time-limit'] }}
+        VISION_TREE: ${{ github.workspace }}/.agentty-vision
+      run: |
+        arguments=(review --github-api-url "$API_URL")
+        if [[ "$DRY_RUN" == true ]]; then
+          arguments+=(--dry-run)
+        fi
+        "$VISION" "${arguments[@]}"

@@ -1,7 +1,7 @@
 id: no-tool-install-outside-mise
 language: yaml
 severity: error
-message: Install a tool that `mise.toml` pins through `mise`, never through a setup action, `cargo install`, `uv tool install`, a package manager, or a download; the only exceptions are `rustup` for the Rust toolchain, `actions/setup-node` where npm publishing needs Node, and the generated `release.yml`.
+message: Install a tool that `mise.toml` pins through `mise`, never through a setup action, `cargo install`, `uv tool install`, a package manager, or a download; the only exceptions are `rustup` for the Rust toolchain, the `setup-node` action where npm publishing needs Node, and the generated `release.yml`.
 note: |
   `mise.toml` and `mise.lock` pin every contributor tool with a checksum. A workflow, composite
   action, or hook that installs one of them another way bypasses that pin and drifts from the
@@ -22,7 +22,7 @@ note: |
   - a hook's `additional_dependencies` entry.
 
   Allowed exceptions: `rustup` installs the Rust toolchain and its components, and
-  `actions/setup-node` installs the Node that npm publishing needs; neither tool is pinned
+  the `setup-node` action installs the Node that npm publishing needs; neither tool is pinned
   in `mise.toml`. `release.yml` is generated and out of scope, so the rule ignores it.
 
   Limits: the command matchers read one shell command line, joined by a trailing backslash,
@@ -34,6 +34,8 @@ files:
   - "**/.github/workflows/*.yaml"
   - "**/.github/actions/**/action.yml"
   - "**/.github/actions/**/action.yaml"
+  - "**/actions/**/action.yml"
+  - "**/actions/**/action.yaml"
   - "**/.pre-commit-config.yaml"
 ignores:
   - "**/.github/workflows/release.yml"

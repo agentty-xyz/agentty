@@ -94,6 +94,21 @@ repos:
         language: system
         files: ^(design/gallery-check\.mjs|design/tests/|\.pre-commit-config\.yaml$)
         pass_filenames: false
+      - id: test-vision-smoke-fakes
+        name: test Vision smoke fakes
+        description: Test the fake GitHub and model that the Agentty Vision action's smoke test serves over HTTPS, on Bun with complete JavaScript line and function coverage, and write its LCOV report for SonarQube.
+        entry: >-
+          bash -eu -o pipefail -c 'rm -f vision-smoke-fakes.lcov;
+          coverage="$(mktemp -d)"; trap "rm -rf \"$coverage\"" EXIT;
+          bun --no-install --config=.github/vision-smoke/bunfig.toml test --timeout=30000
+          --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir="$coverage"
+          ./.github/vision-smoke/fakes.test.mjs;
+          mv "$coverage/lcov.info" vision-smoke-fakes.lcov;
+          for file in fakes.mjs serve.mjs; do grep -qx "SF:.github/vision-smoke/$file" vision-smoke-fakes.lcov
+          || { echo "Bun measured no coverage of $file: a test must import it" >&2; exit 1; }; done'
+        language: system
+        files: ^(\.github/vision-smoke/|\.pre-commit-config\.yaml$)
+        pass_filenames: false
       - id: design-gallery
         name: design gallery
         description: Render `design/gallery.html` under the docs site's whole stylesheet chain, as Zola compiles it, on Bun in a local headless Chromium-based browser (`CHROME_PATH` or a usual install), and fail when the site renders a shared component differently from the shared stylesheets alone or restyles one, including through a class its templates and scripts set beside a shared class.
@@ -730,7 +745,7 @@ repos:
         description: Enforce the repository structure rules in `lint/rules/` across Rust sources, and the tool-install rule across the workflows and composite actions, which ast-grep skips as a hidden directory unless named, and the hook configuration.
         entry: ast-grep scan . .github
         language: system
-        files: (\.rs|^lint/.*\.yml|^sgconfig\.yml|^\.github/.*\.ya?ml|^\.pre-commit-config\.yaml)$
+        files: (\.rs|^lint/.*\.yml|^sgconfig\.yml|^\.github/.*\.ya?ml|^actions/.*/action\.ya?ml|^\.pre-commit-config\.yaml)$
         pass_filenames: false
       - id: ast-grep-test
         name: ast-grep rule tests
