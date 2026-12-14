@@ -24,7 +24,8 @@ use super::test_support::{
 };
 use super::{
     CONTEXT_CLOSED_TASKS, CONTEXT_GROUP_ROWS, CONTEXT_MILESTONES, MILESTONE_GROUP_ROWS,
-    PlannedRequest, ReadyOrder, SyncService, TASK_EVENTS, TaskRequest, sort_ready,
+    PlannedRequest, ReadyOrder, ReadyTasks, SyncService, TASK_EVENTS, TaskRequest, open_groups,
+    sort_ready,
 };
 use crate::access::test_support::FakeAccessTokens;
 use crate::body::{
@@ -1197,6 +1198,102 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
         (docs.chain, docs.chain_length, docs.chain_passes_checkpoint),
         (Vec::new(), 0, false)
     );
+
+    Ok(())
+}
+
+/// Returns what `service` answers as the tasks ready to take of the test
+/// project, read as the context reads them.
+async fn ready_tasks_of(harness: &Harness) -> Result<ReadyTasks, SyncError> {
+    let service = &harness.service;
+    let staleness = service.staleness();
+    let overview = service
+        .store
+        .overview(&harness.project, CONTEXT_CLOSED_TASKS, 0, staleness)
+        .await?;
+    let ready = open_groups(&overview, staleness).ready;
+
+    service
+        .ready_tasks(&harness.project, &overview, ready, RoadmapLimits::ANSWER)
+        .await
+}
+
+#[tokio::test]
+async fn ready_tasks_are_the_unclaimed_tasks_that_wait_on_nothing_in_the_contexts_order()
+-> TestResult {
+    // Arrange: #2 starts the chain #2, #4, #5; #3 holds up #6; #7 is held,
+    // and #8 is a checkpoint
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    for (title, kind, depends_on, claim) in [
+        ("Polish docs", TaskKind::Task, vec![], false),
+        ("Write parser", TaskKind::Task, vec![], false),
+        ("Draw sidebar", TaskKind::Task, vec![], false),
+        ("Ship release", TaskKind::Task, vec![2], false),
+        ("Announce launch", TaskKind::Task, vec![4], false),
+        ("Tune colors", TaskKind::Task, vec![3], false),
+        ("Fix crash", TaskKind::Task, vec![], true),
+        ("Plan the next release", TaskKind::Checkpoint, vec![], false),
+    ] {
+        service
+            .create_task(
+                project,
+                &octocat(),
+                &TaskRequest {
+                    acceptance_criteria: vec!["It works".to_owned()],
+                    claim,
+                    depends_on,
+                    kind,
+                    ..request(title, claim)
+                },
+            )
+            .await?;
+    }
+
+    // Act
+    let ready = ready_tasks_of(&harness).await?;
+    let context = service.context(project, "octocat").await?;
+
+    // Assert
+    let numbers: Vec<u64> = ready.tasks.iter().map(|task| task.number).collect();
+    assert_eq!(numbers, [2, 3, 1]);
+    assert_eq!(ready.tasks, context.board.unclaimed);
+    assert_eq!(ready.order, context.ready);
+    assert_eq!(ready.positions, [(1, 1)].into_iter().collect());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn ready_tasks_are_not_cut_where_the_context_cuts_them() -> TestResult {
+    // Arrange: more tasks are ready than the context lists
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let ready_count = CONTEXT_GROUP_ROWS + 3;
+    for number in 0..ready_count {
+        service
+            .create_task_as_administrator(
+                &own(PROJECT_KEY)?,
+                &admin_task(&format!("Open {number}")),
+            )
+            .await?;
+    }
+
+    // Act
+    let ready = ready_tasks_of(&harness).await?;
+    let context = service.context(project, "octocat").await?;
+
+    // Assert
+    assert_eq!(ready.tasks.len(), ready_count);
+    assert_eq!(context.board.unclaimed.len(), CONTEXT_GROUP_ROWS);
+    assert_eq!(
+        context.board.unclaimed[..],
+        ready.tasks[..CONTEXT_GROUP_ROWS]
+    );
+    assert_eq!(context.more_unclaimed, 3);
+    assert_eq!(ready.order, ReadyOrder::Number);
 
     Ok(())
 }

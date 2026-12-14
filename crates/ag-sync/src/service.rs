@@ -2227,33 +2227,24 @@ impl SyncService {
             .store
             .overview(project, CONTEXT_CLOSED_TASKS, 0, staleness)
             .await?;
-        let waits = milestone_waits(&overview.milestones);
-        let (mut blocked, open): (Vec<TaskSummary>, Vec<TaskSummary>) =
-            waiting_summaries(&overview.open, staleness, &overview.unmet)
-                .into_iter()
-                .map(|summary| with_milestone_waits(summary, &waits))
-                .partition(is_blocked);
-        let (mut in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = open
-            .into_iter()
-            .partition(|summary| summary.state != TaskState::Unclaimed);
-        let (ready, mut waiting): (Vec<TaskSummary>, Vec<TaskSummary>) =
-            unclaimed.into_iter().partition(waits_on_nothing);
-        let (mut ready_to_plan, mut unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = ready
-            .into_iter()
-            .partition(|summary| summary.kind == model::TaskKind::Checkpoint);
+        let OpenGroups {
+            mut blocked,
+            mut in_progress,
+            ready,
+            mut ready_to_plan,
+            mut waiting,
+        } = open_groups(&overview, staleness);
         let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
         let more_past_horizon = past_horizon.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_ready_to_plan = ready_to_plan.len().saturating_sub(CONTEXT_GROUP_ROWS);
         past_horizon.truncate(CONTEXT_GROUP_ROWS);
         ready_to_plan.truncate(CONTEXT_GROUP_ROWS);
-        let order = if has_waiting_tasks(&overview.unmet) {
-            self.ready_order(project, limits).await?
-        } else {
-            ReadyOrder::Number
-        };
+        let ReadyTasks {
+            order,
+            positions,
+            tasks: mut unclaimed,
+        } = self.ready_tasks(project, &overview, ready, limits).await?;
         let lanes = lane_milestones(&overview.milestones);
-        let positions = effective_positions(&lanes);
-        sort_ready(&mut unclaimed, &order, &positions);
         let runway = queue_runway(&overview, &positions);
         let queue = owner_queue(
             &overview,
@@ -2318,6 +2309,34 @@ impl SyncService {
             runway,
             runway_what,
             waiting,
+        })
+    }
+
+    /// Returns the tasks ready to take of `project`, which `ready` holds
+    /// unordered from the same `overview`, with the order they follow:
+    /// none cut, sorted by the effective position of their milestones, then
+    /// by [`ReadyOrder`]. The second read that derives the order is skipped
+    /// when no open task waits on another.
+    async fn ready_tasks(
+        &self,
+        project: &ProjectAccess,
+        overview: &Overview,
+        ready: Vec<TaskSummary>,
+        limits: RoadmapLimits,
+    ) -> Result<ReadyTasks, SyncError> {
+        let order = if has_waiting_tasks(&overview.unmet) {
+            self.ready_order(project, limits).await?
+        } else {
+            ReadyOrder::Number
+        };
+        let positions = effective_positions(&lane_milestones(&overview.milestones));
+        let mut tasks = ready;
+        sort_ready(&mut tasks, &order, &positions);
+
+        Ok(ReadyTasks {
+            order,
+            positions,
+            tasks,
         })
     }
 
@@ -3715,6 +3734,57 @@ fn owner_queue(
         left_out_others: left_out - left_out_own,
         left_out_own,
         rows,
+    }
+}
+
+/// The open tasks of a project's overview, grouped as its context lists them,
+/// each by number and none cut.
+struct OpenGroups {
+    /// Tasks blocked with a reason or by a canceled dependency.
+    blocked: Vec<TaskSummary>,
+    /// Tasks some session holds.
+    in_progress: Vec<TaskSummary>,
+    /// Unclaimed tasks that wait on nothing and are no checkpoint.
+    ready: Vec<TaskSummary>,
+    /// Unclaimed checkpoints that wait on nothing.
+    ready_to_plan: Vec<TaskSummary>,
+    /// Unclaimed tasks that wait on a task or a milestone.
+    waiting: Vec<TaskSummary>,
+}
+
+/// The tasks ready to take, ordered, with what ordered them.
+struct ReadyTasks {
+    /// How the tasks are ordered.
+    order: ReadyOrder,
+    /// The effective position of each milestone.
+    positions: BTreeMap<u64, u64>,
+    /// Every task ready to take, none cut.
+    tasks: Vec<TaskSummary>,
+}
+
+/// Returns the open tasks of `overview` in the groups its context lists.
+fn open_groups(overview: &Overview, staleness: Staleness) -> OpenGroups {
+    let waits = milestone_waits(&overview.milestones);
+    let (blocked, open): (Vec<TaskSummary>, Vec<TaskSummary>) =
+        waiting_summaries(&overview.open, staleness, &overview.unmet)
+            .into_iter()
+            .map(|summary| with_milestone_waits(summary, &waits))
+            .partition(is_blocked);
+    let (in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = open
+        .into_iter()
+        .partition(|summary| summary.state != TaskState::Unclaimed);
+    let (ready, waiting): (Vec<TaskSummary>, Vec<TaskSummary>) =
+        unclaimed.into_iter().partition(waits_on_nothing);
+    let (ready_to_plan, ready): (Vec<TaskSummary>, Vec<TaskSummary>) = ready
+        .into_iter()
+        .partition(|summary| summary.kind == model::TaskKind::Checkpoint);
+
+    OpenGroups {
+        blocked,
+        in_progress,
+        ready,
+        ready_to_plan,
+        waiting,
     }
 }
 
