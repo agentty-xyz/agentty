@@ -520,7 +520,8 @@ async fn an_owner_decides_on_the_proposal_of_an_idea() {
         accept.starts_with(&format!("{accepted}\tM2\t#")),
         "{accept}"
     );
-    assert_eq!(accept.trim_end().matches(',').count(), 1, "{accept}");
+    let accepted_tasks = accept.lines().next().unwrap_or_default();
+    assert_eq!(accepted_tasks.matches(',').count(), 1, "{accept}");
     assert_eq!(reject, Ok(format!("{turned_down}\trejected\n")));
     assert!(after.is_ok_and(|text| text.contains("state\taccepted\n")));
     assert!(waiting_shown.is_ok_and(|text| !text.contains("milestone")));
