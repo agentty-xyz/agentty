@@ -6,9 +6,11 @@ description: Regenerate committed SQLx offline query metadata for ag-store, ag-h
 # Regenerate SQLx Metadata
 
 Use this skill when a change adds, edits, or removes a checked SQLx query macro, or a
-migration the checked queries depend on. Install the SQLx CLI first. The commands below
-reset disposable databases under `target/sqlx/`; never point them at a real database.
-Preserve the committed metadata so checked macros keep working offline.
+migration the checked queries depend on. Install the SQLx CLI first, at the `sqlx`
+version `Cargo.lock` records: `cargo install sqlx-cli --locked --version <version>`;
+`mise.toml` does not pin it. The commands below reset disposable databases under
+`target/sqlx/`; never point them at a real database. Preserve the committed metadata so
+checked macros keep working offline.
 
 ## Steps
 
