@@ -294,14 +294,15 @@ fn context_lists_each_group_and_what_it_left_out() {
          and break down (2):\n#20 [unclaimed, checkpoint, M1] Plan the cache adoption\n...and 1 \
          more; find them with search_tasks.\n\nReady to take, in milestone order (4):\n#14 \
          [unclaimed, M1] Write docs\n...and 3 more; find them with search_tasks.\nThese tasks do \
-         not depend on one another: you may claim several and work them in parallel, handing each \
-         claim_id to its own subagent or session.\n\nWaiting on other tasks or milestones \
-         (3):\n#15 [unclaimed, M1, waiting] Ship docs (waits on #12, #14)\n...and 2 more; find \
-         them with search_tasks.\n\nPlanned past the horizon, more than 10 open tasks deep: fold \
-         them into a checkpoint (1):\n#40 [unclaimed, M1, waiting] Polish the release (waits on \
-         #15)\n\nRecently closed (1):\n#3 [done, M1] Remove the flag\n\nBefore you change code, \
-         call search_tasks with words of your goal, then claim the task that matches it or create \
-         one under the open milestone whose goal it serves."
+         not depend on one another, so they may run in parallel even when they touch the same \
+         files: you may claim several, handing each claim_id to its own subagent or \
+         session.\n\nWaiting on other tasks or milestones (3):\n#15 [unclaimed, M1, waiting] Ship \
+         docs (waits on #12, #14)\n...and 2 more; find them with search_tasks.\n\nPlanned past \
+         the horizon, more than 10 open tasks deep: fold them into a checkpoint (1):\n#40 \
+         [unclaimed, M1, waiting] Polish the release (waits on #15)\n\nRecently closed (1):\n#3 \
+         [done, M1] Remove the flag\n\nBefore you change code, call search_tasks with words of \
+         your goal, then claim the task that matches it or create one under the open milestone \
+         whose goal it serves."
     );
 }
 
@@ -347,9 +348,9 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
     assert!(!one.contains("in parallel"), "{one}");
     assert!(
         two.contains(
-            "#9 [unclaimed, M1] Open the road\nThese tasks do not depend on one another: you may \
-             claim several and work them in parallel, handing each claim_id to its own subagent \
-             or session.\n"
+            "#9 [unclaimed, M1] Open the road\nThese tasks do not depend on one another, so they \
+             may run in parallel even when they touch the same files: you may claim several, \
+             handing each claim_id to its own subagent or session.\n"
         ),
         "{two}"
     );
@@ -416,8 +417,9 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
              tasks, then by how many tasks wait on each (5):\n#14 [unclaimed, M1] Start the chain \
              (starts the longest chain) (11 tasks wait on it)\n#9 [unclaimed, M1] Open the road \
              (1 task waits on it)\n#20 [unclaimed, M1] Tidy\n...and 2 more; find them with \
-             search_tasks.\nThese tasks do not depend on one another: you may claim several and \
-             work them in parallel, handing each claim_id to its own subagent or session.\n"
+             search_tasks.\nThese tasks do not depend on one another, so they may run in parallel \
+             even when they touch the same files: you may claim several, handing each claim_id to \
+             its own subagent or session.\n"
         ),
         "{by_chain}"
     );
@@ -2321,14 +2323,15 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         "Created #15 Add search.\nclaim_id: clm_0123\nPass this claim_id to add_note, \
          finish_task, and release_task for #15. Keep it to this session: no other answer shows it \
          again.\nPossibly related: #12 Rate limit login attempts, #40 Throttle sign-in\nIf one is \
-         the same work, depend on it, link it, or follow it up."
+         the same work, depend on it, link it, or follow it up. If one's idea conflicts with this \
+         task's, depend on it or reconcile the two."
     );
     assert_eq!(
         without_claim,
         "Created #15 Add search. It is unclaimed: call claim_task with number=15 before you work \
          on it.\n#15 can land only after #3 [in_progress]; it waits on #3.\nPossibly related: #12 \
          Rate limit login attempts\nIf one is the same work, depend on it, link it, or follow it \
-         up."
+         up. If one's idea conflicts with this task's, depend on it or reconcile the two."
     );
 }
 
@@ -2362,7 +2365,8 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it() {
         "Created 2 tasks, all unclaimed: call claim_task with the number of the one you start.
 @1 is #52 Draw the roadmap
     Possibly related: #12 Rate limit login attempts
-    If one is the same work, depend on it, link it, or follow it up.
+    If one is the same work, depend on it, link it, or follow it up. If one's idea conflicts with \
+         this task's, depend on it or reconcile the two.
 @2 is #53 Rank the ready tasks"
     );
 }
@@ -2896,7 +2900,8 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         "Created #52 Draw the roadmap. It is unclaimed: call claim_task with number=52 before you \
          work on it.\nAnswered by the standing decision on merge, set by octocat at \
          2026-11-24T10:00:00Z; follow it:\n\x20   Merge it\nPossibly related: #12 Rate limit \
-         login attempts\nIf one is the same work, depend on it, link it, or follow it up."
+         login attempts\nIf one is the same work, depend on it, link it, or follow it up. If \
+         one's idea conflicts with this task's, depend on it or reconcile the two."
     );
     assert!(!by_person.contains("Answered by"), "{by_person}");
     assert!(

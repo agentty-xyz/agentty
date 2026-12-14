@@ -353,7 +353,9 @@ pub(crate) struct CreateArguments {
     pub(crate) claim: bool,
     /// Numbers of the tasks that must be done before this task can land, at
     /// most 20, each a task of this project: `[3]` means #3 must be done
-    /// first. Name them here, not in the brief.
+    /// first. Only tasks whose idea this one needs or conflicts with, never
+    /// one that only touches the same files. Name them here, not in the
+    /// brief.
     #[serde(default)]
     pub(crate) depends_on: Vec<u64>,
     /// The number of the done or canceled task whose work this task
@@ -448,13 +450,15 @@ pub(crate) struct PlannedTaskArgument {
     /// code spans for identifiers; at most 4000 characters.
     pub(crate) brief: String,
     /// Numbers of tasks that exist before this call and must be done before
-    /// this task can land: `[3]` means #3 must be done first. Together with
-    /// `depends_on_new`, at most 20.
+    /// this task can land: `[3]` means #3 must be done first. Only tasks
+    /// whose idea this one needs or conflicts with, never one that only
+    /// touches the same files. Together with `depends_on_new`, at most 20.
     #[serde(default)]
     pub(crate) depends_on: Vec<u64>,
     /// Positions of earlier tasks of this call, counted from 1, that must be
     /// done before this task can land: `[1]` means the call's first task
-    /// must be done first.
+    /// must be done first. Only tasks whose idea this one needs or conflicts
+    /// with, never one that only touches the same files.
     #[serde(default)]
     pub(crate) depends_on_new: Vec<u64>,
     /// The number of the done or canceled task whose work this task
@@ -904,8 +908,9 @@ pub(crate) struct EditLinksArguments {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct EditDependenciesArguments {
     /// Numbers of tasks to depend on from now: `[3]` means #3 must be done
-    /// before this task can land. At most 20, each a task of this project
-    /// that is not canceled.
+    /// before this task can land. Only tasks whose idea this one needs or
+    /// conflicts with, never one that only touches the same files. At most
+    /// 20, each a task of this project that is not canceled.
     #[serde(default)]
     pub(crate) add: Vec<u64>,
     /// The number of the task whose dependencies change: the one that waits.
@@ -1151,27 +1156,29 @@ fn work_tools() -> Vec<Tool> {
              goal it serves: every task names its milestone, so create one with create_milestone \
              first for a new initiative that none covers. Name the repository its work is done in \
              when the project lists repositories. With claim=true you hold it at once and the \
-             answer carries its claim_id. Give depends_on the numbers of the tasks that must be \
-             done before it can land: [3] means #3 must be done first. Give acceptance_criteria, \
-             1 to 10, unless it is a checkpoint: what must be true for it to count as done. Give \
-             human_input unless it is a checkpoint: { \"level\": \"none\" } if none is needed. \
-             When its forecast is above none and your user is here, ask them its question and \
-             record the answer with record_input; a required before_start task cannot be created \
-             with claim=true: create it, record the answer, then claim it. Title it in plain \
-             words, with no prefix such as Bug:, plan entry, step number, or another tracker's \
-             numbering. One task is one pull request or one change's commits: work that needs \
-             several is one task each. Do not break work down past what is known: file \
-             kind=checkpoint for each unknown part, whose brief states the goal and the question \
-             to answer, with depends_on the known step it follows; file no task that waits on it, \
-             directly or through other tasks, since the session that takes it plans what follows. \
-             A task more than 10 open tasks deep must be a checkpoint. File a defect found in \
-             merged code, in CI, or by a user as kind=bug with found_in; a finding on unmerged \
-             work is a note on that work's task. A done or canceled task never reopens: file a \
-             follow-up with follows_up naming it, under an open milestone: reopen_milestone the \
-             task's first if Sync closed it. It is refused while open tasks look similar: read \
-             them, then claim one, or call again with their numbers in not_duplicates. A created \
-             task's answer may add `Possibly related`, at most 3 open tasks close in meaning; it \
-             never refuses a task, so depend on, link, or follow up one if it is the same work.",
+             answer carries its claim_id. Give depends_on the numbers of the tasks whose idea it \
+             needs or conflicts with, never one that only touches the same files: [3] means #3 \
+             must be done before it can land. Give acceptance_criteria, 1 to 10, unless it is a \
+             checkpoint: what must be true for it to count as done. Give human_input unless it is \
+             a checkpoint: { \"level\": \"none\" } if none is needed. When its forecast is above \
+             none and your user is here, ask them its question and record the answer with \
+             record_input; a required before_start task cannot be created with claim=true: create \
+             it, record the answer, then claim it. Title it in plain words, with no prefix such \
+             as Bug:, plan entry, step number, or another tracker's numbering. One task is one \
+             pull request or one change's commits: work that needs several is one task each. Do \
+             not break work down past what is known: file kind=checkpoint for each unknown part, \
+             whose brief states the goal and the question to answer, with depends_on the known \
+             step it follows; file no task that waits on it, directly or through other tasks, \
+             since the session that takes it plans what follows. A task more than 10 open tasks \
+             deep must be a checkpoint. File a defect found in merged code, in CI, or by a user \
+             as kind=bug with found_in; a finding on unmerged work is a note on that work's task. \
+             A done or canceled task never reopens: file a follow-up with follows_up naming it, \
+             under an open milestone: reopen_milestone the task's first if Sync closed it. It is \
+             refused while open tasks look similar: read them, then claim one, or call again with \
+             their numbers in not_duplicates. A created task's answer may add `Possibly related`, \
+             at most 3 open tasks close in meaning; it never refuses a task, so depend on, link, \
+             or follow up one if it is the same work, and depend on or reconcile one whose idea \
+             conflicts with this task's.",
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1182,17 +1189,18 @@ fn work_tools() -> Vec<Tool> {
              not with edit_task_dependencies afterwards: give each task depends_on, the numbers \
              of existing tasks that must be done before it can land ([3] means #3 must be done \
              first), and depends_on_new, the positions of earlier tasks of this call counted from \
-             1 ([1] means the call's first task must be done first). Give each task that is no \
-             checkpoint acceptance_criteria, 1 to 10, and human_input, as create_task does, and \
-             then ask your user the question of each forecast above none and record each answer \
-             with record_input. Title each task in plain words, with no prefix, and never write \
-             dependencies into a brief. Do not break work down past what is known: file a \
-             checkpoint, as create_task says. A call is at most 64 KiB, about 15 tasks with full \
-             briefs: file a larger plan in its order across calls, and name the tasks of earlier \
-             calls in depends_on. It is refused whole while open tasks look similar to any task \
-             of it: read them, then claim or depend on one, or call again with each task's own \
-             not_duplicates. Each created task's answer may add `Possibly related`, as \
-             create_task does.",
+             1 ([1] means the call's first task must be done first), only where a task's idea \
+             needs or conflicts with another's, never because they touch the same files. Give \
+             each task that is no checkpoint acceptance_criteria, 1 to 10, and human_input, as \
+             create_task does, and then ask your user the question of each forecast above none \
+             and record each answer with record_input. Title each task in plain words, with no \
+             prefix, and never write dependencies into a brief. Do not break work down past what \
+             is known: file a checkpoint, as create_task says. A call is at most 64 KiB, about 15 \
+             tasks with full briefs: file a larger plan in its order across calls, and name the \
+             tasks of earlier calls in depends_on. It is refused whole while open tasks look \
+             similar to any task of it: read them, then claim or depend on one, or call again \
+             with each task's own not_duplicates. Each created task's answer may add `Possibly \
+             related`, as create_task does.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]
@@ -1208,11 +1216,11 @@ fn holding_tools() -> Vec<Tool> {
              that the answer shows, and follow it. The answer carries the claim_id that add_note, \
              finish_task, and release_task need: keep it. A session may hold several claims, and \
              each claim_id belongs to the worker doing that task: claim ready tasks that do not \
-             depend on one another and hand each claim_id to its own subagent or session. \
-             Claiming a checkpoint means planning it: file its tasks with follows_up naming it \
-             while you hold it, ask your user their forecast questions, and finish it. It is \
-             refused while another session holds the task; takeover=true takes over a stale task, \
-             or your own claim when you lost its claim_id.",
+             depend on one another, even when they touch the same files, and hand each claim_id \
+             to its own subagent or session. Claiming a checkpoint means planning it: file its \
+             tasks with follows_up naming it while you hold it, ask your user their forecast \
+             questions, and finish it. It is refused while another session holds the task; \
+             takeover=true takes over a stale task, or your own claim when you lost its claim_id.",
             schema_for_type::<ClaimArguments>(),
         ),
         writing(
@@ -1366,9 +1374,9 @@ fn correcting_tools() -> Vec<Tool> {
             EDIT_TASK_DEPENDENCIES,
             "Change which tasks an open task depends on: [3] in add means #3 must be done before \
              this task can land. Removals apply first, and removing a canceled task is always \
-             allowed. A dependency never stops anyone from claiming or finishing a task. It is \
-             refused when the task is closed, and when add names the task itself, no task, a \
-             canceled task, or a task that already depends on this one.",
+             allowed. A dependency orders landing only: it never stops anyone from claiming or \
+             finishing a task. It is refused when the task is closed, and when add names the task \
+             itself, no task, a canceled task, or a task that already depends on this one.",
             schema_for_type::<EditDependenciesArguments>(),
         ),
         writing(

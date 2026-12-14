@@ -46,13 +46,16 @@ pub(crate) const INSTRUCTIONS: &str =
      has none, ask in your reply and wait for the answer. Record each answer with record_input, \
      in their words. Then search_tasks with words of your goal.\n2. Claim a matching task with \
      claim_task, the top of \"Ready to take\" first, or create_task with claim=true. Keep its \
-     claim_id.\n3. Ready tasks with no dependency between them may be worked in parallel: claim \
-     each and hand each claim_id to its own subagent or session.\n4. add_note each decision, \
-     finished step, and blocker.\n5. When done, finish_task with a summary and the pull request \
-     as result_url. If you stop unfinished, release_task with a note on where the work \
-     stands.\n6. For a human_input forecast above none of a task your user created, ask your user \
-     its question in this conversation, as item 1 says, and record the answer with record_input, \
-     in their words, never one of your own. Ask only the questions of the tasks you file and of \
+     claim_id.\n3. A task depends on another only when its idea needs what the other adds or \
+     conflicts with it, never because both touch the same files; a dependency orders landing, not \
+     claiming. Before filing, depend on or reconcile an open task whose idea conflicts with \
+     yours. Tasks that do not depend on one another may be worked in parallel: claim each and \
+     hand each claim_id to its own subagent or session.\n4. add_note each decision, finished \
+     step, and blocker.\n5. When done, finish_task with a summary and the pull request as \
+     result_url. If you stop unfinished, release_task with a note on where the work stands.\n6. \
+     For a human_input forecast above none of a task your user created, ask your user its \
+     question in this conversation, as item 1 says, and record the answer with record_input, in \
+     their words, never one of your own. Ask only the questions of the tasks you file and of \
      those under \"Waiting on you\" in project_context. Leave the question of a task another \
      account created, listed under \"Waiting on others\", alone unless your user says otherwise, \
      even though your user is here. Name each forecast's topic: a standing decision of that \

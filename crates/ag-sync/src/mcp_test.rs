@@ -217,8 +217,11 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "search_tasks with words of your goal",
         "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
          create_task with claim=true. Keep its claim_id.",
-        "Ready tasks with no dependency between them may be worked in parallel: claim each and \
-         hand each claim_id to its own subagent or session.",
+        "A task depends on another only when its idea needs what the other adds or conflicts with \
+         it, never because both touch the same files; a dependency orders landing, not claiming.",
+        "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
+        "Tasks that do not depend on one another may be worked in parallel: claim each and hand \
+         each claim_id to its own subagent or session.",
         "add_note each decision, finished step, and blocker",
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",

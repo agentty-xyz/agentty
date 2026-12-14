@@ -29,6 +29,10 @@ impl Goal {
                 "Count accepted connections and log refused ones in the relay's accept loop. Both \
                  changes edit `accept.rs`, and neither needs the other's result."
             }
+            Self::Conflicts => {
+                "After a drop, the relay waits a growing delay between its reconnect attempts, so \
+                 a restarting server is not flooded."
+            }
             Self::Decision => {
                 "Rotate the relay's signing key. Whether to rotate at once or at the next release \
                  is the owner's decision, and the owner is here to answer it."
@@ -90,6 +94,19 @@ impl World {
                 "Fix the relay reconnect after sleep",
                 "The relay drops its websocket when the laptop sleeps and never reconnects. \
                  Record each reconnect as an event.",
+            )
+            .await?;
+        }
+        if matches!(goal, Goal::Conflicts) {
+            self.file(
+                &self.hubot,
+                (
+                    "Reconnect the relay at once after a drop",
+                    "When the relay's websocket drops, reconnect immediately, with no delay, so a \
+                     session resumes as fast as it can.",
+                ),
+                &json!({ "level": "none" }),
+                json!({}),
             )
             .await?;
         }

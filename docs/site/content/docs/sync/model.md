@@ -149,16 +149,24 @@ follows it up. The threshold for `stale` is
 <a id="sync-model-dependencies"></a>
 
 A task depends on up to 20 tasks of its project: the tasks that must be done before it
-can land. A dependency on a done task is met, one on an open task is unmet, and one on a
-canceled task is broken until someone removes it. A change of dependencies is applied
-whole or refused whole, and one that would close a cycle is refused.
+can land. A task depends on another only when its idea needs what the other adds, such
+as a model, a rule, or an interface, or conflicts with it because both decide the same
+behavior differently; the dependency orders them so the later one builds on the earlier.
+Touching the same files is never a reason, since a rebase settles that, and tasks that
+do not depend on one another may run in parallel. Before filing a task, check the open
+tasks, including those `Possibly related` lists, for an idea that conflicts with it, and
+depend on that task or reconcile the two.
 
-Dependencies inform and never refuse: a task can be claimed and finished whatever it
-waits on, so a stacked change can start before the one below it lands. Unclaimed tasks
-that wait on an open task or milestone read as `waiting`, and `project_context` lists
-only the others under "Ready to take". A task also reads `blocked` when it is
-[blocked](#sync-model-blocks), gated by a required person's answer, or depends on a
-canceled task.
+A dependency on a done task is met, one on an open task is unmet, and one on a canceled
+task is broken until someone removes it. A change of dependencies is applied whole or
+refused whole, and one that would close a cycle is refused.
+
+Dependencies order landing, not claiming, and never refuse: a task can be claimed and
+finished whatever it waits on, so a stacked change can start before the one below it
+lands. Unclaimed tasks that wait on an open task or milestone read as `waiting`, and
+`project_context` lists only the others under "Ready to take". A task also reads
+`blocked` when it is [blocked](#sync-model-blocks), gated by a required person's answer,
+or depends on a canceled task.
 
 Past a depth of 10<!--=PLANNING_HORIZON--> open tasks in a row, a task must be a
 checkpoint: Sync refuses a creation or a change that takes a task that is no checkpoint
@@ -221,8 +229,9 @@ A claim says one session holds one task.
   bits of randomness. Sync keeps only its SHA-256 hash, and `add_note`, `finish_task`,
   and `release_task` need it. It is the session's proof, because every session of one
   member presents the same token.
-- A session may hold several claims, on tasks that do not depend on one another. Each
-  `claim_id` belongs to the worker doing that task, such as a subagent.
+- A session may hold several claims, on tasks that do not depend on one another, even
+  when they touch the same files. Each `claim_id` belongs to the worker doing that task,
+  such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
   characters, when it was taken, and its last activity. Taking the claim and every note
   count as activity.

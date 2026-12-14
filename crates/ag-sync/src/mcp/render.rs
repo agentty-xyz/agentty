@@ -154,10 +154,10 @@ pub(crate) const NO_SUCH_PROJECT: &str = "No project you are a member of has the
                                           the keys you can name.";
 
 /// What a read of more than one ready task adds: none of them waits on
-/// another, so they may run side by side.
-const PARALLEL_HINT: &str = "These tasks do not depend on one another: you may claim several and \
-                             work them in parallel, handing each claim_id to its own subagent or \
-                             session.";
+/// another, so they may run side by side, whatever files they share.
+const PARALLEL_HINT: &str = "These tasks do not depend on one another, so they may run in \
+                             parallel even when they touch the same files: you may claim several, \
+                             handing each claim_id to its own subagent or session.";
 
 /// Indent of the lines of multi-line text under the line that introduces
 /// it.
@@ -1122,7 +1122,8 @@ fn related_lines(related: &[Related], indent: &str) -> Option<String> {
 
     Some(format!(
         "{indent}Possibly related: {}\n{indent}If one is the same work, depend on it, link it, or \
-         follow it up.",
+         follow it up. If one's idea conflicts with this task's, depend on it or reconcile the \
+         two.",
         tasks.join(", ")
     ))
 }
