@@ -82,12 +82,12 @@ pub fn key(name: &str) -> String {
 ///
 /// Returns [`Refusal::Invalid`] naming the first field that is not: `name`
 /// or `pool` unless 1 to [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits,
-/// `.`, `_`, and `-`; `cores` unless 1 to [`WORKER_CORES_MAX`]; a load
-/// average unless 0 to [`WORKER_LOAD_MAX`]; `disk_total_gb` or
-/// `disk_floor_gb` above [`WORKER_DISK_GB_MAX`]; `disk_free_gb` above
-/// `disk_total_gb`; `max_slots` unless 1 to [`WORKER_SLOTS_MAX`];
-/// `repositories` unless each names a repository, at most as many as a
-/// project lists.
+/// `.`, `_`, and `-` other than `.` and `..`; `cores` unless 1 to
+/// [`WORKER_CORES_MAX`]; a load average unless 0 to [`WORKER_LOAD_MAX`];
+/// `disk_total_gb` or `disk_floor_gb` above [`WORKER_DISK_GB_MAX`];
+/// `disk_free_gb` above `disk_total_gb`; `max_slots` unless 1 to
+/// [`WORKER_SLOTS_MAX`]; `repositories` unless each names a repository, at most
+/// as many as a project lists.
 pub fn check(report: WorkerReport) -> Result<WorkerReport, Refusal> {
     identifier("name", &report.name)?;
     identifier("pool", &report.pool)?;
@@ -140,12 +140,18 @@ pub fn check(report: WorkerReport) -> Result<WorkerReport, Refusal> {
 }
 
 /// Returns an error unless `value`, the field `field`, is 1 to
-/// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`.
+/// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`, and
+/// not `.` or `..`, which a URL path cannot carry as one segment.
 fn identifier(field: &str, value: &str) -> Result<(), Refusal> {
     let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
-    if value.is_empty() || value.len() > WORKER_NAME_MAX_CHARS || !value.chars().all(allowed) {
+    if value.is_empty()
+        || value.len() > WORKER_NAME_MAX_CHARS
+        || !value.chars().all(allowed)
+        || matches!(value, "." | "..")
+    {
         return Err(Refusal::invalid(format!(
-            "{field} must be 1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and '-'"
+            "{field} must be 1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and \
+             '-', other than '.' and '..'"
         )));
     }
 

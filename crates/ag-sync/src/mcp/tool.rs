@@ -1006,8 +1006,9 @@ pub(crate) struct ReportWorkerArguments {
     /// or `critical`.
     pub(crate) memory_pressure: MemoryPressureArgument,
     /// What the machine is called, 1 to 64 ASCII letters, digits, `.`, `_`,
-    /// and `-`. One name is one worker of your account, whatever its letter
-    /// case, and a new report of it replaces the old one.
+    /// and `-`, other than `.` and `..`. One name is one worker of your
+    /// account, whatever its letter case, and a new report of it replaces the
+    /// old one.
     pub(crate) name: String,
     /// The pool the machine belongs to, spelled as a name is.
     pub(crate) pool: String,

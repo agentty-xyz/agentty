@@ -401,7 +401,7 @@ async fn a_claim_for_a_worker_shows_it_to_readers_and_in_the_workers_report() ->
     assert!(context.1.contains("on worker \"studio\""), "{}", context.1);
     assert!(
         reported.1.contains(
-            "Running tasks:\n- acme #1 Ship the widget\n- acme #2 Fix the gadget\nReport again"
+            "Running tasks:\n- acme #1 Ship the widget\n- acme #2 Fix the gadget\nNext task: "
         ),
         "{}",
         reported.1

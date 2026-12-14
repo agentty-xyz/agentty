@@ -2185,22 +2185,27 @@ impl SyncService {
     }
 
     /// Returns the workers of the account `github_id`, by name, each with
-    /// the tasks its live claims hold.
+    /// the tasks its live claims hold, with the time Sync took before it
+    /// read them.
     ///
     /// # Errors
     ///
     /// Returns an internal failure of the store.
-    pub async fn workers(&self, github_id: u64) -> Result<Vec<Worker>, SyncError> {
+    pub async fn workers(&self, github_id: u64) -> Result<Timed<Vec<Worker>>, SyncError> {
         let staleness = self.staleness();
         let claims = self.store.worker_claims(github_id).await?;
-
-        Ok(self
+        let value = self
             .store
             .workers(github_id)
             .await?
             .iter()
             .map(|reported| reported.view(staleness, &claims))
-            .collect())
+            .collect();
+
+        Ok(Timed {
+            read_at_ms: staleness.now_ms,
+            value,
+        })
     }
 
     /// Removes the worker `name` of the account `github_id`, and only its

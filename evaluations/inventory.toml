@@ -806,7 +806,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "a71d655a7ccbbb0be5c66bbc30b9afd948b86a458c9247b2bf27a07fda8e8354"
+sha256 = "1979b85dedd117464f03ea1563f625fb3b83d2c99e2e5327227952dbeb276ea2"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1428,7 +1428,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "7c16911a28b8a9da7acf1999b127a70a3155492c0bb9ac84412abc377745946f"
+sha256 = "4bccf61b3526f5c770b1738e25aa2576f95a0fd073a8b007844664edae340b8c"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",

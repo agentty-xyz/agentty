@@ -4,13 +4,17 @@
 
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 
-use super::support_test::{TestResult, at, claim, create_tasks, key, new_task, seed};
+use super::support_test::{
+    Joinable, OWNER, STRANGER, TestResult, at, claim, create_tasks, key, new_milestone, new_task,
+    owned, project, seed,
+};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::claim::ClaimRequest;
+use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
-use crate::store::{Releaser, Store};
+use crate::store::{Releaser, Seed, Store};
 
 /// Returns the report of the worker `name` in the pool `home`.
 fn report(name: &str) -> WorkerReport {
@@ -234,6 +238,100 @@ pub(crate) async fn an_accounts_worker_claims_are_its_live_claims_that_name_a_wo
         ]
     );
     assert_eq!(others, Vec::new());
+
+    Ok(())
+}
+
+pub(crate) async fn worker_claims_are_the_accounts_own_in_its_projects_quiet_ones_included(
+    store: &dyn Joinable,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["One", "Two", "Three"]).await?;
+    let beta = owned("beta", OWNER)?;
+    store
+        .create_project(project("beta")?, Seed::default())
+        .await?;
+    store
+        .create_milestone(&beta, new_milestone("Ship")?)
+        .await?;
+    store.create_task(&beta, new_task("Other")?).await?;
+    store.join(&key()?.project, STRANGER).await?;
+    report_workers(store).await?;
+    let shared = ProjectAccess {
+        member: STRANGER,
+        project: key()?.project,
+    };
+    let later = STALE_AFTER_MS * 2;
+    store
+        .claim_task(&beta, 1, for_worker("clm_b1", 0, false, Some("Studio"))?)
+        .await?;
+    store
+        .claim_task(
+            &key()?,
+            3,
+            for_worker("clm_3", later, false, Some("laptop"))?,
+        )
+        .await?;
+    store
+        .claim_task(
+            &key()?,
+            2,
+            for_worker("clm_2", later, false, Some("Studio"))?,
+        )
+        .await?;
+    store
+        .claim_task(
+            &shared,
+            1,
+            claim(hubot(), "clm_h", at(later), false)?.for_worker(Some("tower")),
+        )
+        .await?;
+
+    // Act
+    let own = store.worker_claims(octocat().github_id).await?;
+    let member = store.worker_claims(hubot().github_id).await?;
+    store.leave(&key()?.project, STRANGER).await?;
+    let left = store.worker_claims(hubot().github_id).await?;
+
+    // Assert
+    let read: Vec<(&str, u64, &str, Option<&str>, u64)> = own
+        .iter()
+        .map(|claim| {
+            (
+                claim.project.as_str(),
+                claim.number,
+                claim.title.as_str(),
+                claim.hold.worker.as_deref(),
+                claim.hold.last_activity_at_ms,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("acme", 2, "Two", Some("Studio"), TEST_NOW_MS + later),
+            ("acme", 3, "Three", Some("laptop"), TEST_NOW_MS + later),
+            ("beta", 1, "Other", Some("Studio"), TEST_NOW_MS),
+        ],
+        "only the account's own claims, by project key and task number, the quiet one kept"
+    );
+    let theirs: Vec<(&str, u64, Option<&str>)> = member
+        .iter()
+        .map(|claim| {
+            (
+                claim.project.as_str(),
+                claim.number,
+                claim.hold.worker.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(theirs, [("acme", 1, Some("tower"))]);
+    assert_eq!(
+        left,
+        Vec::new(),
+        "a project it left holds no worker claim of it"
+    );
 
     Ok(())
 }

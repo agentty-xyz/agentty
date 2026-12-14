@@ -299,6 +299,7 @@ pub(crate) use scenarios;
 macro_rules! joinable_scenarios {
     ($adapter:ident) => {
         $adapter! {
+            claim_worker_test::worker_claims_are_the_accounts_own_in_its_projects_quiet_ones_included,
             member_test::a_member_finds_a_joined_project_by_its_key_and_no_other,
             member_test::no_account_creates_a_project_under_a_taken_key,
             member_test::an_owner_without_its_row_creates_its_project_again_nowhere,

@@ -9,6 +9,7 @@ use super::TaskRequest;
 use super::test_support::{Harness, OWNER, STALE_AFTER_MS, actor, failing_service, hubot, octocat};
 use crate::body::{CreateProject, WorkerNext, WorkerTask};
 use crate::clock::Clock;
+use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::store::{Seed, Store};
@@ -86,7 +87,33 @@ async fn a_malformed_report_is_refused_naming_its_field_and_stores_nothing() -> 
     assert!(
         matches!(refused, Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with("name "))
     );
-    assert_eq!(listed, Vec::new());
+    assert_eq!(listed.value, Vec::new());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dot_segment_name_is_refused_naming_its_field() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let account = octocat().github_id;
+
+    for (name, pool, field) in [
+        (".", "home", "name "),
+        ("..", "home", "name "),
+        ("laptop", "..", "pool "),
+    ] {
+        // Act
+        let refused = service.report_worker(account, report(name, pool)).await;
+
+        // Assert
+        assert!(
+            matches!(&refused, Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with(field)),
+            "{name:?} {pool:?}: {refused:?}"
+        );
+    }
+    assert_eq!(service.workers(account).await?.value, Vec::new());
 
     Ok(())
 }
@@ -113,7 +140,7 @@ async fn the_fifty_first_worker_is_refused() -> TestResult {
         refused,
         Err(SyncError::Refused(Refusal::LimitReached(_)))
     ));
-    assert_eq!(service.workers(account).await?.len(), WORKERS_MAX);
+    assert_eq!(service.workers(account).await?.value.len(), WORKERS_MAX);
 
     Ok(())
 }
@@ -144,13 +171,15 @@ async fn workers_read_online_and_offline_and_an_offline_one_is_removed() -> Test
         online,
         Err(SyncError::Refused(Refusal::WorkerOnline(name))) if name == "laptop"
     ));
+    assert_eq!(listed.read_at_ms, TEST_NOW_MS + WORKER_OFFLINE_AFTER_MS + 1);
     let states: Vec<(&str, bool)> = listed
+        .value
         .iter()
         .map(|worker| (worker.report.name.as_str(), worker.online))
         .collect();
     assert_eq!(states, [("desk", true), ("laptop", false)]);
     assert!(removed.is_ok());
-    assert_eq!(after.len(), 1);
+    assert_eq!(after.value.len(), 1);
 
     Ok(())
 }
@@ -629,7 +658,7 @@ async fn a_worker_runs_its_live_claims_and_a_stale_one_uses_no_slot() -> TestRes
     );
     assert_eq!(reported.worker.free_slots, 3);
     assert_eq!(reported.pool[0].running, reported.worker.running);
-    assert_eq!(listed[0].running, reported.worker.running);
+    assert_eq!(listed.value[0].running, reported.worker.running);
 
     Ok(())
 }
