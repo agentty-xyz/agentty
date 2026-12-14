@@ -45,7 +45,9 @@ repos:
           - mdformat==1.0.0
           - mdformat-front-matters==2.2.0
           - mdformat-gfm==1.0.0
-        args: ['--wrap', '88']
+        # `--wrap` would also fold YAML front matter, leaving trailing spaces that the
+        # whitespace hook strips; keep front matter values on one line.
+        args: ['--wrap', '88', '--wrap-front-matter', '0']
         files: \.(md|markdown)$
       - id: djlint-reformat
         name: djlint reformat
