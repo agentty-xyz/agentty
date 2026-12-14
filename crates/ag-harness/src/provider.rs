@@ -64,6 +64,7 @@
 //! feature is off.
 
 mod anthropic;
+mod base_url;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -78,6 +79,12 @@ mod catalog;
 mod chatgpt;
 #[cfg(feature = "providers-openai")]
 mod chatgpt_sign_in;
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+mod choice;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -169,6 +176,7 @@ pub use anthropic::{
 pub(crate) use anthropic::{
     max_output_tokens as anthropic_max_output_tokens, profile as anthropic_profile,
 };
+pub use base_url::{InvalidBaseUrl, checked_base_url, is_loopback_host};
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -199,6 +207,12 @@ pub use chatgpt::{
 pub use chatgpt_sign_in::{
     CHATGPT_AUTH_URL_ENV, ChatGptSignIn, ChatGptSignInError, PendingChatGptSignIn,
 };
+#[cfg(any(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+pub use choice::{InvalidModelChoice, ModelChoice};
 #[cfg(feature = "providers-compat")]
 pub use deepseek::DeepSeekConfig;
 #[cfg(feature = "providers-compat")]

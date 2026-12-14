@@ -5,11 +5,14 @@
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
-use ag_harness::catalog::{Capabilities, ModelId, ModelSpec};
+use ag_harness::catalog::ModelSpec;
 use ag_harness::provider::{
-    AnthropicConfig, DeepSeekConfig, GeminiConfig, KimiConfig, MiniMaxConfig, ModelProvider,
-    MuseConfig, OpenAiCompatibleConfig, OpenAiConfig, ProviderSpec, QwenConfig, TencentConfig,
-    ZaiConfig,
+    AnthropicConfig, DeepSeekConfig, GeminiConfig, KimiConfig, MiniMaxConfig,
+    ModelChoice as Choice, ModelProvider, MuseConfig, OpenAiCompatibleConfig, OpenAiConfig,
+    ProviderSpec, QwenConfig, TencentConfig, ZaiConfig,
+};
+pub use ag_harness::provider::{
+    InvalidBaseUrl, InvalidModelChoice, checked_base_url, is_loopback_host,
 };
 
 use crate::BoxError;
@@ -19,34 +22,27 @@ use crate::BoxError;
 /// person's plan through a credential file, which a server has no person
 /// to hold.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ModelChoice {
-    model: String,
-    provider: ModelProvider,
-}
+pub struct ModelChoice(Choice);
 
 impl ModelChoice {
     /// Returns the specification of the model for the harness's catalog: the
     /// catalog's own, with its list prices, or, for a model the catalog does
     /// not list, one that declares only tool calls and no prices.
     pub(crate) fn catalog_spec(&self) -> ModelSpec {
-        self.provider.model_spec(&self.model).unwrap_or_else(|| {
-            ModelSpec::new(ModelId::cataloged(self.provider, &self.model))
-                .with_provider(self.provider)
-                .with_capabilities(Capabilities::NONE.with_tool_calls(true))
-        })
+        self.0.catalog_spec()
     }
 
     /// Returns whether the harness's catalog lists the model, so that its
     /// declared capabilities and prices are the catalog's own.
     pub(crate) fn is_cataloged(&self) -> bool {
-        self.provider.model_spec(&self.model).is_some()
+        self.0.is_cataloged()
     }
 
     /// Returns whether the provider needs an API key: every provider but
     /// `openai-compatible`, whose local server usually accepts requests
     /// without one.
     pub fn requires_api_key(&self) -> bool {
-        self.provider.requires_api_key()
+        self.0.requires_api_key()
     }
 
     /// Returns the provider's preset for the model, calling
@@ -63,56 +59,64 @@ impl ModelChoice {
         base_url: Option<&str>,
         api_key: String,
     ) -> Result<ProviderSpec, BoxError> {
-        let base_url = base_url
-            .or(self.provider.default_base_url())
-            .ok_or_else(|| {
-                format!(
-                    "{} has no endpoint of its own: give the planner a base URL",
-                    self.provider
-                )
-            })?
-            .to_owned();
-        let model = self.model.clone();
-
-        // Each config names the same three fields, in this order.
-        macro_rules! config {
-            ($config:ident) => {
-                $config {
-                    api_key,
-                    base_url,
-                    model,
-                }
-            };
-        }
-
-        Ok(match self.provider {
-            ModelProvider::Anthropic => ProviderSpec::anthropic(config!(AnthropicConfig)),
-            ModelProvider::DeepSeek => ProviderSpec::deepseek(config!(DeepSeekConfig)),
-            ModelProvider::Gemini => ProviderSpec::gemini(config!(GeminiConfig)),
-            ModelProvider::Kimi => ProviderSpec::kimi(config!(KimiConfig)),
-            ModelProvider::MiniMax => ProviderSpec::minimax(config!(MiniMaxConfig)),
-            ModelProvider::Muse => ProviderSpec::muse(config!(MuseConfig)),
-            ModelProvider::OpenAi => ProviderSpec::openai(config!(OpenAiConfig)),
-            ModelProvider::OpenAiCompatible => {
-                ProviderSpec::openai_compatible(OpenAiCompatibleConfig {
-                    api_key: Some(api_key).filter(|key| !key.is_empty()),
-                    base_url,
-                    model,
-                })
-            }
-            ModelProvider::Qwen => ProviderSpec::qwen(config!(QwenConfig)),
-            ModelProvider::Tencent => ProviderSpec::tencent(config!(TencentConfig)),
-            ModelProvider::Zai => ProviderSpec::zai(config!(ZaiConfig)),
-            // Unreachable for a parsed choice, which never names a provider
-            // that signs in.
-            _ => return Err(format!("{} has no preset", self.provider).into()),
-        })
+        preset(self.0.provider(), self.0.model(), base_url, api_key)
     }
+}
+
+/// Returns `provider`'s preset for `model`; see
+/// [`ModelChoice::provider_spec`].
+fn preset(
+    provider: ModelProvider,
+    model: &str,
+    base_url: Option<&str>,
+    api_key: String,
+) -> Result<ProviderSpec, BoxError> {
+    let base_url = base_url
+        .or(provider.default_base_url())
+        .ok_or_else(|| {
+            format!("{provider} has no endpoint of its own: give the planner a base URL")
+        })?
+        .to_owned();
+    let model = model.to_owned();
+
+    // Each config names the same three fields, in this order.
+    macro_rules! config {
+        ($config:ident) => {
+            $config {
+                api_key,
+                base_url,
+                model,
+            }
+        };
+    }
+
+    Ok(match provider {
+        ModelProvider::Anthropic => ProviderSpec::anthropic(config!(AnthropicConfig)),
+        ModelProvider::DeepSeek => ProviderSpec::deepseek(config!(DeepSeekConfig)),
+        ModelProvider::Gemini => ProviderSpec::gemini(config!(GeminiConfig)),
+        ModelProvider::Kimi => ProviderSpec::kimi(config!(KimiConfig)),
+        ModelProvider::MiniMax => ProviderSpec::minimax(config!(MiniMaxConfig)),
+        ModelProvider::Muse => ProviderSpec::muse(config!(MuseConfig)),
+        ModelProvider::OpenAi => ProviderSpec::openai(config!(OpenAiConfig)),
+        ModelProvider::OpenAiCompatible => {
+            ProviderSpec::openai_compatible(OpenAiCompatibleConfig {
+                api_key: Some(api_key).filter(|key| !key.is_empty()),
+                base_url,
+                model,
+            })
+        }
+        ModelProvider::Qwen => ProviderSpec::qwen(config!(QwenConfig)),
+        ModelProvider::Tencent => ProviderSpec::tencent(config!(TencentConfig)),
+        ModelProvider::Zai => ProviderSpec::zai(config!(ZaiConfig)),
+        // Unreachable for a parsed choice, which never names a provider
+        // that signs in.
+        _ => return Err(format!("{provider} has no preset").into()),
+    })
 }
 
 impl Display for ModelChoice {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}/{}", self.provider, self.model)
+        self.0.fmt(formatter)
     }
 }
 
@@ -120,45 +124,9 @@ impl FromStr for ModelChoice {
     type Err = InvalidModelChoice;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let (provider, model) = text.split_once('/').ok_or(InvalidModelChoice::Malformed)?;
-        if model.is_empty() || model.chars().any(char::is_whitespace) {
-            return Err(InvalidModelChoice::Malformed);
-        }
-        let provider = ModelProvider::from_str(provider)
-            .ok()
-            .filter(|provider| !provider.requires_sign_in())
-            .ok_or(InvalidModelChoice::UnknownProvider)?;
-
-        Ok(Self {
-            model: model.to_owned(),
-            provider,
-        })
+        text.parse().map(Self)
     }
 }
-
-/// A planner model that is not a provider and a model.
-#[derive(Debug, Eq, PartialEq)]
-pub enum InvalidModelChoice {
-    /// It is not `provider/model`, or its model is empty or holds
-    /// whitespace.
-    Malformed,
-    /// Its provider has no preset Sync builds a client from.
-    UnknownProvider,
-}
-
-impl Display for InvalidModelChoice {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Malformed => "expected provider/model, such as `openai/example-model`",
-            Self::UnknownProvider => {
-                "the provider must be anthropic, deepseek, gemini, kimi, minimax, muse, openai, \
-                 openai-compatible, qwen, tencent, or zai"
-            }
-        })
-    }
-}
-
-impl std::error::Error for InvalidModelChoice {}
 
 #[cfg(test)]
 #[path = "choice_test.rs"]

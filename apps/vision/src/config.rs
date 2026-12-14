@@ -15,19 +15,17 @@
 use std::ffi::OsStr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::time::Duration;
 
 use ag_vision::BoxError;
 use ag_vision::agent::ReviewAgent;
 use ag_vision::github::PullRequestRef;
-use ag_vision::model::{InvalidModelChoice, ModelChoice};
+use ag_vision::model::{InvalidBaseUrl, InvalidModelChoice, ModelChoice, checked_base_url};
 use ag_vision::render::HeadSha;
 use ag_vision::report::Notice;
 use clap::builder::{FalseyValueParser, StringValueParser, TypedValueParser};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use thiserror::Error;
-use url::Url;
 
 use crate::review::Limits;
 
@@ -337,7 +335,11 @@ impl Review {
             .base_url
             .as_deref()
             .filter(|text| !text.is_empty())
-            .map(|text| checked_base_url(text, api_key.is_some()))
+            .map(|text| {
+                checked_base_url(text, api_key.is_some())
+                    .map(str::to_owned)
+                    .map_err(InvalidSettings::from)
+            })
             .transpose()?;
         if base_url.is_none() && !choice.has_default_base_url() {
             return Err(InvalidSettings::MissingBaseUrl);
@@ -548,6 +550,15 @@ pub(crate) enum InvalidSettings {
     MissingToken,
 }
 
+impl From<InvalidBaseUrl> for InvalidSettings {
+    fn from(fault: InvalidBaseUrl) -> Self {
+        match fault {
+            InvalidBaseUrl::Malformed => Self::BaseUrl,
+            InvalidBaseUrl::CleartextKey => Self::CleartextKey,
+        }
+    }
+}
+
 /// Returns whether `text` is a repository owner's or name's form: letters,
 /// digits, `-`, `_`, and `.`, not `.` or `..`.
 fn is_name(text: &str) -> bool {
@@ -557,36 +568,6 @@ fn is_name(text: &str) -> bool {
         && text
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
-}
-
-/// Returns `text` without a trailing slash when it is a base URL: an `http`
-/// or `https` URL with a host and without credentials, query, or fragment,
-/// and, when a key goes with it, not plain `http` beyond loopback.
-fn checked_base_url(text: &str, has_key: bool) -> Result<String, InvalidSettings> {
-    let url = Url::from_str(text).map_err(|_| InvalidSettings::BaseUrl)?;
-    let host = url.host_str().ok_or(InvalidSettings::BaseUrl)?;
-    let valid = matches!(url.scheme(), "http" | "https")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none();
-    if !valid {
-        return Err(InvalidSettings::BaseUrl);
-    }
-    if url.scheme() == "http" && has_key && !is_loopback(host) {
-        return Err(InvalidSettings::CleartextKey);
-    }
-
-    Ok(text.trim_end_matches('/').to_owned())
-}
-
-/// Returns whether `host` names this machine.
-fn is_loopback(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .trim_matches(['[', ']'])
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }
 
 #[cfg(test)]
