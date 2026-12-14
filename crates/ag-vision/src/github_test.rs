@@ -4,7 +4,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, method, path, query_param};
@@ -244,6 +244,32 @@ async fn keeps_the_path_of_an_enterprise_api_url() {
 }
 
 #[tokio::test]
+async fn percent_encodes_the_owner_and_the_repository() {
+    // Arrange
+    let server = MockServer::start().await;
+    Mock::given(path("/repos/octo%2Forg/wid%3Fgets/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_json(
+            &repository("octo-org/widgets"),
+            &repository("octo-org/widgets"),
+            &person(),
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let pull_request = PullRequestRef {
+        number: 7,
+        owner: "octo/org".to_owned(),
+        repository: "wid?gets".to_owned(),
+    };
+
+    // Act
+    let read = client(&server).pull_request(&pull_request).await;
+
+    // Assert
+    assert!(read.is_ok());
+}
+
+#[tokio::test]
 async fn refuses_a_head_that_is_not_a_commit_hash() {
     // Arrange
     let server = MockServer::start().await;
@@ -373,7 +399,7 @@ async fn finds_the_marked_review_by_the_reviewer_on_the_head_across_pages() {
             unmarked_review(101),
             review(
                 102,
-                REVIEWER,
+                &REVIEWER.to_ascii_uppercase(),
                 &HEAD.to_ascii_uppercase(),
                 &format!("{marked}\r\n"),
             ),
@@ -534,6 +560,10 @@ async fn too_many_requests_is_a_rate_limit() {
     );
     assert!(error.is_transient());
     assert_eq!(
+        error.rate_limit_wait(UNIX_EPOCH),
+        Some(Duration::from_secs(30))
+    );
+    assert_eq!(
         error.to_string(),
         "GitHub rate-limited read the pull request with 429"
     );
@@ -553,6 +583,7 @@ async fn a_forbidden_answer_with_rate_limit_headers_is_a_rate_limit() {
             matches!(
                 error,
                 GithubError::RateLimited {
+                    resets_at: None,
                     retry_after: None,
                     status: 403,
                     ..
@@ -560,7 +591,50 @@ async fn a_forbidden_answer_with_rate_limit_headers_is_a_rate_limit() {
             ),
             "{error}"
         );
+        assert_eq!(
+            error.rate_limit_wait(UNIX_EPOCH),
+            Some(Duration::from_secs(60))
+        );
     }
+}
+
+#[tokio::test]
+async fn a_spent_rate_limit_window_waits_until_it_resets() {
+    // Arrange
+    let server = refusing_server(
+        403,
+        &[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1000"),
+        ],
+        "",
+    )
+    .await;
+    let resets = UNIX_EPOCH + Duration::from_secs(1_000);
+
+    // Act
+    let error = read_error(&server).await;
+
+    // Assert
+    assert!(
+        matches!(
+            error,
+            GithubError::RateLimited {
+                resets_at: Some(at),
+                retry_after: None,
+                ..
+            } if at == resets
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        error.rate_limit_wait(resets - Duration::from_secs(600)),
+        Some(Duration::from_secs(600))
+    );
+    assert_eq!(
+        error.rate_limit_wait(resets + Duration::from_secs(5)),
+        Some(Duration::ZERO)
+    );
 }
 
 #[tokio::test]
@@ -568,7 +642,10 @@ async fn a_forbidden_answer_with_the_secondary_limit_message_is_a_rate_limit() {
     // Arrange
     let server = refusing_server(
         403,
-        &[("x-ratelimit-remaining", "41")],
+        &[
+            ("x-ratelimit-remaining", "41"),
+            ("x-ratelimit-reset", "1000"),
+        ],
         r#"{"message":"You have exceeded a secondary Rate Limit."}"#,
     )
     .await;
@@ -578,8 +655,19 @@ async fn a_forbidden_answer_with_the_secondary_limit_message_is_a_rate_limit() {
 
     // Assert
     assert!(
-        matches!(error, GithubError::RateLimited { status: 403, .. }),
+        matches!(
+            error,
+            GithubError::RateLimited {
+                resets_at: None,
+                status: 403,
+                ..
+            }
+        ),
         "{error}"
+    );
+    assert_eq!(
+        error.rate_limit_wait(UNIX_EPOCH),
+        Some(Duration::from_secs(60))
     );
 }
 
@@ -603,6 +691,7 @@ async fn other_client_errors_are_refusals_that_are_not_transient() {
             "{error}"
         );
         assert!(!error.is_transient());
+        assert_eq!(error.rate_limit_wait(UNIX_EPOCH), None);
     }
 }
 

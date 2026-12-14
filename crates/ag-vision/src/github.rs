@@ -11,7 +11,7 @@
 //! It holds no GitHub App identity, JWT, or check-run code: under GitHub
 //! Actions the workflow job is the check.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
@@ -37,6 +37,8 @@ const DIFF_MEDIA_TYPE: &str = "application/vnd.github.diff";
 const CLIENT_NAME: &str = "agentty-vision";
 /// The longest one request may take, its body included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// The wait GitHub asks for after a rate limit that says no other.
+const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 
 /// The pull request a review addresses.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +120,8 @@ pub enum GithubError {
     RateLimited {
         /// What the request did.
         request: &'static str,
+        /// When GitHub's window resets, when no requests remain in it.
+        resets_at: Option<SystemTime>,
         /// How long GitHub asked to wait, when it said.
         retry_after: Option<Duration>,
         /// The status GitHub answered.
@@ -153,12 +157,37 @@ pub enum GithubError {
 impl GithubError {
     /// Returns whether trying the request again later may succeed: a rate
     /// limit, a server error, or a request that never got its answer.
+    ///
+    /// A transient failure of [`PullRequestHost::post_review`] may still
+    /// have posted the review, so look for it with
+    /// [`PullRequestHost::marked_review`] before posting it again.
     pub fn is_transient(&self) -> bool {
         match self {
             Self::RateLimited { .. } | Self::Unreachable { .. } => true,
             Self::Refused { status, .. } => *status >= 500,
             Self::Malformed { .. } => false,
         }
+    }
+
+    /// Returns how long GitHub asks to wait at `now` before trying a
+    /// rate-limited request again: its `retry-after`, else the time until
+    /// its window resets, else one minute. Returns `None` for any other
+    /// failure.
+    pub fn rate_limit_wait(&self, now: SystemTime) -> Option<Duration> {
+        let Self::RateLimited {
+            resets_at,
+            retry_after,
+            ..
+        } = self
+        else {
+            return None;
+        };
+
+        Some(retry_after.unwrap_or_else(|| {
+            resets_at.map_or(DEFAULT_RATE_LIMIT_WAIT, |resets_at| {
+                resets_at.duration_since(now).unwrap_or_default()
+            })
+        }))
     }
 }
 
@@ -206,7 +235,10 @@ pub trait PullRequestHost: Send + Sync {
     /// ending with the hidden marker of `head`.
     ///
     /// # Errors
-    /// Returns [`GithubError`] when GitHub refuses the review.
+    /// Returns [`GithubError`] when GitHub refuses the review. When the
+    /// error [is transient](GithubError::is_transient), GitHub may have
+    /// posted the review even so: call [`Self::marked_review`] before
+    /// posting again.
     async fn post_review(
         &self,
         pull_request: &PullRequestRef,
@@ -457,7 +489,7 @@ impl ReviewResponse {
     fn marks(&self, head: &HeadSha, reviewer: &str) -> bool {
         self.user
             .as_ref()
-            .is_some_and(|user| user.login == reviewer)
+            .is_some_and(|user| user.login.eq_ignore_ascii_case(reviewer))
             && self
                 .commit_id
                 .as_deref()
@@ -490,6 +522,7 @@ async fn successful(request: &'static str, response: Response) -> Result<Respons
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
+    let resets_at = window_reset(response.headers());
     // GitHub answers a rate limit with 429, or with 403 and either its
     // rate-limit headers or, for a secondary limit, only its message.
     let rate_limited = status == StatusCode::TOO_MANY_REQUESTS
@@ -502,6 +535,7 @@ async fn successful(request: &'static str, response: Response) -> Result<Respons
     if rate_limited {
         return Err(GithubError::RateLimited {
             request,
+            resets_at,
             retry_after,
             status: status.as_u16(),
         });
@@ -516,10 +550,28 @@ async fn successful(request: &'static str, response: Response) -> Result<Respons
 /// Returns whether the headers of a refused request say it hit a rate limit:
 /// no requests remain in the window, or GitHub asks to wait.
 fn rate_limit_headers(headers: &HeaderMap) -> bool {
+    window_spent(headers) || headers.contains_key(RETRY_AFTER)
+}
+
+/// Returns whether no requests remain in GitHub's rate-limit window.
+fn window_spent(headers: &HeaderMap) -> bool {
     headers
         .get("x-ratelimit-remaining")
         .is_some_and(|remaining| remaining.as_bytes() == b"0")
-        || headers.contains_key(RETRY_AFTER)
+}
+
+/// Returns when a spent rate-limit window resets, from its
+/// `x-ratelimit-reset` in UTC epoch seconds.
+fn window_reset(headers: &HeaderMap) -> Option<SystemTime> {
+    if !window_spent(headers) {
+        return None;
+    }
+
+    headers
+        .get("x-ratelimit-reset")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
 }
 
 /// Returns the body of `response` as text.

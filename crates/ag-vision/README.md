@@ -21,7 +21,9 @@ the first message to the Markdown body a program posts.
   review as `COMMENT` or `APPROVE` with a token, such as a GitHub Actions job's
   `GITHUB_TOKEN`, against `https://api.github.com` or a GitHub Enterprise Server API.
   Every posted body ends with a hidden marker of its head commit, by which the client
-  finds an earlier review of that commit, so a rerun posts no second review.
+  finds an earlier review of that commit, so a rerun posts no second review. It does not
+  retry: each failure says whether it is transient and how long a rate limit asks to
+  wait, and a transient failure to post may still have posted the review.
 
 The crate reads no configuration or environment, names no model provider, and keeps no
 state: the program that embeds it passes GitHub's token and API URL, prepares the head

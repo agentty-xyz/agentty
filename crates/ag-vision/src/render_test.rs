@@ -254,6 +254,8 @@ fn caps_the_bullets_their_length_and_the_body() {
     assert!(findings.len() < 20 && !findings.is_empty());
     assert!(body.len() <= 60_000);
     assert!(findings.iter().all(|line| line.ends_with("…`")));
+    let head = HeadSha::parse(&"f".repeat(64)).expect("a commit hash");
+    assert!(with_head_marker(&body, &head).chars().count() <= 65_536);
 }
 
 #[test]
