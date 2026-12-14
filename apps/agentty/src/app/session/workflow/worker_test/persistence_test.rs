@@ -237,6 +237,53 @@ async fn test_apply_turn_result_persists_only_assistant_answer() {
 }
 
 #[tokio::test]
+/// Only a read-only orchestrator turn's completion tells the reducer that
+/// the focused review of the unchanged diff stays valid.
+async fn only_a_read_only_turn_completes_keeping_the_focused_review() {
+    // Arrange
+    let (context, _database, _queue, _directory) =
+        queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::InProgress).await;
+    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
+    let context = SessionWorkerContext {
+        app_event_tx,
+        ..context
+    };
+    let mut keeps_review = Vec::new();
+
+    // Act
+    for reads_only in [false, true] {
+        let turn_metadata = TurnMetadata {
+            reads_only,
+            ..default_turn_metadata()
+        };
+        apply_worker_turn_result(
+            &context,
+            turn_metadata,
+            Ok(TurnResult {
+                assistant_message: AgentResponse::plain("Checked the graph."),
+                context_reset: false,
+                harness_report: None,
+                provider_conversation_id: None,
+                usage: TurnUsage::default(),
+            }),
+        )
+        .await
+        .expect("turn result should succeed");
+        while let Ok(event) = app_event_rx.try_recv() {
+            if let AppEvent::AgentResponseReceived {
+                turn_applied_state, ..
+            } = event
+            {
+                keeps_review.push(turn_applied_state.keeps_review);
+            }
+        }
+    }
+
+    // Assert
+    assert_eq!(keeps_review, [false, true]);
+}
+
+#[tokio::test]
 /// Stores a native harness turn's report and usage with the completed turn
 /// so its per-request telemetry can be analyzed later.
 async fn test_apply_turn_result_persists_harness_turn_report_and_usage() {

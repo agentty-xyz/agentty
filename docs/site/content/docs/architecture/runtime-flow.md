@@ -194,8 +194,10 @@ path.
 Results carry session, operation, or request generations, so the reducer rejects stale
 completions after navigation, cancellation, or replacement. Review claims and the
 changed-diff identity persist together, so restart can resume a pending review without
-reviewing an unchanged diff again. A rebase without conflicts keeps the review; a
-conflict invalidates it before assistance edits files.
+reviewing an unchanged diff again. A rebase without conflicts keeps the review, and so
+does a read-only orchestrator turn as it starts and as it completes; a conflict
+invalidates it before assistance edits files, and so does a graph node that changes the
+session's worktree.
 
 Terminal session states release workers. Forge updates may mark a session `Merged`, but
 only a successful manual target sync archives it as `Done`.

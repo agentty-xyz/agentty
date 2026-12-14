@@ -193,6 +193,7 @@ async fn role_completion_and_late_review_results_cannot_start_ordinary_automatio
         session_id: session_id.clone(),
         turn_applied_state: TurnAppliedState {
             follow_up_tasks: Vec::new(),
+            keeps_review: false,
             questions: Vec::new(),
         },
     })
@@ -304,6 +305,7 @@ async fn new_ordinary_intent_restores_review_after_role_ownership() {
             session_id: session_id.clone(),
             turn_applied_state: TurnAppliedState {
                 follow_up_tasks: Vec::new(),
+                keeps_review: false,
                 questions: Vec::new(),
             },
         })

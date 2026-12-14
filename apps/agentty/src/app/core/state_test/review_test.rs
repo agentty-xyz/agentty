@@ -44,7 +44,9 @@ use crate::domain::session::{
     SessionHandles, SessionId, Status,
 };
 use crate::domain::session_message::SessionMessageKind;
-use crate::domain::transient_message::{TransientMessageBody, TransientMessageSlot};
+use crate::domain::transient_message::{
+    GeneratedTurnUpdate, TransientMessageBody, TransientMessageSlot,
+};
 use crate::infra::db::AppRepositories;
 use crate::infra::tmux::MockTmuxClient;
 use crate::presentation::app_mode::{
@@ -2383,6 +2385,76 @@ async fn apply_app_events_agent_response_supersedes_pending_auto_review_diff() {
             session_id: ref mode_session_id,
             ..
         } if mode_session_id == session_id
+    ));
+}
+
+#[tokio::test]
+/// Replays the order that lost a finished graph's automatic review: a
+/// read-only automatic turn starts, the review finishes while it runs, and
+/// the turn completes. The review stays, and the freshness check that the
+/// completion starts finds it current, so no review starts again; a turn
+/// that may edit files still ends it.
+async fn a_review_that_finished_while_a_read_only_turn_ran_survives_its_completion() {
+    // Arrange
+    let mut app = crate::test_support::new_test_app_with_tmux_client_without_retained_base_dir(
+        Arc::new(MockTmuxClient::new()),
+    )
+    .await;
+    let session_id = "session-1";
+    let diff_text = "diff --git a/file.rs b/file.rs\n+new line";
+    app.sessions
+        .push_session(crate::test_support::session_fixture_with_folder(
+            PathBuf::from("/tmp/session-read-only-turn"),
+        ));
+    app.sessions.sessions_mut()[0].status = Status::Review;
+    app.sessions.session_handles_mut().insert(
+        session_id.to_string().into(),
+        SessionHandles::new(Status::Review),
+    );
+    let mut mock_git_client = ag_git::MockGitClient::new();
+    mock_git_client
+        .expect_diff()
+        .returning(move |_, _| Box::pin(async move { Ok(diff_text.to_string()) }));
+    install_mock_git_client(&mut app, mock_git_client);
+    let completed = |keeps_review| {
+        let mut turn_applied_state = test_turn_applied_state(Vec::new(), Vec::new());
+        turn_applied_state.keeps_review = keeps_review;
+
+        AppEvent::AgentResponseReceived {
+            session_id: session_id.into(),
+            turn_applied_state,
+        }
+    };
+
+    // Act
+    app.apply_app_events(AppEvent::SessionGeneratedTurnUpdated {
+        session_id: session_id.into(),
+        update: GeneratedTurnUpdate::Started {
+            keeps_review: true,
+            label: "Reviewing graph results...".to_string(),
+        },
+    })
+    .await;
+    app.set_review_ready_output(
+        session_id,
+        diff_content_hash(diff_text),
+        "Graph change reviewed.".to_string(),
+    );
+    app.apply_app_events(completed(true)).await;
+    apply_next_session_diff(&mut app).await;
+    let kept_review = matches!(
+        app.review_cache.get(session_id),
+        Some(ReviewCacheEntry::Ready { text, .. }) if text == "Graph change reviewed."
+    );
+    let kept_status = app.sessions.sessions()[0].status;
+    app.apply_app_events(completed(false)).await;
+
+    // Assert
+    assert!(kept_review);
+    assert_eq!(kept_status, Status::Review);
+    assert!(!matches!(
+        app.review_cache.get(session_id),
+        Some(ReviewCacheEntry::Ready { .. })
     ));
 }
 

@@ -792,13 +792,94 @@ async fn assert_task_worktree_commit(has_base: bool, decided: bool) {
         "[Commit] committed node `first` on `{}` with hash `abc1234`",
         worktree.branch()
     );
-    let notices = std::iter::from_fn(|| events_rx.try_recv().ok())
+    let events = std::iter::from_fn(|| events_rx.try_recv().ok()).collect::<Vec<_>>();
+    let notices = events
+        .iter()
         .filter_map(|event| match event {
             AppEvent::SessionWorkflowNoticeUpdated { notice, .. } => Some(notice),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(notices.contains(&expected), "commit notice");
+    assert!(notices.contains(&&expected), "commit notice");
+    // The commit leaves the session's diff, and so its review, as it was.
+    assert!(!invalidates_review(&events));
+}
+
+/// Returns whether `events` invalidate the focused review of `sess`.
+fn invalidates_review(events: &[AppEvent]) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            AppEvent::SessionReviewInvalidated { session_id } if session_id.as_str() == "sess"
+        )
+    })
+}
+
+#[tokio::test]
+async fn a_node_in_the_session_worktree_ends_its_review_unless_it_left_nothing_to_commit() {
+    for has_changes in [true, false] {
+        // Arrange
+        let mut context = graph_context("effects").await;
+        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+        context.app_event_tx = events_tx;
+        context.git_client = Arc::new(session_worktree_git(has_changes));
+        let mut graph = single_node_graph();
+        graph.nodes[0].definition.read_only = false;
+        graph.nodes[0].execution.workspace_access = GraphWorkspaceAccess::ExclusiveWrite;
+        graph.nodes[0].execution.post_processing = GraphPostProcessing::SessionWorkflow;
+        let (task, receiver) = graph_task_command(&context, "effects", graph).await;
+        let mut run_client = MockRunClient::new();
+        run_client.expect_submit().returning(|_| {
+            Ok(ag_contracts::OneShotSubmission {
+                response: ag_protocol::AgentResponse::plain("Add the API"),
+                usage: ag_contracts::TurnUsage::default(),
+            })
+        });
+
+        // Act
+        let result = SessionWorkerService::process_session_command(
+            &context,
+            &(Arc::new(run_client) as Arc<dyn ag_worker::RunClient>),
+            SessionCommand::RunGraphTask(Box::new(task)),
+        )
+        .await
+        .expect("selected");
+
+        // Assert
+        assert!(result.is_ok(), "{has_changes}: {result:?}");
+        assert!(receiver.await.expect("worker completion").is_ok());
+        let events = std::iter::from_fn(|| events_rx.try_recv().ok()).collect::<Vec<_>>();
+        assert_eq!(invalidates_review(&events), has_changes);
+    }
+}
+
+/// Git of the session's worktree on `wt/sess`, whose changes one commit
+/// records when `has_changes`, and which is clean otherwise.
+fn session_worktree_git(has_changes: bool) -> MockGitClient {
+    let mut git = MockGitClient::new();
+    git.expect_detect_git_info()
+        .returning(|_| Box::pin(std::future::ready(Some("wt/sess".to_string()))));
+    git.expect_main_checkout_working_tree()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    git.expect_diff_stats()
+        .returning(|_, _| Box::pin(async { Ok(DiffStats::default()) }));
+    git.expect_is_worktree_clean()
+        .returning(move |_| Box::pin(async move { Ok(!has_changes) }));
+    git.expect_diff()
+        .returning(|_, _| Box::pin(async { Ok("diff --git a/api.rs b/api.rs".into()) }));
+    git.expect_has_commits_since()
+        .returning(|_, _| Box::pin(async { Ok(false) }));
+    git.expect_head_commit_message()
+        .returning(|_| Box::pin(async { Ok(None) }));
+    git.expect_commit_all_preserving_single_commit()
+        .times(usize::from(has_changes))
+        .returning(|_, _, _, _, _| Box::pin(async { Ok(()) }));
+    git.expect_head_short_hash()
+        .returning(|_| Box::pin(async { Ok("abc1234".into()) }));
+    git.expect_check_pre_commit_hook_ready()
+        .returning(|_| Box::pin(async { Ok(()) }));
+
+    git
 }
 
 #[tokio::test]
@@ -900,6 +981,9 @@ async fn assert_failed_node_commit(in_task_worktree: bool) {
             .iter()
             .any(|event| matches!(event, AppEvent::SessionProgressUpdated { .. }))
     );
+    // Changes a failed commit leaves in the session's worktree end its
+    // review; a task worktree's never reach the session's diff.
+    assert_eq!(invalidates_review(&events), !in_task_worktree);
     assert!(
         context
             .graph_activity

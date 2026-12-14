@@ -93,6 +93,7 @@ async fn background_questions_preserve_graph_snapshots_and_bound_drafts() {
     );
     let turn = TurnAppliedState {
         follow_up_tasks: Vec::new(),
+        keeps_review: false,
         questions: vec![QuestionItem::new("A background session question?")],
     };
     for kind in [None, Some(GraphEditKind::Reply)] {

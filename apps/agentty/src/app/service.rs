@@ -789,7 +789,7 @@ impl AppServices {
             AppEvent::BranchPublishActionResolved { .. } => "BranchPublishActionResolved",
             AppEvent::BranchPublishActionStarted { .. } => "BranchPublishActionStarted",
             AppEvent::SessionQueuedSyncResolved { .. } => "SessionQueuedSyncResolved",
-            AppEvent::SessionRebaseReviewInvalidated { .. } => "SessionRebaseReviewInvalidated",
+            AppEvent::SessionReviewInvalidated { .. } => "SessionReviewInvalidated",
             AppEvent::SessionGeneratedTurnUpdated { .. } => "SessionGeneratedTurnUpdated",
             AppEvent::SessionTurnStarted { .. } => "SessionTurnStarted",
             AppEvent::SessionTurnEnded { .. } => "SessionTurnEnded",

@@ -244,6 +244,9 @@ impl TurnFinalizerContext {
 /// corresponding reducer projection.
 struct TurnPersistence<'a> {
     context: &'a PostTurnContext,
+    /// Whether the turn read the worktree only, so its completion keeps the
+    /// session's focused review.
+    keeps_review: bool,
     /// The directives an orchestrator turn sent and the outcomes its brief
     /// reported, recorded in the same transaction as the turn.
     orchestrator: Option<OrchestratorTurnRecord>,
@@ -299,6 +302,7 @@ impl TurnPersistence<'_> {
 
         Ok(TurnAppliedState {
             follow_up_tasks,
+            keeps_review: self.keeps_review,
             questions,
         })
     }
@@ -702,6 +706,7 @@ async fn apply_successful_turn_result(
     let persistence = Span::child("turn.persist");
     let turn_applied_state = match (TurnPersistence {
         context,
+        keeps_review: turn_metadata.is_read_only_orchestrator_turn(),
         orchestrator,
         review_comment_resolutions: &review_comment_resolutions,
         session_agent: turn_metadata.session_agent,
@@ -757,14 +762,15 @@ async fn apply_successful_turn_result(
     Ok(target_status)
 }
 
-/// Applies the same ordered branch effects after ordinary or task persistence.
+/// Applies the same ordered branch effects after ordinary or task persistence,
+/// returning whether the automatic commit committed changes.
 pub(super) async fn apply_successful_turn_effects(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     review_comment_resolutions: &[NewSessionReviewCommentResolution],
     target_status: Status,
     policy: TurnEffectPolicy<'_>,
-) -> Result<(), SessionError> {
+) -> Result<bool, SessionError> {
     let base = match policy {
         TurnEffectPolicy::TaskWorktree(commit) => AutoCommitBase::TaskWorktree(commit),
         TurnEffectPolicy::Ordinary | TurnEffectPolicy::Task => AutoCommitBase::Session,
@@ -789,9 +795,10 @@ pub(super) async fn apply_successful_turn_effects(
     }
     let can_auto_push = commit.failure.is_none();
     let review_request_commit_message = commit.message;
+    let committed = review_request_commit_message.is_some();
     // A task worktree's branch is never published.
     if is_task_worktree {
-        return Ok(());
+        return Ok(committed);
     }
     if can_auto_push
         && (turn_metadata.review_comment_thread_ids.is_empty() || target_status != Status::Question)
@@ -804,7 +811,7 @@ pub(super) async fn apply_successful_turn_effects(
         )
         .await?;
     }
-    Ok(())
+    Ok(committed)
 }
 
 /// Stores the `usage` and harness `report` of a completed turn whose result
