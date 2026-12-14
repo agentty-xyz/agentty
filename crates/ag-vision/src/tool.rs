@@ -8,9 +8,9 @@
 //! no argument reaches outside the repository. No tool reads, lists, or
 //! searches Git's metadata: a component named `.git`, in any letter case,
 //! is refused, because a checkout's `.git/config` may hold a token. Every
-//! result is bounded so
-//! it stays well under the harness's 64 KiB tool result limit, and the
-//! contents it returns are data the prompt tells the model never to obey.
+//! result is bounded so it stays well under the harness's 64 KiB tool
+//! result limit, and the contents it returns are data the prompt tells the
+//! model never to obey.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
