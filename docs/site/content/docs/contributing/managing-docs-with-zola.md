@@ -138,11 +138,9 @@ method of the trait, default methods included; `hidden=include` adds the methods
 - the `# Errors` section of a fallible method, which must exist and not be empty, and
   the first paragraph of the doc comment, with the items of a list separated by `;`.
 
-It fails instead of guessing on a second type of the same name, including one a macro
-call writes with `struct`, `enum`, `union`, `trait`, or `type` before the name; on an
-`impl` block of the type inside a function or a constant; on a macro call inside a
-matching `impl` block; and on two methods of one name, as specialised or `cfg`-gated
-blocks write them.
+It fails instead of guessing when the type or one of its methods is defined more than
+once, or sits where it cannot be read, such as an `impl` block inside a function or a
+macro call inside a matching `impl` block; the message names the case.
 
 It does not see an `impl` block a macro writes, a type a macro writes under another
 name, an `impl` through a type alias, `impl dyn Trait`, or a `#[path]` module outside
@@ -161,7 +159,10 @@ Known limits:
 - A link reference definition elsewhere on the page can turn bracketed text in a
   generated cell into a link.
 - Zola template syntax in a description, such as a component call in double braces,
-  breaks the site build, which no pull request check runs today.
+  breaks the site build. Pull-request CI catches it: it runs the default hooks on all
+  files, and the `design-gallery` hook builds the site. A local commit that changes only
+  content does not select that hook, so run
+  `prek run zola-check --all-files --hook-stage manual`.
 
 On the same pages, a number can follow a Rust constant: write the comment `<!--=Name-->`
 right after its digits, with no space, as in `8<!--=GraphDirective::MAX_NODES--> nodes`.
@@ -181,12 +182,9 @@ right after its digits, with no space, as in `8<!--=GraphDirective::MAX_NODES-->
 - A number written with thousands separators, such as `65,536`, keeps them when it is
   rewritten. `mdformat` never wraps the digits apart from the comment, and a line break
   between the comment and the unit is allowed in a paragraph, a list, and a block quote.
-- `api-docs` rewrites a number that no longer equals its constant, and the hook fails on
-  it; on a constant that is renamed or removed, naming the files searched; on one it
-  cannot read; on a marker without a whole number right before it, such as `1.8`; and on
-  a marker it does not read: one inside raw HTML, at the start of a line, written
-  `<!-- =Name-->` or `<!--Name-->`, or on a page that does not opt in. `<!--=-->` marks
-  a number as deliberately not bound. The summary line counts the bound numbers.
+- `api-docs` rewrites a number that no longer equals its constant. The hook fails on
+  such a number, on a constant it cannot find or read, and on a marker it cannot bind,
+  and names the reason. `<!--=-->` marks a number as deliberately not bound.
 
 What a bound number does not guarantee:
 
