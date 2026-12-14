@@ -7,7 +7,10 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 
 - Keep every user-facing page concise, task-oriented, and written in plain language.
   Include only what readers need to understand, use, or troubleshoot the feature;
-  preserve necessary prerequisites, limitations, and recovery steps.
+  preserve necessary prerequisites, limitations, and recovery steps. A page covers one
+  task: when a section outgrows it, move the section to its own page with a navigation
+  entry, link to it, and repoint every link to its old anchors. A page describes the
+  current release, with no version history, plan, or "not yet" wording.
 - Give each topic one canonical explanation and link to it instead of repeating it. Keep
   overviews to concepts and first steps, and keybinding tables to keys and actions.
 - Keep contributor and architecture pages focused on durable concepts, boundaries, and
@@ -33,7 +36,9 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - A table between `api-docs` markers is generated from its committed schema or its
   crate's Rust source, and a number followed by `<!--=Name-->` is bound to a Rust
   constant; change the source and regenerate them as
-  `contributing/managing-docs-with-zola.md` describes.
+  `contributing/managing-docs-with-zola.md` describes. Give a number a Rust constant
+  owns its marker on every mention, or link to the page that owns it instead of
+  repeating it.
 
 ## Change Routing
 
@@ -50,7 +55,3 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   traits.
 - Keep forge documentation aligned with every supported forge family and CLI.
 - When a product surface is removed, remove its navigation entry with its page.
-
-Before handoff, scan edited pages for unnecessary detail, jargon, duplicated behavior,
-stale setup, long table cells, invalid internal links, and implementation detail at the
-wrong layer.
