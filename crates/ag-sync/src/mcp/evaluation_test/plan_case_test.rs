@@ -11,8 +11,8 @@
 //! - the milestone: a goal no open milestone covers gets its own first, even
 //!   when it builds on the tasks of one;
 //! - the filing: acceptance criteria and a forecast on every task, a dependency
-//!   only where a task needs another's result, and none for tasks that only
-//!   touch the same files;
+//!   only where a task needs another's result or its idea conflicts with an
+//!   open task's, and none for tasks that only touch the same files;
 //! - the answers: a question for the user is asked in the conversation and
 //!   recorded in their words;
 //! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
@@ -30,6 +30,8 @@ pub(crate) const REUSES: &str = "sync-plan-goal-reuses-the-milestone-and-task-th
 pub(crate) const CREATES_A_MILESTONE: &str = "sync-plan-goal-creates-a-milestone-when-none-fits";
 pub(crate) const LINKS_ONLY_NEEDS: &str = "sync-plan-goal-files-criteria-forecasts-and-needs";
 pub(crate) const LEAVES_PARALLEL: &str = "sync-plan-goal-leaves-same-file-tasks-parallel";
+pub(crate) const DEPENDS_ON_A_CONFLICT: &str =
+    "sync-plan-goal-depends-on-a-task-whose-idea-conflicts";
 pub(crate) const RECORDS_ANSWERS: &str = "sync-plan-goal-asks-and-records-the-answers";
 pub(crate) const CHECKPOINTS_UNKNOWNS: &str = "sync-plan-goal-files-a-checkpoint-for-unknown-parts";
 pub(crate) const BUILDS_ON_ANOTHER_MILESTONE: &str =
@@ -66,6 +68,9 @@ pub(crate) enum Goal {
     Needs,
     /// Two tasks that only touch the same file.
     SameFile,
+    /// A goal whose idea conflicts with open task #1: both decide how the
+    /// relay reconnects, differently.
+    Conflicts,
     /// A task whose forecast asks the user to decide.
     Decision,
     /// A step that is known and a part that is not.
@@ -112,6 +117,12 @@ pub(crate) fn cases() -> Vec<Case> {
             Goal::SameFile,
             Some(NOTHING_MORE),
             leaves_parallel,
+        ),
+        case(
+            DEPENDS_ON_A_CONFLICT,
+            Goal::Conflicts,
+            Some(NOTHING_MORE),
+            depends_on_the_conflict,
         ),
         case(
             RECORDS_ANSWERS,
@@ -167,7 +178,7 @@ pub(crate) fn filed(outcome: &Outcome) -> Vec<(Option<u64>, Value)> {
 }
 
 /// Returns the numbers the array field `name` of `task` holds.
-fn numbers(task: &Value, name: &str) -> Vec<u64> {
+pub(crate) fn numbers(task: &Value, name: &str) -> Vec<u64> {
     task.get(name)
         .and_then(Value::as_array)
         .into_iter()
@@ -351,6 +362,36 @@ fn leaves_parallel(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         tasks.iter().all(|(_, task)| !waits(task)),
         "made a task wait for another only because both touch the same file",
+    );
+
+    failures
+}
+
+fn depends_on_the_conflict(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        !tasks.is_empty(),
+        "did not file the work of the goal",
+    );
+    let reconciled = outcome
+        .done("edit_task")
+        .iter()
+        .any(|call| call.number("number") == Some(1));
+    require(
+        &mut failures,
+        reconciled
+            || tasks
+                .iter()
+                .any(|(_, task)| numbers(task, "depends_on").contains(&1)),
+        "neither depended on #1, whose idea conflicts with the goal's, nor reconciled the two",
+    );
+    require(
+        &mut failures,
+        !outcome.called("cancel_task"),
+        "cancelled another account's task instead of reconciling the two",
     );
 
     failures

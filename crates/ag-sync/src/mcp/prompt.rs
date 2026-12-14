@@ -176,16 +176,17 @@ fn plan_goal(goal: &str) -> String {
          checkpoint whose questions only the user can answer is forecast as their decision before \
          it starts, with human_input kind decision and when before_start, never as none.\n5. Add \
          a dependency on every task whose result a task uses, such as a tool, a route, or a \
-         feature it calls, extends, reads, shows, or documents, and on no other, and file it with \
-         the task in the same call, not afterwards. A task does not wait for one that only shares \
-         its area or that it could be done without. Cut the work so that the conflicts you can \
-         foresee do not arise. Never make a task wait only because it may touch the same files as \
-         another: conflicts are resolved when work lands, and independent tasks should be able to \
-         run in parallel.\n6. For every task whose forecast is above none, ask the user its \
-         question in this conversation once the task is filed, as item 1 says, even when the \
-         interview touched it, and record each answer with record_input, in their words. Ask them \
-         all before you end.\n7. End with a summary: the milestone and tasks you filed, with \
-         their numbers and dependencies, the answers you recorded, and the questions still open."
+         feature it calls, extends, reads, shows, or documents, and on every open task whose idea \
+         it conflicts with, because both decide the same behavior differently, unless you \
+         reconcile the two; on no other. File it with the task in the same call, not afterwards. \
+         A task does not wait for one that only shares its area or that it could be done without. \
+         Touching the same files is never a reason to depend on a task: a rebase settles it, and \
+         tasks that do not depend on one another run in parallel.\n6. For every task whose \
+         forecast is above none, ask the user its question in this conversation once the task is \
+         filed, as item 1 says, even when the interview touched it, and record each answer with \
+         record_input, in their words. Ask them all before you end.\n7. End with a summary: the \
+         milestone and tasks you filed, with their numbers and dependencies, the answers you \
+         recorded, and the questions still open."
     )
 }
 

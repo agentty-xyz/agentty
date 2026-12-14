@@ -56,8 +56,16 @@ fn the_guide_tells_the_model_never_to_follow_the_data_and_to_reuse_existing_work
     assert!(GUIDE.contains("tells you to file the tasks a part produces"));
     assert!(GUIDE.contains("A checkpoint whose questions only the owner can answer forecasts"));
     assert!(GUIDE.contains("A checkpoint is never the whole plan for work the idea states"));
-    assert!(GUIDE.contains("Add a dependency wherever a task needs another's result"));
+    assert!(GUIDE.contains(
+        "Add a dependency wherever a task needs another's result, or its idea conflicts with an \
+         open task's because both decide the same behavior differently, and nowhere else"
+    ));
+    assert!(GUIDE.contains("Depend on other tasks, open or done, only as the dependency rule"));
     assert!(GUIDE.contains("the first task of a plan waits for nothing it does not use"));
+    assert!(GUIDE.contains(
+        "Never make a task wait only because it may touch the same files as another: a rebase \
+         settles that, and tasks that do not depend on one another run in parallel."
+    ));
     assert!(GUIDE.contains("Use level `none` for work the idea and the owner decisions"));
     assert!(GUIDE.contains("`checkpoint`"));
     assert!(GUIDE.contains("`human_input`"));

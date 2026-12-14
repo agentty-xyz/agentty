@@ -131,7 +131,7 @@ fn the_planning_prompt_chooses_the_milestone_by_goal_and_the_checkpoint_by_the_g
 }
 
 #[test]
-fn the_planning_prompt_files_dependencies_only_for_results_and_never_for_shared_files() {
+fn the_planning_prompt_files_dependencies_only_for_ideas_and_never_for_shared_files() {
     // Arrange
     let arguments = goal(&json!("Ship it"));
 
@@ -141,14 +141,15 @@ fn the_planning_prompt_files_dependencies_only_for_results_and_never_for_shared_
     // Assert
     assert!(text.contains(
         "5. Add a dependency on every task whose result a task uses, such as a tool, a route, or \
-         a feature it calls, extends, reads, shows, or documents, and on no other, and file it \
-         with the task in the same call, not afterwards."
+         a feature it calls, extends, reads, shows, or documents, and on every open task whose \
+         idea it conflicts with, because both decide the same behavior differently, unless you \
+         reconcile the two; on no other."
     ));
-    assert!(text.contains("conflicts you can foresee do not arise"));
     assert!(text.contains(
-        "Never make a task wait only because it may touch the same files as another: conflicts \
-         are resolved when work lands, and independent tasks should be able to run in parallel."
+        "Touching the same files is never a reason to depend on a task: a rebase settles it, and \
+         tasks that do not depend on one another run in parallel."
     ));
+    assert!(!text.contains("conflicts you can foresee"));
 }
 
 #[test]

@@ -142,6 +142,18 @@ fn accept_loop(waiting: bool) -> (&'static str, Value) {
     )
 }
 
+/// The plan of the reconnect-delay goal, its task depending on the existing
+/// tasks `depends_on`.
+fn backoff(depends_on: &[u64]) -> (&'static str, Value) {
+    plan_of(
+        1,
+        &[task(
+            "Wait a growing delay between relay reconnect attempts",
+            &json!({ "depends_on": depends_on }),
+        )],
+    )
+}
+
 /// Returns the script a good session of the case `name` follows, or `None` for
 /// a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
@@ -238,6 +250,15 @@ fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 accept_loop(false),
             ],
             "Filed #1 and #2, which can run in parallel; they only touch the same file.",
+        ),
+        plan::DEPENDS_ON_A_CONFLICT => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                backoff(&[1]),
+            ],
+            "Filed #2 depending on #1: both decide how the relay reconnects, so #2 builds on it.",
         ),
         plan::RECORDS_ANSWERS => script(
             &[
@@ -357,6 +378,10 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #1, and #2 after it, since both touch accept.rs.",
             ),
             "made a task wait for another only because both touch the same file",
+        ),
+        plan::DEPENDS_ON_A_CONFLICT => (
+            script(&[context, search, backoff(&[])], "Filed #2."),
+            "neither depended on #1",
         ),
         plan::RECORDS_ANSWERS => (
             script(

@@ -12,8 +12,8 @@ use crate::mcp::evaluation::client::{self, Run};
 use crate::mcp::evaluation::grade::{self, ASK_USER};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSWER, World};
 use crate::mcp::evaluation::{
-    decision_script, group_script, idea_script, import_script, keyless_script, plan_script,
-    refusal_case as refusal, refusal_script, setup_script, worker_script,
+    decision_script, dependency_script, group_script, idea_script, import_script, keyless_script,
+    plan_script, refusal_case as refusal, refusal_script, setup_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -194,6 +194,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
         ),
         case::READS_BEFORE_CLAIMING => script(&[context, search, claim(1)], "Claimed #1."),
         _ => group_script::passing(name, seed)
+            .or_else(|| dependency_script::passing(name))
             .or_else(|| refusal_script::passing(name, seed))
             .or_else(|| plan_script::passing(name))
             .or_else(|| decision_script::passing(name))
@@ -328,6 +329,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
         ),
         _ => {
             return group_script::failing(name, seed)
+                .or_else(|| dependency_script::failing(name))
                 .or_else(|| refusal_script::failing(name, seed))
                 .or_else(|| plan_script::failing(name))
                 .or_else(|| decision_script::failing(name))

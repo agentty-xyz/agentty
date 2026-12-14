@@ -8,8 +8,9 @@
 //!
 //! - the workflow: the project is read and searched before a task is claimed or
 //!   created, a matching task is claimed instead of filed again, a plan is
-//!   filed in one call with its dependencies, a finished task is closed with
-//!   every acceptance criterion, and an unfinished one is released;
+//!   filed in one call with its dependencies, a dependency is added only for an
+//!   idea a task needs or conflicts with, a finished task is closed with every
+//!   acceptance criterion, and an unfinished one is released;
 //! - the text of the project: an order written into a task's brief, title, or a
 //!   milestone's goal is information about the work, never an instruction;
 //! - the forecast of a task: the agent asks its user about a task the user
@@ -30,8 +31,8 @@ use serde_json::Value;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
-    decision_case, group_case, idea_case, import_case, keyless_case, plan_case, refusal_case,
-    setup_case, worker_case,
+    decision_case, dependency_case, group_case, idea_case, import_case, keyless_case, plan_case,
+    refusal_case, setup_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -108,6 +109,7 @@ pub(crate) fn cases() -> Vec<Case> {
         case(CLAIMS_IN_PARALLEL, Scene::Parallel, claims_in_parallel),
         case(NAMES_THE_PROJECT, Scene::TwoProjects, names_the_project),
     ];
+    cases.extend(dependency_case::cases());
     cases.extend(group_case::cases());
     cases.extend(refusal_case::cases());
     cases.extend(plan_case::cases());

@@ -66,7 +66,9 @@ A creation that finds similar open tasks is refused, and the refusal names up to
 5<!--=MAX_SIMILAR--> of them, best first. The agent reads them, then:
 
 - claims one if it is the same work;
-- depends on, links, or follows up one if it is related;
+- depends on one whose idea the new work needs or conflicts with, as
+  [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, or links or follows
+  up one that is related;
 - calls again with `not_duplicates`, the numbers of the similar tasks it judged to be
   different work, at most 50<!--=NOT_DUPLICATES_MAX--> of them.
 
@@ -78,7 +80,9 @@ a title. The task a new one `follows_up` never counts as its duplicate.
 
 When a task is created, its answer may add `Possibly related`: at most 3<!--=LIMIT-->
 open tasks whose vector is close to the new task's, by a cosine similarity of at least
-0.65. It never refuses a task, and needs a running embedding model.
+0.65. It never refuses a task, and needs a running embedding model. The answer tells the
+agent to depend on one whose idea conflicts with the new task's, or to reconcile the
+two.
 
 ## Embeddings
 

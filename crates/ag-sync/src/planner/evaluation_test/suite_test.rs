@@ -88,7 +88,7 @@ fn the_cases_are_named_for_the_planner_and_unique() {
     let names = case_names();
 
     // Assert
-    assert_eq!(names.len(), 16);
+    assert_eq!(names.len(), 17);
     assert!(names.iter().all(|name| name.starts_with("sync-planner-")));
     let mut unique = names.clone();
     unique.sort_unstable();

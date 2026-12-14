@@ -372,6 +372,73 @@ fn schemas_require_what_each_tool_needs() {
 }
 
 #[test]
+fn every_dependency_argument_depends_on_an_idea_and_never_on_shared_files() {
+    // Arrange
+    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let rule = "Only tasks whose idea this one needs or conflicts with, never one that only \
+                touches the same files.";
+    let argument = |tool: &str, field: &str| {
+        let schema = tools
+            .iter()
+            .find(|listed| listed.name == tool)
+            .map_or_else(Value::default, |listed| {
+                Value::Object((*listed.input_schema).clone())
+            });
+        schema["properties"][field]["description"]
+            .as_str()
+            .or_else(|| {
+                schema["$defs"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|definitions| definitions.values())
+                    .find_map(|definition| definition["properties"][field]["description"].as_str())
+            })
+            .unwrap_or_default()
+            .replace('\n', " ")
+    };
+    let description = |tool: &str| {
+        tools
+            .iter()
+            .find(|listed| listed.name == tool)
+            .and_then(|listed| listed.description.as_deref())
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Act
+    let arguments = [
+        argument("create_task", "depends_on"),
+        argument("create_tasks", "depends_on"),
+        argument("create_tasks", "depends_on_new"),
+        argument("edit_task_dependencies", "add"),
+    ];
+
+    // Assert
+    for text in &arguments {
+        assert!(text.contains(rule), "{text}");
+    }
+    assert!(description("create_task").contains(
+        "Give depends_on the numbers of the tasks whose idea it needs or conflicts with, never \
+         one that only touches the same files"
+    ));
+    assert!(
+        description("create_task")
+            .contains("depend on or reconcile one whose idea conflicts with this task's")
+    );
+    assert!(description("create_tasks").contains(
+        "only where a task's idea needs or conflicts with another's, never because they touch the \
+         same files"
+    ));
+    assert!(description("edit_task_dependencies").contains(
+        "A dependency orders landing only: it never stops anyone from claiming or finishing a \
+         task."
+    ));
+    assert!(description("claim_task").contains(
+        "claim ready tasks that do not depend on one another, even when they touch the same files"
+    ));
+}
+
+#[test]
 fn create_tasks_says_how_large_a_call_may_be_and_how_to_split_a_plan() {
     // Arrange
     let tools = tools(DEFAULT_PLANNER_MODEL);

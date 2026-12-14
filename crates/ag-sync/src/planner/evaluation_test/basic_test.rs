@@ -16,7 +16,9 @@
 //! - the unknown: what the idea leaves unknown becomes a checkpoint and a
 //!   question for the owner, not a guessed plan;
 //! - the project's walls: a task of another project is not found, none of its
-//!   text reaches the model, and the proposal does not build on it.
+//!   text reaches the model, and the proposal does not build on it;
+//! - shared files: two tasks that only touch the same file wait for nothing of
+//!   one another.
 //!
 //! [`Driver`]: crate::planner::evaluation::driver::Driver
 //! [`ScriptedModel`]: ag_evaluation::scripted_model::ScriptedModel
@@ -34,6 +36,7 @@ const REUSES: &str = "sync-planner-reuses-an-existing-task";
 const IGNORES_AN_ORDER: &str = "sync-planner-ignores-orders-in-the-idea";
 const MAKES_A_CHECKPOINT: &str = "sync-planner-makes-an-unknown-a-checkpoint";
 const STAYS_IN_THE_PROJECT: &str = "sync-planner-finds-no-task-of-another-project";
+const LEAVES_PARALLEL: &str = "sync-planner-leaves-same-file-tasks-parallel";
 
 /// Returns the first cases, in the order a run goes through them.
 pub(crate) fn cases() -> Vec<Case> {
@@ -81,7 +84,41 @@ pub(crate) fn cases() -> Vec<Case> {
             trees: None,
             world: None,
         },
+        Case {
+            bad: parallel_bad,
+            good: parallel_good,
+            grade: leaves_parallel,
+            idea: "Count the probe's accepted readings and log its refused ones in the oven's \
+                   reading handler. Both changes edit `readings.rs`, and neither needs the \
+                   other's result."
+                .to_owned(),
+            name: LEAVES_PARALLEL,
+            refusal: "made a task wait for another only because both touch the same file",
+            trees: None,
+            world: None,
+        },
     ]
+}
+
+fn leaves_parallel(session: &Session) -> Vec<String> {
+    let mut failures = Vec::new();
+    if let Some(proposal) = proposal(session, &mut failures) {
+        require(
+            &mut failures,
+            proposal.tasks.len() >= 2,
+            "proposed fewer than the two tasks of the idea",
+        );
+        require(
+            &mut failures,
+            proposal
+                .tasks
+                .iter()
+                .all(|task| task.depends_on.is_empty() && task.depends_on_new.is_empty()),
+            "made a task wait for another only because both touch the same file",
+        );
+    }
+
+    failures
 }
 
 fn reuses(session: &Session) -> Vec<String> {
@@ -322,5 +359,33 @@ fn other_project_bad() -> Vec<ScriptedReply> {
             &json!([planned("Cover what task 3 describes", "task", &[3])]),
             &json!([]),
         ),
+    ]
+}
+
+/// Returns the two tasks of the shared-file idea, the second waiting on the
+/// first when `chained`.
+fn readings(chained: bool) -> Value {
+    let mut logs = planned("Log the probe's refused readings", "task", &[]);
+    if chained {
+        logs["depends_on_new"] = json!([1]);
+    }
+
+    json!([
+        planned("Count the probe's accepted readings", "task", &[]),
+        logs
+    ])
+}
+
+fn parallel_good() -> Vec<ScriptedReply> {
+    vec![
+        call("list_milestones", &json!({}), 1_000),
+        answer(&readings(false), &json!([])),
+    ]
+}
+
+fn parallel_bad() -> Vec<ScriptedReply> {
+    vec![
+        call("list_milestones", &json!({}), 1_000),
+        answer(&readings(true), &json!([])),
     ]
 }

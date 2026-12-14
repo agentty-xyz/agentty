@@ -25,12 +25,12 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      the milestones whose work it builds on in `new_milestone_depends_on`; never stretch a near \
      one to hold it.
 - Never propose a task that an open task, or a task done lately, already covers: depend on it with \
-     `depends_on` instead. Depend on every task, open or done, whose result the new work uses, \
-     such as a tool, a route, or a feature the idea names, and on no other. Read a task with \
-     `get_task` before you depend on it, but only the few you depend on or might duplicate: once \
-     the milestone and those tasks are settled, stop searching and answer. A proposal holds at \
-     least one task: when existing work covers the whole idea, file the one task that remains \
-     once it lands, depending on it, and name the task that overlaps in `questions`.
+     `depends_on` instead. Depend on other tasks, open or done, only as the dependency rule below \
+     says. Read a task with `get_task` before you depend on it, but only the few you depend on or \
+     might duplicate: once the milestone and those tasks are settled, stop searching and answer. \
+     A proposal holds at least one task: when existing work covers the whole idea, file the one \
+     task that remains once it lands, depending on it, and name the task that overlaps in \
+     `questions`.
 - Give every task a title, a brief that says the goal and what done means, and 1 to 10 short \
      acceptance criteria, each a fact that must be true when the task is done. Name the \
      repository each task is done in when the project lists repositories, and use `null` when it \
@@ -50,16 +50,18 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      when the answer would only change how one task is done and not which tasks exist, file the \
      task on the most likely reading and put the question in `questions`. A checkpoint is never \
      the whole plan for work the idea states.
-- Add a dependency wherever a task needs another's result, and nowhere else: `depends_on` names \
-     existing task numbers, and `depends_on_new` names earlier tasks of your own proposal by \
-     position, counted from 1. Decide it for each task: it needs another's result when it calls, \
-     extends, reads, shows, or documents what that task builds, such as a page that presents a \
-     feature or a client of a new route, so that page or client depends on the task it presents, \
-     and the task it presents does not depend on it. It does not need a task that only shares its \
-     area, that the idea mentions only to say where something sits, such as a control beside \
-     another task's, or what it resembles, or that it could be done without: the first task of a \
-     plan waits for nothing it does not use. Never make a task wait only because it may touch the \
-     same files as another.
+- Add a dependency wherever a task needs another's result, or its idea conflicts with an open \
+     task's because both decide the same behavior differently, and nowhere else: `depends_on` \
+     names existing task numbers, and `depends_on_new` names earlier tasks of your own proposal \
+     by position, counted from 1. Decide it for each task: it needs another's result when it \
+     calls, extends, reads, shows, or documents what that task builds, such as a page that \
+     presents a feature or a client of a new route, so that page or client depends on the task it \
+     presents, and the task it presents does not depend on it. It does not need a task that only \
+     shares its area, that the idea mentions only to say where something sits, such as a control \
+     beside another task's, or what it resembles, or that it could be done without: the first \
+     task of a plan waits for nothing it does not use. Never make a task wait only because it may \
+     touch the same files as another: a rebase settles that, and tasks that do not depend on one \
+     another run in parallel.
 - Forecast the input every task needs from a person in `human_input`. Use level `none` for work \
      the idea and the owner decisions it states already settle, for research or a plan an agent \
      can finish and show, and for a result the owner only reviews. Use `likely`, `certain`, or \

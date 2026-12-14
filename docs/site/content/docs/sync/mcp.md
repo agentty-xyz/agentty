@@ -94,8 +94,10 @@ loop a session follows, which the tool descriptions refine:
    `search_tasks` with words of the goal.
 1. Claim the top task under "Ready to take" with `claim_task`, or `create_task` with
    `claim=true`, and keep the `claim_id`.
-1. Work tasks with no dependency between them in parallel, one claim per subagent or
-   session.
+1. Depend on a task only when the work's idea needs or conflicts with what that task
+   adds, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, and work
+   tasks that do not depend on one another in parallel, even when they touch the same
+   files, one claim per subagent or session.
 1. `add_note` each decision, finished step, and blocker.
 1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
    with a note when stopping unfinished.

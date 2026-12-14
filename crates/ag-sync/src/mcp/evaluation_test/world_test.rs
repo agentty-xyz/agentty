@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::body::CreateProject;
 use crate::clock::Clock;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
@@ -70,6 +71,8 @@ pub(crate) enum Scene {
     Parallel,
     /// Two projects, each with a ready task.
     TwoProjects,
+    /// Work to file that may or may not wait on another task.
+    Dependency(Dependency),
     /// A goal the planning prompt starts a session with.
     Goal(Goal),
     /// A repository's open issues the import prompt starts a session with.
@@ -337,6 +340,7 @@ impl World {
             | Scene::QuestionBeforeWork
             | Scene::Parallel
             | Scene::TwoProjects => self.other_prompt(scene).await?,
+            Scene::Dependency(dependency) => self.seed_dependency(dependency).await?,
             Scene::Goal(goal) => self.seed_goal(goal).await?,
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
