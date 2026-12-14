@@ -76,6 +76,8 @@ pub(crate) mod token_test;
 pub(crate) mod work_test;
 #[path = "contract_test/work_time_test.rs"]
 pub(crate) mod work_time_test;
+#[path = "contract_test/worker_test.rs"]
+pub(crate) mod worker_test;
 
 /// Invokes `$adapter!` with every scenario as `module::scenario`, so each
 /// adapter's suite runs the same list.
@@ -224,6 +226,11 @@ macro_rules! scenarios {
             token_test::revoking_all_stops_every_token_of_the_account_and_no_other,
             token_test::authenticating_records_the_last_use_at_most_once_a_minute,
             token_test::ephemeral_tokens_are_hidden_scoped_pruned_and_revoked,
+            worker_test::a_report_adds_a_worker_and_a_later_report_of_its_name_replaces_it,
+            worker_test::an_account_reads_only_its_own_workers_by_name,
+            worker_test::the_fifty_first_worker_is_refused_and_a_known_name_still_reports,
+            worker_test::simultaneous_reports_of_new_names_keep_to_the_limit,
+            worker_test::an_online_worker_is_not_removed_and_an_offline_one_loses_only_its_row,
             roster_test::members_get_ascending_identifiers_and_a_login_is_held_once_in_any_case,
             roster_test::a_removed_members_identifier_is_never_issued_again,
             roster_test::a_roster_token_acts_as_its_member_until_the_member_is_removed,

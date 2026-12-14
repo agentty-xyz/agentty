@@ -10,6 +10,7 @@ use ag_sync_types::model::{
     TaskCounts, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
 use ag_sync_types::proposal::Proposal;
+use ag_sync_types::worker::Worker;
 use serde::{Deserialize, Serialize};
 
 /// Cancels an open task for a reason.
@@ -606,6 +607,17 @@ pub struct TaskContextDependency {
 pub struct TokenList {
     /// The account's live tokens.
     pub tokens: Vec<TokenSummary>,
+}
+
+/// What a report of a worker answers: the worker as Sync now keeps it, and the
+/// workers of its pool, itself included.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorkerReported {
+    /// The pool's workers by name without regard to letter case, whether or
+    /// not they are online.
+    pub pool: Vec<Worker>,
+    /// The reporting worker.
+    pub worker: Worker,
 }
 
 /// The owner applies the proposal for the idea.

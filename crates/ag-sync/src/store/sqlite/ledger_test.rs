@@ -2,7 +2,7 @@
 
 use super::{
     Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
-    status_name, tasks, token,
+    status_name, tasks, token, worker,
 };
 use crate::store::sqlite::SqliteError;
 
@@ -135,4 +135,33 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
     assert!(is_malformed(&bad_closure_outcome));
     assert!(is_malformed(&bad_closure_status));
     assert!(is_malformed(&bad_token_key));
+}
+
+#[test]
+fn a_worker_row_with_a_value_the_domain_refuses_is_malformed() {
+    // Arrange
+    let row = |slots: u64, pressure: &str, repositories: &str| {
+        Row::new()
+            .int(1)
+            .text("studio")
+            .int(50)
+            .int(slots)
+            .text(pressure)
+            .text("Studio")
+            .text("home")
+            .text(repositories)
+            .int(7)
+    };
+
+    // Act
+    let sound = worker(&row(4, "warn", "[\"octo/widgets\"]"));
+    let many_slots = worker(&row(u64::MAX, "warn", "[]"));
+    let unknown_pressure = worker(&row(4, "Warn", "[]"));
+    let no_list = worker(&row(4, "warn", "octo/widgets"));
+
+    // Assert
+    assert!(sound.is_ok());
+    assert!(is_malformed(&many_slots));
+    assert!(is_malformed(&unknown_pressure));
+    assert!(matches!(no_list, Err(SqliteError::Json)));
 }

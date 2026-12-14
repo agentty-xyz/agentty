@@ -21,6 +21,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
+use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -47,12 +48,13 @@ use crate::domain::task::{
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
+use crate::domain::worker::Reported;
 use crate::domain::{checkpoint, decision, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
-use crate::store::postgres::{invitation, record, roster};
+use crate::store::postgres::{invitation, record, roster, worker};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Counts, Filing, Listed, MilestoneEntry,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered,
@@ -2577,5 +2579,27 @@ impl Store for PostgresStore {
 
     async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError> {
         roster::create_token(&self.pool, token).await
+    }
+
+    async fn report_worker(
+        &self,
+        github_id: u64,
+        report: WorkerReport,
+        now_ms: u64,
+    ) -> Result<Reported, SyncError> {
+        worker::report(&self.pool, github_id, report, now_ms).await
+    }
+
+    async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError> {
+        worker::list(&self.pool, github_id).await
+    }
+
+    async fn remove_worker(
+        &self,
+        github_id: u64,
+        name: &str,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        worker::remove(&self.pool, github_id, name, now_ms).await
     }
 }

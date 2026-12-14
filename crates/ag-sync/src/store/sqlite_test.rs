@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use ag_sync_types::model::MemberRole;
+use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
 
@@ -25,7 +26,7 @@ use crate::store::contract::{
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,
-    scenarios, status_test, task_test, token_test, work_test, work_time_test,
+    scenarios, status_test, task_test, token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -211,7 +212,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 3);
+    assert_eq!(migrations, 4);
 
     Ok(())
 }
@@ -235,6 +236,35 @@ async fn the_roster_and_the_identifiers_it_issued_outlive_the_store_over_a_file(
     // Assert
     assert_eq!(roster, vec![alice]);
     assert!(carol.id > bob.id);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_workers_of_an_account_outlive_the_store_over_a_file() -> TestResult {
+    // Arrange
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    let report = WorkerReport {
+        free_disk_gb: u64::MAX,
+        max_slots: 32,
+        memory_pressure: MemoryPressure::Critical,
+        name: "Studio".to_owned(),
+        pool: "home".to_owned(),
+        repositories: vec!["octo/widgets".to_owned()],
+    };
+    let stored = store
+        .report_worker(octocat().github_id, report, 1_000)
+        .await?;
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let listed = reopened.workers(octocat().github_id).await?;
+
+    // Assert
+    assert_eq!(listed, vec![stored]);
 
     Ok(())
 }

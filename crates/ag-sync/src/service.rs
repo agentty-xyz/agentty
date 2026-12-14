@@ -25,6 +25,7 @@ use ag_sync_types::model::{
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::roadmap::{self, LaneMilestone, RoadmapLimits, Unmet};
+use ag_sync_types::worker::{Worker, WorkerReport};
 use tokio::sync::Notify;
 
 use crate::access::AccessTokens;
@@ -36,7 +37,7 @@ use crate::body::{
     FinishTask, InvitationList, InviteMember, MilestoneList, MilestoneTitle, MoveMilestone,
     ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary, RecordHumanInput, ReleaseClaim,
     ReportActivity, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, StartWork, StartedWork,
-    TaskAction, TaskContext, TaskContextDependency, TokenList,
+    TaskAction, TaskContext, TaskContextDependency, TokenList, WorkerReported,
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
@@ -57,7 +58,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Work};
-use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadmap, text};
+use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadmap, text, worker};
 use crate::embedding::Source;
 use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailable};
 use crate::entropy::Entropy;
@@ -390,6 +391,10 @@ struct Settled<'entry> {
     entry: &'entry TaskEntry,
     excluded: BTreeSet<u64>,
 }
+
+/// The tasks a worker runs, which Sync derives from the live claims that name
+/// the worker. A claim names none yet, so no worker runs any.
+const RUNNING_TASKS: u32 = 0;
 
 /// The use cases of Sync over a store, a clock, and a random source.
 pub struct SyncService {
@@ -2084,6 +2089,70 @@ impl SyncService {
             .await?;
 
         Ok((stored, secret))
+    }
+
+    /// Takes the report of a worker of the account `github_id`, which
+    /// replaces the account's worker of that name, and answers it with the
+    /// workers of its pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: `Invalid` naming the first malformed field,
+    /// `LimitReached` for a name beyond the account's
+    /// [`WORKERS_MAX`](ag_sync_types::limit::WORKERS_MAX) workers, or an
+    /// internal failure of the store.
+    pub async fn report_worker(
+        &self,
+        github_id: u64,
+        report: WorkerReport,
+    ) -> Result<WorkerReported, SyncError> {
+        let report = worker::check(report)?;
+        let now_ms = self.clock.now_ms();
+        let stored = self.store.report_worker(github_id, report, now_ms).await?;
+        let pool = self
+            .store
+            .workers(github_id)
+            .await?
+            .iter()
+            .filter(|other| other.report.pool.eq_ignore_ascii_case(&stored.report.pool))
+            .map(|other| other.view(now_ms, RUNNING_TASKS))
+            .collect();
+
+        Ok(WorkerReported {
+            pool,
+            worker: stored.view(now_ms, RUNNING_TASKS),
+        })
+    }
+
+    /// Returns the workers of the account `github_id`, by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal failure of the store.
+    pub async fn workers(&self, github_id: u64) -> Result<Vec<Worker>, SyncError> {
+        let now_ms = self.clock.now_ms();
+
+        Ok(self
+            .store
+            .workers(github_id)
+            .await?
+            .iter()
+            .map(|reported| reported.view(now_ms, RUNNING_TASKS))
+            .collect())
+    }
+
+    /// Removes the worker `name` of the account `github_id`, and only its
+    /// record, unless it is online.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: `Invalid` naming `name` for an online worker
+    /// and for a name the account has no worker of, or an internal failure
+    /// of the store.
+    pub async fn remove_worker(&self, github_id: u64, name: &str) -> Result<(), SyncError> {
+        self.store
+            .remove_worker(github_id, name, self.clock.now_ms())
+            .await
     }
 
     /// Revokes the token `token_id` of the account `github_id`.
@@ -3867,3 +3936,7 @@ mod tests;
 #[cfg(test)]
 #[path = "service_edit_test.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "service_worker_test.rs"]
+mod worker_tests;

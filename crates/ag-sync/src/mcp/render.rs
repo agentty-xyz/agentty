@@ -8,7 +8,9 @@ use std::fmt::Write;
 
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
-use ag_sync_types::limit::READY_NOW_TASKS;
+use ag_sync_types::limit::{
+    DISK_FLOOR_GB, READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS,
+};
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
     OwnerQueueTask, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
@@ -16,7 +18,9 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
+use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 
+use crate::body::WorkerReported;
 use crate::clock::rfc3339;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -855,6 +859,62 @@ fn push_closed_milestone(text: &mut String, closed: Option<&Milestone>) {
             confirmed_line(milestone.acceptance_criteria.len())
         );
     }
+}
+
+/// The refusal of `report_worker` for a token limited to one project: a
+/// worker belongs to the account, which such a token does not act for.
+pub(crate) const WORKER_NEEDS_ACCOUNT_TOKEN: &str =
+    "report_worker needs a token that is not limited to one project, because a worker belongs to \
+     your account. Report with your personal token.";
+
+/// Returns the answer of `report_worker`: the worker as Sync keeps it, why
+/// it has no free slot if it has none, when to report again, and the workers
+/// of its pool.
+pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
+    let worker = &reported.worker;
+    let report = &worker.report;
+    let mut text = format!(
+        "Worker \"{}\" reported to pool \"{}\". {}\nReport again within {} seconds: a worker that \
+         stays silent for {} seconds reads offline and takes no work.\n\nPool \"{}\":",
+        report.name,
+        report.pool,
+        worker_slots(worker),
+        WORKER_REPORT_INTERVAL_MS / 1_000,
+        WORKER_OFFLINE_AFTER_MS / 1_000,
+        report.pool,
+    );
+    for member in &reported.pool {
+        let _ = write!(
+            text,
+            "\n- \"{}\": {}",
+            member.report.name,
+            if member.online {
+                worker_slots(member)
+            } else {
+                "offline.".to_owned()
+            }
+        );
+    }
+
+    text
+}
+
+/// Returns the free slots of an online `worker`, or why it has none.
+fn worker_slots(worker: &Worker) -> String {
+    let max = worker.report.max_slots;
+    if worker.free_slots > 0 {
+        return format!("Free slots: {} of {max}.", worker.free_slots);
+    }
+    let why = match no_slots(&worker.report, max) {
+        Some(NoSlots::Disk) => format!(
+            "its free disk, {} GB, is under {DISK_FLOOR_GB} GB",
+            worker.report.free_disk_gb
+        ),
+        Some(NoSlots::Memory) => "its memory pressure is critical".to_owned(),
+        Some(NoSlots::Busy) | None => format!("all {max} slots run tasks"),
+    };
+
+    format!("No free slots: {why}.")
 }
 
 /// Returns the answer of `unblock_task`: whether task `number` was blocked

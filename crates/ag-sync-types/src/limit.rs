@@ -232,3 +232,27 @@ pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
 
 /// Most characters of one question for the owner, on one line.
 pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
+
+/// Most characters of a worker's `name`, and of the `pool` it reports to:
+/// ASCII letters, digits, `.`, `_`, and `-`.
+pub const WORKER_NAME_MAX_CHARS: usize = 64;
+
+/// Most workers an account keeps, whatever their pools.
+pub const WORKERS_MAX: usize = 50;
+
+/// Most tasks a worker takes at once: its `max_slots` is 1 to this.
+pub const WORKER_SLOTS_MAX: u32 = 32;
+
+/// Most gigabytes of free disk a worker reports, a petabyte.
+pub const WORKER_DISK_GB_MAX: u64 = 1_000_000;
+
+/// Fewest gigabytes of free disk a worker needs to take another task: below
+/// it, a worker has no free slot.
+pub const DISK_FLOOR_GB: u64 = 10;
+
+/// How often a worker reports, in milliseconds: every minute.
+pub const WORKER_REPORT_INTERVAL_MS: u64 = 60_000;
+
+/// How long a worker may stay silent before it reads offline, in
+/// milliseconds: five missed reports.
+pub const WORKER_OFFLINE_AFTER_MS: u64 = 5 * WORKER_REPORT_INTERVAL_MS;

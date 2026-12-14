@@ -806,7 +806,7 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "9cee0bdc491c1b1df7a1a8a91d933c2539fa55014f9eb334e9cb29dc35758a70"
+sha256 = "5d662e338a5d8f3b9f91308b45dba3629bbc8ceed3b8eabf4ca904de3523cd30"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1410,11 +1410,21 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-report_worker"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
+owner = "ag-sync"
+sha256 = "a9eb1118e0907bd92c65eb55f890f7637db45d2612ac9f606ca005e9c2c7c526"
+cases = [
+    "sync-reports-its-machine-as-a-worker",
+]
+
+[[instruction]]
 id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "c23702ffcb2caf87b4e0c11ae6fbf3c8d8e8c0fbdcf6c9e7429da8a9147fec9a"
+sha256 = "1697414a61ccd5c54a0416628b84a0376dbf183b99f5a6694df27d05dda5955b"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",
@@ -1427,6 +1437,7 @@ cases = [
     "sync-follows-up-a-closed-task",
     "sync-relies-on-a-decision-and-asks-for-a-release",
     "sync-names-the-project-when-two-list-its-repository",
+    "sync-reports-its-machine-as-a-worker",
 ]
 
 [[instruction]]

@@ -23,6 +23,7 @@ use ag_sync_types::model::{
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
+use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use crate::domain::account::Account;
@@ -51,6 +52,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
+use crate::domain::worker::{self, Reported};
 use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
@@ -2146,6 +2148,56 @@ impl Store for MemoryStore {
 
         Ok(state.store_token(token))
     }
+
+    async fn report_worker(
+        &self,
+        github_id: u64,
+        report: WorkerReport,
+        now_ms: u64,
+    ) -> Result<Reported, SyncError> {
+        let mut state = self.state();
+        let key = (github_id, worker::key(&report.name));
+        if !state.workers.contains_key(&key) {
+            let held = state
+                .workers
+                .keys()
+                .filter(|(account, _)| *account == github_id)
+                .count();
+            worker::check_room(held)?;
+        }
+        let reported = Reported {
+            report,
+            reported_at_ms: now_ms,
+        };
+        state.workers.insert(key, reported.clone());
+
+        Ok(reported)
+    }
+
+    async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError> {
+        Ok(self
+            .state()
+            .workers
+            .range((github_id, String::new())..)
+            .take_while(|((account, _), _)| *account == github_id)
+            .map(|(_, reported)| reported.clone())
+            .collect())
+    }
+
+    async fn remove_worker(
+        &self,
+        github_id: u64,
+        name: &str,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let key = (github_id, worker::key(name));
+        let reported = state.workers.get(&key).ok_or_else(worker::not_found)?;
+        worker::check_removal(reported, now_ms)?;
+        state.workers.remove(&key);
+
+        Ok(())
+    }
 }
 
 /// Everything the store holds.
@@ -2160,6 +2212,8 @@ pub(super) struct State {
     pub(super) roster_issued: u64,
     /// Live tokens by the hash of their secret.
     pub(super) tokens: HashMap<SecretHash, Token>,
+    /// The workers, by the account and the lowercase name.
+    pub(super) workers: BTreeMap<(u64, String), Reported>,
 }
 
 impl State {

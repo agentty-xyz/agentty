@@ -11,13 +11,16 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
+use ag_sync_types::worker::{MemoryPressure, Worker, WorkerReport};
 
 use super::{
-    INTERNAL_FAILURE, NO_SUCH_PROJECT, blocked, canceled, changes, claimed, context, created,
-    created_call, dependencies_edited, finished, idea, idea_submitted, kind, links, milestone,
-    milestone_closed, milestone_created, milestone_edited, milestone_moved, milestone_reopened,
-    noted, reach, refusal, released, search, task, task_milestone, unblocked,
+    INTERNAL_FAILURE, NO_SUCH_PROJECT, WORKER_NEEDS_ACCOUNT_TOKEN, blocked, canceled, changes,
+    claimed, context, created, created_call, dependencies_edited, finished, idea, idea_submitted,
+    kind, links, milestone, milestone_closed, milestone_created, milestone_edited, milestone_moved,
+    milestone_reopened, noted, reach, refusal, released, search, task, task_milestone, unblocked,
+    worker_reported,
 };
+use crate::body::WorkerReported;
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -3093,4 +3096,97 @@ fn both_idea_answers_name_the_configured_model() {
     // Assert
     assert!(submitted.ends_with(disclosure), "{submitted}");
     assert!(read.ends_with(disclosure), "{read}");
+}
+
+/// Returns a worker of the pool `home` reporting `free_slots` of 4 free.
+fn worker(name: &str, online: bool, free_slots: u32) -> Worker {
+    Worker {
+        free_slots,
+        online,
+        reported_at_ms: TEST_NOW_MS,
+        report: WorkerReport {
+            free_disk_gb: 80,
+            max_slots: 4,
+            memory_pressure: MemoryPressure::Normal,
+            name: name.to_owned(),
+            pool: "home".to_owned(),
+            repositories: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn a_report_answers_its_free_slots_when_to_report_again_and_the_pool() {
+    // Arrange
+    let reported = WorkerReported {
+        pool: vec![
+            worker("desk", false, 0),
+            worker("laptop", true, 0),
+            worker("studio", true, 3),
+        ],
+        worker: worker("studio", true, 3),
+    };
+
+    // Act
+    let text = worker_reported(&reported);
+
+    // Assert
+    assert_eq!(
+        text,
+        "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nReport again within 60 \
+         seconds: a worker that stays silent for 300 seconds reads offline and takes no \
+         work.\n\nPool \"home\":\n- \"desk\": offline.\n- \"laptop\": No free slots: all 4 slots \
+         run tasks.\n- \"studio\": Free slots: 3 of 4."
+    );
+}
+
+#[test]
+fn a_report_that_leaves_no_free_slot_says_why_in_the_order_memory_disk_busy() {
+    // Arrange
+    let mut critical = worker("studio", true, 0);
+    critical.report.memory_pressure = MemoryPressure::Critical;
+    critical.report.free_disk_gb = 1;
+    let mut full_disk = worker("studio", true, 0);
+    full_disk.report.free_disk_gb = 9;
+    let busy = worker("studio", true, 0);
+
+    // Act
+    let reasons: Vec<String> = [critical, full_disk, busy]
+        .into_iter()
+        .map(|worker| {
+            worker_reported(&WorkerReported {
+                pool: Vec::new(),
+                worker,
+            })
+        })
+        .collect();
+
+    // Assert
+    let first_lines: Vec<&str> = reasons
+        .iter()
+        .filter_map(|text| text.lines().next())
+        .collect();
+    assert_eq!(
+        first_lines,
+        [
+            "Worker \"studio\" reported to pool \"home\". No free slots: its memory pressure is \
+             critical.",
+            "Worker \"studio\" reported to pool \"home\". No free slots: its free disk, 9 GB, is \
+             under 10 GB.",
+            "Worker \"studio\" reported to pool \"home\". No free slots: all 4 slots run tasks.",
+        ]
+    );
+}
+
+#[test]
+fn the_account_token_refusal_names_the_tool_and_the_fix() {
+    // Arrange
+    let text = WORKER_NEEDS_ACCOUNT_TOKEN;
+
+    // Act
+    let names_tool = text.starts_with("report_worker needs a token");
+
+    // Assert
+    assert!(names_tool);
+    assert!(text.ends_with("Report with your personal token."));
 }

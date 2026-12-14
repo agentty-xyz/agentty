@@ -1,0 +1,129 @@
+//! Workers: the machines of an account that report their resources, each in
+//! a pool. The rules of a report and of the values it yields live in
+//! [`ag_sync_types::worker`], which every reader shares; these functions
+//! validate a report into a [`Refusal`] that names the field, and add what
+//! only Sync decides: how many workers an account keeps and when one may be
+//! removed.
+
+use ag_sync_types::limit::{
+    WORKER_DISK_GB_MAX, WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX,
+    WORKERS_MAX,
+};
+use ag_sync_types::repository;
+use ag_sync_types::worker::{self, Worker, WorkerReport};
+
+use crate::domain::refusal::Refusal;
+
+/// The latest report of a worker, and when Sync took it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reported {
+    /// What the harness reported, validated.
+    pub report: WorkerReport,
+    /// When Sync took it, in Unix epoch milliseconds.
+    pub reported_at_ms: u64,
+}
+
+impl Reported {
+    /// Returns the worker as an answer shows it at `now_ms`, while it runs
+    /// `running` tasks.
+    pub fn view(&self, now_ms: u64, running: u32) -> Worker {
+        Worker {
+            free_slots: worker::free_slots(&self.report, running),
+            online: worker::is_online(self.reported_at_ms, now_ms),
+            reported_at_ms: self.reported_at_ms,
+            report: self.report.clone(),
+        }
+    }
+}
+
+/// Returns the key that holds one worker per account and name whatever the
+/// letter case of the name.
+pub fn key(name: &str) -> String {
+    name.to_ascii_lowercase()
+}
+
+/// Returns `report` when each field is valid.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming the first field that is not: `name`
+/// or `pool` unless 1 to [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits,
+/// `.`, `_`, and `-`; `max_slots` unless 1 to [`WORKER_SLOTS_MAX`];
+/// `free_disk_gb` above [`WORKER_DISK_GB_MAX`]; `repositories` unless each
+/// names a repository, at most as many as a project lists.
+pub fn check(report: WorkerReport) -> Result<WorkerReport, Refusal> {
+    identifier("name", &report.name)?;
+    identifier("pool", &report.pool)?;
+    if !(1..=WORKER_SLOTS_MAX).contains(&report.max_slots) {
+        return Err(Refusal::invalid(format!(
+            "max_slots must be 1 to {WORKER_SLOTS_MAX}"
+        )));
+    }
+    if report.free_disk_gb > WORKER_DISK_GB_MAX {
+        return Err(Refusal::invalid(format!(
+            "free_disk_gb must be at most {WORKER_DISK_GB_MAX}"
+        )));
+    }
+    let repositories =
+        repository::collapsed("repositories", &report.repositories).map_err(Refusal::Invalid)?;
+
+    Ok(WorkerReport {
+        repositories,
+        ..report
+    })
+}
+
+/// Returns an error unless `value`, the field `field`, is 1 to
+/// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`.
+fn identifier(field: &str, value: &str) -> Result<(), Refusal> {
+    let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
+    if value.is_empty() || value.len() > WORKER_NAME_MAX_CHARS || !value.chars().all(allowed) {
+        return Err(Refusal::invalid(format!(
+            "{field} must be 1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and '-'"
+        )));
+    }
+
+    Ok(())
+}
+
+/// Decides whether an account that keeps `held` workers takes one more.
+///
+/// # Errors
+///
+/// Refuses with [`Refusal::LimitReached`] when it keeps [`WORKERS_MAX`].
+pub fn check_room(held: usize) -> Result<(), Refusal> {
+    if held >= WORKERS_MAX {
+        return Err(Refusal::LimitReached(format!(
+            "The account has {WORKERS_MAX} workers, its limit; remove an offline one first"
+        )));
+    }
+
+    Ok(())
+}
+
+/// Decides whether the worker `reported` may be removed at `now_ms`.
+///
+/// # Errors
+///
+/// Refuses with [`Refusal::Invalid`] naming `name` while the worker is
+/// online.
+pub fn check_removal(reported: &Reported, now_ms: u64) -> Result<(), Refusal> {
+    if worker::is_online(reported.reported_at_ms, now_ms) {
+        return Err(Refusal::invalid(format!(
+            "name \"{}\" is an online worker; it can be removed once it has not reported for \
+             {WORKER_OFFLINE_AFTER_MS} milliseconds",
+            reported.report.name
+        )));
+    }
+
+    Ok(())
+}
+
+/// Returns the refusal for a name that no worker of the account has.
+pub fn not_found() -> Refusal {
+    Refusal::invalid("name names no worker of this account")
+}
+
+#[cfg(test)]
+#[path = "worker_test.rs"]
+mod tests;
