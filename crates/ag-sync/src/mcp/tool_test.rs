@@ -421,9 +421,13 @@ fn every_dependency_argument_depends_on_an_idea_and_never_on_shared_files() {
         "Give depends_on the numbers of the tasks whose idea it needs or conflicts with, never \
          one that only touches the same files"
     ));
+    assert!(description("create_task").contains(
+        "depend on or reconcile one whose idea this task's needs or conflicts with, and leave one \
+         that only touches the same files parallel"
+    ));
     assert!(
-        description("create_task")
-            .contains("depend on or reconcile one whose idea conflicts with this task's")
+        description("create_tasks")
+            .contains("also compares the tasks of this call that neither waits on")
     );
     assert!(description("create_tasks").contains(
         "only where a task's idea needs or conflicts with another's, never because they touch the \

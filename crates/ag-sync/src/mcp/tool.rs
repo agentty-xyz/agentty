@@ -1187,10 +1187,11 @@ fn work_tools() -> Vec<Tool> {
              never reopens: file a follow-up with follows_up naming it, under an open milestone: \
              reopen_milestone the task's first if Sync closed it. It is refused while open tasks \
              look similar: read them, then claim one, or call again with their numbers in \
-             not_duplicates. A created task's answer may add `Possibly related`, at most 3 open \
-             tasks close in meaning; it never refuses a task, so depend on, link, or follow up \
-             one if it is the same work, and depend on or reconcile one whose idea conflicts with \
-             this task's.",
+             not_duplicates. A created task's answer may add `Possibly related`: at most 3 open \
+             tasks that no task dependency orders with it, each close in meaning or sharing \
+             uncommon title words. It never refuses a task: depend on, link, or follow up one \
+             that is the same work, depend on or reconcile one whose idea this task's needs or \
+             conflicts with, and leave one that only touches the same files parallel.",
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1212,7 +1213,8 @@ fn work_tools() -> Vec<Tool> {
              tasks of earlier calls in depends_on. It is refused whole while open tasks look \
              similar to any task of it: read them, then claim or depend on one, or call again \
              with each task's own not_duplicates. Each created task's answer may add `Possibly \
-             related`, as create_task does.",
+             related`, as create_task does, which also compares the tasks of this call that \
+             neither waits on.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]

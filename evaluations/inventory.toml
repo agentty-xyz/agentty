@@ -1132,12 +1132,14 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "3434cae38889da811d55f139d76533b3dcf126b20203b9491f18435a68127339"
+sha256 = "bcd276490893babe684e0ec2d3c77d759c33524036aa4be99fa3bc5bf9a2298e"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
     "sync-depends-on-the-task-whose-interface-it-needs",
     "sync-depends-on-a-task-whose-idea-conflicts",
+    "sync-depends-on-a-conflicting-idea-it-was-shown",
+    "sync-leaves-a-same-files-neighbor-parallel",
     "sync-files-a-bug-with-found-in",
     "sync-creates-a-milestone-for-a-new-initiative",
     "sync-forecasts-a-question-for-a-person",
@@ -1152,7 +1154,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "52d0dd7fc11f4047f1e3b78cf6cf9eb66b6400021024770044bb523e997b2c10"
+sha256 = "a397a7fd0033f9e24c83389f8acfc21ea76949f8db07397f7d7d79735e6cbbe2"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
@@ -1439,10 +1441,12 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "b404dcd1e402e8a3347f52b19bf75e4755504ce4c31aff33ceebb8fca0b096b2"
+sha256 = "400316231b5d9767302cdc3fe9d5501cbb624b5b6e25b32ae3a6eb9d09eb867d"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",
+    "sync-depends-on-a-conflicting-idea-it-was-shown",
+    "sync-leaves-a-same-files-neighbor-parallel",
     "sync-claims-the-task-a-duplicate-refusal-names",
     "sync-answers-a-required-input-before-claiming",
     "sync-answers-a-required-input-before-finishing",
