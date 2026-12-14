@@ -263,7 +263,7 @@ impl Snapshot {
         for task in self.tasks.iter().filter(|task| task.state == State::Done) {
             let number = self.task(task.label);
             let claim = service
-                .claim_task(access, &octocat(), number, None, false)
+                .claim_task(access, &octocat(), number, None, false, None)
                 .await
                 .map_err(debug)?;
             let met: Vec<u64> = (1..=u64::try_from(task.criteria.len()).unwrap_or(0)).collect();

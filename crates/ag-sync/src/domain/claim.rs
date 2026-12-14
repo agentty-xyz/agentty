@@ -25,11 +25,14 @@ pub struct ClaimRequest {
     pub staleness: Staleness,
     /// Whether the caller asks to end another live claim.
     pub takeover: bool,
+    /// The name of the account's worker the claim is for, if any, which
+    /// [`check_worker`] must accept before the claim is granted.
+    pub worker: Option<String>,
 }
 
 impl ClaimRequest {
     /// Returns the request of `account`'s session labeled `session` for a
-    /// claim whose `claim_id` hashes to `id_hash`.
+    /// claim whose `claim_id` hashes to `id_hash`, for no worker.
     ///
     /// # Errors
     ///
@@ -48,7 +51,21 @@ impl ClaimRequest {
             session: session_label(session)?,
             staleness,
             takeover,
+            worker: None,
         })
+    }
+
+    /// Returns the request for the account's worker `worker`, or for none
+    /// when it is left out or blank.
+    #[must_use]
+    pub fn for_worker(self, worker: Option<&str>) -> Self {
+        Self {
+            worker: worker
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+            ..self
+        }
     }
 
     /// Returns the hold the claim records, taken now.
@@ -58,7 +75,59 @@ impl ClaimRequest {
             claimed_at_ms: self.staleness.now_ms,
             last_activity_at_ms: self.staleness.now_ms,
             session: self.session.clone(),
+            worker: self.worker.clone(),
         }
+    }
+}
+
+/// Returns `request` with the worker it names spelled as `workers`, the
+/// names of the account's workers, spell it, or unchanged when it names
+/// none. A store loads the names in the same step that grants the claim.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `worker` when no worker of the
+/// account bears that name in any letter case.
+pub fn check_worker(request: ClaimRequest, workers: &[String]) -> Result<ClaimRequest, Refusal> {
+    let Some(asked) = &request.worker else {
+        return Ok(request);
+    };
+    let Some(name) = workers.iter().find(|name| name.eq_ignore_ascii_case(asked)) else {
+        return Err(Refusal::invalid(
+            "worker must be the name of one of your account's workers, as report_worker reported \
+             it; report the machine first, or leave worker out",
+        ));
+    };
+
+    Ok(ClaimRequest {
+        worker: Some(name.clone()),
+        ..request
+    })
+}
+
+/// Checks that a creation names a worker, `worker`, only when it `claims`
+/// the new task, since a worker is recorded on a claim.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `worker` for a worker that is not
+/// blank on a creation without a claim.
+pub fn check_worker_claims(claims: bool, worker: Option<&str>) -> Result<(), Refusal> {
+    if !claims && worker.is_some_and(|name| !name.trim().is_empty()) {
+        return Err(Refusal::invalid(
+            "worker names the worker that holds the new task, so it needs claim=true",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Returns whether `hold` names a worker other than the one `request` names.
+/// A request or a hold without a worker names no other worker.
+fn other_worker(hold: &Hold, request: &ClaimRequest) -> bool {
+    match (&hold.worker, &request.worker) {
+        (Some(holding), Some(asking)) => !holding.eq_ignore_ascii_case(asking),
+        _ => false,
     }
 }
 
@@ -94,9 +163,12 @@ impl ClaimDecision {
 
 /// Decides whether `request` may hold `entry`, a task of the project `key`.
 /// A takeover is allowed when the task is stale, or when the caller is the
-/// account that holds it. A claim or a takeover that the rules allow is
-/// refused while a `required` forecast due before start has no recorded
-/// input, which leaves a claim already held as it is.
+/// account that holds it, unless the live claim names one of the account's
+/// workers and the request names another: one worker never ends another's
+/// live claim, while the same worker and a session that names no worker
+/// may. A claim or a takeover that the rules allow is refused while a
+/// `required` forecast due before start has no recorded input, which leaves
+/// a claim already held as it is.
 ///
 /// # Errors
 ///
@@ -116,7 +188,8 @@ pub fn decide(
         return Ok(ClaimDecision::Fresh);
     };
     let stale = request.staleness.is_stale(hold);
-    if request.takeover && (stale || hold.account.github_id == request.account.github_id) {
+    let own = hold.account.github_id == request.account.github_id && !other_worker(hold, request);
+    if request.takeover && (stale || own) {
         entry.task.check_gate(key, When::BeforeStart)?;
 
         return Ok(ClaimDecision::TakeOver);

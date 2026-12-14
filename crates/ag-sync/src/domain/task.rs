@@ -100,6 +100,9 @@ pub struct Hold {
     pub last_activity_at_ms: u64,
     /// The label of the holding session.
     pub session: Option<String>,
+    /// The name of the account's worker the claim was taken for, as the
+    /// worker spelled it then, if any.
+    pub worker: Option<String>,
 }
 
 impl Hold {
@@ -110,6 +113,7 @@ impl Hold {
             github_login: clean::line(&self.account.github_login),
             last_activity_at_ms: self.last_activity_at_ms,
             session: self.session.as_deref().map(clean::line),
+            worker: self.worker.as_deref().map(clean::line),
         }
     }
 }

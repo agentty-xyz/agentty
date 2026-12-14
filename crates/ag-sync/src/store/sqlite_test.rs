@@ -20,9 +20,9 @@ use crate::store::contract::support_test::{
     Joinable, Noticed, TestResult, at, claim, create_tasks, key, new_task, seed,
 };
 use crate::store::contract::{
-    acceptance_test, block_test, call_test, checkpoint_test, claim_test, closure_test,
-    concurrency_test, decision_answer_test, decision_test, dependency_test, edit_test,
-    embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
+    acceptance_test, block_test, call_test, checkpoint_test, claim_test, claim_worker_test,
+    closure_test, concurrency_test, decision_answer_test, decision_test, dependency_test,
+    edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,
@@ -212,7 +212,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 4);
+    assert_eq!(migrations, 5);
 
     Ok(())
 }

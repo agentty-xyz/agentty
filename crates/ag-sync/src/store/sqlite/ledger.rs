@@ -138,6 +138,7 @@ static CLAIM: Table = Table {
         ("last_activity_at_ms", Int),
         ("session", Text),
         ("id_hash", Blob),
+        ("worker", Text),
     ],
     key: 2,
     name: "claim",
@@ -909,6 +910,7 @@ fn claim_row(project: &str, number: u64, claim: &LiveClaim) -> Row {
         .int(claim.hold.last_activity_at_ms)
         .opt_text(claim.hold.session.as_deref())
         .blob(claim.id_hash.as_bytes())
+        .opt_text(claim.hold.worker.as_deref())
 }
 
 /// Reads the live claims of a project by their tasks.
@@ -922,6 +924,7 @@ fn claims(rows: &[Row]) -> Result<HashMap<u64, LiveClaim>, SqliteError> {
         let claimed_at_ms = cells.int()?;
         let last_activity_at_ms = cells.int()?;
         let session = cells.opt_text()?;
+        let id_hash = secret_hash(cells.blob()?)?;
         claims.insert(
             number,
             LiveClaim {
@@ -933,8 +936,9 @@ fn claims(rows: &[Row]) -> Result<HashMap<u64, LiveClaim>, SqliteError> {
                     claimed_at_ms,
                     last_activity_at_ms,
                     session,
+                    worker: cells.opt_text()?,
                 },
-                id_hash: secret_hash(cells.blob()?)?,
+                id_hash,
             },
         );
     }

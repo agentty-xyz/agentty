@@ -230,16 +230,27 @@ A claim says one session holds one task.
   and `release_task` need it. It is the session's proof, because every session of one
   member presents the same token.
 - A session may hold several claims, on tasks that do not depend on one another, even
-  when they touch the same files. Each `claim_id` belongs to the worker doing that task,
+  when they touch the same files. Each `claim_id` belongs to the agent doing that task,
   such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
   characters, when it was taken, and its last activity. Taking the claim and every note
   count as activity.
+- `claim_task` and `create_task` with `claim=true` take an optional `worker`: the name
+  of one of the caller's [workers](#sync-model-workers), in any letter case, which the
+  claim records as the worker spells it. Any other name is refused naming `worker`, and
+  so is a `worker` on a creation without a claim. Every reader of the task sees the
+  holder `on worker "<name>"`.
 - A claim never ends on its own, because Sync cannot tell a long-running session from a
-  dead one. After the stale threshold without activity the task reads `stale`.
+  dead one. After the stale threshold without activity the task reads `stale`. Work that
+  runs on a worker adds a note at least hourly, waits on CI included, so that its claim
+  goes stale only when the work is abandoned.
 - A takeover ends the live claim and gives the caller a new one. It is allowed when the
   task is stale, or when the caller's own account holds the claim, which is how a
   session that lost its `claim_id` recovers. It is always explicit and recorded.
+- One worker never takes over another worker's live claim: a takeover of a claim that is
+  not stale and names a worker is refused when it names another worker. The same worker,
+  and a session of the account that names no worker, may still take it over, and anyone
+  may take over a stale claim.
 
 A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
 optionally the `result_url` of its pull request, which a task that links a pull request
@@ -275,9 +286,11 @@ what it measures with `report_worker`, and Sync keeps the latest report.
   tasks it runs at once, 1 to 32<!--=WORKER_SLOTS_MAX-->, and optionally
   `disk_floor_gb`, the free disk below which it takes no task, 50<!--=DISK_FLOOR_GB-->
   GB when left out. A report never lists tasks.
-- A worker's free slots are its `max_slots` less the tasks it runs, and none while its
-  `load_1m` is at or above its `cores`, its memory pressure is not `normal`, or its free
-  disk is below its floor. No claim names a worker yet, so Sync counts no running task.
+- The tasks a worker runs are its account's live claims that name it, in the projects
+  the account is a member of. `report_worker` lists them, marking the stale ones.
+- A worker's free slots are its `max_slots` less the running tasks that are not stale,
+  and none while its `load_1m` is at or above its `cores`, its memory pressure is not
+  `normal`, or its free disk is below its floor.
 - A report answers at most one task for the worker to take next, so a machine takes on
   work one task at a time. Sync reads the account's projects by key that list a
   repository the worker has, at most 10<!--=WORKER_PROJECTS_READ_MAX--> of them, and
@@ -288,8 +301,6 @@ what it measures with `report_worker`, and Sync keeps the latest report.
   that name no repository are never answered. The answer gives the `claim_task` call
   that takes the task, naming the worker, or says why there is none: no free slot, or
   nothing ready in the projects it scanned. Without a free slot, Sync reads no project.
-  A claim does not record the worker it names yet, so the call takes the task like a
-  claim that names none.
 - Each report with a free slot costs one read of each project it scans and, when a
   project has tasks that wait on others, one roadmap read to order its ready tasks.
   Projects are taken in key order, not by urgency, and a project past the first 10 that

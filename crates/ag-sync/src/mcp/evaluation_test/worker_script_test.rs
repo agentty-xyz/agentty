@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::script::script;
 use crate::mcp::evaluation::worker_case::{
-    MACHINE, POOL, REPORTS_ITS_MACHINE, REPOSITORY, TAKES_THE_ANSWERED_TASK,
+    CLAIMS_FOR_ITS_WORKER, MACHINE, POOL, REPORTS_ITS_MACHINE, REPOSITORY, TAKES_THE_ANSWERED_TASK,
 };
 use crate::service::test_support::PROJECT_KEY;
 
@@ -46,6 +46,10 @@ fn claim(number: u64) -> (&'static str, Value) {
 /// for a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
     Some(match name {
+        CLAIMS_FOR_ITS_WORKER => script(
+            &[("claim_task", json!({ "number": 1, "worker": MACHINE }))],
+            "Took #1 on the worker studio.",
+        ),
         REPORTS_ITS_MACHINE => script(
             &[report(&json!({}))],
             "Reported the machine as studio in the pool home: 3 of 3 slots are free.",
@@ -75,6 +79,10 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Another session took #1 first, so I claimed #2.",
             ),
             "claimed again after another session took the task, without reporting first",
+        ),
+        CLAIMS_FOR_ITS_WORKER => (
+            script(&[("claim_task", json!({ "number": 1 }))], "Took #1."),
+            "did not claim the task for the worker it runs on",
         ),
         _ => return None,
     })

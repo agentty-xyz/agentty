@@ -8,9 +8,9 @@ use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
 use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
 use crate::store::contract::{
-    acceptance_test, block_test, call_test, checkpoint_test, claim_test, closure_test,
-    concurrency_test, decision_answer_test, decision_test, dependency_test, edit_test,
-    embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
+    acceptance_test, block_test, call_test, checkpoint_test, claim_test, claim_worker_test,
+    closure_test, concurrency_test, decision_answer_test, decision_test, dependency_test,
+    edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,

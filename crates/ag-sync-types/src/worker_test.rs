@@ -2,7 +2,8 @@ use crate::human_input::{Kind, Level, When};
 use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
 use crate::model::{HumanInput, HumanInputRecorded, TaskKind, TaskState, TaskSummary};
 use crate::worker::{
-    MemoryPressure, NoSlots, Worker, WorkerReport, free_slots, is_online, no_slots, serves, takes,
+    MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport, free_slots, is_online, no_slots,
+    serves, slots_used, takes,
 };
 
 fn report() -> WorkerReport {
@@ -176,6 +177,12 @@ fn a_worker_is_its_report_beside_what_follows_from_it() -> Result<(), serde_json
         online: true,
         reported_at_ms: 42,
         report: report(),
+        running: vec![RunningTask {
+            number: 7,
+            project: "widgets".to_owned(),
+            stale: false,
+            title: "Ship the widget".to_owned(),
+        }],
     };
 
     // Act
@@ -185,11 +192,45 @@ fn a_worker_is_its_report_beside_what_follows_from_it() -> Result<(), serde_json
     // Assert
     assert_eq!(
         json,
-        r#"{"free_slots":3,"online":true,"report":{"cores":8,"disk_free_gb":120,"disk_total_gb":500,"load_1m":2.5,"load_5m":2.0,"load_15m":1.5,"max_slots":4,"memory_pressure":"normal","name":"studio","pool":"home","repositories":["octo/widgets"]},"reported_at_ms":42}"#
+        r#"{"free_slots":3,"online":true,"report":{"cores":8,"disk_free_gb":120,"disk_total_gb":500,"load_1m":2.5,"load_5m":2.0,"load_15m":1.5,"max_slots":4,"memory_pressure":"normal","name":"studio","pool":"home","repositories":["octo/widgets"]},"reported_at_ms":42,"running":[{"number":7,"project":"widgets","stale":false,"title":"Ship the widget"}]}"#
     );
     assert_eq!(back, worker);
 
     Ok(())
+}
+
+#[test]
+fn a_worker_read_without_running_tasks_runs_none() -> Result<(), serde_json::Error> {
+    // Arrange
+    let json = r#"{"free_slots":4,"online":false,"report":{"cores":8,"disk_free_gb":120,"disk_total_gb":500,"load_1m":2.5,"load_5m":2.0,"load_15m":1.5,"max_slots":4,"memory_pressure":"normal","name":"studio","pool":"home"},"reported_at_ms":42}"#;
+
+    // Act
+    let worker: Worker = serde_json::from_str(json)?;
+
+    // Assert
+    assert_eq!(worker.running, Vec::new());
+
+    Ok(())
+}
+
+#[test]
+fn only_running_tasks_that_are_not_stale_use_a_slot() {
+    // Arrange
+    let task = |number: u64, stale: bool| RunningTask {
+        number,
+        project: "widgets".to_owned(),
+        stale,
+        title: format!("Task {number}"),
+    };
+    let running = [task(1, false), task(2, true), task(3, false)];
+
+    // Act
+    let used = slots_used(&running);
+    let free = free_slots(&report(), used);
+
+    // Assert
+    assert_eq!(used, 2);
+    assert_eq!(free, 2);
 }
 
 #[test]

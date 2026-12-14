@@ -636,6 +636,7 @@ impl SyncMcp {
             repository: arguments.repository,
             session: arguments.session,
             title: arguments.title,
+            worker: arguments.worker,
         };
         let created = self
             .service
@@ -666,6 +667,7 @@ impl SyncMcp {
                     repository: task.repository.or_else(|| arguments.repository.clone()),
                     session: arguments.session.clone(),
                     title: task.title,
+                    worker: None,
                 },
             })
             .collect();
@@ -686,6 +688,7 @@ impl SyncMcp {
                 arguments.number,
                 arguments.session.as_deref(),
                 arguments.takeover,
+                arguments.worker.as_deref(),
             )
             .await;
 

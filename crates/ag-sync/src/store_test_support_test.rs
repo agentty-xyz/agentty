@@ -34,7 +34,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
-use crate::domain::worker::Reported;
+use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
 
 /// A store that fails every operation, except that it may authenticate
@@ -734,6 +734,10 @@ impl Store for FailingStore {
     }
 
     async fn workers(&self, _github_id: u64) -> Result<Vec<Reported>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn worker_claims(&self, _github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
         Err(unavailable())
     }
 

@@ -62,6 +62,7 @@ fn request(title: &str, claim: bool) -> TaskRequest {
         repository: None,
         session: Some("api".to_owned()),
         title: title.to_owned(),
+        worker: None,
     }
 }
 
@@ -349,15 +350,15 @@ async fn the_status_bounds_stale_and_active_tasks_apart() -> TestResult {
     }
     for number in 1..=stale {
         service
-            .claim_task(project, &octocat(), number, Some("studio"), false)
+            .claim_task(project, &octocat(), number, Some("studio"), false, None)
             .await?;
     }
     harness.clock.advance(STALE_AFTER_MS + 1);
     service
-        .claim_task(project, &octocat(), stale + 1, None, false)
+        .claim_task(project, &octocat(), stale + 1, None, false, None)
         .await?;
     let finished = service
-        .claim_task(project, &octocat(), stale + 2, None, false)
+        .claim_task(project, &octocat(), stale + 2, None, false, None)
         .await?;
     service
         .finish_task(
@@ -551,7 +552,7 @@ async fn administrators_create_cancel_and_release_tasks() -> TestResult {
         .create_task_as_administrator(&project, &admin_task("Parent"))
         .await?;
     service
-        .claim_task(&harness.project, &octocat(), 1, None, false)
+        .claim_task(&harness.project, &octocat(), 1, None, false, None)
         .await?;
     service
         .create_milestone(
@@ -938,7 +939,7 @@ async fn issuing_a_secret_fails_when_randomness_does() -> TestResult {
         .create_task(&harness.project, &octocat(), &request("Claimed", true))
         .await;
     let claimed = service
-        .claim_task(&harness.project, &octocat(), 1, None, false)
+        .claim_task(&harness.project, &octocat(), 1, None, false, None)
         .await;
 
     // Assert
@@ -1872,7 +1873,7 @@ async fn a_claim_says_what_it_waits_on_and_a_finish_what_it_made_ready() -> Test
 
     // Act
     let waiting = service
-        .claim_task(project, &octocat(), 2, Some("stack"), false)
+        .claim_task(project, &octocat(), 2, Some("stack"), false, None)
         .await?;
     let finished = service
         .finish_task(
@@ -1885,7 +1886,7 @@ async fn a_claim_says_what_it_waits_on_and_a_finish_what_it_made_ready() -> Test
         )
         .await?;
     let free = service
-        .claim_task(project, &hubot(), 3, None, false)
+        .claim_task(project, &hubot(), 3, None, false, None)
         .await?;
 
     // Assert
@@ -1928,7 +1929,7 @@ async fn agents_create_claim_note_finish_and_release() -> TestResult {
         )
         .await?;
     let claimed = service
-        .claim_task(project, &hubot(), 2, Some("docs"), false)
+        .claim_task(project, &hubot(), 2, Some("docs"), false, None)
         .await?;
     let released = service
         .release_task(project, &hubot(), 2, &claimed.claim_id, Some(" "))
@@ -1971,7 +1972,9 @@ async fn takeovers_name_the_holder_they_replaced() -> TestResult {
     harness.clock.advance(STALE_AFTER_MS + 1);
 
     // Act
-    let taken = service.claim_task(project, &hubot(), 1, None, true).await?;
+    let taken = service
+        .claim_task(project, &hubot(), 1, None, true, None)
+        .await?;
 
     // Assert
     assert_eq!(
@@ -2004,7 +2007,7 @@ async fn agent_input_is_validated_before_the_store() -> TestResult {
         .create_task(project, &octocat(), &request("", true))
         .await;
     let long_label = service
-        .claim_task(project, &octocat(), 1, Some(&"s".repeat(101)), true)
+        .claim_task(project, &octocat(), 1, Some(&"s".repeat(101)), true, None)
         .await;
     let empty_note = service
         .add_note(project, &octocat(), 1, &claim_id, " ")
@@ -3030,7 +3033,7 @@ async fn a_finished_task_names_no_dependent_ready_that_waits_on_a_milestone() ->
             .await?;
     }
     let claim = service
-        .claim_task(project, &octocat(), 2, Some("api"), false)
+        .claim_task(project, &octocat(), 2, Some("api"), false, None)
         .await?;
 
     // Act

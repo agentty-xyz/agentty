@@ -51,6 +51,7 @@ fn plain(title: &str) -> TaskRequest {
         repository: None,
         session: Some("api".to_owned()),
         title: title.to_owned(),
+        worker: None,
     }
 }
 

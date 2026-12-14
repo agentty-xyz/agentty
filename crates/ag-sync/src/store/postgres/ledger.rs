@@ -1716,7 +1716,8 @@ impl Ledger {
         self.end_claim(number, hold.claimed_at_ms).await?;
         sqlx::query(
             "INSERT INTO claims (project_id, task_number, id_hash, github_id, github_login, \
-             session, claimed_at_ms, last_activity_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             session, claimed_at_ms, last_activity_at_ms, worker) VALUES ($1, $2, $3, $4, $5, $6, \
+             $7, $8, $9)",
         )
         .bind(self.project)
         .bind(number.cast_signed())
@@ -1726,6 +1727,7 @@ impl Ledger {
         .bind(&hold.session)
         .bind(hold.claimed_at_ms.cast_signed())
         .bind(hold.last_activity_at_ms.cast_signed())
+        .bind(&hold.worker)
         .execute(&mut *self.transaction)
         .await?;
         self.append(
@@ -1739,6 +1741,25 @@ impl Ledger {
         .await?;
 
         Ok(())
+    }
+
+    /// Returns `request` as [`claim::check_worker`] accepts it against the
+    /// names of its account's workers, read in this transaction. A request
+    /// that names no worker reads none.
+    pub(crate) async fn checked_worker(
+        &mut self,
+        request: ClaimRequest,
+    ) -> Result<ClaimRequest, SyncError> {
+        if request.worker.is_none() {
+            return Ok(request);
+        }
+        let workers: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM workers WHERE github_id = $1")
+                .bind(request.account.github_id.cast_signed())
+                .fetch_all(&mut *self.transaction)
+                .await?;
+
+        Ok(claim::check_worker(request, &workers)?)
     }
 
     /// Returns the session label of task `number`'s live claim when `proof`

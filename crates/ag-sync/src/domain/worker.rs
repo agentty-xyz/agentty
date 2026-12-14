@@ -10,9 +10,11 @@ use ag_sync_types::limit::{
     WORKERS_MAX,
 };
 use ag_sync_types::repository;
-use ag_sync_types::worker::{self, Worker, WorkerReport};
+use ag_sync_types::worker::{self, RunningTask, Worker, WorkerReport};
 
+use crate::domain::project::ProjectKey;
 use crate::domain::refusal::Refusal;
+use crate::domain::task::{Hold, Staleness};
 
 /// The latest report of a worker, and when Sync took it.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,16 +26,48 @@ pub struct Reported {
 }
 
 impl Reported {
-    /// Returns the worker as an answer shows it at `now_ms`, while it runs
-    /// `running` tasks.
-    pub fn view(&self, now_ms: u64, running: u32) -> Worker {
+    /// Returns the worker as an answer shows it at `staleness`, with the
+    /// tasks of `claims`, live claims of its account, that name it.
+    pub fn view(&self, staleness: Staleness, claims: &[WorkerClaim]) -> Worker {
+        let running: Vec<RunningTask> = claims
+            .iter()
+            .filter(|claim| {
+                claim
+                    .hold
+                    .worker
+                    .as_deref()
+                    .is_some_and(|name| key(name) == key(&self.report.name))
+            })
+            .map(|claim| RunningTask {
+                number: claim.number,
+                project: claim.project.as_str().to_owned(),
+                stale: staleness.is_stale(&claim.hold),
+                title: claim.title.clone(),
+            })
+            .collect();
+
         Worker {
-            free_slots: worker::free_slots(&self.report, running),
-            online: worker::is_online(self.reported_at_ms, now_ms),
+            free_slots: worker::free_slots(&self.report, worker::slots_used(&running)),
+            online: worker::is_online(self.reported_at_ms, staleness.now_ms),
             reported_at_ms: self.reported_at_ms,
             report: self.report.clone(),
+            running,
         }
     }
+}
+
+/// A live claim of an account that names one of its workers, with the task
+/// it holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkerClaim {
+    /// The claim.
+    pub hold: Hold,
+    /// The task's number.
+    pub number: u64,
+    /// The key of the task's project.
+    pub project: ProjectKey,
+    /// The task's title.
+    pub title: String,
 }
 
 /// Returns the key that holds one worker per account and name whatever the

@@ -2,11 +2,13 @@ use ag_sync_types::human_input::{Kind, Level, When};
 use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskState};
 
 use crate::clock::test_support::TEST_NOW_MS;
-use crate::domain::claim::{ClaimDecision, ClaimRequest, check_held, check_proof, decide};
+use crate::domain::claim::{
+    ClaimDecision, ClaimRequest, check_held, check_proof, check_worker, check_worker_claims, decide,
+};
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{Gated, Refusal};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::test_support::{held, now, open_task, unheld};
+use crate::domain::task::test_support::{held, held_by_worker, now, open_task, unheld};
 use crate::domain::task::{Hold, TaskStatus};
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 
@@ -69,6 +71,7 @@ fn requests_clean_the_label_and_record_a_hold_taken_now() -> Result<(), Refusal>
             claimed_at_ms: TEST_NOW_MS,
             last_activity_at_ms: TEST_NOW_MS,
             session: Some("review".to_owned()),
+            worker: None,
         }
     );
     assert_eq!(
@@ -165,6 +168,104 @@ fn a_takeover_is_allowed_when_stale_or_by_the_holding_account() -> Result<(), Re
             ..
         })
     ));
+
+    Ok(())
+}
+
+#[test]
+fn a_request_names_its_worker_and_the_hold_records_it() -> Result<(), Refusal> {
+    // Arrange
+    let named = request(false)?.for_worker(Some(" studio "));
+    let blank = request(false)?.for_worker(Some("  "));
+    let none = request(false)?.for_worker(None);
+
+    // Act
+    let hold = named.hold();
+
+    // Assert
+    assert_eq!(hold.worker.as_deref(), Some("studio"));
+    assert_eq!(hold.to_api().worker.as_deref(), Some("studio"));
+    assert_eq!(blank.worker, None);
+    assert_eq!(none.worker, None);
+
+    Ok(())
+}
+
+#[test]
+fn a_worker_must_be_one_of_the_accounts_workers_spelled_as_it_reported() -> Result<(), Refusal> {
+    // Arrange
+    let workers = ["Studio".to_owned(), "laptop".to_owned()];
+
+    // Act
+    let named = check_worker(request(false)?.for_worker(Some("STUDIO")), &workers)?;
+    let unnamed = check_worker(request(false)?, &workers)?;
+    let unknown = check_worker(request(false)?.for_worker(Some("tower")), &workers);
+
+    // Assert
+    assert_eq!(named.worker.as_deref(), Some("Studio"));
+    assert_eq!(unnamed.worker, None);
+    assert!(matches!(
+        unknown,
+        Err(Refusal::Invalid(message)) if message.starts_with("worker must be")
+    ));
+
+    Ok(())
+}
+
+#[test]
+fn only_a_creation_that_claims_names_a_worker() {
+    // Arrange
+    let cases = [
+        (true, Some("studio")),
+        (false, None),
+        (false, Some(" ")),
+        (false, Some("studio")),
+    ];
+
+    // Act
+    let checked: Vec<bool> = cases
+        .iter()
+        .map(|(claims, worker)| check_worker_claims(*claims, *worker).is_ok())
+        .collect();
+
+    // Assert
+    assert_eq!(checked, [true, true, true, false]);
+}
+
+#[test]
+fn one_worker_never_takes_over_another_workers_live_claim() -> Result<(), Refusal> {
+    // Arrange
+    let live = held_by_worker(open_task(1, "Live"), hubot(), "studio", TEST_NOW_MS);
+    let quiet = held_by_worker(
+        open_task(2, "Quiet"),
+        hubot(),
+        "studio",
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+    let unnamed = held(open_task(3, "Unnamed"), hubot(), TEST_NOW_MS);
+    let laptop = request(true)?.for_worker(Some("laptop"));
+
+    // Act
+    let other_worker = decide(&live, &laptop, &key()?);
+    let same_worker = decide(&live, &request(true)?.for_worker(Some("Studio")), &key()?);
+    let no_worker = decide(&live, &request(true)?, &key()?);
+    let stale = decide(&quiet, &laptop, &key()?);
+    let held_without_worker = decide(&unnamed, &laptop, &key()?);
+
+    // Assert
+    assert!(matches!(
+        other_worker,
+        Err(Refusal::TaskHeld {
+            number: 1,
+            state: TaskState::InProgress,
+            takeover_refused: true,
+            ..
+        })
+    ));
+    assert_eq!(same_worker, Ok(ClaimDecision::TakeOver));
+    assert_eq!(no_worker, Ok(ClaimDecision::TakeOver));
+    assert_eq!(stale, Ok(ClaimDecision::TakeOver));
+    assert_eq!(held_without_worker, Ok(ClaimDecision::TakeOver));
 
     Ok(())
 }

@@ -63,6 +63,7 @@ fn entries_answer_their_summary_and_whole_task() {
         github_login: "octocat".to_owned(),
         last_activity_at_ms: TEST_NOW_MS,
         session: Some("api".to_owned()),
+        worker: None,
     };
     assert_eq!(
         summary,

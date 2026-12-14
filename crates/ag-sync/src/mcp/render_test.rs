@@ -11,7 +11,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
-use ag_sync_types::worker::{MemoryPressure, NoSlots, Worker, WorkerReport};
+use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
     INTERNAL_FAILURE, NO_SUCH_PROJECT, WORKER_NEEDS_ACCOUNT_TOKEN, blocked, canceled, changes,
@@ -51,6 +51,7 @@ fn holder(session: Option<&str>) -> Holder {
         github_login: "octocat".to_owned(),
         last_activity_at_ms: TEST_NOW_MS,
         session: session.map(str::to_owned),
+        worker: None,
     }
 }
 
@@ -3123,7 +3124,116 @@ fn worker(name: &str, online: bool, free_slots: u32) -> Worker {
             pool: "home".to_owned(),
             repositories: Vec::new(),
         },
+        running: Vec::new(),
     }
+}
+
+#[test]
+fn a_report_lists_the_tasks_its_worker_runs_and_marks_the_stale_ones() {
+    // Arrange
+    let mut studio = worker("studio", true, 3);
+    studio.running = vec![
+        RunningTask {
+            number: 3,
+            project: "acme".to_owned(),
+            stale: false,
+            title: "Ship the widget".to_owned(),
+        },
+        RunningTask {
+            number: 5,
+            project: "relay".to_owned(),
+            stale: true,
+            title: "Fix the relay".to_owned(),
+        },
+    ];
+
+    // Act
+    let text = worker_reported(&WorkerReported {
+        next: WorkerNext::NothingReady,
+        pool: Vec::new(),
+        worker: studio,
+    });
+
+    // Assert
+    assert!(
+        text.starts_with(
+            "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nRunning tasks:\n- \
+             acme #3 Ship the widget\n- relay #5 Fix the relay (stale, so it uses no slot: add a \
+             note if its work goes on, or release it)\nNext task: none is ready"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
+    // Arrange
+    let on_studio = Holder {
+        worker: Some("studio".to_owned()),
+        ..holder(Some("api"))
+    };
+    let task = TaskSummary {
+        holder: Some(on_studio.clone()),
+        ..summary(3, TaskState::InProgress, "Ship")
+    };
+    let granted = GrantedClaim {
+        claim_id: "clm_1".to_owned(),
+        replaced: None,
+        task: task.clone(),
+        waits_on: Vec::new(),
+    };
+    let refused = Refusal::TaskHeld {
+        holder: on_studio,
+        number: 3,
+        state: TaskState::InProgress,
+        takeover_refused: true,
+    };
+    let refused_without_worker = Refusal::TaskHeld {
+        holder: holder(Some("api")),
+        number: 3,
+        state: TaskState::InProgress,
+        takeover_refused: true,
+    };
+
+    let created_held = CreatedTask {
+        claim_id: Some("clm_1".to_owned()),
+        dependencies: Vec::new(),
+        related: Vec::new(),
+        task,
+    };
+
+    // Act
+    let claim = claimed(&granted);
+    let creation = created(&created_held);
+    let refusal_text = refusal(&refused, STALE_AFTER_MS);
+    let without_worker = refusal(&refused_without_worker, STALE_AFTER_MS);
+
+    // Assert
+    assert!(
+        claim.starts_with("You hold #3 Ship on worker \"studio\".\n"),
+        "{claim}"
+    );
+    assert!(
+        creation.starts_with("Created #3 Ship on worker \"studio\".\n"),
+        "{creation}"
+    );
+    assert!(
+        refusal_text.starts_with(
+            "#3 is held by octocat in session \"api\" on worker \"studio\", last active"
+        ),
+        "{refusal_text}"
+    );
+    assert!(
+        refusal_text.contains(
+            "It is not stale and held by another account or by another of your workers, so it \
+             cannot be taken over"
+        ),
+        "{refusal_text}"
+    );
+    assert!(
+        without_worker.contains("It is not stale and not your account's claim, so it"),
+        "{without_worker}"
+    );
 }
 
 #[test]

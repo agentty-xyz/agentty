@@ -127,6 +127,15 @@ impl Scope {
         }
     }
 
+    /// Returns this scope with the workers of the account `github_id`
+    /// added, which a claim that names a worker is checked against.
+    pub(super) fn with_workers(self, github_id: u64) -> Self {
+        Self {
+            workers: Some(github_id),
+            ..self
+        }
+    }
+
     /// Returns the scope of the token whose secret has the hash `hash`.
     pub(super) fn token(hash: &SecretHash) -> Self {
         Self {

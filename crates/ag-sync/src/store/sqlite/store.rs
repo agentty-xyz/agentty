@@ -41,7 +41,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
-use crate::domain::worker::Reported;
+use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
@@ -307,7 +307,7 @@ impl Store for SqliteStore {
     ) -> Result<TaskEntry, SyncError> {
         delegate!(
             self,
-            Scope::project(project),
+            Scope::project(project).with_workers(task.creator.github_id),
             Mode::Write,
             create_task(project, task)
         )
@@ -759,7 +759,7 @@ impl Store for SqliteStore {
     ) -> Result<Claimed, SyncError> {
         delegate!(
             self,
-            Scope::project(project),
+            Scope::project(project).with_workers(request.account.github_id),
             Mode::Write,
             claim_task(project, number, request)
         )
@@ -1151,6 +1151,15 @@ impl Store for SqliteStore {
             Scope::workers(github_id),
             Mode::Read,
             workers(github_id)
+        )
+    }
+
+    async fn worker_claims(&self, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
+        delegate!(
+            self,
+            Scope::member(github_id),
+            Mode::Read,
+            worker_claims(github_id)
         )
     }
 

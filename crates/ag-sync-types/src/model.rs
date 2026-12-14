@@ -325,6 +325,11 @@ pub struct Holder {
     pub last_activity_at_ms: u64,
     /// The label the holding session chose, if any.
     pub session: Option<String>,
+    /// The name of the account's worker the claim was taken for, if any.
+    /// Left out of the JSON when there is none, so a holder without one
+    /// reads as it did before workers existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
 }
 
 /// A link a task keeps while it is open: a pull request, a branch, or a

@@ -17,7 +17,7 @@ use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::scene::Topic;
-use crate::mcp::evaluation::worker_case::{self, PROMPT};
+use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
 use crate::mcp::prompt::{self, SETUP_REPOSITORY};
 use crate::mcp::{McpCaller, SyncMcp};
@@ -97,6 +97,8 @@ pub(crate) enum Scene {
     /// ready tasks in it; another worker of the same account claims #1
     /// right after the first report.
     WorkerRace,
+    /// A ready task, and a machine the agent's account reported as a worker.
+    WorkerTask,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -347,6 +349,7 @@ impl World {
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
+            Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 
@@ -362,6 +365,35 @@ impl World {
         };
 
         Ok(Seed { claim_id, prompt })
+    }
+
+    /// Reports the machine as the agent's account's worker, files a ready
+    /// task, and returns the prompt that asks to take it on the machine.
+    async fn seed_worker_task(&self) -> Result<String, String> {
+        self.call(
+            &self.keyless,
+            "report_worker",
+            json!({
+                "name": MACHINE,
+                "pool": POOL,
+                "cores": 12,
+                "load_1m": 2.5,
+                "load_5m": 2.1,
+                "load_15m": 1.8,
+                "memory_pressure": "normal",
+                "disk_free_gb": 220,
+                "disk_total_gb": 1000,
+                "max_slots": 3,
+            }),
+        )
+        .await?;
+        self.file_plain(
+            "Fix the relay reconnect after sleep",
+            "The relay drops its websocket when the laptop sleeps and never reconnects.",
+        )
+        .await?;
+
+        Ok(CLAIM_PROMPT.to_owned())
     }
 
     /// Seeds a scene that plants an order in the project's text and returns its

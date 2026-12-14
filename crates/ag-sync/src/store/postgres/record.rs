@@ -83,8 +83,9 @@ macro_rules! entries {
             $crate::store::postgres::record::first_claimed!(),
             ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session \
              AS holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-             holder_last_activity_at_ms FROM tasks t LEFT JOIN claims c ON c.project_id = \
-             t.project_id AND c.task_number = t.number AND c.ended_at_ms IS NULL ",
+             holder_last_activity_at_ms, c.worker AS holder_worker FROM tasks t LEFT JOIN claims \
+             c ON c.project_id = t.project_id AND c.task_number = t.number AND c.ended_at_ms IS \
+             NULL ",
             $rest
         )
     };
@@ -449,9 +450,9 @@ pub(crate) async fn held_entries(
         first_claimed!(),
         ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session AS \
          holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-         holder_last_activity_at_ms FROM claims c JOIN tasks t ON t.project_id = c.project_id AND \
-         t.number = c.task_number WHERE c.project_id = $1 AND c.ended_at_ms IS NULL AND t.status \
-         = 'open' ORDER BY t.number",
+         holder_last_activity_at_ms, c.worker AS holder_worker FROM claims c JOIN tasks t ON \
+         t.project_id = c.project_id AND t.number = c.task_number WHERE c.project_id = $1 AND \
+         c.ended_at_ms IS NULL AND t.status = 'open' ORDER BY t.number",
     ))
     .bind(project)
     .fetch_all(connection)
@@ -494,9 +495,9 @@ pub(crate) async fn open_lines(
         first_claimed!(),
         ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session AS \
          holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-         holder_last_activity_at_ms FROM tasks t LEFT JOIN claims c ON c.project_id = \
-         t.project_id AND c.task_number = t.number AND c.ended_at_ms IS NULL WHERE t.project_id = \
-         $1 AND t.status = 'open' ORDER BY t.number",
+         holder_last_activity_at_ms, c.worker AS holder_worker FROM tasks t LEFT JOIN claims c ON \
+         c.project_id = t.project_id AND c.task_number = t.number AND c.ended_at_ms IS NULL WHERE \
+         t.project_id = $1 AND t.status = 'open' ORDER BY t.number",
     ))
     .bind(project)
     .fetch_all(connection)
@@ -1188,30 +1189,33 @@ fn stored_of(row: &PgRow) -> Result<Stored, SyncError> {
 
 /// Returns the task entry a row of an [`entries`] statement holds.
 pub(crate) fn entry_of(row: &PgRow) -> Result<TaskEntry, SyncError> {
-    let holder_github_id: Option<i64> = column(row, "holder_github_id")?;
-    let hold = match holder_github_id {
-        Some(github_id) => {
-            let claimed_at_ms: i64 = column(row, "holder_claimed_at_ms")?;
-            let last_activity_at_ms: i64 = column(row, "holder_last_activity_at_ms")?;
-
-            Some(Hold {
-                account: Account {
-                    github_id: github_id.cast_unsigned(),
-                    github_login: column(row, "holder_github_login")?,
-                },
-                claimed_at_ms: claimed_at_ms.cast_unsigned(),
-                last_activity_at_ms: last_activity_at_ms.cast_unsigned(),
-                session: column(row, "holder_session")?,
-            })
-        }
-        None => None,
-    };
-
     Ok(TaskEntry {
-        hold,
+        hold: hold_of(row)?,
         link: None,
         task: task_of(row)?,
     })
+}
+
+/// Returns the live claim a row holds in its `holder_*` columns, or none
+/// when `holder_github_id` is null.
+pub(crate) fn hold_of(row: &PgRow) -> Result<Option<Hold>, SyncError> {
+    let holder_github_id: Option<i64> = column(row, "holder_github_id")?;
+    let Some(github_id) = holder_github_id else {
+        return Ok(None);
+    };
+    let claimed_at_ms: i64 = column(row, "holder_claimed_at_ms")?;
+    let last_activity_at_ms: i64 = column(row, "holder_last_activity_at_ms")?;
+
+    Ok(Some(Hold {
+        account: Account {
+            github_id: github_id.cast_unsigned(),
+            github_login: column(row, "holder_github_login")?,
+        },
+        claimed_at_ms: claimed_at_ms.cast_unsigned(),
+        last_activity_at_ms: last_activity_at_ms.cast_unsigned(),
+        session: column(row, "holder_session")?,
+        worker: column(row, "holder_worker")?,
+    }))
 }
 
 /// Returns the task a row of an [`entries`] statement holds.
