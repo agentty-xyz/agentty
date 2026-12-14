@@ -34,8 +34,9 @@ flowchart LR
   harness offers none until the host gives it one.
 - **Host approvals** — an optional `ApprovalHandler` decides every call that changes
   state, within a bounded decision timeout.
-- **Validated output** — every turn validates against a caller-supplied JSON schema, or
-  as bounded plain text on models that support text output.
+- **Validated output** — every turn has an `OutputMode`: `OutputMode::Json` validated
+  against a caller-supplied schema, or `OutputMode::Text` as bounded plain text on
+  models that support it.
 - **Durable sessions** — SQLite by default, or a memory store for one process.
 - **Provider-neutral models** — built-in Muse, Kimi, Qwen, DeepSeek, Z.ai GLM, MiniMax,
   Tencent Hy, Gemini, OpenAI, ChatGPT-plan, Claude, and generic OpenAI-compatible
@@ -105,8 +106,9 @@ provider family on their own. Dependents enable the features they use explicitly
 ## Agent loop
 
 A turn continues until the model responds without requesting a tool, and that terminal
-response must satisfy the caller's schema. There is no tool-call limit: cancellation and
-the required `ContextBudget` bound a turn.
+response must satisfy the turn's output mode: the caller's schema, or bounded plain
+text. There is no tool-call limit: cancellation and the required `ContextBudget` bound a
+turn.
 
 A run's optional `RunLimits` (requests, reported tokens, tool calls, wall clock) are
 checked before each request and tool batch, so a stopped turn never starts work beyond
@@ -214,8 +216,9 @@ the cap reset on `switch_model` or estimator replacement. `TurnReport` and
 - Reservation and model switching run in one store-owned atomic section. Within one
   process, a single reservation lifecycle owns admission, lease renewal, finalization,
   and recovery of abandoned owners.
-- A session stores a default output mode: a JSON schema, or none for plain text. A run
-  or turn may select another mode without changing it.
+- A session stores a default output mode: `OutputMode::Json` with its schema, or
+  `OutputMode::Text`, stored as no schema. A run or turn may select another mode without
+  changing it.
 - Per-turn host instructions follow the turn's input, after the system prompt and
   replayed history, so they never change the cached prompt prefix. They are journaled
   with the turn and sent with each of its requests, but later turns replay it without
@@ -456,10 +459,11 @@ subfolder loading are combined:
 
 `ag-router` owns the built-in Chat Completions, `OpenAI` Responses, and Anthropic
 Messages transports, provider wire policies, and local JSON Schema validation. Every
-request names a `provider/model` and a `JsonSchemaFormat`; terminal output is validated
-JSON, while function calls return to the harness for execution. The harness keeps tool
-permissions, sessions, lifecycle events, and telemetry. The router streams every
-protocol's deltas to an observer but has no automatic provider fallback.
+request names a `provider/model` and, unless the turn asks for plain text, a
+`JsonSchemaFormat`; structured terminal output is validated JSON, while function calls
+return to the harness for execution. The harness keeps tool permissions, sessions,
+lifecycle events, and telemetry. The router streams every protocol's deltas to an
+observer but has no automatic provider fallback.
 
 Providers are data, not code. A `ProviderSpec` names its `WireProtocol`, base URL,
 authentication (none, a bearer key, a named header, or a refreshing credential), extra
@@ -562,8 +566,10 @@ response. Diagnostics never include model content.
 
 - `TurnInput` carries ordered, bounded text and image blocks.
 - Image support is opt-in per model and validated before any provider request.
-- Every turn requires an `OutputSchema`. The harness validates the terminal response
-  locally and returns typed errors instead of falling back to unstructured text.
+- Every turn has an `OutputMode`: `OutputMode::Json` with an `OutputSchema`, which the
+  harness validates locally and never relaxes to unstructured text, or
+  `OutputMode::Text` on a model that supports text output. Any other model fails the
+  turn with `ModelError::UnsupportedOutputMode`.
 - Claude models state the schema in the prompt rather than constraining decoding, which
   can loop inside long JSON strings. The router stops any streamed answer that starts
   repeating itself. Rejected answers get two corrections; a model with a fallback
