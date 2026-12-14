@@ -27,7 +27,7 @@ repos:
         stages: [pre-commit]
 
   - repo: https://github.com/renovatebot/pre-commit-hooks
-    rev: 45.6.3
+    rev: 45.17.1
     hooks:
       # Validates `.github/renovate.json5`, the only file this hook selects here.
       - id: renovate-config-validator
@@ -43,16 +43,18 @@ repos:
         language: python
         additional_dependencies:
           - mdformat==1.0.0
-          - mdformat-front-matters==2.0.0
+          - mdformat-front-matters==2.2.0
           - mdformat-gfm==1.0.0
-        args: ['--wrap', '88']
+        # `--wrap` would also fold YAML front matter, leaving trailing spaces that the
+        # whitespace hook strips; keep front matter values on one line.
+        args: ['--wrap', '88', '--wrap-front-matter', '0']
         files: \.(md|markdown)$
       - id: djlint-reformat
         name: djlint reformat
         description: Format HTML files and embedded CSS blocks.
         entry: python -X cpu_count=1 -m djlint --reformat --format-css
         language: python
-        additional_dependencies: [djlint==1.54.2]
+        additional_dependencies: [djlint==1.54.5]
         files: \.html?$
       - id: rustfmt-fix
         name: rustfmt fix
