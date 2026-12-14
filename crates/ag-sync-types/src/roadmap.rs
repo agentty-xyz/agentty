@@ -1,6 +1,7 @@
 //! The rules of a project's roadmap, which Sync's stores and its readers both
 //! build their answers by: what an open task waits on, its roadmap state, its
-//! wave, what it holds up, the longest chain, the lanes, and the cut.
+//! wave, what it holds up, the longest chain, the lanes, the cut, and how
+//! much of the work can run at once.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,12 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::dependency::{Edge, Status};
 use crate::limit::{
-    ROADMAP_CHAIN, ROADMAP_LANES, ROADMAP_OPEN_TASKS, ROADMAP_TASKS, ROADMAP_UNFOLDED_TASKS,
+    ROADMAP_CHAIN, ROADMAP_CHAIN_TRIES, ROADMAP_LANES, ROADMAP_MOST_WAITED_ON, ROADMAP_OPEN_TASKS,
+    ROADMAP_TASKS, ROADMAP_UNFOLDED_TASKS,
 };
 use crate::milestone::{self, Reach};
 use crate::model::{
-    Blocked, ChainStep, DoneWork, Holder, MilestoneStatus, Project, Roadmap, RoadmapCounts,
-    RoadmapLane, RoadmapScope, RoadmapTask, TaskCounts, TaskKind, TaskLink, TaskState, WaveCounts,
+    Blocked, ChainDependency, ChainStep, DoneWork, Holder, MilestoneStatus, Parallel, Project,
+    Roadmap, RoadmapCounts, RoadmapLane, RoadmapScope, RoadmapTask, TaskCounts, TaskKind, TaskLink,
+    TaskState, WaitedOn, WaveCounts, WaveWidth,
 };
 
 /// What a task is on a roadmap: the first of these that applies.
@@ -360,41 +363,52 @@ pub fn build(
         let state = RoadmapState::of(closed.state, &Unmet::default(), false);
         tally.add(closed.milestone, closed.state, state, None, closed.count);
     }
-    let (overflow, tasks, taken, (chain, chain_length, chain_passes_checkpoint), checkpoints) =
-        match read.open {
-            OpenRead::Counted(counts) => {
-                for open in &counts {
-                    tally.add_state(open.milestone, open.state, open.count);
-                }
-
-                (true, Vec::new(), 0, (Vec::new(), 0, false), 0)
+    let (
+        overflow,
+        tasks,
+        taken,
+        (chain, chain_length, chain_passes_checkpoint),
+        checkpoints,
+        parallel,
+    ) = match read.open {
+        OpenRead::Counted(counts) => {
+            for open in &counts {
+                tally.add_state(open.milestone, open.state, open.count);
             }
-            OpenRead::Tasks(open) => {
-                let rows = rows(open, &read.dependencies, &read.milestones, time);
-                for row in rows.values() {
-                    let stored = time.state_of(row.holder.as_ref());
-                    tally.add(row.milestone, stored, row.state, row.wave, 1);
-                }
-                let (mut tasks, taken) = cut(&rows, &tally, limits.tasks);
-                if done_shown {
-                    let left = limits.tasks.saturating_sub(tasks.len());
-                    tasks.extend(read.done.into_iter().take(left).map(done_row));
-                }
 
-                let checkpoints = rows
-                    .values()
-                    .filter(|row| row.kind == TaskKind::Checkpoint && tally.in_scope(row.milestone))
-                    .count();
-
-                (
-                    false,
-                    tasks,
-                    taken,
-                    chain(&rows, &tally),
-                    u64::try_from(checkpoints).unwrap_or(u64::MAX),
-                )
+            (true, Vec::new(), 0, (Vec::new(), 0, false), 0, None)
+        }
+        OpenRead::Tasks(open) => {
+            let edges = edges(&read.dependencies);
+            let rows = rows(open, &read.dependencies, &edges, &read.milestones, time);
+            for row in rows.values() {
+                let stored = time.state_of(row.holder.as_ref());
+                tally.add(row.milestone, stored, row.state, row.wave, 1);
             }
-        };
+            let (mut tasks, taken) = cut(&rows, &tally, limits.tasks);
+            if done_shown {
+                let left = limits.tasks.saturating_sub(tasks.len());
+                tasks.extend(read.done.into_iter().take(left).map(done_row));
+            }
+
+            let checkpoints = rows
+                .values()
+                .filter(|row| row.kind == TaskKind::Checkpoint && tally.in_scope(row.milestone))
+                .count();
+            let walked = walk(&rows, &tally);
+            let chain = chain(&walked);
+            let parallel = parallel(&rows, &tally, &walked, chain.1, &edges);
+
+            (
+                false,
+                tasks,
+                taken,
+                chain,
+                u64::try_from(checkpoints).unwrap_or(u64::MAX),
+                Some(parallel),
+            )
+        }
+    };
     let waves = tasks_waves(&tally);
     let (lanes, more_lanes) = tally.lanes(read.milestones, limits.lanes, overflow);
     let scoped = tally.scope;
@@ -410,6 +424,7 @@ pub fn build(
         more_lanes,
         more_tasks: scoped.states.open().saturating_sub(taken),
         overflow,
+        parallel,
         project: read.project,
         read_at_ms: time.read_at_ms,
         scope,
@@ -445,13 +460,25 @@ fn done_row(task: DoneTask) -> RoadmapTask {
     }
 }
 
+/// Returns the edge of each of `dependencies`.
+fn edges(dependencies: &[ReadDependency]) -> Vec<Edge> {
+    dependencies
+        .iter()
+        .map(|dependency| Edge {
+            depends_on: dependency.depends_on,
+            task: dependency.task,
+        })
+        .collect()
+}
+
 /// Returns every open task of `open` as a roadmap answers it, by number,
-/// with its dependencies from `dependencies`, the open milestones its
-/// milestone depends on and the edges that run against them, both by
-/// `milestones`, its roadmap state at `time`, and its wave.
+/// with its dependencies from `dependencies`, whose `edges` set its wave,
+/// the open milestones its milestone depends on and the edges that run
+/// against them, both by `milestones`, and its roadmap state at `time`.
 fn rows(
     open: Vec<OpenTask>,
     dependencies: &[ReadDependency],
+    edges: &[Edge],
     milestones: &[LaneMilestone],
     time: ReadTime,
 ) -> BTreeMap<u64, RoadmapTask> {
@@ -469,16 +496,9 @@ fn rows(
             .or_default()
             .push((dependency.depends_on, dependency.status));
     }
-    let edges: Vec<Edge> = dependencies
-        .iter()
-        .map(|dependency| Edge {
-            depends_on: dependency.depends_on,
-            task: dependency.task,
-        })
-        .collect();
-    let waves = waves(&numbers, &edges);
-    let held_up = holds_up(&numbers, &edges, &waves);
-    let mut implied_by = implied(&numbers, &edges, &waves);
+    let waves = waves(&numbers, edges);
+    let held_up = holds_up(&numbers, edges, &waves);
+    let mut implied_by = implied(&numbers, edges, &waves);
 
     open.into_iter()
         .map(|task| {
@@ -646,20 +666,19 @@ pub fn implied(
     implied
 }
 
-/// Returns the longest chain of the scope's open work among `rows`, walked
-/// back from its last step, its first [`ROADMAP_CHAIN`] steps but one and
-/// its last, how many steps it takes, and whether one of them is a
-/// checkpoint. Its last step is the
-/// lowest-numbered open task of the scope in the scope's largest wave; each
-/// earlier step is the lowest-numbered task the step after it waits on whose
-/// wave is exactly one less. The walk stops at a task a cycle left over.
-fn chain(rows: &BTreeMap<u64, RoadmapTask>, tally: &Tally) -> (Vec<ChainStep>, u64, bool) {
+/// Returns the steps of the longest chain of the scope's open work among
+/// `rows`, the first first, walked back from its last step. Its last step
+/// is the lowest-numbered open task of the scope in the scope's largest
+/// wave; each earlier step is the lowest-numbered task the step after it
+/// waits on whose wave is exactly one less. The walk stops at a task a
+/// cycle left over.
+fn walk<'rows>(rows: &'rows BTreeMap<u64, RoadmapTask>, tally: &Tally) -> Vec<&'rows RoadmapTask> {
     let last = rows
         .values()
         .filter(|row| tally.in_scope(row.milestone))
         .max_by_key(|row| (row.wave, Reverse(row.number)));
     let Some((last, last_wave)) = last.and_then(|row| Some((row, row.wave?))) else {
-        return (Vec::new(), 0, false);
+        return Vec::new();
     };
     let mut steps = vec![last];
     let (mut step, mut wave) = (last, last_wave);
@@ -676,7 +695,21 @@ fn chain(rows: &BTreeMap<u64, RoadmapTask>, tally: &Tally) -> (Vec<ChainStep>, u
         (step, wave) = (earlier, wave - 1);
     }
     steps.reverse();
-    let passes_checkpoint = steps.iter().any(|row| row.kind == TaskKind::Checkpoint);
+
+    steps
+}
+
+/// Returns the longest chain whose `walked` steps [`walk`] found: its first
+/// [`ROADMAP_CHAIN`] steps but one and its last, how many steps it takes,
+/// which is one more than its last step's wave, and whether one of them is
+/// a checkpoint.
+fn chain(walked: &[&RoadmapTask]) -> (Vec<ChainStep>, u64, bool) {
+    let length = walked
+        .last()
+        .and_then(|row| row.wave)
+        .map_or(0, |wave| wave + 1);
+    let passes_checkpoint = walked.iter().any(|row| row.kind == TaskKind::Checkpoint);
+    let mut steps = walked.to_vec();
     if steps.len() > ROADMAP_CHAIN {
         steps.drain(ROADMAP_CHAIN - 1..steps.len() - 1);
     }
@@ -691,7 +724,93 @@ fn chain(rows: &BTreeMap<u64, RoadmapTask>, tally: &Tally) -> (Vec<ChainStep>, u
         })
         .collect();
 
-    (chain, last_wave + 1, passes_checkpoint)
+    (chain, length, passes_checkpoint)
+}
+
+/// Returns how much of the scope's open work among `rows` can run at once,
+/// and which dependencies between the `walked` steps of its longest chain,
+/// `chain_length` steps long, set that length, by deriving the waves of
+/// `rows` again over `edges` without each of them, the first
+/// [`ROADMAP_CHAIN_TRIES`] only. Like [`waves`], it never recurses, so it
+/// ends on any edges.
+fn parallel(
+    rows: &BTreeMap<u64, RoadmapTask>,
+    tally: &Tally,
+    walked: &[&RoadmapTask],
+    chain_length: u64,
+    edges: &[Edge],
+) -> Parallel {
+    let scoped: Vec<&RoadmapTask> = rows
+        .values()
+        .filter(|row| tally.in_scope(row.milestone))
+        .collect();
+    let mut widths: BTreeMap<u64, u64> = BTreeMap::new();
+    for wave in scoped.iter().filter_map(|row| row.wave) {
+        *widths.entry(wave).or_default() += 1;
+    }
+    let wave_widths: Vec<WaveWidth> = widths
+        .into_iter()
+        .map(|(wave, tasks)| WaveWidth { tasks, wave })
+        .collect();
+    let widest_wave = wave_widths
+        .iter()
+        .copied()
+        .max_by_key(|width| (width.tasks, Reverse(width.wave)));
+    let mut most_waited_on: Vec<WaitedOn> = scoped
+        .iter()
+        .filter(|row| row.holds_up > 0)
+        .map(|row| WaitedOn {
+            holds_up: row.holds_up,
+            number: row.number,
+        })
+        .collect();
+    most_waited_on.sort_by_key(|waited| (Reverse(waited.holds_up), waited.number));
+    most_waited_on.truncate(ROADMAP_MOST_WAITED_ON);
+    let numbers: BTreeSet<u64> = rows.keys().copied().collect();
+    let steps: Vec<Edge> = walked
+        .iter()
+        .zip(walked.iter().skip(1))
+        .map(|(earlier, later)| Edge {
+            depends_on: earlier.number,
+            task: later.number,
+        })
+        .collect();
+    let mut sets_chain = Vec::new();
+    for step in steps.iter().take(ROADMAP_CHAIN_TRIES) {
+        let without: Vec<Edge> = edges.iter().copied().filter(|edge| edge != step).collect();
+        let waves = waves(&numbers, &without);
+        let length_without = scoped
+            .iter()
+            .filter_map(|row| waves.get(&row.number))
+            .max()
+            .map_or(0, |largest| largest + 1);
+        if length_without < chain_length {
+            sets_chain.push(ChainDependency {
+                depends_on: step.depends_on,
+                length_without,
+                task: step.task,
+            });
+        }
+    }
+    // A chain whose last step a cycle left over keeps its length by that
+    // cycle, not by another chain as long, so it is never called tied.
+    let ends_in_cycle = walked.last().is_some_and(|last| {
+        last.waits_on
+            .iter()
+            .any(|number| rows.get(number).is_some_and(|row| row.wave == last.wave))
+    });
+    let all_tried = steps.len() <= ROADMAP_CHAIN_TRIES;
+
+    Parallel {
+        chain_length,
+        chain_ties: !ends_in_cycle && all_tried && !steps.is_empty() && sets_chain.is_empty(),
+        most_waited_on,
+        open: u64::try_from(scoped.len()).unwrap_or(u64::MAX),
+        ready: tally.scope.counts.ready,
+        sets_chain,
+        wave_widths,
+        widest_wave,
+    }
 }
 
 /// Returns the scope's open tasks of `rows` that fit in `limit`, by wave

@@ -188,6 +188,14 @@ pub const ROADMAP_OPEN_TASKS: usize = 2_000;
 /// last.
 pub const ROADMAP_CHAIN: usize = 50;
 
+/// Dependencies of the longest chain, from its first step, that a roadmap
+/// tries removing to find those that set the chain's length; each try
+/// derives the waves again.
+pub const ROADMAP_CHAIN_TRIES: usize = 49;
+
+/// Open tasks a roadmap names as the ones the most open work waits on.
+pub const ROADMAP_MOST_WAITED_ON: usize = 3;
+
 /// Milestone lanes a roadmap answers, the open milestones first.
 pub const ROADMAP_LANES: usize = 100;
 

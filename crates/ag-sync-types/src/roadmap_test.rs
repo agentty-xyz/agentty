@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 
 use crate::dependency::{Edge, Status};
 use crate::model::{
-    Blocked, ChainStep, DoneWork, Holder, MilestoneStatus, Project, Roadmap, RoadmapCounts,
-    RoadmapScope, TaskCounts, TaskKind, TaskLink, TaskState,
+    Blocked, ChainDependency, ChainStep, DoneWork, Holder, MilestoneStatus, Parallel, Project,
+    Roadmap, RoadmapCounts, RoadmapScope, TaskCounts, TaskKind, TaskLink, TaskState, WaitedOn,
+    WaveWidth,
 };
 use crate::roadmap::{
     DoneTask, LaneMilestone, OpenRead, OpenTask, ReadDependency, ReadTime, RoadmapLimits,
@@ -311,6 +312,19 @@ fn a_project_without_tasks_answers_an_empty_roadmap() {
     assert_eq!(roadmap.waves, 0);
     assert_eq!(roadmap.counts, Some(RoadmapCounts::default()));
     assert_eq!((roadmap.more_lanes, roadmap.more_tasks), (0, 0));
+    assert_eq!(
+        roadmap.parallel,
+        Some(Parallel {
+            chain_length: 0,
+            chain_ties: false,
+            most_waited_on: Vec::new(),
+            open: 0,
+            ready: 0,
+            sets_chain: Vec::new(),
+            wave_widths: Vec::new(),
+            widest_wave: None,
+        })
+    );
     assert!(!roadmap.overflow);
     assert_eq!(
         (roadmap.read_at_ms, roadmap.stale_after_ms),
@@ -962,6 +976,7 @@ fn too_many_open_tasks_answer_their_counts_only() {
     assert_eq!(roadmap.checkpoints, 0);
     assert_eq!(roadmap.counts, None);
     assert_eq!(roadmap.tasks, Vec::new());
+    assert_eq!(roadmap.parallel, None, "the figures need the dependencies");
     assert_eq!(roadmap.waves, 0);
     assert_eq!(roadmap.more_tasks, 1_990);
     assert_eq!(roadmap.states.unclaimed, 1_990);
@@ -1763,4 +1778,343 @@ fn implied_ends_on_a_cycle_whose_edges_count_for_nothing() {
 
     // Assert
     assert_eq!(implied, BTreeMap::from([(6, vec![3])]));
+}
+
+/// Returns the figures of how much of `read` can run at once, for `scope`.
+fn parallel_of(read: RoadmapRead, scope: RoadmapScope) -> Result<Parallel, &'static str> {
+    answer(read, scope)
+        .parallel
+        .ok_or("a roadmap without overflow answers its figures")
+}
+
+/// Returns `(wave, tasks)` of each wave width of `parallel`.
+fn widths(parallel: &Parallel) -> Vec<(u64, u64)> {
+    parallel
+        .wave_widths
+        .iter()
+        .map(|width| (width.wave, width.tasks))
+        .collect()
+}
+
+/// Returns `(number, holds_up)` of each task `parallel` names as waited on.
+fn waited_on(parallel: &Parallel) -> Vec<(u64, u64)> {
+    parallel
+        .most_waited_on
+        .iter()
+        .map(|waited| (waited.number, waited.holds_up))
+        .collect()
+}
+
+/// Returns `(task, depends_on, length_without)` of each dependency that
+/// sets the chain of `parallel`.
+fn setting(parallel: &Parallel) -> Vec<(u64, u64, u64)> {
+    parallel
+        .sets_chain
+        .iter()
+        .map(|dependency| {
+            (
+                dependency.task,
+                dependency.depends_on,
+                dependency.length_without,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_chain_runs_one_task_at_a_time_and_each_of_its_dependencies_sets_it() -> TestResult {
+    // Arrange: #1 <- #2 <- #3.
+    let line = chained(&[(1, 1, &[]), (2, 1, &[1]), (3, 1, &[2])]);
+
+    // Act
+    let parallel = parallel_of(line, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(
+        parallel,
+        Parallel {
+            chain_length: 3,
+            chain_ties: false,
+            most_waited_on: vec![
+                WaitedOn {
+                    holds_up: 2,
+                    number: 1
+                },
+                WaitedOn {
+                    holds_up: 1,
+                    number: 2
+                },
+            ],
+            open: 3,
+            ready: 1,
+            sets_chain: vec![
+                ChainDependency {
+                    depends_on: 1,
+                    length_without: 2,
+                    task: 2
+                },
+                ChainDependency {
+                    depends_on: 2,
+                    length_without: 2,
+                    task: 3
+                },
+            ],
+            wave_widths: vec![
+                WaveWidth { tasks: 1, wave: 0 },
+                WaveWidth { tasks: 1, wave: 1 },
+                WaveWidth { tasks: 1, wave: 2 },
+            ],
+            widest_wave: Some(WaveWidth { tasks: 1, wave: 0 }),
+        }
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_fan_out_holds_its_dependents_in_one_wave_and_its_chain_is_tied() -> TestResult {
+    // Arrange: #2, #3, and #4 each wait on #1.
+    let fan = chained(&[(1, 1, &[]), (2, 1, &[1]), (3, 1, &[1]), (4, 1, &[1])]);
+
+    // Act
+    let parallel = parallel_of(fan, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(widths(&parallel), [(0, 1), (1, 3)]);
+    assert_eq!(parallel.widest_wave, Some(WaveWidth { tasks: 3, wave: 1 }));
+    assert_eq!(waited_on(&parallel), [(1, 3)]);
+    assert_eq!(parallel.chain_length, 2);
+    assert_eq!(setting(&parallel), [], "#3 and #4 keep the chain");
+    assert!(parallel.chain_ties);
+
+    Ok(())
+}
+
+#[test]
+fn a_diamond_is_tied_and_names_at_most_three_tasks_waited_on() -> TestResult {
+    // Arrange: #4 waits on #2 and #3, which both wait on #1.
+    let diamond = chained(&[(1, 1, &[]), (2, 1, &[1]), (3, 1, &[1]), (4, 1, &[2, 3])]);
+
+    // Act
+    let parallel = parallel_of(diamond, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(widths(&parallel), [(0, 1), (1, 2), (2, 1)]);
+    assert_eq!(parallel.widest_wave, Some(WaveWidth { tasks: 2, wave: 1 }));
+    assert_eq!(waited_on(&parallel), [(1, 3), (2, 1), (3, 1)]);
+    assert_eq!(parallel.chain_length, 3);
+    assert_eq!(setting(&parallel), [], "the other side keeps the chain");
+    assert!(parallel.chain_ties);
+
+    Ok(())
+}
+
+#[test]
+fn two_equally_long_chains_tie_and_the_earliest_wave_is_the_widest() -> TestResult {
+    // Arrange: #1 <- #2 and #3 <- #4.
+    let pair = chained(&[(1, 1, &[]), (2, 1, &[1]), (3, 1, &[]), (4, 1, &[3])]);
+
+    // Act
+    let parallel = parallel_of(pair, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(widths(&parallel), [(0, 2), (1, 2)]);
+    assert_eq!(parallel.widest_wave, Some(WaveWidth { tasks: 2, wave: 0 }));
+    assert_eq!((parallel.open, parallel.ready), (4, 2));
+    assert_eq!(setting(&parallel), []);
+    assert!(parallel.chain_ties);
+
+    Ok(())
+}
+
+#[test]
+fn one_bottleneck_dependency_sets_the_chain_alone() -> TestResult {
+    // Arrange: #3 and #4 wait on #2, which waits on #1; #6 waits on #5.
+    let bottleneck = chained(&[
+        (1, 1, &[]),
+        (2, 1, &[1]),
+        (3, 1, &[2]),
+        (4, 1, &[2]),
+        (5, 1, &[]),
+        (6, 1, &[5]),
+    ]);
+
+    // Act
+    let parallel = parallel_of(bottleneck, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(parallel.chain_length, 3);
+    assert_eq!(setting(&parallel), [(2, 1, 2)], "#4 keeps #3's step");
+    assert!(!parallel.chain_ties);
+    assert_eq!(waited_on(&parallel), [(1, 3), (2, 2), (5, 1)]);
+    assert_eq!(widths(&parallel), [(0, 2), (1, 2), (2, 2)]);
+
+    Ok(())
+}
+
+#[test]
+fn the_figures_end_on_a_cycle_left_over() -> TestResult {
+    // Arrange: #5 waits on #1, and #2 on #5 and on #3, which waits on #2.
+    let cycle = chained(&[(1, 1, &[]), (2, 1, &[3, 5]), (3, 1, &[2]), (5, 1, &[1])]);
+    let stuck = chained(&[(1, 1, &[2]), (2, 1, &[1]), (3, 1, &[])]);
+    // #3 waits on #2 and on #4, which waits on #3 and #6; #2 on #1, #6 on #5.
+    let ending = chained(&[
+        (1, 1, &[]),
+        (2, 1, &[1]),
+        (3, 1, &[2, 4]),
+        (4, 1, &[3, 6]),
+        (5, 1, &[]),
+        (6, 1, &[5]),
+    ]);
+
+    // Act
+    let parallel = parallel_of(cycle, RoadmapScope::All)?;
+    let stuck = parallel_of(stuck, RoadmapScope::All)?;
+    let ending = parallel_of(ending, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(widths(&parallel), [(0, 1), (1, 1), (2, 2)]);
+    assert_eq!(parallel.chain_length, 3);
+    assert_eq!(setting(&parallel), [(5, 1, 2)]);
+    assert!(!parallel.chain_ties);
+    assert_eq!(
+        (stuck.chain_length, setting(&stuck), stuck.chain_ties),
+        (2, Vec::new(), false),
+        "a chain without a dependency is not tied"
+    );
+    assert_eq!(widths(&stuck), [(0, 1), (1, 2)]);
+    assert_eq!(widths(&ending), [(0, 2), (1, 2), (2, 2)]);
+    assert_eq!(
+        (ending.chain_length, setting(&ending), ending.chain_ties),
+        (3, Vec::new(), false),
+        "a chain that ends in a cycle is not tied"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_milestone_counts_its_own_figures_over_a_chain_that_starts_outside() -> TestResult {
+    // Arrange: M1's #1 and #2 hold up M2's #3, which holds up M1's #4.
+    let across = chained(&[
+        (1, 1, &[]),
+        (2, 1, &[1]),
+        (3, 2, &[2]),
+        (4, 1, &[3]),
+        (5, 2, &[]),
+    ]);
+
+    // Act
+    let parallel = parallel_of(across, RoadmapScope::Milestone(2))?;
+
+    // Assert
+    assert_eq!((parallel.open, parallel.ready), (2, 1));
+    assert_eq!(widths(&parallel), [(0, 1), (2, 1)]);
+    assert_eq!(waited_on(&parallel), [(3, 1)]);
+    assert_eq!(parallel.chain_length, 3);
+    assert_eq!(setting(&parallel), [(2, 1, 2), (3, 2, 1)]);
+
+    Ok(())
+}
+
+#[test]
+fn a_chain_longer_than_the_tries_is_never_called_tied() -> TestResult {
+    // Arrange: two lines of 51 tasks, #1 to #51 and #101 to #151.
+    let lines: Vec<Vec<u64>> = (1..=51)
+        .chain(101..=151)
+        .map(|number| match number {
+            1 | 101 => Vec::new(),
+            _ => vec![number - 1],
+        })
+        .collect();
+    let tasks: Vec<(u64, u64, &[u64])> = (1..=51)
+        .chain(101..=151)
+        .zip(&lines)
+        .map(|(number, depends_on)| (number, 1, depends_on.as_slice()))
+        .collect();
+    let single: Vec<(u64, u64, &[u64])> = tasks.iter().copied().take(51).collect();
+
+    // Act
+    let parallel = parallel_of(chained(&tasks), RoadmapScope::All)?;
+    let single = parallel_of(chained(&single), RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(parallel.chain_length, 51);
+    assert_eq!(setting(&parallel), []);
+    assert!(!parallel.chain_ties, "its last dependency was not tried");
+    assert_eq!(single.sets_chain.len(), 49, "the first 49 are tried");
+    assert_eq!(
+        single.sets_chain.first(),
+        Some(&ChainDependency {
+            depends_on: 1,
+            length_without: 50,
+            task: 2
+        })
+    );
+    assert_eq!(
+        single.sets_chain.last(),
+        Some(&ChainDependency {
+            depends_on: 49,
+            length_without: 49,
+            task: 50
+        })
+    );
+
+    Ok(())
+}
+
+#[test]
+fn the_tasks_most_work_waits_on_are_at_most_three_by_count_then_number() -> TestResult {
+    // Arrange: the worked example, where #1 holds up 4, and #2 and #5 3.
+    let example = chained(&[
+        (1, 1, &[]),
+        (2, 1, &[1]),
+        (3, 1, &[2]),
+        (4, 1, &[3, 1, 6]),
+        (5, 1, &[]),
+        (6, 1, &[5]),
+        (7, 1, &[4, 8]),
+        (8, 1, &[]),
+    ]);
+
+    // Act
+    let parallel = parallel_of(example, RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(waited_on(&parallel), [(1, 4), (2, 3), (5, 3)]);
+
+    Ok(())
+}
+
+#[test]
+fn ready_counts_only_the_ready_tasks_of_the_first_wave() -> TestResult {
+    // Arrange: M2 depends on M1; #1 of M1 is held, #2 of M1 is ready, #3 of
+    // M2 waits on M1, and #4 of M1 waits on #2.
+    let mut milestones = vec![
+        milestone(1, MilestoneStatus::Open),
+        milestone(2, MilestoneStatus::Open),
+    ];
+    milestones[1].depends_on = vec![1];
+    let tasks = vec![
+        held(1, 1, TIME.read_at_ms),
+        open(2, 1),
+        open(3, 2),
+        open(4, 1),
+    ];
+    let dependencies = vec![dependency(4, 2, Status::Open)];
+
+    // Act
+    let parallel = parallel_of(read(tasks, dependencies, milestones), RoadmapScope::All)?;
+
+    // Assert
+    assert_eq!(
+        widths(&parallel),
+        [(0, 3), (1, 1)],
+        "milestones set no wave"
+    );
+    assert_eq!(parallel.widest_wave, Some(WaveWidth { tasks: 3, wave: 0 }));
+    assert_eq!((parallel.open, parallel.ready), (4, 1));
+    assert_eq!(parallel.chain_length, 2);
+
+    Ok(())
 }

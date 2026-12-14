@@ -974,6 +974,11 @@ pub struct Roadmap {
     /// Whether the project has too many open tasks for a roadmap, so the
     /// answer counts tasks by state only.
     pub overflow: bool,
+    /// How much of the scope's open work can run at once and what sets its
+    /// longest chain; `None` under overflow, and from a Sync older than the
+    /// field.
+    #[serde(default)]
+    pub parallel: Option<Parallel>,
     /// The project.
     pub project: Project,
     /// Sync's time when it read the roadmap, at which every state was
@@ -992,6 +997,71 @@ pub struct Roadmap {
     pub tasks: Vec<RoadmapTask>,
     /// How many waves the project's open tasks take.
     pub waves: u64,
+}
+
+/// How much of a roadmap scope's open work can run at once and which
+/// dependencies set its longest chain, derived from the task dependencies
+/// alone by [`crate::roadmap::build`]; a milestone's dependencies on other
+/// milestones count for none of it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Parallel {
+    /// How many steps the longest chain takes, as
+    /// [`Roadmap::chain_length`].
+    pub chain_length: u64,
+    /// Whether the chain is tied: it has dependencies, every one was tried,
+    /// it does not end in a cycle left over, and removing none shortens it,
+    /// because another chain is as long.
+    pub chain_ties: bool,
+    /// Up to [`ROADMAP_MOST_WAITED_ON`](crate::limit::ROADMAP_MOST_WAITED_ON)
+    /// open tasks of the scope that the most open work waits on, the most
+    /// first and then by number; none that holds up nothing.
+    pub most_waited_on: Vec<WaitedOn>,
+    /// How many open tasks the scope holds.
+    pub open: u64,
+    /// How many of them read as [`RoadmapState::Ready`].
+    pub ready: u64,
+    /// The dependencies between steps of the longest chain whose removal
+    /// shortens it, from its first step, of the first
+    /// [`ROADMAP_CHAIN_TRIES`](crate::limit::ROADMAP_CHAIN_TRIES) tried.
+    pub sets_chain: Vec<ChainDependency>,
+    /// How many of the scope's open tasks each wave holds, for each wave
+    /// that holds one, ascending.
+    pub wave_widths: Vec<WaveWidth>,
+    /// The wave of [`Parallel::wave_widths`] that holds the most, the
+    /// earliest on a tie: among tasks whose milestones do not wait on each
+    /// other, a lower bound on how much can run at once, never a capacity.
+    /// `None` without open tasks.
+    pub widest_wave: Option<WaveWidth>,
+}
+
+/// An open task that other open work waits on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WaitedOn {
+    /// How many open tasks of the project, in the scope or not, wait on it,
+    /// directly or through others, as [`RoadmapTask::holds_up`].
+    pub holds_up: u64,
+    /// Counts from 1 inside the project.
+    pub number: u64,
+}
+
+/// A dependency of the longest chain whose removal shortens it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ChainDependency {
+    /// The step it depends on.
+    pub depends_on: u64,
+    /// How many steps the longest chain takes without it.
+    pub length_without: u64,
+    /// The step that depends.
+    pub task: u64,
+}
+
+/// How many open tasks of a roadmap's scope a wave holds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WaveWidth {
+    /// How many.
+    pub tasks: u64,
+    /// The wave, counted from 0.
+    pub wave: u64,
 }
 
 /// One step of a roadmap's longest chain.
