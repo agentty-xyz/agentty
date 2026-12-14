@@ -6,12 +6,13 @@
 //! of projects, proposals, and decisions live in the core.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::Write;
 
 use ag_sync::BoxError;
 use ag_sync::body::{
     AcceptIdea, ChangeProjectRepositories, CreateProject, IdeaAccepted, InviteMember,
-    ProjectMember, RejectIdea, SetStandingDecision, TaskAction,
+    ProjectMember, RejectIdea, RelatedReason, SetStandingDecision, TaskAction,
 };
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectKey};
 use ag_sync::domain::refusal::{Refusal, SyncError};
@@ -555,21 +556,50 @@ fn decision_line(out: &mut dyn Write, decision: &StandingDecision) -> std::io::R
 }
 
 /// Writes the line of an accepted idea: its identifier, the milestone the
-/// tasks were filed under, and their numbers.
+/// tasks were filed under, and their numbers. Then, for each new task, a
+/// `related` line for each open task that may conflict with it, with the
+/// reason and title, and an `unchecked` line with how many open tasks were
+/// compared with it by title alone, when some were.
 fn accepted_line(out: &mut dyn Write, accepted: &IdeaAccepted) -> std::io::Result<()> {
     let tasks: Vec<String> = accepted
         .tasks
         .iter()
         .map(|number| format!("#{number}"))
         .collect();
-
-    writeln!(
-        out,
-        "{}\tM{}\t{}",
+    let mut text = format!(
+        "{}\tM{}\t{}\n",
         accepted.idea.id,
         accepted.milestone,
         tasks.join(",")
-    )
+    );
+    for listed in &accepted.related {
+        for task in &listed.related {
+            let _ = writeln!(
+                text,
+                "related\t#{}\t#{}\t{}\t{}",
+                listed.task,
+                task.number,
+                reason_text(&task.reason),
+                one_line(&task.title)
+            );
+        }
+        if listed.unchecked > 0 {
+            let _ = writeln!(text, "unchecked\t#{}\t{}", listed.task, listed.unchecked);
+        }
+    }
+
+    out.write_all(text.as_bytes())
+}
+
+/// Returns why an open task is listed as possibly conflicting, as a
+/// `related` line says it.
+fn reason_text(reason: &RelatedReason) -> String {
+    match reason {
+        RelatedReason::CloseInMeaning => "close in meaning".to_owned(),
+        RelatedReason::SharesWords(words) => {
+            format!("shares the title words {}", words.join(", "))
+        }
+    }
 }
 
 /// Writes an idea and the proposal it holds, one fact to a line.

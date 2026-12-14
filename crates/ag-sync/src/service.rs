@@ -395,6 +395,54 @@ fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
     }
 }
 
+/// Returns `listing`, the open tasks listed for the created task `task`, as
+/// the answer of an accept carries it.
+fn possibly_related(task: u64, listing: related::Listing) -> body::PossiblyRelated {
+    body::PossiblyRelated {
+        related: listing
+            .related
+            .into_iter()
+            .map(|related| body::RelatedTask {
+                number: related.number,
+                reason: match related.reason {
+                    related::Reason::CloseInMeaning => body::RelatedReason::CloseInMeaning,
+                    related::Reason::SharesWords(words) => body::RelatedReason::SharesWords(words),
+                },
+                title: related.title,
+            })
+            .collect(),
+        task,
+        unchecked: listing.unchecked,
+    }
+}
+
+/// Returns what each of `entries`, created in one call from `planned` in
+/// its order, leaves out of its related list: what its request settled,
+/// and, should the open dependencies not be read, the rest of the call.
+fn settled_call<'entry>(
+    entries: &'entry [TaskEntry],
+    planned: &[PlannedRequest],
+) -> Vec<Settled<'entry>> {
+    let call: BTreeSet<u64> = entries.iter().map(|entry| entry.task.number).collect();
+
+    entries
+        .iter()
+        .zip(planned)
+        .map(|(entry, item)| {
+            let request = &item.request;
+            let mut excluded = BTreeSet::from_iter(request.not_duplicates.iter().copied());
+            excluded.extend(&request.depends_on);
+            excluded.extend(request.follows_up);
+
+            Settled {
+                call: call.clone(),
+                entry,
+                excluded,
+            }
+        })
+        .collect()
+}
+
 /// A created task and the tasks the duplicate guard and the request already
 /// settled, which its related list leaves out.
 struct Settled<'entry> {
@@ -1512,7 +1560,10 @@ impl SyncService {
     /// the stored one otherwise; either is checked by
     /// [`ag_sync_types::proposal::Proposal::check`] against the project as it
     /// is now, and then created by the same functions `create_milestone` and
-    /// `create_tasks` use, in one store transaction.
+    /// `create_tasks` use, in one store transaction. Each created task is
+    /// answered with the open tasks that may conflict with it, as
+    /// `create_tasks` lists them after the transaction, which never fails the
+    /// accept.
     ///
     /// # Errors
     ///
@@ -1570,10 +1621,19 @@ impl SyncService {
             .accept_idea(project, &id, acceptance, &owner, self.clock.now_ms())
             .await?;
         self.embedding_wake.notify_one();
+        let related = self
+            .related(project, settled_call(&accepted.tasks, &requests))
+            .await;
 
         Ok(body::IdeaAccepted {
             idea: accepted.idea,
             milestone: accepted.milestone,
+            related: accepted
+                .tasks
+                .iter()
+                .zip(related)
+                .map(|(entry, listing)| possibly_related(entry.task.number, listing))
+                .collect(),
             tasks: accepted
                 .tasks
                 .iter()
@@ -3093,24 +3153,10 @@ impl SyncService {
         let tasks = Self::plan_tasks(caller, planned, staleness)?;
         let entries = self.store.create_tasks(project, tasks).await?;
         self.embedding_wake.notify_one();
-        let call: BTreeSet<u64> = entries.iter().map(|entry| entry.task.number).collect();
-        let settled = entries
-            .iter()
-            .zip(planned)
-            .map(|(entry, item)| {
-                let request = &item.request;
-                let mut excluded = BTreeSet::from_iter(request.not_duplicates.iter().copied());
-                excluded.extend(&request.depends_on);
-                excluded.extend(request.follows_up);
-
-                Settled {
-                    call: call.clone(),
-                    entry,
-                    excluded,
-                }
-            })
-            .collect();
-        let mut related = self.related(project, settled).await.into_iter();
+        let mut related = self
+            .related(project, settled_call(&entries, planned))
+            .await
+            .into_iter();
         let mut created = Vec::with_capacity(entries.len());
         for (entry, item) in entries.into_iter().zip(planned) {
             let dependencies =
