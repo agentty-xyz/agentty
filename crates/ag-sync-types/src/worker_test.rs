@@ -1,6 +1,8 @@
+use crate::human_input::{Kind, Level, When};
 use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
+use crate::model::{HumanInput, HumanInputRecorded, TaskKind, TaskState, TaskSummary};
 use crate::worker::{
-    MemoryPressure, NoSlots, Worker, WorkerReport, free_slots, is_online, no_slots,
+    MemoryPressure, NoSlots, Worker, WorkerReport, free_slots, is_online, no_slots, serves, takes,
 };
 
 fn report() -> WorkerReport {
@@ -236,4 +238,113 @@ fn a_pressure_is_kept_by_the_name_its_json_form_uses_and_read_back() -> Result<(
     assert_eq!(MemoryPressure::parse("Normal"), None);
 
     Ok(())
+}
+
+/// Returns a ready task done in `repository`, with no forecast.
+fn ready(repository: Option<&str>) -> TaskSummary {
+    TaskSummary {
+        blocked: None,
+        broken: None,
+        closed_at_ms: None,
+        first_claimed_at_ms: None,
+        follows_up: None,
+        holder: None,
+        human_input: None,
+        human_input_recorded: None,
+        kind: TaskKind::Task,
+        link: None,
+        milestone: 1,
+        number: 3,
+        repository: repository.map(str::to_owned),
+        state: TaskState::Unclaimed,
+        title: "Fix the relay reconnect".to_owned(),
+        updated_at_ms: 0,
+        waits_on: None,
+        waits_on_milestones: None,
+    }
+}
+
+/// Returns a forecast of `level` due `when`.
+fn forecast(level: Level, when: When) -> HumanInput {
+    HumanInput {
+        kind: Some(Kind::Decision),
+        level,
+        set_at_ms: 0,
+        topic: None,
+        what: Some("Which flag name?".to_owned()),
+        when: Some(when),
+    }
+}
+
+#[test]
+fn a_worker_serves_a_project_that_lists_a_repository_it_has_whatever_its_case() {
+    // Arrange
+    let report = report();
+
+    // Act
+    let listed = serves(&report, &["acme/app".to_owned(), "Octo/Widgets".to_owned()]);
+    let other = serves(&report, &["acme/app".to_owned()]);
+    let none = serves(&report, &[]);
+
+    // Assert
+    assert!(listed);
+    assert!(!other);
+    assert!(!none);
+}
+
+#[test]
+fn a_worker_takes_tasks_and_bugs_of_its_repositories_only() {
+    // Arrange
+    let report = report();
+    let bug = TaskSummary {
+        kind: TaskKind::Bug,
+        ..ready(Some("OCTO/widgets"))
+    };
+    let checkpoint = TaskSummary {
+        kind: TaskKind::Checkpoint,
+        ..ready(Some("octo/widgets"))
+    };
+
+    // Act
+    let taken = [
+        takes(&report, &ready(Some("octo/widgets"))),
+        takes(&report, &bug),
+        takes(&report, &checkpoint),
+        takes(&report, &ready(Some("acme/app"))),
+        takes(&report, &ready(None)),
+    ];
+
+    // Assert
+    assert_eq!(taken, [true, true, false, false, false]);
+}
+
+#[test]
+fn a_worker_leaves_a_task_that_waits_for_an_answer_before_it_starts_or_while_it_runs() {
+    // Arrange
+    let report = report();
+    let with = |level, when| TaskSummary {
+        human_input: Some(forecast(level, when)),
+        ..ready(Some("octo/widgets"))
+    };
+    let answered = TaskSummary {
+        human_input_recorded: Some(HumanInputRecorded {
+            at_ms: 1,
+            by: "octocat".to_owned(),
+            text: "Call it relay-keepalive.".to_owned(),
+            topic: None,
+        }),
+        ..with(Level::Required, When::MidWork)
+    };
+
+    // Act
+    let taken = [
+        takes(&report, &with(Level::Required, When::BeforeStart)),
+        takes(&report, &with(Level::Required, When::MidWork)),
+        takes(&report, &with(Level::Required, When::AtLanding)),
+        takes(&report, &with(Level::Certain, When::MidWork)),
+        takes(&report, &answered),
+    ];
+
+    // Assert
+    assert_eq!(taken, [false, false, true, true, true]);
 }

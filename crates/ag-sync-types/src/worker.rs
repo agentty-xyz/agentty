@@ -1,6 +1,7 @@
 //! A worker: one machine's harness that reports its resources to Sync, in a
 //! pool of the account's machines, and the rules every reader computes alike:
-//! how many tasks it may take now and whether it still reports.
+//! how many tasks it may take now, which tasks it takes, and whether it still
+//! reports.
 //!
 //! The harness measures; Sync keeps the latest report. Which tasks a worker
 //! runs is never reported: Sync derives it from the claims, and passes the
@@ -8,7 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::human_input::{self, When};
 use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
+use crate::model::{TaskKind, TaskSummary};
+use crate::repository;
 
 /// How much pressure a machine's memory is under, as its harness measures it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -146,6 +150,37 @@ pub fn free_slots(report: &WorkerReport, running: u32) -> u32 {
         Some(_) => 0,
         None => report.max_slots - running,
     }
+}
+
+/// Returns whether the worker of `report` serves a project that lists
+/// `repositories`: it has one of them checked out.
+#[must_use]
+pub fn serves(report: &WorkerReport, repositories: &[String]) -> bool {
+    repositories
+        .iter()
+        .any(|listed| repository::find(&report.repositories, listed).is_some())
+}
+
+/// Returns whether the worker of `report` takes `task`, one of a project's
+/// tasks ready to take: a task or a bug, not a checkpoint, done in a
+/// repository the worker has checked out, whose forecast needs no person's
+/// answer before it starts or while it runs. That is stricter than a claim,
+/// which waits only for an answer due before the start, because a worker
+/// runs unattended.
+#[must_use]
+pub fn takes(report: &WorkerReport, task: &TaskSummary) -> bool {
+    task.kind != TaskKind::Checkpoint
+        && task
+            .repository
+            .as_deref()
+            .is_some_and(|name| repository::find(&report.repositories, name).is_some())
+        && [When::BeforeStart, When::MidWork].into_iter().all(|when| {
+            !human_input::gates(
+                task.human_input.as_ref(),
+                task.human_input_recorded.as_ref(),
+                when,
+            )
+        })
 }
 
 /// Returns whether a worker whose latest report came at `reported_at_ms` is

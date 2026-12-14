@@ -93,10 +93,17 @@ async fn a_report_works_on_the_keyless_address_without_project_arguments() -> Te
     assert!(!keyless.0, "{}", keyless.1);
     assert!(
         keyless.1.starts_with(
-            "Worker \"studio\" reported to pool \"home\". Free slots: 4 of 4.\nReport again when \
-             a task starts or ends on the machine, and otherwise within 60 minutes: a worker that \
-             stays silent for 90 minutes reads offline and takes no work.\n\nPool \"home\":\n- \
-             \"studio\": Free slots: 4 of 4."
+            "Worker \"studio\" reported to pool \"home\". Free slots: 4 of 4.\nNext task: none is \
+             ready for it."
+        ),
+        "{}",
+        keyless.1
+    );
+    assert!(
+        keyless.1.ends_with(
+            "\nReport again when a task starts or ends on the machine, and otherwise within 60 \
+             minutes: a worker that stays silent for 90 minutes reads offline and takes no \
+             work.\n\nPool \"home\":\n- \"studio\": Free slots: 4 of 4."
         ),
         "{}",
         keyless.1

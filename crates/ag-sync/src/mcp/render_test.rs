@@ -11,7 +11,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
-use ag_sync_types::worker::{MemoryPressure, Worker, WorkerReport};
+use ag_sync_types::worker::{MemoryPressure, NoSlots, Worker, WorkerReport};
 
 use super::{
     INTERNAL_FAILURE, NO_SUCH_PROJECT, WORKER_NEEDS_ACCOUNT_TOKEN, blocked, canceled, changes,
@@ -20,7 +20,7 @@ use super::{
     milestone_reopened, noted, reach, refusal, released, search, task, task_milestone, unblocked,
     worker_reported,
 };
-use crate::body::WorkerReported;
+use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -3125,6 +3125,7 @@ fn worker(name: &str, online: bool, free_slots: u32) -> Worker {
 fn a_report_answers_its_free_slots_when_to_report_again_and_the_pool() {
     // Arrange
     let reported = WorkerReported {
+        next: WorkerNext::NothingReady,
         pool: vec![
             worker("desk", false, 0),
             worker("laptop", true, 0),
@@ -3139,11 +3140,62 @@ fn a_report_answers_its_free_slots_when_to_report_again_and_the_pool() {
     // Assert
     assert_eq!(
         text,
-        "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nReport again when a \
-         task starts or ends on the machine, and otherwise within 60 minutes: a worker that stays \
-         silent for 90 minutes reads offline and takes no work.\n\nPool \"home\":\n- \"desk\": \
-         offline.\n- \"laptop\": No free slots: all 4 slots run tasks.\n- \"studio\": Free slots: \
-         3 of 4."
+        "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nNext task: none is \
+         ready for it. None of the first 10 of your projects by key that list one of its \
+         repositories has a ready task in one of them that needs no person's answer before it \
+         starts or while it runs.\nReport again when a task starts or ends on the machine, and \
+         otherwise within 60 minutes: a worker that stays silent for 90 minutes reads offline and \
+         takes no work.\n\nPool \"home\":\n- \"desk\": offline.\n- \"laptop\": No free slots: all \
+         4 slots run tasks.\n- \"studio\": Free slots: 3 of 4."
+    );
+}
+
+#[test]
+fn a_report_names_the_task_to_take_and_the_claim_that_names_the_worker() {
+    // Arrange
+    let reported = WorkerReported {
+        next: WorkerNext::Take(WorkerTask {
+            number: 7,
+            project: "relay".to_owned(),
+            repository: "acme/relay".to_owned(),
+            title: "Fix the relay reconnect".to_owned(),
+        }),
+        pool: Vec::new(),
+        worker: worker("studio", true, 3),
+    };
+
+    // Act
+    let text = worker_reported(&reported);
+
+    // Assert
+    assert_eq!(
+        text.lines().nth(1),
+        Some(
+            "Next task: #7 Fix the relay reconnect, of project relay, in acme/relay. Take it with \
+             claim_task project=relay number=7 worker=studio, then start one session on it. A \
+             report answers at most one task: if the claim is refused because another session \
+             took the task first, report again for another, and never take it over with \
+             takeover=true, even when the session that took it is your own account's."
+        )
+    );
+}
+
+#[test]
+fn a_report_without_a_free_slot_takes_no_task() {
+    // Arrange
+    let reported = WorkerReported {
+        next: WorkerNext::NoSlots(NoSlots::Busy),
+        pool: Vec::new(),
+        worker: worker("studio", true, 0),
+    };
+
+    // Act
+    let text = worker_reported(&reported);
+
+    // Assert
+    assert_eq!(
+        text.lines().nth(1),
+        Some("Next task: none, because no slot is free; take no task until a report says one is.")
     );
 }
 
@@ -3167,6 +3219,7 @@ fn a_report_that_leaves_no_free_slot_says_why_in_the_order_load_memory_disk_busy
         .into_iter()
         .map(|worker| {
             worker_reported(&WorkerReported {
+                next: WorkerNext::NoSlots(NoSlots::Busy),
                 pool: Vec::new(),
                 worker,
             })

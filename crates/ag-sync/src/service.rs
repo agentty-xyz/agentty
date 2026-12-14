@@ -16,6 +16,7 @@ use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
     OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, SESSION_MAX_CHARS,
+    WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::model::{
     self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
@@ -25,7 +26,7 @@ use ag_sync_types::model::{
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::roadmap::{self, LaneMilestone, RoadmapLimits, Unmet};
-use ag_sync_types::worker::{Worker, WorkerReport};
+use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
 
 use crate::access::AccessTokens;
@@ -37,7 +38,8 @@ use crate::body::{
     FinishTask, InvitationList, InviteMember, MilestoneList, MilestoneTitle, MoveMilestone,
     ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary, RecordHumanInput, ReleaseClaim,
     ReportActivity, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, StartWork, StartedWork,
-    TaskAction, TaskContext, TaskContextDependency, TokenList, WorkerReported,
+    TaskAction, TaskContext, TaskContextDependency, TokenList, WorkerNext, WorkerReported,
+    WorkerTask,
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
@@ -2093,7 +2095,8 @@ impl SyncService {
 
     /// Takes the report of a worker of the account `github_id`, which
     /// replaces the account's worker of that name, and answers it with the
-    /// workers of its pool.
+    /// workers of its pool and the one task it takes next, by
+    /// [`SyncService::next_for_worker`].
     ///
     /// # Errors
     ///
@@ -2117,11 +2120,62 @@ impl SyncService {
             .filter(|other| other.report.pool.eq_ignore_ascii_case(&stored.report.pool))
             .map(|other| other.view(now_ms, RUNNING_TASKS))
             .collect();
+        let next = self
+            .next_for_worker(github_id, &stored.report, RUNNING_TASKS)
+            .await?;
 
         Ok(WorkerReported {
+            next,
             pool,
             worker: stored.view(now_ms, RUNNING_TASKS),
         })
+    }
+
+    /// Returns what the worker of `report`, of the account `github_id`,
+    /// takes next while it runs `running` tasks. Without a free slot it reads
+    /// no project and answers why. Otherwise it reads the account's projects
+    /// by key that list a repository the worker has, at most
+    /// [`WORKER_PROJECTS_READ_MAX`], and answers the first task of their
+    /// ready tasks, in the order a project's context lists them, that the
+    /// worker takes by [`worker_rule::takes`].
+    async fn next_for_worker(
+        &self,
+        github_id: u64,
+        report: &WorkerReport,
+        running: u32,
+    ) -> Result<WorkerNext, SyncError> {
+        if let Some(reason) = worker_rule::no_slots(report, running) {
+            return Ok(WorkerNext::NoSlots(reason));
+        }
+        let projects = self.store.member_projects(github_id).await?;
+        let served = projects
+            .into_iter()
+            .filter(|project| worker_rule::serves(report, &project.repositories))
+            .take(WORKER_PROJECTS_READ_MAX);
+        for project in served {
+            let access = ProjectAccess {
+                member: github_id,
+                project: project.id,
+            };
+            let staleness = self.staleness();
+            let overview = self.store.overview(&access, 0, 0, staleness).await?;
+            let ReadyTasks { tasks, .. } = self
+                .ready_tasks(&access, &overview, staleness, RoadmapLimits::ANSWER)
+                .await?;
+            if let Some(task) = tasks
+                .into_iter()
+                .find(|task| worker_rule::takes(report, task))
+            {
+                return Ok(WorkerNext::Take(WorkerTask {
+                    number: task.number,
+                    project: access.project.key.as_str().to_owned(),
+                    repository: task.repository.unwrap_or_default(),
+                    title: task.title,
+                }));
+            }
+        }
+
+        Ok(WorkerNext::NothingReady)
     }
 
     /// Returns the workers of the account `github_id`, by name.

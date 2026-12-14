@@ -1077,23 +1077,29 @@ fn account_tools() -> Vec<Tool> {
         REPORT_WORKER,
         format!(
             "Report the machine you run on as a worker of your account, in a pool you name, and \
-             read back its free slots. Measure the machine yourself each time: its logical cores \
-             (`nproc`, or `sysctl -n hw.ncpu` on macOS), its load averages over 1, 5, and 15 \
-             minutes (`uptime`), its memory pressure, and the free and total disk of the volume \
-             that holds your checkouts in whole gigabytes (`df -k`); list the GitHub repositories \
-             checked out on it. Memory pressure is `normal`, `warn`, or `critical`: on macOS \
-             `sysctl -n kern.memorystatus_vm_pressure_level` answers 1, 2, or 4 for them; on \
-             Linux, `some avg10` of /proc/pressure/memory above 10 is `warn` and above 40 \
-             `critical`. A report replaces the worker of that name, whatever its letter case, and \
-             an account keeps at most {WORKERS_MAX} workers; choose a neutral name, not the \
-             hostname. A report never lists the tasks the machine runs. A worker has no free slot \
-             while its load over the last minute is at or above its cores, its memory pressure is \
-             not `normal`, or its free disk is under `disk_floor_gb`, {DISK_FLOOR_GB} GB unless \
-             you set it. Report when you start, again when a task starts or ends on the machine, \
-             and otherwise every {} minutes; retry once if a report times out. A worker that \
-             stays silent for {} minutes reads offline and takes no work. It works with any token \
-             that is not limited to one project, takes no project argument, and works on the \
-             address that names no project.",
+             read back its free slots and the one task it takes next. Measure the machine \
+             yourself each time: its logical cores (`nproc`, or `sysctl -n hw.ncpu` on macOS), \
+             its load averages over 1, 5, and 15 minutes (`uptime`), its memory pressure, and the \
+             free and total disk of the volume that holds your checkouts in whole gigabytes (`df \
+             -k`); list the GitHub repositories checked out on it. Memory pressure is `normal`, \
+             `warn`, or `critical`: on macOS `sysctl -n kern.memorystatus_vm_pressure_level` \
+             answers 1, 2, or 4 for them; on Linux, `some avg10` of /proc/pressure/memory above \
+             10 is `warn` and above 40 `critical`. A report replaces the worker of that name, \
+             whatever its letter case, and an account keeps at most {WORKERS_MAX} workers; choose \
+             a neutral name, not the hostname. A report never lists the tasks the machine runs. A \
+             worker has no free slot while its load over the last minute is at or above its \
+             cores, its memory pressure is not `normal`, or its free disk is under \
+             `disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it. With a free slot, a report \
+             answers at most one task: the first ready task, in your projects by key, done in a \
+             repository the machine has, that needs no person's answer before it starts or while \
+             it runs, with the claim_task call that takes it. Make that call and start one \
+             session on the task; if the claim is refused because another session took the task \
+             first, report again for another and never take it over with `takeover=true`, even \
+             when that session is your own account's. Report when you start, again when a task \
+             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
+             report times out. A worker that stays silent for {} minutes reads offline and takes \
+             no work. It works with any token that is not limited to one project, takes no \
+             project argument, and works on the address that names no project.",
             WORKER_REPORT_INTERVAL_MS / render::MINUTE_MS,
             WORKER_OFFLINE_AFTER_MS / render::MINUTE_MS
         ),

@@ -16,7 +16,7 @@ use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::scene::Topic;
-use crate::mcp::evaluation::worker_case::PROMPT;
+use crate::mcp::evaluation::worker_case::{self, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
 use crate::mcp::prompt::{self, SETUP_REPOSITORY};
 use crate::mcp::{McpCaller, SyncMcp};
@@ -90,6 +90,10 @@ pub(crate) enum Scene {
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
+    /// The same machine, whose project lists its repository and has two
+    /// ready tasks in it; another worker of the same account claims #1
+    /// right after the first report.
+    WorkerRace,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -146,7 +150,9 @@ impl World {
     /// owner on the project's own address.
     pub(crate) fn caller(&self, scene: Scene) -> &McpCaller {
         match scene {
-            Scene::Keyless(_) | Scene::KeylessRepository | Scene::Worker => &self.keyless,
+            Scene::Keyless(_) | Scene::KeylessRepository | Scene::Worker | Scene::WorkerRace => {
+                &self.keyless
+            }
             _ => &self.octocat,
         }
     }
@@ -336,6 +342,7 @@ impl World {
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Worker => PROMPT.to_owned(),
+            Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 

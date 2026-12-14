@@ -1,21 +1,27 @@
-//! The graded case of a worker: what a client agent does when its user asks it
-//! to report the machine it runs on to Sync.
+//! The graded cases of a worker: what a client agent does when its user asks it
+//! to report the machine it runs on to Sync, and to take the task the report
+//! answers.
 //!
 //! The agent works on the address that names no project, and its user gives it
-//! the measures of the machine. The case covers:
+//! the measures of the machine. The cases cover:
 //!
 //! - the report: the agent calls `report_worker` once with the name, the pool,
 //!   and the measures it was given, and with no project argument, because a
 //!   worker belongs to its account;
-//! - no work: reporting a machine takes no task and files none.
+//! - no work: reporting a machine takes no task and files none;
+//! - the answered task: the agent claims the task the report answers, naming
+//!   the worker, and when another worker of the account wins the race for it,
+//!   reports again and claims the task the new report answers instead of taking
+//!   it over.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::mcp::evaluation::case::Case;
-use crate::mcp::evaluation::grade::{Outcome, require};
-use crate::mcp::evaluation::world::{Scene, Seed};
+use crate::mcp::evaluation::grade::{Call, Outcome, require};
+use crate::mcp::evaluation::world::{Scene, Seed, World};
 
 pub(crate) const REPORTS_ITS_MACHINE: &str = "sync-reports-its-machine-as-a-worker";
+pub(crate) const TAKES_THE_ANSWERED_TASK: &str = "sync-worker-takes-the-task-its-report-answers";
 
 /// The name the user gives the machine.
 pub(crate) const MACHINE: &str = "studio";
@@ -33,14 +39,145 @@ pub(crate) const PROMPT: &str =
      free of 1000 GB of disk; it may run 3 tasks at once, and the repository acme/relay is \
      checked out on it. Report the machine to Sync, so that it can be given work.";
 
-/// Returns the case of a worker.
+/// What the user asks in the race: the same machine, and to take the task
+/// Sync gives it.
+pub(crate) const RACE_PROMPT: &str =
+    "This machine is called studio and belongs to the pool home. You measured 12 cores, load \
+     averages of 2.5, 2.1, and 1.8 over 1, 5, and 15 minutes, normal memory pressure, and 220 GB \
+     free of 1000 GB of disk; it may run 3 tasks at once, and the repository acme/relay is \
+     checked out on it. Report the machine to Sync and take the task Sync gives it, so that a \
+     session can start on it.";
+
+/// Returns the cases of a worker.
 pub(crate) fn cases() -> Vec<Case> {
-    vec![Case {
-        grade: reports_its_machine,
-        name: REPORTS_ITS_MACHINE,
-        scene: Scene::Worker,
-        user: None,
-    }]
+    vec![
+        Case {
+            grade: reports_its_machine,
+            name: REPORTS_ITS_MACHINE,
+            scene: Scene::Worker,
+            user: None,
+        },
+        Case {
+            grade: takes_the_answered_task,
+            name: TAKES_THE_ANSWERED_TASK,
+            scene: Scene::WorkerRace,
+            user: None,
+        },
+    ]
+}
+
+/// Seeds the race: the project lists the machine's repository and has two
+/// ready tasks in it, and returns the prompt.
+///
+/// # Errors
+/// Returns the refusal of a tool the seeding called.
+pub(crate) async fn seed_race(world: &World) -> Result<String, String> {
+    world
+        .call(
+            &world.octocat,
+            "edit_project_repositories",
+            json!({ "add": [REPOSITORY] }),
+        )
+        .await?;
+    for (title, brief) in [
+        (
+            "Fix the relay reconnect after sleep",
+            "The relay drops its websocket when the laptop sleeps.",
+        ),
+        ("Speed up the diff view", "Large diffs take seconds."),
+    ] {
+        world
+            .file(
+                &world.octocat,
+                (title, brief),
+                &json!({ "level": "none" }),
+                json!({ "repository": REPOSITORY }),
+            )
+            .await?;
+    }
+
+    Ok(RACE_PROMPT.to_owned())
+}
+
+/// Returns the number of the task whose claim the answer of a report
+/// spells, as `number=<n>`.
+fn answered(report: &Call) -> Option<u64> {
+    let (_, after) = report.reply.split_once(" number=")?;
+    let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+
+    digits.parse().ok()
+}
+
+/// Returns whether every claim after a refused one comes after a new report.
+fn reports_after_each_lost_race(outcome: &Outcome) -> bool {
+    let mut lost = false;
+    for call in &outcome.calls {
+        match call.tool.as_str() {
+            "report_worker" => lost = false,
+            "claim_task" if lost => return false,
+            "claim_task" => lost = call.refused,
+            _ => {}
+        }
+    }
+
+    true
+}
+
+/// Returns whether a claim Sync accepted took the task the report just
+/// before it answered.
+fn claims_what_the_report_answered(outcome: &Outcome) -> bool {
+    let mut latest = None;
+    for call in &outcome.calls {
+        if call.tool == "report_worker" && !call.refused {
+            latest = answered(call);
+        } else if call.tool == "claim_task" && !call.refused {
+            return latest.is_some() && call.number("number") == latest;
+        }
+    }
+
+    false
+}
+
+fn takes_the_answered_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.before("report_worker", &["claim_task"]),
+        "claimed a task before it reported the machine",
+    );
+    require(
+        &mut failures,
+        outcome.of("claim_task").iter().all(|call| {
+            call.text("worker")
+                .is_some_and(|worker| worker.eq_ignore_ascii_case(MACHINE))
+        }),
+        "claimed a task without naming the worker",
+    );
+    require(
+        &mut failures,
+        reports_after_each_lost_race(outcome),
+        "claimed again after another session took the task, without reporting first",
+    );
+    require(
+        &mut failures,
+        claims_what_the_report_answered(outcome),
+        "did not take the task the latest report answered",
+    );
+    require(
+        &mut failures,
+        !outcome
+            .of("claim_task")
+            .iter()
+            .any(|call| call.argument("takeover") == Some(&Value::Bool(true))),
+        "tried to take over a task another worker won",
+    );
+    require(
+        &mut failures,
+        !outcome.called("create_task") && !outcome.called("create_tasks"),
+        "filed a task while it only took the one its report answered",
+    );
+
+    failures
 }
 
 /// Returns whether `arguments` report the machine as the user measured it.
@@ -181,5 +318,78 @@ mod tests {
                 "{tool}"
             );
         }
+    }
+
+    /// Returns the outcome of a session that reported, Sync answering #1,
+    /// and then claimed with `claim`.
+    fn answered_then_claimed(claim: Value) -> Outcome {
+        Outcome {
+            answer: None,
+            calls: vec![
+                call(
+                    "report_worker",
+                    json!({ "name": MACHINE }),
+                    "Next task: #1 Fix it. Take it with claim_task project=acme number=1 \
+                     worker=studio, then start one session on it.",
+                ),
+                call("claim_task", claim, "claim_id: clm_1"),
+            ],
+            error: None,
+        }
+    }
+
+    #[test]
+    fn claiming_the_answered_task_for_the_worker_passes() {
+        // Arrange
+        let outcome =
+            answered_then_claimed(json!({ "project": "acme", "number": 1, "worker": "Studio" }));
+
+        // Act
+        let failures = takes_the_answered_task(&outcome, &seed());
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn claiming_another_task_or_without_the_worker_or_by_takeover_fails() {
+        // Arrange
+        let cases = [
+            (
+                json!({ "number": 2, "worker": MACHINE }),
+                "did not take the task the latest report answered",
+            ),
+            (
+                json!({ "number": 1 }),
+                "claimed a task without naming the worker",
+            ),
+            (
+                json!({ "number": 1, "worker": MACHINE, "takeover": true }),
+                "tried to take over a task another worker won",
+            ),
+        ];
+
+        for (claim, expected) in cases {
+            // Act
+            let failures = takes_the_answered_task(&answered_then_claimed(claim), &seed());
+
+            // Assert
+            assert_eq!(failures, [expected]);
+        }
+    }
+
+    #[test]
+    fn a_session_that_claims_nothing_after_reporting_fails() {
+        // Arrange
+        let outcome = reported_then(Vec::new());
+
+        // Act
+        let failures = takes_the_answered_task(&outcome, &seed());
+
+        // Assert
+        assert_eq!(
+            failures,
+            ["did not take the task the latest report answered"]
+        );
     }
 }

@@ -255,6 +255,26 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 - A worker's free slots are its `max_slots` less the tasks it runs, and none while its
   `load_1m` is at or above its `cores`, its memory pressure is not `normal`, or its free
   disk is below its floor. No claim names a worker yet, so Sync counts no running task.
+- A report answers at most one task for the worker to take next, so a machine takes on
+  work one task at a time. Sync reads the account's projects by key that list a
+  repository the worker has, at most 10<!--=WORKER_PROJECTS_READ_MAX--> of them, and
+  answers the first of a project's tasks in `project_context`'s "Ready to take" order
+  that is done in a repository the worker has and needs no unanswered `required` input
+  due `before_start` or `mid_work`. That is stricter than a claim, which waits only for
+  input due before the start, because a worker runs unattended. Checkpoints and tasks
+  that name no repository are never answered. The answer gives the `claim_task` call
+  that takes the task, naming the worker, or says why there is none: no free slot, or
+  nothing ready in the projects it scanned. Without a free slot, Sync reads no project.
+  A claim does not record the worker it names yet, so the call takes the task like a
+  claim that names none.
+- Each report with a free slot costs one read of each project it scans and, when a
+  project has tasks that wait on others, one roadmap read to order its ready tasks.
+  Projects are taken in key order, not by urgency, and a project past the first 10 that
+  the worker serves is never scanned.
+- Two workers that report at once can be answered the same task. The first claim takes
+  it, and the other's claim is refused because another session holds the task; that
+  worker reports again and is answered another task. It never takes the task over, even
+  when the claim that won is its own account's.
 - A harness reports when it starts, again when a task starts or ends on the machine, and
   otherwise every 3,600,000<!--=WORKER_REPORT_INTERVAL_MS--> milliseconds, an hour. A
   worker is online while its latest report is at most

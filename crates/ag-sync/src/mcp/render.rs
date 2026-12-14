@@ -8,7 +8,9 @@ use std::fmt::Write;
 
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
-use ag_sync_types::limit::{READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS};
+use ag_sync_types::limit::{
+    READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKER_REPORT_INTERVAL_MS,
+};
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
     OwnerQueueTask, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
@@ -18,7 +20,7 @@ use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 
-use crate::body::WorkerReported;
+use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -870,18 +872,19 @@ pub(crate) const WORKER_NEEDS_ACCOUNT_TOKEN: &str =
 pub(crate) const MINUTE_MS: u64 = 60_000;
 
 /// Returns the answer of `report_worker`: the worker as Sync keeps it, why
-/// it has no free slot if it has none, when to report again, and the workers
-/// of its pool.
+/// it has no free slot if it has none, the one task it takes next or why
+/// there is none, when to report again, and the workers of its pool.
 pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
     let worker = &reported.worker;
     let report = &worker.report;
     let mut text = format!(
-        "Worker \"{}\" reported to pool \"{}\". {}\nReport again when a task starts or ends on \
-         the machine, and otherwise within {} minutes: a worker that stays silent for {} minutes \
-         reads offline and takes no work.\n\nPool \"{}\":",
+        "Worker \"{}\" reported to pool \"{}\". {}\n{}\nReport again when a task starts or ends \
+         on the machine, and otherwise within {} minutes: a worker that stays silent for {} \
+         minutes reads offline and takes no work.\n\nPool \"{}\":",
         report.name,
         report.pool,
         worker_slots(worker),
+        worker_next(&reported.next, &report.name),
         WORKER_REPORT_INTERVAL_MS / MINUTE_MS,
         WORKER_OFFLINE_AFTER_MS / MINUTE_MS,
         report.pool,
@@ -900,6 +903,32 @@ pub(crate) fn worker_reported(reported: &WorkerReported) -> String {
     }
 
     text
+}
+
+/// Returns the line of a report's answer that says what the worker `name`
+/// takes next: the task and the claim that takes it, or why there is none.
+fn worker_next(next: &WorkerNext, name: &str) -> String {
+    match next {
+        WorkerNext::Take(task) => format!(
+            "Next task: #{number} {title}, of project {project}, in {repository}. Take it with \
+             claim_task project={project} number={number} worker={name}, then start one session \
+             on it. A report answers at most one task: if the claim is refused because another \
+             session took the task first, report again for another, and never take it over with \
+             takeover=true, even when the session that took it is your own account's.",
+            number = task.number,
+            title = task.title,
+            project = task.project,
+            repository = task.repository,
+        ),
+        WorkerNext::NoSlots(_) => "Next task: none, because no slot is free; take no task until a \
+                                   report says one is."
+            .to_owned(),
+        WorkerNext::NothingReady => format!(
+            "Next task: none is ready for it. None of the first {WORKER_PROJECTS_READ_MAX} of \
+             your projects by key that list one of its repositories has a ready task in one of \
+             them that needs no person's answer before it starts or while it runs."
+        ),
+    }
 }
 
 /// Returns the free slots of an online `worker`, or why it has none.

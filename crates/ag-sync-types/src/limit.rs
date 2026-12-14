@@ -266,3 +266,7 @@ pub const WORKER_REPORT_INTERVAL_MS: u64 = 60 * 60 * 1_000;
 /// milliseconds: 90 minutes, an idle report's hour plus room for a slow wake
 /// and a retry.
 pub const WORKER_OFFLINE_AFTER_MS: u64 = 90 * 60 * 1_000;
+
+/// Most projects one worker's report reads for a task it can take: the
+/// account's first projects by key that list a repository the worker has.
+pub const WORKER_PROJECTS_READ_MAX: usize = 10;
