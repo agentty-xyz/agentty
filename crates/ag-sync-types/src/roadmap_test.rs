@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::roadmap::{
     DoneTask, LaneMilestone, OpenRead, OpenTask, ReadDependency, ReadTime, RoadmapLimits,
-    RoadmapRead, RoadmapState, StateCount, Unmet, build, waves,
+    RoadmapRead, RoadmapState, StateCount, Unmet, build, implied, waves,
 };
 
 /// Result type for tests.
@@ -758,8 +758,12 @@ fn done_tasks_follow_the_open_ones_latest_first_without_a_wave() {
         (0, &None, &None, &None)
     );
     assert_eq!(
-        (done.waits_on.as_slice(), done.broken.as_slice()),
-        (&[][..], &[][..])
+        (
+            done.waits_on.as_slice(),
+            done.broken.as_slice(),
+            done.implied.as_slice()
+        ),
+        (&[][..], &[][..], &[][..])
     );
     assert_eq!(roadmap.more_tasks, 0);
 }
@@ -1612,4 +1616,150 @@ fn a_done_checkpoint_keeps_its_kind_and_is_not_ahead() {
     assert_eq!(done, [(2, TaskKind::Checkpoint)]);
     assert_eq!(roadmap.checkpoints, 0);
     assert!(!roadmap.chain_passes_checkpoint);
+}
+
+/// Returns each answered task's number with its implied dependencies, for
+/// the tasks that have one.
+fn implied_of(roadmap: &Roadmap) -> Vec<(u64, Vec<u64>)> {
+    roadmap
+        .tasks
+        .iter()
+        .filter(|task| !task.implied.is_empty())
+        .map(|task| (task.number, task.implied.clone()))
+        .collect()
+}
+
+#[test]
+fn a_diamond_implies_the_direct_edge_to_its_shared_task() {
+    // Arrange: #4 depends on #2 and #3, which both depend on #1, and on #1
+    // directly; #2 also depends on #3.
+    let diamond = chained(&[
+        (1, 1, &[]),
+        (2, 1, &[1, 3]),
+        (3, 1, &[1]),
+        (4, 2, &[1, 2, 3]),
+    ]);
+
+    // Act
+    let roadmap = answer(diamond, RoadmapScope::All);
+
+    // Assert
+    assert_eq!(implied_of(&roadmap), [(2, vec![1]), (4, vec![1, 3])]);
+}
+
+#[test]
+fn a_long_detour_implies_the_direct_edge_across_words_of_the_bitset() {
+    // Arrange: #1 to #70 each depend on the one before, and #70 also on #1
+    // and #65, which it reaches through #69.
+    let mut tasks: Vec<(u64, u64, Vec<u64>)> = (1..=70)
+        .map(|number| (number, 1, (1..number).rev().take(1).collect()))
+        .collect();
+    tasks[69].2.extend([1, 65]);
+    let tasks: Vec<(u64, u64, &[u64])> = tasks
+        .iter()
+        .map(|(number, milestone, depends_on)| (*number, *milestone, depends_on.as_slice()))
+        .collect();
+
+    // Act
+    let roadmap = answer(chained(&tasks), RoadmapScope::All);
+
+    // Assert
+    assert_eq!(implied_of(&roadmap), [(70, vec![1, 65])]);
+    assert_eq!(roadmap.chain_length, 70);
+}
+
+#[test]
+fn a_path_through_a_done_task_implies_nothing() {
+    // Arrange: #3 depends on #1, open, and on #2, done, whatever #2 once
+    // depended on.
+    let through_done = read(
+        vec![open(1, 1), open(3, 1)],
+        vec![
+            dependency(3, 1, Status::Open),
+            dependency(3, 2, Status::Done),
+        ],
+        vec![milestone(1, MilestoneStatus::Open)],
+    );
+
+    // Act
+    let roadmap = answer(through_done, RoadmapScope::All);
+
+    // Assert
+    assert_eq!(implied_of(&roadmap), []);
+    assert_eq!(roadmap.tasks[1].waits_on, [1]);
+}
+
+#[test]
+fn a_milestone_roadmap_implies_through_a_task_outside_it() {
+    // Arrange: #4 of M2 depends on #1 and #3 of M1; #3 reaches #1 through #2,
+    // also of M1, on which nothing of M2 depends.
+    let across = chained(&[(1, 1, &[]), (2, 1, &[1]), (3, 1, &[2]), (4, 2, &[1, 3])]);
+
+    // Act
+    let roadmap = answer(across, RoadmapScope::Milestone(2));
+
+    // Assert
+    assert_eq!(implied_of(&roadmap), [(4, vec![1])]);
+    assert_eq!(
+        answered(&roadmap),
+        [(1, Some(0), true), (3, Some(2), true), (4, Some(3), false)],
+        "#2 is not on it"
+    );
+}
+
+#[test]
+fn implied_ends_on_a_cycle_whose_edges_count_for_nothing() {
+    // Arrange: #1 and #2 depend on each other and both on #3; #4 depends on
+    // #1 and #3, so it waits on the cycle and its path to #3 through #1
+    // implies nothing; #6 depends on #3 and #5, which depends on #3.
+    let open: BTreeSet<u64> = (1..=6).collect();
+    let edges = [
+        Edge {
+            depends_on: 2,
+            task: 1,
+        },
+        Edge {
+            depends_on: 1,
+            task: 2,
+        },
+        Edge {
+            depends_on: 3,
+            task: 1,
+        },
+        Edge {
+            depends_on: 3,
+            task: 2,
+        },
+        Edge {
+            depends_on: 1,
+            task: 4,
+        },
+        Edge {
+            depends_on: 3,
+            task: 4,
+        },
+        Edge {
+            depends_on: 3,
+            task: 5,
+        },
+        Edge {
+            depends_on: 3,
+            task: 6,
+        },
+        Edge {
+            depends_on: 5,
+            task: 6,
+        },
+        Edge {
+            depends_on: 9,
+            task: 6,
+        },
+    ];
+    let waves = waves(&open, &edges);
+
+    // Act
+    let implied = implied(&open, &edges, &waves);
+
+    // Assert
+    assert_eq!(implied, BTreeMap::from([(6, vec![3])]));
 }

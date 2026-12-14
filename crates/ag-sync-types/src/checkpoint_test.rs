@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::checkpoint::{
     OpenGraph, PastHorizon, RewireRefused, check_change, check_finish, check_horizon,
@@ -455,4 +455,44 @@ fn created_tasks_join_the_graph_with_their_dependencies() {
     assert_eq!(after.tasks, (1..=4).collect());
     assert_eq!(after.edges, vec![edge(2, 1), edge(3, 2)]);
     assert_eq!(before, chain(2));
+}
+
+#[test]
+fn a_graph_answers_whether_a_new_edge_would_be_implied() {
+    // Arrange: #1 <- #2 <- #3, #4 on its own, and #5 depending on #3.
+    let mut graph = chain(3);
+    graph.tasks.extend([4, 5]);
+    graph.edges.push(edge(5, 3));
+
+    // Act
+    let through_chain = graph.implies(edge(3, 1));
+    let through_dependent = graph.implies(edge(5, 2));
+    let unrelated = graph.implies(edge(5, 4));
+    let present = graph.implies(edge(5, 3));
+    let cycle = graph.implies(edge(1, 3));
+    let closed = graph.implies(edge(5, 9));
+
+    // Assert
+    assert!(through_chain);
+    assert!(through_dependent);
+    assert!(!unrelated);
+    assert!(!present);
+    assert!(!cycle);
+    assert!(!closed);
+    assert_eq!(graph.implied(), BTreeMap::new());
+}
+
+#[test]
+fn an_edge_the_graph_already_holds_is_implied_by_another_path() {
+    // Arrange: #3 depends on #2 and on #1, which #2 depends on.
+    let mut graph = chain(3);
+    graph.edges.push(edge(3, 1));
+
+    // Act
+    let implied = graph.implies(edge(3, 1));
+
+    // Assert
+    assert!(implied);
+    assert!(!graph.implies(edge(3, 2)));
+    assert_eq!(graph.implied(), BTreeMap::from([(3, vec![1])]));
 }

@@ -1138,6 +1138,15 @@ pub struct RoadmapTask {
     /// others, each counted once. A Sync older than the field leaves it out.
     #[serde(default)]
     pub holds_up: u64,
+    /// Its implied dependencies, by
+    /// [`roadmap::implied`](crate::roadmap::implied): the open tasks it
+    /// depends on directly that it already reaches through another open
+    /// task it depends on, so they order nothing that path does not.
+    /// Empty for a task in a cycle or one that waits on a cycle.
+    /// Ascending; empty under overflow, and left out when empty, and by a
+    /// Sync older than the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implied: Vec<u64>,
     /// See [`Task::kind`]: left out for a task of kind `task`, and by a Sync
     /// older than the field.
     #[serde(default, skip_serializing_if = "TaskKind::is_task")]

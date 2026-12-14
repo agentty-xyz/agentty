@@ -985,6 +985,7 @@ fn blocked_roadmap_task() -> RoadmapTask {
         depends_on: vec![4, 7],
         holder: Some(holder()),
         holds_up: 3,
+        implied: vec![7],
         kind: TaskKind::Bug,
         link: Some(TaskLink {
             label: Some("branch".to_owned()),
@@ -1084,7 +1085,7 @@ fn a_roadmap_has_stable_json() -> TestResult {
                     "claimed_at_ms": 2000, "github_login": "octocat", "last_activity_at_ms": 3000,
                     "session": "api"
                 },
-                "holds_up": 3, "kind": "bug",
+                "holds_up": 3, "implied": [7], "kind": "bug",
                 "link": { "label": "branch", "target": "sync-search" },
                 "milestone": 3, "number": 12, "outside": false,
                 "repository": "acme/app", "state": "blocked",
@@ -1122,6 +1123,7 @@ fn roadmap_scopes_serialize_by_name_and_an_older_roadmap_has_no_chain() -> TestR
     assert_eq!(older.chain_length, 0);
     assert!(!older.done_shown);
     assert_eq!(older.tasks[0].holds_up, 0);
+    assert_eq!(older.tasks[0].implied, Vec::<u64>::new());
 
     Ok(())
 }

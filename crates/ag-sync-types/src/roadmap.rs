@@ -430,6 +430,7 @@ fn done_row(task: DoneTask) -> RoadmapTask {
         depends_on: task.depends_on,
         holder: None,
         holds_up: 0,
+        implied: Vec::new(),
         kind: task.kind,
         link: None,
         milestone: task.milestone,
@@ -477,6 +478,7 @@ fn rows(
         .collect();
     let waves = waves(&numbers, &edges);
     let held_up = holds_up(&numbers, &edges, &waves);
+    let mut implied_by = implied(&numbers, &edges, &waves);
 
     open.into_iter()
         .map(|task| {
@@ -506,6 +508,7 @@ fn rows(
                 depends_on,
                 holder: task.holder,
                 holds_up: held_up.get(&task.number).copied().unwrap_or_default(),
+                implied: implied_by.remove(&task.number).unwrap_or_default(),
                 kind: task.kind,
                 link: task.link,
                 milestone: task.milestone,
@@ -576,6 +579,71 @@ pub fn holds_up(
             (*number, u64::from(count))
         })
         .collect()
+}
+
+/// Returns the implied dependencies of each open task of `open` that has
+/// one, ascending: its direct dependencies on open tasks that it already
+/// reaches through another of its open dependencies, so they order nothing
+/// that path does not. It follows only the counting `edges`, those whose
+/// dependent's wave in `waves` is larger than their task's. [`waves`]
+/// gives a task in a leftover cycle, and every task that waits on one, the
+/// same last wave, so no edge between two of them counts, and no
+/// dependency of such a task is implied. It fills a bitset per task of the open
+/// tasks it reaches, from the first wave to the last and then from the lowest
+/// number, as the union over each task it depends on of that task and its
+/// set, so it never recurses and ends on any edges.
+pub fn implied(
+    open: &BTreeSet<u64>,
+    edges: &[Edge],
+    waves: &BTreeMap<u64, u64>,
+) -> BTreeMap<u64, Vec<u64>> {
+    let numbers: Vec<u64> = open.iter().copied().collect();
+    let index: BTreeMap<u64, usize> = numbers
+        .iter()
+        .enumerate()
+        .map(|(place, number)| (*number, place))
+        .collect();
+    let wave_of = |number: u64| waves.get(&number).copied().unwrap_or_default();
+    let mut targets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); open.len()];
+    for edge in edges {
+        let (Some(task), Some(target)) = (index.get(&edge.task), index.get(&edge.depends_on))
+        else {
+            continue;
+        };
+        if wave_of(edge.task) > wave_of(edge.depends_on) {
+            targets[*task].insert(*target);
+        }
+    }
+    let mut order: Vec<(u64, u64, usize)> = index
+        .iter()
+        .map(|(number, place)| (wave_of(*number), *number, *place))
+        .collect();
+    order.sort_unstable();
+    let words = open.len().div_ceil(64);
+    let mut sets: Vec<Vec<u64>> = vec![Vec::new(); open.len()];
+    let mut implied = BTreeMap::new();
+    for (_, number, place) in order {
+        let mut through = vec![0_u64; words];
+        for target in &targets[place] {
+            for (word, reached) in through.iter_mut().zip(&sets[*target]) {
+                *word |= reached;
+            }
+        }
+        let found: Vec<u64> = targets[place]
+            .iter()
+            .filter(|target| through[*target / 64] & (1 << (*target % 64)) != 0)
+            .map(|target| numbers[*target])
+            .collect();
+        if !found.is_empty() {
+            implied.insert(number, found);
+        }
+        for target in &targets[place] {
+            through[target / 64] |= 1 << (target % 64);
+        }
+        sets[place] = through;
+    }
+
+    implied
 }
 
 /// Returns the longest chain of the scope's open work among `rows`, walked

@@ -164,6 +164,20 @@ Past a depth of 10<!--=PLANNING_HORIZON--> open tasks in a row, a task must be a
 checkpoint: Sync refuses a creation or a change that takes a task that is no checkpoint
 deeper than that.
 
+### Roadmap
+
+<a id="sync-model-roadmap"></a>
+
+A project's roadmap orders its open tasks by the dependencies between open tasks.
+
+A dependency on an open task is implied when its task already reaches that task through
+another of its open dependencies, over open tasks only: `#4` depends on `#1` and on
+`#2`, and `#2` depends on `#1`. It orders nothing beyond what that other path already
+orders. Each task on the roadmap lists its implied dependencies. A dependency on a done
+task is met and is never implied, and a path through a done task implies nothing. No
+dependency of a task in a cycle, or of one that waits on a cycle directly or through
+others, is ever implied.
+
 ### Blocks
 
 <a id="sync-model-blocks"></a>
