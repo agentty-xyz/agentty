@@ -229,7 +229,9 @@ impl<'host> InstructionCheck<'host> {
         const PREFIXES: &[&str] = &[
             "apps/",
             "crates/",
+            "design/",
             "docs/",
+            "evaluations/",
             "skills/",
             ".github/",
             "container/",

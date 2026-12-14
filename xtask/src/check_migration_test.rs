@@ -1,6 +1,7 @@
-//! Migration discovery, naming, duplicate-prefix, and edit-history check unit
-//! tests.
+//! Migration discovery, nested-directory, naming, duplicate-prefix, and
+//! edit-history check unit tests.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -31,7 +32,7 @@ fn diff_arguments(is_staged: bool) -> Vec<String> {
     if is_staged {
         arguments.push("--cached");
     }
-    arguments.extend([FORK, "--", ":(top,glob)crates/*/migrations/*.sql"]);
+    arguments.extend([FORK, "--", ":(top,glob)crates/*/migrations/**/*.sql"]);
 
     arguments.into_iter().map(ToString::to_string).collect()
 }
@@ -105,6 +106,30 @@ fn prefix_file_system(names: &[&str]) -> MockFileSystem {
         .with(eq(Path::new("migration")))
         .once()
         .return_once(move |_| Ok(entries));
+
+    file_system
+}
+
+/// Returns a file system that holds each of `directories` with its entries,
+/// named relative to it; every other path is a file.
+fn tree_file_system(directories: &[(&str, &[&str])]) -> MockFileSystem {
+    let tree: BTreeMap<PathBuf, Vec<PathBuf>> = directories
+        .iter()
+        .map(|(directory, names)| {
+            let directory = PathBuf::from(directory);
+            let entries = names.iter().map(|name| directory.join(name)).collect();
+
+            (directory, entries)
+        })
+        .collect();
+    let listed = tree.clone();
+    let mut file_system = MockFileSystem::new();
+    file_system
+        .expect_read_dir()
+        .returning(move |path| Ok(listed.get(path).cloned().unwrap_or_default()));
+    file_system
+        .expect_is_dir()
+        .returning(move |path| Ok(tree.contains_key(path)));
 
     file_system
 }
@@ -187,33 +212,46 @@ fn misnamed_migrations_are_reported_before_duplicate_prefixes() {
 }
 
 #[test]
-fn discovery_sorts_migration_directories_and_skips_missing_ones() {
+fn discovery_sorts_migration_directories_with_nested_ones_and_skips_missing_ones() {
     // Arrange
-    let mut file_system = MockFileSystem::new();
-    let mut sequence = Sequence::new();
-    file_system
-        .expect_read_dir()
-        .with(eq(Path::new("crates")))
-        .once()
-        .in_sequence(&mut sequence)
-        .return_once(|_| Ok(directory_entries(&["crates/z", "crates/empty", "crates/a"])));
-    for (name, is_directory) in [("z", true), ("empty", false), ("a", true)] {
-        file_system
-            .expect_is_dir()
-            .with(eq(PathBuf::from(format!("crates/{name}/migrations"))))
-            .once()
-            .in_sequence(&mut sequence)
-            .return_once(move |_| Ok(is_directory));
-    }
-    for name in ["a", "z"] {
-        file_system
-            .expect_read_dir()
-            .with(eq(PathBuf::from(format!("crates/{name}/migrations"))))
-            .once()
-            .in_sequence(&mut sequence)
-            .return_once(|_| Ok(Vec::new()));
-    }
-    let git = git_history("A\0crates/a/migrations/003_new.sql\0", "");
+    let file_system = tree_file_system(&[
+        ("crates", &["z", "empty", "a"]),
+        ("crates/z/migrations", &[]),
+        ("crates/a/migrations", &["sqlite", "001_first.sql"]),
+        ("crates/a/migrations/sqlite", &["engine", "001_first.sql"]),
+        ("crates/a/migrations/sqlite/engine", &[]),
+    ]);
+    let git = MockGit::new();
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &MockRegistry::new(),
+    };
+
+    // Act
+    let result = check.find_migration_dirs(Path::new("crates"));
+
+    // Assert
+    assert_eq!(
+        result,
+        Ok(directory_entries(&[
+            "crates/a/migrations",
+            "crates/a/migrations/sqlite",
+            "crates/a/migrations/sqlite/engine",
+            "crates/z/migrations",
+        ]))
+    );
+}
+
+#[test]
+fn workflow_numbers_a_nested_directory_separately_from_its_parent() {
+    // Arrange
+    let file_system = tree_file_system(&[
+        ("crates", &["a"]),
+        ("crates/a/migrations", &["sqlite", "001_first.sql"]),
+        ("crates/a/migrations/sqlite", &["001_first.sql"]),
+    ]);
+    let git = git_history("A\0crates/a/migrations/sqlite/002_new.sql\0", "");
     let check = MigrationCheck {
         file_system: &file_system,
         git: &git,
@@ -225,6 +263,70 @@ fn discovery_sorts_migration_directories_and_skips_missing_ones() {
 
     // Assert
     assert_eq!(result, Ok(()));
+}
+
+#[test]
+fn workflow_rejects_misnamed_and_duplicate_migrations_in_a_nested_directory() {
+    // Arrange
+    let cases: [(&[&str], &str); 2] = [
+        (
+            &["001_first.sql", "2_Second.sql"],
+            "Rename migrations in crates/ag-sync/migrations/sqlite to `NNN_description.sql`, with \
+             a three-digit number and a lowercase `snake_case` description: 2_Second.sql",
+        ),
+        (
+            &["001_first.sql", "001_again.sql"],
+            "Duplicate migration prefix `001` in crates/ag-sync/migrations/sqlite: 001_again.sql, \
+             001_first.sql",
+        ),
+    ];
+
+    for (nested, expected) in cases {
+        let file_system = tree_file_system(&[
+            ("crates", &["ag-sync"]),
+            ("crates/ag-sync/migrations", &["sqlite", "001_baseline.sql"]),
+            ("crates/ag-sync/migrations/sqlite", nested),
+        ]);
+        let git = MockGit::new();
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &MockRegistry::new(),
+        };
+
+        // Act
+        let result = check.run(Path::new("crates"), "origin/main");
+
+        // Assert
+        assert_eq!(result, Err(expected.to_string()));
+    }
+}
+
+#[test]
+fn edited_and_deleted_migrations_in_a_nested_directory_are_rejected() {
+    // Arrange
+    let git = git_with_manifests(
+        "M\0crates/ag-sync/migrations/sqlite/001_create_sync.sql\0",
+        "D\0crates/ag-sync/migrations/sqlite/002_roster.sql\0",
+        &[("ag-sync", Ok("[package]\nname = \"ag-sync\"\n"))],
+    );
+    let file_system = MockFileSystem::new();
+    let registry = registry_for("ag-sync", true);
+    let check = MigrationCheck {
+        file_system: &file_system,
+        git: &git,
+        registry: &registry,
+    };
+
+    // Act
+    let result = check.check_history("origin/main");
+
+    // Assert
+    let message = result.expect_err("nested edits");
+    assert!(message.contains("crates/ag-sync/migrations/sqlite/001_create_sync.sql (modified)"));
+    assert!(
+        message.contains("crates/ag-sync/migrations/sqlite/002_roster.sql (deleted or renamed)")
+    );
 }
 
 #[test]
@@ -673,18 +775,10 @@ fn discovery_reports_metadata_failures() {
 #[test]
 fn workflow_propagates_duplicate_prefixes() {
     // Arrange
-    let mut file_system = MockFileSystem::new();
-    file_system
-        .expect_read_dir()
-        .with(eq(Path::new("crates")))
-        .once()
-        .return_once(|_| Ok(directory_entries(&["crates/a"])));
-    file_system.expect_is_dir().once().return_once(|_| Ok(true));
-    file_system
-        .expect_read_dir()
-        .with(eq(Path::new("crates/a/migrations")))
-        .once()
-        .return_once(|_| Ok(directory_entries(&["001_first.sql", "001_second.sql"])));
+    let file_system = tree_file_system(&[
+        ("crates", &["a"]),
+        ("crates/a/migrations", &["001_first.sql", "001_second.sql"]),
+    ]);
     let git = MockGit::new();
     let check = MigrationCheck {
         file_system: &file_system,
