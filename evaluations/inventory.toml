@@ -2093,7 +2093,7 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "6612e7dc53527de005d372474c4f07213e637b53df1412fffc38fc4fd8e506a5"
+sha256 = "ad8124051beca77e665c47bc485b325b722186b60f0136dcacfb9aef8969e09f"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
