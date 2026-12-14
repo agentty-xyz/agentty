@@ -179,6 +179,8 @@ fn dependency_policy_rejects_bypasses_and_keeps_contracts_independent() {
         ("ag-harness-cli", "ag-harness", true),
         ("ag-agent", "ag-harness", true),
         ("ag-sync", "ag-harness", true),
+        ("ag-vision", "ag-harness", true),
+        ("agentty-vision", "ag-harness", false),
         ("sync-server", "ag-harness", false),
         ("ag-sync-types", "ag-harness", false),
         ("ag-runtime", "ag-harness", false),
