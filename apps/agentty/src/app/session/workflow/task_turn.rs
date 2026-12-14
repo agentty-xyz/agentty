@@ -224,7 +224,9 @@ async fn apply_implementation_effects(
         Status::Review,
         post_turn::TurnEffectPolicy::Task,
     )
-    .await
+    .await?;
+
+    Ok(())
 }
 
 async fn prepare(

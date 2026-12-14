@@ -2280,11 +2280,9 @@ impl SessionManager {
             .sessions()
             .update_session_focused_review(&input.id, None, None, None)
             .await?;
-        let _ = input
-            .app_event_tx
-            .send(AppEvent::SessionRebaseReviewInvalidated {
-                session_id: input.id.clone(),
-            });
+        let _ = input.app_event_tx.send(AppEvent::SessionReviewInvalidated {
+            session_id: input.id.clone(),
+        });
 
         Self::run_rebase_assist_loop_core(
             RebaseAssistLoopInput::Session(Box::new(input)),

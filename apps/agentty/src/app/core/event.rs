@@ -298,8 +298,10 @@ pub(crate) enum AppEvent {
         session_id: SessionId,
         update: GeneratedTurnUpdate,
     },
-    /// A rebase conflict invalidated the focused review before assistance.
-    SessionRebaseReviewInvalidated { session_id: SessionId },
+    /// The session's files changed outside a turn whose completion clears
+    /// the focused review: a rebase conflict before assistance edits files,
+    /// or a graph node in the session's worktree.
+    SessionReviewInvalidated { session_id: SessionId },
     /// Indicates a session start or resume command began its turn.
     SessionTurnStarted {
         session_id: SessionId,
@@ -572,7 +574,7 @@ pub(super) struct AppEventBatch {
     /// Live usage changes in arrival order.
     pub(super) session_live_usage_ops: Vec<crate::app::session_usage::LiveUsageOp>,
     pub(super) session_queued_sync_resolved_ids: HashSet<SessionId>,
-    pub(super) session_rebase_review_invalidated_ids: HashSet<SessionId>,
+    pub(super) session_review_invalidated_ids: HashSet<SessionId>,
     pub(super) session_reasoning_level_updates:
         HashMap<SessionId, crate::domain::agent::ReasoningLevel>,
     pub(super) session_response_style_updates:
@@ -686,7 +688,7 @@ impl AppEventBatch {
             || !self.session_turn_updates.is_empty()
             || !self.session_generated_turn_updates.is_empty()
             || !self.session_queued_sync_resolved_ids.is_empty()
-            || !self.session_rebase_review_invalidated_ids.is_empty()
+            || !self.session_review_invalidated_ids.is_empty()
             || !self.session_turn_started_ids.is_empty()
             || !self.session_review_comment_snapshots.is_empty()
             || !self.session_reasoning_level_updates.is_empty()
@@ -813,9 +815,8 @@ impl AppEventBatch {
                 self.session_speed_mode_updates
                     .insert(session_id, speed_mode);
             }
-            AppEvent::SessionRebaseReviewInvalidated { session_id } => {
-                self.session_rebase_review_invalidated_ids
-                    .insert(session_id);
+            AppEvent::SessionReviewInvalidated { session_id } => {
+                self.session_review_invalidated_ids.insert(session_id);
             }
             AppEvent::PromptImagePasted { update } => self.prompt_image_paste_updates.push(update),
             AppEvent::ReclaimOfferLoaded(id, offer) => self.reclaim_offers.push((id, offer)),
@@ -923,7 +924,7 @@ impl AppEventBatch {
             | AppEvent::SessionReasoningLevelUpdated { .. }
             | AppEvent::SessionResponseStyleUpdated { .. }
             | AppEvent::SessionSpeedModeUpdated { .. }
-            | AppEvent::SessionRebaseReviewInvalidated { .. }
+            | AppEvent::SessionReviewInvalidated { .. }
             | AppEvent::PromptImagePasted { .. }
             | AppEvent::ReclaimOfferLoaded(..)
             | AppEvent::AtMentionDescriptionsLoaded { .. }
@@ -1516,7 +1517,7 @@ impl App {
             self.update_session_redraw_versions(&event_batch.session_update_versions);
 
         self.apply_app_event_effects(before_snapshot_effects).await;
-        for session_id in std::mem::take(&mut event_batch.session_rebase_review_invalidated_ids) {
+        for session_id in std::mem::take(&mut event_batch.session_review_invalidated_ids) {
             self.clear_review_output(&session_id);
         }
         self.complete_loaded_dialogs(&mut event_batch);

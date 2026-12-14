@@ -762,14 +762,15 @@ async fn apply_successful_turn_result(
     Ok(target_status)
 }
 
-/// Applies the same ordered branch effects after ordinary or task persistence.
+/// Applies the same ordered branch effects after ordinary or task persistence,
+/// returning whether the automatic commit committed changes.
 pub(super) async fn apply_successful_turn_effects(
     context: &PostTurnContext,
     turn_metadata: TurnMetadata,
     review_comment_resolutions: &[NewSessionReviewCommentResolution],
     target_status: Status,
     policy: TurnEffectPolicy<'_>,
-) -> Result<(), SessionError> {
+) -> Result<bool, SessionError> {
     let base = match policy {
         TurnEffectPolicy::TaskWorktree(commit) => AutoCommitBase::TaskWorktree(commit),
         TurnEffectPolicy::Ordinary | TurnEffectPolicy::Task => AutoCommitBase::Session,
@@ -794,9 +795,10 @@ pub(super) async fn apply_successful_turn_effects(
     }
     let can_auto_push = commit.failure.is_none();
     let review_request_commit_message = commit.message;
+    let committed = review_request_commit_message.is_some();
     // A task worktree's branch is never published.
     if is_task_worktree {
-        return Ok(());
+        return Ok(committed);
     }
     if can_auto_push
         && (turn_metadata.review_comment_thread_ids.is_empty() || target_status != Status::Question)
@@ -809,7 +811,7 @@ pub(super) async fn apply_successful_turn_effects(
         )
         .await?;
     }
-    Ok(())
+    Ok(committed)
 }
 
 /// Stores the `usage` and harness `report` of a completed turn whose result

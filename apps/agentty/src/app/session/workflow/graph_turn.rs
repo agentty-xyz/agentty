@@ -27,7 +27,7 @@ use super::{StatusTransition, isolation, post_turn, session_document, turn};
 use crate::app::node_commit::NodeCommitSteps;
 use crate::app::service::SessionRunFactory;
 use crate::app::session::SessionError;
-use crate::app::{platform_sync, spawn};
+use crate::app::{AppEvent, platform_sync, spawn};
 use crate::domain::session::Status;
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
@@ -464,7 +464,9 @@ fn mirror_node_questions(
 /// so commit messages and review requests never quote other nodes' notes.
 ///
 /// A node in a task worktree commits there, as one evolving commit against
-/// the worktree's base commit, and never publishes.
+/// the worktree's base commit, and never publishes. A node in the session's
+/// worktree invalidates the session's focused review unless its effects
+/// found nothing to commit.
 async fn apply_effects(
     context: &SessionWorkerContext,
     run_client: Arc<dyn RunClient>,
@@ -541,7 +543,7 @@ async fn apply_effects(
             post_turn::TurnEffectPolicy::Task,
         ),
     };
-    post_turn::apply_successful_turn_effects(
+    let effects = post_turn::apply_successful_turn_effects(
         &post,
         TurnMetadata {
             is_user_message: false,
@@ -557,7 +559,18 @@ async fn apply_effects(
         Status::Review,
         policy,
     )
-    .await?;
+    .await;
+    // No completion of this node's turn reaches the reducer, so a node in the
+    // session's worktree ends the focused review itself unless it left
+    // nothing to commit.
+    if base_commit.is_none() && !matches!(effects, Ok(false)) {
+        let _ = context
+            .app_event_tx
+            .send(AppEvent::SessionReviewInvalidated {
+                session_id: context.session_id.clone(),
+            });
+    }
+    effects?;
 
     Ok(())
 }

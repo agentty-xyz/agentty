@@ -424,9 +424,9 @@ fn app_event_label_names_queued_sync_resolutions() {
 }
 
 #[test]
-fn app_event_label_names_rebase_review_invalidation() {
+fn app_event_label_names_review_invalidation() {
     // Arrange
-    let event = AppEvent::SessionRebaseReviewInvalidated {
+    let event = AppEvent::SessionReviewInvalidated {
         session_id: "session-id".into(),
     };
 
@@ -434,7 +434,7 @@ fn app_event_label_names_rebase_review_invalidation() {
     let label = AppServices::app_event_label(&event);
 
     // Assert
-    assert_eq!(label, "SessionRebaseReviewInvalidated");
+    assert_eq!(label, "SessionReviewInvalidated");
 }
 
 #[test]

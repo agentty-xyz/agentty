@@ -1970,7 +1970,7 @@ async fn rebase_invalidation_precedes_same_batch_review_completion_and_retry() {
             .expect("worker invalidation");
         app.services
             .event_sender()
-            .send(AppEvent::SessionRebaseReviewInvalidated {
+            .send(AppEvent::SessionReviewInvalidated {
                 session_id: id.clone(),
             })
             .expect("invalidation event");
