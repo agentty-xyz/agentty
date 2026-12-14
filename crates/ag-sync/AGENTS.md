@@ -61,6 +61,14 @@ values, limits, and pure rules every store and reader computes alike live in
   owner in `closure_notices` (`migrations/003_closure_notices.sql` and
   `migrations/sqlite/003_closure_notice.sql`). `src/question_notices.rs` delivers both
   kinds of notice.
+- A worker is one machine's harness that reports its resources with `report_worker`, in
+  a pool of its account's workers (`domain::worker`, with its rules in
+  `ag_sync_types::worker`). It belongs to the account, not to a project, so its store
+  methods take a `github_id`, and the tool is registered outside
+  `with_project_arguments` and refused for a project-scoped token. The store keeps the
+  latest report per account and lowercase name, and counts the account's workers under
+  the account's lock (`migrations/004_workers.sql` and
+  `migrations/sqlite/004_worker.sql`).
 - `src/service.rs` holds the use cases. It reads time and randomness through the `Clock`
   and `Entropy` ports and serves no HTTP or MCP endpoint and holds no database.
 - `src/mcp.rs` and `src/mcp` hold the MCP tools, prompts, and instructions an agent's

@@ -10,6 +10,7 @@ use Kind::{Blob, Int, Text};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{StandingDecision, TaskLink};
+use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::SqliteConnection;
 
 use super::SqliteError;
@@ -24,6 +25,7 @@ use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Hold, Task, TaskStatus};
 use crate::domain::token::Token;
+use crate::domain::worker::Reported;
 use crate::store::memory::{IdeaRun, Ledger, LiveClaim};
 
 /// The one row of a project.
@@ -303,6 +305,30 @@ static ROSTER_COUNTER: Table = Table {
     order: "singleton",
 };
 
+/// The workers of the accounts, by account and the lowercase of their name.
+static WORKER: Table = Table {
+    columns: &[
+        ("github_id", Int),
+        ("name_key", Text),
+        ("cores", Int),
+        ("disk_floor_gb", Int),
+        ("disk_free_gb", Int),
+        ("disk_total_gb", Int),
+        ("load_1m", Text),
+        ("load_5m", Text),
+        ("load_15m", Text),
+        ("max_slots", Int),
+        ("memory_pressure", Text),
+        ("name", Text),
+        ("pool", Text),
+        ("repositories", Text),
+        ("reported_at_ms", Int),
+    ],
+    key: 2,
+    name: "worker",
+    order: "name_key",
+};
+
 /// Returns the key of every project, in key order.
 ///
 /// # Errors
@@ -570,6 +596,60 @@ pub(super) fn dump_roster(
     if issued > 0 {
         snapshot.insert(&ROSTER_COUNTER, Row::new().int(1).int(issued));
     }
+}
+
+/// Returns the workers of the account `github_id`, by the account and the
+/// lowercase of their names.
+///
+/// # Errors
+///
+/// Returns an error when the database fails or a row is malformed.
+pub(super) async fn load_workers(
+    connection: &mut SqliteConnection,
+    github_id: u64,
+) -> Result<BTreeMap<(u64, String), Reported>, SqliteError> {
+    WORKER
+        .select(connection, Some(("github_id", &Cell::int(github_id))))
+        .await?
+        .iter()
+        .map(worker)
+        .collect()
+}
+
+/// Adds the rows of `workers` to `snapshot`.
+///
+/// # Errors
+///
+/// Returns an error when a worker's load averages or repositories have no
+/// JSON form.
+pub(super) fn dump_workers(
+    workers: &BTreeMap<(u64, String), Reported>,
+    snapshot: &mut Snapshot,
+) -> Result<(), SqliteError> {
+    for ((github_id, name_key), reported) in workers {
+        let report = &reported.report;
+        snapshot.insert(
+            &WORKER,
+            Row::new()
+                .int(*github_id)
+                .text(name_key)
+                .int(u64::from(report.cores))
+                .opt_int(report.disk_floor_gb)
+                .int(report.disk_free_gb)
+                .int(report.disk_total_gb)
+                .json(&report.load_1m)?
+                .json(&report.load_5m)?
+                .json(&report.load_15m)?
+                .int(u64::from(report.max_slots))
+                .text(report.memory_pressure.as_str())
+                .text(&report.name)
+                .text(&report.pool)
+                .json(&report.repositories)?
+                .int(reported.reported_at_ms),
+        );
+    }
+
+    Ok(())
 }
 
 /// Returns the row of `project`.
@@ -1079,6 +1159,50 @@ fn closures(rows: &[Row]) -> Result<BTreeMap<ClosureKey, Notice<ClosureKey>>, Sq
     }
 
     Ok(closures)
+}
+
+/// Reads a worker and its key, the account and the lowercase of its name,
+/// from its row.
+fn worker(row: &Row) -> Result<((u64, String), Reported), SqliteError> {
+    let mut cells = row.cells();
+    let github_id = cells.int()?;
+    let name_key = cells.text()?;
+    let cores = u32::try_from(cells.int()?)
+        .ok()
+        .ok_or(SqliteError::Malformed)?;
+    let disk_floor_gb = cells.opt_int()?;
+    let disk_free_gb = cells.int()?;
+    let disk_total_gb = cells.int()?;
+    let loads: [f64; 3] = [cells.json()?, cells.json()?, cells.json()?];
+    let max_slots = u32::try_from(cells.int()?)
+        .ok()
+        .ok_or(SqliteError::Malformed)?;
+    let memory_pressure = MemoryPressure::parse(&cells.text()?).ok_or(SqliteError::Malformed)?;
+    let name = cells.text()?;
+    let pool = cells.text()?;
+    let repositories = cells.json()?;
+    let reported_at_ms = cells.int()?;
+
+    Ok((
+        (github_id, name_key),
+        Reported {
+            report: WorkerReport {
+                cores,
+                disk_floor_gb,
+                disk_free_gb,
+                disk_total_gb,
+                load_1m: loads[0],
+                load_5m: loads[1],
+                load_15m: loads[2],
+                max_slots,
+                memory_pressure,
+                name,
+                pool,
+                repositories,
+            },
+            reported_at_ms,
+        },
+    ))
 }
 
 /// Reads a token and the hash of its secret from its row.

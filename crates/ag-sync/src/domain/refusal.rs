@@ -121,6 +121,11 @@ pub enum Refusal {
     /// The project does not plan: no planner runs, or the host leaves the
     /// project out, so it takes no idea and shows none.
     PlanningOff,
+    /// The account has no worker with the name.
+    WorkerNotFound,
+    /// The worker, by its name, still reports, so it is not removed: it
+    /// would come back with its next report.
+    WorkerOnline(String),
 }
 
 /// The task that a `required` forecast gates, and what it waits for.

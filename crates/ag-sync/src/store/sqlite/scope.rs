@@ -1,4 +1,4 @@
-//! Which rows an operation reads: the projects, tokens, and roster it
+//! Which rows an operation reads: the projects, tokens, roster, and workers it
 //! concerns.
 
 use std::collections::HashMap;
@@ -19,6 +19,8 @@ pub(super) struct Scope {
     roster: bool,
     /// The tokens.
     tokens: Tokens,
+    /// The account whose workers are read, if any.
+    workers: Option<u64>,
 }
 
 /// Which projects an operation reads.
@@ -79,6 +81,7 @@ impl Scope {
             projects: Projects::None,
             roster: false,
             tokens: Tokens::Account(github_id),
+            workers: None,
         }
     }
 
@@ -88,6 +91,7 @@ impl Scope {
             projects: Projects::None,
             roster: true,
             tokens: Tokens::None,
+            workers: None,
         }
     }
 
@@ -98,6 +102,7 @@ impl Scope {
             projects: Projects::Member(id),
             roster: true,
             tokens: Tokens::Account(id),
+            workers: None,
         }
     }
 
@@ -108,6 +113,17 @@ impl Scope {
             projects: Projects::None,
             roster: true,
             tokens: Tokens::Account(github_id),
+            workers: None,
+        }
+    }
+
+    /// Returns the scope of the workers of the account `github_id`.
+    pub(super) fn workers(github_id: u64) -> Self {
+        Self {
+            projects: Projects::None,
+            roster: false,
+            tokens: Tokens::None,
+            workers: Some(github_id),
         }
     }
 
@@ -117,6 +133,7 @@ impl Scope {
             projects: Projects::None,
             roster: false,
             tokens: Tokens::Hash(*hash),
+            workers: None,
         }
     }
 
@@ -126,6 +143,7 @@ impl Scope {
             projects,
             roster: false,
             tokens: Tokens::None,
+            workers: None,
         }
     }
 
@@ -165,6 +183,9 @@ impl Scope {
         };
         if self.roster {
             (state.roster, state.roster_issued) = ledger::load_roster(connection).await?;
+        }
+        if let Some(github_id) = self.workers {
+            state.workers = ledger::load_workers(connection, github_id).await?;
         }
 
         Ok(state)

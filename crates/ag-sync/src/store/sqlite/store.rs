@@ -13,6 +13,7 @@ use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
 use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
+use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
@@ -40,6 +41,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
+use crate::domain::worker::Reported;
 use crate::embedding::{Pending, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
@@ -1126,6 +1128,43 @@ impl Store for SqliteStore {
             Scope::roster_account(token.token.account.github_id),
             Mode::Write,
             create_roster_token(token)
+        )
+    }
+
+    async fn report_worker(
+        &self,
+        github_id: u64,
+        report: WorkerReport,
+        now_ms: u64,
+    ) -> Result<Reported, SyncError> {
+        delegate!(
+            self,
+            Scope::workers(github_id),
+            Mode::Write,
+            report_worker(github_id, report, now_ms)
+        )
+    }
+
+    async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError> {
+        delegate!(
+            self,
+            Scope::workers(github_id),
+            Mode::Read,
+            workers(github_id)
+        )
+    }
+
+    async fn remove_worker(
+        &self,
+        github_id: u64,
+        name: &str,
+        now_ms: u64,
+    ) -> Result<(), SyncError> {
+        delegate!(
+            self,
+            Scope::workers(github_id),
+            Mode::Write,
+            remove_worker(github_id, name, now_ms)
         )
     }
 }

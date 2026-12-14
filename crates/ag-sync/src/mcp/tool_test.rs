@@ -1,6 +1,7 @@
+use ag_sync_types::worker::MemoryPressure;
 use serde_json::{Value, json};
 
-use super::tools;
+use super::{ReportWorkerArguments, tools};
 use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// A tool's name and its read-only, destructive, and open-world hints.
@@ -47,7 +48,8 @@ fn the_tools_follow_the_workflow_order() {
             "block_task",
             "unblock_task",
             "record_input",
-            "cancel_task"
+            "cancel_task",
+            "report_worker"
         ]
     );
 }
@@ -339,6 +341,21 @@ fn schemas_require_what_each_tool_needs() {
             ("unblock_task", json!(["number"])),
             ("record_input", json!(["number", "text"])),
             ("cancel_task", json!(["number", "reason"])),
+            (
+                "report_worker",
+                json!([
+                    "cores",
+                    "disk_free_gb",
+                    "disk_total_gb",
+                    "load_15m",
+                    "load_1m",
+                    "load_5m",
+                    "max_slots",
+                    "memory_pressure",
+                    "name",
+                    "pool"
+                ])
+            ),
         ]
     );
     let close = Value::Object((*tools[15].input_schema).clone());
@@ -391,6 +408,10 @@ fn every_tool_takes_another_project_by_its_key() {
     let tools = tools(DEFAULT_PLANNER_MODEL);
 
     // Act
+    let tools: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool.name != "report_worker")
+        .collect();
     let projects: Vec<Option<&Value>> = tools
         .iter()
         .map(|tool| {
@@ -434,6 +455,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
     // Act
     let working: Vec<(String, Option<Value>)> = tools
         .iter()
+        .filter(|tool| tool.name != "report_worker")
         .map(|tool| {
             let properties = tool.input_schema.get("properties");
 
@@ -847,4 +869,133 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
             assert!(text.contains(phrase), "{name} lacks {phrase:?}: {text}");
         }
     }
+}
+
+#[test]
+fn report_worker_belongs_to_the_account_and_names_its_rules() {
+    // Arrange
+    let tools = tools(DEFAULT_PLANNER_MODEL);
+
+    // Act
+    let tool = tools.iter().find(|tool| tool.name == "report_worker");
+    let schema = tool.map_or(Value::Null, |tool| {
+        Value::Object((*tool.input_schema).clone())
+    });
+    let description = tool
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
+
+    // Assert
+    let properties = schema["properties"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    assert!(!properties.contains_key("project"), "{schema}");
+    assert!(!properties.contains_key("working_repository"), "{schema}");
+    for name in [
+        "cores",
+        "disk_floor_gb",
+        "disk_free_gb",
+        "disk_total_gb",
+        "load_1m",
+        "load_5m",
+        "load_15m",
+        "max_slots",
+        "memory_pressure",
+        "name",
+        "pool",
+        "repositories",
+    ] {
+        assert!(properties.contains_key(name), "{name}: {schema}");
+    }
+    for words in [
+        "at most 50 workers",
+        "never lists the tasks the machine runs",
+        "at or above its cores",
+        "is not `normal`",
+        "50 GB unless you set it",
+        "kern.memorystatus_vm_pressure_level",
+        "/proc/pressure/memory above 10 is `warn` and above 40",
+        "Report when you start, again when a task starts or ends",
+        "otherwise every 60 minutes",
+        "silent for 90 minutes reads offline",
+        "not the hostname",
+        "not limited to one project",
+        "names no project",
+    ] {
+        assert!(description.contains(words), "{words}: {description}");
+    }
+}
+
+#[test]
+fn the_arguments_of_report_worker_make_the_report_they_name() {
+    // Arrange
+    let arguments = |pressure: &str| -> ReportWorkerArguments {
+        serde_json::from_value(json!({
+            "cores": 8,
+            "disk_floor_gb": 30,
+            "disk_free_gb": 120,
+            "disk_total_gb": 500,
+            "load_1m": 2.5,
+            "load_5m": 2,
+            "load_15m": 1.5,
+            "max_slots": 4,
+            "memory_pressure": pressure,
+            "name": "studio",
+            "pool": "home",
+            "repositories": ["octo/widgets"],
+        }))
+        .expect("valid arguments")
+    };
+
+    // Act
+    let pressures: Vec<MemoryPressure> = ["normal", "warn", "critical"]
+        .into_iter()
+        .map(|pressure| arguments(pressure).report().memory_pressure)
+        .collect();
+    let report = arguments("normal").report();
+    let bare: Result<ReportWorkerArguments, _> = serde_json::from_value(json!({
+        "cores": 1,
+        "disk_free_gb": 1,
+        "disk_total_gb": 1,
+        "load_1m": 0,
+        "load_5m": 0,
+        "load_15m": 0,
+        "max_slots": 1,
+        "memory_pressure": "normal",
+        "name": "a",
+        "pool": "b",
+    }));
+
+    // Assert
+    assert_eq!(
+        pressures,
+        [
+            MemoryPressure::Normal,
+            MemoryPressure::Warn,
+            MemoryPressure::Critical
+        ]
+    );
+    assert_eq!(
+        (
+            report.cores,
+            report.disk_floor_gb,
+            report.disk_free_gb,
+            report.disk_total_gb,
+            report.max_slots,
+            report.name.as_str(),
+            report.pool.as_str()
+        ),
+        (8, Some(30), 120, 500, 4, "studio", "home")
+    );
+    assert_eq!(
+        [report.load_1m, report.load_5m, report.load_15m],
+        [2.5, 2.0, 1.5]
+    );
+    assert_eq!(report.repositories, ["octo/widgets"]);
+    assert_eq!(
+        bare.map(|bare| (bare.repositories, bare.disk_floor_gb))
+            .ok(),
+        Some((Vec::new(), None))
+    );
 }

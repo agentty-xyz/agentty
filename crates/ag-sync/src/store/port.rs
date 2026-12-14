@@ -15,6 +15,7 @@ use ag_sync_types::owner_queue;
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
+use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use crate::domain::account::Account;
@@ -39,6 +40,7 @@ use crate::domain::task::{
 };
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
+use crate::domain::worker::Reported;
 use crate::embedding::{Pending, Position};
 
 /// An idea a planner run took, with the project it belongs to.
@@ -1865,4 +1867,39 @@ pub trait Store: Send + Sync {
     ///
     /// Refuses with `MemberNotFound` for an account the roster lacks.
     async fn create_roster_token(&self, token: NewToken) -> Result<Token, SyncError>;
+
+    /// Stores `report`, which [`crate::domain::worker::check`] accepted, as
+    /// the latest of the worker of the account `github_id` that bears its
+    /// name in any letter case, taken at `now_ms`, and returns what is
+    /// stored. A report of a name the account holds replaces that worker's,
+    /// spelling included; otherwise the worker is added. Runs as one step
+    /// under the account, so simultaneous reports of new names cannot exceed
+    /// the limit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `LimitReached` when the report adds a worker beyond
+    /// [`ag_sync_types::limit::WORKERS_MAX`].
+    async fn report_worker(
+        &self,
+        github_id: u64,
+        report: WorkerReport,
+        now_ms: u64,
+    ) -> Result<Reported, SyncError>;
+
+    /// Returns the workers of the account `github_id`, by name without
+    /// regard to letter case, whether or not they are online.
+    async fn workers(&self, github_id: u64) -> Result<Vec<Reported>, SyncError>;
+
+    /// Removes the worker of the account `github_id` that bears `name` in
+    /// any letter case, and only its record, unless it is online at `now_ms`
+    /// by [`ag_sync_types::worker::is_online`]. The check and the removal
+    /// are one step.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `WorkerOnline` for an online worker and with
+    /// `WorkerNotFound` for a name the account has no worker of.
+    async fn remove_worker(&self, github_id: u64, name: &str, now_ms: u64)
+    -> Result<(), SyncError>;
 }

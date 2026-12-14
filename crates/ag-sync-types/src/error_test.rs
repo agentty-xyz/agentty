@@ -7,7 +7,7 @@ use crate::error::{
     ERROR_MILESTONE_OPEN, ERROR_MILESTONE_REQUIRED, ERROR_NO_HUMAN_INPUT, ERROR_NOT_FOUND,
     ERROR_NOT_OWNER, ERROR_OWNER_CANNOT_LEAVE, ERROR_PAYLOAD_TOO_LARGE, ERROR_PLANNING_OFF,
     ERROR_PROJECT_EXISTS, ERROR_TASK_CLOSED, ERROR_TASK_IN_PROGRESS, ERROR_TASK_UNCLAIMED,
-    ERROR_UNAUTHORIZED, ErrorBody,
+    ERROR_UNAUTHORIZED, ERROR_WORKER_ONLINE, ErrorBody,
 };
 
 /// Result type for tests.
@@ -41,6 +41,7 @@ fn error_codes_are_stable() {
         ERROR_IDEA_LIMIT,
         ERROR_IDEA_NOT_PROPOSED,
         ERROR_PLANNING_OFF,
+        ERROR_WORKER_ONLINE,
         ERROR_INTERNAL,
     ];
 
@@ -54,7 +55,7 @@ fn error_codes_are_stable() {
          task_in_progress,claim_lost,milestone_closed,milestone_open,milestone_required,\
          dependency_cycle,no_human_input,human_input_required,payload_too_large,invalid_request,\
          not_owner,already_member,limit_reached,owner_cannot_leave,always_asks,idea_limit,\
-         idea_not_proposed,planning_off,internal"
+         idea_not_proposed,planning_off,worker_online,internal"
     );
 }
 

@@ -122,11 +122,12 @@ descriptions for the rules of filing, so no rule lives in two places.
 
 <a id="sync-mcp-tools"></a>
 
-Sync serves 30 tools. A tool that only reads is marked read-only, and none is marked
-destructive: every change is an event appended to the project's log. A tool answers in
-Markdown text for the agent, and a refusal comes back as a tool error that names the
+Sync serves 31 tools. A tool that only reads is marked read-only, and none is marked
+destructive: every change to a project is an event appended to its log. A tool answers
+in Markdown text for the agent, and a refusal comes back as a tool error that names the
 field or rule and what to do next, so an agent can correct the call and repeat it.
-`project` and `working_repository` are optional arguments of every tool and are not
+`project` and `working_repository` are optional arguments of every tool but
+`report_worker`, which works on the caller's account and no project, and are not
 repeated below.
 
 ### Reading the Project
@@ -191,3 +192,12 @@ answer says so; see
 A project's members do all of this except `edit_project_repositories`, which is the
 owner's. Every limit the arguments state, such as a title of 200 characters or a plan of
 25 tasks, is in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
+
+### Reporting a Worker
+
+| Tool            | Does                                                                                                                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers its free slots and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
+
+`report_worker` works on every address, takes neither `project` nor
+`working_repository`, and is refused for a token limited to one project.

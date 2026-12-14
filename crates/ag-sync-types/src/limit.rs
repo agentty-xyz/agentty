@@ -232,3 +232,37 @@ pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
 
 /// Most characters of one question for the owner, on one line.
 pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
+
+/// Most characters of a worker's `name`, and of the `pool` it reports to:
+/// ASCII letters, digits, `.`, `_`, and `-`.
+pub const WORKER_NAME_MAX_CHARS: usize = 64;
+
+/// Most workers an account keeps, whatever their pools.
+pub const WORKERS_MAX: usize = 50;
+
+/// Most tasks a worker takes at once: its `max_slots` is 1 to this.
+pub const WORKER_SLOTS_MAX: u32 = 32;
+
+/// Most logical CPU cores a worker reports.
+pub const WORKER_CORES_MAX: u32 = 4_096;
+
+/// Highest load average a worker reports.
+pub const WORKER_LOAD_MAX: u32 = 100_000;
+
+/// Most gigabytes of disk a worker reports, free or in all: a petabyte.
+pub const WORKER_DISK_GB_MAX: u64 = 1_000_000;
+
+/// Fewest gigabytes of free disk a worker needs to take another task, unless
+/// its report sets its own floor: below it, a worker has no free slot. One
+/// task's build output alone can take 10 to 20.
+pub const DISK_FLOOR_GB: u64 = 50;
+
+/// Longest a worker waits between two reports while its work does not
+/// change, in milliseconds: an hour. It reports sooner when a task starts or
+/// ends.
+pub const WORKER_REPORT_INTERVAL_MS: u64 = 60 * 60 * 1_000;
+
+/// How long a worker may stay silent before it reads offline, in
+/// milliseconds: 90 minutes, an idle report's hour plus room for a slow wake
+/// and a retry.
+pub const WORKER_OFFLINE_AFTER_MS: u64 = 90 * 60 * 1_000;

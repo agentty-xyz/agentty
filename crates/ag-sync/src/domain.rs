@@ -29,3 +29,4 @@ pub mod task;
 pub mod text;
 pub mod token;
 pub mod work;
+pub mod worker;

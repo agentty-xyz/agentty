@@ -1705,6 +1705,8 @@ mod inventory;
 mod keyless;
 #[path = "mcp/projects_test.rs"]
 mod projects;
+#[path = "mcp/worker_test.rs"]
+mod worker;
 
 #[tokio::test]
 async fn a_task_or_bug_is_created_with_criteria_and_a_checkpoint_may_have_none() -> TestResult {

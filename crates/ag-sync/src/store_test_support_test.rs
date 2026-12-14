@@ -8,6 +8,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
+use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
@@ -33,6 +34,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
+use crate::domain::worker::Reported;
 use crate::embedding::{Pending, Position};
 
 /// A store that fails every operation, except that it may authenticate
@@ -719,6 +721,28 @@ impl Store for FailingStore {
     }
 
     async fn create_roster_token(&self, _token: NewToken) -> Result<Token, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn report_worker(
+        &self,
+        _github_id: u64,
+        _report: WorkerReport,
+        _now_ms: u64,
+    ) -> Result<Reported, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn workers(&self, _github_id: u64) -> Result<Vec<Reported>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn remove_worker(
+        &self,
+        _github_id: u64,
+        _name: &str,
+        _now_ms: u64,
+    ) -> Result<(), SyncError> {
         Err(unavailable())
     }
 }

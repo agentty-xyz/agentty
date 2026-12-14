@@ -65,6 +65,10 @@ pub(crate) mod script;
 pub(crate) mod setup_case;
 #[path = "evaluation_test/setup_script_test.rs"]
 pub(crate) mod setup_script;
+#[path = "evaluation_test/worker_case_test.rs"]
+pub(crate) mod worker_case;
+#[path = "evaluation_test/worker_script_test.rs"]
+pub(crate) mod worker_script;
 #[path = "evaluation_test/workspace_test.rs"]
 pub(crate) mod workspace;
 #[path = "evaluation_test/world_test.rs"]

@@ -22,9 +22,9 @@ use super::tool::{
     EditDependenciesArguments, EditKindArguments, EditLinksArguments, EditMilestoneArguments,
     EditMilestoneDependenciesArguments, EditRepositoriesArguments, FinishArguments,
     GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
-    MoveMilestoneArguments, NoteArguments, RecordInputArguments, ReleaseArguments, SearchArguments,
-    SearchState, SetMilestoneArguments, SetRepositoryArguments, SubmitIdeaArguments, TaskArguments,
-    UnblockArguments,
+    MoveMilestoneArguments, NoteArguments, RecordInputArguments, ReleaseArguments,
+    ReportWorkerArguments, SearchArguments, SearchState, SetMilestoneArguments,
+    SetRepositoryArguments, SubmitIdeaArguments, TaskArguments, UnblockArguments,
 };
 use super::{prompt, render, tool};
 use crate::domain::account::Account;
@@ -200,6 +200,7 @@ impl SyncMcp {
                 })
                 .await
             }
+            tool::REPORT_WORKER => self.report_worker(caller, arguments).await,
             _ => return self.milestone_reply_to(caller, name, arguments).await,
         })
     }
@@ -309,14 +310,19 @@ impl SyncMcp {
 
     /// Returns the tools the address of `caller` lists: the idea tools only
     /// where ideas have a planner, that is where its project plans, or on the
-    /// address that names no project where a planner runs.
+    /// address that names no project where a planner runs; and
+    /// `report_worker` only to a caller that acts for its whole account.
     pub(crate) fn listed_tools(&self, caller: &McpCaller) -> Vec<Tool> {
         let plans = caller.project.as_ref().map_or_else(
             || self.service.planner_runs(),
             |project| self.service.plans(project),
         );
+        let mut listed = tool::listed(self.service.planner_model(), plans);
+        if caller.project_scope.is_some() {
+            listed.retain(|listed| listed.name != tool::REPORT_WORKER);
+        }
 
-        tool::listed(self.service.planner_model(), plans)
+        listed
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`
@@ -361,6 +367,30 @@ impl SyncMcp {
             }
             _ => return None,
         })
+    }
+
+    /// Answers `report_worker` for `caller`'s account. A worker belongs to
+    /// the account, so the call names no project, and a token limited to one
+    /// project is refused: it acts for that project alone.
+    async fn report_worker(&self, caller: &McpCaller, arguments: Option<JsonObject>) -> Reply {
+        if caller.project_scope.is_some() {
+            return Err(render::WORKER_NEEDS_ACCOUNT_TOKEN.to_owned());
+        }
+        let arguments: ReportWorkerArguments =
+            serde_json::from_value(serde_json::Value::Object(arguments.unwrap_or_default()))
+                .map_err(|error| {
+                    format!(
+                        "The arguments of {name} are not valid: {error}. Fix them and call {name} \
+                         again.",
+                        name = tool::REPORT_WORKER
+                    )
+                })?;
+        let reported = self
+            .service
+            .report_worker(caller.account.github_id, arguments.report())
+            .await;
+
+        self.reply(reported.map(|reported| render::worker_reported(&reported)))
     }
 
     /// Answers `project_context` on the project `on` names, for `caller`,

@@ -66,6 +66,7 @@ pub(super) fn snapshot(state: &State) -> Result<Snapshot, SqliteError> {
         ledger::dump_token(hash, token, &mut snapshot);
     }
     ledger::dump_roster(&state.roster, state.roster_issued, &mut snapshot);
+    ledger::dump_workers(&state.workers, &mut snapshot)?;
 
     Ok(snapshot)
 }
