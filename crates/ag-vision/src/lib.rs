@@ -7,6 +7,8 @@
 //! - [`tool`] holds the three read-only tools over the head commit's files.
 //! - [`agent`] runs the review on a caller's model through `ag-harness`, under
 //!   the caller's limits, and classifies a failed run.
+//! - [`model`] parses a `provider/model` choice and builds the agent for it
+//!   with the key and base URL the program passes.
 //! - [`render`] turns the typed answer into a review body in which every string
 //!   the model wrote is inert.
 //! - [`report`] holds what a program says about a review: what it read, why it
@@ -21,6 +23,7 @@
 
 pub mod agent;
 pub mod github;
+pub mod model;
 pub mod prompt;
 pub mod render;
 pub mod report;

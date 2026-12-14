@@ -153,6 +153,8 @@ fn says_why_a_pull_request_gets_no_review_and_that_no_code_was_sent() {
             limit: 1_048_576,
         },
         Skip::Closed,
+        Skip::Fork,
+        Skip::DiffNotRendered,
     ];
 
     // Act
@@ -167,6 +169,9 @@ fn says_why_a_pull_request_gets_no_review_and_that_no_code_was_sent() {
             "The diff is 2000000 bytes, more than the 1048576 bytes Reviewer reviews. No code was \
              sent to a model.",
             "The pull request was closed before its review started. No code was sent to a model.",
+            "Reviewer does not review pull requests from forks. No code was sent to a model.",
+            "GitHub does not render a diff this large, so Reviewer does not review it. No code \
+             was sent to a model.",
         ]
     );
 }

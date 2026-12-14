@@ -47,6 +47,8 @@ ______________________________________________________________________
   take, note, and finish over MCP; run it
   [locally](https://agentty.xyz/docs/sync/local/) or on
   [Fly.io](https://agentty.xyz/docs/sync/fly/).
+- **[Agentty Vision](apps/vision/README.md)** (`agentty-vision`): a read-only review of
+  a pull request by a model of your choice, posted from a GitHub Actions job.
 - **[Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end tests of
   terminal apps through a real PTY.
 - **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
@@ -67,9 +69,9 @@ ______________________________________________________________________
 - **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
   read-only pull-request reviewer on any model, for embedding in your own program.
 
-Sync has no release yet, so it installs from source, as its guides describe. The
-[module map](https://agentty.xyz/docs/architecture/module-map/) lists the other `ag-*`
-crates these tools share.
+Sync and Vision have no release yet, so they install from source, as their guides
+describe. The [module map](https://agentty.xyz/docs/architecture/module-map/) lists the
+other `ag-*` crates these tools share.
 
 ## Documentation
 

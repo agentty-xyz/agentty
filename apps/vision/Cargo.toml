@@ -1,0 +1,35 @@
+[package]
+name = "agentty-vision"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Agentty Vision: a one-shot, read-only review of a pull request by a model, for a GitHub Actions job"
+repository.workspace = true
+readme = "README.md"
+# It installs from this repository until it has a release.
+publish = false
+
+[[bin]]
+name = "agentty-vision"
+path = "src/main.rs"
+
+[dependencies]
+ag-vision.workspace = true
+clap = { workspace = true, features = ["env"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+ag-evaluation = { workspace = true, features = ["scripted-model"] }
+ag-vision = { workspace = true, features = ["test-utils"] }
+mockall.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

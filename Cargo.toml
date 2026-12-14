@@ -36,6 +36,7 @@ ag-store = { path = "crates/ag-store", version = "0.25.0" }
 ag-sync-types = { path = "crates/ag-sync-types", version = "0.25.0" }
 ag-telemetry = { path = "crates/ag-telemetry", version = "0.25.0", default-features = false }
 ag-tui-text = { path = "crates/ag-tui-text", version = "0.25.0" }
+ag-vision = { path = "crates/ag-vision" }
 ag-worker = { path = "crates/ag-worker", version = "0.25.0" }
 testty = { path = "apps/testty", version = "0.25.0" }
 async-trait = "0.1"

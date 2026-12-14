@@ -42,16 +42,17 @@ the module docstrings directly.
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
 | `ag-vision`      | Pull-request review core: prompt, tools, agent, body, GitHub API  |
 | `agentty`        | Application composition and TUI                                   |
+| `agentty-vision` | One-shot pull-request review binary for a GitHub Actions job      |
 | `sync-server`    | Self-hosted Sync binary: serving, and member and token commands   |
 | `testty`         | PTY assertions and visual recordings                              |
 
-Packages that ship binaries (`agentty`, `ag-harness-cli`, `ag-release`, `sync-server`,
-`testty`, which also keeps its library) live under `apps/` and libraries under
-`crates/`; a check enforces that split. Logic more than one package uses belongs in a
-library, and an app keeps only logic nothing else uses. Repository maintenance checks
-are the root `xtask/` package; release planning, packaging, the release workflow, and
-the published-crate checks are the `ag-release` app under `apps/`. See
-[Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
+Packages that ship binaries (`agentty`, `agentty-vision`, `ag-harness-cli`,
+`ag-release`, `sync-server`, `testty`, which also keeps its library) live under `apps/`
+and libraries under `crates/`; a check enforces that split. Logic more than one package
+uses belongs in a library, and an app keeps only logic nothing else uses. Repository
+maintenance checks are the root `xtask/` package; release planning, packaging, the
+release workflow, and the published-crate checks are the `ag-release` app under `apps/`.
+See [Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
 harness sessions calls first in `main` so its executable serves as the native sandbox
 helper; see the
