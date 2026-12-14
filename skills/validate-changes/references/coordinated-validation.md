@@ -1,14 +1,15 @@
 # Coordinated Validation
 
-How the `validate` hook selects packages, scopes Clippy, locks, and reuses results.
+How the `validate` coordinator selects packages, scopes Clippy, locks, and reuses
+results.
 
 ## Selection
 
 Selection covers committed changes since the fork from `origin/main`, staged and
 unstaged changes, deleted and renamed paths, and untracked files. Shared or unowned
 paths conservatively select the whole workspace. A missing base or empty change set
-fails; select packages explicitly for a clean checkout. The command prints the selected
-packages, hooks, paths, and reason before running checks.
+fails; select packages explicitly for a clean checkout. The coordinator prints the
+selected packages, hooks, paths, and reason before running checks.
 
 Preview that plan without running checks or writing reuse stamps:
 

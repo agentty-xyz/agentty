@@ -26,9 +26,9 @@ into ad hoc commands.
 1. Run the relevant formatter or fixer on touched paths and inspect its diff. Run
    mutating fixers one at a time. A fixer that rewrites files reports `Failed`; that is
    its result, not an error, so review the diff instead of rerunning it. `rustfmt-fix`
-   needs no `--files` list: it formats Rust files changed since the fork from
-   `origin/main`, or the whole workspace when formatter configuration or the toolchain
-   changes.
+   takes `--all-files`, not a `--files` list: it formats Rust files changed since the
+   fork from `origin/main`, or the whole workspace when formatter configuration or the
+   toolchain changes.
 
 1. Catch compile errors with
    `prek run cargo-check --hook-stage manual --files <changed paths>`. It compile-checks
