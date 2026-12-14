@@ -29,9 +29,9 @@ ast-grep = "0.51.3"
 # `cargo-audit/v0.23.0`, so the prefix keeps the version bare for Renovate and `mise`.
 "github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
 "aqua:bnjbvr/cargo-machete" = "0.10.1"
-"github:obi1kenobi/cargo-semver-checks" = "0.51.0"
+"github:obi1kenobi/cargo-semver-checks" = "0.52.0"
 # No release binary exists, so this one is built from source and has no checksum.
-"cargo:cargo-public-api" = "0.52.0"
+"cargo:cargo-public-api" = "0.53.0"
 
 # Documentation site and shared build cache.
 zola = "0.23.6"
