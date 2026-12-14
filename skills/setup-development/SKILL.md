@@ -134,10 +134,10 @@ from another checkout.
 
 - Keep the wrapper enabled for routine and agent sessions; set `RUSTC_WRAPPER=` only to
   diagnose the cache itself.
-- Leave `SCCACHE_BASEDIRS` to the wrapper, and set the cache location or size in the
-  `sccache` configuration file, not in one session's `SCCACHE_DIR` or
-  `SCCACHE_CACHE_SIZE`: any checkout's wrapper can restart the server, which then runs
-  with that session's environment.
+- Leave `SCCACHE_BASEDIRS` to the wrapper, which registers each checkout itself.
+- Set the cache location or size in the `sccache` configuration file, not in one
+  session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`: any checkout's wrapper can restart
+  the server, which then runs with that session's environment.
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
   compiler flags differ, so it shares results only with other worktrees nested the same
@@ -149,7 +149,8 @@ from another checkout.
 
 Cargo uses its CPU-based job default and nextest runs one test per CPU. When several
 sessions build or test at once, set `CARGO_BUILD_JOBS` and `NEXTEST_TEST_THREADS` in
-each to its share of the cores; `skills/manage-worktrees/SKILL.md` gives the formula.
+each to the same share of the cores; `skills/manage-worktrees/SKILL.md` gives the
+formula a harness session uses for build jobs.
 
 Coverage hooks build under the worktree's own `target/llvm-cov-target`, even when
 `CARGO_TARGET_DIR` is set. To relocate that directory, set `CARGO_LLVM_COV_TARGET_DIR`
