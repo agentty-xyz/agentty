@@ -1,7 +1,6 @@
 # Coverage and SonarQube
 
-Pull-request CI owns fresh `coverage`. Run it locally only to diagnose its CI failure or
-when requested:
+Run `coverage` locally only when root `AGENTS.md` says to:
 
 ```sh
 prek run coverage --all-files --hook-stage manual

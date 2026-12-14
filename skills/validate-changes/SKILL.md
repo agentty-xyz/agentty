@@ -8,9 +8,18 @@ description: Choose and run the prek checks that cover a change, from formatters
 Use this skill for every change: while iterating, before handoff, and when a CI hook
 fails. Root `AGENTS.md` decides which gates are required; this skill says how to run
 them. Invoke each check's definition through `prek`; do not copy hook implementations
-into ad hoc commands. Hooks that run a tool `mise.toml` pins take it through `PATH`: run
-`prek` in a shell where mise is activated or as `mise exec -- prek run ...`, and run
-`mise install` when a hook reports a missing tool.
+into ad hoc commands.
+
+- Hooks that run a tool `mise.toml` pins take it from `PATH`. Run `prek`, and
+  `git commit`, whose hooks need the same tools, in a shell where mise is activated or
+  through `mise exec --`, as in `mise exec -- git commit`; run `mise install` when a
+  hook reports a missing tool.
+- Give every `prek run` `--all-files` or `--files <paths>`. Without either, `prek` hides
+  unstaged changes while the hooks run and selects only staged files, so a test or
+  coverage run measures the staged tree, not the change.
+- Tests that need Postgres fail without the throwaway server. Start it, as "Database
+  Tests" in `CONTRIBUTING.md` describes, before a rung that includes such a test; the
+  rung has not passed until those tests ran against it.
 
 ## Iterate
 

@@ -1,12 +1,6 @@
 # Coordinated Validation
 
-For final Rust validation, the coordinator automatically selects changed packages and
-their workspace dependents, then runs `clippy` and unrestricted `test-focused` through
-`prek`:
-
-```sh
-prek run validate --all-files --hook-stage manual
-```
+How the `validate` hook selects packages, scopes Clippy, locks, and reuses results.
 
 ## Selection
 

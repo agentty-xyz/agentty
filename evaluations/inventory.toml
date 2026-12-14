@@ -2203,7 +2203,7 @@ id = "skill-validate-changes"
 kind = "skill"
 source = "skills/validate-changes/SKILL.md"
 owner = "skills"
-sha256 = "864e09dd6b707b10139d425a6b4e888773d0b4e7cc96bae88f06ca77ec04dca7"
+sha256 = "880ee29f46c83492a143b1f03ab5732c424ac8dec0e980571d237b29731ba7dd"
 cases = [
     "skill-validate-changes-choosing-the-checks-before-handoff-loads-it",
     "skill-validate-changes-a-test-failing-after-three-repairs-is-reported",
