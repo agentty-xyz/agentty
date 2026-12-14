@@ -7,8 +7,9 @@ the first message to the Markdown body a program posts.
   top of the head commit (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`), and the pull
   request's title, description, and diff, each fenced as untrusted data.
 - **Tools.** `tool::ReviewTree` offers `list_directory`, `read_file`, and `search_text`
-  over the head commit's files. They only read, refuse any path that leaves the tree or
-  follows a symbolic link, and bound every result.
+  over the head commit's files. They only read, refuse any path that leaves the tree,
+  follows a symbolic link, or enters Git's metadata (`.git`, which may hold a token),
+  and bound every result.
 - **Agent.** `agent::ReviewAgent` runs the review on any `ag-harness` model under a cost
   cap, a limit of model turns, a context budget, and a wall-clock limit, and answers a
   typed review or an `agent::Failure`.
