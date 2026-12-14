@@ -176,7 +176,32 @@ deeper than that.
 
 <a id="sync-model-roadmap"></a>
 
-A project's roadmap orders its open tasks by the dependencies between open tasks.
+A roadmap orders the open tasks by their open task dependencies; the dependencies
+between milestones count for none of its waves or figures. A task's wave is 0 when it
+waits on no open task, and otherwise one more than the largest wave among the open tasks
+it waits on. The longest chain is the longest run of open tasks that each wait on the
+one before. A milestone's roadmap counts that milestone's open tasks, and its chain ends
+in the milestone but can start outside it. Above 2,000<!--=ROADMAP_OPEN_TASKS--> open
+tasks a roadmap counts tasks by state only, without the figures below.
+
+| Figure           | Meaning                                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`          | open tasks that read as `ready`                                                                                                                                   |
+| `open`           | open tasks                                                                                                                                                        |
+| `chain_length`   | steps of the longest chain: the fewest rounds the task dependencies allow, one after another                                                                      |
+| `wave_widths`    | how many open tasks of the scope each wave holds, for each wave that holds one                                                                                    |
+| `widest_wave`    | the wave that holds the most, the earliest on a tie                                                                                                               |
+| `most_waited_on` | up to 3<!--=ROADMAP_MOST_WAITED_ON--> tasks that the most open work waits on, each with how many open tasks of the project wait on it, directly or through others |
+| `sets_chain`     | the dependencies between steps of the chain whose removal shortens it, each with the chain's length without it; the first 49<!--=ROADMAP_CHAIN_TRIES--> are tried |
+| `chain_ties`     | `true` when the chain has dependencies, all were tried, it does not end in a cycle, and removing none shortens it, because another chain is as long               |
+
+Tasks of one wave never wait on each other through a task dependency, so among tasks
+whose milestones do not wait on each other the widest wave is a lower bound on how much
+work can run at once, not a capacity: tasks of different waves that do not wait on each
+other can run together too. A milestone that waits on another holds its tasks back
+whatever their wave, so `ready` can be smaller than the first wave. A dependency that
+sets the chain is not proof that it is unneeded; keep it when its idea needs the other
+task.
 
 A dependency on an open task is implied when its task already reaches that task through
 another of its open dependencies, over open tasks only: `#4` depends on `#1` and on

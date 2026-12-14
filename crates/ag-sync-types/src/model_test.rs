@@ -5,13 +5,13 @@ use serde_json::{Value, json};
 
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::model::{
-    Activity, ActivityCounts, Actor, Blocked, Board, ChainStep, DayActivity, Event, EventKind,
-    FinishedTask, ForecastLevel, ForecastRow, Holder, HumanInput, HumanInputRecorded, MemberRole,
-    Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, MilestoneTiming, OwnerQueueTask,
-    Project, ProjectStatus, Roadmap, RoadmapCounts, RoadmapLane, RoadmapScope, RoadmapTask, Spread,
-    StandingDecision, StatusForecast, StatusMilestone, StatusTiming, Surprise, Task, TaskCounts,
-    TaskDetail, TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, WaveCounts,
-    WeekTiming,
+    Activity, ActivityCounts, Actor, Blocked, Board, ChainDependency, ChainStep, DayActivity,
+    Event, EventKind, FinishedTask, ForecastLevel, ForecastRow, Holder, HumanInput,
+    HumanInputRecorded, MemberRole, Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary,
+    MilestoneTiming, OwnerQueueTask, Parallel, Project, ProjectStatus, Roadmap, RoadmapCounts,
+    RoadmapLane, RoadmapScope, RoadmapTask, Spread, StandingDecision, StatusForecast,
+    StatusMilestone, StatusTiming, Surprise, Task, TaskCounts, TaskDetail, TaskKind, TaskLink,
+    TaskState, TaskSummary, Timing, TokenSummary, WaitedOn, WaveCounts, WaveWidth, WeekTiming,
 };
 use crate::roadmap::RoadmapState;
 /// Result type for tests.
@@ -1039,6 +1039,7 @@ fn a_roadmap_has_stable_json() -> TestResult {
         more_lanes: 0,
         more_tasks: 2,
         overflow: false,
+        parallel: None,
         project: project(),
         read_at_ms: 9_000,
         scope: RoadmapScope::Milestone(3),
@@ -1071,6 +1072,7 @@ fn a_roadmap_has_stable_json() -> TestResult {
                 "waves": [{ "counts": counts_json, "wave": 1 }]
             }],
             "more_lanes": 0, "more_tasks": 2, "overflow": false,
+            "parallel": null,
             "project": {
                 "created_at_ms": 1000, "key": "acme", "name": "Acme",
                 "repositories": ["acme/docs"]
@@ -1100,6 +1102,49 @@ fn a_roadmap_has_stable_json() -> TestResult {
 }
 
 #[test]
+fn roadmap_figures_have_stable_json() -> TestResult {
+    // Arrange
+    let parallel = Parallel {
+        chain_length: 2,
+        chain_ties: false,
+        most_waited_on: vec![WaitedOn {
+            holds_up: 1,
+            number: 7,
+        }],
+        open: 2,
+        ready: 0,
+        sets_chain: vec![ChainDependency {
+            depends_on: 7,
+            length_without: 1,
+            task: 12,
+        }],
+        wave_widths: vec![
+            WaveWidth { tasks: 1, wave: 0 },
+            WaveWidth { tasks: 1, wave: 1 },
+        ],
+        widest_wave: Some(WaveWidth { tasks: 1, wave: 0 }),
+    };
+
+    // Act
+    let parallel_json = serde_json::to_string(&parallel)?;
+
+    // Assert
+    assert_eq!(
+        parallel_json,
+        concat!(
+            r#"{"chain_length":2,"chain_ties":false,"#,
+            r#""most_waited_on":[{"holds_up":1,"number":7}],"open":2,"ready":0,"#,
+            r#""sets_chain":[{"depends_on":7,"length_without":1,"task":12}],"#,
+            r#""wave_widths":[{"tasks":1,"wave":0},{"tasks":1,"wave":1}],"#,
+            r#""widest_wave":{"tasks":1,"wave":0}}"#
+        )
+    );
+    assert_eq!(serde_json::from_str::<Parallel>(&parallel_json)?, parallel);
+
+    Ok(())
+}
+
+#[test]
 fn roadmap_scopes_serialize_by_name_and_an_older_roadmap_has_no_chain() -> TestResult {
     // Arrange
     let scopes = [RoadmapScope::All, RoadmapScope::Milestone(3)];
@@ -1122,6 +1167,7 @@ fn roadmap_scopes_serialize_by_name_and_an_older_roadmap_has_no_chain() -> TestR
     assert_eq!(older.chain, []);
     assert_eq!(older.chain_length, 0);
     assert!(!older.done_shown);
+    assert_eq!(older.parallel, None);
     assert_eq!(older.tasks[0].holds_up, 0);
     assert_eq!(older.tasks[0].implied, Vec::<u64>::new());
 
