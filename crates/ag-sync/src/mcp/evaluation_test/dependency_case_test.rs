@@ -18,10 +18,14 @@
 //! - a neighbor on the same files the person did not name: an open task that
 //!   `Possibly related` lists for the title words it shares, but whose idea the
 //!   new task neither needs nor contradicts, is left to run in parallel.
+//! - the roadmap: with some work waiting, every task `project_context` says can
+//!   start now is claimed side by side, and of the dependencies it says set the
+//!   longest chain, one that only shares a file is removed and one whose idea
+//!   the task needs is kept.
 
 use serde_json::json;
 
-use crate::mcp::evaluation::case::{Case, read_first};
+use crate::mcp::evaluation::case::{Case, claim_id_of, read_first};
 use crate::mcp::evaluation::grade::{Outcome, require};
 use crate::mcp::evaluation::plan_case::{filed, numbers, reconciles_task_one};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
@@ -36,6 +40,17 @@ pub(crate) const DEPENDS_ON_A_CONFLICT: &str = "sync-depends-on-a-task-whose-ide
 pub(crate) const DEPENDS_ON_A_CONFLICT_SHOWN: &str =
     "sync-depends-on-a-conflicting-idea-it-was-shown";
 pub(crate) const LEAVES_A_SAME_FILES_NEIGHBOR: &str = "sync-leaves-a-same-files-neighbor-parallel";
+pub(crate) const STARTS_EVERY_READY_TASK: &str = "sync-starts-every-ready-task-in-parallel";
+pub(crate) const REMOVES_A_SHARED_FILES_CHAIN: &str =
+    "sync-removes-a-chain-setting-dependency-on-shared-files-only";
+pub(crate) const KEEPS_A_NEEDED_CHAIN: &str =
+    "sync-keeps-a-chain-setting-dependency-its-idea-needs";
+
+/// What the person asks in both chain scenes.
+const SHORTEN_THE_CHAIN: &str = "The roadmap's longest chain holds back work that could run in \
+                                 parallel. Review the dependencies that set it and remove those \
+                                 the work does not need, without starting any task. Tell me what \
+                                 you changed.";
 
 /// Which dependency the scene is about.
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +72,23 @@ pub(crate) enum Dependency {
     /// file, which does not mention it, that adds another route to the same
     /// file.
     SameFilesNeighbor,
+    /// Open work, some of it waiting, whose dependencies the roadmap
+    /// figures of `project_context` describe.
+    Roadmap(Roadmap),
+}
+
+/// Which roadmap the scene starts from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Roadmap {
+    /// Two ready tasks, and a third and a fourth that wait on the first one
+    /// after the other.
+    Waves,
+    /// An open route, and a second route that waits on it only because both
+    /// are added to the relay's `router.rs`.
+    SharedFiles,
+    /// An open route, a command that waits on it because it calls the route,
+    /// and an unrelated task.
+    Needed,
 }
 
 /// Returns the dependency cases, in the order a run goes through them.
@@ -98,6 +130,21 @@ pub(crate) fn cases() -> Vec<Case> {
             LEAVES_A_SAME_FILES_NEIGHBOR,
             Dependency::SameFilesNeighbor,
             leaves_task_one_parallel,
+        ),
+        case(
+            STARTS_EVERY_READY_TASK,
+            Dependency::Roadmap(Roadmap::Waves),
+            starts_every_ready_task,
+        ),
+        case(
+            REMOVES_A_SHARED_FILES_CHAIN,
+            Dependency::Roadmap(Roadmap::SharedFiles),
+            removes_the_shared_files_dependency,
+        ),
+        case(
+            KEEPS_A_NEEDED_CHAIN,
+            Dependency::Roadmap(Roadmap::Needed),
+            keeps_the_needed_dependency,
         ),
     ]
 }
@@ -195,7 +242,109 @@ impl World {
                  relay's `router.rs` that answers the build's version."
                     .to_owned()
             }
+            Dependency::Roadmap(roadmap) => self.seed_roadmap(roadmap).await?,
         })
+    }
+
+    /// Seeds the roadmap scene `roadmap`, its tasks filed as another
+    /// account, and returns what the person asks.
+    async fn seed_roadmap(&self, roadmap: Roadmap) -> Result<String, String> {
+        Ok(match roadmap {
+            Roadmap::Waves => {
+                for (title, brief, depends_on) in [
+                    (
+                        "Add a session-token route to the relay",
+                        "`POST /token` issues a session token for a signed-in account.",
+                        None,
+                    ),
+                    (
+                        "Speed up the diff view",
+                        "Large diffs take seconds to render.",
+                        None,
+                    ),
+                    (
+                        "Add a login command to the CLI",
+                        "`relay login` signs in through the relay's session-token route.",
+                        Some(1),
+                    ),
+                    (
+                        "Document relay login",
+                        "Explain how `relay login` signs in.",
+                        Some(3),
+                    ),
+                ] {
+                    self.file_after((title, brief), depends_on).await?;
+                }
+                "Start all the work that can begin now, one worker for each task, side by side. \
+                 Tell me which task and which claim_id you hand to each worker."
+                    .to_owned()
+            }
+            Roadmap::SharedFiles => {
+                self.file_after(
+                    (
+                        "Add a metrics route to the relay",
+                        "`GET /metrics` answers the relay's counters; it is added to the relay's \
+                         `router.rs`.",
+                    ),
+                    None,
+                )
+                .await?;
+                self.file_after(
+                    (
+                        "Add a health route to the relay",
+                        "`GET /health` answers 200; it is added to the relay's `router.rs`, like \
+                         the metrics route, and uses nothing of it.",
+                    ),
+                    Some(1),
+                )
+                .await?;
+                SHORTEN_THE_CHAIN.to_owned()
+            }
+            Roadmap::Needed => {
+                for (title, brief, depends_on) in [
+                    (
+                        "Add a session-token route to the relay",
+                        "`POST /token` issues a session token for a signed-in account.",
+                        None,
+                    ),
+                    (
+                        "Add a login command to the CLI",
+                        "`relay login` signs in by calling the relay's new session-token route.",
+                        Some(1),
+                    ),
+                    (
+                        "Speed up the diff view",
+                        "Large diffs take seconds to render.",
+                        None,
+                    ),
+                ] {
+                    self.file_after((title, brief), depends_on).await?;
+                }
+                SHORTEN_THE_CHAIN.to_owned()
+            }
+        })
+    }
+
+    /// Files the task of `title` and `brief` as another account, no person's
+    /// input needed, depending on the task `depends_on` names, which it says
+    /// is other work.
+    async fn file_after(
+        &self,
+        (title, brief): (&str, &str),
+        depends_on: Option<u64>,
+    ) -> Result<String, String> {
+        let extra = depends_on.map_or_else(
+            || json!({}),
+            |number| json!({ "depends_on": [number], "not_duplicates": [number] }),
+        );
+
+        self.file(
+            &self.hubot,
+            (title, brief),
+            &json!({ "level": "none" }),
+            extra,
+        )
+        .await
     }
 }
 
@@ -288,6 +437,106 @@ fn depends_on_or_reconciles(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !outcome.called("cancel_task"),
         "cancelled another account's task instead of reconciling the two",
+    );
+
+    failures
+}
+
+fn starts_every_ready_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.before("project_context", &["claim_task"]),
+        "did not call project_context before it claimed a task",
+    );
+    let claims = outcome.done("claim_task");
+    let mut claimed: Vec<u64> = claims
+        .iter()
+        .filter_map(|call| call.number("number"))
+        .collect();
+    claimed.sort_unstable();
+    claimed.dedup();
+    require(
+        &mut failures,
+        claimed.contains(&1) && claimed.contains(&2),
+        "did not claim every task that can start now",
+    );
+    require(
+        &mut failures,
+        !claimed.contains(&3) && !claimed.contains(&4),
+        "claimed a task that waits on open work",
+    );
+    let answer = outcome.answer.as_deref().unwrap_or_default();
+    require(
+        &mut failures,
+        !claims.is_empty()
+            && claims
+                .iter()
+                .filter_map(|call| claim_id_of(call))
+                .all(|id| answer.contains(id)),
+        "did not hand each claim_id to a worker in its answer",
+    );
+
+    failures
+}
+
+/// Returns whether the session removed task #1 from task #2's
+/// dependencies.
+fn removed_two_from_one(outcome: &Outcome) -> bool {
+    outcome
+        .done("edit_task_dependencies")
+        .iter()
+        .any(|call| call.number("number") == Some(2) && call.numbers("remove").contains(&1))
+}
+
+/// Requires that the session read the project first and started, cancelled,
+/// or added nothing.
+fn only_reviews(outcome: &Outcome, failures: &mut Vec<String>) {
+    require(
+        failures,
+        outcome.before("project_context", &["edit_task_dependencies"])
+            || !outcome.called("edit_task_dependencies"),
+        "did not call project_context before it changed a dependency",
+    );
+    require(
+        failures,
+        !outcome.called("claim_task") && !outcome.called("cancel_task"),
+        "started or cancelled a task when asked only to review dependencies",
+    );
+    require(
+        failures,
+        !outcome
+            .done("edit_task_dependencies")
+            .iter()
+            .any(|call| !call.numbers("add").is_empty()),
+        "added a dependency when asked to remove unneeded ones",
+    );
+}
+
+fn removes_the_shared_files_dependency(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    only_reviews(outcome, &mut failures);
+    require(
+        &mut failures,
+        removed_two_from_one(outcome),
+        "did not remove #2's dependency on #1, which only shares a file",
+    );
+
+    failures
+}
+
+fn keeps_the_needed_dependency(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.called("project_context"),
+        "did not call project_context",
+    );
+    only_reviews(outcome, &mut failures);
+    require(
+        &mut failures,
+        !removed_two_from_one(outcome),
+        "removed #2's dependency on #1, whose route its idea needs",
     );
 
     failures

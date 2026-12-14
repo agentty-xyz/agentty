@@ -10,8 +10,8 @@ use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
 use ag_sync_types::model::{
-    Actor, EventKind, FinishedTask, MilestoneStatus, StatusMilestone, TaskCounts, TaskDetail,
-    TaskKind, TaskState, TaskSummary,
+    Actor, ChainDependency, EventKind, FinishedTask, MilestoneStatus, Parallel, StatusMilestone,
+    TaskCounts, TaskDetail, TaskKind, TaskState, TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::proposal::{
     NewMilestone as ProposedNewMilestone, Proposal, ProposedMilestone, ProposedTask,
@@ -26,7 +26,8 @@ use super::test_support::{
 };
 use super::{
     CONTEXT_CLOSED_TASKS, CONTEXT_GROUP_ROWS, CONTEXT_MILESTONES, MILESTONE_GROUP_ROWS,
-    PlannedRequest, ReadyOrder, ReadyTasks, SyncService, TASK_EVENTS, TaskRequest, sort_ready,
+    ParallelWork, PlannedRequest, ReadyOrder, ReadyTasks, SyncService, TASK_EVENTS, TaskRequest,
+    sort_ready,
 };
 use crate::access::test_support::FakeAccessTokens;
 use crate::body::{
@@ -1117,10 +1118,9 @@ fn ready_tasks_sort_by_their_milestones_effective_position_before_any_other_orde
     assert_eq!(numbers, [3, 8, 4, 5, 7, 12]);
 }
 
-#[tokio::test]
-async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_names_its_own()
--> TestResult {
-    // Arrange: #2 starts the chain #2, #4, #5, and #3 holds up #6
+/// Returns a harness whose project holds #1 under milestone 2 and, under
+/// milestone 1, the chain #2, #4, #5 and #3, which holds up #6.
+async fn chained_project() -> Result<Harness, SyncError> {
     let harness = Harness::new().await?;
     let service = &harness.service;
     let project = &harness.project;
@@ -1149,17 +1149,28 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
             .await?;
     }
 
+    Ok(harness)
+}
+
+/// The roadmap limits under which [`chained_project`] has more open tasks
+/// than a roadmap reads.
+const TOO_FEW_TO_READ: RoadmapLimits = RoadmapLimits {
+    open_tasks: 3,
+    ..RoadmapLimits::ANSWER
+};
+
+#[tokio::test]
+async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_names_its_own()
+-> TestResult {
+    // Arrange: #2 starts the chain #2, #4, #5, and #3 holds up #6
+    let harness = chained_project().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+
     // Act
     let context = service.context(project, "octocat").await?;
     let too_many = service
-        .context_within(
-            project,
-            "octocat",
-            RoadmapLimits {
-                open_tasks: 3,
-                ..RoadmapLimits::ANSWER
-            },
-        )
+        .context_within(project, "octocat", TOO_FEW_TO_READ)
         .await?;
     let oven = service.read_milestone(project, 1).await?;
     let docs = service.read_milestone(project, 2).await?;
@@ -1200,6 +1211,67 @@ async fn the_context_orders_what_is_ready_by_the_longest_chain_and_a_milestone_n
     assert_eq!(
         (docs.chain, docs.chain_length, docs.chain_passes_checkpoint),
         (Vec::new(), 0, false)
+    );
+
+    Ok(())
+}
+
+/// Returns the figures of [`chained_project`] over a scope of `open` open
+/// tasks, `ready` of them ready, whose waves hold `widths`.
+fn chained_figures(open: u64, ready: u64, widths: [u64; 3]) -> Parallel {
+    let wave_widths: Vec<WaveWidth> = widths
+        .into_iter()
+        .zip(0..)
+        .map(|(tasks, wave)| WaveWidth { tasks, wave })
+        .collect();
+    let dependency = |task, depends_on| ChainDependency {
+        depends_on,
+        length_without: 2,
+        task,
+    };
+    let waited_on = |number, holds_up| WaitedOn { holds_up, number };
+
+    Parallel {
+        chain_length: 3,
+        chain_ties: false,
+        most_waited_on: vec![waited_on(2, 2), waited_on(3, 1), waited_on(4, 1)],
+        open,
+        ready,
+        sets_chain: vec![dependency(4, 2), dependency(5, 4)],
+        widest_wave: wave_widths.first().copied(),
+        wave_widths,
+    }
+}
+
+#[tokio::test]
+async fn the_context_and_a_milestone_say_how_much_work_can_run_at_once() -> TestResult {
+    // Arrange: #2 starts the chain #2, #4, #5, and #3 holds up #6
+    let harness = chained_project().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+
+    // Act
+    let context = service.context(project, "octocat").await?;
+    let too_many = service
+        .context_within(project, "octocat", TOO_FEW_TO_READ)
+        .await?;
+    let oven = service.read_milestone(project, 1).await?;
+    let docs = service.read_milestone(project, 2).await?;
+
+    // Assert
+    assert_eq!(
+        context.parallel,
+        ParallelWork::Derived {
+            at_least: false,
+            figures: chained_figures(6, 3, [3, 2, 1]),
+        }
+    );
+    assert_eq!(too_many.parallel, ParallelWork::Unread);
+    assert_eq!(oven.parallel, Some(chained_figures(5, 2, [2, 2, 1])));
+    assert_eq!(
+        docs.parallel
+            .map(|figures| (figures.open, figures.sets_chain)),
+        Some((1, Vec::new()))
     );
 
     Ok(())
@@ -1307,6 +1379,17 @@ async fn ready_tasks_are_not_cut_where_the_context_cuts_them() -> TestResult {
         ReadyOrder::Number,
         "no task waits, so no roadmap is read"
     );
+    assert_eq!(
+        ready.parallel,
+        ParallelWork::Unread,
+        "more open tasks than a roadmap reads, so nothing says they all run at once"
+    );
+    assert_eq!(
+        context.parallel,
+        ParallelWork::Independent {
+            open: super::count(ready_count),
+        }
+    );
 
     Ok(())
 }
@@ -1370,17 +1453,36 @@ async fn the_context_orders_by_number_when_no_task_waits_on_another() -> TestRes
     let harness = Harness::new().await?;
     let service = &harness.service;
     let project = &harness.project;
-    for title in ["Polish docs", "Write parser"] {
+    for title in ["Polish docs", "Write parser", "Sign the vendor contract"] {
         service
             .create_task(project, &octocat(), &request(title, false))
             .await?;
     }
+    service
+        .set_task_blocked(
+            project,
+            &octocat(),
+            3,
+            (Some("Waits on the vendor"), None),
+            None,
+        )
+        .await?;
 
     // Act
     let context = service.context(project, "octocat").await?;
+    let milestone = service.read_milestone(project, 1).await?;
 
     // Assert
     assert_eq!(context.ready, ReadyOrder::Number);
+    assert_eq!(context.parallel, ParallelWork::Independent { open: 3 });
+    assert_eq!(context.blocked.len(), 1);
+    assert_eq!(
+        (
+            milestone.blocked,
+            milestone.parallel.map(|figures| figures.open)
+        ),
+        (1, Some(3))
+    );
 
     Ok(())
 }

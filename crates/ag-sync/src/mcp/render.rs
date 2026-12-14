@@ -13,7 +13,7 @@ use ag_sync_types::limit::{
 };
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
-    OwnerQueueTask, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
+    OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
     TaskSummary,
 };
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
@@ -28,8 +28,8 @@ use crate::domain::related::{Reason, SHARED_WORDS};
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::service::{
-    Context, CreatedTask, FinishedWork, GrantedClaim, MilestoneRead, ReadyOrder, SearchAnswer,
-    SearchHit,
+    Context, CreatedTask, FinishedWork, GrantedClaim, MilestoneRead, ParallelWork, ReadyOrder,
+    SearchAnswer, SearchHit,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -220,6 +220,17 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         context.more_unclaimed,
         &context.ready,
     );
+    match &context.parallel {
+        ParallelWork::Unread => {}
+        ParallelWork::Independent { open } => {
+            let blocked = context.blocked.len().saturating_add(context.more_blocked);
+            let blocked = u64::try_from(blocked).unwrap_or(u64::MAX);
+            independent_line(&mut text, *open, blocked, !context.waiting.is_empty());
+        }
+        ParallelWork::Derived { at_least, figures } => {
+            parallel_lines(&mut text, figures, *at_least);
+        }
+    }
     group(
         &mut text,
         "Waiting on other tasks or milestones",
@@ -298,6 +309,17 @@ pub(crate) fn milestone(read: &MilestoneRead) -> String {
             read.chain_length,
             chain_text(&read.chain)
         );
+    }
+    if let Some(figures) = &read.parallel {
+        if read.chain.is_empty() {
+            let waits = detail
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.status == MilestoneStatus::Open);
+            independent_line(&mut text, figures.open, read.blocked, waits);
+        } else {
+            parallel_lines(&mut text, figures, read.chain_passes_checkpoint);
+        }
     }
     text.push_str("Goal:\n");
     indented(&mut text, &milestone.goal);
@@ -1731,6 +1753,121 @@ fn ready_group(text: &mut String, tasks: &[TaskSummary], left_out: usize, order:
 /// the exact length of any other.
 const fn at_least(passes_checkpoint: bool) -> &'static str {
     if passes_checkpoint { "at least " } else { "" }
+}
+
+/// How many of the dependencies that set the longest chain an answer
+/// names; it counts the rest.
+const CHAIN_DEPENDENCIES_SHOWN: usize = 5;
+
+/// What an answer adds after the dependencies that set the longest chain:
+/// the rule that keeps a dependency, and that the chain alone is no reason
+/// to drop one.
+const CHAIN_ALONE: &str = "a long chain alone does not make it unneeded.";
+
+/// Returns `count` open tasks, as `1 open task` or `3 open tasks`.
+fn open_tasks(count: u64) -> String {
+    if count == 1 {
+        "1 open task".to_owned()
+    } else {
+        format!("{count} open tasks")
+    }
+}
+
+/// Appends the line that says no open task waits on another, so all of the
+/// `open` ones can run at once, save the `blocked` ones and those whose
+/// milestone still `waits` on another; nothing when fewer than two are left.
+fn independent_line(text: &mut String, open: u64, blocked: u64, waits: bool) {
+    if open.saturating_sub(blocked) < 2 {
+        return;
+    }
+    let mut apart = Vec::new();
+    if blocked > 0 {
+        apart.push(format!("{blocked} blocked"));
+    }
+    if waits {
+        apart.push("those waiting on a milestone".to_owned());
+    }
+    if apart.is_empty() {
+        let _ = writeln!(
+            text,
+            "None of the {open} open tasks waits on another: all can run at once."
+        );
+    } else {
+        let _ = writeln!(
+            text,
+            "None of the {open} open tasks waits on another task: all can run at once, apart from \
+             {}.",
+            apart.join(" and ")
+        );
+    }
+}
+
+/// Appends how much of the open work can run at once, from `figures`, and
+/// the dependencies that set the longest chain, which takes at least its
+/// length when `passes_checkpoint`.
+fn parallel_lines(text: &mut String, figures: &Parallel, passes_checkpoint: bool) {
+    let _ = write!(
+        text,
+        "Parallel work: {} can start now; {} over a longest chain of {}{}",
+        figures.ready,
+        open_tasks(figures.open),
+        at_least(passes_checkpoint),
+        figures.chain_length
+    );
+    if let Some(widest) = figures.widest_wave {
+        let _ = write!(text, "; the widest wave holds {}", widest.tasks);
+    }
+    text.push('.');
+    if !figures.most_waited_on.is_empty() {
+        let waited: Vec<String> = figures
+            .most_waited_on
+            .iter()
+            .map(|task| match task.holds_up {
+                1 => format!("#{} (1 task)", task.number),
+                held => format!("#{} ({held} tasks)", task.number),
+            })
+            .collect();
+        let _ = write!(text, " Most work waits on {}.", waited.join(", "));
+    }
+    text.push('\n');
+    match figures.sets_chain.as_slice() {
+        [] if figures.chain_ties => text.push_str("Several chains are equally long.\n"),
+        [] => {}
+        [only] => {
+            let _ = writeln!(
+                text,
+                "#{task} waiting on #{on} sets the chain ({} without it): keep it only if \
+                 #{task}'s idea needs or conflicts with #{on}'s; {CHAIN_ALONE}",
+                only.length_without,
+                task = only.task,
+                on = only.depends_on
+            );
+        }
+        several => {
+            let named: Vec<String> = several
+                .iter()
+                .take(CHAIN_DEPENDENCIES_SHOWN)
+                .map(|edge| {
+                    format!(
+                        "#{} waiting on #{} ({} without it)",
+                        edge.task, edge.depends_on, edge.length_without
+                    )
+                })
+                .collect();
+            let more = several.len().saturating_sub(CHAIN_DEPENDENCIES_SHOWN);
+            let more = if more > 0 {
+                format!(", and {more} more")
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                text,
+                "These dependencies set the chain: {}{more}. Keep each only if its task's idea \
+                 needs or conflicts with the other's; {CHAIN_ALONE}",
+                named.join(", ")
+            );
+        }
+    }
 }
 
 /// Returns the steps of a milestone's longest chain, as `#2, #3, #5`, the
