@@ -30,6 +30,7 @@ integration tests exercise supported APIs without exposing private implementatio
 | Provider runtime lifecycle     | `AppServerClient`               |
 | Provider availability, keys    | `AgentAvailabilityProbe`        |
 | Forge reviews, threads, stacks | `ReviewRequestClient`           |
+| Vision's pull request, review  | `PullRequestHost`               |
 | Programmatic session lifecycle | `SessionBackend`                |
 | Terminal events                | `EventSource`                   |
 | Wall and monotonic time        | `Clock`                         |

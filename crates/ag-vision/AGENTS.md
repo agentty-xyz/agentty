@@ -2,15 +2,18 @@
 
 Agentty Vision's review core: one read-only review of a pull request by a model, from
 the first message to the Markdown body a program posts. A program composes it with what
-it owns: how it reads the pull request and the head commit's files, where it posts the
-review, and the model, limits, name, and notice it passes in.
+it owns: how it prepares the head commit's files, which identity it posts under, and the
+model, limits, name, and notice it passes in.
 
 ## Boundaries
 
 - Keep the crate free of hosting: no store, queue, quota, GitHub App identity, JWT, or
   check-run code, environment reading, or default model. The caller passes the model as
   an `ag-harness` client and its catalog entry, the limits of each review, the name it
-  reviews under, and an optional data-use `report::Notice`.
+  reviews under, an optional data-use `report::Notice`, and GitHub's token and API URL.
+- `github` is the crate's only network code: the pull request, its diff, its reviews,
+  and posting one, behind the `github::PullRequestHost` port. Programs test against its
+  fake, and its own tests answer from a local fake server, never from GitHub.
 - `agent::ReviewAgent` is the crate's only use of `ag-harness`: a read-only, one-shot
   review tool loop that starts no agent CLI, which the execution-boundary check allows.
 - The tools only read. Every path a tool receives is untrusted model output and stays

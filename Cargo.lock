@@ -488,12 +488,17 @@ dependencies = [
  "ag-harness",
  "askama",
  "async-trait",
+ "mockall",
  "regex",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "unicode-general-category",
+ "wiremock",
 ]
 
 [[package]]

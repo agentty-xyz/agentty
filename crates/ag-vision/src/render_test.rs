@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use crate::agent::{Finding, ReviewOutput, Severity};
-use crate::render::{MAX_PATH_BYTES, MAX_PATH_DEPTH, plain_path, review_body};
+use crate::render::{
+    HeadSha, MAX_PATH_BYTES, MAX_PATH_DEPTH, has_head_marker, plain_path, review_body,
+    with_head_marker,
+};
 use crate::report::{ContextScope, Notice};
 
 /// The name the program reviews under.
@@ -251,6 +254,8 @@ fn caps_the_bullets_their_length_and_the_body() {
     assert!(findings.len() < 20 && !findings.is_empty());
     assert!(body.len() <= 60_000);
     assert!(findings.iter().all(|line| line.ends_with("…`")));
+    let head = HeadSha::parse(&"f".repeat(64)).expect("a commit hash");
+    assert!(with_head_marker(&body, &head).chars().count() <= 65_536);
 }
 
 #[test]
@@ -285,4 +290,61 @@ fn accepts_only_plain_paths_within_the_caps() {
         ]
     );
     assert_eq!(plain_path("src/lib.rs"), Some(PathBuf::from("src/lib.rs")));
+}
+
+#[test]
+fn a_head_sha_is_forty_or_sixty_four_hexadecimal_digits() {
+    // Arrange
+    let sha1 = "0123456789ABCDEF0123456789abcdef01234567";
+    let sha256 = "a".repeat(64);
+    let candidates = [
+        sha1.to_owned(),
+        sha256.clone(),
+        "a".repeat(39),
+        "a".repeat(41),
+        "g".repeat(40),
+        format!("{}-->", "a".repeat(37)),
+    ];
+
+    // Act
+    let parsed = candidates.map(|sha| HeadSha::parse(&sha));
+
+    // Assert
+    assert_eq!(
+        parsed.each_ref().map(Option::is_some),
+        [true, true, false, false, false, false]
+    );
+    assert_eq!(
+        parsed[0].as_ref().map(HeadSha::as_str),
+        Some("0123456789abcdef0123456789abcdef01234567")
+    );
+    assert_eq!(
+        parsed[1].as_ref().map(HeadSha::as_str),
+        Some(sha256.as_str())
+    );
+}
+
+#[test]
+fn the_head_marker_is_a_hidden_last_line_only_its_head_matches() {
+    // Arrange
+    let head = HeadSha::parse(&"a".repeat(40)).expect("a commit hash");
+    let other = HeadSha::parse(&"b".repeat(40)).expect("a commit hash");
+    let output = ReviewOutput {
+        findings: Vec::new(),
+        impact: vec![format!("<!-- agentty-vision head {} -->", "b".repeat(40))],
+    };
+    let body = repository_body(&output);
+
+    // Act
+    let marked = with_head_marker(&body, &head);
+
+    // Assert
+    assert_eq!(
+        marked,
+        format!("{body}\n\n<!-- agentty-vision head {} -->", "a".repeat(40))
+    );
+    assert!(has_head_marker(&marked, &head));
+    assert!(has_head_marker(&marked.replace('\n', "\r\n"), &head));
+    assert!(!has_head_marker(&marked, &other));
+    assert!(!has_head_marker(&body, &head));
 }

@@ -11,13 +11,16 @@
 //!   the model wrote is inert.
 //! - [`report`] holds what a program says about a review: what it read, why it
 //!   failed, and why a pull request gets none.
+//! - [`github`] reads the pull request and posts its review through GitHub's
+//!   REST API with the program's token.
 //!
 //! The crate keeps no state and chooses nothing a program decides: it reads
 //! no environment, names no model provider, and holds no store, queue, quota,
 //! or identity of its own. The program passes the model, the limits, its own
-//! name, and an optional data-use notice.
+//! name, an optional data-use notice, and the token and API URL of GitHub.
 
 pub mod agent;
+pub mod github;
 pub mod prompt;
 pub mod render;
 pub mod report;

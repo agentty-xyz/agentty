@@ -14,18 +14,27 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+test-utils = ["dep:mockall"]
+
 [dependencies]
 ag-harness.workspace = true
 askama.workspace = true
 async-trait.workspace = true
+mockall = { workspace = true, optional = true }
 regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 unicode-general-category.workspace = true
 
 [dev-dependencies]
 ag-evaluation = { workspace = true, features = ["scripted-model"] }
 ag-harness = { workspace = true, features = ["providers-compat"] }
+mockall.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+wiremock.workspace = true
