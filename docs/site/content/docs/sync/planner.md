@@ -76,6 +76,11 @@ tool accepts or rejects.
 - Accepting checks the proposal again against the project as it is now, then creates the
   milestone and all tasks in one step, with the same rules as an agent's own calls,
   including the duplicate guard. The first rule it breaks refuses the whole accept.
+- The accept answer lists, for each new task, the open tasks whose idea may conflict
+  with it, each with its reason, by the rule of
+  [`Possibly related`](@/docs/sync/search.md#sync-search-guard): tasks of the plan that
+  its dependencies do not order are compared with each other, and tasks ordered with the
+  new one are left out. The list never refuses the accept.
 - Rejecting records an optional reason of one line, up to
   300<!--=IDEA_REJECTION_MAX_CHARS--> characters, and creates nothing.
 

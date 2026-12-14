@@ -662,7 +662,8 @@ pub struct AcceptIdea {
 
 /// The answer to [`AcceptIdea`]: the idea, now `accepted`
 /// with the proposal that was applied, the milestone the tasks were filed
-/// under, and the tasks it created, in order.
+/// under, the tasks it created, in order, and the open tasks each may
+/// conflict with.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct IdeaAccepted {
     /// The accepted idea.
@@ -670,8 +671,49 @@ pub struct IdeaAccepted {
     /// The number of the milestone, new or existing, the tasks were filed
     /// under.
     pub milestone: u64,
+    /// For each task it created, in the order of `tasks`, the open tasks
+    /// that may conflict with it; empty in the answer of an earlier Sync.
+    #[serde(default)]
+    pub related: Vec<PossiblyRelated>,
     /// The numbers of the tasks it created, in the proposal's order.
     pub tasks: Vec<u64>,
+}
+
+/// The open tasks that no task dependency orders with a created task and
+/// whose idea may conflict with its, by the rule of
+/// [`possibly_related`](crate::domain::related::possibly_related).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PossiblyRelated {
+    /// The tasks listed, the strongest match first, at most
+    /// [`LIMIT`](crate::domain::related::LIMIT).
+    pub related: Vec<RelatedTask>,
+    /// The number of the created task.
+    pub task: u64,
+    /// How many open tasks that can run beside it were compared with it by
+    /// title alone, because the meaning of one of the two could not be
+    /// compared.
+    pub unchecked: usize,
+}
+
+/// An open task listed as possibly conflicting with a created one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelatedTask {
+    /// The task's number.
+    pub number: u64,
+    /// Why it is listed.
+    pub reason: RelatedReason,
+    /// The task's title.
+    pub title: String,
+}
+
+/// Why an open task is listed as possibly conflicting with a created one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelatedReason {
+    /// Its meaning is close to the created task's.
+    CloseInMeaning,
+    /// Its title shares these uncommon words of the created task's title.
+    SharesWords(Vec<String>),
 }
 
 /// The answer to [`SubmitIdea`]: the identifier of the idea Sync took, which

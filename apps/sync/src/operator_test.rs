@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ag_sync::body::InviteMember;
+use ag_sync::body::{InviteMember, RelatedReason};
 use ag_sync::clock::{Clock, SystemClock};
 use ag_sync::domain::account::Account;
 use ag_sync::domain::idea::IdeaId;
@@ -520,10 +520,77 @@ async fn an_owner_decides_on_the_proposal_of_an_idea() {
         accept.starts_with(&format!("{accepted}\tM2\t#")),
         "{accept}"
     );
-    assert_eq!(accept.trim_end().matches(',').count(), 1, "{accept}");
+    let accepted_tasks = accept.lines().next().unwrap_or_default();
+    assert_eq!(accepted_tasks.matches(',').count(), 1, "{accept}");
     assert_eq!(reject, Ok(format!("{turned_down}\trejected\n")));
     assert!(after.is_ok_and(|text| text.contains("state\taccepted\n")));
     assert!(waiting_shown.is_ok_and(|text| !text.contains("milestone")));
+}
+
+#[tokio::test]
+async fn an_accept_prints_the_open_tasks_each_new_task_may_conflict_with() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.acme().await;
+    let id = fixture
+        .proposed(
+            "acme",
+            ALICE,
+            &creating(&["Rank search results", "Cache search results"]),
+        )
+        .await;
+
+    // Act
+    let accept = fixture
+        .idea(IdeaCommand::Accept {
+            project: "acme".to_owned(),
+            id: id.clone(),
+        })
+        .await;
+
+    // Assert
+    assert_eq!(
+        accept,
+        Ok(format!(
+            "{id}\tM2\t#2,#3\nrelated\t#2\t#3\tshares the title words search, results\tCache \
+             search results\nunchecked\t#2\t2\nrelated\t#3\t#2\tshares the title words search, \
+             results\tRank search results\nunchecked\t#3\t2\n"
+        )),
+        "#1 is the project's first task, compared by title alone too"
+    );
+}
+
+#[tokio::test]
+async fn an_accept_prints_no_related_line_for_a_task_ordered_with_every_open_one() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.acme().await;
+    let mut proposal = creating(&["Rank search results"]);
+    proposal.tasks[0].depends_on = vec![1];
+    let id = fixture.proposed("acme", ALICE, &proposal).await;
+
+    // Act
+    let accept = fixture
+        .idea(IdeaCommand::Accept {
+            project: "acme".to_owned(),
+            id: id.clone(),
+        })
+        .await;
+
+    // Assert
+    assert_eq!(accept, Ok(format!("{id}\tM2\t#2\n")));
+}
+
+#[test]
+fn a_related_line_names_a_task_close_in_meaning() {
+    // Arrange
+    let reason = RelatedReason::CloseInMeaning;
+
+    // Act
+    let text = operator::reason_text(&reason);
+
+    // Assert
+    assert_eq!(text, "close in meaning");
 }
 
 #[tokio::test]

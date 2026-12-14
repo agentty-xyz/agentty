@@ -101,7 +101,10 @@ running server's planner proposed.
 | `sync-server idea accept PROJECT ID` | Accepts the proposal of a `proposed` idea and prints the idea, `M` and its milestone number, and the new tasks. |
 | `sync-server idea reject PROJECT ID` | Rejects the proposal. `--reason TEXT` records one line.                                                         |
 
-See [Ideas and the Planner](@/docs/sync/planner.md) for what accepting does.
+After its first line, `idea accept` prints a `related` line for each open task that may
+conflict with a new task, with the reason and title, and an `unchecked` line for each
+new task that some open tasks were compared with by title alone. See
+[Ideas and the Planner](@/docs/sync/planner.md) for what accepting does.
 
 ## Standing Decisions
 

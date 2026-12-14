@@ -30,8 +30,9 @@ use super::{
 };
 use crate::access::test_support::FakeAccessTokens;
 use crate::body::{
-    AcceptIdea, CancelTask, CreateProject, CreateTask, CreateToken, FinishTask, RecordHumanInput,
-    RejectIdea, ReleaseClaim, ReportActivity, StartWork, SubmitIdea, TaskAction,
+    AcceptIdea, CancelTask, CreateProject, CreateTask, CreateToken, FinishTask, IdeaAccepted,
+    PossiblyRelated, RecordHumanInput, RejectIdea, RelatedReason, RelatedTask, ReleaseClaim,
+    ReportActivity, StartWork, SubmitIdea, TaskAction,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::DependencyChange;
@@ -4565,6 +4566,126 @@ async fn the_owners_accept_creates_the_milestone_and_the_tasks_through_the_tools
             .iter()
             .any(|event| event.kind == EventKind::TaskCreated && event.actor == "admin")
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accept_lists_the_open_tasks_each_new_task_may_conflict_with() -> TestResult {
+    // Arrange
+    let (harness, engine) = embedding(Arc::new(Topics)).await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(project, &octocat(), &request("Reset a password", false))
+        .await?;
+    let throttle = TaskRequest {
+        depends_on: vec![1],
+        ..request("Throttle login", false)
+    };
+    service.create_task(project, &octocat(), &throttle).await?;
+    service
+        .create_task(project, &octocat(), &request("Release notes", false))
+        .await?;
+    embed_waiting(&harness, Arc::clone(&engine)).await?;
+    let mut proposal = proposal_of(
+        ProposedMilestone::Existing(1),
+        &[
+            "Lock out after failed logins",
+            "Email a sign-in alert",
+            "Expire login sessions",
+        ],
+    );
+    proposal.tasks[0].depends_on = vec![2];
+    proposal.tasks[2].depends_on_new.clear();
+    let id = proposed_idea(&harness, &proposal).await?;
+
+    // Act
+    let accepted = service
+        .accept_idea_for(project, &id, &accepting(None))
+        .await?;
+
+    // Assert
+    assert_eq!(accepted.tasks, [4, 5, 6]);
+    let lists: Vec<(u64, Vec<u64>, usize)> = accepted
+        .related
+        .iter()
+        .map(|listed| {
+            (
+                listed.task,
+                listed.related.iter().map(|task| task.number).collect(),
+                listed.unchecked,
+            )
+        })
+        .collect();
+    assert_eq!(
+        lists,
+        [(4, vec![6], 0), (5, vec![6], 0), (6, vec![5, 4, 2], 0)],
+        "@1 waits on #2 and #1 through it, @2 on @1, and @3 on nothing"
+    );
+    assert_eq!(
+        accepted.related[0].related[0],
+        RelatedTask {
+            number: 6,
+            reason: RelatedReason::CloseInMeaning,
+            title: "Expire login sessions".to_owned(),
+        }
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accept_without_a_model_lists_by_title_and_reads_without_the_list() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &request("Reconnect the relay at once", false),
+        )
+        .await?;
+    let proposal = proposal_of(
+        ProposedMilestone::Existing(1),
+        &["Wait a growing delay between relay reconnect attempts"],
+    );
+    let id = proposed_idea(&harness, &proposal).await?;
+
+    // Act
+    let accepted = harness
+        .service
+        .accept_idea_for(&harness.project, &id, &accepting(None))
+        .await?;
+    let mut earlier = serde_json::to_value(&accepted).expect("the answer serializes");
+    let removed = earlier
+        .as_object_mut()
+        .and_then(|fields| fields.remove("related"));
+    let read: IdeaAccepted = serde_json::from_value(earlier).expect("an earlier answer reads");
+
+    // Assert
+    assert_eq!(
+        accepted.related,
+        [PossiblyRelated {
+            related: vec![RelatedTask {
+                number: 1,
+                reason: RelatedReason::SharesWords(vec![
+                    "relay".to_owned(),
+                    "reconnect".to_owned(),
+                ]),
+                title: "Reconnect the relay at once".to_owned(),
+            }],
+            task: 2,
+            unchecked: 1,
+        }]
+    );
+    assert_eq!(
+        removed.map(|related| related[0]["related"][0]["reason"].clone()),
+        Some(serde_json::json!({"shares_words": ["relay", "reconnect"]}))
+    );
+    assert_eq!(read.related, Vec::new(), "an earlier Sync's answer reads");
+    assert_eq!(read.tasks, [2]);
 
     Ok(())
 }
