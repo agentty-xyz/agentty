@@ -1658,10 +1658,14 @@ impl App {
         }
     }
 
-    /// Returns sessions whose turns completed in this batch and the subset
-    /// eligible for automatic focused review.
+    /// Returns sessions whose turns completed in this batch and may have
+    /// changed their diff, and the sessions eligible for automatic focused
+    /// review.
     ///
-    /// Ordinary completions come from applied turns. An Implementer success
+    /// Ordinary completions come from applied turns. A read-only orchestrator
+    /// turn, such as an automatic turn, leaves the diff and so the focused
+    /// review that finished while it ran unchanged; it is still eligible for
+    /// review, which then finds that review current. An Implementer success
     /// joins both sets only when it releases the role review ownership of the
     /// attempt that emitted it. Planner attempts never emit a success, and
     /// stale or duplicate completions no longer match the owning attempt.
@@ -1679,8 +1683,9 @@ impl App {
                 .collect::<HashSet<_>>();
         let mut completed_turn_session_ids = event_batch
             .applied_turns
-            .keys()
-            .cloned()
+            .iter()
+            .filter(|(_, turn_applied_state)| !turn_applied_state.keeps_review)
+            .map(|(session_id, _)| session_id.clone())
             .collect::<HashSet<_>>();
         completed_turn_session_ids.extend(implementer_session_ids.iter().cloned());
         let mut completed_review_session_ids =

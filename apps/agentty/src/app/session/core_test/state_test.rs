@@ -496,6 +496,7 @@ fn test_session_reducer_updates_ignore_unloaded_sessions() {
         "other-session",
         &TurnAppliedState {
             follow_up_tasks: Vec::new(),
+            keeps_review: false,
             questions: Vec::new(),
         },
     );
@@ -514,6 +515,30 @@ fn test_session_reducer_updates_ignore_unloaded_sessions() {
             .is_none()
     );
     assert_eq!(session_manager.sessions().len(), 1);
+}
+
+#[test]
+/// Turns completed in one batch keep the focused review only when each of
+/// them read the worktree only.
+fn merged_turns_keep_the_review_only_when_each_turn_does() {
+    // Arrange
+    let turn = |keeps_review| TurnAppliedState {
+        follow_up_tasks: Vec::new(),
+        keeps_review,
+        questions: Vec::new(),
+    };
+    let merged = |earlier: bool, newer: bool| {
+        let mut merged = turn(earlier);
+        merged.merge_newer(turn(newer));
+
+        merged.keeps_review
+    };
+
+    // Act
+    let kept = [merged(true, true), merged(true, false), merged(false, true)];
+
+    // Assert
+    assert_eq!(kept, [true, false, false]);
 }
 
 #[test]

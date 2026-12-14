@@ -530,6 +530,7 @@ async fn an_agent_question_waits_behind_the_question_about_publishing() {
     app.mode = crate::test_support::node_publish_consent_mode("consent-session");
     let turn_applied_state = TurnAppliedState {
         follow_up_tasks: Vec::new(),
+        keeps_review: false,
         questions: vec![crate::domain::question::QuestionItem::new("Which project?")],
     };
 
@@ -1105,6 +1106,7 @@ async fn completed_inactive_turn_starts_auto_review_with_its_projects_agent(
     persist_inactive_review_settings(&app, inactive_project_id).await;
     let turn_applied_state = TurnAppliedState {
         follow_up_tasks: Vec::new(),
+        keeps_review: false,
         questions: Vec::new(),
     };
 
@@ -1185,6 +1187,7 @@ async fn late_completed_turn_for_deleted_session_is_not_deferred() {
         .expect("failed to delete inactive session");
     let turn_applied_state = TurnAppliedState {
         follow_up_tasks: Vec::new(),
+        keeps_review: false,
         questions: Vec::new(),
     };
 
@@ -1215,6 +1218,7 @@ async fn completed_turn_with_questions_is_not_deferred() {
     let session_id = SessionId::from("inactive-question-session");
     let turn_applied_state = TurnAppliedState {
         follow_up_tasks: Vec::new(),
+        keeps_review: false,
         questions: vec![crate::domain::question::QuestionItem::new("Which project?")],
     };
 
@@ -1293,6 +1297,7 @@ async fn a_waiting_restart_defers_automatic_review_until_it_is_cancelled() {
             session_id: id.clone(),
             turn_applied_state: TurnAppliedState {
                 follow_up_tasks: Vec::new(),
+                keeps_review: false,
                 questions: Vec::new(),
             },
         })
@@ -1374,6 +1379,7 @@ async fn settle_graph_holding_a_review(app: &mut App, settle: impl FnOnce()) -> 
         session_id: session_id.clone(),
         turn_applied_state: TurnAppliedState {
             follow_up_tasks: Vec::new(),
+            keeps_review: false,
             questions: Vec::new(),
         },
     })
@@ -2215,6 +2221,7 @@ fn agent_response_ends_the_session_turns_live_usage_in_arrival_order() {
         session_id: "live".into(),
         turn_applied_state: TurnAppliedState {
             follow_up_tasks: Vec::new(),
+            keeps_review: false,
             questions: Vec::new(),
         },
     });

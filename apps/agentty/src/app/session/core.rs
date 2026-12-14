@@ -92,15 +92,20 @@ pub(crate) struct SessionRenderParts<'a> {
 pub(crate) struct TurnAppliedState {
     /// Persisted follow-up tasks for the latest completed turn.
     pub(crate) follow_up_tasks: Vec<SessionFollowUpTask>,
+    /// Whether the turn read the worktree only, as a read-only orchestrator
+    /// turn does, so the focused review of its unchanged diff stays valid.
+    pub(crate) keeps_review: bool,
     /// Persisted clarification questions for the latest completed turn.
     pub(crate) questions: Vec<QuestionItem>,
 }
 
 impl TurnAppliedState {
     /// Merges one newer reducer projection into this batched state: the
-    /// latest turn's fields replace the previous projection.
+    /// latest turn's fields replace the previous projection, and the batch
+    /// keeps the review only when every merged turn does.
     pub(crate) fn merge_newer(&mut self, newer_turn_applied_state: Self) {
         self.follow_up_tasks = newer_turn_applied_state.follow_up_tasks;
+        self.keeps_review &= newer_turn_applied_state.keeps_review;
         self.questions = newer_turn_applied_state.questions;
     }
 }

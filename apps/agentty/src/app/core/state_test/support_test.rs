@@ -62,6 +62,7 @@ pub(super) fn test_turn_applied_state(
                 text: text.to_string(),
             })
             .collect(),
+        keeps_review: false,
         questions,
     }
 }

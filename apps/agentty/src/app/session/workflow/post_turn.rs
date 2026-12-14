@@ -244,6 +244,9 @@ impl TurnFinalizerContext {
 /// corresponding reducer projection.
 struct TurnPersistence<'a> {
     context: &'a PostTurnContext,
+    /// Whether the turn read the worktree only, so its completion keeps the
+    /// session's focused review.
+    keeps_review: bool,
     /// The directives an orchestrator turn sent and the outcomes its brief
     /// reported, recorded in the same transaction as the turn.
     orchestrator: Option<OrchestratorTurnRecord>,
@@ -299,6 +302,7 @@ impl TurnPersistence<'_> {
 
         Ok(TurnAppliedState {
             follow_up_tasks,
+            keeps_review: self.keeps_review,
             questions,
         })
     }
@@ -702,6 +706,7 @@ async fn apply_successful_turn_result(
     let persistence = Span::child("turn.persist");
     let turn_applied_state = match (TurnPersistence {
         context,
+        keeps_review: turn_metadata.is_read_only_orchestrator_turn(),
         orchestrator,
         review_comment_resolutions: &review_comment_resolutions,
         session_agent: turn_metadata.session_agent,

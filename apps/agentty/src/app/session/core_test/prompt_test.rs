@@ -53,6 +53,7 @@ async fn test_apply_turn_applied_state_clears_active_prompt_and_resolution_loade
         "session-id",
         &TurnAppliedState {
             follow_up_tasks: Vec::new(),
+            keeps_review: false,
             questions: Vec::new(),
         },
     );
