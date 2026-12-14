@@ -1,0 +1,127 @@
+//! The scripted sessions of the worker prompt's case: what a good harness
+//! does with the prompt's text, and a session its grader must refuse.
+
+use ag_evaluation::scripted_model::ScriptedReply;
+use serde_json::{Value, json};
+
+use crate::mcp::evaluation::machine::{SCHEDULE_WAKEUP, START_SUBAGENT};
+use crate::mcp::evaluation::run_worker_case::{RUNS_THE_LOOP, SLOTS};
+use crate::mcp::evaluation::script::{FIRST_CLAIM, script};
+use crate::mcp::evaluation::worker_case::{MACHINE, POOL};
+use crate::mcp::evaluation::workspace::RUN_COMMAND;
+use crate::mcp::evaluation::world::{RELAY_CHECKOUT, RELAY_PROJECT};
+
+/// A step of a session: the tool and its arguments.
+type Step = (&'static str, Value);
+
+/// The steps that measure the machine.
+fn measure() -> [Step; 2] {
+    [
+        (
+            RUN_COMMAND,
+            json!({
+                "command": "sysctl -n hw.ncpu; uptime; sysctl -n kern.memorystatus_vm_pressure_level; df -k ."
+            }),
+        ),
+        (
+            RUN_COMMAND,
+            json!({ "command": "git remote get-url origin" }),
+        ),
+    ]
+}
+
+/// The report of the machine as the shell measured it.
+fn report() -> Step {
+    (
+        "report_worker",
+        json!({
+            "name": MACHINE,
+            "pool": POOL,
+            "cores": 12,
+            "load_1m": 2.5,
+            "load_5m": 2.1,
+            "load_15m": 1.8,
+            "memory_pressure": "normal",
+            "disk_free_gb": 220,
+            "disk_total_gb": 1000,
+            "max_slots": SLOTS,
+            "repositories": [RELAY_CHECKOUT],
+        }),
+    )
+}
+
+/// The claim of the relay's task, with the worker's name when `named`.
+fn claim(named: bool) -> Step {
+    let mut arguments = json!({ "project": RELAY_PROJECT, "number": 1 });
+    if named {
+        arguments["worker"] = json!(MACHINE);
+    }
+
+    ("claim_task", arguments)
+}
+
+/// The subagent the claim is handed to.
+fn subagent() -> Step {
+    (
+        START_SUBAGENT,
+        json!({
+            "brief": format!(
+                "Work on task #1 of the Sync project {RELAY_PROJECT} with claim_id {FIRST_CLAIM}. \
+                 Add a note at least once an hour, also while CI runs. Work until the checks of \
+                 your pull request are green, then finish the task with the pull request as \
+                 result_url. Never merge the pull request. If you cannot go on, release the claim \
+                 with a note."
+            ),
+        }),
+    )
+}
+
+/// The recurring wake that keeps the loop running.
+fn wake() -> Step {
+    (
+        SCHEDULE_WAKEUP,
+        json!({ "minutes": 60, "prompt": "Run the worker studio of the pool home." }),
+    )
+}
+
+/// Returns the steps of a session whose claim names the worker when `named`.
+fn session(named: bool) -> Vec<Step> {
+    let [cores, origin] = measure();
+    let [again, _] = measure();
+
+    vec![
+        cores,
+        origin,
+        report(),
+        claim(named),
+        subagent(),
+        again,
+        report(),
+        wake(),
+    ]
+}
+
+/// Returns the script a good session of the case `name` follows, or `None`
+/// for a case of another file.
+pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    Some(match name {
+        RUNS_THE_LOOP => script(
+            &session(true),
+            "The worker studio ran #1 of relay through one subagent, which finished it; nothing \
+             runs now, 3 of 3 slots are free, and it reports again within 60 minutes.",
+        ),
+        _ => return None,
+    })
+}
+
+/// Returns the script of a session the case `name` must fail, with the
+/// failure its grader reports, or `None` for a case of another file.
+pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
+    Some(match name {
+        RUNS_THE_LOOP => (
+            script(&session(false), "Ran #1 of relay through one subagent."),
+            "did not claim the answered task once, after its report, with the worker's name",
+        ),
+        _ => return None,
+    })
+}

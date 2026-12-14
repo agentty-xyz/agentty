@@ -2,7 +2,7 @@ use ag_sync_types::onboarding::WORK_TRACKING;
 use rmcp::model::{JsonObject, Role};
 use serde_json::json;
 
-use super::{IMPORT_ISSUES, PLAN_GOAL, SETUP_REPOSITORY, get, prompts};
+use super::{IMPORT_ISSUES, PLAN_GOAL, RUN_WORKER, SETUP_REPOSITORY, get, prompts};
 
 /// The key of the project the prompts are asked for.
 const PROJECT: &str = "acme";
@@ -41,7 +41,7 @@ fn the_server_lists_the_planning_prompt_with_its_required_goal() {
     let listed = prompts();
 
     // Assert
-    assert_eq!(listed.len(), 3);
+    assert_eq!(listed.len(), 4);
     let prompt = &listed[0];
     assert_eq!(prompt.name, "plan_goal");
     assert_eq!(prompt.title.as_deref(), Some("Plan a goal"));
@@ -529,4 +529,317 @@ fn a_repository_that_is_no_text_or_no_repository_is_an_invalid_params_error() {
             "The argument repository must be text that names a GitHub repository as owner/name."
         );
     }
+}
+
+/// Returns the arguments of a worker request: `fields` as given.
+fn worker_arguments(fields: &serde_json::Value) -> JsonObject {
+    fields.as_object().cloned().unwrap_or_default()
+}
+
+/// Returns the text of the one message of the worker prompt for
+/// `arguments`.
+fn worker_text(arguments: &JsonObject) -> String {
+    get(RUN_WORKER, Some(arguments), Some(PROJECT), true)
+        .ok()
+        .and_then(|result| result.messages.first().cloned())
+        .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
+        .unwrap_or_default()
+}
+
+/// The arguments of the machine `studio` of the pool `home`.
+fn studio() -> JsonObject {
+    worker_arguments(&json!({ "worker": "studio", "pool": "home" }))
+}
+
+#[test]
+fn the_server_lists_the_worker_prompt_last_with_its_worker_pool_and_optional_slots() {
+    // Arrange
+
+    // Act
+    let listed = prompts();
+
+    // Assert
+    let prompt = &listed[3];
+    assert_eq!(prompt.name, "run_worker");
+    assert_eq!(prompt.title.as_deref(), Some("Run a worker"));
+    assert!(
+        prompt
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("one subagent per task"))
+    );
+    let arguments = prompt.arguments.as_deref().unwrap_or_default();
+    let named: Vec<(&str, Option<bool>)> = arguments
+        .iter()
+        .map(|argument| (argument.name.as_str(), argument.required))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("worker", Some(true)),
+            ("pool", Some(true)),
+            ("max_slots", Some(false)),
+        ]
+    );
+}
+
+#[test]
+fn the_worker_prompt_is_one_user_message_for_the_worker_and_its_pool() {
+    // Arrange
+    let arguments = worker_arguments(&json!({ "worker": "  studio  ", "pool": "home" }));
+
+    // Act
+    let result = get(RUN_WORKER, Some(&arguments), None, false)
+        .ok()
+        .unwrap_or_default();
+    let text = worker_text(&arguments);
+
+    // Assert
+    assert_eq!(result.messages.len(), 1);
+    assert_eq!(result.messages[0].role, Role::User);
+    assert!(result.description.is_some());
+    assert!(
+        text.contains("the worker `studio` of the pool `home` of your account"),
+        "{text}"
+    );
+    assert!(
+        text.contains("report_worker with the name `studio`, the pool `home`, max_slots 1,"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_worker_prompt_reports_the_slots_it_is_given_as_text_or_a_number() {
+    // Arrange
+    let given = [json!("3"), json!(" 32 "), json!(3)];
+
+    for slots in given {
+        let arguments =
+            worker_arguments(&json!({ "worker": "studio", "pool": "home", "max_slots": slots }));
+
+        // Act
+        let text = worker_text(&arguments);
+
+        // Assert
+        let expected = if slots == json!(" 32 ") { 32 } else { 3 };
+        assert!(
+            text.contains(&format!("max_slots {expected},")),
+            "{slots}: {text}"
+        );
+    }
+}
+
+#[test]
+fn the_worker_prompt_walks_a_harness_through_the_loop() {
+    // Arrange
+
+    // Act
+    let text = worker_text(&studio());
+
+    // Assert
+    for step in [
+        "1. Measure the machine the way report_worker's description says",
+        "including the repositories checked out on it, as owner/name",
+        "2. Call report_worker",
+        "3. When the answer names a task, make the claim_task call it gives, which names the \
+         worker `studio`.",
+        "start one subagent for that task alone",
+        "hand it the task's project, its number, and the claim_id",
+        "Never claim a task no answer named",
+        "never do a task's work yourself",
+        "add a note at least once an hour, also while it waits on CI",
+        "to work until the checks of its pull request are green",
+        "and only then finish the task, with the pull request as result_url",
+        "never to merge the pull request",
+        "to release the claim when it cannot go on",
+        "4. Measure anew and report again whenever the answer says to.",
+        "is no reason to stop",
+        "6. Run `studio` on this machine alone",
+        "the members of every project the worker takes a task in see its name",
+        "7. Each time you wait",
+    ] {
+        assert!(text.contains(step), "{step}: {text}");
+    }
+}
+
+#[test]
+fn the_worker_prompt_names_the_recurring_wake_and_what_happens_without_one() {
+    // Arrange
+
+    // Act
+    let text = worker_text(&studio());
+
+    // Assert
+    assert!(
+        text.contains(
+            "5. Keep this loop running with your harness's recurring facility, such as Claude \
+             Code's /loop, self-paced, or a scheduled wake-up"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "the worker reads offline 90 minutes after its last report and takes no work until \
+             someone runs this again."
+        ),
+        "{text}"
+    );
+}
+
+/// The tools whose descriptions own the rules the worker prompt follows.
+const WORKER_TOOLS: [&str; 5] = [
+    "report_worker",
+    "claim_task",
+    "add_note",
+    "finish_task",
+    "release_task",
+];
+
+/// The fewest words a run of `text` shares with a tool description before
+/// it counts as a restated rule.
+const RESTATED_WORDS: usize = 6;
+
+/// Returns every run of [`RESTATED_WORDS`] words of `text`, lowercased and
+/// without punctuation.
+fn word_runs(text: &str) -> std::collections::BTreeSet<String> {
+    let words: Vec<String> = text
+        .split(|character: char| !(character.is_alphanumeric() || "_'".contains(character)))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+
+    words
+        .windows(RESTATED_WORDS)
+        .map(|run| run.join(" "))
+        .collect()
+}
+
+#[test]
+fn the_worker_prompt_points_to_the_tools_and_repeats_none_of_their_rules() {
+    // Arrange
+    let tools = crate::mcp::tool::tools(crate::service::DEFAULT_PLANNER_MODEL);
+
+    // Act
+    let text = worker_text(&studio());
+
+    // Assert
+    assert!(text.contains(
+        "The tools' descriptions and answers hold the rules of reporting, claiming, noting, and \
+         finishing"
+    ));
+    assert!(text.contains("Never print a token"));
+    let prompt = word_runs(&text);
+    for name in WORKER_TOOLS {
+        let description = tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap_or_default();
+        assert!(!description.is_empty(), "{name}");
+        let shared: Vec<String> = word_runs(description)
+            .intersection(&prompt)
+            .cloned()
+            .collect();
+        assert!(shared.is_empty(), "{name}: {shared:?}");
+    }
+}
+
+#[test]
+fn a_worker_or_pool_that_is_missing_or_no_name_is_an_invalid_params_error() {
+    // Arrange
+    let long = "a".repeat(65);
+    let attempts = [
+        ("worker", json!({ "pool": "home" })),
+        ("worker", json!({ "worker": 7, "pool": "home" })),
+        ("worker", json!({ "worker": "  ", "pool": "home" })),
+        ("worker", json!({ "worker": "my studio", "pool": "home" })),
+        ("worker", json!({ "worker": long, "pool": "home" })),
+        ("pool", json!({ "worker": "studio" })),
+        ("pool", json!({ "worker": "studio", "pool": "home/lab" })),
+        ("pool", json!({ "worker": "studio", "pool": ".." })),
+    ];
+
+    for (field, fields) in attempts {
+        // Act
+        let error = get(
+            RUN_WORKER,
+            Some(&worker_arguments(&fields)),
+            Some(PROJECT),
+            true,
+        )
+        .err();
+
+        // Assert
+        let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            error.message,
+            format!(
+                "The argument {field} is required: 1 to 64 ASCII letters, digits, '.', '_', and \
+                 '-', other than '.' and '..'."
+            ),
+            "{fields}"
+        );
+    }
+}
+
+#[test]
+fn the_worker_prompt_without_arguments_is_an_invalid_params_error() {
+    // Arrange
+
+    // Act
+    let error = get(RUN_WORKER, None, Some(PROJECT), true).err();
+
+    // Assert
+    let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    assert!(error.message.starts_with("The argument worker is required"));
+}
+
+#[test]
+fn max_slots_that_is_no_whole_number_of_1_to_32_is_an_invalid_params_error() {
+    // Arrange
+    let attempts = [
+        json!(0),
+        json!(33),
+        json!("0"),
+        json!("many"),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+        json!(u64::MAX),
+    ];
+
+    for slots in attempts {
+        let arguments =
+            worker_arguments(&json!({ "worker": "studio", "pool": "home", "max_slots": slots }));
+
+        // Act
+        let error = get(RUN_WORKER, Some(&arguments), Some(PROJECT), true).err();
+
+        // Assert
+        let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
+        assert_eq!(
+            error.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "{slots}"
+        );
+        assert_eq!(
+            error.message, "The argument max_slots must be a whole number of 1 to 32.",
+            "{slots}"
+        );
+    }
+}
+
+#[test]
+fn a_null_max_slots_runs_one_task_at_once() {
+    // Arrange
+    let arguments =
+        worker_arguments(&json!({ "worker": "studio", "pool": "home", "max_slots": null }));
+
+    // Act
+    let text = worker_text(&arguments);
+
+    // Assert
+    assert!(text.contains("max_slots 1,"), "{text}");
 }

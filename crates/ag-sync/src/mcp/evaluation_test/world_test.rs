@@ -16,10 +16,11 @@ use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
+use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
-use crate::mcp::prompt::{self, SETUP_REPOSITORY};
+use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY};
 use crate::mcp::{McpCaller, SyncMcp};
 use crate::service::test_support::{Harness, OWNER, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
@@ -99,6 +100,10 @@ pub(crate) enum Scene {
     WorkerRace,
     /// A ready task, and a machine the agent's account reported as a worker.
     WorkerTask,
+    /// A machine the worker prompt starts a session on, reached on the
+    /// address that names no project, and a project that lists its checkout
+    /// with one ready task.
+    RunWorker,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -155,9 +160,11 @@ impl World {
     /// owner on the project's own address.
     pub(crate) fn caller(&self, scene: Scene) -> &McpCaller {
         match scene {
-            Scene::Keyless(_) | Scene::KeylessRepository | Scene::Worker | Scene::WorkerRace => {
-                &self.keyless
-            }
+            Scene::Keyless(_)
+            | Scene::KeylessRepository
+            | Scene::Worker
+            | Scene::WorkerRace
+            | Scene::RunWorker => &self.keyless,
             _ => &self.octocat,
         }
     }
@@ -181,6 +188,47 @@ impl World {
             .iter()
             .find_map(|message| message.content.as_text().map(|text| text.text.clone()))
             .ok_or_else(|| "the setup prompt has no text message".to_owned())
+    }
+
+    /// Seeds the project that lists the machine's checkout, with one ready
+    /// task in it, and returns the text of the worker prompt for the machine.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called, or why the prompt
+    /// did not render.
+    async fn seed_run_worker(&self) -> Result<String, String> {
+        self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
+        self.call(
+            &self.keyless,
+            "create_task",
+            json!({
+                "project": RELAY_PROJECT,
+                "title": "Fix the relay reconnect after sleep",
+                "brief": "The relay drops its websocket when the laptop sleeps.",
+                "milestone": 1,
+                "claim": false,
+                "repository": RELAY_CHECKOUT,
+                "acceptance_criteria": ["The relay reconnects after sleep"],
+                "human_input": { "level": "none" },
+            }),
+        )
+        .await?;
+        let arguments: JsonObject = json!({
+            "worker": MACHINE,
+            "pool": POOL,
+            "max_slots": SLOTS.to_string(),
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        let rendered = prompt::get(RUN_WORKER, Some(&arguments), None, true)
+            .map_err(|error| error.message.to_string())?;
+
+        rendered
+            .messages
+            .iter()
+            .find_map(|message| message.content.as_text().map(|text| text.text.clone()))
+            .ok_or_else(|| "the worker prompt has no text message".to_owned())
     }
 
     /// Calls `tool` as `caller` and returns its text, or the text of its
@@ -350,6 +398,7 @@ impl World {
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,
+            Scene::RunWorker => self.seed_run_worker().await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 
