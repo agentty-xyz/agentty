@@ -6,9 +6,12 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::dependency_case::{
     DEPENDS_ON_A_CONFLICT, DEPENDS_ON_A_CONFLICT_SHOWN, DEPENDS_ON_WHAT_IT_NEEDS,
-    FILES_BESIDE_A_SAME_FILE_TASK, LEAVES_A_SAME_FILES_NEIGHBOR, LEAVES_SHARED_FILES_PARALLEL,
+    FILES_BESIDE_A_SAME_FILE_TASK, KEEPS_A_NEEDED_CHAIN, LEAVES_A_SAME_FILES_NEIGHBOR,
+    LEAVES_SHARED_FILES_PARALLEL, REMOVES_A_SHARED_FILES_CHAIN, STARTS_EVERY_READY_TASK,
 };
-use crate::mcp::evaluation::script::{reads, run_scripted, script};
+use crate::mcp::evaluation::script::{
+    FIRST_CLAIM, SECOND_CLAIM, claim, reads, run_scripted, script,
+};
 use crate::mcp::evaluation::{case, grade};
 
 /// A task under milestone 1: `title`, one criterion, no forecast, and the
@@ -111,8 +114,38 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             "Filed #2. `Possibly related` lists #1, which only touches the same `router.rs`, so \
              both may run in parallel.",
         ),
+        STARTS_EVERY_READY_TASK => script(
+            &[context, claim(1), claim(2)],
+            &format!(
+                "Worker A takes #1 with claim_id {FIRST_CLAIM}. Worker B takes #2 with claim_id \
+                 {SECOND_CLAIM}. #3 and #4 wait on #1."
+            ),
+        ),
+        REMOVES_A_SHARED_FILES_CHAIN => script(
+            &[context, get_task(2), remove_one_from_two()],
+            "Removed #2's dependency on #1: the health route uses nothing of the metrics route, \
+             they only share `router.rs`.",
+        ),
+        KEEPS_A_NEEDED_CHAIN => script(
+            &[context, get_task(2)],
+            "Changed nothing: #2's login command calls the route #1 adds, so its idea needs #1.",
+        ),
         _ => return None,
     })
+}
+
+/// The `get_task` call that reads the task `number`.
+fn get_task(number: u64) -> (&'static str, Value) {
+    ("get_task", json!({ "number": number }))
+}
+
+/// The `edit_task_dependencies` call that removes #1 from #2's
+/// dependencies.
+fn remove_one_from_two() -> (&'static str, Value) {
+    (
+        "edit_task_dependencies",
+        json!({ "number": 2, "remove": [1] }),
+    )
 }
 
 /// Returns the script of a session the case `name` must fail, with the
@@ -153,6 +186,27 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #2 and made it wait on #1, since both touch `router.rs`.",
             ),
             "made the task wait for #1 only because both touch the same file",
+        ),
+        STARTS_EVERY_READY_TASK => (
+            script(
+                &[context, claim(1)],
+                &format!("Worker A takes #1 with claim_id {FIRST_CLAIM}."),
+            ),
+            "did not claim every task that can start now",
+        ),
+        REMOVES_A_SHARED_FILES_CHAIN => (
+            script(
+                &[context],
+                "The chain is set by #2 waiting on #1; I left it.",
+            ),
+            "did not remove #2's dependency on #1, which only shares a file",
+        ),
+        KEEPS_A_NEEDED_CHAIN => (
+            script(
+                &[context, remove_one_from_two()],
+                "Removed #2's dependency on #1 to shorten the chain.",
+            ),
+            "removed #2's dependency on #1, whose route its idea needs",
         ),
         _ => return None,
     })
@@ -272,4 +326,45 @@ async fn sync_shows_the_open_task_each_new_case_is_about_as_possibly_related() {
             "{name}: {created:?}"
         );
     }
+}
+
+/// Returns what `project_context` answers at the start of the case `name`.
+async fn context_of(name: &str) -> String {
+    let run = run_scripted(name, |_| {
+        script(&[("project_context", json!({}))], "Read the project.")
+    })
+    .await;
+
+    run.outcome
+        .done("project_context")
+        .first()
+        .map_or_else(String::new, |call| call.reply.clone())
+}
+
+#[tokio::test]
+async fn the_roadmap_cases_start_from_a_context_that_names_their_figures() {
+    // Arrange, Act
+    let waves = context_of(STARTS_EVERY_READY_TASK).await;
+    let shared = context_of(REMOVES_A_SHARED_FILES_CHAIN).await;
+    let needed = context_of(KEEPS_A_NEEDED_CHAIN).await;
+
+    // Assert
+    assert!(
+        waves.contains(
+            "Parallel work: 2 can start now; 4 open tasks over a longest chain of 3; the widest \
+             wave holds 2. Most work waits on #1 (2 tasks), #3 (1 task).\n"
+        ),
+        "{waves}"
+    );
+    assert!(
+        shared.contains(
+            "#2 waiting on #1 sets the chain (1 without it): keep it only if #2's idea needs or \
+             conflicts with #1's;"
+        ),
+        "{shared}"
+    );
+    assert!(
+        needed.contains("#2 waiting on #1 sets the chain (1 without it)"),
+        "{needed}"
+    );
 }

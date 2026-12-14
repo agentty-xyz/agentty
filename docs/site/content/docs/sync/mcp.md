@@ -150,6 +150,23 @@ repeated below.
 | `list_changes`    | The events after a `seq`, oldest first, 50 by default and at most 200 at a time.                                                                    |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                 |
 
+Under "Ready to take", `project_context` says how much work can run at once, from the
+[Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:
+
+- When some task waits on another, a "Parallel work" line gives how many tasks can start
+  now, the open tasks over the longest chain, what the widest wave holds, and the tasks
+  most work waits on.
+- The next line names up to 5 dependencies that set the longest chain, each with the
+  chain's length without it, counts the rest, and says to keep each only if its task's
+  idea needs or conflicts with the other's; when the chain is tied (`chain_ties`), it
+  says several chains are equally long instead.
+- When no task waits on another task and at least two open tasks are not blocked, one
+  line says all open tasks can run at once, apart from the blocked ones and those
+  waiting on a milestone when there are any.
+- A project with more open tasks than a roadmap reads gets none of these lines.
+
+`get_milestone` gives the same lines for its milestone, after its longest chain.
+
 ### Filing Tasks
 
 | Tool           | Does                                                                                                                                                                                       |

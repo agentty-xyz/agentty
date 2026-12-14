@@ -20,8 +20,8 @@ use ag_sync_types::limit::{
 };
 use ag_sync_types::model::{
     self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
-    ProjectStatus, Roadmap, RoadmapScope, StatusMilestone, TaskCounts, TaskDetail, TaskState,
-    TaskSummary,
+    Parallel, ProjectStatus, Roadmap, RoadmapScope, StatusMilestone, TaskCounts, TaskDetail,
+    TaskState, TaskSummary,
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
@@ -118,6 +118,30 @@ pub enum ReadyOrder {
     },
 }
 
+/// How much of a project's open work can run at once, as its context
+/// reads it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum ParallelWork {
+    /// Not derived, because the project has more open tasks than a roadmap
+    /// reads.
+    #[default]
+    Unread,
+    /// No open task waits on another task, so no roadmap was read.
+    Independent {
+        /// How many open tasks the project holds.
+        open: u64,
+    },
+    /// What the roadmap of the whole project derives, read because some
+    /// task waits on another.
+    Derived {
+        /// Whether the longest chain passes an open checkpoint, so it takes
+        /// at least the length the figures give.
+        at_least: bool,
+        /// The figures.
+        figures: Parallel,
+    },
+}
+
 /// A project's context, for an agent about to start work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Context {
@@ -166,6 +190,8 @@ pub struct Context {
     pub more_waiting: usize,
     /// How many of the open tasks are bugs.
     pub open_bugs: usize,
+    /// How much of the open work can run at once.
+    pub parallel: ParallelWork,
     /// Open tasks that are no checkpoint and are more than
     /// [`PLANNING_HORIZON`] open tasks deep, by number, at most
     /// [`CONTEXT_GROUP_ROWS`]: planned before the horizon was enforced.
@@ -209,6 +235,10 @@ pub struct MilestoneRead {
     /// Whether the longest chain passes an open checkpoint, so it takes at
     /// least `chain_length` tasks; `false` without a chain.
     pub chain_passes_checkpoint: bool,
+    /// How many of its open tasks are blocked, with a reason or by a
+    /// canceled dependency, from the roadmap of the milestone; 0 when the
+    /// project has more open tasks than a roadmap reads.
+    pub blocked: u64,
     /// Its closed tasks, most recently changed first, at most
     /// [`MILESTONE_GROUP_ROWS`].
     pub closed: Vec<TaskSummary>,
@@ -221,6 +251,10 @@ pub struct MilestoneRead {
     pub more_open: usize,
     /// Its open tasks, by number, at most [`MILESTONE_GROUP_ROWS`].
     pub open: Vec<TaskSummary>,
+    /// How much of its open work can run at once, from the roadmap of the
+    /// milestone; `None` when the project has more open tasks than a
+    /// roadmap reads.
+    pub parallel: Option<Parallel>,
     /// The time Sync took before it read, in milliseconds since the epoch.
     pub read_at_ms: u64,
 }
@@ -769,7 +803,7 @@ impl SyncService {
                 .partition(|summary| summary.state != TaskState::Unclaimed);
         let queued = overview.open.iter().any(is_queued);
         let order = if queued && has_waiting_tasks(&overview.unmet) {
-            self.ready_order(project, RoadmapLimits::ANSWER).await?
+            self.ready_order(project, RoadmapLimits::ANSWER).await?.0
         } else {
             ReadyOrder::Number
         };
@@ -2532,6 +2566,7 @@ impl SyncService {
         ready_to_plan.truncate(CONTEXT_GROUP_ROWS);
         let ReadyTasks {
             order,
+            parallel,
             positions,
             tasks: mut unclaimed,
         } = self
@@ -2592,6 +2627,7 @@ impl SyncService {
             more_unclaimed,
             more_waiting,
             open_bugs,
+            parallel,
             past_horizon,
             read_at_ms: staleness.now_ms,
             queue_creators,
@@ -2609,8 +2645,10 @@ impl SyncService {
     /// `overview` at `staleness`, with the order they follow: the unclaimed
     /// tasks that are neither blocked nor waiting nor checkpoints, none cut,
     /// sorted by the effective position of their milestones, then by
-    /// [`ReadyOrder`]. The second read that derives the order is skipped
-    /// when no open task waits on another.
+    /// [`ReadyOrder`], with how much of the open work can run at once. The
+    /// second read that derives both is skipped when no open task waits on
+    /// another, and how much can run at once is not given when the project
+    /// has more open tasks than `limits` lets a roadmap read.
     async fn ready_tasks(
         &self,
         project: &ProjectAccess,
@@ -2618,10 +2656,17 @@ impl SyncService {
         staleness: Staleness,
         limits: RoadmapLimits,
     ) -> Result<ReadyTasks, SyncError> {
-        let order = if has_waiting_tasks(&overview.unmet) {
+        let (order, parallel) = if has_waiting_tasks(&overview.unmet) {
             self.ready_order(project, limits).await?
+        } else if overview.open.len() > limits.open_tasks {
+            (ReadyOrder::Number, ParallelWork::Unread)
         } else {
-            ReadyOrder::Number
+            (
+                ReadyOrder::Number,
+                ParallelWork::Independent {
+                    open: count(overview.open.len()),
+                },
+            )
         };
         let positions = effective_positions(&lane_milestones(&overview.milestones));
         let mut tasks = open_groups(overview, staleness).ready;
@@ -2629,6 +2674,7 @@ impl SyncService {
 
         Ok(ReadyTasks {
             order,
+            parallel,
             positions,
             tasks,
         })
@@ -2636,23 +2682,24 @@ impl SyncService {
 
     /// Returns how the tasks ready to take of `project` are ordered, by a
     /// second read, a roadmap of the whole project within `limits`: by the
-    /// longest chain and what waits on each task. A caller whose own read
-    /// shows no task waiting on another skips it.
+    /// longest chain and what waits on each task, with how much of the open
+    /// work can run at once, which the same read derives. A caller whose own
+    /// read shows no task waiting on another skips it.
     async fn ready_order(
         &self,
         project: &ProjectAccess,
         limits: RoadmapLimits,
-    ) -> Result<ReadyOrder, SyncError> {
+    ) -> Result<(ReadyOrder, ParallelWork), SyncError> {
         let roadmap = self
             .whole_roadmap(project, RoadmapScope::All, limits)
             .await?;
-        if roadmap.overflow {
-            return Ok(ReadyOrder::TooMany);
-        }
+        let Some(figures) = roadmap.parallel.filter(|_| !roadmap.overflow) else {
+            return Ok((ReadyOrder::TooMany, ParallelWork::Unread));
+        };
+        let at_least = roadmap.chain_passes_checkpoint;
         let chain = roadmap.chain.first().filter(|_| roadmap.chain_length > 1);
-
-        Ok(chain.map_or(ReadyOrder::Number, |step| ReadyOrder::Chain {
-            at_least: roadmap.chain_passes_checkpoint,
+        let order = chain.map_or(ReadyOrder::Number, |step| ReadyOrder::Chain {
+            at_least,
             holds_up: roadmap
                 .tasks
                 .iter()
@@ -2661,7 +2708,9 @@ impl SyncService {
                 .collect(),
             length: roadmap.chain_length,
             start: step.number,
-        }))
+        });
+
+        Ok((order, ParallelWork::Derived { at_least, figures }))
     }
 
     /// Returns the roadmap of `scope` over every open task of `project` that
@@ -2742,6 +2791,7 @@ impl SyncService {
         };
 
         Ok(MilestoneRead {
+            blocked: roadmap.counts.map_or(0, |counts| counts.blocked),
             chain,
             chain_length,
             chain_passes_checkpoint,
@@ -2750,6 +2800,7 @@ impl SyncService {
             more_closed,
             more_open,
             open,
+            parallel: roadmap.parallel,
             read_at_ms,
         })
     }
@@ -4087,6 +4138,8 @@ struct OpenGroups {
 struct ReadyTasks {
     /// How the tasks are ordered.
     order: ReadyOrder,
+    /// How much of the open work can run at once.
+    parallel: ParallelWork,
     /// The effective position of each milestone.
     positions: BTreeMap<u64, u64>,
     /// Every task ready to take, none cut.

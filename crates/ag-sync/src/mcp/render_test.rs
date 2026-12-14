@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
-    Blocked, Board, Event, EventKind, Holder, HumanInput, HumanInputRecorded, Milestone,
-    MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Project, StandingDecision,
-    Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState, TaskSummary,
+    Blocked, Board, ChainDependency, Event, EventKind, Holder, HumanInput, HumanInputRecorded,
+    Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Parallel,
+    Project, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
+    TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
@@ -30,7 +31,7 @@ use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, FinishedWork, GrantedClaim, MilestoneRead,
-    ReadyOrder, SearchAnswer, SearchHit,
+    ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -183,6 +184,7 @@ fn bare_context() -> Context {
         queue_more_others: 0,
         queue_more_own: 0,
         open_bugs: 0,
+        parallel: ParallelWork::Unread,
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
@@ -318,6 +320,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         queue_more_others: 0,
         queue_more_own: 0,
         open_bugs: 0,
+        parallel: ParallelWork::Unread,
         board: Board {
             unclaimed: tasks,
             ..board(&[])
@@ -368,6 +371,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         queue_more_others: 0,
         queue_more_own: 0,
         open_bugs: 0,
+        parallel: ParallelWork::Unread,
         board: Board {
             unclaimed: vec![
                 summary(14, TaskState::Unclaimed, "Start the chain"),
@@ -788,6 +792,7 @@ fn an_empty_owner_queue_says_none() {
         queue_more_others: 0,
         queue_more_own: 0,
         open_bugs: 0,
+        parallel: ParallelWork::Unread,
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
@@ -822,6 +827,7 @@ fn an_empty_owner_queue_says_none() {
 fn a_milestone_names_the_longest_chain_left_through_it_when_it_has_one() {
     // Arrange
     let read = |chain: Vec<u64>, chain_length: u64, passes: bool| MilestoneRead {
+        blocked: 0,
         chain,
         chain_length,
         chain_passes_checkpoint: passes,
@@ -838,6 +844,7 @@ fn a_milestone_names_the_longest_chain_left_through_it_when_it_has_one() {
         more_closed: 0,
         more_open: 0,
         open: Vec::new(),
+        parallel: None,
         read_at_ms: READ_AT_MS,
     };
 
@@ -863,6 +870,265 @@ fn a_milestone_names_the_longest_chain_left_through_it_when_it_has_one() {
     assert!(!none.contains("Longest chain"), "{none}");
 }
 
+/// Returns the figures of a roadmap with `open` open tasks, 2 ready, a
+/// chain of 4, a widest wave of 3, and `sets_chain`.
+fn figures(open: u64, sets_chain: Vec<ChainDependency>, chain_ties: bool) -> Parallel {
+    Parallel {
+        chain_length: 4,
+        chain_ties,
+        most_waited_on: vec![
+            WaitedOn {
+                holds_up: 3,
+                number: 2,
+            },
+            WaitedOn {
+                holds_up: 1,
+                number: 5,
+            },
+        ],
+        open,
+        ready: 2,
+        sets_chain,
+        wave_widths: vec![WaveWidth { tasks: 3, wave: 0 }],
+        widest_wave: Some(WaveWidth { tasks: 3, wave: 0 }),
+    }
+}
+
+/// Returns the dependency of `task` on `depends_on` that sets the chain,
+/// which takes `length_without` without it.
+const fn sets(task: u64, depends_on: u64, length_without: u64) -> ChainDependency {
+    ChainDependency {
+        depends_on,
+        length_without,
+        task,
+    }
+}
+
+#[test]
+fn context_says_how_much_work_can_run_at_once_when_a_task_waits() {
+    // Arrange
+    let with = |parallel: ParallelWork| {
+        context(
+            &Context {
+                parallel,
+                ..bare_context()
+            },
+            ALONE,
+            "octocat",
+        )
+    };
+    let derived = |figures: Parallel| ParallelWork::Derived {
+        at_least: false,
+        figures,
+    };
+    let several: Vec<ChainDependency> = (2..=8).map(|task| sets(task, task - 1, 3)).collect();
+    let bare = Parallel {
+        most_waited_on: Vec::new(),
+        widest_wave: None,
+        ..figures(1, Vec::new(), false)
+    };
+
+    // Act
+    let one = with(derived(figures(7, vec![sets(3, 2, 3)], false)));
+    let many = with(ParallelWork::Derived {
+        at_least: true,
+        figures: figures(7, several, false),
+    });
+    let two = with(derived(figures(
+        7,
+        vec![sets(3, 2, 3), sets(4, 3, 3)],
+        false,
+    )));
+    let tied = with(derived(figures(7, Vec::new(), true)));
+    let unknown = with(derived(bare));
+    let overflow = with(ParallelWork::Unread);
+
+    // Assert
+    assert!(
+        two.contains(
+            "\nThese dependencies set the chain: #3 waiting on #2 (3 without it), #4 waiting on \
+             #3 (3 without it). Keep each"
+        ),
+        "{two}"
+    );
+    assert!(
+        one.contains(
+            "\nReady to take: none\nParallel work: 2 can start now; 7 open tasks over a longest \
+             chain of 4; the widest wave holds 3. Most work waits on #2 (3 tasks), #5 (1 \
+             task).\n#3 waiting on #2 sets the chain (3 without it): keep it only if #3's idea \
+             needs or conflicts with #2's; a long chain alone does not make it \
+             unneeded.\n\nWaiting"
+        ),
+        "{one}"
+    );
+    assert!(
+        many.contains("over a longest chain of at least 4;")
+            && many.contains(
+                "\nThese dependencies set the chain: #2 waiting on #1 (3 without it), #3 waiting \
+                 on #2 (3 without it), #4 waiting on #3 (3 without it), #5 waiting on #4 (3 \
+                 without it), #6 waiting on #5 (3 without it), and 2 more. Keep each only if its \
+                 task's idea needs or conflicts with the other's; a long chain alone does not \
+                 make it unneeded.\n"
+            ),
+        "{many}"
+    );
+    assert!(
+        tied.contains("task).\nSeveral chains are equally long.\n\nWaiting"),
+        "{tied}"
+    );
+    assert!(
+        unknown.contains(
+            "\nParallel work: 2 can start now; 1 open task over a longest chain of 4.\n\nWaiting"
+        ),
+        "{unknown}"
+    );
+    assert!(!overflow.contains("Parallel work"), "{overflow}");
+    assert!(!overflow.contains("run at once"), "{overflow}");
+    for text in [&one, &many, &tied, &unknown] {
+        assert!(!text.contains("at most"), "no figure is a capacity: {text}");
+    }
+}
+
+#[test]
+fn context_says_all_open_tasks_can_run_at_once_when_none_waits() {
+    // Arrange
+    let with = |open: u64, waiting: Vec<TaskSummary>, (blocked, more_blocked): (u64, usize)| {
+        context(
+            &Context {
+                parallel: ParallelWork::Independent { open },
+                blocked: (1..=blocked)
+                    .map(|number| summary(number, TaskState::Unclaimed, "Stuck"))
+                    .collect(),
+                more_blocked,
+                waiting,
+                ..bare_context()
+            },
+            ALONE,
+            "octocat",
+        )
+    };
+    let later = || vec![summary(9, TaskState::Unclaimed, "Later")];
+
+    // Act
+    let free = with(4, Vec::new(), (0, 0));
+    let behind_milestone = with(4, later(), (0, 0));
+    let alone = with(1, Vec::new(), (0, 0));
+    let blocked = with(4, Vec::new(), (1, 1));
+    let both = with(4, later(), (1, 0));
+    let one_left = with(3, Vec::new(), (2, 0));
+
+    // Assert
+    assert!(
+        free.contains(
+            "\nReady to take: none\nNone of the 4 open tasks waits on another: all can run at \
+             once.\n"
+        ),
+        "{free}"
+    );
+    assert!(
+        behind_milestone.contains(
+            "None of the 4 open tasks waits on another task: all can run at once, apart from \
+             those waiting on a milestone.\n"
+        ),
+        "{behind_milestone}"
+    );
+    assert!(!alone.contains("run at once"), "{alone}");
+    assert!(
+        blocked.contains(
+            "None of the 4 open tasks waits on another task: all can run at once, apart from 2 \
+             blocked.\n"
+        ),
+        "{blocked}"
+    );
+    assert!(
+        both.contains(
+            "all can run at once, apart from 1 blocked and those waiting on a milestone.\n"
+        ),
+        "{both}"
+    );
+    assert!(!one_left.contains("run at once"), "{one_left}");
+}
+
+#[test]
+fn a_milestone_says_how_much_of_its_work_can_run_at_once() {
+    // Arrange
+    let read = |chain: Vec<u64>, parallel: Option<Parallel>, waits: bool| MilestoneRead {
+        blocked: 0,
+        chain_length: if chain.is_empty() { 0 } else { 4 },
+        chain,
+        chain_passes_checkpoint: false,
+        closed: Vec::new(),
+        detail: MilestoneDetail {
+            counts: TaskCounts::default(),
+            dependencies: if waits {
+                vec![Milestone {
+                    number: 2,
+                    status: MilestoneStatus::Open,
+                    ..oven_milestone()
+                }]
+            } else {
+                Vec::new()
+            },
+            dependents: Vec::new(),
+            events: Vec::new(),
+            milestone: oven_milestone(),
+            more_tasks: 0,
+            tasks: Vec::new(),
+        },
+        more_closed: 0,
+        more_open: 0,
+        open: Vec::new(),
+        parallel,
+        read_at_ms: READ_AT_MS,
+    };
+
+    // Act
+    let chained = milestone(&read(
+        vec![1, 2, 3, 4],
+        Some(figures(6, vec![sets(3, 2, 3)], false)),
+        false,
+    ));
+    let free = milestone(&read(
+        Vec::new(),
+        Some(figures(3, Vec::new(), false)),
+        false,
+    ));
+    let waits = milestone(&read(Vec::new(), Some(figures(3, Vec::new(), false)), true));
+    let overflow = milestone(&read(Vec::new(), None, false));
+    let blocked = milestone(&MilestoneRead {
+        blocked: 1,
+        ..read(Vec::new(), Some(figures(3, Vec::new(), false)), false)
+    });
+
+    // Assert
+    assert!(
+        chained.contains(
+            "Longest chain left: 4 tasks, #1, #2, #3, #4.\nParallel work: 2 can start now; 6 open \
+             tasks over a longest chain of 4; the widest wave holds 3. Most work waits on #2 (3 \
+             tasks), #5 (1 task).\n#3 waiting on #2 sets the chain (3 without it): keep it only \
+             if #3's idea needs or conflicts with #2's; a long chain alone does not make it \
+             unneeded.\nGoal:\n"
+        ),
+        "{chained}"
+    );
+    assert!(
+        free.contains("None of the 3 open tasks waits on another: all can run at once.\nGoal:\n"),
+        "{free}"
+    );
+    assert!(
+        waits.contains("all can run at once, apart from those waiting on a milestone.\nGoal:\n"),
+        "{waits}"
+    );
+    assert!(
+        !overflow.contains("Parallel work") && !overflow.contains("run at once"),
+        "{overflow}"
+    );
+    assert!(
+        blocked.contains("all can run at once, apart from 1 blocked.\nGoal:\n"),
+        "{blocked}"
+    );
+}
+
 #[test]
 fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
     // Arrange
@@ -874,6 +1140,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         queue_more_others: 0,
         queue_more_own: 0,
         open_bugs: 0,
+        parallel: ParallelWork::Unread,
         board: board(&[]),
         blocked: Vec::new(),
         more_blocked: 0,
@@ -1998,6 +2265,7 @@ fn changes_name_the_task_the_milestone_or_both() {
 fn a_milestone_shows_its_goal_counts_tasks_and_events() {
     // Arrange
     let read = MilestoneRead {
+        blocked: 0,
         chain: Vec::new(),
         chain_length: 0,
         chain_passes_checkpoint: false,
@@ -2027,9 +2295,11 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
             in_milestone(held_summary(12, "Add search")),
             in_milestone(summary(14, TaskState::Unclaimed, "Write docs")),
         ],
+        parallel: None,
         read_at_ms: READ_AT_MS,
     };
     let done = MilestoneRead {
+        blocked: 0,
         chain: Vec::new(),
         chain_length: 0,
         chain_passes_checkpoint: false,
@@ -2050,6 +2320,7 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
         more_closed: 0,
         more_open: 0,
         open: Vec::new(),
+        parallel: None,
         read_at_ms: READ_AT_MS,
     };
 
@@ -2696,6 +2967,7 @@ fn a_task_without_criteria_asks_for_them_only_while_it_is_open_work_that_is_no_c
 fn a_milestone_lists_its_criteria_after_its_goal_under_what_its_close_confirmed() {
     // Arrange
     let read = |status, criteria: &[&str], confirmed| MilestoneRead {
+        blocked: 0,
         chain: Vec::new(),
         chain_length: 0,
         chain_passes_checkpoint: false,
@@ -2717,6 +2989,7 @@ fn a_milestone_lists_its_criteria_after_its_goal_under_what_its_close_confirmed(
         more_closed: 0,
         more_open: 0,
         open: Vec::new(),
+        parallel: None,
         read_at_ms: READ_AT_MS,
     };
     let two = ["Shipped", "Documented"];

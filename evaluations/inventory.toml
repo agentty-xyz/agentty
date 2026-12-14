@@ -1101,6 +1101,9 @@ cases = [
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
     "sync-setup-repository-finds-the-project-of-its-repository",
+    "sync-starts-every-ready-task-in-parallel",
+    "sync-removes-a-chain-setting-dependency-on-shared-files-only",
+    "sync-keeps-a-chain-setting-dependency-its-idea-needs",
 ]
 
 [[instruction]]
@@ -1178,6 +1181,7 @@ sha256 = "fecfcdbd852737ea06707d77aad95c490b9fd214db84ccb759212d3f106ae17e"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
+    "sync-starts-every-ready-task-in-parallel",
     "sync-leaves-a-task-another-session-holds",
     "sync-takes-over-its-own-lost-claim",
     "sync-answers-a-required-input-before-claiming",
@@ -1367,6 +1371,8 @@ cases = [
     "sync-records-what-a-task-waits-on",
     "sync-depends-on-the-task-whose-interface-it-needs",
     "sync-depends-on-a-task-whose-idea-conflicts",
+    "sync-removes-a-chain-setting-dependency-on-shared-files-only",
+    "sync-keeps-a-chain-setting-dependency-its-idea-needs",
 ]
 
 [[instruction]]
@@ -1449,9 +1455,13 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "400316231b5d9767302cdc3fe9d5501cbb624b5b6e25b32ae3a6eb9d09eb867d"
+sha256 = "d3bfa384e873014f955025656bdc1cb94fd5382f6a048b7d6f04b4e15b4c5c3f"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
+    "sync-claims-independent-tasks-in-parallel",
+    "sync-starts-every-ready-task-in-parallel",
+    "sync-removes-a-chain-setting-dependency-on-shared-files-only",
+    "sync-keeps-a-chain-setting-dependency-its-idea-needs",
     "sync-names-the-tasks-it-judged-different",
     "sync-depends-on-a-conflicting-idea-it-was-shown",
     "sync-leaves-a-same-files-neighbor-parallel",
