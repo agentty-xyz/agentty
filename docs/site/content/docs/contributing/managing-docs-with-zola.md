@@ -236,5 +236,8 @@ separately. To add a feature:
    validation instead of producing deployed `.md` links.
 1. Keep every pipe-table header, delimiter, and body row on its own source line. Prefer
    short titled blocks when cells need full sentences.
+1. Zola renders page content as a Tera template, so two opening braces, such as a GitHub
+   Actions expression in a code block, break the build: put Tera's `raw` and `endraw`
+   tags, each on its own line, around the block that holds them.
 1. Run `prek run zola-check --all-files --hook-stage manual` before publishing, then
    test sidebar search with a title and a term that appears only in page content.
