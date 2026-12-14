@@ -292,7 +292,7 @@ fn reports_each_size_and_frees_their_sum() {
     let mut dry_run = collection.clone();
     dry_run.dry_run = true;
     let kept = format!(
-        "Kept {}: it holds commits that are not on origin/main.",
+        "Kept {}: it holds commits that are not on origin/main and has no pull request.",
         unlanded.display()
     );
     let left = format!(

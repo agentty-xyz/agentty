@@ -107,8 +107,8 @@ fn stops_when_build_output_cannot_be_removed() {
     assert_eq!(
         report.expect_err("build output"),
         format!(
-            "Kept {}: it holds commits that are not on origin/main.\nStopped at {}: rm: not \
-             permitted",
+            "Kept {}: it holds commits that are not on origin/main and has no pull \
+             request.\nStopped at {}: rm: not permitted",
             unlanded.display(),
             unlanded.display()
         )

@@ -527,6 +527,8 @@ dependencies = [
 name = "ag-worktree"
 version = "0.25.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

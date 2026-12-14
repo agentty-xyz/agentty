@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::disk;
 use crate::host::{Host, SystemHost};
+use crate::pull_request::PullRequest;
 use crate::running::Running;
 use crate::worktree::Worktree;
 
@@ -53,8 +54,11 @@ pub struct Collection {
     /// commit of its own before it goes.
     pub empty_idle: Duration,
     /// How long nothing may have changed in a worktree before the collector
-    /// touches it.
+    /// touches it, unless its pull request merged.
     pub idle: Duration,
+    /// Never asks GitHub, so a squash-merged worktree stays. For a
+    /// repository whose work lands as commits on `main`.
+    pub offline: bool,
     /// Ignored entries, besides `target`, that a worktree may go with
     /// because a build, a check, or the system restores them: each a name
     /// such as `node_modules`, or a path such as `docs/public`. It matches
@@ -66,8 +70,8 @@ pub struct Collection {
 impl Collection {
     /// Returns a collection from `directory` that removes landed worktrees
     /// idle for 60 minutes and worktrees without work idle for 24 hours,
-    /// counts only `target` as restorable, and leaves the build output of
-    /// the others.
+    /// asks GitHub which pull requests merged, counts only `target` as
+    /// restorable, and leaves the build output of the others.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             build_output: false,
@@ -75,6 +79,7 @@ impl Collection {
             dry_run: false,
             empty_idle: Duration::from_hours(24),
             idle: Duration::from_mins(60),
+            offline: false,
             restorable: Vec::new(),
         }
     }
@@ -91,7 +96,8 @@ impl Collection {
 /// removed then. When a Git or build-output command fails at a worktree,
 /// the collection stops there, and the error is the report up to it and a
 /// last line that starts with `Stopped at`. A removal that Git refuses and a
-/// size that cannot be read are reported, not errors.
+/// size that cannot be read are reported, not errors, as is a `gh` that does
+/// not answer.
 pub fn collect(collection: &Collection) -> Result<String, String> {
     collect_with(collection, &SystemHost)
 }
@@ -220,7 +226,8 @@ impl<'collection> Collector<'collection> {
 
             return Ok(0);
         };
-        if unchanged < self.collection.idle {
+        let pull_request = self.pull_request(worktree)?;
+        if pull_request != PullRequest::Merged && unchanged < self.collection.idle {
             let minutes = self.collection.idle.as_secs() / 60;
             report.push(kept(
                 path,
@@ -229,7 +236,7 @@ impl<'collection> Collector<'collection> {
 
             return Ok(0);
         }
-        let Some(reason) = self.unlanded(worktree, unchanged)? else {
+        let Some(reason) = self.unlanded(worktree, unchanged, pull_request)? else {
             return self.remove_worktree(worktree, report);
         };
         report.push(kept(path, &reason));
@@ -297,13 +304,40 @@ impl<'collection> Collector<'collection> {
         Some(self.host.now().duration_since(newest).unwrap_or_default())
     }
 
+    /// Asks GitHub about the pull requests of the worktree's branch, unless
+    /// the collection is offline, or the worktree is detached or holds an
+    /// uncommitted or untracked file.
+    fn pull_request(&self, worktree: &Worktree) -> Result<PullRequest, String> {
+        let path = worktree.path.as_path();
+        let Some(branch) = worktree
+            .branch
+            .as_ref()
+            .filter(|_| !self.collection.offline)
+        else {
+            return Ok(PullRequest::Unasked);
+        };
+        let status = self.git(path, &["--no-optional-locks", "status", "--porcelain"])?;
+        if !status.is_empty() {
+            return Ok(PullRequest::Unasked);
+        }
+        let head = self.git(path, &["rev-parse", "HEAD"])?;
+
+        Ok(PullRequest::ask(self.host, path, branch, head.trim()))
+    }
+
     /// Returns why the worktree stays, or `None` when it goes: it is clean,
-    /// every commit of it, the change of its last work, and the changes of
-    /// every commit it moved away from are on `origin/main`, it holds no
-    /// ignored file but build output, and its
-    /// branch holds a commit of its own or nothing in it changed for
-    /// `empty_idle`.
-    fn unlanded(&self, worktree: &Worktree, unchanged: Duration) -> Result<Option<String>, String> {
+    /// it holds no ignored file but restorable ones, and either its pull
+    /// request merged from its `HEAD` and its `HEAD` holds the changes of its
+    /// last work and of every commit it moved away from, or every commit of
+    /// it, the change of its last work, and the changes of every commit it
+    /// moved away from are on `origin/main` and its branch holds a commit of
+    /// its own or nothing in it changed for `empty_idle`.
+    fn unlanded(
+        &self,
+        worktree: &Worktree,
+        unchanged: Duration,
+        pull_request: PullRequest,
+    ) -> Result<Option<String>, String> {
         let path = worktree.path.as_path();
         let status = self.git(
             path,
@@ -314,14 +348,15 @@ impl<'collection> Collector<'collection> {
         if !changed.is_empty() {
             return Ok(Some("it has uncommitted changes".to_owned()));
         }
-        let ahead = self.git(
-            path,
-            &["rev-list", "--count", "HEAD", "--not", "origin/main"],
-        )?;
-        if ahead.trim() != "0" {
-            return Ok(Some(
-                "it holds commits that are not on origin/main".to_owned(),
-            ));
+        let unmerged = pull_request.unmerged();
+        if let Some(reason) = unmerged {
+            let ahead = self.git(
+                path,
+                &["rev-list", "--count", "HEAD", "--not", "origin/main"],
+            )?;
+            if ahead.trim() != "0" {
+                return Ok(Some(reason.to_owned()));
+            }
         }
         let files: Vec<&str> = ignored
             .iter()
@@ -334,6 +369,10 @@ impl<'collection> Collector<'collection> {
                 files.join(", ")
             )));
         }
+        let (upstream, landed_in) = match unmerged {
+            Some(_) => ("origin/main", "on origin/main"),
+            None => ("HEAD", "in its merged pull request"),
+        };
         let reference = worktree.branch.as_ref().map_or_else(
             || "HEAD".to_owned(),
             |branch| format!("refs/heads/{branch}"),
@@ -344,20 +383,23 @@ impl<'collection> Collector<'collection> {
             .filter_map(|line| line.split_once(' '))
             .collect();
         if let Some((work, _)) = entries.iter().find(|(_, subject)| !is_move(subject))
-            && !self.on_origin_main(path, work)?
+            && !self.holds(path, upstream, work)?
         {
-            return Ok(Some("its last work is not on origin/main".to_owned()));
+            return Ok(Some(format!("its last work is not {landed_in}")));
         }
         for left in entries
             .windows(2)
             .filter(|pair| is_move(pair[0].1))
             .map(|pair| pair[1].0)
         {
-            if !self.on_origin_main(path, left)? {
-                return Ok(Some(
-                    "it moved away from work that is not on origin/main".to_owned(),
-                ));
+            if !self.holds(path, upstream, left)? {
+                return Ok(Some(format!(
+                    "it moved away from work that is not {landed_in}"
+                )));
             }
+        }
+        if unmerged.is_none() {
+            return Ok(None);
         }
         let committed = entries.iter().any(|(_, subject)| is_commit(subject));
         let reason = match (&worktree.branch, committed) {
@@ -370,10 +412,10 @@ impl<'collection> Collector<'collection> {
         Ok((unchanged < self.collection.empty_idle).then(|| reason.to_owned()))
     }
 
-    /// Returns whether `origin/main` holds the changes of every commit of
+    /// Returns whether `upstream` holds the changes of every commit of
     /// `commit` that it does not hold already, as `git cherry` finds them.
-    fn on_origin_main(&self, path: &Path, commit: &str) -> Result<bool, String> {
-        let cherry = self.git(path, &["cherry", "origin/main", commit])?;
+    fn holds(&self, path: &Path, upstream: &str, commit: &str) -> Result<bool, String> {
+        let cherry = self.git(path, &["cherry", upstream, commit])?;
 
         Ok(!cherry.lines().any(|line| line.starts_with('+')))
     }

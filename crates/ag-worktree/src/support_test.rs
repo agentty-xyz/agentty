@@ -36,13 +36,15 @@ pub(crate) struct Machine {
 
 impl Machine {
     /// Returns a machine whose clock runs `ahead`, with the collector, its
-    /// harness, and one stranger running, none of them in a worktree.
+    /// harness, and one stranger running, none of them in a worktree, and a
+    /// GitHub that knows no pull request.
     pub(crate) fn ahead(ahead: Duration) -> Self {
         Self {
             ahead,
             recorded: RefCell::new(Vec::new()),
             scripted: Vec::new(),
         }
+        .script("gh ", Ok("[]".to_owned()))
         .script("lsof ", Ok("p1\nfcwd\nn/\n".to_owned()))
         .script("ps ", Ok(processes("")))
     }

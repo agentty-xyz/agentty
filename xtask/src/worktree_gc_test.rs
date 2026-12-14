@@ -20,21 +20,34 @@ impl Write for Closed {
 #[test]
 fn each_option_reaches_the_collection_with_the_restorable_entries_of_this_repository() {
     // Arrange
-    let options =
-        [(false, false), (true, false), (false, true)].map(|(build_output, dry_run)| Options {
-            build_output,
-            dry_run,
-        });
+    let options = [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ]
+    .map(|(build_output, dry_run, offline)| Options {
+        build_output,
+        dry_run,
+        offline,
+    });
 
     // Act
     let collections = options.map(|options| options.collection());
 
     // Assert
     assert_eq!(
-        collections
-            .each_ref()
-            .map(|collection| (collection.build_output, collection.dry_run)),
-        [(false, false), (true, false), (false, true)]
+        collections.each_ref().map(|collection| (
+            collection.build_output,
+            collection.dry_run,
+            collection.offline
+        )),
+        [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ]
     );
     for collection in &collections {
         assert_eq!(collection.directory.to_str(), Some("."));

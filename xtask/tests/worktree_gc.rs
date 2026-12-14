@@ -53,7 +53,8 @@ fn cli_lists_a_dry_run_and_fails_without_origin_main() {
     );
 
     // Act
-    let listed = collect(&repository, &["--dry-run", "--build-output"]).expect("collector");
+    let listed =
+        collect(&repository, &["--dry-run", "--build-output", "--offline"]).expect("collector");
     let collected = collect(&repository, &[]).expect("collector");
     let unknown = collect(&repository, &["--force"]).expect("collector");
 

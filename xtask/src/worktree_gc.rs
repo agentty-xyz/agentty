@@ -27,6 +27,9 @@ pub(crate) struct Options {
     /// Lists what a collection would do and changes nothing.
     #[arg(long)]
     dry_run: bool,
+    /// Never asks GitHub whether a branch's pull request merged.
+    #[arg(long)]
+    offline: bool,
 }
 
 impl Options {
@@ -36,6 +39,7 @@ impl Options {
         let mut collection = Collection::new(".");
         collection.build_output = self.build_output;
         collection.dry_run = self.dry_run;
+        collection.offline = self.offline;
         collection.restorable = RESTORABLE.map(str::to_owned).to_vec();
 
         collection

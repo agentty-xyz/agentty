@@ -70,9 +70,10 @@ Agentty sessions manage their own worktrees and skip this skill.
   and, after `git fetch origin main`, one of two tests holds. Either the branch holds a
   commit of its own, every commit of `HEAD` is on `origin/main`
   (`git rev-list --count HEAD --not origin/main` prints `0`), and so are the changes of
-  its last work; or the pull request of the branch is `MERGED` and its `headRefOid`
-  equals `HEAD` (`gh pr view <branch> --json state,headRefOid`), which is how a squash
-  merge shows. A pull request in a merge queue is still open.
+  its last work; or a pull request of the branch is `MERGED` and its `headRefOid` equals
+  `HEAD` (`gh pr list --head <branch> --state all --json state,headRefOid`; an empty
+  list means it has none), which is how a squash merge shows. A pull request in a merge
+  queue is still open.
 - A branch holds a commit of its own when its reflog
   (`git reflog show --format='%H %gs' <branch>`) has an entry whose subject (`%gs`)
   starts with `commit`, `cherry-pick`, `revert`, or `am`, or is a `merge` or `pull` that

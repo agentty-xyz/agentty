@@ -9,11 +9,12 @@ use std::time::SystemTime;
 ///
 /// [`collect`](crate::collect) asks the real machine. A caller's tests
 /// implement the trait and call [`collect_with`](crate::collect_with), as a
-/// rule to script `ps`, `lsof`, and `du` and to pass `git` and `rm` through.
+/// rule to script `ps`, `lsof`, `du`, and `gh` and to pass `git` and `rm`
+/// through.
 pub trait Host {
     /// Runs `program` with `arguments` in `directory` and returns its
-    /// standard output. The collector runs `git`, `ps`, `lsof`, `du`, and
-    /// `rm`.
+    /// standard output. The collector runs `git`, `ps`, `lsof`, `du`, `rm`,
+    /// and, unless the collection is offline, `gh`.
     ///
     /// # Errors
     /// Returns an error when the program cannot start or exits

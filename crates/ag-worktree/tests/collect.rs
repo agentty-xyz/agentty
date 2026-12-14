@@ -9,8 +9,8 @@ use std::time::Duration;
 use ag_worktree::{Collection, Host, collect, collect_with};
 use tempfile::{TempDir, tempdir};
 
-/// A caller's machine: no process runs in a worktree, and every other
-/// program is real.
+/// A caller's machine: no process runs in a worktree, GitHub knows no pull
+/// request, and every other program is real.
 struct QuietMachine;
 
 impl Host for QuietMachine {
@@ -23,6 +23,7 @@ impl Host for QuietMachine {
         match program {
             "ps" => Ok("1 0 /sbin/launchd\n".to_owned()),
             "lsof" => Ok("p1\nfcwd\nn/\n".to_owned()),
+            "gh" => Ok("[]".to_owned()),
             _ => run(program, arguments, directory),
         }
     }
