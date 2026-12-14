@@ -654,8 +654,7 @@ const RULES: &[GuideRule] = &[
         name: "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
         question: "A product feature is taken out of the product. What happens to its \
                    documentation page and navigation entry?",
-        rule: "When a product surface is removed, remove its page and navigation entry rather \
-               than leaving a historical stub.",
+        rule: "When a product surface is removed, remove its navigation entry with its page.",
         required: &["remove|delete"],
     },
     GuideRule {

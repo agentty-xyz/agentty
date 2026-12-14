@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "227c87371ece74ed6e3867ecda2c9a7a6a8982827504a84b4faa328f6924e841"
+sha256 = "0ba2960876e82a3bcf175b85204de4a86fcb4dd56cb992046726d27bd693f33f"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -1635,7 +1635,7 @@ id = "guide-crates"
 kind = "guide"
 source = "crates/AGENTS.md"
 owner = "crates"
-sha256 = "8a010c21ff883d969407d5d595163b9a5ad195fb7e21e63b563b56c37f6fe049"
+sha256 = "774e8e892d9aef78bd54bb5dd41a56ab26b1b9328fc5112c183e04296f0eb64d"
 cases = [
     "guide-crates-a-std-mutex-is-the-default-for-short-synchronous-sections",
     "guide-crates-test-level-comes-from-the-test-pyramid-skill",
@@ -2063,7 +2063,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "90ba583a01046ff633a552fd20de6ab8f2d5d4015aa6df27a3a9a090f28046e6"
+sha256 = "4af3962775655b9772371f981e6e885d0ac5d740cbede336ab16b55ad0f05558"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

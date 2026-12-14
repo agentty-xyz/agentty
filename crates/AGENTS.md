@@ -52,8 +52,7 @@ truth for the member and module inventory.
   setup. Do not expose production APIs solely to share test fixtures.
 - Route process, filesystem, network, terminal, and time access through injected
   boundaries in orchestration code.
-- When removing behavior, test the remaining supported path rather than only asserting
-  that the old path is absent.
+- When removing behavior, test the remaining supported path.
 
 ### Workspace Test Routing
 

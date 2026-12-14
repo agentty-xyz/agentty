@@ -49,8 +49,7 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   orchestration or visibility, and `architecture/testability-boundaries.md` for external
   traits.
 - Keep forge documentation aligned with every supported forge family and CLI.
-- When a product surface is removed, remove its page and navigation entry rather than
-  leaving a historical stub.
+- When a product surface is removed, remove its navigation entry with its page.
 
 Before handoff, scan edited pages for unnecessary detail, jargon, duplicated behavior,
 stale setup, long table cells, invalid internal links, and implementation detail at the

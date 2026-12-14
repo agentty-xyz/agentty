@@ -70,9 +70,16 @@ apply only here.
   features that no more specific gate covers.
 - Every coverable line and function of production Rust code stays at 100% automated test
   coverage. Never add coverage ignore patterns or service-side exclusions to satisfy it.
-- Prefer removing obsolete behavior within the requested scope. Ask only when choosing
-  between preserving an existing public contract and making a breaking change that the
-  user has not already authorized; leave unrelated compatibility behavior alone.
+- Prefer removing obsolete behavior within the requested scope. A removal takes
+  everything only the removed behavior used: code, tests, configuration, writes of data
+  nothing reads any more, and the documents and comments that describe it. It leaves no
+  stub, no test that only asserts the behavior is gone, and no document line saying so,
+  except a changelog entry. Ask only before deleting data already stored, or when
+  choosing between preserving an existing public contract and making a breaking change
+  that the user has not already authorized; leave unrelated compatibility behavior
+  alone.
+- Never silence a security finding to pass a check: ignoring an advisory or dismissing a
+  code-scanning alert is a maintainer's decision. Fix the code, or stop and ask.
 
 ### Agentty Gates
 
@@ -184,9 +191,13 @@ a worktree; Agentty sessions skip both. Agentty keeps its own session worktrees 
 ### Writing Instructions
 
 - Add or change an `AGENTS.md` only for durable scope-specific purpose, invariants,
-  change routing, or documentation synchronization.
+  change routing, or documentation synchronization. A feature change adds a line only
+  for one of these, never to describe what a page, route, migration, or worker does:
+  that belongs in its documentation or doc comment.
 - Do not duplicate inherited rules, implementation inventories, or facts readily
   recoverable from manifests, module routers, tests, or CLI help.
+- State what is true now: no history, no plans, and no wording for a past or future
+  state, such as "former", "not yet", or "once it exists".
 - Do not restate a rule that Clippy or a repository hook already enforces.
 
 ### Instruction Checks
