@@ -94,8 +94,7 @@ session the chat turn, also one the host starts on settled work, reads a brief o
 records and answers with directives, applied through the gateway or a store transaction;
 see [Orchestrator](@/docs/core-components/execution-components/orchestrator.md). A
 standalone node's branch is published as a draft pull request, restacked, and followed
-up on by the host, but no publish decision is recorded yet, so no worktree gets that
-far.
+up on by the host, once the user has allowed publishing for the session.
 
 - **Control plane:** the
   [Command Gateway](@/docs/core-components/control-plane/command-gateway.md) admits

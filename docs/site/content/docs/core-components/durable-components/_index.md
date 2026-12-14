@@ -38,4 +38,4 @@ relate.
   the call pool, directives, and settlement events of an orchestrated session's chat.
 - [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md):
   records for the draft pull request of a task worktree's branch and a session's publish
-  decision (no publish decision is recorded yet, so no worktree is pushed).
+  decision.

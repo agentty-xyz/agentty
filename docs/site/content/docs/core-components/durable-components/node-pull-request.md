@@ -11,8 +11,10 @@ and a session's decision to publish. `ag-store` keeps the records, `ag-session` 
 decisions, `ag-git` the history read and the lease push, and `ag-forge` the pull
 request. A background check decides for each session whether its node worktrees may be
 published, pushes those that may, opens or adopts their draft pull requests, restacks
-their branches, links them into forge stacks, and follows up on their checks. Nothing
-records the user's decision yet, so no worktree gets that far.
+their branches, links them into forge stacks, and follows up on their checks. Nothing is
+pushed until the user has allowed publishing for the session: their answer to the
+[publishing question](@/docs/usage/workflow.md#usage-node-publishing) is the publish
+decision below.
 
 ## Lifecycle
 
