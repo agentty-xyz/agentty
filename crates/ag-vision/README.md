@@ -1,0 +1,24 @@
+# `ag-vision`
+
+Agentty Vision's review core: one read-only review of a pull request by a model, from
+the first message to the Markdown body a program posts.
+
+- **Prompt.** `prompt::review_prompt` renders the instructions, the guide files at the
+  top of the head commit (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`), and the pull
+  request's title, description, and diff, each fenced as untrusted data.
+- **Tools.** `tool::ReviewTree` offers `list_directory`, `read_file`, and `search_text`
+  over the head commit's files. They only read, refuse any path that leaves the tree or
+  follows a symbolic link, and bound every result.
+- **Agent.** `agent::ReviewAgent` runs the review on any `ag-harness` model under a cost
+  cap, a limit of model turns, a context budget, and a wall-clock limit, and answers a
+  typed review or an `agent::Failure`.
+- **Body.** `render::review_body` turns the answer into a Markdown review in which every
+  string the model wrote is one inert inline code span.
+- **Reports.** `report` says what of the repository a review read, why it failed, and
+  why a pull request gets none, under the name the program passes and with its optional
+  data-use notice.
+
+The crate reads no configuration or environment, names no model provider, and keeps no
+state: the program that embeds it reads the pull request, prepares the head commit's
+files, chooses the model and limits, and posts the review. It has no crates.io release;
+depend on it from this repository.

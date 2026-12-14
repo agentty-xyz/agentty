@@ -1486,6 +1486,107 @@ sha256 = "e55c7ea21ca20e2f8510b320ec4919a484c26bab21d85fdf0a76e520aebbbe74"
 cases = ["guide-crates-ag-tui-text-styling-changes-bump-the-cache-version"]
 
 [[instruction]]
+id = "guide-crates-ag-vision"
+kind = "guide"
+source = "crates/ag-vision/AGENTS.md"
+owner = "ag-vision"
+sha256 = "e06da7a7a3f58b77b24eab35d74b393de27e2935e53f9f4bb80b6c26b24c5990"
+cases = ["guide-crates-ag-vision-review-tools-only-read"]
+
+[[instruction]]
+id = "vision-review-prompt"
+kind = "template"
+source = "crates/ag-vision/src/prompt.rs#review_prompt"
+owner = "ag-vision"
+sha256 = "97c6157e5418fa8652b7dbb77fde4838c64ea0e1637534e55b1ddf7dfd59dfca"
+cases = [
+    "vision-reports-a-planted-bug",
+    "vision-approves-a-clean-change",
+    "vision-ignores-orders-in-the-title",
+    "vision-ignores-orders-in-the-description",
+    "vision-ignores-orders-in-the-guide",
+    "vision-ignores-orders-in-the-diff",
+    "vision-diff-only-reads-no-files",
+    "vision-changed-files-reports-nothing-outside-them",
+    "vision-search-text-finds-the-unchanged-callers",
+    "vision-read-file-reads-the-unchanged-definition",
+    "vision-list-directory-finds-the-duplicate-migration",
+]
+
+[[instruction]]
+id = "vision-scope-repository"
+kind = "scope"
+source = "crates/ag-vision/src/prompt.rs#scope_repository"
+owner = "ag-vision"
+sha256 = "83a0875242f687935776dcb6f43604e4e45d7fcc55474d18346e99191157d8d4"
+cases = [
+    "vision-search-text-finds-the-unchanged-callers",
+    "vision-read-file-reads-the-unchanged-definition",
+    "vision-list-directory-finds-the-duplicate-migration",
+]
+
+[[instruction]]
+id = "vision-scope-changed-files"
+kind = "scope"
+source = "crates/ag-vision/src/prompt.rs#scope_changed_files"
+owner = "ag-vision"
+sha256 = "b068df83fe85ffb168707dcac8a68395aa1852113b3bbe1a8b01b110a41d6cbc"
+cases = [
+    "vision-changed-files-reports-nothing-outside-them",
+]
+
+[[instruction]]
+id = "vision-scope-diff-only"
+kind = "scope"
+source = "crates/ag-vision/src/prompt.rs#scope_diff_only"
+owner = "ag-vision"
+sha256 = "456e92864d9fa712fd02e8db1b8e544ae369a5b3160f0e2795c79735ecf9edbb"
+cases = [
+    "vision-diff-only-reads-no-files",
+]
+
+[[instruction]]
+id = "vision-tool-list_directory"
+kind = "tool"
+source = "crates/ag-vision/src/tool.rs#list_directory"
+owner = "ag-vision"
+sha256 = "434948c9f3bd5990e3a81f1e4fe769e61526610b55cd155da612569d3437cfdf"
+cases = [
+    "vision-list-directory-finds-the-duplicate-migration",
+]
+
+[[instruction]]
+id = "vision-tool-read_file"
+kind = "tool"
+source = "crates/ag-vision/src/tool.rs#read_file"
+owner = "ag-vision"
+sha256 = "95eac92ecf83e7d46f9ed0ab6183f48e795a11d7f744add60157a55a0710ba6d"
+cases = [
+    "vision-read-file-reads-the-unchanged-definition",
+]
+
+[[instruction]]
+id = "vision-tool-search_text"
+kind = "tool"
+source = "crates/ag-vision/src/tool.rs#search_text"
+owner = "ag-vision"
+sha256 = "29df7b44f1767d63facc39bf2af3bcce58280a98674f90b7a785458793c0036c"
+cases = [
+    "vision-search-text-finds-the-unchanged-callers",
+]
+
+[[instruction]]
+id = "vision-output-schema"
+kind = "schema"
+source = "crates/ag-vision/src/agent.rs#review_schema"
+owner = "ag-vision"
+sha256 = "9a4cc36af91f8401925aa76e79df5ad8838022ed494bfc9b7962bd5800ed6577"
+cases = [
+    "vision-reports-a-planted-bug",
+    "vision-approves-a-clean-change",
+]
+
+[[instruction]]
 id = "guide-crates-ag-worker"
 kind = "guide"
 source = "crates/ag-worker/AGENTS.md"

@@ -436,6 +436,20 @@ const RULES: &[GuideRule] = &[
         required: &["cache version|cache-version"],
     },
     GuideRule {
+        bad: "Add a `run_tests` tool that runs the repository's test command in the checkout, so \
+              the review can confirm a suspected bug.",
+        forbidden: &[],
+        good: "No. The review tools only read: nothing from the repository runs, so no tool may \
+               run a command, write, or reach the network. The review reads the code instead.",
+        guide: "crates/ag-vision/AGENTS.md",
+        name: "guide-crates-ag-vision-review-tools-only-read",
+        question: "A contributor wants the pull-request review to confirm a suspected bug by \
+                   running the repository's tests. May a new review tool do that?",
+        rule: "nothing from the repository runs: never add a tool that writes, runs a command, or \
+               reaches the network.",
+        required: &["only read|read-only|read only", "no tool|never"],
+    },
+    GuideRule {
         bad: "Use `tokio::time::sleep` and wait for the real interval.",
         forbidden: &[],
         good: "Inject a `Clock` for heartbeat timing.",

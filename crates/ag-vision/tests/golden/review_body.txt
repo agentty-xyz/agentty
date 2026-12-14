@@ -1,0 +1,13 @@
+**Data notice:** The model's provider may keep what the review sends it. The repository is too large to read whole, so the review read the diff and the changed files only.
+
+## Review
+
+### Project Impact
+
+- `Replaces password login with OAuth.`
+- `Adds a 'callback' route.`
+
+### Suggestions
+
+- [High] `src/login.rs:2-3`: `The OAuth callback is never verified, so @​octocat could sign in as anyone.`
+- [Medium] `src/session.rs`: `Sessions never expire; see https:​//example.com/docs.`
