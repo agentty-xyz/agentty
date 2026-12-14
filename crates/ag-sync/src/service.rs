@@ -2159,9 +2159,8 @@ impl SyncService {
             };
             let staleness = self.staleness();
             let overview = self.store.overview(&access, 0, 0, staleness).await?;
-            let ready = open_groups(&overview, staleness).ready;
             let ReadyTasks { tasks, .. } = self
-                .ready_tasks(&access, &overview, ready, RoadmapLimits::ANSWER)
+                .ready_tasks(&access, &overview, staleness, RoadmapLimits::ANSWER)
                 .await?;
             if let Some(task) = tasks
                 .into_iter()

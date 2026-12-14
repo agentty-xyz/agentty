@@ -8,7 +8,9 @@ use std::fmt::Write;
 
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
-use ag_sync_types::limit::{READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS};
+use ag_sync_types::limit::{
+    READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKER_REPORT_INTERVAL_MS,
+};
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
     OwnerQueueTask, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
@@ -911,7 +913,8 @@ fn worker_next(next: &WorkerNext, name: &str) -> String {
             "Next task: #{number} {title}, of project {project}, in {repository}. Take it with \
              claim_task project={project} number={number} worker={name}, then start one session \
              on it. A report answers at most one task: if the claim is refused because another \
-             session took the task first, report again for another.",
+             session took the task first, report again for another, and never take it over with \
+             takeover=true, even when the session that took it is your own account's.",
             number = task.number,
             title = task.title,
             project = task.project,
@@ -920,11 +923,11 @@ fn worker_next(next: &WorkerNext, name: &str) -> String {
         WorkerNext::NoSlots(_) => "Next task: none, because no slot is free; take no task until a \
                                    report says one is."
             .to_owned(),
-        WorkerNext::NothingReady => "Next task: none is ready for it. No project of yours that \
-                                     lists one of its repositories has a ready task in one of \
-                                     them that needs no person's answer before it starts or while \
-                                     it runs."
-            .to_owned(),
+        WorkerNext::NothingReady => format!(
+            "Next task: none is ready for it. None of the first {WORKER_PROJECTS_READ_MAX} of \
+             your projects by key that list one of its repositories has a ready task in one of \
+             them that needs no person's answer before it starts or while it runs."
+        ),
     }
 }
 

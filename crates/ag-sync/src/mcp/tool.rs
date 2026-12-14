@@ -1094,11 +1094,12 @@ fn account_tools() -> Vec<Tool> {
              repository the machine has, that needs no person's answer before it starts or while \
              it runs, with the claim_task call that takes it. Make that call and start one \
              session on the task; if the claim is refused because another session took the task \
-             first, report again for another. Report when you start, again when a task starts or \
-             ends on the machine, and otherwise every {} minutes; retry once if a report times \
-             out. A worker that stays silent for {} minutes reads offline and takes no work. It \
-             works with any token that is not limited to one project, takes no project argument, \
-             and works on the address that names no project.",
+             first, report again for another and never take it over with `takeover=true`, even \
+             when that session is your own account's. Report when you start, again when a task \
+             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
+             report times out. A worker that stays silent for {} minutes reads offline and takes \
+             no work. It works with any token that is not limited to one project, takes no \
+             project argument, and works on the address that names no project.",
             WORKER_REPORT_INTERVAL_MS / render::MINUTE_MS,
             WORKER_OFFLINE_AFTER_MS / render::MINUTE_MS
         ),

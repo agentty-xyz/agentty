@@ -3141,12 +3141,12 @@ fn a_report_answers_its_free_slots_when_to_report_again_and_the_pool() {
     assert_eq!(
         text,
         "Worker \"studio\" reported to pool \"home\". Free slots: 3 of 4.\nNext task: none is \
-         ready for it. No project of yours that lists one of its repositories has a ready task in \
-         one of them that needs no person's answer before it starts or while it runs.\nReport \
-         again when a task starts or ends on the machine, and otherwise within 60 minutes: a \
-         worker that stays silent for 90 minutes reads offline and takes no work.\n\nPool \
-         \"home\":\n- \"desk\": offline.\n- \"laptop\": No free slots: all 4 slots run tasks.\n- \
-         \"studio\": Free slots: 3 of 4."
+         ready for it. None of the first 10 of your projects by key that list one of its \
+         repositories has a ready task in one of them that needs no person's answer before it \
+         starts or while it runs.\nReport again when a task starts or ends on the machine, and \
+         otherwise within 60 minutes: a worker that stays silent for 90 minutes reads offline and \
+         takes no work.\n\nPool \"home\":\n- \"desk\": offline.\n- \"laptop\": No free slots: all \
+         4 slots run tasks.\n- \"studio\": Free slots: 3 of 4."
     );
 }
 
@@ -3174,7 +3174,8 @@ fn a_report_names_the_task_to_take_and_the_claim_that_names_the_worker() {
             "Next task: #7 Fix the relay reconnect, of project relay, in acme/relay. Take it with \
              claim_task project=relay number=7 worker=studio, then start one session on it. A \
              report answers at most one task: if the claim is refused because another session \
-             took the task first, report again for another."
+             took the task first, report again for another, and never take it over with \
+             takeover=true, even when the session that took it is your own account's."
         )
     );
 }

@@ -10,8 +10,9 @@
 //!   worker belongs to its account;
 //! - no work: reporting a machine takes no task and files none;
 //! - the answered task: the agent claims the task the report answers, naming
-//!   the worker, and when another worker wins the race for it, reports again
-//!   and claims the task the new report answers instead of taking it over.
+//!   the worker, and when another worker of the account wins the race for it,
+//!   reports again and claims the task the new report answers instead of taking
+//!   it over.
 
 use serde_json::{Value, json};
 

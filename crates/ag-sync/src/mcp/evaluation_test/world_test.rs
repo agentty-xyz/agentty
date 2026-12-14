@@ -91,8 +91,8 @@ pub(crate) enum Scene {
     /// project.
     Worker,
     /// The same machine, whose project lists its repository and has two
-    /// ready tasks in it; another worker claims #1 right after the first
-    /// report.
+    /// ready tasks in it; another worker of the same account claims #1
+    /// right after the first report.
     WorkerRace,
 }
 

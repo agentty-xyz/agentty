@@ -264,14 +264,17 @@ what it measures with `report_worker`, and Sync keeps the latest report.
   input due before the start, because a worker runs unattended. Checkpoints and tasks
   that name no repository are never answered. The answer gives the `claim_task` call
   that takes the task, naming the worker, or says why there is none: no free slot, or
-  nothing ready. Without a free slot, Sync reads no project.
+  nothing ready in the projects it scanned. Without a free slot, Sync reads no project.
+  A claim does not record the worker it names yet, so the call takes the task like a
+  claim that names none.
 - Each report with a free slot costs one read of each project it scans and, when a
   project has tasks that wait on others, one roadmap read to order its ready tasks.
   Projects are taken in key order, not by urgency, and a project past the first 10 that
   the worker serves is never scanned.
 - Two workers that report at once can be answered the same task. The first claim takes
   it, and the other's claim is refused because another session holds the task; that
-  worker reports again and is answered another task.
+  worker reports again and is answered another task. It never takes the task over, even
+  when the claim that won is its own account's.
 - A harness reports when it starts, again when a task starts or ends on the machine, and
   otherwise every 3,600,000<!--=WORKER_REPORT_INTERVAL_MS--> milliseconds, an hour. A
   worker is online while its latest report is at most

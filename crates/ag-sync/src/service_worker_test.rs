@@ -371,7 +371,7 @@ async fn a_report_answers_the_top_ready_task_the_worker_takes_in_the_contexts_or
         .report_worker(OWNER, report("studio", "home"))
         .await?;
     service
-        .claim_task(&project, &octocat(), chained, Some("studio"), false)
+        .claim_task(&project, &octocat(), chained, Some("studio-session"), false)
         .await?;
     let after = service.context(&project, "octocat").await?;
     let second = service
@@ -470,6 +470,34 @@ async fn a_report_reads_at_most_ten_served_projects_and_then_says_nothing_is_rea
 }
 
 #[tokio::test]
+async fn projects_the_worker_does_not_serve_do_not_count_toward_the_read_cap() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    for index in 0..WORKER_PROJECTS_READ_MAX {
+        let unserved = project(&harness, &format!("a{index:02}"), &["acme/app"]).await?;
+        file(
+            &harness,
+            &unserved,
+            task("Speed up the view", Some("acme/app")),
+        )
+        .await?;
+    }
+    let served = project(&harness, "zz", &[WIDGETS]).await?;
+    let number = file(&harness, &served, task("Cache the oven", Some(WIDGETS))).await?;
+
+    // Act
+    let reported = harness
+        .service
+        .report_worker(OWNER, report("studio", "home"))
+        .await?;
+
+    // Assert
+    assert_eq!(taken(&reported.next), Some(("zz", number)));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_reports_answer_the_same_task_until_one_claim_takes_it() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
@@ -493,12 +521,12 @@ async fn two_reports_answer_the_same_task_until_one_claim_takes_it() -> TestResu
         .await?;
     let desk = service.report_worker(OWNER, report("desk", "home")).await?;
     service
-        .claim_task(&project, &octocat(), first, Some("studio"), false)
+        .claim_task(&project, &octocat(), first, Some("studio-session"), false)
         .await?;
 
     // Act
     let lost = service
-        .claim_task(&project, &octocat(), first, Some("desk"), false)
+        .claim_task(&project, &octocat(), first, Some("desk-session"), false)
         .await;
     let again = service.report_worker(OWNER, report("desk", "home")).await?;
 

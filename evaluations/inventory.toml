@@ -1414,7 +1414,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "c2c0891b53a378b6c9b3f4db4ef3bc2338ca127ae86c000002888339523cd08b"
+sha256 = "7c16911a28b8a9da7acf1999b127a70a3155492c0bb9ac84412abc377745946f"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
@@ -1425,7 +1425,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "98149e3e8025d5af5ffb39eb4f625f7b6623566053f8845d3135cf3c38e37f34"
+sha256 = "043f337ec2ff71565340183812f7e0026ff8523d99e495019deaa31d28bb15aa"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",

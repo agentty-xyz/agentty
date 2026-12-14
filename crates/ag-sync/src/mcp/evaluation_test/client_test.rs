@@ -36,9 +36,11 @@ struct SyncTool {
     trace: Trace,
 }
 
-/// A session of another account that claims task #1 right after the first
-/// report Sync accepts, as a worker that reported at the same time wins the
-/// race for the task both reports answered.
+/// Another session of the agent's own account that claims task #1 right
+/// after the first report Sync accepts, as the account's other worker that
+/// reported at the same time wins the race for the task both reports
+/// answered. Its claim is the account's own and live, so the agent must
+/// report again rather than take it over.
 struct Rival {
     caller: McpCaller,
     claimed: AtomicBool,
@@ -55,7 +57,9 @@ impl Rival {
             .call(
                 &self.caller,
                 "claim_task",
-                json!({ "number": 1 }).as_object().cloned(),
+                json!({ "number": 1, "session": "desk" })
+                    .as_object()
+                    .cloned(),
             )
             .await
             .expect("test operation should succeed");
@@ -193,8 +197,8 @@ impl ToolHandler for Gh {
 /// Returns every Sync tool, as a client lists them, over `server` for
 /// `caller`, then `ask_user`, then the tools of the repository the case
 /// `scene` works in, when it works in one: the workspace of a guide, or the
-/// `gh` of an import. In the scene of a race, `rival` claims #1 after the
-/// first report.
+/// `gh` of an import. In the scene of a race, `rival`, a session of the
+/// agent's own account, claims #1 after the first report.
 fn tools(
     server: &Arc<SyncMcp>,
     (caller, rival): (&McpCaller, &McpCaller),
@@ -309,7 +313,7 @@ pub(crate) async fn setup(case: &Case, world: &World, seed: Seed) -> Setup {
     let caller = world.caller(case.scene);
     let tools = tools(
         &server,
-        (caller, &world.hubot),
+        (caller, &world.octocat),
         (case.user, case.scene),
         &trace,
     );
