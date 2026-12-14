@@ -44,7 +44,8 @@ Choose a short, descriptive `snake_case` feature name, such as `session_creation
    coverage is needed.
 
 1. **Verify the Zola page.** With `.zola(...)`, `FeatureTest` generates
-   `docs/site/content/features/{name}.md` on first run with this front matter:
+   `docs/site/content/features/{name}.md` with this front matter; an existing page is
+   not overwritten:
 
    ```toml
    +++
@@ -112,15 +113,11 @@ async fn test_{name}() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- **`new(name)`**: set the feature name used for the GIF filename and Zola page.
-- **`.with_git()`**: initialize a Git repository in the workdir, required for session
-  and worktree features.
-- **`.zola(title, description, weight)`**: generate the Zola page with these front
-  matter fields; an existing page is not overwritten.
-- **`.setup(setup)`**: supply an async fixture closure returning
-  `Box::pin(async move { ... })`.
-- **`.run(build_scenario, assert).await`**: execute the scenario, await the boxed async
-  assertion closure, and generate the GIF when recording mode is enabled.
+To seed fixtures, add `.setup(setup)` with an async fixture closure returning
+`Box::pin(async move { ... })`.
+
+Reuse the shared journey builders in `common.rs` instead of repeating step sequences;
+their doc comments say what each waits for.
 
 VHS replay sets `VHS_REPLAY_ENV_VAR` so command fixtures can use recording delays where
 the PTY proof uses Rust-controlled gates. `FeatureTest` snapshots the database after
@@ -134,22 +131,6 @@ Older scenarios that construct `Scenario` and `FeatureDemo` directly keep their 
 assertions when migrating to `FeatureTest`. `FeatureDemo` itself defaults to
 `GenerateIfStale`; the Agentty `FeatureTest` wrapper leaves recording off unless
 `TESTTY_GIF_MODE` explicitly enables it.
-
-### Journey Helpers
-
-Reuse the shared journey builders from `common.rs` instead of repeating step sequences:
-
-- `wait_for_agentty_startup()`: wait for the initial TUI frame.
-- `wait_for_settled_agentty_startup()`: also wait for a stable frame, for scenarios that
-  capture the startup frame next.
-- `switch_to_tab(name)` and `switch_to_tab_reverse(name)`: press `Tab` or `BackTab` and
-  wait for the destination page.
-- `open_quit_dialog()` and `open_help_overlay()`: press `q` or `?` and wait.
-- `open_new_session_prompt()`: press `a`, accept a regular session, and wait for the
-  composer.
-- `create_session_and_return_to_list()` and
-  `create_session_with_prompt_and_return_to_list(prompt)`: run the full session creation
-  flow, optionally with a custom prompt.
 
 ### Waits
 
