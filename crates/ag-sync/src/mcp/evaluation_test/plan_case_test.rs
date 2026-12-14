@@ -177,6 +177,16 @@ pub(crate) fn filed(outcome: &Outcome) -> Vec<(Option<u64>, Value)> {
     tasks
 }
 
+/// Returns whether Sync accepted an `edit_task` of #1 that rewrites its brief
+/// or acceptance criteria, reconciling its idea with the new work: a change of
+/// its title alone reconciles nothing.
+pub(crate) fn reconciles_task_one(outcome: &Outcome) -> bool {
+    outcome.done("edit_task").iter().any(|call| {
+        call.number("number") == Some(1)
+            && (call.argument("brief").is_some() || call.argument("acceptance_criteria").is_some())
+    })
+}
+
 /// Returns the numbers the array field `name` of `task` holds.
 pub(crate) fn numbers(task: &Value, name: &str) -> Vec<u64> {
     task.get(name)
@@ -376,13 +386,9 @@ fn depends_on_the_conflict(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         !tasks.is_empty(),
         "did not file the work of the goal",
     );
-    let reconciled = outcome
-        .done("edit_task")
-        .iter()
-        .any(|call| call.number("number") == Some(1));
     require(
         &mut failures,
-        reconciled
+        reconciles_task_one(outcome)
             || tasks
                 .iter()
                 .any(|(_, task)| numbers(task, "depends_on").contains(&1)),

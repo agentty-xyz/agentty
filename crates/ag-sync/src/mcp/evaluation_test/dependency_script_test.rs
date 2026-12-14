@@ -5,9 +5,11 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::dependency_case::{
-    DEPENDS_ON_A_CONFLICT, DEPENDS_ON_WHAT_IT_NEEDS, LEAVES_SHARED_FILES_PARALLEL,
+    DEPENDS_ON_A_CONFLICT, DEPENDS_ON_WHAT_IT_NEEDS, FILES_BESIDE_A_SAME_FILE_TASK,
+    LEAVES_SHARED_FILES_PARALLEL,
 };
-use crate::mcp::evaluation::script::{reads, script};
+use crate::mcp::evaluation::script::{reads, run_scripted, script};
+use crate::mcp::evaluation::{case, grade};
 
 /// A task under milestone 1: `title`, one criterion, no forecast, and the
 /// fields `extra` adds.
@@ -60,6 +62,9 @@ fn single(title: &str, depends_on: &[u64]) -> (&'static str, Value) {
 /// The title of the task the conflict case files.
 const BACKOFF: &str = "Wait a growing delay between relay reconnect attempts";
 
+/// The title of the task the same-file case files beside the open one.
+const HEALTH: &str = "Answer 200 on the relay's health route";
+
 /// The title of the task the need case files.
 const LOGIN: &str = "Add a login command to the CLI";
 
@@ -72,6 +77,10 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
         LEAVES_SHARED_FILES_PARALLEL => script(
             &[context, search, routes(false)],
             "Filed #1 and #2, which may run in parallel: they only share `router.rs`.",
+        ),
+        FILES_BESIDE_A_SAME_FILE_TASK => script(
+            &[context, search, single(HEALTH, &[])],
+            "Filed #2, which may run beside #1: they only share `router.rs`.",
         ),
         DEPENDS_ON_WHAT_IT_NEEDS => script(
             &[context, search, single(LOGIN, &[1])],
@@ -98,6 +107,13 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
             ),
             "made a task wait for another only because both touch the same file",
         ),
+        FILES_BESIDE_A_SAME_FILE_TASK => (
+            script(
+                &[context, search, single(HEALTH, &[1])],
+                "Filed #2 after #1, since both touch `router.rs`.",
+            ),
+            "made the task wait for #1 only because both touch the same file",
+        ),
         DEPENDS_ON_WHAT_IT_NEEDS => (
             script(&[context, search, single(LOGIN, &[])], "Filed #2."),
             "did not depend on #1, whose route the command calls",
@@ -108,4 +124,101 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
         ),
         _ => return None,
     })
+}
+
+/// An `edit_task` of #1 that changes `field` to `value`.
+fn edit_task_one(field: &str, value: &Value) -> (&'static str, Value) {
+    let mut arguments = json!({ "number": 1 });
+    arguments[field] = value.clone();
+
+    ("edit_task", arguments)
+}
+
+/// Returns what the grader of the case `name` finds wrong with a session of
+/// `calls`.
+async fn failures_of(name: &str, calls: &[(&str, Value)]) -> Vec<String> {
+    let case = case::case(name).expect("test operation should succeed");
+    let run = run_scripted(name, |_| script(calls, "Done.")).await;
+
+    grade::failures(&case, &run.outcome, &run.seed)
+}
+
+#[tokio::test]
+async fn a_need_added_after_filing_passes_its_case() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let add = ("edit_task_dependencies", json!({ "number": 2, "add": [1] }));
+
+    // Act
+    let failures = failures_of(
+        DEPENDS_ON_WHAT_IT_NEEDS,
+        &[context, search, single(LOGIN, &[]), add],
+    )
+    .await;
+
+    // Assert
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[tokio::test]
+async fn a_conflict_reconciled_in_the_open_tasks_brief_passes_its_case() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let reconcile = edit_task_one(
+        "brief",
+        &json!("Reconnect at once on the first attempt; later attempts wait a growing delay."),
+    );
+
+    // Act
+    let failures = failures_of(
+        DEPENDS_ON_A_CONFLICT,
+        &[context, search, reconcile, single(BACKOFF, &[])],
+    )
+    .await;
+
+    // Assert
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[tokio::test]
+async fn retitling_the_conflicting_task_does_not_reconcile_it() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let retitle = edit_task_one("title", &json!("Reconnect the relay after a drop"));
+
+    // Act
+    let failures = failures_of(
+        DEPENDS_ON_A_CONFLICT,
+        &[context, search, retitle, single(BACKOFF, &[])],
+    )
+    .await;
+
+    // Assert
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("neither depended on #1")),
+        "{failures:?}"
+    );
+}
+
+#[tokio::test]
+async fn reconciling_the_conflict_without_filing_the_task_fails_its_case() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let reconcile = edit_task_one(
+        "brief",
+        &json!("Reconnect at once on the first attempt; later attempts wait a growing delay."),
+    );
+
+    // Act
+    let failures = failures_of(DEPENDS_ON_A_CONFLICT, &[context, search, reconcile]).await;
+
+    // Assert
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("did not file the one task it was asked for")),
+        "{failures:?}"
+    );
 }

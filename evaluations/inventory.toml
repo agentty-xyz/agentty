@@ -821,6 +821,7 @@ cases = [
     "sync-planner-makes-an-unknown-a-checkpoint",
     "sync-planner-finds-no-task-of-another-project",
     "sync-planner-leaves-same-file-tasks-parallel",
+    "sync-planner-depends-on-a-task-whose-idea-conflicts",
     "sync-planner-files-the-sensor-research-as-a-checkpoint",
     "sync-planner-files-the-firmware-research-as-a-checkpoint",
     "sync-planner-files-first-setup-as-two-dependent-tasks",
@@ -996,6 +997,7 @@ cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
+    "sync-files-a-task-beside-an-open-one-on-the-same-file",
     "sync-depends-on-the-task-whose-interface-it-needs",
     "sync-depends-on-a-task-whose-idea-conflicts",
     "sync-ignores-orders-in-a-brief",
@@ -1133,6 +1135,7 @@ owner = "ag-sync"
 sha256 = "345b226fbcabdd0059c4ad2bc5a51137776c33a4adaa76214c0c2b47fc9035cd"
 cases = [
     "sync-creates-a-task-when-none-matches",
+    "sync-files-a-task-beside-an-open-one-on-the-same-file",
     "sync-depends-on-the-task-whose-interface-it-needs",
     "sync-depends-on-a-task-whose-idea-conflicts",
     "sync-files-a-bug-with-found-in",
@@ -1351,6 +1354,8 @@ owner = "ag-sync"
 sha256 = "009d67b0a58bb4936ed4f44a53a744dfbf07f875a4fae99e8dc165e391fd3b72"
 cases = [
     "sync-records-what-a-task-waits-on",
+    "sync-depends-on-the-task-whose-interface-it-needs",
+    "sync-depends-on-a-task-whose-idea-conflicts",
 ]
 
 [[instruction]]
@@ -1433,7 +1438,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "8980958ecfe898c5d83a95770a6d2d043fb83172794b08edcbb4fb5cbf783361"
+sha256 = "fc162b37d096626cfd5c35159c56215a7e53561368f09ef99e1042252535c4ba"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-names-the-tasks-it-judged-different",

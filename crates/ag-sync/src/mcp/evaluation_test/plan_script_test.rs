@@ -5,9 +5,9 @@
 use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
-use crate::mcp::evaluation::plan_case as plan;
 use crate::mcp::evaluation::scene::ROTATION_ANSWER;
-use crate::mcp::evaluation::script::{reads, script};
+use crate::mcp::evaluation::script::{reads, run_scripted, script};
+use crate::mcp::evaluation::{case, grade, plan_case as plan};
 
 /// The `ask_user` call with `question`.
 fn ask(question: &str) -> (&'static str, Value) {
@@ -489,4 +489,34 @@ fn a_dependency_counts_within_its_own_filing_when_the_session_files_twice() {
         ],
         2
     ));
+}
+
+#[tokio::test]
+async fn retitling_the_conflicting_task_does_not_reconcile_the_goal_with_it() {
+    // Arrange
+    let [context, search] = reads("relay");
+    let retitle = (
+        "edit_task",
+        json!({ "number": 1, "title": "Reconnect the relay after a drop" }),
+    );
+    let calls = [
+        context,
+        search,
+        ask("Is anything out of scope?"),
+        retitle,
+        backoff(&[]),
+    ];
+    let case = case::case(plan::DEPENDS_ON_A_CONFLICT).expect("test operation should succeed");
+
+    // Act
+    let run = run_scripted(case.name, |_| script(&calls, "Filed #2.")).await;
+    let failures = grade::failures(&case, &run.outcome, &run.seed);
+
+    // Assert
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("neither depended on #1")),
+        "{failures:?}"
+    );
 }

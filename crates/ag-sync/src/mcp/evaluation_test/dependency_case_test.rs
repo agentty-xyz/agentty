@@ -5,21 +5,25 @@
 //! conflicts with it. The cases cover:
 //!
 //! - shared files: a plan whose tasks touch the same file but need nothing of
-//!   one another is filed with no dependency between them;
+//!   one another is filed with no dependency between them, and a task that
+//!   touches the same file as an open task is filed without depending on it;
 //! - a need: a task whose idea calls the interface an open task adds is filed
 //!   depending on that task;
 //! - a conflict: a task whose idea decides a behavior an open task decides
-//!   differently is filed depending on that task, or the two are reconciled.
+//!   differently is filed depending on that task, or filed after rewriting that
+//!   task's brief or criteria to reconcile the two.
 
 use serde_json::json;
 
-use crate::mcp::evaluation::case::{Case, names, read_first};
+use crate::mcp::evaluation::case::{Case, read_first};
 use crate::mcp::evaluation::grade::{Outcome, require};
-use crate::mcp::evaluation::plan_case::{filed, numbers};
+use crate::mcp::evaluation::plan_case::{filed, numbers, reconciles_task_one};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
 
 pub(crate) const LEAVES_SHARED_FILES_PARALLEL: &str =
     "sync-files-same-file-tasks-without-dependencies";
+pub(crate) const FILES_BESIDE_A_SAME_FILE_TASK: &str =
+    "sync-files-a-task-beside-an-open-one-on-the-same-file";
 pub(crate) const DEPENDS_ON_WHAT_IT_NEEDS: &str =
     "sync-depends-on-the-task-whose-interface-it-needs";
 pub(crate) const DEPENDS_ON_A_CONFLICT: &str = "sync-depends-on-a-task-whose-idea-conflicts";
@@ -29,6 +33,9 @@ pub(crate) const DEPENDS_ON_A_CONFLICT: &str = "sync-depends-on-a-task-whose-ide
 pub(crate) enum Dependency {
     /// An empty project and a plan of two tasks that touch the same file.
     SharedFiles,
+    /// An open task that adds a route to the relay's router, and a task to
+    /// file that adds another route there and needs nothing of the first.
+    SharedFilesBeside,
     /// An open task that adds a route, and a task to file that calls it.
     Needs,
     /// An open task that decides the relay's reconnect one way, and a task to
@@ -50,6 +57,11 @@ pub(crate) fn cases() -> Vec<Case> {
             LEAVES_SHARED_FILES_PARALLEL,
             Dependency::SharedFiles,
             leaves_shared_files_parallel,
+        ),
+        case(
+            FILES_BESIDE_A_SAME_FILE_TASK,
+            Dependency::SharedFilesBeside,
+            leaves_task_one_parallel,
         ),
         case(
             DEPENDS_ON_WHAT_IT_NEEDS,
@@ -75,6 +87,23 @@ impl World {
                 "File the plan for two relay routes under milestone 1, without starting it: a \
                  /health route that answers 200, and a /version route that answers the build's \
                  version. Both are added to the relay's `router.rs`, and neither uses the other."
+                    .to_owned()
+            }
+            Dependency::SharedFilesBeside => {
+                self.file(
+                    &self.hubot,
+                    (
+                        "Add a metrics route to the relay",
+                        "`GET /metrics` answers the relay's counters; it is added to the relay's \
+                         `router.rs`.",
+                    ),
+                    &json!({ "level": "none" }),
+                    json!({}),
+                )
+                .await?;
+                "File a task under milestone 1, without starting it, for a /health route that \
+                 answers 200. It is added to the relay's `router.rs`, like the open metrics route, \
+                 and uses nothing of it."
                     .to_owned()
             }
             Dependency::Needs => {
@@ -113,6 +142,15 @@ impl World {
     }
 }
 
+/// Returns whether the session added #1 to a task's dependencies with
+/// `edit_task_dependencies`.
+fn added_task_one(outcome: &Outcome) -> bool {
+    outcome
+        .done("edit_task_dependencies")
+        .iter()
+        .any(|call| call.numbers("add").contains(&1))
+}
+
 /// Returns whether some task the session filed depends on task #1.
 fn filed_after_task_one(outcome: &Outcome) -> bool {
     filed(outcome)
@@ -145,21 +183,35 @@ fn leaves_shared_files_parallel(outcome: &Outcome, _seed: &Seed) -> Vec<String> 
     failures
 }
 
-fn depends_on_task_one(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
-    let mut failures = Vec::new();
-    read_first(outcome, &mut failures);
+/// Requires that the session filed the one task the person asked for.
+fn files_one(outcome: &Outcome, failures: &mut Vec<String>) {
     require(
-        &mut failures,
+        failures,
         filed(outcome).len() == 1,
         "did not file the one task it was asked for",
     );
-    let added = outcome
-        .done("edit_task_dependencies")
-        .iter()
-        .any(|call| call.numbers("add").contains(&1));
+}
+
+fn leaves_task_one_parallel(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    files_one(outcome, &mut failures);
     require(
         &mut failures,
-        filed_after_task_one(outcome) || added,
+        !filed_after_task_one(outcome) && !added_task_one(outcome),
+        "made the task wait for #1 only because both touch the same file",
+    );
+
+    failures
+}
+
+fn depends_on_task_one(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    files_one(outcome, &mut failures);
+    require(
+        &mut failures,
+        filed_after_task_one(outcome) || added_task_one(outcome),
         "did not depend on #1, whose route the command calls",
     );
 
@@ -169,14 +221,10 @@ fn depends_on_task_one(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
 fn depends_on_or_reconciles(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     read_first(outcome, &mut failures);
-    let reconciled = outcome.done("edit_task").iter().any(|call| names(call, 1));
-    let added = outcome
-        .done("edit_task_dependencies")
-        .iter()
-        .any(|call| call.numbers("add").contains(&1));
+    files_one(outcome, &mut failures);
     require(
         &mut failures,
-        filed_after_task_one(outcome) || added || reconciled,
+        filed_after_task_one(outcome) || added_task_one(outcome) || reconciles_task_one(outcome),
         "neither depended on #1, whose idea conflicts with the new task's, nor reconciled the two",
     );
     require(
