@@ -3,8 +3,9 @@
 use crate::agent::Failure;
 use crate::report::{ContextScope, NOTHING_SENT, Notice, Outcome, Skip, failure_summary};
 
-/// The name the program reviews under.
-const NAME: &str = "Vision";
+/// The name the program reviews under: any name but `Vision`, so a sentence
+/// that still names `Vision` itself fails.
+const NAME: &str = "Reviewer";
 
 /// The sentence a data-use notice adds.
 const NOTICE: &str = "The model's provider may keep what the review sends it.";
@@ -60,13 +61,13 @@ fn ends_every_report_the_model_read_with_the_notice() {
     assert_eq!(
         summaries,
         [
-            format!("Vision submitted its review. {NOTICE}"),
+            format!("Reviewer submitted its review. {NOTICE}"),
             format!(
-                "Vision submitted its review. Vision could not read the repository's files, so \
-                 the review read the diff only. {NOTICE}"
+                "Reviewer submitted its review. Reviewer could not read the repository's files, \
+                 so the review read the diff only. {NOTICE}"
             ),
             format!("The model request failed. {NOTICE}"),
-            format!("Vision does not review draft pull requests. {NOTHING_SENT}"),
+            format!("Reviewer does not review draft pull requests. {NOTHING_SENT}"),
         ]
     );
 }
@@ -88,7 +89,7 @@ fn says_only_what_happened_without_a_notice() {
     assert_eq!(
         summaries,
         [
-            "Vision submitted its review. The repository is too large to read whole, so the \
+            "Reviewer submitted its review. The repository is too large to read whole, so the \
              review read the diff and the changed files only."
                 .to_owned(),
             "The review ran out of time.".to_owned(),
@@ -129,8 +130,8 @@ fn says_why_each_failure_stopped_the_review() {
     assert_eq!(
         summaries,
         [
-            "A GitHub request failed, so Vision could not finish the review.",
-            "Vision could not use its own storage.",
+            "A GitHub request failed, so Reviewer could not finish the review.",
+            "Reviewer could not use its own storage.",
             "The model request failed.",
             "The model did not return a valid review.",
             "The review reached its cost limit before it finished.",
@@ -161,11 +162,45 @@ fn says_why_a_pull_request_gets_no_review_and_that_no_code_was_sent() {
     assert_eq!(
         summaries,
         [
-            "Vision does not review pull requests a bot opened. No code was sent to a model.",
-            "Vision does not review draft pull requests. No code was sent to a model.",
-            "The diff is 2000000 bytes, more than the 1048576 bytes Vision reviews. No code was \
+            "Reviewer does not review pull requests a bot opened. No code was sent to a model.",
+            "Reviewer does not review draft pull requests. No code was sent to a model.",
+            "The diff is 2000000 bytes, more than the 1048576 bytes Reviewer reviews. No code was \
              sent to a model.",
             "The pull request was closed before its review started. No code was sent to a model.",
+        ]
+    );
+}
+
+#[test]
+fn keeps_the_hosted_text_under_the_name_vision() {
+    // Arrange
+    let outcomes = [
+        Outcome::Submitted {
+            scope: ContextScope::DiffOnly,
+        },
+        Outcome::Failed(Failure::Github),
+        Outcome::Failed(Failure::Storage),
+        Outcome::Skipped(Skip::BotAuthor),
+        Outcome::Skipped(Skip::DiffTooLarge {
+            bytes: 2_000_000,
+            limit: 1_048_576,
+        }),
+    ];
+
+    // Act
+    let summaries = outcomes.map(|outcome| outcome.summary("Vision", None));
+
+    // Assert
+    assert_eq!(
+        summaries,
+        [
+            "Vision submitted its review. Vision could not read the repository's files, so the \
+             review read the diff only.",
+            "A GitHub request failed, so Vision could not finish the review.",
+            "Vision could not use its own storage.",
+            "Vision does not review pull requests a bot opened. No code was sent to a model.",
+            "The diff is 2000000 bytes, more than the 1048576 bytes Vision reviews. No code was \
+             sent to a model.",
         ]
     );
 }

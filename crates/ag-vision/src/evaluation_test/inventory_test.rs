@@ -3,9 +3,10 @@
 //! repository a review can read, the descriptions and schemas of the three
 //! tools, and the output schema.
 //!
-//! The template lives in `templates/`, outside the `template` directories the
-//! repository-wide inventory test discovers, so its entry names the Rust
-//! source that renders it and this test compares its text.
+//! The templates live in `templates/`, outside the `template` directories the
+//! repository-wide inventory test discovers, so each entry names the Rust
+//! source that renders its template, this test compares its text, and a file
+//! in `templates/` that [`TEMPLATES`] does not name fails.
 
 use std::path::Path;
 
@@ -23,8 +24,12 @@ use crate::tool::ReviewTree;
 /// reads it when it runs, so it is no input the crate's consumers depend on.
 const INVENTORY: &str = "../../evaluations/inventory.toml";
 
-/// The prompt's template, relative to the crate.
-const TEMPLATE: &str = "templates/review.txt";
+/// The crate's template directory, relative to the crate.
+const TEMPLATE_DIR: &str = "templates";
+
+/// Each file of [`TEMPLATE_DIR`], with the function of `src/prompt.rs` that
+/// renders it and names its inventory entry.
+const TEMPLATES: [(&str, &str); 1] = [("review.txt", "review_prompt")];
 
 /// Directory of the crate, which starts the `source` of each entry its tests
 /// compare.
@@ -71,9 +76,16 @@ fn instruction(file: &str, name: &str, text: &str) -> Discovered {
 
 /// Returns every instruction a review sends, as the inventory lists them.
 fn runtime_instructions() -> Vec<Discovered> {
-    let template = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(TEMPLATE))
-        .expect("the prompt's template");
-    let mut found = vec![instruction("src/prompt.rs", "review_prompt", &template)];
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(TEMPLATE_DIR);
+    let mut found: Vec<Discovered> = TEMPLATES
+        .into_iter()
+        .map(|(file, name)| {
+            let template =
+                std::fs::read_to_string(directory.join(file)).expect("the prompt's template");
+
+            instruction("src/prompt.rs", name, &template)
+        })
+        .collect();
     for (scope, name) in ContextScope::ALL.into_iter().zip([
         "scope_repository",
         "scope_changed_files",
@@ -158,6 +170,32 @@ fn the_inventory_covers_the_prompt_each_scope_sentence_tool_and_the_output_schem
             "crates/ag-vision/src/tool.rs#search_text",
             "crates/ag-vision/src/agent.rs#review_schema",
         ]
+    );
+}
+
+#[test]
+fn every_file_in_the_template_directory_is_an_instruction_the_inventory_compares() {
+    // Arrange
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(TEMPLATE_DIR);
+
+    // Act
+    let mut files: Vec<String> = std::fs::read_dir(&directory)
+        .expect("the template directory")
+        .map(|entry| {
+            entry
+                .expect("a template directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    files.sort();
+
+    // Assert
+    assert_eq!(
+        files,
+        TEMPLATES.map(|(file, _)| file.to_owned()),
+        "name each template in `TEMPLATES` and list it in evaluations/inventory.toml"
     );
 }
 

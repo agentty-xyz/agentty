@@ -3,8 +3,9 @@
 //! the review ran, never whether the code is good.
 //!
 //! The program passes the name it reviews under, as its check shows it, and
-//! may pass a [`Notice`] that every report of a review the model read
-//! carries, such as what the model's provider may do with what it reads.
+//! may pass a [`Notice`] that every submitted or failed report carries, such
+//! as what the model's provider may do with what it reads. A skipped report
+//! ends with [`NOTHING_SENT`] instead.
 
 use crate::agent::Failure;
 
@@ -43,8 +44,8 @@ impl ContextScope {
     }
 }
 
-/// A sentence the program adds to every review and to every report of a
-/// review the model read.
+/// A sentence the program adds to every review and to every submitted or
+/// failed report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Notice {
     label: String,
@@ -123,8 +124,9 @@ impl Outcome {
         }
     }
 
-    /// Returns the report's summary for a program named `name`, ending with
-    /// `notice` when the model read the pull request.
+    /// Returns the report's summary for a program named `name`. A submitted
+    /// or failed report ends with `notice`; a skipped one ends with
+    /// [`NOTHING_SENT`].
     pub fn summary(self, name: &str, notice: Option<&Notice>) -> String {
         let notice = notice.map(|notice| notice.text.as_str());
         let sentences = match self {

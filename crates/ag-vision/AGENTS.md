@@ -7,10 +7,10 @@ review, and the model, limits, name, and notice it passes in.
 
 ## Boundaries
 
-- Keep the crate free of hosting: no store, queue, quota, GitHub client, App identity,
-  environment reading, or default model. The caller passes the model as an `ag-harness`
-  client and its catalog entry, the limits of each review, the name it reviews under,
-  and an optional data-use `report::Notice`.
+- Keep the crate free of hosting: no store, queue, quota, GitHub App identity, JWT, or
+  check-run code, environment reading, or default model. The caller passes the model as
+  an `ag-harness` client and its catalog entry, the limits of each review, the name it
+  reviews under, and an optional data-use `report::Notice`.
 - `agent::ReviewAgent` is the crate's only use of `ag-harness`: a read-only, one-shot
   review tool loop that starts no agent CLI, which the execution-boundary check allows.
 - The tools only read. Every path a tool receives is untrusted model output and stays
