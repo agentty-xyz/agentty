@@ -10,13 +10,14 @@ use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
 use ag_sync_types::model::{
-    Actor, ChainDependency, EventKind, FinishedTask, MilestoneStatus, Parallel, StatusMilestone,
-    TaskCounts, TaskDetail, TaskKind, TaskState, TaskSummary, WaitedOn, WaveWidth,
+    Actor, ChainDependency, DoneWork, EventKind, FinishedTask, MilestoneStatus, Parallel,
+    RoadmapScope, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState, TaskSummary,
+    WaitedOn, WaveWidth,
 };
 use ag_sync_types::proposal::{
     NewMilestone as ProposedNewMilestone, Proposal, ProposedMilestone, ProposedTask,
 };
-use ag_sync_types::roadmap::RoadmapLimits;
+use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead};
 use async_trait::async_trait;
 use futures_util::FutureExt;
 
@@ -35,7 +36,7 @@ use crate::body::{
     PossiblyRelated, RecordHumanInput, RejectIdea, RelatedReason, RelatedTask, ReleaseClaim,
     ReportActivity, StartWork, SubmitIdea, TaskAction,
 };
-use crate::clock::test_support::TEST_NOW_MS;
+use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectId;
@@ -45,8 +46,10 @@ use crate::domain::search::Scope;
 use crate::embedding::engine::Engine;
 use crate::embedding::query::{Queries, Unavailable};
 use crate::embedding::{EmbedError, Embedder};
+use crate::entropy::test_support::CountingEntropy;
 use crate::planner::EveryProject;
 use crate::store::Store;
+use crate::store::test_support::FailingStore;
 
 /// Result type of the suite.
 type TestResult = Result<(), SyncError>;
@@ -4982,6 +4985,241 @@ async fn a_signed_access_token_acts_for_its_account_while_it_lives_and_for_no_pr
     assert_eq!(after_expiry, None);
     assert_eq!(without_login, None, "an account needs a login to name it");
     assert_eq!(unsigned, None);
+
+    Ok(())
+}
+
+/// The pairs a milestone read lists as possibly conflicting, by number.
+fn conflict_numbers(conflicts: &related::Pairs) -> Vec<(u64, u64)> {
+    conflicts
+        .pairs
+        .iter()
+        .map(|pair| (pair.older, pair.newer))
+        .collect()
+}
+
+/// Files `title` under `milestone`, unclaimed, depending on `depends_on`.
+async fn file_in(
+    harness: &Harness,
+    (title, milestone): (&str, u64),
+    depends_on: &[u64],
+) -> TestResult {
+    harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &TaskRequest {
+                depends_on: depends_on.to_vec(),
+                milestone,
+                ..request(title, false)
+            },
+        )
+        .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_milestone_read_pairs_its_unordered_open_tasks_close_in_meaning() -> TestResult {
+    // Arrange
+    let (harness, engine) = embedding(Arc::new(Topics)).await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_milestone(project, &octocat(), ("Docs", "", &[]), &[], (None, None))
+        .await?;
+    for (title, milestone, depends_on) in [
+        ("Login rate limit", 1, vec![]),
+        ("Reset a password", 1, vec![]),
+        ("Release notes", 1, vec![]),
+        ("Sign-in audit log", 1, vec![1]),
+        ("Password policy", 2, vec![]),
+    ] {
+        file_in(&harness, (title, milestone), &depends_on).await?;
+    }
+    embed_waiting(&harness, Arc::clone(&engine)).await?;
+
+    // Act
+    let read = service.read_milestone(project, 1).await?;
+
+    // Assert
+    assert_eq!(
+        conflict_numbers(&read.conflicts),
+        [(2, 4), (1, 2)],
+        "#4 waits on #1, #3 is about another topic, and #5 is under another milestone"
+    );
+    assert!(
+        read.conflicts
+            .pairs
+            .iter()
+            .all(|pair| pair.reason == Reason::CloseInMeaning)
+    );
+    assert_eq!(read.conflicts.unchecked, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_model_a_milestone_read_pairs_tasks_by_their_title_words() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    for (title, depends_on) in [
+        ("Keep relay session tokens in the system keychain", vec![]),
+        (
+            "Save the relay session token in a plain config file",
+            vec![],
+        ),
+        ("Add a health route", vec![]),
+        (
+            "Document how relay session tokens rotate each week",
+            vec![1],
+        ),
+    ] {
+        file_in(&harness, (title, 1), &depends_on).await?;
+    }
+
+    // Act
+    let read = harness.service.read_milestone(&harness.project, 1).await?;
+
+    // Assert
+    assert_eq!(conflict_numbers(&read.conflicts), [(2, 4), (1, 2)]);
+    assert_eq!(
+        read.conflicts.pairs[1].reason,
+        Reason::SharesWords(vec![
+            "relay".to_owned(),
+            "session".to_owned(),
+            "tokens".to_owned()
+        ])
+    );
+    assert_eq!(
+        read.conflicts.unchecked, 5,
+        "every pair but #1 and #4, which a dependency orders"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn milestone_pairs_fall_back_to_titles_and_read_nothing_more_without_two_tasks() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await?;
+    let project = &harness.project;
+    harness
+        .service
+        .create_milestone(project, &octocat(), ("Docs", "", &[]), &[], (None, None))
+        .await?;
+    file_in(
+        &harness,
+        ("Keep relay tokens in the system keychain", 1),
+        &[],
+    )
+    .await?;
+    file_in(
+        &harness,
+        ("Write relay tokens to a plain config file", 1),
+        &[],
+    )
+    .await?;
+    file_in(&harness, ("Rotate the signing keys", 2), &[]).await?;
+    let staleness = harness.service.staleness();
+    let read = |number| {
+        harness.store.roadmap(
+            project,
+            RoadmapScope::Milestone(number),
+            Some(DoneWork::Fold),
+            RoadmapLimits::ANSWER,
+            staleness,
+        )
+    };
+    let both = read(1).await?;
+    let one = read(2).await?;
+    let shown = |number| harness.service.read_milestone(project, number);
+    let shown_both = shown(1).await?.open;
+    let shown_one = shown(2).await?.open;
+    let counted = RoadmapRead {
+        open: OpenRead::Counted(Vec::new()),
+        ..both.clone()
+    };
+    let queries = Arc::new(Queries::loading(Duration::from_secs(10)));
+    queries.ready(Arc::new(Engine::new(Arc::new(Topics))));
+    let failing = SyncService::new(
+        Arc::new(FailingStore::default()),
+        Arc::new(ManualClock::new()),
+        Arc::new(CountingEntropy::default()),
+        STALE_AFTER_MS,
+        Arc::new(tokio::sync::Notify::new()),
+    )
+    .with_queries(queries);
+
+    // Act
+    let without_vectors = failing
+        .milestone_conflicts(project, &shown_both, &both)
+        .await;
+    let alone = failing.milestone_conflicts(project, &shown_one, &one).await;
+    let overflow = failing
+        .milestone_conflicts(project, &shown_both, &counted)
+        .await;
+
+    // Assert
+    assert_eq!(conflict_numbers(&without_vectors), [(1, 2)]);
+    assert_eq!(without_vectors.unchecked, 1);
+    assert_eq!(alone, related::Pairs::default());
+    assert_eq!(overflow, related::Pairs::default());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_path_through_another_milestone_or_a_follow_up_keeps_two_tasks_from_pairing() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_milestone(project, &octocat(), ("Docs", "", &[]), &[], (None, None))
+        .await?;
+    service
+        .create_task(
+            project,
+            &octocat(),
+            &TaskRequest {
+                acceptance_criteria: Vec::new(),
+                kind: TaskKind::Checkpoint,
+                ..request("Plan where relay session tokens are kept", true)
+            },
+        )
+        .await?;
+    file_in(&harness, ("Add a health route", 2), &[1]).await?;
+    file_in(
+        &harness,
+        ("Save the relay session token in a plain config file", 1),
+        &[2],
+    )
+    .await?;
+    service
+        .create_task(
+            project,
+            &octocat(),
+            &TaskRequest {
+                follows_up: Some(1),
+                ..request("Document how relay session tokens rotate each week", false)
+            },
+        )
+        .await?;
+
+    // Act
+    let read = service.read_milestone(project, 1).await?;
+
+    // Assert
+    assert_eq!(
+        conflict_numbers(&read.conflicts),
+        [(3, 4)],
+        "#3 waits on #1 through #2 of milestone 2, and #4 follows up the held checkpoint #1"
+    );
+    assert_eq!(read.conflicts.unchecked, 1);
 
     Ok(())
 }

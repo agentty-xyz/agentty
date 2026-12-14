@@ -1,14 +1,15 @@
-//! Which open tasks a new task lists as possibly related.
+//! Which open tasks a new task lists as possibly related, and which pairs of
+//! a milestone's open tasks may conflict.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
 
 use super::{
-    FLOOR, LIMIT, Listing, Open, Reason, Related, SHARED_WORDS, Strength, Subject, ordered_with,
-    possibly_related,
+    FLOOR, LIMIT, Listing, Open, PAIRS, Pair, Pairs, Reason, Related, SHARED_WORDS, Strength,
+    Subject, conflicting_pairs, ordered_with, possibly_related,
 };
 
 /// An open task whose vector points at `angle` radians in a plane.
@@ -340,4 +341,127 @@ fn a_cycle_never_orders_a_task_with_itself() {
 
     // Assert
     assert_eq!(ordered, BTreeSet::from([2]));
+}
+
+/// The pairs of `pairs` as their numbers, the older first.
+fn pair_numbers(pairs: &Pairs) -> Vec<(u64, u64)> {
+    pairs
+        .pairs
+        .iter()
+        .map(|pair| (pair.older, pair.newer))
+        .collect()
+}
+
+/// The pairs of `tasks` over `graph`, with no task following up another.
+fn pairs_of(tasks: &[Open], graph: &OpenGraph, common: &BTreeSet<String>) -> Pairs {
+    conflicting_pairs(tasks, &BTreeMap::new(), graph, common)
+}
+
+/// An open task titled `title` with the vector [`NEW`].
+fn titled_at_new(number: u64, title: &str) -> Open {
+    Open {
+        vector: Some(NEW.to_vec()),
+        ..titled(number, title)
+    }
+}
+
+#[test]
+fn a_pair_ordered_by_a_path_in_either_direction_is_never_listed_and_the_newer_come_first() {
+    // Arrange
+    let tasks: Vec<Open> = (1..=5).map(|number| at(number, 0.0)).collect();
+    let graph = graph(&[1, 2, 3, 4, 5, 9], &[(2, 1), (3, 2), (5, 9), (9, 4)]);
+
+    // Act
+    let pairs = pairs_of(&tasks, &graph, &BTreeSet::new());
+
+    // Assert
+    assert_eq!(PAIRS, 5);
+    assert_eq!(
+        pair_numbers(&pairs),
+        [(3, 5), (2, 5), (1, 5), (3, 4), (2, 4)],
+        "#1, #2 and #3 are a chain, #5 waits on #4 through #9, and (1, 4) is cut"
+    );
+    assert!(
+        pairs
+            .pairs
+            .iter()
+            .all(|pair| pair.reason == Reason::CloseInMeaning)
+    );
+    assert_eq!(pairs.unchecked, 0);
+}
+
+#[test]
+fn a_task_and_the_task_it_follows_up_are_never_a_pair() {
+    // Arrange
+    let tasks: Vec<Open> = [4, 1, 2, 3]
+        .into_iter()
+        .map(|number| at(number, 0.0))
+        .collect();
+    let graph = graph(&[1, 2, 3, 4], &[]);
+    let follows_up = BTreeMap::from([(2, 1), (3, 4)]);
+
+    // Act
+    let pairs = conflicting_pairs(&tasks, &follows_up, &graph, &BTreeSet::new());
+
+    // Assert
+    assert_eq!(
+        pair_numbers(&pairs),
+        [(2, 4), (1, 4), (2, 3), (1, 3)],
+        "#2 follows up the older #1, and #3 the newer #4"
+    );
+    assert_eq!(pairs.unchecked, 0);
+}
+
+#[test]
+fn without_vectors_pairs_sharing_uncommon_title_words_are_listed_and_counted_unchecked() {
+    // Arrange
+    let tasks = [
+        titled(1, "Relay token keychain"),
+        titled(2, "Relay token file"),
+        titled(3, "Health route"),
+    ];
+    let graph = graph(&[1, 2, 3], &[]);
+
+    // Act
+    let pairs = pairs_of(&tasks, &graph, &BTreeSet::new());
+    let without_common = pairs_of(&tasks, &graph, &BTreeSet::from(["relay".to_owned()]));
+
+    // Assert
+    assert_eq!(
+        pairs.pairs,
+        [Pair {
+            older: 1,
+            newer: 2,
+            reason: Reason::SharesWords(owned(&["relay", "token"])),
+        }]
+    );
+    assert_eq!(pairs.unchecked, 3);
+    assert_eq!(without_common.pairs, Vec::new(), "only `token` is uncommon");
+    assert_eq!(without_common.unchecked, 3);
+}
+
+#[test]
+fn a_pair_close_in_meaning_comes_before_one_sharing_words_below_the_floor() {
+    // Arrange
+    let tasks = [
+        titled_at_new(1, "Relay token keychain"),
+        Open {
+            vector: Some(vec![1.5_f32.cos(), 1.5_f32.sin()]),
+            ..titled(2, "Relay token file")
+        },
+        titled_at_new(3, "Health route"),
+        titled(4, "Version route"),
+    ];
+    let graph = graph(&[1, 2, 3, 4], &[]);
+
+    // Act
+    let pairs = pairs_of(&tasks, &graph, &BTreeSet::new());
+
+    // Assert
+    assert_eq!(pair_numbers(&pairs), [(1, 3), (1, 2)]);
+    assert_eq!(
+        pairs.pairs[1].reason,
+        Reason::SharesWords(owned(&["relay", "token"]))
+    );
+    assert_eq!(pairs.unchecked, 3, "#4 has no vector");
 }

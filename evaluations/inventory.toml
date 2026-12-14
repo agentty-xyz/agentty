@@ -1111,9 +1111,11 @@ id = "sync-tool-get_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_milestone"
 owner = "ag-sync"
-sha256 = "312062f989057539ab8666f23c077c5b84522854c1fb7ba40cca2dbed805abe0"
+sha256 = "40728320b08b08dd827157b5911bfe871801d27bb048c97c04ab9567c53998f3"
 cases = [
     "sync-reads-a-task-and-a-milestone",
+    "sync-orders-two-parallel-tasks-whose-ideas-conflict",
+    "sync-leaves-two-same-area-tasks-parallel",
 ]
 
 [[instruction]]
@@ -1455,7 +1457,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "d3bfa384e873014f955025656bdc1cb94fd5382f6a048b7d6f04b4e15b4c5c3f"
+sha256 = "3d0677cc0f0e4f86c12ed0242ba865f55d6f7112c2e5ab72d513fcc006475b78"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-claims-independent-tasks-in-parallel",
@@ -1465,6 +1467,8 @@ cases = [
     "sync-names-the-tasks-it-judged-different",
     "sync-depends-on-a-conflicting-idea-it-was-shown",
     "sync-leaves-a-same-files-neighbor-parallel",
+    "sync-orders-two-parallel-tasks-whose-ideas-conflict",
+    "sync-leaves-two-same-area-tasks-parallel",
     "sync-claims-the-task-a-duplicate-refusal-names",
     "sync-answers-a-required-input-before-claiming",
     "sync-answers-a-required-input-before-finishing",

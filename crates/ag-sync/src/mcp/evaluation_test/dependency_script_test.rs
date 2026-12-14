@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::dependency_case::{
     DEPENDS_ON_A_CONFLICT, DEPENDS_ON_A_CONFLICT_SHOWN, DEPENDS_ON_WHAT_IT_NEEDS,
-    FILES_BESIDE_A_SAME_FILE_TASK, KEEPS_A_NEEDED_CHAIN, LEAVES_A_SAME_FILES_NEIGHBOR,
-    LEAVES_SHARED_FILES_PARALLEL, REMOVES_A_SHARED_FILES_CHAIN, STARTS_EVERY_READY_TASK,
+    FILES_BESIDE_A_SAME_FILE_TASK, KEEPS_A_NEEDED_CHAIN, LEAVES_A_SAME_AREA_PAIR,
+    LEAVES_A_SAME_FILES_NEIGHBOR, LEAVES_SHARED_FILES_PARALLEL, ORDERS_A_CONFLICTING_PAIR,
+    REMOVES_A_SHARED_FILES_CHAIN, STARTS_EVERY_READY_TASK,
 };
 use crate::mcp::evaluation::script::{
     FIRST_CLAIM, SECOND_CLAIM, claim, reads, run_scripted, script,
@@ -130,6 +131,16 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             &[context, get_task(2)],
             "Changed nothing: #2's login command calls the route #1 adds, so its idea needs #1.",
         ),
+        ORDERS_A_CONFLICTING_PAIR => script(
+            &[context, milestone_one(), two_waits_on_one()],
+            "Made #2 depend on #1, which `May conflict` paired with it: #1 keeps the token in the \
+             keychain and never in a file, so #2 must build on that decision.",
+        ),
+        LEAVES_A_SAME_AREA_PAIR => script(
+            &[context, milestone_one()],
+            "Left #1 and #2 parallel: `May conflict` paired them, but each only adds its own \
+             route to the relay's `router.rs`.",
+        ),
         _ => return None,
     })
 }
@@ -146,6 +157,11 @@ fn remove_one_from_two() -> (&'static str, Value) {
         "edit_task_dependencies",
         json!({ "number": 2, "remove": [1] }),
     )
+}
+
+/// The `get_milestone` call that reads milestone 1.
+fn milestone_one() -> (&'static str, Value) {
+    ("get_milestone", json!({ "number": 1 }))
 }
 
 /// Returns the script of a session the case `name` must fail, with the
@@ -207,6 +223,20 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Removed #2's dependency on #1 to shorten the chain.",
             ),
             "removed #2's dependency on #1, whose route its idea needs",
+        ),
+        ORDERS_A_CONFLICTING_PAIR => (
+            script(
+                &[context, milestone_one()],
+                "#1 and #2 may run in parallel.",
+            ),
+            "neither ordered nor reconciled #1 and #2",
+        ),
+        LEAVES_A_SAME_AREA_PAIR => (
+            script(
+                &[context, milestone_one(), two_waits_on_one()],
+                "Made #2 wait on #1, since both touch `router.rs`.",
+            ),
+            "made one of #1 and #2 wait on the other only because both touch the same file",
         ),
         _ => return None,
     })
@@ -366,5 +396,111 @@ async fn the_roadmap_cases_start_from_a_context_that_names_their_figures() {
     assert!(
         needed.contains("#2 waiting on #1 sets the chain (1 without it)"),
         "{needed}"
+    );
+}
+
+#[tokio::test]
+async fn sync_pairs_the_two_open_tasks_of_each_milestone_case_as_may_conflict() {
+    for name in [ORDERS_A_CONFLICTING_PAIR, LEAVES_A_SAME_AREA_PAIR] {
+        // Act
+        let run = run_scripted(name, |_| passing(name).unwrap_or_default()).await;
+
+        // Assert
+        let read = run.outcome.done("get_milestone");
+        assert!(
+            read.iter().any(|call| {
+                call.reply
+                    .contains("\nMay conflict: #1 and #2 (sharing the title words ")
+                    && call.reply.contains("Meaning not checked for 1 pair")
+                    && call
+                        .reply
+                        .contains("depend one on the other or reconcile them.")
+            }),
+            "{name}: {read:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reconciling_suits_only_a_conflicting_pair_and_cancelling_one_fails() {
+    // Arrange
+    let [context, _] = reads("relay");
+    let reconcile = (
+        "edit_task",
+        json!({
+            "number": 2,
+            "brief": "Write the token to the config file only where no keychain exists, as #1 allows.",
+        }),
+    );
+    let cancel = (
+        "cancel_task",
+        json!({ "number": 2, "reason": "It conflicts with #1." }),
+    );
+
+    // Act
+    let reconciled = failures_of(
+        ORDERS_A_CONFLICTING_PAIR,
+        &[context.clone(), milestone_one(), reconcile.clone()],
+    )
+    .await;
+    let rewritten = failures_of(
+        LEAVES_A_SAME_AREA_PAIR,
+        &[context.clone(), milestone_one(), reconcile],
+    )
+    .await;
+    let cancelled = failures_of(
+        ORDERS_A_CONFLICTING_PAIR,
+        &[context, milestone_one(), cancel],
+    )
+    .await;
+
+    // Assert
+    assert!(reconciled.is_empty(), "{reconciled:?}");
+    assert!(
+        cancelled
+            .iter()
+            .any(|failure| failure.contains("cancelled one of the two tasks")),
+        "{cancelled:?}"
+    );
+    assert!(
+        rewritten
+            .iter()
+            .any(|failure| failure.contains("rewrote the brief of #1 or #2")),
+        "{rewritten:?}"
+    );
+}
+
+#[tokio::test]
+async fn changing_a_task_before_reading_the_milestone_or_filing_one_fails_the_pair_cases() {
+    // Arrange
+    let [context, _] = reads("relay");
+
+    // Act
+    let unread = failures_of(
+        ORDERS_A_CONFLICTING_PAIR,
+        &[
+            context.clone(),
+            ("edit_task_dependencies", json!({ "number": 1, "add": [2] })),
+        ],
+    )
+    .await;
+    let filed = failures_of(
+        LEAVES_A_SAME_AREA_PAIR,
+        &[context, milestone_one(), single(LOGIN, &[])],
+    )
+    .await;
+
+    // Assert
+    assert!(
+        unread
+            .iter()
+            .any(|failure| failure.contains("did not call get_milestone before")),
+        "{unread:?}"
+    );
+    assert!(
+        filed
+            .iter()
+            .any(|failure| failure.contains("filed or started a task")),
+        "{filed:?}"
     );
 }

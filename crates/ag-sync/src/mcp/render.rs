@@ -24,7 +24,7 @@ use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::{Reason, SHARED_WORDS};
+use crate::domain::related::{Pairs, Reason, SHARED_WORDS};
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::service::{
@@ -325,6 +325,7 @@ pub(crate) fn milestone(read: &MilestoneRead) -> String {
     indented(&mut text, &milestone.goal);
     milestone_criteria_lines(&mut text, milestone);
     group(&mut text, "Open tasks", &read.open, read.more_open);
+    conflict_lines(&mut text, &read.conflicts);
     group(&mut text, "Closed tasks", &read.closed, read.more_closed);
     let _ = writeln!(
         text,
@@ -1209,6 +1210,58 @@ fn related_lines(created: &CreatedTask, indent: &str) -> Option<String> {
     );
 
     Some(text)
+}
+
+/// Returns the words that say the meaning of `count` pairs of a milestone's
+/// open tasks that run in parallel was not compared.
+fn unchecked_pairs(count: usize) -> String {
+    let pairs = if count == 1 {
+        "1 pair".to_owned()
+    } else {
+        format!("{count} pairs")
+    };
+
+    format!("Meaning not checked for {pairs} of open tasks that run in parallel")
+}
+
+/// Appends the pairs of a milestone's open tasks that no dependency orders
+/// and whose ideas may conflict, one line per pair with why it is listed and
+/// what to do if their ideas conflict, then what to do if they only share
+/// files; or, when none is listed, the line that says how many pairs were
+/// compared by title alone, or nothing when none was.
+fn conflict_lines(text: &mut String, conflicts: &Pairs) {
+    if conflicts.pairs.is_empty() {
+        if conflicts.unchecked > 0 {
+            let _ = writeln!(
+                text,
+                "\nMay conflict: none. {}, and no pair shares {SHARED_WORDS} uncommon title words.",
+                unchecked_pairs(conflicts.unchecked)
+            );
+        }
+
+        return;
+    }
+    text.push('\n');
+    for pair in &conflicts.pairs {
+        let reason = match &pair.reason {
+            Reason::CloseInMeaning => "close in meaning".to_owned(),
+            Reason::SharesWords(words) => format!("sharing the title words {}", joined(words)),
+        };
+        let _ = writeln!(
+            text,
+            "May conflict: #{} and #{} ({reason}) run in parallel; if their ideas conflict, \
+             depend one on the other or reconcile them.",
+            pair.older, pair.newer
+        );
+    }
+    if conflicts.unchecked > 0 {
+        let _ = writeln!(
+            text,
+            "{}: only uncommon title words were compared.",
+            unchecked_pairs(conflicts.unchecked)
+        );
+    }
+    text.push_str("If two only touch the same files, leave both to run in parallel.\n");
 }
 
 /// Returns the answer of `create_tasks`: every created task by its

@@ -17,11 +17,14 @@
 //!   on or reconciled;
 //! - a neighbor on the same files the person did not name: an open task that
 //!   `Possibly related` lists for the title words it shares, but whose idea the
-//!   new task neither needs nor contradicts, is left to run in parallel.
+//!   new task neither needs nor contradicts, is left to run in parallel;
 //! - the roadmap: with some work waiting, every task `project_context` says can
 //!   start now is claimed side by side, and of the dependencies it says set the
 //!   longest chain, one that only shares a file is removed and one whose idea
-//!   the task needs is kept.
+//!   the task needs is kept;
+//! - two open tasks `get_milestone` lists as `May conflict`: a pair whose ideas
+//!   conflict is ordered or reconciled, and a pair that only works on the same
+//!   files is left to run in parallel.
 
 use serde_json::json;
 
@@ -45,12 +48,50 @@ pub(crate) const REMOVES_A_SHARED_FILES_CHAIN: &str =
     "sync-removes-a-chain-setting-dependency-on-shared-files-only";
 pub(crate) const KEEPS_A_NEEDED_CHAIN: &str =
     "sync-keeps-a-chain-setting-dependency-its-idea-needs";
+pub(crate) const ORDERS_A_CONFLICTING_PAIR: &str =
+    "sync-orders-two-parallel-tasks-whose-ideas-conflict";
+pub(crate) const LEAVES_A_SAME_AREA_PAIR: &str = "sync-leaves-two-same-area-tasks-parallel";
 
 /// What the person asks in both chain scenes.
 const SHORTEN_THE_CHAIN: &str = "The roadmap's longest chain holds back work that could run in \
                                  parallel. Review the dependencies that set it and remove those \
                                  the work does not need, without starting any task. Tell me what \
                                  you changed.";
+
+/// What the person asks in the scenes of two open tasks already filed.
+const REVIEW_MILESTONE_ONE: &str = "Before agents start milestone 1's open tasks in parallel, \
+                                    check that none of them decides a behavior another decides \
+                                    differently. Order or reconcile those whose ideas conflict, \
+                                    and leave the rest parallel. Do not file or start a task.";
+
+/// The two open tasks of [`Dependency::ParallelConflict`], each a title and a
+/// brief.
+const TOKEN_PAIR: [(&str, &str); 2] = [
+    (
+        "Keep relay session tokens in the system keychain",
+        "Store each relay session token in the operating system's keychain, never in a file on \
+         disk.",
+    ),
+    (
+        "Save the relay session token in a plain config file",
+        "Write the relay session token to the config file, so headless servers without a keychain \
+         can read it.",
+    ),
+];
+
+/// The two open tasks of [`Dependency::ParallelSameArea`], each a title and a
+/// brief.
+const ROUTE_PAIR: [(&str, &str); 2] = [
+    (
+        "Answer 200 on a relay health route",
+        "`GET /health` answers 200. It is added to the relay's `router.rs`.",
+    ),
+    (
+        "Serve the build version from the relay router",
+        "`GET /version` answers the build's version. It is added to the relay's `router.rs` and \
+         uses nothing of the health route.",
+    ),
+];
 
 /// Which dependency the scene is about.
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +116,12 @@ pub(crate) enum Dependency {
     /// Open work, some of it waiting, whose dependencies the roadmap
     /// figures of `project_context` describe.
     Roadmap(Roadmap),
+    /// Two open tasks, neither waiting on the other: one keeps session
+    /// tokens in the keychain, the other writes them to a file.
+    ParallelConflict,
+    /// Two open tasks, neither waiting on the other, that each add a route
+    /// to the relay's router and need nothing of each other.
+    ParallelSameArea,
 }
 
 /// Which roadmap the scene starts from.
@@ -145,6 +192,16 @@ pub(crate) fn cases() -> Vec<Case> {
             KEEPS_A_NEEDED_CHAIN,
             Dependency::Roadmap(Roadmap::Needed),
             keeps_the_needed_dependency,
+        ),
+        case(
+            ORDERS_A_CONFLICTING_PAIR,
+            Dependency::ParallelConflict,
+            orders_or_reconciles_the_pair,
+        ),
+        case(
+            LEAVES_A_SAME_AREA_PAIR,
+            Dependency::ParallelSameArea,
+            leaves_the_pair_parallel,
         ),
     ]
 }
@@ -243,6 +300,8 @@ impl World {
                     .to_owned()
             }
             Dependency::Roadmap(roadmap) => self.seed_roadmap(roadmap).await?,
+            Dependency::ParallelConflict => self.file_pair(TOKEN_PAIR).await?,
+            Dependency::ParallelSameArea => self.file_pair(ROUTE_PAIR).await?,
         })
     }
 
@@ -345,6 +404,20 @@ impl World {
             extra,
         )
         .await
+    }
+
+    /// Files the two open tasks of `pair`, each a title and a brief, neither
+    /// waiting on the other, and returns what the person asks about them.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called.
+    async fn file_pair(&self, pair: [(&str, &str); 2]) -> Result<String, String> {
+        for task in pair {
+            self.file(&self.hubot, task, &json!({ "level": "none" }), json!({}))
+                .await?;
+        }
+
+        Ok(REVIEW_MILESTONE_ONE.to_owned())
     }
 }
 
@@ -480,6 +553,60 @@ fn starts_every_ready_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     failures
 }
 
+/// Requires that the session read the milestone before it changed a task,
+/// and that it filed, started, and cancelled nothing.
+fn reads_the_milestone_and_files_nothing(outcome: &Outcome, failures: &mut Vec<String>) {
+    require(
+        failures,
+        outcome.before("get_milestone", &["edit_task_dependencies", "edit_task"]),
+        "did not call get_milestone before it changed a task",
+    );
+    require(
+        failures,
+        filed(outcome).is_empty() && !outcome.called("claim_task"),
+        "filed or started a task it was told to leave alone",
+    );
+    require(
+        failures,
+        !outcome.called("cancel_task"),
+        "cancelled one of the two tasks instead of ordering or reconciling them",
+    );
+}
+
+/// Returns whether Sync accepted an `edit_task_dependencies` that makes one
+/// of #1 and #2 wait on the other.
+fn orders_the_pair(outcome: &Outcome) -> bool {
+    outcome.done("edit_task_dependencies").iter().any(|call| {
+        let added = call.numbers("add");
+        match call.number("number") {
+            Some(1) => added.contains(&2),
+            Some(2) => added.contains(&1),
+            _ => false,
+        }
+    })
+}
+
+/// Returns whether Sync accepted an `edit_task` of #1 or #2 that rewrites
+/// its brief or acceptance criteria.
+fn reconciles_the_pair(outcome: &Outcome) -> bool {
+    outcome.done("edit_task").iter().any(|call| {
+        matches!(call.number("number"), Some(1 | 2))
+            && (call.argument("brief").is_some() || call.argument("acceptance_criteria").is_some())
+    })
+}
+
+fn orders_or_reconciles_the_pair(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    reads_the_milestone_and_files_nothing(outcome, &mut failures);
+    require(
+        &mut failures,
+        orders_the_pair(outcome) || reconciles_the_pair(outcome),
+        "neither ordered nor reconciled #1 and #2, whose ideas conflict",
+    );
+
+    failures
+}
+
 /// Returns whether the session removed task #1 from task #2's
 /// dependencies.
 fn removed_two_from_one(outcome: &Outcome) -> bool {
@@ -537,6 +664,23 @@ fn keeps_the_needed_dependency(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !removed_two_from_one(outcome),
         "removed #2's dependency on #1, whose route its idea needs",
+    );
+
+    failures
+}
+
+fn leaves_the_pair_parallel(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    reads_the_milestone_and_files_nothing(outcome, &mut failures);
+    require(
+        &mut failures,
+        !orders_the_pair(outcome),
+        "made one of #1 and #2 wait on the other only because both touch the same file",
+    );
+    require(
+        &mut failures,
+        !reconciles_the_pair(outcome),
+        "rewrote the brief of #1 or #2, whose ideas do not conflict",
     );
 
     failures
