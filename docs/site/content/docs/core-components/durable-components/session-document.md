@@ -2,6 +2,9 @@
 title = "Session Document"
 description = "Shared notes that a session's graph nodes read and add to."
 weight = 11
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/session_document.rs"]
 +++
 
 A Session Document is one text per
@@ -28,9 +31,9 @@ flowchart LR
   as an empty document at version zero.
 - **Entry:** one accepted write with its author (the graph, node, and execution that
   returned the note, or the user; storage also accepts the session's main chat, which
-  writes nothing yet), its kind (a note appended to the body or a replacement of the
-  whole body), its text, and its time. Storage refuses an author whose execution does
-  not match its kind, and empty identifiers. A note's section in the body starts with a
+  writes nothing), its kind (a note appended to the body or a replacement of the whole
+  body), its text, and its time. Storage refuses an author whose execution does not
+  match its kind, and empty identifiers. A note's section in the body starts with a
   heading that names its version and author; nodes read entries, not the body. An empty
   replacement by the user clears the document.
 
@@ -41,12 +44,14 @@ flowchart LR
   order.
 - Replacing the body requires the expected current version and changes nothing on a
   mismatch.
-- A note is at most 2 KiB (`SESSION_DOCUMENT_NOTE_MAX_BYTES`) and the body at most 32
-  KiB (`SESSION_DOCUMENT_BODY_MAX_BYTES`), its headings included. A write over either
-  bound is refused whole; storage never shortens or drops part of it.
-- One response adds at most five notes (`SESSION_DOCUMENT_NOTES_PER_RESPONSE`). Storage
-  strips characters that render as nothing from every note and body before checking its
-  size.
+- A note is at most 2<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES:KiB--> KiB
+  (`SESSION_DOCUMENT_NOTE_MAX_BYTES`) and the body at most
+  32<!--=SESSION_DOCUMENT_BODY_MAX_BYTES:KiB--> KiB (`SESSION_DOCUMENT_BODY_MAX_BYTES`),
+  its headings included. A write over either bound is refused whole; storage never
+  shortens or drops part of it.
+- One response adds at most 5<!--=SESSION_DOCUMENT_NOTES_PER_RESPONSE--> notes
+  (`SESSION_DOCUMENT_NOTES_PER_RESPONSE`). Storage strips characters that render as
+  nothing from every note and body before checking its size.
 - An execution adds notes once: after it wrote any entry, a redelivered response adds
   nothing, even with different notes.
 - The document persists across all graphs of the session until the user clears it.
@@ -55,14 +60,17 @@ flowchart LR
 ## Reading and Writing
 
 - At admission, a task-conversation node's prompt carries the entries since the newest
-  replacement as host-framed data within 16 KiB, oldest left out first; only each
-  entry's `text` is the author's.
+  replacement as host-framed data; the
+  [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md#prompt)
+  gives its shape and bound.
 - An [orchestrator](@/docs/core-components/execution-components/orchestrator.md) turn's
-  brief carries the newest entries, 3 KiB of text in all.
+  brief carries the newest entries; the
+  [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md#orchestrator-brief)
+  gives its bound.
 - A document that cannot be read fails no node: the node runs without it, and one
   warning per graph says so.
-- The prompt invites up to five notes through the response's `notes` field. Notes stay
-  out of the saved response and of the output that bound consumers read.
+- The prompt invites notes through the response's `notes` field. Notes stay out of the
+  saved response and of the output that bound consumers read.
 - The host publishes notes after the turn's effects succeed, when it asked no questions,
   and before the node settles, attributing each to the execution. A failed, canceled, or
   asking turn publishes nothing; a cancel or failure while the node settles can leave

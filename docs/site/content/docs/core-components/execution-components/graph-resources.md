@@ -2,6 +2,9 @@
 title = "Graph Resources"
 description = "The shared limits a ready graph node must pass to start, the order they are checked in, and what each wait means."
 weight = 5
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/env.rs"]
 +++
 
 Graph resources are the shared limits a ready
@@ -58,15 +61,15 @@ outside a node, such as removing a task worktree, takes both of its gates throug
 
 ## Limits
 
-| Resource        | Limit                               | Wait               | Freed by                            | Graph reads |
-| --------------- | ----------------------------------- | ------------------ | ----------------------------------- | ----------- |
-| Dispatch slot   | 8 nodes at once across all sessions | `AwaitingDispatch` | A node settling                     | Running     |
-| Env lease       | The access rules above              | `AwaitingDispatch` | The holder settling                 | Running     |
-| Provider calls  | The graph's named budget            | `BudgetExhausted`  | A recorded extension                | Blocked     |
-| Active Env work | The access rules, across graphs     | `EnvironmentBusy`  | That work ending                    | Blocked     |
-| Task worktrees  | 10 per session                      | `WorktreeLimit`    | Removing one                        | Blocked     |
-| Free disk       | The disk floor below                | `DiskSpace`        | Freed space, seen within a minute   | Blocked     |
-| Writer slot     | `Graph Writers`, at most 8          | `WriterCapacity`   | A writer settling, or a larger pool | Running     |
+| Resource        | Limit                                     | Wait               | Freed by                            | Graph reads |
+| --------------- | ----------------------------------------- | ------------------ | ----------------------------------- | ----------- |
+| Dispatch slot   | 8 nodes at once across all sessions       | `AwaitingDispatch` | A node settling                     | Running     |
+| Env lease       | The access rules above                    | `AwaitingDispatch` | The holder settling                 | Running     |
+| Provider calls  | The graph's named budget                  | `BudgetExhausted`  | A recorded extension                | Blocked     |
+| Active Env work | The access rules, across graphs           | `EnvironmentBusy`  | That work ending                    | Blocked     |
+| Task worktrees  | 10<!--=TASK_WORKTREE_LIMIT--> per session | `WorktreeLimit`    | Removing one                        | Blocked     |
+| Free disk       | The disk floor below                      | `DiskSpace`        | Freed space, seen within a minute   | Blocked     |
+| Writer slot     | `Graph Writers`, at most 8                | `WriterCapacity`   | A writer settling, or a larger pool | Running     |
 
 Graph progress shows each wait on its pending node. A graph reads `Blocked` once every
 pending node has a blocking wait and nothing runs, which releases the session's

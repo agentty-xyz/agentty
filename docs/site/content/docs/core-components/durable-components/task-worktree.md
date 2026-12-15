@@ -2,6 +2,9 @@
 title = "Task Worktree"
 description = "The saved record of a standalone graph node's own worktree and branch: its owner, base, state, and size."
 weight = 10
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/env.rs", "apps/agentty/src/app/session/workflow/task_worktree_space.rs"]
 +++
 
 A task worktree is a worktree and branch of a
@@ -46,9 +49,10 @@ a `removing` one is never used until its removal ends or is put back.
   children share it. Each worktree has one top-level node, a writer with
   `SessionWorkflow` post-processing, since only its commit puts its work on the branch.
 - The owner's claim checks the limit and reserves the record as `creating` in the
-  claim's transaction. A session keeps at most `TASK_WORKTREE_LIMIT` (10), counting ones
-  being created or removed. Children wait until it is `ready`, and a record another node
-  owns, or whose names it shares, leaves the node waiting with `WorktreeConflict`.
+  claim's transaction. A session keeps at most `TASK_WORKTREE_LIMIT`
+  (10<!--=TASK_WORKTREE_LIMIT-->), counting ones being created or removed. Children wait
+  until it is `ready`, and a record another node owns, or whose names it shares, leaves
+  the node waiting with `WorktreeConflict`.
 - `prepare` creates it under the worktree cleanup lane and a session status lease. It
   refuses a branch of its name that does not point at the recorded base commit, and
   tells the session chat once the worktree is ready.
@@ -109,11 +113,9 @@ claim either precedes the removal or finds the worktree being removed.
 
 - The cancel confirmation is kept in memory only, so after a restart a canceled owner's
   worktree keeps its changes.
-- `Integrated { merged_head }` carries the commit the forge showed at the head of the
-  merged pull request. Removal under the cleanup lane applies it only while the branch
-  points at `merged_head`, the checkout is on the branch, and the folder is clean; the
-  branch is then deleted at that same commit. See
-  [Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree).
+- `Integrated { merged_head }` is applied as
+  [Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree)
+  describes.
 - A stopped owner's worktree also stays while an unstarted node still works in it or
   starts from its branch.
 - Removal deletes a real folder without following links in it, and deletes the branch
@@ -129,10 +131,10 @@ claim either precedes the removal or finds the worktree being removed.
 ## Space
 
 After nodes settle, a background walk measures each ready worktree with its nodes'
-attempt directories, stopping at 250,000 entries per directory, and harness directories
-of superseded attempts go. Freeing space always asks the user; see
-[the graph inspector](@/docs/usage/workflow.md#execution-graph-inspector) for `d` and
-`f`, and
+attempt directories, stopping at 250,000<!--=SIZE_WALK_ENTRY_LIMIT--> entries per
+directory, and harness directories of superseded attempts go. Freeing space always asks
+the user; see [the graph inspector](@/docs/usage/workflow.md#execution-graph-inspector)
+for `d` and `f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
