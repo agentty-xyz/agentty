@@ -2,7 +2,7 @@
 //! local links, and hooks, that each `AGENTS.md` has a `CLAUDE.md` symlink
 //! alias, and that `AGENTS.md` files use no parent-directory-relative paths.
 //!
-//! The policy lives in `ag-instruction`; this module holds the repository's
+//! The check lives in `ag-instruction`; this module holds the repository's
 //! configuration and gathers its inputs.
 
 use std::collections::BTreeSet;

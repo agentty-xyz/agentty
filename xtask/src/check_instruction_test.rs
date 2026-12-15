@@ -122,7 +122,33 @@ fn the_policy_names_this_repositorys_root_files_and_documents() {
     // Assert
     assert_eq!(policy.documents, [PathBuf::from("CONTRIBUTING.md")]);
     assert_eq!(policy.markdown_directories, [PathBuf::from("skills")]);
-    assert!(policy.files.contains(&"Cargo.lock".to_owned()));
+    assert_eq!(
+        policy.files,
+        [
+            "AGENTS.md",
+            "CLAUDE.md",
+            "README.md",
+            "CONTRIBUTING.md",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            ".pre-commit-config.yaml",
+        ]
+    );
+    assert_eq!(
+        policy.prefixes,
+        [
+            "apps/",
+            "crates/",
+            "design/",
+            "docs/",
+            "evaluations/",
+            "skills/",
+            ".github/",
+            "container/",
+            "xtask/",
+        ]
+    );
     assert!(policy.hooks.contains("check"));
     assert!(policy.second_root.is_none());
 }

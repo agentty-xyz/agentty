@@ -11,8 +11,10 @@ exist.
   the hook catalog, and an optional second root.
 - Keep the public documentation free of any crate, hook, or path of this workspace, so a
   consumer reads a neutral contract. Examples use placeholder names.
-- Keep findings stable: each line is `path:line: message`, in document order, so a
-  caller's output does not change between versions.
+- Keep findings stable, so a caller's output does not change between versions: a missing
+  root guide or a broken alias is `path: message`, every other finding
+  `path:line: message`; documents come sorted by path, and within one the alias, inline
+  path, link, and hook findings follow in that order.
 
 ## Integration
 

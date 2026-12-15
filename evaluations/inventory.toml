@@ -480,7 +480,7 @@ id = "guide-crates-ag-instruction"
 kind = "guide"
 source = "crates/ag-instruction/AGENTS.md"
 owner = "ag-instruction"
-sha256 = "a34bfe42137cd97276459398fcf92eb5f54988a63529ce95fca3e3939414242c"
+sha256 = "1714d299036b026670f7e7f03ae8b3b39520ff8f9a24242ed3b05b95dd93251e"
 cases = ["guide-crates-ag-instruction-the-caller-supplies-the-inventory-and-configuration"]
 
 [[instruction]]

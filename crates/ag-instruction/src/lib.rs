@@ -2,7 +2,8 @@
 //! names that a workspace's instruction files name must exist.
 //!
 //! [`check`] reads the Markdown files a caller selects and reports every
-//! problem in one error, one `path:line: message` line each:
+//! problem in one error, one line each: `path: message` for a missing root
+//! guide or alias, `path:line: message` for the rest:
 //!
 //! - an inline-code path that starts with a verified prefix or equals a
 //!   verified root file name must exist, and may instead exist below a second
@@ -33,11 +34,11 @@
 //! use std::path::{Path, PathBuf};
 //!
 //! let policy = ag_instruction::Policy {
-//!     documents: vec![PathBuf::from("CONTRIBUTING.md")],
-//!     files: vec!["README.md".to_owned()],
+//!     documents: vec![PathBuf::from("NOTES.md")],
+//!     files: vec!["INDEX.md".to_owned()],
 //!     hooks: ["lint".to_owned()].into(),
 //!     markdown_directories: vec![PathBuf::from("handbook")],
-//!     prefixes: vec!["docs/".to_owned(), "src/".to_owned()],
+//!     prefixes: vec!["guide/".to_owned(), "tools/".to_owned()],
 //!     second_root: None,
 //! };
 //! let inventory = [PathBuf::from("AGENTS.md"), PathBuf::from("CLAUDE.md")];
