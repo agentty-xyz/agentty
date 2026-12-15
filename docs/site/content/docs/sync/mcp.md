@@ -114,18 +114,19 @@ The instructions end with the keys of the projects the caller can reach.
 Prompts are texts a person starts and a session follows. They point to the tool
 descriptions for the rules of filing, so no rule lives in two places.
 
-| Prompt             | Argument                                                                          | What the session does                                                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan_goal`        | `goal`, 1 to 2,000 chars                                                          | Interviews the user, files the milestone and tasks of the goal, and collects the answers to every forecast above `none` in the conversation.                  |
-| `setup_repository` | none                                                                              | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.        |
-| `import_issues`    | `repository`, optional                                                            | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link. |
-| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX--> | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                              |
+| Prompt             | Argument                                                                                           | What the session does                                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, files the milestone and tasks of the goal, and collects the answers to every forecast above `none` in the conversation.                  |
+| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.        |
+| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link. |
+| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                              |
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
 the worker reports once and goes offline after the time
 [Workers and Pools](@/docs/sync/model.md#sync-model-workers) gives, until someone starts
-it again.
+it again. Each subagent finishes its task once the checks of its pull request are green,
+with the pull request as `result_url`, and leaves the merge to you.
 
 ## Tools
 

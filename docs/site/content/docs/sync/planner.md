@@ -117,7 +117,8 @@ limit fails the idea at once, because another attempt would spend the limit agai
 failure that may pass, such as a busy provider, an answer that does not match the
 schema, or a project read that failed, is tried again after a pause of 30 seconds that
 doubles, up to 3<!--=MAX_ATTEMPTS--> attempts in all. A run that a server stop
-interrupted is taken again, also up to 3<!--=MAX_RUNS--> times.
+interrupted is taken again, up to 3<!--=MAX_RUNS--> runs in all; the idea fails after
+the third interrupted run.
 
 The worker runs at start and whenever an idea is submitted, and never on a timer, so an
 idle database stays idle. It plans the oldest `submitted` idea first.
