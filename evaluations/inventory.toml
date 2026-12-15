@@ -2010,7 +2010,7 @@ id = "guide-crates-agentty-src-domain"
 kind = "guide"
 source = "apps/agentty/src/domain/AGENTS.md"
 owner = "agentty"
-sha256 = "75ce6417dd7c6c4dc5596e12fa6f015abf66ac649cdea845969eb400f92a53ed"
+sha256 = "7594ddb24a0d0fb54ed11269d4fd29fd1313315c1bd0c2fcd003e03d9fba07ad"
 cases = ["guide-crates-agentty-domain-selection-models-are-reused-from-the-session-crate"]
 
 [[instruction]]
@@ -2069,7 +2069,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "8a4d47a7a9dc451ac8b483498229f56cecd9f90edb9f89a3bdac4f49dbbf2cf5"
+sha256 = "b8e365e91b3e4cf0b77f2d6c7ffc19dbff821c34aa3053ec74a27ac8bd5b0664"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
