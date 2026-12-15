@@ -30,9 +30,9 @@ use ag_harness::provider::{
 use ag_harness::sandbox::{Sandbox, run_command};
 use ag_harness::store::SqliteStore;
 use ag_harness::{
-    ApprovalHandler, ComparisonBase, Harness, HarnessError, InstructionFiles, Model, ModelError,
-    OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet, TurnInput,
-    TurnRange,
+    ApprovalHandler, ComparisonBase, Delegation, Harness, HarnessError, InstructionFiles, Model,
+    ModelError, OutputSchema, Repository, RepositoryError, RunRequest, SessionError, ToolSet,
+    TurnInput, TurnRange,
 };
 use ag_protocol::{
     ProtocolRequestProfile, SchemaRequiredPolicy, SessionTurnKind, bounded_protocol_output_schema,
@@ -1079,6 +1079,54 @@ impl ModelSelection {
         None
     }
 
+    /// Returns the model that answers the questions sessions running on
+    /// this selection delegate, in its place: `requested`, written as a
+    /// session's model is, or `None` when it names this selection itself.
+    ///
+    /// # Errors
+    /// Returns an error naming `requested` and why it cannot answer
+    /// delegated questions: no harness provider serves it, another provider
+    /// than this selection's serves it, so what a child reads would leave
+    /// the session's provider, the harness provider catalog does not list
+    /// it, as for a local server's model, or it declares no tool calls.
+    pub(crate) fn delegate_model(
+        &self,
+        requested: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Result<Option<Self>, String> {
+        let refused = |reason: String| format!("Cannot delegate to model `{requested}`: {reason}");
+        let candidate = Self::resolve(requested, environment).map_err(refused)?;
+        if candidate == *self {
+            return Ok(None);
+        }
+        let makes_tool_calls = candidate
+            .provider
+            .capabilities(&candidate.model)
+            .is_some_and(Capabilities::tool_calls);
+        let refusal = [
+            (
+                candidate.provider != self.provider,
+                format!(
+                    "provider `{}` serves it, and delegated questions stay with the session \
+                     model's provider `{}`.",
+                    candidate.provider, self.provider
+                ),
+            ),
+            (
+                candidate.catalog_spec().is_none(),
+                "the harness provider catalog does not list it.".to_string(),
+            ),
+            (!makes_tool_calls, "it declares no tool calls.".to_string()),
+        ]
+        .into_iter()
+        .find_map(|(is_refused, reason)| is_refused.then_some(reason));
+
+        match refusal {
+            Some(reason) => Err(refused(reason)),
+            None => Ok(Some(candidate)),
+        }
+    }
+
     /// Registers this model's provider client under its key.
     ///
     /// # Errors
@@ -1096,23 +1144,26 @@ impl ModelSelection {
 
     /// Returns this model's catalog entry as the harness provider catalog
     /// declares it, with its prices, profile, and output limit, so the
-    /// requests it answers as a summary model are priced at its own prices.
+    /// requests it answers in a session model's place, as a summary model
+    /// or for delegated questions, are priced at its own prices.
     ///
     /// # Errors
     /// Returns an actionable error when credentials or the endpoint are
     /// missing, or the entry is invalid.
-    fn summary_entry(&self, environment: &BTreeMap<String, String>) -> Result<ModelHandle, String> {
+    fn catalog_entry(&self, environment: &BTreeMap<String, String>) -> Result<ModelHandle, String> {
         let id = ModelId::cataloged(self.provider, &self.model);
-        let spec = self
-            .provider
-            .model_spec(&self.model)
-            .ok_or("The harness provider catalog does not list the summary model.")?;
+        let spec = self.provider.model_spec(&self.model).ok_or_else(|| {
+            format!(
+                "The harness provider catalog does not list model `{}`.",
+                self.key()
+            )
+        })?;
 
         ModelCatalog::builder()
             .model(spec, self.client(environment)?)
             .build()
             .and_then(|catalog| catalog.resolve(&ModelSelector::Id(id)))
-            .map_err(failure("Invalid harness summary model"))
+            .map_err(failure("Invalid harness catalog model"))
     }
 
     /// Returns this model's provider client. Provider-call budgets are
@@ -1172,10 +1223,12 @@ impl ModelSelection {
 
     /// Builds a harness for this model with Agentty's defaults, summarizing
     /// on `context.summary_model` when it is set and can serve summaries, as
-    /// [`HarnessContext::apply_summary_model`] decides.
+    /// [`HarnessContext::apply_summary_model`] decides, and answering
+    /// delegated questions on `context.delegate_model` when it is set.
     ///
     /// # Errors
-    /// Returns the registration failure.
+    /// Returns the registration failure, or why the harness refuses the
+    /// delegate model.
     pub(crate) fn harness(
         &self,
         context: &HarnessContext<'_>,
@@ -1184,6 +1237,7 @@ impl ModelSelection {
         let registry = self.registry(context.environment, context.running_model)?;
         let mut harness = self.harness_from(&registry, context, observer)?;
         context.apply_summary_model(|summary| harness.set_summary_model(summary));
+        context.apply_delegate_model(|delegate| harness.set_delegate_model(delegate))?;
 
         Ok(harness)
     }
@@ -1362,6 +1416,9 @@ pub(crate) struct HarnessContext<'a> {
     pub(crate) approval: Option<Arc<dyn ApprovalHandler>>,
     /// Whether durable sessions compact their earlier turns automatically.
     pub(crate) compacts: bool,
+    /// Model that answers delegated questions in place of the turn's model,
+    /// resolved by [`ModelSelection::delegate_model`].
+    pub(crate) delegate_model: Option<&'a ModelSelection>,
     /// Environment snapshot used for credentials.
     pub(crate) environment: &'a BTreeMap<String, String>,
     /// Whether the model is handed Agentty's global instruction file and
@@ -1395,12 +1452,41 @@ impl HarnessContext<'_> {
             return;
         };
         let applied = summary_model
-            .summary_entry(self.environment)
+            .catalog_entry(self.environment)
             .and_then(|entry| apply(&entry).map_err(|error| error.to_string()));
         if let Err(error) = applied {
             let summary_model = summary_model.key();
             tracing::warn!(%summary_model, %error, "summarizing on the session model");
         }
+    }
+
+    /// Hands the catalog entry of [`Self::delegate_model`] to `apply`, which
+    /// sets it on a harness or session. The harness never stores the choice
+    /// with a session, so every harness and every switched session of a
+    /// turn takes it anew.
+    ///
+    /// # Errors
+    /// Returns why the entry cannot be built or `apply` refuses it, naming
+    /// the model: the user asked for it, so the turn fails rather than
+    /// delegating to another model.
+    pub(crate) fn apply_delegate_model(
+        &self,
+        apply: impl FnOnce(&ModelHandle) -> Result<(), HarnessError>,
+    ) -> Result<(), String> {
+        let Some(delegate_model) = self.delegate_model else {
+            return Ok(());
+        };
+        let refused = |error: String| {
+            format!(
+                "Cannot delegate to model `{}`: {error}",
+                ModelSelection::model_id_of(&delegate_model.key())
+            )
+        };
+        let entry = delegate_model
+            .catalog_entry(self.environment)
+            .map_err(refused)?;
+
+        apply(&entry).map_err(|error| refused(error.to_string()))
     }
 }
 
@@ -1437,6 +1523,9 @@ pub(crate) struct RunOptions {
     comparison_base: Option<ComparisonBase>,
     /// Cap the run's model requests draw from, if any.
     cost_cap: Option<HarnessCostCap>,
+    /// Bounds of the experimental `delegate` tool, or `None` for a run
+    /// that does not offer it.
+    delegation: Option<Delegation>,
     output: OutputSchema,
     tools: ToolSet,
 }
@@ -1465,6 +1554,7 @@ impl RunOptions {
                     bash: None,
                     comparison_base: None,
                     cost_cap: None,
+                    delegation: None,
                     output,
                     tools: ToolSet::empty().with_read(),
                 });
@@ -1488,9 +1578,19 @@ impl RunOptions {
             }),
             comparison_base: None,
             cost_cap: None,
+            delegation: None,
             output,
             tools: ToolSet::builtins(),
         })
+    }
+
+    /// Offers the experimental `delegate` tool with the harness's default
+    /// bounds when `delegates`; otherwise leaves the options as they are.
+    #[must_use]
+    pub(crate) fn with_delegation(mut self, delegates: bool) -> Self {
+        self.delegation = delegates.then(Delegation::new);
+
+        self
     }
 
     /// Builds the options for a run answered in `output` from its prompt
@@ -1500,6 +1600,7 @@ impl RunOptions {
             bash: None,
             comparison_base: None,
             cost_cap: None,
+            delegation: None,
             output,
             tools: ToolSet::empty(),
         }
@@ -1537,8 +1638,13 @@ impl RunOptions {
             request = request.bash(bash);
         }
 
-        match self.comparison_base {
+        let request = match self.comparison_base {
             Some(base) => request.comparison_base(base),
+            None => request,
+        };
+
+        match self.delegation {
+            Some(delegation) => request.delegation(delegation),
             None => request,
         }
     }

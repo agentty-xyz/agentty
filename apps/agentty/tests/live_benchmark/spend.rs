@@ -95,6 +95,9 @@ impl SpendLimit {
 pub(crate) struct PlannedRun<T> {
     pub(crate) case: &'static str,
     pub(crate) input: T,
+    /// What the run's `RUN` line adds after its case, such as its delegation
+    /// mode; empty for nothing.
+    pub(crate) label: String,
     pub(crate) provider: &'static str,
     /// Whether the run's summary lists every model request it completed,
     /// as a harness run's does; an agent CLI's lists none.
@@ -178,8 +181,8 @@ pub(crate) async fn run_within_limit<T, E: From<io::Error>>(
         }
         writeln!(
             output,
-            "RUN provider={} case={}",
-            planned.provider, planned.case
+            "RUN provider={} case={}{}",
+            planned.provider, planned.case, planned.label
         )?;
         output.flush()?;
         let cost_cap = spend.remaining().filter(|_| planned.takes_cost_cap);

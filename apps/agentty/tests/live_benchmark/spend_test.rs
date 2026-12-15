@@ -23,6 +23,7 @@ async fn run_records(
         .map(|record| PlannedRun {
             case: "code_search",
             input: record,
+            label: String::new(),
             provider: "muse",
             reports_requests,
             takes_cost_cap: reports_requests,
@@ -342,6 +343,7 @@ async fn gives_each_harness_run_what_is_left_of_the_limit_as_its_cost_cap()
             .map(|(record, harness)| PlannedRun {
                 case: "code_search",
                 input: record,
+                label: String::new(),
                 provider: if harness { "muse" } else { "claude-cli" },
                 reports_requests: harness,
                 takes_cost_cap: harness,
@@ -471,6 +473,47 @@ async fn counts_subscription_prices_and_lower_bounds() -> Result<(), Box<dyn std
             "SUMMARY spent_usd=2.50 limit_usd=2.50 unknown_cost_runs=0 lower_bound=true \
              stopped=spend_limit not_run=1"
         )
+    );
+
+    Ok(())
+}
+
+/// A run's label ends its `RUN` line, and an empty one adds nothing.
+#[tokio::test]
+async fn run_line_ends_with_the_planned_label() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let runs = ["", " delegation=same"].map(|label| PlannedRun {
+        case: "code_search",
+        input: priced(1),
+        label: label.to_string(),
+        provider: "muse",
+        reports_requests: true,
+        takes_cost_cap: true,
+    });
+    let mut output = Vec::new();
+
+    // Act
+    run_within_limit(
+        &runs,
+        limit("none")?,
+        &mut Vec::new(),
+        &mut output,
+        async |record: &Value, _| Ok::<_, io::Error>(record.clone()),
+    )
+    .await?;
+
+    // Assert
+    let output = String::from_utf8(output)?;
+    let lines = output
+        .lines()
+        .filter(|line| line.starts_with("RUN "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            "RUN provider=muse case=code_search",
+            "RUN provider=muse case=code_search delegation=same",
+        ]
     );
 
     Ok(())

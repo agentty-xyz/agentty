@@ -21,10 +21,10 @@ use ag_agent::{
     NativeHarnessConfig, TrustedCargoCache, create_agent_channel, dispatch_sandbox_helper,
 };
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, CommandScope, ContextCompaction, ExecutionPolicy,
-    HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapeRequest,
-    SandboxEscapes, SessionCommandRequest, SpeedMode, TurnContinuation, TurnEvent, TurnNotice,
-    TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, CommandScope, ContextCompaction, Delegation,
+    ExecutionPolicy, HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle,
+    SandboxEscapeRequest, SandboxEscapes, SessionCommandRequest, SpeedMode, TurnContinuation,
+    TurnEvent, TurnNotice, TurnRequest,
 };
 use ag_git::{
     CommitHookRunner, GitClient as _, GitError, GitFuture, HookOutput, PRE_COMMIT_HOOK_COMMAND,
@@ -1226,6 +1226,7 @@ fn turn_request(folder: &Path, main_checkout: Option<&Path>, prompt: &str) -> Tu
     TurnRequest {
         base_commit: None,
         context_compaction: ContextCompaction::Off,
+        delegation: Delegation::Off,
         provider_call_budget: None,
         continuation: TurnContinuation::fresh(),
         execution_policy: ExecutionPolicy::default(),

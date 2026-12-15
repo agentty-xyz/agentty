@@ -91,6 +91,27 @@ failed summary as `TurnEvent::Notice`, which the host saves as a transcript noti
 before the turn's answer and leaves out of provider replay; a compaction with nothing to
 cover reports none.
 
+## Delegation
+
+`TurnRequest::delegation` is experimental and `Delegation::Off` unless a headless run
+passes `--delegate`; Agentty then sets it on the chat turns of that run's session, in
+that process only, and stores nothing. Utility prompts and task, graph, and assist turns
+never delegate. `Delegation::On` makes a native turn offer the harness `delegate` tool
+with its default bounds; other adapters ignore it. The headless run checks only that a
+named `model` is an available harness model. The adapter decides the rest: it must be a
+cataloged model of the session model's provider, and the harness requires the same
+endpoint and, under a priced session model, prices; otherwise the adapter fails the turn
+before its first request, naming the model and the reason. It sets the model with
+`Harness::set_delegate_model`, or `Session::set_delegate_model` after a model switch,
+each time it opens the session. When the harness drops a named model after a switch, the
+adapter reports `TurnNotice::DelegateModelDropped`, which the host saves as a context
+warning in the transcript. A child's requests run inside the turn's harness run, so they
+stay on the Run Worker, Agent Runtime, Harness, LLM path and count toward the turn's
+usage under the model that answered them, without a context fill. The call is one
+activity row with its question, how the answer was checked, and the child's request and
+tool-call counts; the child's own requests and tool calls add no rows and no streamed
+output.
+
 ## Tool Environment
 
 `TurnRequest::tool_environment` carries variables the host chooses for the turn's tool

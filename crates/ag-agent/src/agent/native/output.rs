@@ -20,7 +20,8 @@ const ANSWER_FIELD: &str = "answer";
 /// response's items complete. A streamed response whose items complete
 /// without it was discarded, such as a failed response or an invalid final
 /// answer requested again, so its items are dropped when the next response
-/// starts streaming, a request is retried, or the run ends.
+/// starts streaming, a request is retried, or the run ends. The requests of
+/// a delegated child stream no items and change nothing here.
 #[derive(Default)]
 pub(crate) struct OutputProjector {
     /// Committed protocol answer that the run's final output replaces.
@@ -50,7 +51,12 @@ impl OutputProjector {
             RunEventKind::ItemCompleted { id, item, .. } => {
                 self.complete(id.get(), item).into_iter().collect()
             }
-            RunEventKind::ModelRequestCompleted { .. } => self.commit(),
+            // A delegated child's request is none of the run's own: it
+            // neither commits nor discards what the run's model streams.
+            RunEventKind::ModelRequestCompleted {
+                delegate_call_id: None,
+                ..
+            } => self.commit(),
             // A retried request discards the response it was streaming.
             RunEventKind::Retrying { .. } => self.drop_items(Vec::new()),
             // A finished run never completes what it left open.
@@ -212,11 +218,18 @@ impl OutputProjector {
 
 /// Returns the notice a run event warrants: a compaction that published a
 /// checkpoint, or one that failed so the turn continued without its oldest
-/// turns. Any other event warrants none, including a compaction that found
+/// turns, or a model named for delegated questions that a model switch
+/// dropped. Any other event warrants none, including a compaction that found
 /// nothing to cover.
 pub(crate) fn turn_notice(event: &RunEventKind) -> Option<TurnNotice> {
-    let RunEventKind::Compacted(report) = event else {
-        return None;
+    let report = match event {
+        RunEventKind::Compacted(report) => report,
+        RunEventKind::DelegateModelDropped(warning) => {
+            return Some(TurnNotice::DelegateModelDropped {
+                model: ModelSelection::model_id_of(warning.model.as_str()),
+            });
+        }
+        _ => return None,
     };
 
     match &report.outcome {

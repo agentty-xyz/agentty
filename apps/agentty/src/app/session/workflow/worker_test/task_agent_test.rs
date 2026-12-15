@@ -293,6 +293,7 @@ fn assert_planner_request(turn: &TurnRequest, attempt: &str, expected_kind: &Age
     assert_eq!(turn.host_caches, HostCacheSharing::Shared);
     // Task agents never compact, so no hidden notice drops their history.
     assert_eq!(turn.context_compaction, ContextCompaction::Off);
+    assert_eq!(turn.delegation, ag_contracts::Delegation::Off);
     assert_eq!(&turn.request_kind, expected_kind);
     assert_eq!(
         turn.agent_profile.current(),
