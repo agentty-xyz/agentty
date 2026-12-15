@@ -1118,7 +1118,12 @@ fn exported_cargo_settings_set_only_an_exported_wrapper_and_profiles() {
 
 #[test]
 fn a_build_table_without_a_wrapper_or_of_another_type_is_reported() {
-    for build in ["build = 1\n", "[build]\nrustc-wrapper = 1\n"] {
+    for build in [
+        "build = 1\n",
+        "[build]\nrustc-wrapper = 1\n",
+        "[build]\nrustc-wrapper = \".cargo/wrapper.sh\"\njobs = 3\n",
+        "[build]\nrustc-wrapper = \".cargo/other.sh\"\n",
+    ] {
         // Arrange
         let mut fixture = Fixture::new();
         fixture.write(".cargo/cache.toml", build);

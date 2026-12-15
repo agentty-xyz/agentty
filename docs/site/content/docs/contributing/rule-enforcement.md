@@ -123,9 +123,8 @@ another checkout. The second file is not a whole `.cargo/config.toml`: the consu
 keeps its own and includes the export with `include = ["compiler-cache.toml"]`, so
 tables such as `[resolver]` stay there, and its own values win over the exported ones.
 Cargo reads the wrapper path relative to the directory above `.cargo/`, and the consumer
-keeps the script executable. A worktree nested in another checkout, such as one under
-`.claude/worktrees/`, also loads that checkout's config and shares results only with
-worktrees nested the same way, as `skills/setup-development/SKILL.md` explains.
+keeps the script executable. The nested-worktree caveat in
+`skills/setup-development/SKILL.md` applies to a consumer too.
 
 Exported means portable. An exported section, skill, rule, guide, stylesheet, token
 file, or text asset names no crate, hook, or repository path that only this workspace

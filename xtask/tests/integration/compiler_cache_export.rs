@@ -12,7 +12,7 @@ use std::{fs, io};
 use tempfile::TempDir;
 
 /// The exported settings, as a consumer copies them.
-const EXPORTED_SETTINGS: &str = include_str!("../../.cargo/compiler-cache.toml");
+const EXPORTED_SETTINGS: &str = include_str!("../../../.cargo/compiler-cache.toml");
 
 /// The consumer's own config: it includes the export and sets a table the
 /// export must not touch.
